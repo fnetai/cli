@@ -74,6 +74,7 @@ A flow of 9 lines of YAML comes out the same way.
 
 ## Related
 
+- `why-templates-matter-for-ai-agents.md`
 - `why-is-flownet-built-on-templates.md`
 - `what-one-function-becomes-after-a-build.md`
 - `who-is-flownet-for.md`

@@ -48,6 +48,7 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `why-is-flownet-built-on-templates.md` | the idea: what follows from the Core is computed, not written |
 | `why-does-flownet-ask-me-to-write-only-the-core.md` | one step and nine, in numbers and reasons |
 | `is-flownet-a-scaffolding-tool.md` | generated on every build, not once |
+| `why-templates-matter-for-ai-agents.md` | determinism, verification, speed, tokens, small and local models |
 | `who-is-flownet-for.md` | developers and agents |
 | `what-one-function-becomes-after-a-build.md` | library, command line, HTTP, MCP from one function |
 | `is-flownet-built-with-flownet.md` | the nodes the CLI itself runs on |

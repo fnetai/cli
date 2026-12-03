@@ -77,6 +77,7 @@ the JavaScript that runs them is generated from templates too.
 
 ## Related
 
+- `why-templates-matter-for-ai-agents.md`
 - `why-does-flownet-ask-me-to-write-only-the-core.md`
 - `is-flownet-a-scaffolding-tool.md`
 - `what-is-core-and-what-are-layers.md`
