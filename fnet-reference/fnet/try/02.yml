@@ -1,0 +1,28 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - try
+    - except
+    - no-error
+  queries:
+    - What happens to except when there is no error?
+    - Does except always run?
+    - Show me try/except without an error
+
+main:
+  steps:
+    - setup:
+        assign:
+          - status: not started
+
+    - safe:
+        try:
+          assign:
+            - status: done
+        except:  # never runs: the try branch does not fail
+          assign:
+            - status: failed
+
+    - finish:
+        return: v::status

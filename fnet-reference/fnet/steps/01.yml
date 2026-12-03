@@ -1,0 +1,24 @@
+$meta:
+  subject: steps
+  tags:
+    - steps
+    - group
+    - nested
+  queries:
+    - How to group steps?
+    - Can a step contain other steps?
+    - Where does the flow go after the last step of a group?
+
+main:
+  steps:
+    - prepare:
+        steps:
+          - set-first-name:
+              assign:
+                - firstName: John
+          - set-last-name:
+              assign:
+                - lastName: Doe
+
+    - finish:  # the group is done: the flow continues here
+        return: e::`${v::firstName} ${v::lastName}`

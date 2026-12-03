@@ -1,0 +1,34 @@
+$meta:
+  subject: switch
+  tags:
+    - conditional
+    - switch
+    - default
+  queries:
+    - How to use switch?
+    - How to choose one branch out of many?
+    - Show me a simple switch statement
+
+main:
+  steps:
+    - check-condition:
+        assign:
+          - score: 75
+
+    - check-grade:
+        switch:
+          - condition: e::v::score >= 90
+            next: grade-a
+          - condition: e::v::score >= 70
+            next: grade-b
+          - default:
+              next: grade-c
+
+    - grade-a:
+        return: Grade A - Excellent!
+
+    - grade-b:
+        return: Grade B - Good!
+
+    - grade-c:
+        return: Grade C - Pass!

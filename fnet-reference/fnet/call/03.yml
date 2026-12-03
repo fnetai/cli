@@ -1,0 +1,25 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - node
+    - builtin
+    - import
+  queries:
+    - How to call a Node.js built-in function?
+    - How to import one function of a module and call it?
+    - Show me a call to node:path
+
+main:
+  steps:
+    - join-path:
+        import: node:path
+        call: join
+        args:
+          - reports
+          - "2026"
+          - summary.txt
+        result: file
+
+    - finish:
+        return: v::file

@@ -1,0 +1,29 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - variable
+    - accumulate
+  queries:
+    - How to loop over a list stored in a variable?
+    - How to sum the items of a list?
+    - Can a for loop change a variable on every turn?
+
+main:
+  steps:
+    - setup:
+        assign:
+          - numbers: e::[10, 20, 30]
+          - total: 0
+
+    - sum-numbers:
+        for:
+          in: v::numbers
+          as: number
+          steps:
+            - add:
+                assign:
+                  - total: e::v::total + for::number
+
+    - finish:
+        return: v::total  # Should be 60

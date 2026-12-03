@@ -1,0 +1,30 @@
+$meta:
+  subject: retry
+  tags:
+    - retry
+    - error-handling
+    - attempts
+  queries:
+    - How to retry a step that fails?
+    - What is retry in flownet?
+    - Show me the simplest retry example
+
+main:
+  steps:
+    - setup:
+        assign:
+          - attempts: 0
+
+    - flaky:
+        retry: 3  # run the steps below up to 3 times
+        steps:
+          - count:
+              assign:
+                - attempts: e::v::attempts + 1
+          - fail-twice:
+              if::e::v::attempts < 3:
+                raise: Not yet!
+
+    - finish:
+        return:
+          attempts: v::attempts  # Should be 3
