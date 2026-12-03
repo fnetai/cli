@@ -1,0 +1,26 @@
+$meta:
+  subject: return
+  tags:
+    - try
+    - except
+    - error-handling
+  queries:
+    - Can I return from try or except?
+    - How to return a fallback value when a step fails?
+    - How to return the message of an error?
+
+main:
+  steps:
+    - parse:
+        try:
+          call: use:e::JSON.parse
+          args:
+            - this is not JSON
+          return: e::result  # the flow ends here when the call works
+        except:
+          return:  # the flow ends here when the call fails
+            ok: false
+            reason: e::error.message
+
+    - unreachable:  # both branches return, so this never runs
+        return: Never reached!

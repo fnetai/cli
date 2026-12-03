@@ -1,0 +1,27 @@
+$meta:
+  subject: return
+  tags:
+    - if
+    - else
+    - branch
+  queries:
+    - Can I return directly in an if branch?
+    - How to return a different value in each branch?
+    - Do I need a separate step to return from a branch?
+
+main:
+  steps:
+    - check-condition:
+        assign:
+          - score: 75
+
+    - grade:
+        if::e::v::score >= 90:
+          return: Grade A - Excellent!
+        elseif::e::v::score >= 70:
+          return: Grade B - Good!
+        else:
+          return: Grade C - Pass!
+
+    - unreachable:  # every branch returns, so this never runs
+        return: Never reached!

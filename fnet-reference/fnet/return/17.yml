@@ -1,0 +1,24 @@
+$meta:
+  subject: return
+  tags:
+    - no-return
+    - empty
+    - undefined
+  queries:
+    - What does a flow give back without a return?
+    - Is return required in a flow?
+    - Why does my flow print nothing?
+  notes:
+    - |
+      A flow without return still runs every step. It gives nothing back:
+      a caller gets undefined and the command line prints no result.
+
+main:
+  steps:
+    - first-step:
+        assign:
+          - message: Hello World!
+
+    - last-step:  # the flow ends after its last step
+        assign:
+          - done: true
