@@ -11,8 +11,6 @@
 
   const value = {{context.transform.return | safe}};
 
-  flow.result={value: value};
-
   resolve({type:'return',value: value});
 
 {% endcall %}
