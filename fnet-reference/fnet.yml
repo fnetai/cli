@@ -6,51 +6,51 @@ features:
   runtime:
     type: bun
 
-t::return-01::flows: g::file://./fnet/return/01.yaml
-t::return-02::flows: g::file://./fnet/return/02.yaml
-t::return-03::flows: g::file://./fnet/return/03.yaml
-t::return-04::flows: g::file://./fnet/return/04.yaml
-t::return-05::flows: g::file://./fnet/return/05.yaml
-t::return-06::flows: g::file://./fnet/return/06.yaml
-t::return-07::flows: g::file://./fnet/return/07.yaml
-t::return-08::flows: g::file://./fnet/return/08.yaml
-t::return-09::flows: g::file://./fnet/return/09.yaml
-t::return-10::flows: g::file://./fnet/return/10.yaml
+t::return-01::flows: g::file://./fnet/return/01.yml
+t::return-02::flows: g::file://./fnet/return/02.yml
+t::return-03::flows: g::file://./fnet/return/03.yml
+t::return-04::flows: g::file://./fnet/return/04.yml
+t::return-05::flows: g::file://./fnet/return/05.yml
+t::return-06::flows: g::file://./fnet/return/06.yml
+t::return-07::flows: g::file://./fnet/return/07.yml
+t::return-08::flows: g::file://./fnet/return/08.yml
+t::return-09::flows: g::file://./fnet/return/09.yml
+t::return-10::flows: g::file://./fnet/return/10.yml
 
-t::assign-01::flows: g::file://./fnet/assign/01.yaml
-t::assign-02::flows: g::file://./fnet/assign/02.yaml
-t::assign-03::flows: g::file://./fnet/assign/03.yaml
-t::assign-04::flows: g::file://./fnet/assign/04.yaml
-t::assign-05::flows: g::file://./fnet/assign/05.yaml
+t::assign-01::flows: g::file://./fnet/assign/01.yml
+t::assign-02::flows: g::file://./fnet/assign/02.yml
+t::assign-03::flows: g::file://./fnet/assign/03.yml
+t::assign-04::flows: g::file://./fnet/assign/04.yml
+t::assign-05::flows: g::file://./fnet/assign/05.yml
 
-t::next-01::flows: g::file://./fnet/next/01.yaml
-t::next-02::flows: g::file://./fnet/next/02.yaml
-t::next-03::flows: g::file://./fnet/next/03.yaml
+t::next-01::flows: g::file://./fnet/next/01.yml
+t::next-02::flows: g::file://./fnet/next/02.yml
+t::next-03::flows: g::file://./fnet/next/03.yml
 
-t::if-01::flows: g::file://./fnet/if/01.yaml
-t::if-02::flows: g::file://./fnet/if/02.yaml
-t::if-03::flows: g::file://./fnet/if/03.yaml
-t::if-04::flows: g::file://./fnet/if/04.yaml
-t::if-05::flows: g::file://./fnet/if/05.yaml
+t::if-01::flows: g::file://./fnet/if/01.yml
+t::if-02::flows: g::file://./fnet/if/02.yml
+t::if-03::flows: g::file://./fnet/if/03.yml
+t::if-04::flows: g::file://./fnet/if/04.yml
+t::if-05::flows: g::file://./fnet/if/05.yml
 
-t::output-01::flows: g::file://./fnet/output/01.yaml
-t::output-02::flows: g::file://./fnet/output/02.yaml
-t::output-03::flows: g::file://./fnet/output/03.yaml
-t::output-04::flows: g::file://./fnet/output/04.yaml
-t::output-05::flows: g::file://./fnet/output/05.yaml
+t::output-01::flows: g::file://./fnet/output/01.yml
+t::output-02::flows: g::file://./fnet/output/02.yml
+t::output-03::flows: g::file://./fnet/output/03.yml
+t::output-04::flows: g::file://./fnet/output/04.yml
+t::output-05::flows: g::file://./fnet/output/05.yml
 
-t::enabled-01::flows: g::file://./fnet/enabled/01.yaml
+t::enabled-01::flows: g::file://./fnet/enabled/01.yml
 
-t::for-01::flows: g::file://./fnet/for/01.yaml
+t::for-01::flows: g::file://./fnet/for/01.yml
 
-t::template-01::flows: g::file://./fnet/template/01.yaml
+t::template-01::flows: g::file://./fnet/template/01.yml
 
 commands:
   base:
     usage: frun base --category <category> --index <index>
     steps:
       - fnet build --ftag {{args.category}}-{{args.index}}
-      - cp ./fnet/flows.bpmn ./fnet/{{args.category}}/{{args.index}}.bpmn
+      # - cp ./fnet/flows.bpmn ./fnet/{{args.category}}/{{args.index}}.bpmn
       - fnet cli
     env:
       FNET_LOG_CATEGORIES: "tree,bpmn"
