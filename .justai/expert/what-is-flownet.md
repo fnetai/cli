@@ -17,6 +17,11 @@ queries:
   - "Flownet overview"
   - "Is Flownet a framework?"
   - "Explain Flownet to someone who has never seen it"
+  - "Flownet"
+  - "Flownet framework"
+  - "Flownet definition"
+  - "Describe Flownet briefly"
+  - "I have never heard of Flownet"
 ---
 
 # What is Flownet?

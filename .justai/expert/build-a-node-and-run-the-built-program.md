@@ -16,6 +16,11 @@ queries:
   - "What is the difference between fnode cli and fnode cli:dev?"
   - "How do I use a Flownet node as a library?"
   - "Where is the built output of a node?"
+  - "fnode cli"
+  - ".workspace/dist"
+  - "ESM and CommonJS output"
+  - "Build a node"
+  - "fnode cli does not show my latest change"
 ---
 
 # Build a node and run the built program

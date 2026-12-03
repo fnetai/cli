@@ -16,6 +16,11 @@ queries:
   - "Is Flownet made for AI agents?"
   - "Can an agent build tools with Flownet?"
   - "Flownet and AI agents"
+  - "Flownet for AI agents"
+  - "Flownet for developers"
+  - "Flownet audience"
+  - "Describe who should use Flownet"
+  - "An agent sets up bundling and publishing again for every tool it makes"
 ---
 
 # Who is Flownet for?

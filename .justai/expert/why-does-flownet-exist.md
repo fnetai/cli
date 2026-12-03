@@ -16,6 +16,12 @@ queries:
   - "What is the purpose of Flownet?"
   - "Why should I use Flownet?"
   - "What is the idea behind Flownet?"
+  - "Flownet purpose"
+  - "Flownet benefits"
+  - "Reason to use Flownet"
+  - "Explain why Flownet was made"
+  - "I set up the same build configuration in every project"
+  - "Too much boilerplate around a small function"
 ---
 
 # Why does Flownet exist?

@@ -17,6 +17,13 @@ queries:
   - "How do I run a Flownet project as a system service?"
   - "How do I see which Flownet services are registered?"
   - "fservice --help"
+  - "fservice"
+  - "fservice manifest"
+  - "fservice register"
+  - "fservice list"
+  - "Service manifest"
+  - "System service"
+  - "Keep a program running in the background"
 ---
 
 # What is `fservice`?

@@ -16,6 +16,10 @@ queries:
   - "What does Flownet generate from one function?"
   - "Flownet example"
   - "Show me what Flownet does"
+  - "Library, CLI, HTTP and MCP from one function"
+  - "Flownet outputs"
+  - "Flownet demo"
+  - "One function, many entry points"
 ---
 
 # What one function becomes after a build

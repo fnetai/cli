@@ -15,6 +15,12 @@ queries:
   - "Does Flownet generate BPMN?"
   - "Where is the BPMN file of a flow?"
   - "How do I visualise a Flownet flow?"
+  - "BPMN"
+  - "flows.bpmn"
+  - "--bpmn"
+  - "BPMN 2.0"
+  - "Generate a diagram of a flow"
+  - "fnet build did not create a bpmn file"
 ---
 
 # Get a BPMN diagram of a flow

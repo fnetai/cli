@@ -16,6 +16,11 @@ queries:
   - "How do I upgrade @fnet/cli?"
   - "How do my projects get new Flownet tooling?"
   - "Which version of the Flownet CLI do these documents describe?"
+  - "fnode --version"
+  - "Flownet version"
+  - "brew upgrade fnet"
+  - "Update Flownet"
+  - "My project still uses the old tooling after I updated the CLI"
 ---
 
 # Check and update the Flownet CLI

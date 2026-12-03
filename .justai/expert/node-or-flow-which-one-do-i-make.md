@@ -16,6 +16,10 @@ queries:
   - "fnode.yml or fnet.yml?"
   - "When do I need a flow instead of a function?"
   - "Can a flow call a node?"
+  - "fnode vs fnet"
+  - "Node or flow"
+  - "Choose between a node and a flow"
+  - "I am not sure whether my project should be a node or a flow"
 ---
 
 # Node or flow: which one do I make?

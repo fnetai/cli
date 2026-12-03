@@ -17,6 +17,14 @@ queries:
   - "How do I set a variable in a flow?"
   - "Nested mappings are not allowed in compact mappings"
   - "How do I return an object from a flow?"
+  - "v::"
+  - "e::"
+  - "assign step"
+  - "return step"
+  - "Flow variables"
+  - "Flow expressions"
+  - "Return an object from a flow"
+  - "The project does not load after I added an e:: expression"
 ---
 
 # What do `v::` and `e::` mean in a flow?

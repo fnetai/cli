@@ -17,6 +17,12 @@ queries:
   - "What are params in a flow?"
   - "What do args and result mean in a call step?"
   - "Where do I write the function a flow calls?"
+  - "call step"
+  - "call, args, result"
+  - "params"
+  - "src/make-greeting.js"
+  - "Call a local function from a flow"
+  - "fnet build created an empty file in src"
 ---
 
 # Call a function from a flow

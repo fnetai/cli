@@ -18,6 +18,12 @@ queries:
   - "What does fnode create generate?"
   - "How do I pass arguments to a Flownet node?"
   - "How do I run a node without building it every time?"
+  - "fnode create --name hello"
+  - "fnode cli:dev"
+  - "Create a node project"
+  - "Getting started with a node"
+  - "--vscode false"
+  - "VS Code opens when I create a project"
 ---
 
 # Create your first node

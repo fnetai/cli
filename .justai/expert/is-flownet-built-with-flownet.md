@@ -15,6 +15,10 @@ queries:
   - "What are the kernel nodes of Flownet?"
   - "Which nodes does the Flownet CLI itself use?"
   - "Are @fnet/yaml and @fnet/shell-flow Flownet nodes?"
+  - "Kernel nodes"
+  - "Flownet self-hosting"
+  - "@fnet/yaml and @fnet/shell-flow inside the CLI"
+  - "Name the nodes the CLI runs on"
 ---
 
 # Is Flownet built with Flownet?

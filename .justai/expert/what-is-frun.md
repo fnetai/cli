@@ -18,6 +18,12 @@ queries:
   - "How do I see what commands a Flownet project has?"
   - "How do I run the build or test of a Flownet project?"
   - "What is the commands section of a Flownet project?"
+  - "frun"
+  - "frun --list"
+  - "Command groups"
+  - "commands: section"
+  - "List the commands of a project"
+  - "I opened a Flownet project and do not know how to build it"
 ---
 
 # What is `frun`?

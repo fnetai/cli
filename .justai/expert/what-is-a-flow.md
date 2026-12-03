@@ -15,6 +15,11 @@ queries:
   - "What does a flow look like?"
   - "What is fnet/flows.yaml?"
   - "What is an fnet project?"
+  - "Flownet flow"
+  - "Flow definition"
+  - "flows.yaml example"
+  - "main flow"
+  - "Show a minimal flow"
 ---
 
 # What is a flow?

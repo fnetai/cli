@@ -16,6 +16,11 @@ queries:
   - "What are the Layers in Flownet?"
   - "What do I write and what does Flownet generate?"
   - "Core and Layers explained"
+  - "Core vs Layers"
+  - "Core and Layers definition"
+  - "Explain Core and Layers"
+  - "Which part of a project is generated"
+  - "Layers: entry points, build, package, delivery"
 ---
 
 # What is Core and what are Layers?

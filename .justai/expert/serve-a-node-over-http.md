@@ -17,6 +17,12 @@ queries:
   - "Unknown CLI mode: http"
   - "Which URL does a Flownet node answer on?"
   - "How do I set the port of a Flownet HTTP server?"
+  - "HTTP mode"
+  - "features.cli.http.enabled"
+  - "--cli-port"
+  - "POST /hello"
+  - "Serve a node as an API"
+  - "REST endpoint from a function"
 ---
 
 # Serve a node over HTTP

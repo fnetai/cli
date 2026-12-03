@@ -17,6 +17,13 @@ queries:
   - "What is ~/.fnet/bin?"
   - "How do I see which Flownet binaries are installed?"
   - "fbin --help"
+  - "fbin"
+  - "fbin compile"
+  - "fbin install"
+  - "fbin list"
+  - "~/.fnet/bin"
+  - "Flownet binary management"
+  - "List installed binaries"
 ---
 
 # What is `fbin`?

@@ -19,6 +19,11 @@ queries:
   - "npm install -g @fnet/cli"
   - "Do I need Node.js or Bun for Flownet?"
   - "fnode: command not found"
+  - "Install Flownet"
+  - "Flownet installation"
+  - "brew tap fnetai/tap"
+  - "bun install -g @fnet/cli"
+  - "fnet: command not found"
 ---
 
 # Install the Flownet CLI

@@ -17,6 +17,11 @@ queries:
   - "fnode compile"
   - "Where is the compiled binary of a Flownet project?"
   - "How do I install my Flownet tool so I can run it by name?"
+  - "Standalone executable"
+  - ".workspace/.bin"
+  - "fnode cli:install"
+  - "Compile a node to a binary"
+  - "Run my tool without the project folder"
 ---
 
 # Compile a project to a single binary

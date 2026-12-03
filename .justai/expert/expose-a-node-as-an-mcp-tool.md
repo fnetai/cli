@@ -18,6 +18,11 @@ queries:
   - "Unknown CLI mode: mcp"
   - "How does an AI assistant call my Flownet node?"
   - "What is the name of the MCP tool of a Flownet project?"
+  - "MCP mode"
+  - "features.cli.mcp.enabled"
+  - "MCP server over stdio"
+  - "Make an MCP tool from a function"
+  - "Tool for an AI assistant"
 ---
 
 # Expose a node as an MCP tool

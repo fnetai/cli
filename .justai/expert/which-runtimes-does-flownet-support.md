@@ -17,6 +17,11 @@ queries:
   - "Does Flownet support Bun?"
   - "How do I choose the runtime of a Flownet project?"
   - "Where is the runtime of a project set?"
+  - "Flownet runtimes"
+  - "--runtime bun"
+  - "--runtime python"
+  - "s::runtime.type"
+  - "Create a node with the Bun runtime"
 ---
 
 # Which runtimes does Flownet support?

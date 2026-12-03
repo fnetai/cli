@@ -16,6 +16,13 @@ queries:
   - "What is the @fnet scope on npm?"
   - "What is the fnet folder in my project?"
   - "What is ~/.fnet?"
+  - "fnet"
+  - "fnet meaning"
+  - "fnet vs Flownet"
+  - "@fnet npm scope"
+  - "fnetai GitHub organisation"
+  - "~/.fnet folder"
+  - "Explain the name fnet"
 ---
 
 # What does `fnet` mean?

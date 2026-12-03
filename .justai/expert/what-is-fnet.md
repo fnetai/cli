@@ -16,6 +16,10 @@ queries:
   - "fnet --help"
   - "Which command builds a Flownet flow?"
   - "Which command runs a Flownet flow?"
+  - "fnet command"
+  - "fnet commands"
+  - "fnet create build cli deploy"
+  - "List the fnet subcommands"
 ---
 
 # What is `fnet`?

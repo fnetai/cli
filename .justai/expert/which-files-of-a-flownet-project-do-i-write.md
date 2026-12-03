@@ -17,6 +17,11 @@ queries:
   - "Where does my code go in a Flownet project?"
   - "What is the fnet folder in a project?"
   - "Which files do I commit in a Flownet project?"
+  - "Flownet project structure"
+  - "Project layout"
+  - "src/index.js, fnode.yml, fnet/targets.yaml"
+  - "Show the files of a new project"
+  - ".workspace in .gitignore"
 ---
 
 # Which files of a Flownet project do I write?

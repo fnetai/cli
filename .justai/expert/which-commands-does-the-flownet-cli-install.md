@@ -20,6 +20,11 @@ queries:
   - "What are fnode, fnet, frun, fbin and fservice?"
   - "What is the difference between fnode, fnet and frun?"
   - "Which Flownet command do I use for what?"
+  - "fnode fnet frun fbin fservice"
+  - "Flownet CLI commands list"
+  - "Five commands"
+  - "List the Flownet commands"
+  - "I do not know which Flownet command to use"
 ---
 
 # Which commands does the Flownet CLI install?

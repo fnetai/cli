@@ -17,6 +17,11 @@ queries:
   - "My change in .workspace disappeared after a build"
   - "Where is the build output of a Flownet project?"
   - "Can I delete .workspace?"
+  - ".workspace"
+  - "Generated files"
+  - "node_modules in .workspace"
+  - "Explain the .workspace folder"
+  - "I edited package.json in .workspace and the change is gone"
 ---
 
 # What is the `.workspace` folder?

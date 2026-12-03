@@ -16,6 +16,10 @@ queries:
   - "fnode --help"
   - "Which command builds a Flownet node?"
   - "Which command runs a Flownet node?"
+  - "fnode"
+  - "fnode commands"
+  - "fnode create build cli deploy"
+  - "List the fnode subcommands"
 ---
 
 # What is `fnode`?

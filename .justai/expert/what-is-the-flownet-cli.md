@@ -16,6 +16,11 @@ queries:
   - "What is the purpose of the Flownet CLI?"
   - "What does the Flownet CLI do?"
   - "Do I need the CLI to use Flownet?"
+  - "@fnet/cli"
+  - "Flownet CLI"
+  - "fnet CLI purpose"
+  - "Flownet command line tool"
+  - "Describe the Flownet CLI"
 ---
 
 # What is the Flownet CLI?

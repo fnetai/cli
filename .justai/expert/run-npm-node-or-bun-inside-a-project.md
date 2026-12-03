@@ -17,6 +17,10 @@ queries:
   - "fnode bun"
   - "Should I cd into .workspace?"
   - "Where is node_modules in a Flownet project?"
+  - "Passthrough commands"
+  - "fnode npm ls"
+  - "Run a script in the workspace"
+  - "There is no node_modules in my project folder"
 ---
 
 # Run npm, node or bun inside a project

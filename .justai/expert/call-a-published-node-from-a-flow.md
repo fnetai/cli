@@ -16,6 +16,11 @@ queries:
   - "call: npm:"
   - "Do I need to install a package before a flow calls it?"
   - "How do I reuse a Flownet node in a flow?"
+  - "call: npm:@fnet/yaml"
+  - "npm: protocol"
+  - "Use an npm package in a flow"
+  - "Call a node from a flow"
+  - "The dependency was added without an install"
 ---
 
 # Call a published node from a flow

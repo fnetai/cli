@@ -17,6 +17,11 @@ queries:
   - "How do I run a Flownet flow?"
   - "Flownet flow hello world"
   - "What is the main flow?"
+  - "fnet create --name hello-flow"
+  - "fnet cli"
+  - "fnet build"
+  - "Create a flow project"
+  - "Getting started with a flow"
 ---
 
 # Create your first flow

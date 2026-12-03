@@ -15,6 +15,11 @@ queries:
   - "What does a node look like?"
   - "What is in src/index.js of a node?"
   - "What is an fnode project?"
+  - "Flownet node"
+  - "Node definition"
+  - "Node project"
+  - "One default export function"
+  - "Show a minimal node"
 ---
 
 # What is a node?
