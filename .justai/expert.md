@@ -78,7 +78,9 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | Document | Holds |
 | --- | --- |
 | `which-files-of-a-flownet-project-do-i-write.md` | the layout of a node and a flow project |
-| `what-is-the-workspace-folder.md` | the generated folder |
+| `what-is-the-workspace-folder.md` | the generated folder and its contents |
+| `what-is-the-workspace-folder-for.md` | its two jobs, and why it is apart from your files |
+| `is-it-safe-to-delete-the-workspace-folder.md` | why a delete loses nothing, what a rebuild restores |
 | `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
 

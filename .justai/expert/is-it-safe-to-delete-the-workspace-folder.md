@@ -1,0 +1,91 @@
+---
+tags:
+  - flownet
+  - workspace
+  - layers
+  - build
+
+summary: |
+  Yes. Nothing in `.workspace/` is an original: every file there is generated from the files
+  you write, and `fnode build` or `fnet build` writes it again. The build itself clears most
+  of the folder each time it runs. A delete costs only the time of the next build.
+
+queries:
+  # Questions
+  - "Is it safe to delete .workspace?"
+  - "Can I delete .workspace?"
+  - "Why is deleting the .workspace folder safe?"
+  - "What happens when I delete the .workspace folder?"
+  - "How do I get .workspace back?"
+  - "Do I lose anything when I delete .workspace?"
+  - "Does a build delete the files in .workspace?"
+
+  # Noun/keyword phrases
+  - "Delete .workspace"
+  - "rm -rf .workspace"
+  - "Clean build"
+  - "Reset the workspace"
+  - "Regenerate .workspace"
+  - "Disposable folder"
+
+  # Imperative/task forms
+  - "Delete the .workspace folder"
+  - "Rebuild a project from scratch"
+  - "Reset a workspace that looks wrong"
+  - "Clean a Flownet project"
+  - "Recreate .workspace after deleting it"
+
+  # Symptoms
+  - "I deleted .workspace by mistake"
+  - "fnode cli prints nothing after I deleted .workspace"
+  - "My compiled binary is gone after deleting .workspace"
+  - "A dependency has a newer version after I deleted .workspace"
+---
+
+# Is it safe to delete `.workspace`?
+
+Yes.
+
+```bash
+rm -rf .workspace
+fnode build          # fnet build in a flow project
+```
+
+The folder is back. Your files are untouched.
+
+## Why it is safe
+
+- **Nothing in it is an original.** Every file there comes from three things: the files you
+  write, the tags of the build, and the CLI. None of the three is kept in `.workspace/`.
+- **The build does it anyway.** Each `fnode build` and `fnet build` first removes everything
+  in the folder except `node_modules/`, `.bin/`, `.cache/`, `.dev/` and `.conda/`, then
+  writes the files again.
+- **What has to last is not stored there.** A deploy writes the new version number to
+  `fnet/targets.yaml`, beside your files.
+
+## What a delete costs
+
+| Gone | Comes back with |
+| --- | --- |
+| the generated files and `dist/` | `fnode build` |
+| `node_modules/` | the same build; it installs the dependencies again |
+| `.bin/<name>` | `fnode cli:compile` |
+
+The lock file is in the workspace too. After a delete the dependencies are resolved again, so
+one of them can come back in a newer version that its range allows.
+
+## Until the next build
+
+Commands that run inside the workspace have nothing to run. `fnode cli` ends without printing
+anything. Build first.
+
+## When to do it
+
+When the workspace looks wrong and you want to rule it out: delete it, build, and what you see
+comes from your files alone.
+
+## Related
+
+- `what-is-the-workspace-folder.md`
+- `what-is-the-workspace-folder-for.md`
+- `build-a-node-and-run-the-built-program.md`
