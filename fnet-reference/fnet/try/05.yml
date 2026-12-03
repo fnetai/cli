@@ -1,0 +1,25 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - onerror
+    - short-form
+  queries:
+    - What is onerror?
+    - Is there a short form of try/except?
+    - How to handle the error of a single step?
+
+main:
+  steps:
+    - parse-config:
+        call: use:e::JSON.parse
+        args:
+          - this is not JSON
+        result: config
+        onerror:  # same as try: this step, except: this branch
+          assign:
+            - config:
+                theme: default
+
+    - finish:
+        return: v::config

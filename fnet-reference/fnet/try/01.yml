@@ -1,0 +1,23 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - try
+    - except
+    - raise
+  queries:
+    - How to catch an error in a flow?
+    - What is try and except in flownet?
+    - Show me the simplest try/except example
+
+main:
+  steps:
+    - risky:
+        try:
+          raise: Something went wrong!
+        except:
+          assign:
+            - status: recovered
+
+    - finish:  # the flow continues after the except branch
+        return: v::status

@@ -1,0 +1,31 @@
+$meta:
+  subject: steps
+  tags:
+    - steps
+    - group
+    - next
+    - jump
+  queries:
+    - Can I jump out of a group of steps?
+    - Can next point to a step outside the group?
+    - How to leave nested steps early?
+
+main:
+  steps:
+    - check-order:
+        steps:
+          - load:
+              assign:
+                - inStock: false
+          - check-stock:
+              if::e::!v::inStock:
+                next: sold-out  # a step outside the group
+          - reserve:  # skipped
+              assign:
+                - reserved: true
+
+    - confirm:  # skipped
+        return: Order confirmed!
+
+    - sold-out:
+        return: Sorry, sold out!

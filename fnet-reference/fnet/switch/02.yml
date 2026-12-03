@@ -1,0 +1,34 @@
+$meta:
+  subject: switch
+  tags:
+    - conditional
+    - switch
+    - branch-body
+    - assign
+  queries:
+    - Can a switch branch do work itself?
+    - How to assign a different value in each switch branch?
+    - Where does the flow go after a switch branch?
+
+main:
+  steps:
+    - check-condition:
+        assign:
+          - score: 75
+
+    - set-grade:
+        switch:
+          - condition: e::v::score >= 90
+            assign:
+              - grade: A
+          - condition: e::v::score >= 70
+            assign:
+              - grade: B
+          - default:
+              assign:
+                - grade: C
+
+    - show-grade:  # every branch continues here
+        return:
+          score: v::score
+          grade: v::grade

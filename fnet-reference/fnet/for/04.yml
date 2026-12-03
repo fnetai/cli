@@ -1,0 +1,33 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - objects
+    - property
+  queries:
+    - How to loop over a list of objects?
+    - How to read a property of the loop item?
+    - Show me a for loop over objects
+
+main:
+  steps:
+    - setup:
+        assign:
+          - users:
+              - name: John
+                age: 30
+              - name: Jane
+                age: 25
+          - lines: e::[]
+
+    - describe-users:
+        for:
+          in: v::users
+          as: user
+          steps:
+            - describe:
+                assign:
+                  - lines: e::[...v::lines, `${for::user.name} is ${for::user.age}`]
+
+    - finish:
+        return: v::lines

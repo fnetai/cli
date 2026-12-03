@@ -1,0 +1,27 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - try
+    - except
+    - error-message
+  queries:
+    - How to read the error message in except?
+    - What is e::error?
+    - How to return the message of a caught error?
+
+main:
+  steps:
+    - risky:
+        try:
+          call: use:e::JSON.parse
+          args:
+            - this is not JSON
+        except:
+          assign:
+            - message: e::error.message
+
+    - finish:
+        return:
+          caught: true
+          message: v::message
