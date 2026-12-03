@@ -11,19 +11,29 @@ summary: |
   expression that builds an object must be quoted.
 
 queries:
+  # Questions
   - "What do v:: and e:: mean in a flow?"
   - "How do I read a variable in a flow?"
   - "How do I write an expression in a flow?"
   - "How do I set a variable in a flow?"
-  - "Nested mappings are not allowed in compact mappings"
   - "How do I return an object from a flow?"
+
+  # Noun/keyword phrases
   - "v::"
   - "e::"
   - "assign step"
   - "return step"
   - "Flow variables"
   - "Flow expressions"
+
+  # Imperative/task forms
   - "Return an object from a flow"
+  - "Read a variable in a flow"
+  - "Write an expression in a flow"
+  - "Set a variable with assign"
+
+  # Symptoms
+  - "Nested mappings are not allowed in compact mappings"
   - "The project does not load after I added an e:: expression"
 ---
 

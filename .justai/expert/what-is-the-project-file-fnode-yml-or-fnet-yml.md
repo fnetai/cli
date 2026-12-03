@@ -11,19 +11,27 @@ summary: |
   project.
 
 queries:
+  # Questions
   - "What is fnode.yml?"
   - "What is fnet.yml?"
   - "What is the project file of a Flownet project?"
   - "What goes in fnode.yml?"
   - "What do s:: and g:: mean in my project file?"
   - "How do I switch a feature on in a Flownet project?"
+
+  # Noun/keyword phrases
   - "fnode.yml"
   - "fnet.yml"
   - "Project file"
   - "features section"
   - "s::runtime.type: node"
   - "flows: g::file://./fnet/flows.yaml"
+
+  # Imperative/task forms
   - "Show the project file of a new project"
+  - "Understand the project file"
+  - "Switch a feature on in the project file"
+  - "Read a new fnode.yml"
 ---
 
 # What is the project file (`fnode.yml` or `fnet.yml`)?

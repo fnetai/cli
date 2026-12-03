@@ -10,16 +10,23 @@ summary: |
   project, builds it, runs it and deploys it.
 
 queries:
+  # Questions
   - "What is fnode?"
   - "What does fnode do?"
   - "What is the fnode command for?"
-  - "fnode --help"
   - "Which command builds a Flownet node?"
   - "Which command runs a Flownet node?"
+
+  # Noun/keyword phrases
+  - "fnode --help"
   - "fnode"
   - "fnode commands"
   - "fnode create build cli deploy"
+
+  # Imperative/task forms
   - "List the fnode subcommands"
+  - "Understand what the fnode command does"
+  - "Build and run a node project"
 ---
 
 # What is `fnode`?

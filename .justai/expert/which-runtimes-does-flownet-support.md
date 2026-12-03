@@ -12,16 +12,23 @@ summary: |
   written in the project file.
 
 queries:
+  # Questions
   - "Which runtimes does Flownet support?"
   - "Can I write a Flownet node in Python?"
   - "Does Flownet support Bun?"
   - "How do I choose the runtime of a Flownet project?"
   - "Where is the runtime of a project set?"
+
+  # Noun/keyword phrases
   - "Flownet runtimes"
   - "--runtime bun"
   - "--runtime python"
   - "s::runtime.type"
+
+  # Imperative/task forms
   - "Create a node with the Bun runtime"
+  - "Choose the runtime of a project"
+  - "Learn which runtimes a node can use"
 ---
 
 # Which runtimes does Flownet support?

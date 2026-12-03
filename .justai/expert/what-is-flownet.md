@@ -11,16 +11,25 @@ summary: |
   points, the package, the delivery.
 
 queries:
+  # Questions
   - "What is Flownet?"
   - "What does Flownet do?"
+  - "Is Flownet a framework?"
+
+  # Noun/keyword phrases
   - "Flownet in one sentence"
   - "Flownet overview"
-  - "Is Flownet a framework?"
-  - "Explain Flownet to someone who has never seen it"
   - "Flownet"
   - "Flownet framework"
   - "Flownet definition"
+
+  # Imperative/task forms
+  - "Explain Flownet to someone who has never seen it"
   - "Describe Flownet briefly"
+  - "Understand what Flownet is"
+  - "Learn the basic idea of Flownet"
+
+  # Symptoms
   - "I have never heard of Flownet"
 ---
 

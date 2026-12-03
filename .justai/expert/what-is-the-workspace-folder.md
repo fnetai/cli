@@ -11,16 +11,25 @@ summary: |
   again on every build, so it is never edited and never committed.
 
 queries:
+  # Questions
   - "What is the .workspace folder?"
   - "Can I edit files in .workspace?"
   - "Should I commit .workspace?"
-  - "My change in .workspace disappeared after a build"
   - "Where is the build output of a Flownet project?"
   - "Can I delete .workspace?"
+
+  # Noun/keyword phrases
   - ".workspace"
   - "Generated files"
   - "node_modules in .workspace"
+
+  # Imperative/task forms
   - "Explain the .workspace folder"
+  - "Understand the .workspace folder"
+  - "Change what is generated in .workspace"
+
+  # Symptoms
+  - "My change in .workspace disappeared after a build"
   - "I edited package.json in .workspace and the change is gone"
 ---
 

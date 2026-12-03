@@ -11,17 +11,24 @@ summary: |
   it.
 
 queries:
+  # Questions
   - "How do I turn a Flownet project into a binary?"
   - "How do I compile a Flownet node to an executable?"
-  - "fnode cli:compile"
-  - "fnode compile"
   - "Where is the compiled binary of a Flownet project?"
   - "How do I install my Flownet tool so I can run it by name?"
+
+  # Noun/keyword phrases
+  - "fnode cli:compile"
+  - "fnode compile"
   - "Standalone executable"
   - ".workspace/.bin"
   - "fnode cli:install"
+
+  # Imperative/task forms
   - "Compile a node to a binary"
   - "Run my tool without the project folder"
+  - "Make a standalone executable from a node"
+  - "Install my tool so that it runs by name"
 ---
 
 # Compile a project to a single binary

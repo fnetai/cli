@@ -11,17 +11,25 @@ summary: |
   it.
 
 queries:
+  # Questions
   - "How do I create my first Flownet flow?"
-  - "fnet create"
   - "What does fnet create generate?"
   - "How do I run a Flownet flow?"
-  - "Flownet flow hello world"
   - "What is the main flow?"
+
+  # Noun/keyword phrases
+  - "fnet create"
+  - "Flownet flow hello world"
   - "fnet create --name hello-flow"
   - "fnet cli"
   - "fnet build"
-  - "Create a flow project"
   - "Getting started with a flow"
+
+  # Imperative/task forms
+  - "Create a flow project"
+  - "Start a new flow project"
+  - "Run a flow from the command line"
+  - "Understand the main flow"
 ---
 
 # Create your first flow

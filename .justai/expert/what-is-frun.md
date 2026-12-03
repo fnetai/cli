@@ -12,17 +12,27 @@ summary: |
   groups.
 
 queries:
+  # Questions
   - "What is frun?"
   - "What does frun do?"
   - "What is the frun command for?"
   - "How do I see what commands a Flownet project has?"
   - "How do I run the build or test of a Flownet project?"
   - "What is the commands section of a Flownet project?"
+
+  # Noun/keyword phrases
   - "frun"
   - "frun --list"
   - "Command groups"
   - "commands: section"
+
+  # Imperative/task forms
   - "List the commands of a project"
+  - "Run a command group"
+  - "Understand what frun is for"
+  - "Find out how a project is built and tested"
+
+  # Symptoms
   - "I opened a Flownet project and do not know how to build it"
 ---
 

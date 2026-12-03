@@ -10,16 +10,25 @@ summary: |
   `npm ls` inside `.workspace/`. You do not `cd` into the workspace.
 
 queries:
+  # Questions
   - "How do I run npm inside a Flownet project?"
   - "How do I run a script in the workspace?"
+  - "Should I cd into .workspace?"
+  - "Where is node_modules in a Flownet project?"
+
+  # Noun/keyword phrases
   - "fnode npm"
   - "fnode node"
   - "fnode bun"
-  - "Should I cd into .workspace?"
-  - "Where is node_modules in a Flownet project?"
   - "Passthrough commands"
   - "fnode npm ls"
+
+  # Imperative/task forms
   - "Run a script in the workspace"
+  - "Run npm inside .workspace without cd"
+  - "List the dependencies of a project"
+
+  # Symptoms
   - "There is no node_modules in my project folder"
 ---
 

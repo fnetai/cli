@@ -10,16 +10,23 @@ summary: |
   subcommands as `fnode`: create, build, run, deploy.
 
 queries:
+  # Questions
   - "What is the fnet command?"
   - "What does fnet do?"
   - "What is the fnet command for?"
-  - "fnet --help"
   - "Which command builds a Flownet flow?"
   - "Which command runs a Flownet flow?"
+
+  # Noun/keyword phrases
+  - "fnet --help"
   - "fnet command"
   - "fnet commands"
   - "fnet create build cli deploy"
+
+  # Imperative/task forms
   - "List the fnet subcommands"
+  - "Understand what the fnet command does"
+  - "Build and run a flow project"
 ---
 
 # What is `fnet`?

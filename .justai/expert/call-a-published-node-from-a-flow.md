@@ -11,15 +11,24 @@ summary: |
   step: the build sees the call and adds the package as a dependency.
 
 queries:
+  # Questions
   - "How does a flow call an npm package?"
   - "How do I use a published node in a flow?"
-  - "call: npm:"
   - "Do I need to install a package before a flow calls it?"
   - "How do I reuse a Flownet node in a flow?"
+
+  # Noun/keyword phrases
+  - "call: npm:"
   - "call: npm:@fnet/yaml"
   - "npm: protocol"
+
+  # Imperative/task forms
   - "Use an npm package in a flow"
   - "Call a node from a flow"
+  - "Reuse a published node in a flow"
+  - "Understand the npm: call"
+
+  # Symptoms
   - "The dependency was added without an install"
 ---
 

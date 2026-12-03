@@ -11,15 +11,24 @@ summary: |
   publish step again for every tool it makes.
 
 queries:
+  # Questions
   - "Who is Flownet for?"
   - "Why should an AI agent use Flownet?"
   - "Is Flownet made for AI agents?"
   - "Can an agent build tools with Flownet?"
+
+  # Noun/keyword phrases
   - "Flownet and AI agents"
   - "Flownet for AI agents"
   - "Flownet for developers"
   - "Flownet audience"
+
+  # Imperative/task forms
   - "Describe who should use Flownet"
+  - "Understand who Flownet is made for"
+  - "Learn why agents use Flownet"
+
+  # Symptoms
   - "An agent sets up bundling and publishing again for every tool it makes"
 ---
 

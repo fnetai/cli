@@ -14,16 +14,25 @@ summary: |
   `fservice` for system services.
 
 queries:
+  # Questions
   - "Which commands does Flownet install?"
   - "How many CLIs does Flownet have?"
   - "What are the Flownet CLI commands?"
   - "What are fnode, fnet, frun, fbin and fservice?"
   - "What is the difference between fnode, fnet and frun?"
   - "Which Flownet command do I use for what?"
+
+  # Noun/keyword phrases
   - "fnode fnet frun fbin fservice"
   - "Flownet CLI commands list"
   - "Five commands"
+
+  # Imperative/task forms
   - "List the Flownet commands"
+  - "Understand the five Flownet commands"
+  - "Pick the right Flownet command"
+
+  # Symptoms
   - "I do not know which Flownet command to use"
 ---
 

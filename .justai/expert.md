@@ -11,11 +11,23 @@ summary: |
   question. Each line below names one document and what it holds.
 
 queries:
+  # Questions
   - "What is the fnetai/cli repo?"
   - "Where do I start with Flownet?"
   - "Where is the Flownet getting started guide?"
   - "Which documents introduce Flownet?"
+
+  # Noun/keyword phrases
   - "Index of the Flownet CLI documents"
+  - "fnetai/cli"
+  - "Flownet documentation"
+  - "Flownet getting started"
+  - "Flownet basics"
+
+  # Imperative/task forms
+  - "Start learning Flownet"
+  - "Find the document for a Flownet topic"
+  - "List the documents of the Flownet CLI repo"
 ---
 
 # Flownet CLI

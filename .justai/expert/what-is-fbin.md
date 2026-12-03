@@ -11,11 +11,14 @@ summary: |
   anywhere.
 
 queries:
+  # Questions
   - "What is fbin?"
   - "What does fbin do?"
   - "What is the fbin command for?"
   - "What is ~/.fnet/bin?"
   - "How do I see which Flownet binaries are installed?"
+
+  # Noun/keyword phrases
   - "fbin --help"
   - "fbin"
   - "fbin compile"
@@ -23,7 +26,11 @@ queries:
   - "fbin list"
   - "~/.fnet/bin"
   - "Flownet binary management"
+
+  # Imperative/task forms
   - "List installed binaries"
+  - "Understand what fbin is for"
+  - "Compile and install a binary"
 ---
 
 # What is `fbin`?
