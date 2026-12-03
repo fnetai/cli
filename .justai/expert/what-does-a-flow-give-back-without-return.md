@@ -16,6 +16,7 @@ queries:
   - "What does a flow give back without a return?"
   - "What does a flow return when no step returns?"
   - "Why does my flow print nothing?"
+  - "Is a return in a module or a parallel branch the result of the flow?"
 
   # Noun/keyword phrases
   - "Flow without return"
@@ -55,6 +56,9 @@ main:
 | as a library | `undefined` from `run()` |
 | from another flow | `undefined` as the `result` of the call |
 
+A `return` inside a module or a branch of `parallel` does not count. It ends only that
+module or branch, and its value is not the result of the flow.
+
 If `fnet cli` prints nothing, look for the step that should return: a variable set with
 `assign` is not a result until a step returns it.
 
@@ -66,4 +70,5 @@ If `fnet cli` prints nothing, look for the step that should return: a variable s
 ## Related
 
 - `what-does-return-do-in-a-flow.md`
+- `does-return-end-the-whole-flow.md`
 - `read-the-value-a-called-flow-returned.md`
