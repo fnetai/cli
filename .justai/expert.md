@@ -102,6 +102,14 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
 | `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn` |
 
+## Writing knowledge for Flownet
+
+| Document | Holds |
+| --- | --- |
+| `what-is-a-flownet-expert-document.md` | the `.justai` folder and the shape of a document |
+| `what-is-a-query-in-an-expert-document.md` | a query as a door; why it is not a question |
+| `write-the-queries-of-an-expert-document.md` | the groups and the rules of `queries:` |
+
 ## Elsewhere
 
 - The syntax of project files (`s::`, `t::`, `g::`): the documents of `fnetai/yaml`.
