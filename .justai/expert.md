@@ -8,7 +8,7 @@ tags:
 summary: |
   The index for the Flownet CLI repo (`fnetai/cli`, package `@fnet/cli`) and the place where
   the first questions about Flownet are answered. Every document is short and answers one
-  question. Each line below names one document and its question.
+  question. Each line below names one document and what it holds.
 
 queries:
   - "What is the fnetai/cli repo?"
@@ -28,67 +28,67 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 
 ## What Flownet is
 
-| Document | Question |
+| Document | Holds |
 | --- | --- |
-| `what-is-flownet.md` | What is Flownet? |
-| `what-is-core-and-what-are-layers.md` | What is Core, what are Layers? |
-| `why-does-flownet-exist.md` | Why does it exist? |
-| `who-is-flownet-for.md` | Who is it for? Why agents? |
-| `what-one-function-becomes-after-a-build.md` | What do I get from one function? |
-| `is-flownet-built-with-flownet.md` | Is Flownet built with Flownet? |
-| `what-does-fnet-mean.md` | What does `fnet` mean? |
+| `what-is-flownet.md` | the short definition |
+| `what-is-core-and-what-are-layers.md` | the two halves of a project |
+| `why-does-flownet-exist.md` | the problem it takes over |
+| `who-is-flownet-for.md` | developers and agents |
+| `what-one-function-becomes-after-a-build.md` | library, command line, HTTP, MCP from one function |
+| `is-flownet-built-with-flownet.md` | the nodes the CLI itself runs on |
+| `what-does-fnet-mean.md` | the short name and where it appears |
 
 ## Nodes and flows
 
-| Document | Question |
+| Document | Holds |
 | --- | --- |
-| `what-is-a-node.md` | What is a node? |
-| `what-is-a-flow.md` | What is a flow? |
-| `node-or-flow-which-one-do-i-make.md` | Which one do I make? |
-| `which-runtimes-does-flownet-support.md` | Which runtimes? |
+| `what-is-a-node.md` | one function as a project |
+| `what-is-a-flow.md` | steps in YAML |
+| `node-or-flow-which-one-do-i-make.md` | choosing between the two |
+| `which-runtimes-does-flownet-support.md` | node, bun, python |
 
 ## The CLI
 
-| Document | Question |
+| Document | Holds |
 | --- | --- |
-| `what-is-the-flownet-cli.md` | What is the Flownet CLI? |
-| `which-commands-does-the-flownet-cli-install.md` | Which commands does it install? |
-| `what-is-fnode.md` | What is `fnode`? |
-| `what-is-fnet.md` | What is `fnet`? |
-| `what-is-frun.md` | What is `frun`? |
-| `what-is-fbin.md` | What is `fbin`? |
-| `what-is-fservice.md` | What is `fservice`? |
-| `install-the-flownet-cli.md` | How do I install it? |
-| `check-and-update-the-flownet-cli.md` | Which version do I have, how do I update? |
+| `what-is-the-flownet-cli.md` | the package `@fnet/cli` and its purpose |
+| `which-commands-does-the-flownet-cli-install.md` | the five commands, one line each |
+| `what-is-fnode.md` | the command for node projects |
+| `what-is-fnet.md` | the command for flow projects |
+| `what-is-frun.md` | the runner of command groups |
+| `what-is-fbin.md` | binaries in `~/.fnet/bin` |
+| `what-is-fservice.md` | system services |
+| `install-the-flownet-cli.md` | Homebrew, npm, Bun |
+| `check-and-update-the-flownet-cli.md` | version and update |
 
 ## A project
 
-| Document | Question |
+| Document | Holds |
 | --- | --- |
-| `which-files-of-a-flownet-project-do-i-write.md` | Which files are mine? |
-| `what-is-the-workspace-folder.md` | What is `.workspace`? |
-| `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | What is the project file? |
-| `run-npm-node-or-bun-inside-a-project.md` | How do I run a tool in the workspace? |
+| `which-files-of-a-flownet-project-do-i-write.md` | the layout of a node and a flow project |
+| `what-is-the-workspace-folder.md` | the generated folder |
+| `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
+| `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
 
 ## The first node
 
-| Document | Question |
+| Document | Holds |
 | --- | --- |
-| `create-your-first-node.md` | How do I create and run a node? |
-| `build-a-node-and-run-the-built-program.md` | How do I build it? |
-| `serve-a-node-over-http.md` | How do I serve it over HTTP? |
-| `expose-a-node-as-an-mcp-tool.md` | How do I make it an MCP tool? |
-| `compile-a-project-to-a-single-binary.md` | How do I make it a binary? |
+| `create-your-first-node.md` | `fnode create`, the function, `fnode cli:dev` |
+| `build-a-node-and-run-the-built-program.md` | `fnode build`, `fnode cli`, the output folders |
+| `serve-a-node-over-http.md` | the HTTP mode |
+| `expose-a-node-as-an-mcp-tool.md` | the MCP mode |
+| `compile-a-project-to-a-single-binary.md` | `fnode cli:compile` |
 
 ## The first flow
 
-| Document | Question |
+| Document | Holds |
 | --- | --- |
-| `create-your-first-flow.md` | How do I create and run a flow? |
-| `call-a-function-from-a-flow.md` | How does a flow call a function? |
-| `call-a-published-node-from-a-flow.md` | How does a flow call a published node? |
-| `what-do-v-and-e-mean-in-a-flow.md` | What do `v::` and `e::` mean? |
-| `get-a-bpmn-diagram-of-a-flow.md` | How do I get a diagram? |
+| `create-your-first-flow.md` | `fnet create`, the `main` flow, `fnet cli` |
+| `call-a-function-from-a-flow.md` | `call`, `args`, `result`, `params` |
+| `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
+| `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
+| `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn` |
 
 ## Elsewhere
 
