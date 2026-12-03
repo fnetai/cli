@@ -53,5 +53,7 @@ features:
 
 ## Related
 
+- `keep-a-javascript-and-a-python-core-in-one-node.md`
+- `what-is-a-reference-core.md`
 - `what-is-the-project-file-fnode-yml-or-fnet-yml.md`
 - `create-your-first-node.md`

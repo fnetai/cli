@@ -49,6 +49,7 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `why-does-flownet-ask-me-to-write-only-the-core.md` | one step and nine, in numbers and reasons |
 | `is-flownet-a-scaffolding-tool.md` | generated on every build, not once |
 | `why-templates-matter-for-ai-agents.md` | determinism, verification, speed, tokens, small and local models |
+| `what-is-a-reference-core.md` | a Core without Layers, and why it moves to another language |
 | `who-is-flownet-for.md` | developers and agents |
 | `what-one-function-becomes-after-a-build.md` | library, command line, HTTP, MCP from one function |
 | `is-flownet-built-with-flownet.md` | the nodes the CLI itself runs on |
@@ -62,6 +63,7 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `what-is-a-flow.md` | steps in YAML |
 | `node-or-flow-which-one-do-i-make.md` | choosing between the two |
 | `which-runtimes-does-flownet-support.md` | node, bun, python |
+| `keep-a-javascript-and-a-python-core-in-one-node.md` | `src/index.js` and `src/index.py` in one node, switched by a tag |
 
 ## The CLI
 
