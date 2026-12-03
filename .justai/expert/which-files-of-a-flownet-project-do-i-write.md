@@ -1,0 +1,51 @@
+---
+tags:
+  - flownet
+  - project
+  - core
+  - structure
+
+summary: |
+  In a node project you write `src/index.js`, `fnode.yml` and `fnet/targets.yaml`. In a flow
+  project you write `fnet/flows.yaml`, the functions in `src/`, `fnet.yml` and
+  `fnet/targets.yaml`. Everything in `.workspace/` is generated.
+
+queries:
+  - "Which files of a Flownet project are mine?"
+  - "What is the structure of a Flownet project?"
+  - "What does a Flownet project look like?"
+  - "Where does my code go in a Flownet project?"
+  - "What is the fnet folder in a project?"
+  - "Which files do I commit in a Flownet project?"
+---
+
+# Which files of a Flownet project do I write?
+
+A node project:
+
+```text
+hello/
+|- src/index.js          your function
+|- fnode.yml             the project file
+|- fnet/targets.yaml     where it is published
+'- .workspace/           generated
+```
+
+A flow project:
+
+```text
+hello-flow/
+|- fnet/flows.yaml       your flow
+|- src/                  the functions the flow calls
+|- fnet.yml              the project file
+|- fnet/targets.yaml     where it is published
+'- .workspace/           generated
+```
+
+Commit everything except `.workspace/`. A new project already lists it in `.gitignore`.
+
+## Related
+
+- `what-is-the-workspace-folder.md`
+- `what-is-the-project-file-fnode-yml-or-fnet-yml.md`
+- `what-is-core-and-what-are-layers.md`

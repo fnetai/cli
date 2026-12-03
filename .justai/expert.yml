@@ -1,0 +1,10 @@
+# What this repo tells the Flownet expert about itself.
+#
+# Everything under .justai/ is synced by fnetai/expert-sync into the `flownet` dataset (the
+# action's default, so no `dataset:` line). The documents in .justai/expert/ answer the questions
+# of someone who meets Flownet for the first time, a developer or an agent: what it is, why it
+# exists, what to install, how to make a first node and a first flow.
+#
+# No extra sources are declared. The documents carry the examples themselves, each one run
+# with the Flownet CLI, so that a search returns one answer per question.
+sources: []

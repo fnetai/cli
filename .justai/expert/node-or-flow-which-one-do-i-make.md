@@ -1,0 +1,40 @@
+---
+tags:
+  - flownet
+  - node
+  - flow
+  - project-type
+
+summary: |
+  Make a node for one capability with a clear input and output. Make a flow when several
+  capabilities have to run in an order. If unsure, start with a node; a flow can call it later.
+
+queries:
+  - "Should I make a node or a flow?"
+  - "Node vs flow"
+  - "What is the difference between fnode and fnet?"
+  - "fnode.yml or fnet.yml?"
+  - "When do I need a flow instead of a function?"
+  - "Can a flow call a node?"
+---
+
+# Node or flow: which one do I make?
+
+- One capability with a clear input and output: a **node**.
+- Several capabilities that run in an order: a **flow**.
+- Not sure: a node. A flow can call it later.
+
+| | Node | Flow |
+| --- | --- | --- |
+| You write | `src/index.js` | `fnet/flows.yaml` and the functions it calls |
+| Project file | `fnode.yml` | `fnet.yml` |
+| Command | `fnode` | `fnet` |
+
+A flow does not replace nodes; it composes them. The logic stays in functions, the order of
+things is written in YAML.
+
+## Related
+
+- `what-is-a-node.md`
+- `what-is-a-flow.md`
+- `which-runtimes-does-flownet-support.md`
