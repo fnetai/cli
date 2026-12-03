@@ -104,6 +104,17 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
 | `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn` |
 
+## The steps of a flow
+
+| Document | Holds |
+| --- | --- |
+| `what-does-return-do-in-a-flow.md` | `return`: the result of a flow, and where it goes |
+| `what-can-a-flow-return.md` | the values `return` takes |
+| `does-return-end-the-whole-flow.md` | `return` in loops, branches, called flows, `parallel`, modules |
+| `return-in-the-same-step-as-another-action.md` | `assign` or `call` together with `return` |
+| `read-the-value-a-called-flow-returned.md` | `result?.value` |
+| `what-does-a-flow-give-back-without-return.md` | a flow with no `return` |
+
 ## Writing knowledge for Flownet
 
 | Document | Holds |
