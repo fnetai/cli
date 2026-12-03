@@ -12,13 +12,27 @@ summary: |
   PATH. Install Bun as well: the CLI runs a project's scripts with it.
 
 queries:
+  # Questions
   - "How do I install Flownet?"
   - "How do I install the fnet CLI?"
   - "How do I install @fnet/cli?"
+  - "Do I need Node.js or Bun for Flownet?"
+
+  # Noun/keyword phrases
   - "brew install fnet"
   - "npm install -g @fnet/cli"
-  - "Do I need Node.js or Bun for Flownet?"
+  - "Flownet installation"
+  - "brew tap fnetai/tap"
+  - "bun install -g @fnet/cli"
+
+  # Imperative/task forms
+  - "Install Flownet"
+  - "Set up Flownet on a new machine"
+  - "Get the fnode and fnet commands"
+
+  # Symptoms
   - "fnode: command not found"
+  - "fnet: command not found"
 ---
 
 # Install the Flownet CLI

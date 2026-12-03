@@ -10,12 +10,26 @@ summary: |
   a project (`fnet/`) and in your home folder (`~/.fnet/`).
 
 queries:
+  # Questions
   - "What is fnet?"
   - "What does fnet mean?"
   - "Is fnet the same as Flownet?"
   - "What is the @fnet scope on npm?"
   - "What is the fnet folder in my project?"
   - "What is ~/.fnet?"
+
+  # Noun/keyword phrases
+  - "fnet"
+  - "fnet meaning"
+  - "fnet vs Flownet"
+  - "@fnet npm scope"
+  - "fnetai GitHub organisation"
+  - "~/.fnet folder"
+
+  # Imperative/task forms
+  - "Explain the name fnet"
+  - "Understand where the name fnet appears"
+  - "Learn what the @fnet scope is"
 ---
 
 # What does `fnet` mean?

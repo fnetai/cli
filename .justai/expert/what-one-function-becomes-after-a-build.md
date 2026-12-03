@@ -11,11 +11,22 @@ summary: |
   generated.
 
 queries:
+  # Questions
   - "What can I build with Flownet?"
   - "What does a Flownet node become after a build?"
   - "What does Flownet generate from one function?"
+
+  # Noun/keyword phrases
   - "Flownet example"
+  - "Library, CLI, HTTP and MCP from one function"
+  - "Flownet outputs"
+  - "Flownet demo"
+  - "One function, many entry points"
+
+  # Imperative/task forms
   - "Show me what Flownet does"
+  - "See what Flownet makes from one function"
+  - "Understand the outputs of a build"
 ---
 
 # What one function becomes after a build

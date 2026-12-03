@@ -10,11 +10,23 @@ summary: |
   `src/index.js`; `fnode` builds it into a library and a command line program.
 
 queries:
+  # Questions
   - "What is a node in Flownet?"
   - "What is a Flownet node?"
   - "What does a node look like?"
   - "What is in src/index.js of a node?"
   - "What is an fnode project?"
+
+  # Noun/keyword phrases
+  - "Flownet node"
+  - "Node definition"
+  - "Node project"
+  - "One default export function"
+
+  # Imperative/task forms
+  - "Show a minimal node"
+  - "Understand what a node is"
+  - "Learn what the Core of a node looks like"
 ---
 
 # What is a node?

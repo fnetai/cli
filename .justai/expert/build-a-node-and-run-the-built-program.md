@@ -10,12 +10,27 @@ summary: |
   in ESM and CommonJS and a command line program. `fnode cli` runs the built program.
 
 queries:
+  # Questions
   - "How do I build a Flownet node?"
-  - "fnode build"
   - "What does fnode build produce?"
   - "What is the difference between fnode cli and fnode cli:dev?"
   - "How do I use a Flownet node as a library?"
   - "Where is the built output of a node?"
+
+  # Noun/keyword phrases
+  - "fnode build"
+  - "fnode cli"
+  - ".workspace/dist"
+  - "ESM and CommonJS output"
+
+  # Imperative/task forms
+  - "Build a node"
+  - "Build a node and run it"
+  - "Use a built node as a library"
+  - "Find the build output of a node"
+
+  # Symptoms
+  - "fnode cli does not show my latest change"
 ---
 
 # Build a node and run the built program

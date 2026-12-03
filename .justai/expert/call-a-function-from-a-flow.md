@@ -11,12 +11,28 @@ summary: |
   creates the function file if it does not exist yet.
 
 queries:
+  # Questions
   - "How does a flow call a JavaScript function?"
   - "What is the call step in a flow?"
   - "How do I pass input to a flow?"
   - "What are params in a flow?"
   - "What do args and result mean in a call step?"
   - "Where do I write the function a flow calls?"
+
+  # Noun/keyword phrases
+  - "call step"
+  - "call, args, result"
+  - "params"
+  - "src/make-greeting.js"
+
+  # Imperative/task forms
+  - "Call a local function from a flow"
+  - "Pass input to a flow"
+  - "Write the function a flow calls"
+  - "Understand args and result in a call step"
+
+  # Symptoms
+  - "fnet build created an empty file in src"
 ---
 
 # Call a function from a flow

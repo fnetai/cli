@@ -11,12 +11,24 @@ summary: |
   `fnet/targets.yaml`. Everything in `.workspace/` is generated.
 
 queries:
+  # Questions
   - "Which files of a Flownet project are mine?"
   - "What is the structure of a Flownet project?"
   - "What does a Flownet project look like?"
   - "Where does my code go in a Flownet project?"
   - "What is the fnet folder in a project?"
   - "Which files do I commit in a Flownet project?"
+
+  # Noun/keyword phrases
+  - "Flownet project structure"
+  - "Project layout"
+  - "src/index.js, fnode.yml, fnet/targets.yaml"
+  - ".workspace in .gitignore"
+
+  # Imperative/task forms
+  - "Show the files of a new project"
+  - "Understand the layout of a Flownet project"
+  - "Find where my code goes"
 ---
 
 # Which files of a Flownet project do I write?

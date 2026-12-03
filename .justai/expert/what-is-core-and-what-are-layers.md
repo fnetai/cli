@@ -11,11 +11,23 @@ summary: |
   them.
 
 queries:
+  # Questions
   - "What is Core vs Layers?"
   - "What is the Core in Flownet?"
   - "What are the Layers in Flownet?"
   - "What do I write and what does Flownet generate?"
+
+  # Noun/keyword phrases
   - "Core and Layers explained"
+  - "Core vs Layers"
+  - "Core and Layers definition"
+  - "Which part of a project is generated"
+  - "Layers: entry points, build, package, delivery"
+
+  # Imperative/task forms
+  - "Explain Core and Layers"
+  - "Understand what I write and what is generated"
+  - "Learn the idea of Core and Layers"
 ---
 
 # What is Core and what are Layers?

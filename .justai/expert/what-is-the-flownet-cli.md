@@ -10,12 +10,24 @@ summary: |
   commands.
 
 queries:
+  # Questions
   - "What is the Flownet CLI?"
   - "What is the fnet CLI?"
   - "What is @fnet/cli?"
   - "What is the purpose of the Flownet CLI?"
   - "What does the Flownet CLI do?"
   - "Do I need the CLI to use Flownet?"
+
+  # Noun/keyword phrases
+  - "@fnet/cli"
+  - "Flownet CLI"
+  - "fnet CLI purpose"
+  - "Flownet command line tool"
+
+  # Imperative/task forms
+  - "Describe the Flownet CLI"
+  - "Understand what the Flownet CLI is for"
+  - "Learn what @fnet/cli does"
 ---
 
 # What is the Flownet CLI?

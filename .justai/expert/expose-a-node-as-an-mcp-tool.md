@@ -12,12 +12,27 @@ summary: |
   runs your function.
 
 queries:
+  # Questions
   - "How do I expose a Flownet node as an MCP tool?"
   - "How do I make an MCP server with Flownet?"
-  - "fnode cli --cli-mode mcp"
-  - "Unknown CLI mode: mcp"
   - "How does an AI assistant call my Flownet node?"
   - "What is the name of the MCP tool of a Flownet project?"
+
+  # Noun/keyword phrases
+  - "fnode cli --cli-mode mcp"
+  - "MCP mode"
+  - "features.cli.mcp.enabled"
+  - "MCP server over stdio"
+  - "Tool for an AI assistant"
+
+  # Imperative/task forms
+  - "Make an MCP tool from a function"
+  - "Expose a function to an AI assistant"
+  - "Start a node as an MCP server"
+  - "Switch the MCP mode on"
+
+  # Symptoms
+  - "Unknown CLI mode: mcp"
 ---
 
 # Expose a node as an MCP tool

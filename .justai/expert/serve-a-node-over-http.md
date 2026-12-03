@@ -11,12 +11,28 @@ summary: |
   JSON in and JSON out.
 
 queries:
+  # Questions
   - "How do I serve a Flownet node over HTTP?"
   - "How do I turn a Flownet node into an API?"
-  - "fnode cli --cli-mode http"
-  - "Unknown CLI mode: http"
   - "Which URL does a Flownet node answer on?"
   - "How do I set the port of a Flownet HTTP server?"
+
+  # Noun/keyword phrases
+  - "fnode cli --cli-mode http"
+  - "HTTP mode"
+  - "features.cli.http.enabled"
+  - "--cli-port"
+  - "POST /hello"
+  - "REST endpoint from a function"
+
+  # Imperative/task forms
+  - "Serve a node as an API"
+  - "Turn a function into an HTTP endpoint"
+  - "Start a node as an HTTP server"
+  - "Switch the HTTP mode on"
+
+  # Symptoms
+  - "Unknown CLI mode: http"
 ---
 
 # Serve a node over HTTP

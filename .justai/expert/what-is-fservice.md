@@ -11,12 +11,27 @@ summary: |
   it with the same commands on every platform.
 
 queries:
+  # Questions
   - "What is fservice?"
   - "What does fservice do?"
   - "What is the fservice CLI for?"
   - "How do I run a Flownet project as a system service?"
   - "How do I see which Flownet services are registered?"
+
+  # Noun/keyword phrases
   - "fservice --help"
+  - "fservice"
+  - "fservice manifest"
+  - "fservice register"
+  - "fservice list"
+  - "Service manifest"
+  - "System service"
+
+  # Imperative/task forms
+  - "Keep a program running in the background"
+  - "Understand what fservice is for"
+  - "Register a program as a system service"
+  - "Start and stop a service"
 ---
 
 # What is `fservice`?

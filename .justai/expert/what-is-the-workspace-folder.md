@@ -6,40 +6,83 @@ tags:
   - project
 
 summary: |
-  `.workspace/` holds the Layers the CLI generates for a project: the entry points, the
-  package file, the build configuration, the dependencies and the built output. It is written
-  again on every build, so it is never edited and never committed.
+  `.workspace/` is the project as an ordinary JavaScript package: `package.json`, the entry
+  points, the bundler configuration, `node_modules` and the built output. The CLI generates
+  all of it from the few files you write, so nothing in it is an original: it is never edited,
+  never committed, and can be deleted.
 
 queries:
+  # Questions
   - "What is the .workspace folder?"
+  - "What is .workspace folder?"
+  - "What is inside .workspace?"
   - "Can I edit files in .workspace?"
   - "Should I commit .workspace?"
-  - "My change in .workspace disappeared after a build"
   - "Where is the build output of a Flownet project?"
-  - "Can I delete .workspace?"
+  - "Where is the package.json of a Flownet project?"
+  - "Why is there a second fnode.yml inside .workspace?"
+
+  # Noun/keyword phrases
+  - ".workspace"
+  - ".workspace folder"
+  - "Workspace of a Flownet project"
+  - "Generated files"
+  - "node_modules in .workspace"
+  - ".workspace/package.json"
+  - ".workspace/dist"
+  - ".workspace/src/default"
+
+  # Imperative/task forms
+  - "Explain the .workspace folder"
+  - "Understand the .workspace folder"
+  - "Find the generated package.json of a project"
+  - "Change what is generated in .workspace"
+
+  # Symptoms
+  - "My change in .workspace disappeared after a build"
+  - "I edited package.json in .workspace and the change is gone"
+  - "There is no package.json in my project folder"
+  - "The command line entry is gone from .workspace after a plain build"
 ---
 
 # What is the `.workspace` folder?
 
-`.workspace/` is where the CLI puts the Layers of a project.
+`.workspace/` is your project as an ordinary JavaScript package, the form that Bun, Node, a
+bundler and npm understand. The CLI generates it from the files you write. You write a
+function and a short project file; the package around them appears here.
 
 ```text
 .workspace/
-|- src/default/       the library entry, re-exports your function
+|- package.json       name, exports, bin, scripts, dependencies
+|- rollup.config.mjs  the bundler configuration (build.js with the bun runtime)
+|- fnode.yml          the project file as the CLI read it, every default filled in
+|- src/default/       the library entry
 |- src/cli/           the command line entry
 |- src/app/           the app entry
-|- package.json       name, exports, bin, scripts, dependencies
-|- rollup.config.mjs  the build
+|- node_modules/      the installed dependencies
 |- dist/              the built output
-'- node_modules/
+'- .bin/              the compiled binary, after `fnode cli:compile`
 ```
 
-- Do not edit it. `fnode build` and `fnet build` write it again; a change made there is lost.
+## How it relates to your files
+
+- In a node project the entries import your `src/index.js` from where it is. Your code is
+  not copied into the workspace.
+- In a flow project `src/default/` also holds the JavaScript the CLI writes from
+  `fnet/flows.yaml`.
+- It holds one variant of the project: that of the last build. After
+  `fnode build --ftag dev` it contains what the tag `dev` turns on; after a plain
+  `fnode build` it does not.
+
+## The rules
+
+- Do not edit it. Every build writes it again; a change made there is lost.
 - Do not commit it. A new project lists it in `.gitignore`.
 - To change what is in it, change the project file and build again.
+- Deleting it is safe; see `is-it-safe-to-delete-the-workspace-folder.md`.
 
 ## Related
 
+- What it is for: `what-is-the-workspace-folder-for.md`
 - `which-files-of-a-flownet-project-do-i-write.md`
-- `run-npm-node-or-bun-inside-a-project.md`
 - `what-is-core-and-what-are-layers.md`

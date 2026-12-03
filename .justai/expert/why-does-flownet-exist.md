@@ -11,11 +11,26 @@ summary: |
   in the CLI, for every project.
 
 queries:
+  # Questions
   - "Why does Flownet exist?"
   - "What problem does Flownet solve?"
   - "What is the purpose of Flownet?"
   - "Why should I use Flownet?"
   - "What is the idea behind Flownet?"
+
+  # Noun/keyword phrases
+  - "Flownet purpose"
+  - "Flownet benefits"
+  - "Reason to use Flownet"
+
+  # Imperative/task forms
+  - "Explain why Flownet was made"
+  - "Understand the problem Flownet solves"
+  - "Learn why Core and Layers are separated"
+
+  # Symptoms
+  - "I set up the same build configuration in every project"
+  - "Too much boilerplate around a small function"
 ---
 
 # Why does Flownet exist?

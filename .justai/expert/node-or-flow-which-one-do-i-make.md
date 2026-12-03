@@ -10,12 +10,25 @@ summary: |
   capabilities have to run in an order. If unsure, start with a node; a flow can call it later.
 
 queries:
+  # Questions
   - "Should I make a node or a flow?"
-  - "Node vs flow"
   - "What is the difference between fnode and fnet?"
   - "fnode.yml or fnet.yml?"
   - "When do I need a flow instead of a function?"
   - "Can a flow call a node?"
+
+  # Noun/keyword phrases
+  - "Node vs flow"
+  - "fnode vs fnet"
+  - "Node or flow"
+
+  # Imperative/task forms
+  - "Choose between a node and a flow"
+  - "Decide the project type"
+  - "Understand when a flow is needed"
+
+  # Symptoms
+  - "I am not sure whether my project should be a node or a flow"
 ---
 
 # Node or flow: which one do I make?

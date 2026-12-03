@@ -11,13 +11,29 @@ summary: |
   object.
 
 queries:
+  # Questions
   - "How do I create my first Flownet node?"
   - "How do I start a new Flownet project?"
-  - "fnode create"
-  - "Flownet hello world"
   - "What does fnode create generate?"
   - "How do I pass arguments to a Flownet node?"
   - "How do I run a node without building it every time?"
+
+  # Noun/keyword phrases
+  - "fnode create"
+  - "Flownet hello world"
+  - "fnode create --name hello"
+  - "fnode cli:dev"
+  - "Getting started with a node"
+  - "--vscode false"
+
+  # Imperative/task forms
+  - "Create a node project"
+  - "Start a new node project"
+  - "Run a node from source"
+  - "Pass command line arguments to a node"
+
+  # Symptoms
+  - "VS Code opens when I create a project"
 ---
 
 # Create your first node

@@ -10,11 +10,23 @@ summary: |
   order. You write `fnet/flows.yaml`; `fnet` builds it into the same kind of output a node has.
 
 queries:
+  # Questions
   - "What is a flow in Flownet?"
   - "What is a Flownet flow?"
   - "What does a flow look like?"
   - "What is fnet/flows.yaml?"
   - "What is an fnet project?"
+
+  # Noun/keyword phrases
+  - "Flownet flow"
+  - "Flow definition"
+  - "flows.yaml example"
+  - "main flow"
+
+  # Imperative/task forms
+  - "Show a minimal flow"
+  - "Understand what a flow is"
+  - "Learn how a flow is written"
 ---
 
 # What is a flow?

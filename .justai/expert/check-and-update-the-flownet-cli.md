@@ -11,11 +11,25 @@ summary: |
   their next build.
 
 queries:
+  # Questions
   - "How do I check which version of Flownet is installed?"
   - "How do I update the Flownet CLI?"
   - "How do I upgrade @fnet/cli?"
   - "How do my projects get new Flownet tooling?"
   - "Which version of the Flownet CLI do these documents describe?"
+
+  # Noun/keyword phrases
+  - "fnode --version"
+  - "Flownet version"
+  - "brew upgrade fnet"
+
+  # Imperative/task forms
+  - "Update Flownet"
+  - "Check the installed Flownet version"
+  - "Upgrade @fnet/cli"
+
+  # Symptoms
+  - "My project still uses the old tooling after I updated the CLI"
 ---
 
 # Check and update the Flownet CLI
