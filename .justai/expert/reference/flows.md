@@ -24,6 +24,8 @@ queries:
   - "Can a flow call another flow?"
   - "How do command line flags reach a flow?"
   - "How is a flow built, run and used as a library?"
+  - "What exit code does fnet cli give when the flow fails?"
+  - "How do I give a flow a param value with a space?"
 
   # Noun/keyword phrases
   - "flows file"
@@ -63,6 +65,8 @@ queries:
   - "a regular expression in e:: does not match"
   - "It&#39;s in my param default"
   - "fetch() URL is invalid"
+  - "fnet cli exits with 0 although the flow failed"
+  - "a param value arrives with double quotes around it"
 ---
 
 # Flows
@@ -573,6 +577,14 @@ escaped.
     names.
 - **Run.** `fnet cli` runs the built program. `fnet cli --stdout-format json` prints the result
   as JSON, which suits a program or an agent that reads it.
+  - A param is given as `--<name> <value>` or `--<name>=<value>`. A value with a space is
+    quoted for the shell, as for any program: `fnet cli --name 'Ada Lovelace'`.
+  - `fnet cli` ends with the exit code of the program: `0` when the flow ends, another code
+    when it fails. So `fnet cli && next-step`, a `frun` command and a CI job stop at a failed
+    run.
+  - Before 1.28.0, `fnet cli` ended with `0` also when the flow failed (fnetai/cli#12), and a
+    value with a space reached the flow inside double quotes: `"Ada Lovelace"`, with
+    `--name='Ada Lovelace'` not read at all.
 - **One file.** `fnet build --flow <file>` builds one flows file, whatever `fnet.yml` says. This
   is how the reference flows are run.
 - **Diagram.** `fnet build --bpmn` also writes a BPMN diagram, `fnet/flows.bpmn`. It does so
@@ -629,7 +641,6 @@ fixed, unless it relies on the wrong behaviour.
 
 **The command line.**
 
-- `fnet cli` exits with `0` when the flow fails (fnetai/cli#12).
 - `--bpmn` needs an `fnet/` folder, and the default flows lookup does not know `src/`
   (fnetai/cli#10).
 
