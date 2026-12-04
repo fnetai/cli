@@ -1,0 +1,51 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - steps
+    - order
+  queries:
+    - "What happens when the signal comes before the waiting steps are done?"
+    - "Is a signal lost when it comes early?"
+    - "Does a waiting group go on while its steps still run?"
+    - "signal before wait"
+  notes:
+    - |
+      The wait of a step that contains steps starts when the step starts.
+      A signal that comes while its steps still run is kept: the steps
+      finish, and the step goes on without waiting again.
+    - |
+      A signal is kept only for a step that has started. A signal given
+      before the waiting step is reached is lost, and the step then waits
+      for the next one.
+
+main:
+  steps:
+    - side-by-side:
+        parallel:
+          - kitchen:
+              steps:
+                - prepare:
+                    steps:
+                      - cook:
+                          sleep: 200  # the signal comes during this step
+                          assign:
+                            - order: e::[...v::order, 'cooked']
+                      - plate:
+                          assign:
+                            - order: e::[...v::order, 'plated']
+                    wait: next
+                - serve:
+                    assign:
+                      - order: e::[...v::order, 'served']
+
+          - floor:
+              steps:
+                - set-table:
+                    assign:
+                      - order: e::['table set']
+                    signal: next  # early: prepare has started, cook still runs
+
+    - finish:
+        return: v::order  # ["table set", "cooked", "plated", "served"]

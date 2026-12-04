@@ -30,8 +30,28 @@
 
               {% include "src/default/macros/block-modules.js.njk" %}
 
-              {# The step waits for a signal before it goes on or returns #}
-              {% set waits = (context.transform.wait==='next' and (context.next or context.transform.return)) or waitForNext === true %}
+              {# A step that contains steps (hasEndModifiers) waits at its end: its steps run, then
+                 its own modifiers, then it holds what it hands on until the signal came. It hands
+                 something on when it returns, when the way on from its steps passes its end
+                 (endIsPassed), or when it goes on itself (an if no branch of which ran). Without
+                 one of these it has nothing to hold and does not wait, as any step. #}
+              {% set waitsOnSteps = context.transform.wait==='next' and hasEndModifiers and resolve === true %}
+              {% set waitsAtEnd = waitsOnSteps and (context.transform.return or endIsPassed or (context.next and endsWithChildren !== true)) %}
+
+              {# Any other step waits for a signal before it goes on or returns #}
+              {% set waits = not waitsOnSteps and ((context.transform.wait==='next' and (context.next or context.transform.return)) or waitForNext === true) %}
+
+              {% if waitsAtEnd %}
+              {# The wait starts with the step, so a signal that comes while its steps run counts. #}
+              const wait={ key:'{{indexKey}}', next: () => { wait.signalled=true; wait.release?.(); } };
+              flow.waitForNext(wait);
+
+              {# A way out that does not pass the end of this step (a return or a jump in its
+                 steps, an error) takes the wait back. #}
+              const handOn=resolve, fail=reject;
+              resolve=(value) => { flow.stopWaiting(wait); handOn(value); };
+              reject=(reason) => { flow.stopWaiting(wait); fail(reason); };
+              {% endif %}
 
               {% if waits %}
               flow.waitForNext({
@@ -69,21 +89,37 @@
                 {% include "src/default/macros/block-run-footer.js.njk" %}
               {% endif %}
 
+              {# The wait of a step that contains steps holds what the step hands on, as the wait
+                 of any step does: with nothing after it and no return, the step does not wait. A
+                 step inside that waited took the place of this wait, so it is asked for again. #}
+              {% set holdForSignal %}
+                {% if waitsAtEnd %}
+                if(!wait.signalled) {
+                  flow.waitForNext(wait);
+                  await new Promise(release => { wait.release=release; });
+                }
+                {% endif %}
+              {% endset %}
+
               {# A step with modifiers of its own whose steps inside are done. ended is the block
                  they handed on: hand it on, with the output of this step when it has one. null: the
                  path ended in a branch of this step, so it ends here. Otherwise the step goes on as
                  one without modifiers does. #}
               {% set handsOn = resolve === true and hasEndModifiers and not context.transform.return %}
               {% if handsOn %}
-                if (ended) resolve({ ...ended{% if context.transform.output %}, input: {{context.transform.output | safe}}{% endif %} });
+                if (ended) {% if waitsAtEnd %}{ {{ holdForSignal | safe }}{% endif %}
+                  resolve({ ...ended{% if context.transform.output %}, input: {{context.transform.output | safe}}{% endif %} });
+                {% if waitsAtEnd %} } {% endif %}
                 else if (ended === null) resolve();
                 else {
               {% endif %}
 
               {% if resolve === true and not waits %}
                 {% if context.transform.return %}
+                  {{ holdForSignal | safe }}
                   resolve({type:'return',value: await ({{context.transform.return | safe}})});
                 {% elseif context.next and endsWithChildren !== true %}
+                  {{ holdForSignal | safe }}
                   {% include "src/default/macros/block-next.js.njk" %}
                 {% else %}
                   resolve();

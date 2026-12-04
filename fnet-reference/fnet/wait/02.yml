@@ -1,0 +1,52 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - steps
+    - group
+  queries:
+    - "Can a group of steps wait for a signal?"
+    - "wait: next on a steps group"
+    - "Hold the flow after several steps until another branch is ready"
+    - "My steps group with wait does not run its steps"
+  notes:
+    - |
+      A step that contains steps can wait as well. The group runs its
+      steps, then its own assign, then it is held until the signal comes,
+      and only then the flow goes on with the step after it.
+    - |
+      Before 1.28.0 a group with wait: next did not run its steps: the step
+      only waited (fnetai/cli#34).
+
+main:
+  steps:
+    - side-by-side:
+        parallel:
+          - kitchen:
+              steps:
+                - prepare:
+                    steps:
+                      - cook:
+                          assign:
+                            - order: e::['cooked']
+                      - plate:
+                          assign:
+                            - order: e::[...v::order, 'plated']
+                    assign:
+                      - order: e::[...v::order, 'ready']
+                    wait: next  # after cook, plate and the assign of the group
+                - serve:
+                    assign:
+                      - order: e::[...v::order, 'served']
+
+          - floor:
+              steps:
+                - set-table:
+                    sleep: 100
+                    assign:
+                      - order: e::[...v::order, 'table set']
+                    signal: next
+
+    - finish:
+        return: v::order  # ["cooked", "plated", "ready", "table set", "served"]

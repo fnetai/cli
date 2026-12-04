@@ -9,8 +9,8 @@ summary: |
   The reference for Flownet flows. A flow is a program written in YAML that the Flownet CLI
   compiles to JavaScript. This document covers where the flows file lives and how it is read,
   the flows in it, params, steps with their actions and modifiers, expressions, variables, how a
-  flow runs (order, next, return, errors), how it is built and used, what the build reports
-  (warnings and errors), and the known limits.
+  flow runs (order, next, return, wait and signal, errors), how it is built and used, what the
+  build reports (warnings and errors), and the known limits.
 
 queries:
   # Questions
@@ -31,6 +31,8 @@ queries:
   - "What do the warnings of fnet build mean?"
   - "Which mistakes in a flow does the build warn about?"
   - "Can a step have two actions, such as call and steps?"
+  - "How do wait and signal work in a flow?"
+  - "Can a steps group, an if step or a try step wait for a signal?"
 
   # Noun/keyword phrases
   - "flows file"
@@ -49,6 +51,7 @@ queries:
   - "fnet build --flow"
   - "build warnings"
   - "one action per step"
+  - "wait: next and signal: next"
 
   # Imperative/task forms
   - "Write a flow"
@@ -73,6 +76,8 @@ queries:
   - "fnet cli prints nothing"
   - "v:: is undefined in a called flow"
   - "onerror is ignored inside a for loop"
+  - "the flow hangs on wait: next"
+  - "wait: next on a steps group does not run its steps"
   - "a step with enabled: false still runs"
   - "the assign of a steps group or an if step did not run"
   - "my step ignores one of its keys"
@@ -331,7 +336,7 @@ The action is the key that says what the step is. A step has one action.
 | `raise` | throws an error | `try/` |
 | `retry` | runs the rest of the step again when it fails | `retry/` |
 | `schedule` | runs the rest of the step on a cron schedule | |
-| `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `return/24.yml` |
+| `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `wait/` |
 | `form` | shows a form in the app | |
 | `modules` | defines small functions written as steps; the other steps call one through `m::<name>` when it has `export` | `modules/` |
 
@@ -382,19 +387,16 @@ flow of the file has a name close to it, the message asks: `Did you mean the flo
 - The one that is built is the first in this order: `try`, `switch`, `if`, `for`, `retry`,
   `schedule`, `parallel`, `pipeline`, `http`, `call`, `new`, `raise`, `form`, `steps`, the
   shorthand keys. Then come the keys that are steps of their own only when no action is there:
-  `signal`, `wait`, `next`, `modules`, `assign`, `output`, `return`. One exception: `wait`
-  next to `steps` is built as `wait`.
+  `signal`, `wait`, `next`, `modules`, `assign`, `output`, `return`.
 - Some keys share a step on purpose:
   - `retry` and `schedule` take the rest of the step as what they repeat or schedule, so
     `retry: 3` next to a `call` is right. Next to `try`, `switch`, `if` or `for` they are not
     read, and the build warns;
   - `new` next to `call` makes an object from the class first, and `call` names the method of
     it to call;
-  - `signal` and `next` work next to any action: a `steps` group or a shorthand key such as
-    `fetch` does its work, then signals or jumps (`steps/07.yml`, `next/07.yml`);
-  - `wait: next` works next to an action that does not contain steps, such as `call`, a
-    shorthand key or `assign`. Next to `steps` the step only waits and its steps are not run;
-    the build warns (see Known limits);
+  - `signal`, `wait` and `next` work next to any action: a `steps` group or a shorthand key
+    such as `fetch` does its work, then signals, waits or jumps (`steps/07.yml`,
+    `wait/02.yml`, `next/07.yml`);
   - `modules` can sit on a step with another action, but not next to `steps`, `parallel`,
     `pipeline` or `raise`: there the modules are not read, and the build warns.
 - Before 1.28.0 (fnetai/cli#18):
@@ -428,14 +430,16 @@ The parts of a step run in this order, whatever order the keys have in the YAML:
 2. the action
 3. `result`
 4. `assign`
-5. `print`, then `assert`
-6. `return`; without it, `next` or the following step
+5. `signal`
+6. `print`, then `assert`
+7. `wait`: the step is held here until a signal comes
+8. `return`; without it, `next` or the following step
 
 So `return` sees every variable that the step set.
 
 This holds for steps that contain steps too: a `steps` group, `if`/`switch` and
-`try`/`except`. Their action is to run their steps, and their own `assign`, `output`, `print`
-and `assert` come when those are done:
+`try`/`except`. Their action is to run their steps, and their own `assign`, `output`,
+`signal`, `print`, `assert` and `wait` come when those are done:
 
 - on a `steps` group, after its last step (`steps/04.yml`, `steps/05.yml`);
 - on `if`/`switch`, after the branch that ran, or after none when no condition holds
@@ -596,6 +600,26 @@ or a regular expression, gives a different value.
 
 Reference: `return/`.
 
+**`wait` and `signal`.**
+
+- `wait: next` holds a step when its work is done: the flow does not go on from it until a
+  step gives `signal: next`. The signal comes from a path that runs at the same time, usually
+  another branch of a `parallel` step (`wait/01.yml`).
+- What is held is what the step hands on: its `return`, its `next`, or the step after it. A
+  step with nothing after it and no `return` has nothing to hold and does not wait
+  (`wait/05.yml`).
+- A step that contains steps (`steps`, `if`/`switch`, `try`/`except`) runs them, then its own
+  modifiers, then waits (`wait/02.yml`, `wait/03.yml`). Its wait starts with the step: a
+  signal that comes while its steps still run counts, and the step goes on when they are
+  done (`wait/04.yml`).
+- A step inside that returns, or jumps to a step outside, leaves without waiting.
+- Before 1.28.0 (fnetai/cli#34) a step that contains steps did not wait: next to `steps` the
+  step was built as `wait` alone and its steps were not run; on `if`, `switch` and `try` the
+  flow went on without waiting when a branch had run. Only an `if` or `switch` without
+  `else` or `default` waited, when none of its branches ran.
+
+Reference: `wait/`. The limits are under Known limits.
+
 **`for`.**
 
 - `for` runs its steps once for each item of `in`, one round after another. `as` names the
@@ -746,10 +770,26 @@ without the key.
 - `retry` and `schedule` next to `try`, `switch`, `if` or `for` do nothing. Put the step that
   can fail inside, and `retry` on it.
 - `modules` next to `steps`, `parallel`, `pipeline` or `raise` are not defined.
-- `wait: next` does not hold a step that contains steps (fnetai/cli#34). Next to `steps` the step is built as
-  `wait` and its steps are not run (the build warns). On `if`, `switch` and `try` the steps
-  run and the flow goes on without waiting, with no warning. Put `wait: next` on a step of
-  its own before or after the group.
+
+**`wait` and `signal`.** All but the last make a flow hang: a step waits for a signal that
+does not come, and the program does not end.
+
+- One step waits at a time. When a second step starts to wait while the first still does,
+  the signal releases only the second, and the first never goes on; a second signal does
+  not release it either (fnetai/cli#38).
+- A step that contains steps takes the waiting place when it starts and again when its
+  steps are done, so it takes it from a step that began to wait before either moment. It
+  holds the place while its steps run also when a step inside then returns or jumps out:
+  a signal that came in that time is used up, although the step did not wait
+  (fnetai/cli#38).
+- A signal is not kept for later. Given before the waiting step is reached, it is lost
+  (fnetai/cli#38).
+- A signal reaches only the flow it is given in: a step that waits in a called flow is not
+  released by a signal of the caller, and the other way round (fnetai/cli#38).
+- On a step whose action takes time, such as `call` or `for`, a signal that comes while the
+  action still runs lets the flow go on at once; the action finishes behind it
+  (fnetai/cli#39). A step that contains steps does not do this: it goes on when its steps
+  are done (`wait/04.yml`).
 
 **The command line.**
 
