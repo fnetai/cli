@@ -32,6 +32,7 @@ queries:
 
   # Symptoms
   - "fnet/flows.yaml came back after fnet project -u"
+  - "Does fnet project -u add src/index.yml to my project?"
   - "fnet/targets.yaml came back after project -u"
   - "The .vscode folder came back after project -u"
 ---
@@ -46,8 +47,9 @@ fnet project -u         # in a flow project
 The command does two things:
 
 1. It writes every file of the project template that the project does not have. These are
-   the files `create` writes: the project file, `fnet/targets.yaml`, `.gitignore`, and in a
-   flow project `fnet/flows.yaml`.
+   the files `create` writes: the project file and `.gitignore`, and in a node project
+   `fnet/targets.yaml`. The first flow of a new flow project (`src/index.yml`) is not
+   written: a project that exists has its flows already.
 2. It builds the project.
 
 A file that exists is left as it is, whatever is in it.
@@ -55,9 +57,11 @@ A file that exists is left as it is, whatever is in it.
 ## What it cannot know
 
 The command sees only that a file is missing, not why. A file of the template that you
-removed on purpose is written again. A flow project that keeps its flows in `src/` gets the
-Hello World `fnet/flows.yaml` back, and with it `fnet/targets.yaml`. Remove them again after
-the command; the flows named by `flows:` in `fnet.yml` are the ones that are built.
+removed on purpose is written again.
+
+Before 1.28.0 this hit flow projects that keep their flows in `src/`: the command wrote the
+Hello World `fnet/flows.yaml` back, and with it `fnet/targets.yaml`. Now neither is part of
+the flow template, so neither comes back (fnetai/cli#10).
 
 ## The `.vscode` folder
 

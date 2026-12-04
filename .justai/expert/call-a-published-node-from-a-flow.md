@@ -35,7 +35,7 @@ queries:
 # Call a published node from a flow
 
 ```yaml
-# fnet/flows.yaml
+# src/index.yml
 main:
   steps:
     - settings:

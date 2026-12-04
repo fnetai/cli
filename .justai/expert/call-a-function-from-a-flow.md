@@ -38,7 +38,7 @@ queries:
 # Call a function from a flow
 
 ```yaml
-# fnet/flows.yaml
+# src/index.yml
 main:
   params:
     - name

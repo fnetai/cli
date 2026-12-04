@@ -191,17 +191,18 @@ these places that is set:
 | Order | Where | Typical use |
 | --- | --- | --- |
 | 1 | `fnet build --flow <file>` | build one file, an example for instance |
-| 2 | `flows:` in `fnet.yml` | `flows: g::file://./fnet/flows.yaml`, as `fnet create` writes it, or flows written inline |
+| 2 | `flows:` in `fnet.yml` | `flows: g::file://./src/index.yml`, as `fnet create` writes it, or flows written inline |
 | 3 | `main: <file>` in `fnet.yml` | a file name |
-| 4 | `fnet/flows.yaml` | |
+| 4 | `fnet/flows.yaml` | the layout of projects made before 1.28.0 |
 | 5 | `flow.main.yaml` | the oldest name |
+| 6 | `src/index.yml`, then `src/index.yaml` | a project without a `flows:` line |
 
 - `flows:` has to be the flows themselves, which is what `g::file://` gives. A plain path
   (`flows: ./src/main.yml`) is not read as a file. The build warns, and names the form to
   write: `flows: g::file://./src/main.yml`.
 - When none of the places gives a flow, the project builds an empty `main`, so `fnet cli`
   prints nothing. The build warns: `no flows file found (looked at: fnet/flows.yaml,
-  flow.main.yaml); building an empty main flow.` A misspelt file name in `main:` ends the same
+  flow.main.yaml, src/index.yml, src/index.yaml); building an empty main flow.` A misspelt file name in `main:` ends the same
   way, and the warning names that file.
 - A build stops when the project cannot be read, and the reason is its message: a `--flow`
   file that does not exist (`Flows file not found: ...`), a folder without `fnet.yml`, or a
@@ -212,11 +213,14 @@ these places that is set:
 
 Two layouts are in use, and both stay valid:
 
+- `src/index.yml`, with `flows: g::file://./src/index.yml`. The flow YAML sits in `src/`,
+  next to the functions it calls: the YAML is the source of a flow project. This is what
+  `fnet create` writes, and the file can have any name (`src/<name>.yml`).
 - `fnet/flows.yaml`, with `flows: g::file://./fnet/flows.yaml`. This is what `fnet create`
-  writes today.
-- `src/<name>.yml`, with `flows: g::file://./src/<name>.yml`. The flow YAML sits in `src/`,
-  next to the functions it calls. This is becoming the convention for flow projects
-  (fnetai/cli#10).
+  wrote before 1.28.0 (fnetai/cli#10). Nothing has to be moved.
+
+`src/` can hold more than the flows file: a flow kept in a file of its own, which steps
+call by the name of the file (see How `call` finds its target).
 
 ### How it is read
 
@@ -350,10 +354,38 @@ The shorthand keys are `config`, `yaml`, `prompt`, `html-link`, `html-script`, `
 
 **How `call` finds its target.**
 
-1. It first looks for a flow of that name.
+1. It first looks for a flow of that name in the flows file.
 2. If there is none, it calls the default export of `src/<name>.js`.
-3. When that file does not exist, the build creates it as an empty function, ready to be
-   filled in.
+3. When that file does not exist, it runs the flow in `src/<name>.yml` (or `.yaml`).
+4. When that does not exist either, the build creates `src/<name>.js` as an empty function,
+   ready to be filled in.
+
+A flow in a file of its own (`flow/03.yml`):
+
+- The file holds one flow: `params` and `steps` at its top, with no name above them. The
+  name is the name of the file. A flows file (one with `main:`) is not run this way; the
+  build warns and goes on to step 4.
+- It is a called flow like any other: `args` go to its `params`, it does not see the
+  variables of the caller, and the caller reads what it returned as `result.value`. So a
+  function replaced by a flow of the same name gives its value one level deeper.
+- The name is a plain file name in `src/`, without a folder. `main`, `cli`, `app` and `api`
+  are not taken from a file: flows of those names are the entries of the package, and a
+  file does not become one because a step calls it. The call goes on to step 4, and the
+  build says why: `src/cli.yml is not run: 'cli' is the name of an entry of the package`.
+- Only a `call` step that is built asks for the file. A `call` key in data (in `args`, in
+  what a step returns), in a step with `enabled: false`, or next to an action that wins
+  over it does not.
+- A file that cannot be read as YAML stops the build, with the name of the file. A file
+  with `enabled: false` at its top is left out, as a flow of the flows file is, and the call
+  goes on to step 4.
+- An empty `src/<name>.js` that an earlier build created (step 4) still wins over the YAML
+  file (step 2). The build warns: `call: <name> runs src/<name>.js, the empty function a
+  build created, and not the flow in src/<name>.yml`. Delete the `.js` file to run the flow.
+- The same file can be taken into the flows file under any name, from any folder:
+  `with-tax: g::file://./price-with-tax.yml` (`flow/04.yml`). The path is read from the
+  folder of the flows file.
+- Before 1.28.0 (fnetai/cli#10) step 3 did not exist: the build created an empty
+  `src/<name>.js` next to the YAML file.
 
 So a misspelt flow name becomes an empty function that returns `undefined`. `call: main`
 goes the same way, because `main` is not a callable flow. The build says what it created:
@@ -728,8 +760,10 @@ An `if` branch is named after its condition. Before 1.28.0 the path was printed 
     `--name='Ada Lovelace'` not read at all.
 - **One file.** `fnet build --flow <file>` builds one flows file, whatever `fnet.yml` says. This
   is how the reference flows are run.
-- **Diagram.** `fnet build --bpmn` also writes a BPMN diagram, `fnet/flows.bpmn`. It does so
-  only when the project has an `fnet/` folder.
+- **Diagram.** `fnet build --bpmn` also writes a BPMN diagram, `flows.bpmn`, and prints where:
+  the folder named by `features.bpmn.dir`, else the `fnet/` folder of the project, else
+  `.workspace/`. Before 1.28.0 a project without an `fnet/` folder got no diagram and no
+  message.
 - **Library.** A built flow is a package. `run()` resolves to the value of `return`:
 
   ```js
@@ -811,8 +845,8 @@ does not come, and the program does not end.
 
 **The command line.**
 
-- `--bpmn` needs an `fnet/` folder, and the default flows lookup does not know `src/`
-  (fnetai/cli#10).
+- `fnet build --bpmn` writes the diagram into `.workspace/` when the project has no `fnet/`
+  folder and no `features.bpmn.dir`; the next plain build clears it.
 
 ## Related
 

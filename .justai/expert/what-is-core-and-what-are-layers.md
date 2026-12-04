@@ -34,7 +34,7 @@ queries:
 
 **Core** is what you write:
 
-- the function (`src/index.js`), or the flow (`fnet/flows.yaml`) and the functions it calls
+- the function (`src/index.js`), or the flow (`src/index.yml`) and the functions it calls
 - a short project file (`fnode.yml` or `fnet.yml`)
 
 **Layers** are everything around the Core:

@@ -4,11 +4,21 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import fnetYaml from '@fnet/yaml';
-import yaml from 'yaml';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
 import { findProjectReadme } from '../utils/readme-file.js';
+import { loadTargets } from '../utils/project-targets.js';
+
+// Where the flows are when fnet.yml names no place (no flows:, no main:), in this order.
+// The first two are the older layouts and keep their rank; src/ is where a new project has
+// its flows.
+const DEFAULT_FLOWS_FILES = [
+  path.join('fnet', 'flows.yaml'),
+  'flow.main.yaml',
+  path.join('src', 'index.yml'),
+  path.join('src', 'index.yaml')
+];
 
 /**
  * Create a context object for CLI commands
@@ -141,11 +151,8 @@ async function loadProject({ tags, flowsPath, report }) {
   } else if (typeof projectFileParsed.flows === 'object') {
     flowsContent = projectFileParsed.flows;
   } else {
-    let defaultFlowsFile = 'flow.main.yaml';
-
-    if (fs.existsSync(path.join(projectDir, 'fnet', 'flows.yaml'))) {
-      defaultFlowsFile = path.join('fnet', 'flows.yaml');
-    }
+    const defaultFlowsFile =
+      DEFAULT_FLOWS_FILES.find(file => fs.existsSync(path.join(projectDir, file))) || 'flow.main.yaml';
 
     const mainFileName = projectFileParsed.main || defaultFlowsFile;
     let projectMainFilePath = path.resolve(projectDir, mainFileName);
@@ -168,7 +175,7 @@ async function loadProject({ tags, flowsPath, report }) {
       if (report) {
         const looked = projectFileParsed.main
           ? `${mainFileName}, named by main: in ${path.basename(projectFilePath)}`
-          : `${path.join('fnet', 'flows.yaml')}, flow.main.yaml`;
+          : DEFAULT_FLOWS_FILES.join(', ');
         console.warn(`Warning: no flows file found (looked at: ${looked}); building an empty main flow.`);
       }
       flowsContent = { main: { steps: [] } };
@@ -199,25 +206,16 @@ async function loadProject({ tags, flowsPath, report }) {
     runtime: features.runtime
   };
 
-  // Check for targets file
-  let targetsPath = path.resolve(projectDir, 'fnet/targets.yaml');
-  if (fs.existsSync(targetsPath)) {
-    const { raw, parsed } = await fnetYaml({
-      file: targetsPath,
-      tags
-    });
-    const yamlDocument = yaml.parseDocument(raw);
-    project.devops = {
-      filePath: targetsPath,
-      fileContent: raw,
-      yamlDocument,
-      doc: { ...parsed },
-      type: 'workflow.deploy',
-      save: async () => {
-        fs.writeFileSync(project.devops.filePath, yamlDocument.toString());
-      }
-    };
-  }
+  // The deploy targets: targets: in fnet.yml, or fnet/targets.yaml
+  const devops = await loadTargets({
+    projectDir,
+    projectFilePath,
+    projectFileContent,
+    projectFileParsed,
+    tags,
+    type: 'workflow.deploy'
+  });
+  if (devops) project.devops = devops;
 
   // The readme of the project: readme.md, in any letter case
   const readmePath = findProjectReadme(projectDir);

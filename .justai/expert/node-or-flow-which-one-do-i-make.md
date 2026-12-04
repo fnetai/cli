@@ -39,7 +39,7 @@ queries:
 
 | | Node | Flow |
 | --- | --- | --- |
-| You write | `src/index.js` | `fnet/flows.yaml` and the functions it calls |
+| You write | `src/index.js` | `src/index.yml` and the functions it calls |
 | Project file | `fnode.yml` | `fnet.yml` |
 | Command | `fnode` | `fnet` |
 

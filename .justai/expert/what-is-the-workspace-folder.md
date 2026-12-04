@@ -70,7 +70,7 @@ function and a short project file; the package around them appears here.
 - In a node project the entries import your `src/index.js` from where it is. Your code is
   not copied into the workspace.
 - In a flow project `src/default/` also holds the JavaScript the CLI writes from
-  `fnet/flows.yaml`.
+  your flows (`src/index.yml`).
 - It holds one variant of the project: that of the last build. After
   `fnode build --ftag dev` it contains what the tag `dev` turns on; after a plain
   `fnode build` it does not.
