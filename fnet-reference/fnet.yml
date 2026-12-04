@@ -58,6 +58,7 @@ t::output-04::flows: g::file://./fnet/output/04.yml
 t::output-05::flows: g::file://./fnet/output/05.yml
 
 t::enabled-01::flows: g::file://./fnet/enabled/01.yml
+t::enabled-02::flows: g::file://./fnet/enabled/02.yml
 
 t::for-01::flows: g::file://./fnet/for/01.yml
 t::for-02::flows: g::file://./fnet/for/02.yml
@@ -180,6 +181,7 @@ commands:
       - frun output-04
       - frun output-05
       - frun enabled-01
+      - frun enabled-02
       - frun for-01
       - frun for-02
       - frun for-03
@@ -299,6 +301,7 @@ commands:
     usage: frun enabled
     steps:
       - frun enabled-01
+      - frun enabled-02
 
   for:
     usage: frun for
@@ -449,6 +452,7 @@ commands:
   output-05: frun base --category output --index 05
 
   enabled-01: frun base --category enabled --index 01
+  enabled-02: frun base --category enabled --index 02
 
   for-01: frun base --category for --index 01
   for-02: frun base --category for --index 02

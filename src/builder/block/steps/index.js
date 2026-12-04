@@ -1,5 +1,6 @@
 import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
+import stepEnabled from '../common/step-enabled.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('steps');
@@ -12,8 +13,7 @@ async function init({ node, initNode }) {
   
   for await (const step of steps) {
     const key = Object.keys(step)[0];
-    if (step[key].enabled === false) 
-      continue;
+    if (!stepEnabled(step[key])) continue;
     const childNode = {
       name: key,
       childs: [],
