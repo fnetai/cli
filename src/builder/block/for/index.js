@@ -11,6 +11,14 @@ async function init({ node, initNode }) {
 
   node.type = "for";
 
+  // The loop variable is written into the code as a JavaScript name. Without one the build used to
+  // write `for await (const  of ...)` and fail later with an unrelated syntax error.
+  const loopAs = node.definition.for?.as;
+  if (typeof loopAs !== 'string' || !/^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u.test(loopAs)) {
+    const hint = node.definition.for && 'value' in node.definition.for ? ' (`value` is not a key of for)' : '';
+    throw new Error(`For step '${node.name}' requires 'as' with a name for the loop variable, such as 'as: item'${hint}`);
+  }
+
   await initModules({ node, initNode, extra: false });
 
   node.block_child_auto_jump_to_parent = true;

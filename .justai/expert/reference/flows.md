@@ -275,7 +275,7 @@ The action is the key that says what the step is. A step has one action.
 | `pipeline` | runs a program, gives it input on standard input, and reads its output | |
 | `if`, `elseif`, `else` | runs the first branch whose condition holds | `if/` |
 | `switch` | the same, as a list of `condition:` branches with an optional `default` | `switch/` |
-| `for` | runs its steps once for each item of a list | `for/` |
+| `for` | runs its steps once for each item of `in`. `as` names the item, which the steps read as `for::<name>`; it is required, and the build stops with `requires 'as'` without it | `for/` |
 | `steps` | a group of steps | `steps/` |
 | `parallel` | runs its branches at the same time | `parallel/` |
 | `next` | jumps to another step | `next/` |
