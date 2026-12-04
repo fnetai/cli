@@ -1,0 +1,33 @@
+$meta:
+  subject: return
+  tags:
+    - parallel
+    - branches
+    - result
+  queries:
+    - What happens when a parallel branch returns?
+    - Does return in a parallel branch end the flow?
+    - How to collect the values of parallel branches?
+  notes:
+    - |
+      RETURN in a parallel branch ends that branch only. The other branches
+      keep running and the flow goes on after the parallel step.
+
+      The result of the parallel step is a list with one item per branch,
+      in the order the branches are written. A branch that returned gives
+        { type: 'return', value: <the value> }
+
+main:
+  steps:
+    - load-all:
+        parallel:
+          - load-users:
+              return: 2
+          - load-products:
+              return: 3
+        result: counts
+
+    - finish:
+        return:
+          users: e::v::counts[0].value
+          products: e::v::counts[1].value

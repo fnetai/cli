@@ -1,0 +1,42 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - onerror
+    - for
+    - loop
+  queries:
+    - "Does onerror work inside a for loop?"
+    - "Skip a failing item in a loop"
+    - "onerror in a loop body"
+    - "Handle the error of one item and go on with the next"
+  notes:
+    - |
+      Today this fails with `JSON Parse error: Unexpected identifier "not"`:
+      onerror is not applied inside a for body (fnetai/cli#15). Expected
+      result: [ { a: 1 }, "skipped", { b: 2 } ]. It joins test-all when
+      that is fixed. Until then, put a try/except step in the loop body.
+
+main:
+  steps:
+    - setup:
+        assign:
+          - parsed: e::[]
+
+    - parse-all:
+        for:
+          in: e::['{"a":1}', 'not json', '{"b":2}']
+          as: text
+          steps:
+            - parse-one:
+                call: use:e::JSON.parse
+                args:
+                  - for::text
+                assign:
+                  - parsed: e::[...v::parsed, result]
+                onerror:  # this item failed: note it and go on with the next
+                  assign:
+                    - parsed: e::[...v::parsed, 'skipped']
+
+    - finish:
+        return: v::parsed

@@ -1,0 +1,30 @@
+$meta:
+  subject: params
+  tags:
+    - params
+    - default
+    - input
+    - command-line
+  queries:
+    - "How does a flow take input?"
+    - "How to give a flow parameter a default value?"
+    - "flow params default"
+    - "What is $params?"
+    - "Read all parameters of a flow at once"
+
+main:
+  params:
+    - name            # no default: undefined unless given
+    - greeting: Hello # a default, used when the caller does not give one
+    - times: 2
+    - tags:
+        - flow
+        - params
+  steps:
+    - finish:
+        return:
+          name: v::name
+          greeting: v::greeting
+          times: v::times
+          tags: v::tags
+          all: v::$params  # every parameter as the caller gave it

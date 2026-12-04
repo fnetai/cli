@@ -117,7 +117,7 @@ export default class Workflow extends Object {
       assert({{context.transform.assert | safe}});
     {% endif%}
 
-    return this.result;
+    {# No step returned: the flow gives nothing back. #}
   }
 }
 

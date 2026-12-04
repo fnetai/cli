@@ -7,8 +7,8 @@ tags:
 
 summary: |
   The index for the Flownet CLI repo (`fnetai/cli`, package `@fnet/cli`) and the place where
-  the first questions about Flownet are answered. Every document is short and answers one
-  question. Each line below names one document and what it holds.
+  the first questions about Flownet are answered. Every document but the reference is short
+  and answers one question. Each line below names one document and what it holds.
 
 queries:
   # Questions
@@ -35,8 +35,9 @@ queries:
 `fnetai/cli` is the home of `@fnet/cli`, the tool Flownet is used through. It is also where
 Flownet introduces itself.
 
-Every document here is short and answers one question. The examples were run with the Flownet
-CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
+Every document here is short and answers one question, except the reference near the end. The
+examples were run with the Flownet CLI 1.27.0, in projects made with `fnode create` and
+`fnet create`.
 
 ## What Flownet is
 
@@ -103,6 +104,26 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
 | `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn` |
+
+## The steps of a flow
+
+| Document | Holds |
+| --- | --- |
+| `what-does-return-do-in-a-flow.md` | `return`: the result of a flow, and where it goes |
+| `what-can-a-flow-return.md` | the values `return` takes |
+| `does-return-end-the-whole-flow.md` | `return` in loops, branches, called flows, `parallel`, modules |
+| `return-in-the-same-step-as-another-action.md` | `assign` or `call` together with `return` |
+| `read-the-value-a-called-flow-returned.md` | `result?.value` |
+| `what-does-a-flow-give-back-without-return.md` | a flow with no `return` |
+
+## The reference
+
+One long document instead of many short ones: the whole of a subject in one place, for
+questions the short documents do not answer yet.
+
+| Document | Holds |
+| --- | --- |
+| `reference/flows.md` | flows: the flows file, params, steps and their keys, expressions, the order a step runs in, `next`, `return`, errors, building, the known limits |
 
 ## Writing knowledge for Flownet
 

@@ -1,0 +1,571 @@
+---
+tags:
+  - flownet
+  - flow
+  - fnet
+  - reference
+
+summary: |
+  The reference for Flownet flows. A flow is a program written in YAML that the Flownet CLI
+  compiles to JavaScript. This document covers where the flows file lives and how it is read,
+  the flows in it, params, steps with their actions and modifiers, expressions, variables, how a
+  flow runs (order, next, return, errors), how it is built and used, and the known limits.
+
+queries:
+  # Questions
+  - "What is a flow in Flownet?"
+  - "How is a Flownet flow written?"
+  - "Where does the flows file of a flow project live?"
+  - "Which flows can a flows file have?"
+  - "Which actions can a step of a flow have?"
+  - "In which order does a step do its parts?"
+  - "How does a flow decide which step runs next?"
+  - "How do the steps of a flow share data?"
+  - "Can a flow call another flow?"
+  - "How do command line flags reach a flow?"
+  - "How is a flow built, run and used as a library?"
+
+  # Noun/keyword phrases
+  - "flows file"
+  - "fnet/flows.yaml"
+  - "main flow"
+  - "cli flow"
+  - "flow params"
+  - "$params"
+  - "step actions"
+  - "step modifiers"
+  - "v:: e:: for:: m::"
+  - "e:: expression limits"
+  - "flow variables"
+  - "output and input between steps"
+  - "print_steps"
+  - "fnet build --flow"
+
+  # Imperative/task forms
+  - "Write a flow"
+  - "Understand how a flow runs"
+  - "Give a flow parameters with defaults"
+  - "Call another flow from a flow"
+  - "Keep the flow YAML in src/"
+  - "Use a built flow as a library"
+
+  # Symptoms
+  - "Undefined step type."
+  - "fnet cli prints nothing"
+  - "v:: is undefined in a called flow"
+  - "onerror is ignored inside a for loop"
+  - "a step with enabled: false still runs"
+  - "the assign of a steps group or an if step did not run"
+  - "my step ignores one of its keys"
+  - "call main from another flow returns undefined"
+  - "an empty src/main.js appeared after fnet build"
+  - "Unterminated string constant in a generated block"
+  - "a regular expression in e:: does not match"
+  - "It&#39;s in my param default"
+  - "fetch() URL is invalid"
+---
+
+# Flows
+
+A flow is a program written in YAML. It is a list of steps, and each step does one thing: it
+sets variables, calls a function, a package or another flow, branches, loops, runs things in
+parallel, catches an error, or returns a value. The Flownet CLI compiles the YAML to
+JavaScript in `.workspace/`. The result is used like any built node: as a command line
+program or as a library.
+
+The YAML is the source; the generated JavaScript is never edited. A step can still call
+JavaScript functions kept in `src/`, but expressions, branches, loops and called flows let the
+YAML carry most of the logic itself. The direction of Flownet is a flow project with no step
+code at all.
+
+## A complete flow
+
+```yaml
+main:
+  params:
+    - items:
+        - name: book
+          price: 12
+          qty: 2
+        - name: pen
+          price: 2
+          qty: 5
+    - currency: EUR
+  steps:
+    - start:
+        assign:
+          - total: 0
+
+    - add-lines:
+        for:
+          in: v::items
+          as: item
+          steps:
+            - add-line:
+                assign:
+                  - total: e::v::total + for::item.price * for::item.qty
+
+    - apply-discount:
+        call: discount          # the flow below, not a function in src/
+        args:
+          total: v::total       # becomes the param total of discount
+        result: discounted
+
+    - finish:
+        return:
+          total: e::v::discounted?.value.total
+          note: e::v::discounted?.value.note
+          currency: v::currency
+
+discount:
+  params:
+    - total
+  steps:
+    - check:
+        if::e::v::total > 30:
+          return:
+            total: e::v::total * 0.9
+            note: 10% off
+        else:
+          return:
+            total: v::total
+            note: no discount
+```
+
+```bash
+fnet build
+fnet cli
+```
+
+```text
+{
+  total: 30.6,
+  note: "10% off",
+  currency: "EUR",
+}
+```
+
+The file holds two flows. `main` runs: it adds up the order lines in a `for` loop, calls the
+flow `discount` and returns what came back. `discount` branches with `if`/`else` and returns
+from either branch. Each part is explained below. This flow is
+`fnet-reference/fnet/flow/01.yml` in the CLI repository. The other reference flows mentioned
+below are in the same place, in `fnet-reference/fnet/`.
+
+## The flows file
+
+### Where it is
+
+A flow project has a project file, `fnet.yml`. The CLI takes its flows from the first of
+these places that is set:
+
+| Order | Where | Typical use |
+| --- | --- | --- |
+| 1 | `fnet build --flow <file>` | build one file, an example for instance |
+| 2 | `flows:` in `fnet.yml` | `flows: g::file://./fnet/flows.yaml`, as `fnet create` writes it, or flows written inline |
+| 3 | `main: <file>` in `fnet.yml` | a file name |
+| 4 | `fnet/flows.yaml` | |
+| 5 | `flow.main.yaml` | the oldest name |
+
+- `flows:` has to be the flows themselves, which is what `g::file://` gives. A plain path
+  (`flows: ./src/main.yml`) is ignored.
+- A `--flow` file that does not exist fails the build, and the message is misleading:
+  `Flows file not found ...`, then `fetch() URL is invalid`. A YAML error in the flows file
+  ends the same way.
+- When none of the places gives a flow, the project builds an empty `main`, so `fnet cli`
+  prints nothing, and there is no warning. A misspelt file name in `main:` ends the same way.
+
+Two layouts are in use, and both stay valid:
+
+- `fnet/flows.yaml`, with `flows: g::file://./fnet/flows.yaml`. This is what `fnet create`
+  writes today.
+- `src/<name>.yml`, with `flows: g::file://./src/<name>.yml`. The flow YAML sits in `src/`,
+  next to the functions it calls. This is becoming the convention for flow projects
+  (fnetai/cli#10).
+
+### How it is read
+
+The file is read through `@fnet/yaml` before it is compiled, so the `@fnet/yaml` prefixes work
+in it:
+
+- `t::<tag>::<key>` keeps the key only when that tag is on. A build turns on the tags given
+  with `--ftag`, and always the platform (`darwin`, `linux`, `win32`) and the architecture
+  (`arm64`, `x64`).
+- `g::file://<path>` takes content from another file.
+- `s::a.b` sets a nested key.
+
+These are resolved when the file is read. The flow prefixes (`v::`, `e::` and the others, see
+Expressions) are compiled into the program and work when it runs.
+
+### What is in it
+
+Every top-level key is a flow, except six: `$meta`, `$project`, `$features`, `$input`,
+`$output` and `$commands`. The compiler skips these. `$meta` describes the file (subject, tags,
+queries), and the Flownet expert reads it.
+
+| Flow | Role |
+| --- | --- |
+| `main` | required. The flow that runs: the library entry, and the command line program and the app unless they have their own flow |
+| `cli` | if present, the command line program runs it instead of `main` |
+| `app` | if present, the app entry runs it instead of `main` |
+| any other name | a flow that other flows call with `call: <name>` |
+
+`main` itself cannot be called from another flow. When `main` and `cli` need the same work,
+both call a third flow. Reference: `flow/02.yml`.
+
+A flow has `params` (its inputs) and `steps`. With `enabled: false` the flow is left out of the
+build.
+
+## Params
+
+```yaml
+main:
+  params:
+    - name              # no default
+    - greeting: Hello   # a default
+    - times: 2
+    - tags: [flow, params]
+```
+
+- One param per list item. A param without a default is `undefined` unless the caller gives
+  it.
+- A default is any YAML value: text, number, boolean, list, map. Today a text default comes out
+  HTML-escaped when it contains `'`, `"`, `&`, `<` or `>` (see Known limits).
+- A flow takes params only when it declares `params:`. A flow without them gets nothing, from
+  the command line or from a caller.
+- `v::$params` holds everything the caller gave, declared or not, without the defaults.
+- The caller gives the params in one of three ways:
+  - **As command line flags:** `fnet cli --name Ada --times 5`. The program parses the flags
+    (against the `input:` schema of `fnet.yml` when there is one) and passes them to the flow
+    as its params. What a flag becomes:
+    - a number becomes a number;
+    - a repeated flag (`--tag a --tag b`) becomes a list;
+    - a bare flag (`--force`) becomes `true`;
+    - anything else, a JSON list or map included, stays text.
+  - **As the object passed to `run()`,** when the flow is used as a library.
+  - **As `args` of the step that calls the flow.**
+
+Reference: `params/01.yml`.
+
+## Steps
+
+```yaml
+steps:
+  - <name>:
+      <action>: ...
+      <modifier>: ...
+```
+
+`steps` is a list, and each item is a map with one key: the name of the step. The name is what
+`next:` jumps to, and it appears in the step path that `print_steps` prints. In a list of
+steps, a step with `enabled: false` is left out.
+
+### Actions
+
+The action is the key that says what the step is. A step has one action.
+
+| Action | Does | Reference |
+| --- | --- | --- |
+| `assign` | sets variables | `assign/` |
+| `output` | passes a value to the next step, which reads it as `input` | `output/` |
+| `return` | ends the flow with a value | `return/` |
+| `call` | calls a function and keeps its value. Targets: a function in `src/` (`call: name`), an npm package (`npm:`), a Node.js module (`node:`), a JavaScript expression (`use:e::...`), or another flow of the file | `call/` |
+| `new` | creates an object from a class | |
+| `config`, `yaml`, `shell`, `fetch`, `ai` and others | shorthand for calling a Flownet package: `yaml: <file>` is `call: npm:@fnet/yaml` | |
+| `http` | makes an HTTP request | |
+| `pipeline` | runs a program, gives it input on standard input, and reads its output | |
+| `if`, `elseif`, `else` | runs the first branch whose condition holds | `if/` |
+| `switch` | the same, as a list of `condition:` branches with an optional `default` | `switch/` |
+| `for` | runs its steps once for each item of a list | `for/` |
+| `steps` | a group of steps | `steps/` |
+| `parallel` | runs its branches at the same time | `parallel/` |
+| `next` | jumps to another step | `next/` |
+| `try`, `except` | runs `except` when a step in `try` fails | `try/` |
+| `raise` | throws an error | `try/` |
+| `retry` | runs the rest of the step again when it fails | `retry/` |
+| `schedule` | runs the rest of the step on a cron schedule | |
+| `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `return/24.yml` |
+| `form` | shows a form in the app | |
+| `modules` | defines small functions; the other steps call one through `m::<name>` when it has `export: true` | `return/16.yml` |
+
+The shorthand keys are `config`, `yaml`, `prompt`, `html-link`, `html-script`, `http-server`,
+`shell`, `list-files`, `up-list-files`, `auto-conda-env`, `ollama-chat`, `ai`, `invoke`,
+`fetch` and `filemap`.
+
+**How `call` finds its target.**
+
+1. It first looks for a flow of that name.
+2. If there is none, it calls the default export of `src/<name>.js`.
+3. When that file does not exist, the build creates it as an empty function, ready to be
+   filled in.
+
+So a misspelt flow name becomes an empty function that returns `undefined`. `call: main`
+goes the same way, because `main` is not a callable flow.
+
+**One action per step.**
+
+- A step with none of the action keys fails the build with `Undefined step type.` The message
+  does not name the step.
+- A step with two action keys, `call` and `steps` for instance, builds as one of them and drops
+  the other without a warning. The one kept is the first in this order: `try`, `switch`, `if`,
+  `for`, `retry`, `schedule`, `parallel`, `pipeline`, `http`, `call`, `new`, `raise`, `form`,
+  `signal`, `wait`, `steps`, `next`, `modules`, the shorthand keys, `assign`, `output`,
+  `return`.
+- Some keys can share a step on purpose:
+  - `retry` and `schedule` take the rest of the step as what they repeat or schedule, so
+    `retry: 3` next to a `call` is right;
+  - `wait` and `signal` also work next to another action;
+  - `modules` can sit on a step that has another action.
+
+### Modifiers
+
+`assign`, `output`, `return` and `next` are actions when a step has nothing else. Next to
+another action they are modifiers. These keys can be added to an action:
+
+| Key | Does |
+| --- | --- |
+| `result: <name>` | keeps the value of the action as a variable (`call`, `new`, `http`, `pipeline`, `parallel`) |
+| `assign` | sets variables after the action |
+| `output` | passes a value to the next step as `input` |
+| `return` | ends the flow with a value after the action |
+| `next: <name>` | goes on with that step instead of the following one |
+| `onerror` | short form of `try`/`except` for this one step |
+| `print` | prints a value when the step is done |
+| `assert` | `[condition, message]`: fails the step when the condition is false |
+| `sleep` | waits so many milliseconds before the step |
+| `enabled: false` | leaves the step out |
+
+The parts of a step run in this order, whatever order the keys have in the YAML:
+
+1. `sleep`
+2. the action
+3. `result`
+4. `assign`
+5. `print`, then `assert`
+6. `return`; without it, `next` or the following step
+
+So `return` sees every variable that the step set.
+
+This holds fully for steps that do one thing (`call`, `assign`, `http` ...). Steps that
+contain steps follow it in part today: when another step follows them, their own `assign`
+and `output` are skipped. `raise` takes no modifiers. `onerror` works
+only on the steps of a flow and of the `steps` groups under them; `enabled: false` is ignored
+in a `for` body and a `parallel` branch. The details are in Known limits. Inside loops,
+branches and parallel, use `try`/`except`.
+
+## Values and expressions
+
+A value written plainly is that value: `name: Ada`, `count: 3`, a map or a list. A value with
+one of these prefixes is computed when the step runs:
+
+| Prefix | Means | Example |
+| --- | --- | --- |
+| `v::` | a variable | `v::total`, `v::user.name` |
+| `e::` | a JavaScript expression | `e::v::total * 0.9` |
+| `for::` | the item of the enclosing `for` | `for::item.price` |
+| `m::` | an exported module | `call: use:e::m::double` |
+| `f::` | a value of the enclosing form | |
+
+Inside `e::` the other prefixes are parts of the expression: `e::v::a + v::b` adds two
+variables. These names are available too:
+
+| Name | Is |
+| --- | --- |
+| `v` | the variables: `e::v.total` is the same as `v::total` |
+| `input` | what the step before passed on with `output` |
+| `result` | the value of the action of the same step, for `call`, `new`, `http`, `pipeline` and `parallel` |
+| `error` | the caught error, inside `except` and in the steps after it on the same path |
+
+**Writing `e::` expressions.** The compiler puts the text of an expression into the generated
+JavaScript through a JSON string. This has consequences:
+
+- Quote the whole value when it contains a colon followed by a space, an object literal for
+  instance. Unquoted, YAML reads it as a map:
+
+  ```yaml
+  return: "e::({ total: v.total, currency: v.currency })"
+  ```
+
+- Inside the expression, write strings with single quotes or backticks. A double-quoted
+  JavaScript string breaks the build with `Unterminated string constant`.
+- Keep an expression on one line. A `|` block breaks the build. `>-` folds lines into one when
+  every line starts at the same indentation; a line indented further keeps its line break and
+  breaks the build as well:
+
+  ```yaml
+  total: >-
+    e::v::items
+    .map(i => i.price * i.qty)
+    .reduce((a, b) => a + b, 0)
+  ```
+
+- A backslash typed in the YAML reaches JavaScript doubled, without a warning. In a regular
+  expression, `'a1b2'.replace(/\d/g, '#')` matches nothing, because the expression has become
+  `/\\d/`; write `[0-9]` for `\d`. In a string, `'\n'` stays a backslash and an `n`.
+- A line break inside a string does work when the YAML value is double-quoted: YAML turns
+  `\n` into a line break, and it reaches the JavaScript string as one.
+
+  ```yaml
+  - lines: "e::v.items.map(i => i.name).join('\n')"   # a real line break
+  - wrong: e::v.items.map(i => i.name).join('\n')     # a backslash and an n
+  ```
+
+## Variables
+
+- **What they are.** The variables of a flow are its params, the `result` of its steps and
+  everything set with `assign`. Every step of the flow sees them, inside loops, branches and
+  parallel branches too.
+- **`assign` keys are paths.** `user.address.city: London` sets one field and creates the
+  objects on the way to it. The other fields stay as they are. Reference: `assign/06.yml`.
+- **A called flow has its own variables.** It sees only what the caller passes in `args`, as
+  the params it declares. Nothing it assigns reaches the caller (reference: `call/06.yml`).
+- **What a called flow gives back.** Its value comes back wrapped as `{ type: 'return', value }`.
+  Read it with `e::v::<result>?.value`; the `?.` is there because a flow without `return`
+  gives `undefined`. The `result` of `parallel` is a list with one item per branch, in the same
+  wrapping: `undefined` for a branch that did not return.
+- **`output` is not a variable.** It is a value handed along the path: the next step that runs
+  reads it as `input`, also after a `next` jump. Reference: `output/`.
+
+## How a flow runs
+
+**Order.**
+
+- The steps run one after the other, from top to bottom.
+- A step that contains steps runs them, then the flow goes on with the step after it. This
+  holds for a `steps` group, the branches of `if` and `switch`, a `for` body, `try`/`except`
+  and `parallel`.
+
+**`next`.**
+
+- `next: <name>` jumps to a step of the same list or of an enclosing list. A step inside
+  another branch or group cannot be reached.
+- A name that cannot be reached gives a build warning that names the step. The path then
+  ends at that step; on a step that contains steps, the flow goes on with the step after it.
+- On a step that contains steps, `next` applies after them.
+- `next: end` (also `stop` or `none`) ends the path at this step. What it ends is the
+  innermost of these that contains the step:
+  - a round of a `for` loop;
+  - a `parallel` branch;
+  - a called flow;
+  - otherwise, the flow.
+
+  Reference: `next/`.
+
+**`return`.**
+
+- `return` ends the flow with a value.
+- Three places are exceptions: in a called flow, `return` ends only that flow; in a
+  `parallel` branch, only that branch; in a module, it gives the value to the module's caller.
+- A flow that ends without `return` gives nothing back.
+
+Reference: `return/`.
+
+**Errors.**
+
+- An error in a step ends the flow with that error, unless a `try`/`except` or an `onerror`
+  around the step catches it. The error can come from a call that fails, from `raise`, or from
+  an `assert` that does not hold.
+- After `except` the flow goes on with the step after the `try` step. With `onerror`, a `next`
+  or `return` of the step is not followed when the step fails: the flow goes on with the
+  following step.
+
+Reference: `try/`.
+
+**Seeing the path.** With `print_steps: true` under `features` in `fnet.yml`, the program prints
+the name of the project and then the path of every step as it runs, each line after a date and
+time. For the flow above:
+
+```text
+fnet-reference
+/main
+/main/start
+/main/add-lines
+/main/add-lines/add-line
+/main/add-lines/add-line
+/main/apply-discount
+/discount
+/discount/check
+/discount/check/e::v::total &gt; 30
+/main/finish
+```
+
+An `if` branch is named after its condition. The `&gt;` is a `>` that the path prints
+escaped.
+
+## Build, run and use
+
+- **Build.** `fnet build` compiles the flows into `.workspace/src/default/`:
+  - one file per flow, numbered by its place in the file: `B_0_workflow.js` is `main` when
+    `main` comes first, and the other flows are `B_<n>_subworkflow.js`;
+  - one file per step, under `blocks/`: `B_0_1_for.js` is the second step of the first flow;
+  - `index.js`, the engine that runs `main`, and `cli.js` or `app.js` for the flows of those
+    names.
+- **Run.** `fnet cli` runs the built program. `fnet cli --stdout-format json` prints the result
+  as JSON, which suits a program or an agent that reads it.
+- **One file.** `fnet build --flow <file>` builds one flows file, whatever `fnet.yml` says. This
+  is how the reference flows are run.
+- **Diagram.** `fnet build --bpmn` also writes a BPMN diagram, `fnet/flows.bpmn`. It does so
+  only when the project has an `fnet/` folder.
+- **Library.** A built flow is a package. `run()` resolves to the value of `return`:
+
+  ```js
+  import Engine from "my-flow";
+
+  const value = await new Engine().run({ currency: "USD" });
+  ```
+
+- **Binary.** `fnet cli:compile` turns the command line program into one binary, as for a
+  node.
+
+## Known limits
+
+These are known in the CLI today. A flow written around them keeps working when they are
+fixed, unless it relies on the wrong behaviour.
+
+**Expressions and values.**
+
+- Backslashes in `e::` are doubled, double-quoted strings and `|` blocks break the build (see
+  Writing `e::` expressions; fnetai/cli#13).
+- A text param default with `'`, `"`, `&`, `<` or `>` comes out HTML-escaped: `It's me` gives
+  `It&#39;s me`. Lists and maps are not affected. Until it is fixed, pass such text from the
+  caller, or set it with `assign`. The paths printed by `print_steps` are escaped the same way
+  (`&gt;` for `>`) (fnetai/cli#14).
+
+**Steps that contain steps** (fnetai/cli#17).
+
+- A `steps` group and a `try`/`except` step run their own `assign`, `output`, `print` and
+  `assert` only when they have their own `return`, or when no step follows them. Otherwise
+  these are skipped.
+- An `if`/`switch` step whose branch ran runs them only when it has its own `return`.
+- Put such modifiers on a step of their own.
+
+**Where some keys work.**
+
+- `onerror` is ignored in a `for` body, an `if`/`switch` branch, `parallel`, `try`/`except`
+  and modules, and in a `steps` group inside any of these. In those places the error is not
+  caught (fnetai/cli#15).
+- Where `onerror` works, it moves `enabled` and `next` into the `try`. A step with
+  `enabled: false` and `onerror` runs, and after a handled error the flow goes on with the
+  next step in the list, not with `next` (fnetai/cli#15).
+- `enabled: false` is ignored in a `for` body and in a `parallel` branch (fnetai/cli#16).
+
+**Silent build outcomes** (fnetai/cli#18).
+
+- A second action key in a step is dropped without a warning.
+- A missing flows file, a misspelt `main:` file and `flows:` given as a plain path all build
+  an empty flow without a warning.
+- A `call:` to a flow name that does not exist creates an empty `src/<name>.js` without a
+  word.
+- A params item with two keys declares only the first.
+
+**The command line.**
+
+- `fnet cli` exits with `0` when the flow fails (fnetai/cli#12).
+- `--bpmn` needs an `fnet/` folder, and the default flows lookup does not know `src/`
+  (fnetai/cli#10).
+
+## Related
+
+- The first steps: `create-your-first-flow.md`, `call-a-function-from-a-flow.md`
+- Single questions: `what-do-v-and-e-mean-in-a-flow.md`, `does-return-end-the-whole-flow.md`,
+  `read-the-value-a-called-flow-returned.md`
+- Runnable flows for every action: `fnet-reference/fnet/<action>/`

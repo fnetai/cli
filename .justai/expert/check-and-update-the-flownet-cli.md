@@ -38,7 +38,7 @@ queries:
 fnode --version
 ```
 
-All five commands print the same version. These documents describe 1.26.1.
+All five commands print the same version. These documents describe 1.27.0.
 
 To update, install again with the tool you used:
 

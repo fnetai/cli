@@ -20,7 +20,7 @@ async function init({ node }) {
   node.resolve = resolve;
 }
 
-async function resolve({ node, transformExpression, resolveNextBlock }) {
+async function resolve({ node, transformExpression, resolveNextBlock, resolveTypeCommon }) {
   node.context.transform = node.context.transform || cloneDeep(node.definition);
   const transform = node.context.transform;
 
@@ -45,6 +45,9 @@ async function resolve({ node, transformExpression, resolveNextBlock }) {
   }
 
   await initCommonResolve({ node, transformExpression });
+
+  // print, sleep and assert are expressions here too, as on every other step.
+  await resolveTypeCommon({ node });
 
   resolveNextBlock({ node });
 }

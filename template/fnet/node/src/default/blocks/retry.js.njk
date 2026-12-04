@@ -29,11 +29,12 @@
   // Retry logic with backoff
   let lastError;
   let currentDelay = initialDelay;
+  let childResult;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       // Execute child block
-      await retryableBlock.run();
+      childResult = await retryableBlock.run();
 
       // Success! Break out of retry loop
       break;
@@ -62,6 +63,9 @@
       }
     }
   }
+
+  // The child's return, or the step it goes on to
+  return resolve(childResult);
   {% endif %}
 
 {% endcall %}

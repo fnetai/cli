@@ -1,0 +1,70 @@
+$meta:
+  subject: flow
+  tags:
+    - flow
+    - params
+    - for
+    - call
+    - if
+    - return
+  queries:
+    - "Show me a complete flow"
+    - "What does a real Flownet flow look like?"
+    - "A flow with params, a loop, a called flow and a return"
+    - "flows file with two flows"
+  notes:
+    - |
+      The example of the flows reference. main adds up the order lines in a
+      loop, hands the total to the flow discount and returns what it gave
+      back. A called flow returns { type: 'return', value }, so main reads
+      .value.
+
+main:
+  params:
+    - items:
+        - name: book
+          price: 12
+          qty: 2
+        - name: pen
+          price: 2
+          qty: 5
+    - currency: EUR
+  steps:
+    - start:
+        assign:
+          - total: 0
+
+    - add-lines:
+        for:
+          in: v::items
+          as: item
+          steps:
+            - add-line:
+                assign:
+                  - total: e::v::total + for::item.price * for::item.qty
+
+    - apply-discount:
+        call: discount          # the flow below, not a function in src/
+        args:
+          total: v::total       # becomes the param total of discount
+        result: discounted
+
+    - finish:
+        return:
+          total: e::v::discounted?.value.total
+          note: e::v::discounted?.value.note
+          currency: v::currency
+
+discount:
+  params:
+    - total
+  steps:
+    - check:
+        if::e::v::total > 30:
+          return:
+            total: e::v::total * 0.9
+            note: 10% off
+        else:
+          return:
+            total: v::total
+            note: no discount
