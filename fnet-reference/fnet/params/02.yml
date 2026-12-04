@@ -1,0 +1,35 @@
+$meta:
+  subject: params
+  tags:
+    - params
+    - default
+    - text
+    - quotes
+    - special-characters
+  queries:
+    - "Can a param default hold quotes or an ampersand?"
+    - "Why is my param default It&#39;s instead of It's?"
+    - "A param default with a backslash or several lines"
+    - "JSON as the default of a param"
+  notes:
+    - |
+      The default of a param reaches the flow as written in the YAML: quotes,
+      &, < and >, a backslash, several lines. Before 1.28.0 a text default was
+      HTML-escaped (It's became It&#39;s, fnetai/cli#14), a backslash began a
+      JavaScript escape, and a default of several lines broke the build.
+
+main:
+  params:
+    - greeting: It's "me" & <you>
+    - folder: C:\temp\new
+    - json: '{"a": 1}'
+    - lines: |
+        first
+        second
+  steps:
+    - finish:
+        return:
+          greeting: v::greeting
+          folder: v::folder
+          parsed: e::JSON.parse(v::json).a  # Should be 1
+          lines: e::v::lines.split('\n').filter(Boolean).length  # Should be 2

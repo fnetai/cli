@@ -27,7 +27,7 @@ export default class Workflow extends Object {
       {% for param in context.transform.params %}
         {% if param.hasDefault%}
           {% if param.type ==='string'%}
-            this.set('{{param.key}}',  Reflect.has(params,'{{param.key}}')? params['{{param.key}}']:'{{param.default}}');
+            this.set('{{param.key}}',  Reflect.has(params,'{{param.key}}')? params['{{param.key}}']:{{param.default | dump | safe}});
           {% elif param.type ==='object' %}
             this.set('{{param.key}}',  Reflect.has(params,'{{param.key}}')? params['{{param.key}}']:{{param.default | dump | safe}});
           {% else %}
@@ -59,7 +59,7 @@ export default class Workflow extends Object {
   async run(context) {
 
     {% if workflow.parent.context.atom.doc.features.print_steps %}
-      console.log(new Date().toLocaleString(),'{{indexKey}}');
+      console.log(new Date().toLocaleString(),{{indexKey | dump | safe}});
     {% endif %}
 
     {% if context.transform.debugger %}
@@ -122,4 +122,4 @@ export default class Workflow extends Object {
 }
 
 Workflow.TypeId="{{typeId}}";
-Workflow.IndexKey="{{indexKey}}";
+Workflow.IndexKey={{indexKey | dump | safe}};
