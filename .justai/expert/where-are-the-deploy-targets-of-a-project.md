@@ -100,8 +100,9 @@ When the targets are one part of a larger file, add the path to them after `#`:
 
 A deploy raises the version of the target it published and writes it back to the place the
 target was read from: the project file, the file named with `g::file://`, or
-`fnet/targets.yaml`. Only the version changes; the rest of the file stays as it is,
-character for character.
+`fnet/targets.yaml`. A deploy does not reformat the file: only the version changes, and
+the rest of `fnet.yml` (or of the targets file) stays as it is, character for character,
+with its comments, blank lines and long lines.
 
 One case is different: a target that had no `version` key gets one, and then the file is
 written again as a whole. Its content and its comments stay; blank lines and the spaces
@@ -123,7 +124,8 @@ before comments are made even.
 
 Only `fnet/targets.yaml` was read; a `targets:` key in the project file was ignored
 (fnetai/cli#10). A deploy wrote the whole file again: the content stayed, but long lines
-were folded and the spacing changed.
+were folded and the spacing changed. Now only the version changes (see "Where the new
+version is written").
 
 ## Related
 

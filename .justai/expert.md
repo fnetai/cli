@@ -119,6 +119,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `does-return-end-the-whole-flow.md` | `return` in loops, branches, called flows, `parallel`, modules |
 | `return-in-the-same-step-as-another-action.md` | `assign` or `call` together with `return` |
 | `read-the-value-a-called-flow-returned.md` | `result?.value` |
+| `keep-a-flow-in-a-file-of-its-own.md` | `call: <name>` runs `src/<name>.yml`; when the file is used and when it is not |
 | `what-does-a-flow-give-back-without-return.md` | a flow with no `return` |
 
 ## The reference

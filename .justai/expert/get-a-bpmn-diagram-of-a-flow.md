@@ -27,6 +27,7 @@ queries:
   - "BPMN 2.0"
   - "features.bpmn.dir"
   - "features.bpmn.per_flow"
+  - "bpmn: true in features"
 
   # Imperative/task forms
   - "Generate a diagram of a flow"
@@ -74,13 +75,18 @@ features:
 not write the diagram. So `.workspace/flows.bpmn` is there after `fnet build --bpmn` and gone
 after the next plain build. To keep the diagram with your files, set `features.bpmn.dir`.
 
+`features.bpmn` is a map. `bpmn: true` and `bpmn: false` are read too and change nothing
+here: the diagram is written when the build is run with `--bpmn`, and only then.
+
 The YAML is the source. The diagram is generated from it, so it is made again with the same
 command whenever the flow changes; it is not edited by hand.
 
 ## Before 1.28.0
 
 The diagram was written only into an existing `fnet/` folder. In a project without one,
-`fnet build --bpmn` wrote no diagram and said nothing (fnetai/cli#10).
+`fnet build --bpmn` wrote no diagram and said nothing (fnetai/cli#10). `bpmn: true` under
+`features` stopped the build with `Attempted to assign to readonly property`
+(fnetai/cli#43).
 
 ## Related
 
