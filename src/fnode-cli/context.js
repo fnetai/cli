@@ -8,6 +8,7 @@ import yaml from 'yaml';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
+import { findProjectReadme } from '../utils/readme-file.js';
 
 /**
  * Create a context object for CLI commands
@@ -147,9 +148,9 @@ async function loadProject({ tags }) {
     };
   }
 
-  // Check for readme file
-  const readmePath = path.resolve(projectDir, 'readme.md');
-  if (fs.existsSync(readmePath)) {
+  // The readme of the project: readme.md, in any letter case
+  const readmePath = findProjectReadme(projectDir);
+  if (readmePath) {
     const readmeContent = fs.readFileSync(readmePath, 'utf8');
     project.readme = {
       filePath: readmePath,
