@@ -263,7 +263,12 @@ steps:
 
 `steps` is a list, and each item is a map with one key: the name of the step. The name is what
 `next:` jumps to, and it appears in the step path that `print_steps` prints. In a list of
-steps, a step with `enabled: false` is left out.
+steps, a step with `enabled: false` is left out: it is not built, so it does not run and
+nothing can jump to it. That holds for the steps of a flow, of a `steps` group and of a `for`
+body, and for the branches of `parallel` (`enabled/02.yml`). `enabled` is read when the flow is
+built, and only the value `false` switches a step off; for a decision made while the flow
+runs, use `if`. Before 1.28.0, `enabled: false` was ignored in a `for` body and in a `parallel`
+branch (fnetai/cli#16).
 
 ### Actions
 
@@ -371,9 +376,8 @@ So `return` sees every variable that the step set.
 This holds fully for steps that do one thing (`call`, `assign`, `http` ...). Steps that
 contain steps follow it in part today: when another step follows them, their own `assign`
 and `output` are skipped. `raise` takes no modifiers. `onerror` works
-only on the steps of a flow and of the `steps` groups under them; `enabled: false` is ignored
-in a `for` body and a `parallel` branch. The details are in Known limits. Inside loops,
-branches and parallel, use `try`/`except`.
+only on the steps of a flow and of the `steps` groups under them. The details are in Known
+limits. Inside loops, branches and parallel, use `try`/`except`.
 
 ## Values and expressions
 
@@ -623,7 +627,6 @@ fixed, unless it relies on the wrong behaviour.
 - Where `onerror` works, it moves `enabled` and `next` into the `try`. A step with
   `enabled: false` and `onerror` runs, and after a handled error the flow goes on with the
   next step in the list, not with `next` (fnetai/cli#15).
-- `enabled: false` is ignored in a `for` body and in a `parallel` branch (fnetai/cli#16).
 
 **Silent build outcomes** (fnetai/cli#18).
 

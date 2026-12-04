@@ -1,0 +1,57 @@
+$meta:
+  subject: enabled
+  tags:
+    - enabled
+    - disabled
+    - for
+    - parallel
+    - loop
+  queries:
+    - "How do I switch off a step inside a for loop?"
+    - "Does enabled: false work in a parallel branch?"
+    - "enabled: false in a loop body"
+    - "Leave a step out of a flow without deleting it"
+  notes:
+    - |
+      enabled: false leaves a step out wherever steps are listed: in a flow,
+      a steps group, a for body and the branches of parallel. The step is not
+      built, so it does not run and nothing can jump to it.
+    - |
+      enabled is read when the flow is built, and only the value false
+      switches a step off. For a decision made while the flow runs, use if.
+    - |
+      Before 1.28.0, enabled: false was ignored in a for body and in a
+      parallel branch: the step ran (fnetai/cli#16).
+
+main:
+  steps:
+    - setup:
+        assign:
+          - log: e::[]
+
+    - each-number:
+        for:
+          in: e::[1, 2]
+          as: number
+          steps:
+            - debug:
+                enabled: false  # left out of every round
+                assign:
+                  - log: e::[...v::log, 'debug ' + for::number]
+
+            - keep:
+                assign:
+                  - log: e::[...v::log, 'number ' + for::number]
+
+    - load-all:
+        parallel:
+          - slow-report:
+              enabled: false  # this branch does not start
+              return: report
+          - users:
+              return: users
+        result: loaded
+
+    - finish:
+        return: "e::({ log: v::log, branches: v::loaded.length })"
+        # Should be { log: ["number 1", "number 2"], branches: 1 }
