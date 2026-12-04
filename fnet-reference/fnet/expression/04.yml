@@ -1,0 +1,33 @@
+$meta:
+  subject: expression
+  tags:
+    - expression
+    - e
+    - multiline
+    - literal-block
+    - template-literal
+  queries:
+    - "How do I build multi-line text in an e:: expression?"
+    - "Can I use a | block for an e:: expression?"
+    - "| block e:: template literal"
+    - "Write a prompt or a message over several lines"
+  notes:
+    - |
+      In a | block, a line break inside a template literal (or a string)
+      stays a line break: the text below has three lines. A line break
+      between the parts of the expression itself, outside any string, breaks
+      the build (fnetai/cli#13). So keep the code on one line and let only
+      the text span lines.
+
+main:
+  params:
+    - name: Ada
+    - items:
+        - book
+        - pen
+  steps:
+    - finish:
+        return: |
+          e::`Hello, ${v.name}.
+          You ordered ${v.items.length} items:
+          ${v.items.join(', ')}`

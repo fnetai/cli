@@ -1,0 +1,32 @@
+$meta:
+  subject: expression
+  tags:
+    - expression
+    - e
+    - string
+    - quote
+    - template-literal
+  queries:
+    - "How do I write a string inside an e:: expression?"
+    - "Why does my e:: expression fail with Unterminated string constant?"
+    - "Unterminated string constant"
+    - "Use a template literal in an e:: expression"
+  notes:
+    - |
+      Inside an e:: expression, write strings with single quotes or with
+      backticks. A double quote may appear inside such a string. A string
+      written with double quotes, such as e::"Hello", breaks the build with
+      Unterminated string constant (fnetai/cli#13).
+
+main:
+  params:
+    - name: Ada
+  steps:
+    - greet:
+        assign:
+          - single: e::'Hello, ' + v.name
+          - template: e::`Hello, ${v.name}`
+          - quoted: e::'She said "hi"'
+
+    - finish:
+        return: "e::[v.single, v.template, v.quoted]"

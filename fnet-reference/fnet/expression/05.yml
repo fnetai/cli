@@ -1,0 +1,27 @@
+$meta:
+  subject: expression
+  tags:
+    - expression
+    - e
+    - newline
+    - double-quoted
+  queries:
+    - "How do I join lines with a line break in an e:: expression?"
+    - "Why does '\\n' give a backslash and an n in my e:: expression?"
+    - "join('\\n')"
+    - "Put a line break in a string of an e:: expression"
+  notes:
+    - |
+      A backslash typed in an e:: expression reaches JavaScript doubled
+      (fnetai/cli#13), so '\n' written in a plain or a | value stays a
+      backslash and an n. Double-quote the YAML value instead: YAML turns
+      \n into a real line break, and it reaches the JavaScript string as one.
+
+main:
+  params:
+    - items:
+        - book
+        - pen
+  steps:
+    - finish:
+        return: "e::v.items.join('\n')"
