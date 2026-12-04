@@ -375,8 +375,8 @@ variables. These names are available too:
 | `result` | the value of the action of the same step, for `call`, `new`, `http`, `pipeline` and `parallel` |
 | `error` | the caught error, inside `except` and in the steps after it on the same path |
 
-**Writing `e::` expressions.** The compiler puts the text of an expression into the generated
-JavaScript through a JSON string. This has consequences:
+**Writing `e::` expressions.** The text after `e::` is JavaScript, written as in a `.js` file.
+YAML reads the value first, so:
 
 - Quote the whole value when it contains a colon followed by a space, an object literal for
   instance. Unquoted, YAML reads it as a map (`expression/01.yml`):
@@ -385,23 +385,20 @@ JavaScript through a JSON string. This has consequences:
   return: "e::({ total: v.total, currency: v.currency })"
   ```
 
-- Inside the expression, write strings with single quotes or backticks. A double-quoted
-  JavaScript string breaks the build with `Unterminated string constant`. A double quote inside
-  a single-quoted string is fine. Reference: `expression/02.yml`.
-- A line break between the parts of an expression breaks the build. Keep the code on one line,
-  or write it with `>-`, which folds lines into one when every line starts at the same
-  indentation; a line indented further keeps its line break and breaks the build as well
-  (`expression/03.yml`):
+- Strings can be written with single quotes, double quotes or backticks
+  (`expression/02.yml`).
+- A long expression can span lines in a `|` block, with any indentation. `>-` works too: it
+  folds the lines into one (`expression/03.yml`):
 
   ```yaml
-  total: >-
-    e::v::items
-    .map(i => i.price * i.qty)
-    .reduce((a, b) => a + b, 0)
+  total: |
+    e::v.items
+      .map(i => i.price * i.qty)
+      .reduce((a, b) => a + b, 0)
   ```
 
 - A line break inside a template literal or a string stays a line break, so a `|` block can
-  hold multi-line text, as long as only the text spans lines (`expression/04.yml`):
+  hold multi-line text (`expression/04.yml`):
 
   ```yaml
   message: |
@@ -409,18 +406,24 @@ JavaScript through a JSON string. This has consequences:
     You ordered ${v.items.length} items.`
   ```
 
-- A backslash typed in the YAML reaches JavaScript doubled, without a warning. In a regular
-  expression, `'a1b2'.replace(/\d/g, '#')` matches nothing, because the expression has become
-  `/\\d/`; write `[0-9]` for `\d`. For whitespace, double-quote the YAML value and write
-  `[ \t\r\n]`: YAML turns `\t`, `\r` and `\n` into the real characters first
-  (`expression/06.yml`). In a string, `'\n'` stays a backslash and an `n`.
-- A line break inside a string does work when the YAML value is double-quoted: YAML turns
-  `\n` into a line break, and it reaches the JavaScript string as one (`expression/05.yml`).
+- Backslash escapes mean what they mean in JavaScript: `'\n'` is a line break, `/\d+/` matches
+  digits (`expression/05.yml`, `expression/06.yml`). In a double-quoted YAML value, YAML reads
+  the escapes first: `"e::v.items.join('\n')"` reaches JavaScript with a real line break inside
+  the string, which gives the same value, and a regular expression needs `\\d` there for `\d`. A
+  lone `\d` is not a YAML escape: the project does not load, and the build fails with
+  `Failed to parse URL from undefined`. A plain, single-quoted or `|` value keeps the backslash
+  as it is.
 
-  ```yaml
-  - lines: "e::v.items.map(i => i.name).join('\n')"   # a real line break
-  - wrong: e::v.items.map(i => i.name).join('\n')     # a backslash and an n
-  ```
+**Before 1.28.0** (fnetai/cli#13), the text reached JavaScript still JSON-escaped:
+
+- a backslash was doubled, so `/\d/` matched nothing and `'\n'` was a backslash and an `n`;
+- a double-quoted JavaScript string broke the build with `Unterminated string constant`;
+- a line break between the parts of an expression broke the build, so only `>-` with every
+  line at the same indentation could split one.
+
+The forms written around these limits still work and give the same values: `[0-9]` for `\d`,
+`[ \t\r\n]` in a double-quoted value for `\s`, `'\n'` in a double-quoted value, single quotes.
+Only a flow that relied on the doubled backslash itself gives a different value.
 
 ## Variables
 
@@ -536,8 +539,6 @@ fixed, unless it relies on the wrong behaviour.
 
 **Expressions and values.**
 
-- Backslashes in `e::` are doubled; double-quoted strings and line breaks between the parts of
-  an expression break the build (see Writing `e::` expressions; fnetai/cli#13).
 - A text param default with `'`, `"`, `&`, `<` or `>` comes out HTML-escaped: `It's me` gives
   `It&#39;s me`. Lists and maps are not affected. Until it is fixed, pass such text from the
   caller, or set it with `assign`. The paths printed by `print_steps` are escaped the same way

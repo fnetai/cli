@@ -4,7 +4,7 @@ $meta:
     - expression
     - e
     - newline
-    - double-quoted
+    - escape
   queries:
     - "How do I join lines with a line break in an e:: expression?"
     - "Why does '\\n' give a backslash and an n in my e:: expression?"
@@ -12,10 +12,12 @@ $meta:
     - "Put a line break in a string of an e:: expression"
   notes:
     - |
-      A backslash typed in an e:: expression reaches JavaScript doubled
-      (fnetai/cli#13), so '\n' written in a plain or a | value stays a
-      backslash and an n. Double-quote the YAML value instead: YAML turns
-      \n into a real line break, and it reaches the JavaScript string as one.
+      An escape such as \n or \t in a string of an e:: expression means what
+      it means in JavaScript. Both values below are a line break: the first
+      is the escape, the second is a double-quoted YAML value, where YAML
+      itself turns \n into a line break. Before 1.28.0, a backslash reached
+      JavaScript doubled (fnetai/cli#13): the first gave a backslash and an n,
+      and only the double-quoted form worked.
 
 main:
   params:
@@ -23,5 +25,10 @@ main:
         - book
         - pen
   steps:
+    - lines:
+        assign:
+          - escape: e::v.items.join('\n')
+          - double-quoted: "e::v.items.join('\n')"
+
     - finish:
-        return: "e::v.items.join('\n')"
+        return: "e::v.escape === v['double-quoted'] ? v.escape : 'different'"

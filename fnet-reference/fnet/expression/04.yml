@@ -14,10 +14,9 @@ $meta:
   notes:
     - |
       In a | block, a line break inside a template literal (or a string)
-      stays a line break: the text below has three lines. A line break
-      between the parts of the expression itself, outside any string, breaks
-      the build (fnetai/cli#13). So keep the code on one line and let only
-      the text span lines.
+      stays a line break: the text below has three lines. This works in every
+      version. The code around the text may span lines too since 1.28.0
+      (fnetai/cli#13).
 
 main:
   params:
