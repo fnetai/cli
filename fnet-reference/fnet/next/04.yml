@@ -1,0 +1,34 @@
+$meta:
+  subject: next
+  tags:
+    - group
+    - steps
+    - jump
+  queries:
+    - Can a group of steps have next?
+    - Where does the flow go after a group that has next?
+    - Go to a later step when a group ends
+  notes:
+    - |
+      next on a step that holds other steps says where to go when they end,
+      instead of the step after it. A next inside the group still decides for
+      its own step.
+
+main:
+  steps:
+    - prepare:
+        steps:
+          - first:
+              assign:
+                - visited: e::['first']
+          - second:
+              assign:
+                - visited: e::[...v::visited, 'second']
+        next: finish
+
+    - skipped:
+        assign:
+          - visited: e::[...v::visited, 'skipped']
+
+    - finish:
+        return: v::visited  # Should be ["first", "second"]

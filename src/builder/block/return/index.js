@@ -1,5 +1,6 @@
 import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
+import initModules from '../common/init-modules.js';
 
 async function hits({ node }) {
     return node.definition.hasOwnProperty('return');
@@ -7,7 +8,9 @@ async function hits({ node }) {
 
 async function init({ node, initNode }) {
     node.type = "return";
-    
+
+    await initModules({ node, initNode });
+
     node.resolve = resolve;
 }
 

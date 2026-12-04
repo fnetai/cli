@@ -1,0 +1,32 @@
+$meta:
+  subject: return
+  tags:
+    - steps
+    - try
+    - if
+    - own-return
+  queries:
+    - Can a step with a group of steps also return?
+    - When does the return of a step with steps or try run?
+    - How to return after a group of steps, a try or an if?
+  notes:
+    - |
+      A step can hold a group (steps, try/except, if, switch, for, parallel)
+      and a return of its own. The group runs first, then the return.
+
+      An explicit next inside the group still jumps where it says.
+
+main:
+  steps:
+    - load:
+        steps:
+          - first:
+              assign:
+                - items: e::['a']
+          - second:
+              assign:
+                - items: e::[...v::items, 'b']
+        return: v::items  # runs after the group
+
+    - unreachable:
+        return: Never reached!

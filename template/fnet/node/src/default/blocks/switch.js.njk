@@ -39,7 +39,14 @@
           console.log(new Date().toLocaleString(),' * ',_this.constructor.IndexKey,' -> ',current.constructor.IndexKey);
         {% endif %}
 
-        return resolve(Array.isArray(args)? await current.run.apply(current,args) : await current.run(args));
+        const nextBlock = Array.isArray(args)? await current.run.apply(current,args) : await current.run(args);
+
+        {% if context.transform.return %}
+        {# The switch has its own return: a branch that ends reaches it. #}
+        if (nextBlock) return resolve(nextBlock);
+        {% else %}
+        return resolve(nextBlock);
+        {% endif %}
       }
   {% endfor%}
 

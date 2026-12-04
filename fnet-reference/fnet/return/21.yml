@@ -1,0 +1,31 @@
+$meta:
+  subject: return
+  tags:
+    - promise
+    - async
+    - await
+  queries:
+    - Does return wait for a promise?
+    - Can I return the result of an async function?
+    - Why is the value of my sub-flow a Promise?
+  notes:
+    - |
+      return waits for a promise, as return in an async function does. The
+      caller gets the value, never the promise: from the command line, from
+      run() and from result.value of a called flow.
+
+main:
+  steps:
+    - ask-helper:
+        call: helper
+        result: answer
+
+    - finish:
+        return:
+          isPromise: e::v::answer.value instanceof Promise  # Should be false
+          value: e::v::answer.value  # Should be 5
+
+helper:
+  steps:
+    - later:
+        return: e::new Promise(resolve => setTimeout(() => resolve(5), 50))

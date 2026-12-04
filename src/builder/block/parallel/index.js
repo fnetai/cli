@@ -34,13 +34,16 @@ async function init({ node, initNode }) {
   node.resolve = resolve;
 }
 
-async function resolve({ node, transformExpression, resolveNextBlock }) {
+async function resolve({ node, transformExpression, resolveNextBlock, resolveTypeCommon }) {
   // Parallel steps don't have a single "next" child
   // They all execute concurrently
 
   node.context.transform = node.context.transform || cloneDeep(node.definition);
 
   await initCommonResolve({ node, transformExpression });
+
+  // print, sleep and assert are expressions here too, as on every other step.
+  await resolveTypeCommon({ node });
 
   // Resolve next block after parallel execution completes
   resolveNextBlock({ node });

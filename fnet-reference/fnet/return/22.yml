@@ -1,0 +1,25 @@
+$meta:
+  subject: return
+  tags:
+    - assert
+    - print
+    - order
+  queries:
+    - Does assert run in a step that returns?
+    - In which order do assign, print, assert and return run?
+    - Can an assert stop a return?
+  notes:
+    - |
+      In one step: the action, result, assign, print, assert, then return.
+      A failing assert stops the flow with its message; the return never runs.
+
+main:
+  steps:
+    - check:
+        assign:
+          - total: 3
+        print: e::'total is ' + v::total
+        assert:
+          - e::v::total === 3
+          - total must be 3
+        return: v::total  # Should be 3

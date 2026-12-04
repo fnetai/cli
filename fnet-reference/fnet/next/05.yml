@@ -1,0 +1,34 @@
+$meta:
+  subject: next
+  tags:
+    - if
+    - condition
+    - jump
+  queries:
+    - Can an if step have next?
+    - Where does the flow go after an if branch runs?
+    - Go to the same step whether a condition holds or not
+  notes:
+    - |
+      next on an if step applies to every way through it: after the branch
+      that ran, and when no branch ran. A next inside a branch still decides
+      for that branch.
+
+main:
+  steps:
+    - setup:
+        assign:
+          - visited: e::[]
+
+    - check:
+        if::e::v::visited.length === 0:
+          assign:
+            - visited: e::['empty']
+        next: finish  # also when the condition does not hold
+
+    - skipped:
+        assign:
+          - visited: e::[...v::visited, 'skipped']
+
+    - finish:
+        return: v::visited  # Should be ["empty"]

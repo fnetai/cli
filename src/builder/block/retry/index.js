@@ -52,6 +52,11 @@ async function init({ node, initNode }) {
   // Extract child definition (decorator pattern!)
   const { retry, ...childDef } = node.definition;
 
+  // The rest of the step (return, assign, next ...) belongs to the child.
+  // Left here too, it would run a second time after the child.
+  node.definition = { retry };
+  if (Reflect.has(childDef, 'dynamic')) node.definition.dynamic = childDef.dynamic;
+
   // Create child node from remaining properties
   const childNode = {
     name: `${node.name}_retryable`,
