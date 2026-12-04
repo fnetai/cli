@@ -12,11 +12,11 @@ $meta:
     - "Use a regular expression in an e:: expression"
   notes:
     - |
-      A backslash typed in an e:: expression reaches JavaScript doubled
-      (fnetai/cli#13): /\d/ becomes /\\d/ and matches nothing. Write the
-      class out instead: [0-9] for \d. For whitespace, double-quote the YAML
-      value and write [ \t\r\n]: YAML turns \t, \r and \n into the real
-      characters first.
+      A regular expression in an e:: expression is written as in JavaScript:
+      \d, \s and the other escapes work. Before 1.28.0, a backslash reached
+      JavaScript doubled (fnetai/cli#13): /\d/ became /\\d/ and matched
+      nothing. The forms written around it then, [0-9] for \d, and [ \t\r\n]
+      in a double-quoted value for \s, still work.
 
 main:
   params:
@@ -24,8 +24,10 @@ main:
   steps:
     - clean:
         assign:
-          - digits: e::v.text.replace(/[0-9]/g, '#')
-          - spaces: "e::v.text.replace(/[ \t\r\n]+/g, ' ')"
+          - digits: e::v.text.replace(/\d/g, '#')
+          - spaces: e::v.text.replace(/\s+/g, ' ')
+          - digits-class: e::v.text.replace(/[0-9]/g, '#')
+          - spaces-class: "e::v.text.replace(/[ \t\r\n]+/g, ' ')"
 
     - finish:
-        return: "e::({ digits: v.digits, spaces: v.spaces })"
+        return: "e::({ digits: v.digits, spaces: v.spaces, same: v.digits === v['digits-class'] && v.spaces === v['spaces-class'] })"

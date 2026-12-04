@@ -34,6 +34,7 @@ import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from './bpmn/index.js';
 import fnetConfig from '@fnet/config';
 import fnetParseImports from '@flownet/lib-parse-imports-js';
 import { parseFlowExpression } from './expression/index.js';  // ← Flow-specific parser (build-time only)
+import restoreExpression from './expression/restore.js';
 import fnetYaml from '@fnet/yaml';
 import chalk from 'chalk';
 import fnetListFiles from '@fnet/list-files';
@@ -1171,7 +1172,8 @@ class Builder {
       return text;
     }
     const pattern1 = /"\$::(.*?)::"/g;
-    let temp = text.replace(pattern1, "$1");
+    // The text inside a marker is still JSON-escaped: give the code the expression as it was written
+    let temp = text.replace(pattern1, (match, inner) => restoreExpression(inner));
     // remove new lines
     // temp = temp.replace(/(\r\n|\n|\r)/g, "");
     return temp;

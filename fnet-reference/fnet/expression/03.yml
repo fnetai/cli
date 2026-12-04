@@ -4,18 +4,20 @@ $meta:
     - expression
     - e
     - multiline
+    - literal-block
     - folded
   queries:
     - "How do I write a long e:: expression on several lines?"
     - "Can an e:: expression span lines?"
-    - ">- folded e:: expression"
+    - "| block e:: expression"
     - "Split a long e:: expression over lines"
   notes:
     - |
-      A long expression can be written with >-, which folds its lines into
-      one. Every line must start at the same indentation: a line indented
-      further keeps its line break, and a line break between the parts of an
-      expression breaks the build (fnetai/cli#13).
+      A long expression can be written over several lines in a | block, with
+      any indentation, as in JavaScript. >- works too: it folds the lines into
+      one. Before 1.28.0, a line break between the parts of an expression
+      broke the build (fnetai/cli#13), so only >- with every line at the same
+      indentation worked; that form still works.
 
 main:
   params:
@@ -25,8 +27,16 @@ main:
         - price: 5
           qty: 3
   steps:
+    - totals:
+        assign:
+          - total: |
+              e::v.items
+                .map(i => i.price * i.qty)
+                .reduce((a, b) => a + b, 0)
+          - folded: >-
+              e::v.items
+              .map(i => i.qty)
+              .reduce((a, b) => a + b, 0)
+
     - finish:
-        return: >-
-          e::v.items
-          .map(i => i.price * i.qty)
-          .reduce((a, b) => a + b, 0)
+        return: "e::({ total: v.total, folded: v.folded })"
