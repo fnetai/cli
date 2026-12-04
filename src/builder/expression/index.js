@@ -10,6 +10,7 @@
  */
 
 import { parse as grammarParse } from './grammar.js';
+import literalRanges, { inRanges } from './literals.js';
 
 /**
  * Light version - Extract processor and statement
@@ -158,18 +159,40 @@ function applyTransforms(parsed, transform) {
   // Find all processor patterns in the statement
   const processorPattern = /([a-z][a-z0-9_-]*)::([a-zA-Z_$][a-zA-Z0-9_$]*)/g;
 
-  statement = statement.replace(processorPattern, (match, proc, stmt) => {
+  // A processor written inside a string, the text of a template literal or a regular expression
+  // is text, not a variable: 'see v::total' stays as it is. v::total is not JavaScript, so it is
+  // read as v__total, of the same length, to find the literals. When the statement does not
+  // parse, every processor is transformed, as before.
+  const literals = /['"`/]/.test(statement)
+    ? literalRanges(statement.replace(processorPattern, (match, proc, stmt) => `${proc.replace(/-/g, '_')}__${stmt}`))
+    : null;
+
+  statement = statement.replace(processorPattern, (match, proc, stmt, offset) => {
+    if (literals && inRanges(literals, offset)) return match;
+
+    // A processor name may hold a dash, so a subtraction written without spaces, count-v::total,
+    // reads as the processor count-v. When that is not a processor and the part after the last
+    // dash is one, the dash is a minus sign: keep what comes before it.
+    let before = '';
+    if (!transform[proc] && proc.includes('-')) {
+      const last = proc.slice(proc.lastIndexOf('-') + 1);
+      if (transform[last]) {
+        before = proc.slice(0, proc.length - last.length);
+        proc = last;
+      }
+    }
+
     if (transform[proc]) {
       const transformer = transform[proc];
 
       // If it's a function, call it
       if (typeof transformer === 'function') {
-        return transformer(stmt);
+        return before + transformer(stmt);
       }
 
       // If it's a string template, replace {stmt} placeholder
       if (typeof transformer === 'string') {
-        return transformer.replace(/\{stmt\}/g, stmt);
+        return before + transformer.replace(/\{stmt\}/g, stmt);
       }
     }
     return match;
