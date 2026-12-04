@@ -1,0 +1,45 @@
+$meta:
+  subject: steps
+  tags:
+    - steps
+    - group
+    - assign
+    - output
+    - modifiers
+  queries:
+    - "Can a group of steps have its own assign?"
+    - "Run something when all steps of a group are done"
+    - "When does the assign of a steps group run?"
+    - "Pass the result of a group of steps to the next step"
+  notes:
+    - |
+      A group of steps can carry assign and output of its own. They run when
+      the steps of the group are done, and then the flow goes on with the
+      step after the group: assign sees what the steps set, and output is
+      what the next step reads as input.
+    - |
+      Before 1.28.0 they ran only when no step followed the group; here the
+      total was never set, and report read an undefined input
+      (fnetai/cli#17).
+
+main:
+  params:
+    - price: 40
+    - quantity: 3
+  steps:
+    - price-order:
+        steps:
+          - subtotal:
+              assign:
+                - subtotal: e::v::price * v::quantity
+          - tax:
+              assign:
+                - tax: e::v::subtotal * 0.2
+        assign:  # when subtotal and tax are done
+          - total: e::v::subtotal + v::tax
+        output:
+          total: v::total
+          lines: 2
+
+    - report:
+        return: e::`Total ${input.total} from ${input.lines} lines`  # Total 144 from 2 lines

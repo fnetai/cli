@@ -1,6 +1,7 @@
 import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
+import hasEndModifiers from '../common/end-modifiers.js';
 
 async function hits({ node }) {
   const hit = node.definition.hasOwnProperty('switch');
@@ -27,6 +28,9 @@ async function init({ node, initNode }) {
     throw new Error(`Switch default must be the last child`);
 
   node.hasDefaultCondition = defaultChilds.length === 1;
+
+  // The step has modifiers of its own: they run after the branch that ran.
+  node.hasEndModifiers = hasEndModifiers(node.definition);
 
   await initModules({ node, initNode, extra: false });
 

@@ -1,0 +1,52 @@
+$meta:
+  subject: if
+  tags:
+    - conditional
+    - for
+    - loop
+    - assign
+    - modifiers
+  queries:
+    - "Count the items of a loop next to an if"
+    - "assign on an if step inside a for loop"
+    - "Does the assign of an if step run when the if is the last step?"
+    - "Sort the items of a list into two lists and count them"
+  notes:
+    - |
+      The assign of an if step runs after the branch that ran, also when
+      the if is the last step of a for body, of a flow, of a parallel branch
+      or of a called flow.
+    - |
+      Before 1.28.0 it ran only when no branch ran: here seen stayed 0
+      (fnetai/cli#17).
+
+main:
+  params:
+    - numbers: [3, 8, 5, 1]
+  steps:
+    - setup:
+        assign:
+          - big: e::[]
+          - small: e::[]
+          - seen: 0
+
+    - sort:
+        for:
+          in: v::numbers
+          as: n
+          steps:
+            - place:
+                if::e::for::n > 4:
+                  assign:
+                    - big: e::[...v::big, for::n]
+                else:
+                  assign:
+                    - small: e::[...v::small, for::n]
+                assign:  # after either branch, in every round
+                  - seen: e::v::seen + 1
+
+    - finish:
+        return:  # { big: [8, 5], small: [3, 1], seen: 4 }
+          big: v::big
+          small: v::small
+          seen: v::seen

@@ -1,6 +1,7 @@
 import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
+import hasEndModifiers from '../common/end-modifiers.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('steps');
@@ -8,6 +9,10 @@ async function hits({ node }) {
 
 async function init({ node, initNode }) {
   if (!node.type) node.type = 'steps';
+
+  // The group has modifiers of its own: they run when its steps are done.
+  // (A flow is built here too; its own keys are not modifiers of a step.)
+  node.hasEndModifiers = node.type === 'steps' && hasEndModifiers(node.definition);
 
   const steps = node.definition.steps || [];
   

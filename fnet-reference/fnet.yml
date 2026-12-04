@@ -50,12 +50,15 @@ t::if-02::flows: g::file://./fnet/if/02.yml
 t::if-03::flows: g::file://./fnet/if/03.yml
 t::if-04::flows: g::file://./fnet/if/04.yml
 t::if-05::flows: g::file://./fnet/if/05.yml
+t::if-06::flows: g::file://./fnet/if/06.yml
+t::if-07::flows: g::file://./fnet/if/07.yml
 
 t::output-01::flows: g::file://./fnet/output/01.yml
 t::output-02::flows: g::file://./fnet/output/02.yml
 t::output-03::flows: g::file://./fnet/output/03.yml
 t::output-04::flows: g::file://./fnet/output/04.yml
 t::output-05::flows: g::file://./fnet/output/05.yml
+t::output-06::flows: g::file://./fnet/output/06.yml
 
 t::enabled-01::flows: g::file://./fnet/enabled/01.yml
 t::enabled-02::flows: g::file://./fnet/enabled/02.yml
@@ -78,10 +81,14 @@ t::template-01::flows: g::file://./fnet/template/01.yml
 t::steps-01::flows: g::file://./fnet/steps/01.yml
 t::steps-02::flows: g::file://./fnet/steps/02.yml
 t::steps-03::flows: g::file://./fnet/steps/03.yml
+t::steps-04::flows: g::file://./fnet/steps/04.yml
+t::steps-05::flows: g::file://./fnet/steps/05.yml
+t::steps-06::flows: g::file://./fnet/steps/06.yml
 
 t::switch-01::flows: g::file://./fnet/switch/01.yml
 t::switch-02::flows: g::file://./fnet/switch/02.yml
 t::switch-03::flows: g::file://./fnet/switch/03.yml
+t::switch-04::flows: g::file://./fnet/switch/04.yml
 
 t::call-01::flows: g::file://./fnet/call/01.yml
 t::call-02::flows: g::file://./fnet/call/02.yml
@@ -108,6 +115,7 @@ t::try-06::flows: g::file://./fnet/try/06.yml
 t::try-07::flows: g::file://./fnet/try/07.yml
 t::try-08::flows: g::file://./fnet/try/08.yml
 t::try-09::flows: g::file://./fnet/try/09.yml
+t::try-10::flows: g::file://./fnet/try/10.yml
 
 t::flow-01::flows: g::file://./fnet/flow/01.yml
 t::flow-02::flows: g::file://./fnet/flow/02.yml
@@ -178,11 +186,14 @@ commands:
       - frun if-03
       - frun if-04
       - frun if-05
+      - frun if-06
+      - frun if-07
       - frun output-01
       - frun output-02
       - frun output-03
       - frun output-04
       - frun output-05
+      - frun output-06
       - frun enabled-01
       - frun enabled-02
       - frun for-01
@@ -201,9 +212,13 @@ commands:
       - frun steps-01
       - frun steps-02
       - frun steps-03
+      - frun steps-04
+      - frun steps-05
+      - frun steps-06
       - frun switch-01
       - frun switch-02
       - frun switch-03
+      - frun switch-04
       - frun call-01
       - frun call-02
       - frun call-03
@@ -225,6 +240,7 @@ commands:
       - frun try-07
       - frun try-08
       - frun try-09
+      - frun try-10
       - frun flow-01
       - frun flow-02
       - frun modules-01
@@ -294,6 +310,8 @@ commands:
       - frun if-03
       - frun if-04
       - frun if-05
+      - frun if-06
+      - frun if-07
 
   output:
     usage: frun output
@@ -303,6 +321,7 @@ commands:
       - frun output-03
       - frun output-04
       - frun output-05
+      - frun output-06
 
   enabled:
     usage: frun enabled
@@ -337,6 +356,9 @@ commands:
       - frun steps-01
       - frun steps-02
       - frun steps-03
+      - frun steps-04
+      - frun steps-05
+      - frun steps-06
 
   switch:
     usage: frun switch
@@ -344,6 +366,7 @@ commands:
       - frun switch-01
       - frun switch-02
       - frun switch-03
+      - frun switch-04
 
   call:
     usage: frun call
@@ -385,6 +408,7 @@ commands:
       - frun try-07
       - frun try-08
       - frun try-09
+      - frun try-10
 
   flow:
     usage: frun flow
@@ -454,12 +478,15 @@ commands:
   if-03: frun base --category if --index 03
   if-04: frun base --category if --index 04
   if-05: frun base --category if --index 05
+  if-06: frun base --category if --index 06
+  if-07: frun base --category if --index 07
 
   output-01: frun base --category output --index 01
   output-02: frun base --category output --index 02
   output-03: frun base --category output --index 03
   output-04: frun base --category output --index 04
   output-05: frun base --category output --index 05
+  output-06: frun base --category output --index 06
 
   enabled-01: frun base --category enabled --index 01
   enabled-02: frun base --category enabled --index 02
@@ -482,10 +509,14 @@ commands:
   steps-01: frun base --category steps --index 01
   steps-02: frun base --category steps --index 02
   steps-03: frun base --category steps --index 03
+  steps-04: frun base --category steps --index 04
+  steps-05: frun base --category steps --index 05
+  steps-06: frun base --category steps --index 06
 
   switch-01: frun base --category switch --index 01
   switch-02: frun base --category switch --index 02
   switch-03: frun base --category switch --index 03
+  switch-04: frun base --category switch --index 04
 
   call-01: frun base --category call --index 01
   call-02: frun base --category call --index 02
@@ -512,6 +543,7 @@ commands:
   try-07: frun base --category try --index 07
   try-08: frun base --category try --index 08
   try-09: frun base --category try --index 09
+  try-10: frun base --category try --index 10
 
   flow-01: frun base --category flow --index 01
   flow-02: frun base --category flow --index 02

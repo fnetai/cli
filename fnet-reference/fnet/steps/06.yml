@@ -1,0 +1,55 @@
+$meta:
+  subject: steps
+  tags:
+    - steps
+    - group
+    - next
+    - assign
+    - modifiers
+  queries:
+    - "Does the assign of a group run when a step jumps out of the group?"
+    - "next on a group of steps together with assign"
+    - "What is skipped when a step leaves a group early?"
+    - "In which order do assign and next of a steps group run?"
+  notes:
+    - |
+      The assign of a group belongs to the end of the group. When the steps
+      are done, the group runs it and then follows its own next. A step that
+      leaves the group early, with next to a step outside or with return,
+      does not reach the end: the assign of the group is skipped.
+
+main:
+  params:
+    - stock: 0
+  steps:
+    - setup:
+        assign:
+          - log: e::[]
+
+    - reserve:
+        steps:
+          - check:
+              if::e::v::stock === 0:
+                next: sold-out  # leaves the group early
+          - take:
+              assign:
+                - log: e::[...v::log, 'taken']
+        assign:  # skipped when check leaves the group
+          - log: e::[...v::log, 'reserved']
+        next: done
+
+    - sold-out:
+        steps:
+          - note:
+              assign:
+                - log: e::[...v::log, 'sold out']
+        assign:  # the steps are done: this runs, then next
+          - log: e::[...v::log, 'customer told']
+        next: done
+
+    - not-on-the-path:
+        assign:
+          - log: e::[...v::log, 'not on the path']
+
+    - done:
+        return: v::log  # sold out, customer told

@@ -1,0 +1,53 @@
+$meta:
+  subject: steps
+  tags:
+    - steps
+    - group
+    - assert
+    - print
+    - modifiers
+  queries:
+    - "Can I check the result of a group of steps with assert?"
+    - "print on a group of steps"
+    - "Does a failing assert on a steps group stop the flow?"
+    - "Check several steps with one assert"
+  notes:
+    - |
+      print and assert on a group run when its steps are done, after the
+      assign of the group. A failing assert is an error of the group: the
+      flow stops there, or a try/except around the group catches it, as
+      here.
+    - |
+      Before 1.28.0 they were skipped when another step followed the group
+      (fnetai/cli#17).
+
+main:
+  params:
+    - items: [pen, ink]
+  steps:
+    - guarded:
+        try:
+          steps:
+            - pack:
+                steps:
+                  - count:
+                      assign:
+                        - packed: e::v::items.length
+                  - weigh:
+                      assign:
+                        - weight: e::v::packed * 120
+                print: e::`packed ${v::packed} items, ${v::weight} g`
+                assert:
+                  - e::v::weight <= 200
+                  - the parcel is too heavy
+            - ship:  # skipped: the assert of pack failed
+                assign:
+                  - shipped: true
+        except:
+          assign:
+            - problem: e::error.message
+
+    - finish:
+        return:  # { shipped: false, problem: "the parcel is too heavy" }
+          shipped: e::v::shipped === true
+          problem: v::problem

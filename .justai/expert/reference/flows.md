@@ -19,6 +19,7 @@ queries:
   - "Which flows can a flows file have?"
   - "Which actions can a step of a flow have?"
   - "In which order does a step do its parts?"
+  - "Can a steps group, an if step or a try step have its own assign and output?"
   - "How does a flow decide which step runs next?"
   - "How do the steps of a flow share data?"
   - "Can a flow call another flow?"
@@ -373,9 +374,32 @@ The parts of a step run in this order, whatever order the keys have in the YAML:
 
 So `return` sees every variable that the step set.
 
-This holds fully for steps that do one thing (`call`, `assign`, `http` ...). Steps that
-contain steps follow it in part today: when another step follows them, their own `assign`
-and `output` are skipped. `raise` takes no modifiers. The details are in Known limits.
+This holds for steps that contain steps too: a `steps` group, `if`/`switch` and
+`try`/`except`. Their action is to run their steps, and their own `assign`, `output`, `print`
+and `assert` come when those are done:
+
+- on a `steps` group, after its last step (`steps/04.yml`, `steps/05.yml`);
+- on `if`/`switch`, after the branch that ran, or after none when no condition holds
+  (`if/06.yml`, `switch/04.yml`); also when the step is the last of its list, in a `for` body
+  for instance (`if/07.yml`);
+- on `try`/`except`, after `try` when nothing failed and after `except` when it caught an
+  error (`try/10.yml`).
+
+Then the step follows its own `next`, or the flow goes on with the following step.
+
+- The `output` of such a step is what the next step reads as `input`. Without it, the
+  `output` of the last step inside goes on to the next step, as it does when the step has no
+  modifiers (`output/06.yml`).
+- A step inside that leaves early, with `next` to a step outside or with `return`, does not
+  come back to them (`steps/06.yml`).
+- When a step inside ends the path with `next: end`, they still run before the path ends.
+
+`raise` takes no modifiers.
+
+Before 1.28.0 (fnetai/cli#17) these steps skipped their own `assign`, `output`, `print` and
+`assert` when the flow went on: a `steps` group and `try`/`except` ran them only when no step
+followed or when they had their own `return`, and `if`/`switch` only when no branch ran or
+when they had their own `return`. So an `assign` on an `if` step never ran after a branch.
 
 ## Values and expressions
 
@@ -484,9 +508,9 @@ or a regular expression, gives a different value.
 **Order.**
 
 - The steps run one after the other, from top to bottom.
-- A step that contains steps runs them, then the flow goes on with the step after it. This
-  holds for a `steps` group, the branches of `if` and `switch`, a `for` body, `try`/`except`
-  and `parallel`.
+- A step that contains steps runs them, then its own modifiers, then the flow goes on with
+  the step after it. This holds for a `steps` group, the branches of `if` and `switch`, a
+  `for` body, `try`/`except` and `parallel`.
 
 **`next`.**
 
@@ -620,14 +644,6 @@ An `if` branch is named after its condition. Before 1.28.0 the path was printed 
 
 These are known in the CLI today. A flow written around them keeps working when they are
 fixed, unless it relies on the wrong behaviour.
-
-**Steps that contain steps** (fnetai/cli#17).
-
-- A `steps` group and a `try`/`except` step run their own `assign`, `output`, `print` and
-  `assert` only when they have their own `return`, or when no step follows them. Otherwise
-  these are skipped.
-- An `if`/`switch` step whose branch ran runs them only when it has its own `return`.
-- Put such modifiers on a step of their own.
 
 **Silent build outcomes** (fnetai/cli#18).
 

@@ -1,0 +1,40 @@
+$meta:
+  subject: if
+  tags:
+    - conditional
+    - assign
+    - output
+    - modifiers
+  queries:
+    - "Can an if step have its own assign?"
+    - "Run something after if, whichever branch ran"
+    - "assign next to if and else"
+    - "Pass a value to the next step from an if step"
+  notes:
+    - |
+      An if step can carry assign and output of its own, next to its
+      branches. They run after the branch that ran, or after none when no
+      condition holds, and then the flow goes on with the following step.
+    - |
+      Before 1.28.0 they ran only when no branch ran: after a branch the
+      flow went on directly, so here label was never set and the next step
+      read an undefined input (fnetai/cli#17).
+
+main:
+  params:
+    - amount: 250
+  steps:
+    - pick-rate:
+        if::e::v::amount >= 200:
+          assign:
+            - rate: 0.1
+        else:
+          assign:
+            - rate: 0
+        assign:  # after either branch
+          - discount: e::v::amount * v::rate
+          - label: "e::v::rate ? 'discounted' : 'full price'"
+        output: e::v::amount - v::discount
+
+    - finish:
+        return: e::`${input} (${v::label})`  # 225 (discounted)

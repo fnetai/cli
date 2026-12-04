@@ -69,6 +69,17 @@
                 {% include "src/default/macros/block-run-footer.js.njk" %}
               {% endif %}
 
+              {# A step with modifiers of its own whose steps inside are done. ended is the block
+                 they handed on: hand it on, with the output of this step when it has one. null: the
+                 path ended in a branch of this step, so it ends here. Otherwise the step goes on as
+                 one without modifiers does. #}
+              {% set handsOn = resolve === true and hasEndModifiers and not context.transform.return %}
+              {% if handsOn %}
+                if (ended) resolve({ ...ended{% if context.transform.output %}, input: {{context.transform.output | safe}}{% endif %} });
+                else if (ended === null) resolve();
+                else {
+              {% endif %}
+
               {% if resolve === true and not waits %}
                 {% if context.transform.return %}
                   resolve({type:'return',value: await ({{context.transform.return | safe}})});
@@ -77,6 +88,10 @@
                 {% else %}
                   resolve();
                 {% endif %}
+              {% endif %}
+
+              {% if handsOn %}
+                }
               {% endif %}
 
               {% if resolve !== true %}
