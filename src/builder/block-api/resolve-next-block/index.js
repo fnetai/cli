@@ -35,6 +35,11 @@ function warnNotReachable(node, name, outcome) {
 // that is where the child goes, not to the step after `parent`.
 //   returns true  - the way on is decided (node.context.next set, or no next)
 //   returns false - parent has neither, keep climbing
+//
+// Either way the child has reached the end of `parent`. If the way goes on and
+// `parent` has modifiers of its own (assign, output, print, assert, signal), it
+// is noted in node.context.ends: the block handed on names these steps, and each
+// of them runs its modifiers before it hands the block on (see passEnd below).
 function endOfParent({ node, parent, step }) {
   if (parent.hasReturn) {
     if (isLogEnabled('tree')) treeLogger.info(`${step}. [BLOCKED] parent has its own return: ${parent.indexKey}`);
@@ -56,9 +61,19 @@ function endOfParent({ node, parent, step }) {
     return false;
   }
 
+  passEnd({ node, parent });
   node.context.next = found;
   if (isLogEnabled('tree')) treeLogger.info(`${step}. [PARENT-NEXT] ${parent.indexKey} goes on to ${found.indexKey}`);
   return true;
+}
+
+// THE WAY ON PASSES THE END OF `parent`: its last child, or a step further in,
+// has ended and the flow goes on outside. A parent with modifiers of its own is
+// kept in node.context.ends, in the order the way passes them.
+function passEnd({ node, parent }) {
+  if (!parent.hasEndModifiers) return;
+  node.context.ends = node.context.ends || [];
+  node.context.ends.push(parent);
 }
 
 export default function resolveNextBlock({ node }) {
@@ -132,6 +147,7 @@ export default function resolveNextBlock({ node }) {
           // NO SIBLING: the end of parent. Its own return or next decides.
           if (endOfParent({ node, parent, step })) break;
           // JUMP TO PARENT
+          passEnd({ node, parent });
           if (isLogEnabled('tree')) treeLogger.info(`${step}. [CLIMB] no sibling, climbing to parent: ${parent.parent?.indexKey}`);
           targetIndex = parent.index + 1;
           parent = parent.parent;
@@ -155,12 +171,17 @@ export default function resolveNextBlock({ node }) {
         // SIBLING DISABLED
         // A branch of switch, or try/except: its end is the end of parent.
         if (endOfParent({ node, parent, step })) break;
+        passEnd({ node, parent });
         if (isLogEnabled('tree')) treeLogger.info(`${step}. [CLIMB] sibling disabled, climbing to parent: ${parent.parent?.indexKey}`);
         targetIndex = parent.index + 1;
         parent = parent.parent;
         continue;
       }
     }
+
+    // The climb found no step to go on with: no block is handed on, so no end
+    // is passed either.
+    if (!node.context.next) delete node.context.ends;
 
     if (node.context.next && isLogEnabled('tree')) {
       treeLogger.info(`[RESOLVED] auto next: ${node.context.next.indexKey} (${step} steps)`);

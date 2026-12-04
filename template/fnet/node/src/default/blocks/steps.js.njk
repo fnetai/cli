@@ -11,6 +11,10 @@
 
 {% call block.definition() %}
 
+  {% if hasEndModifiers %}
+  let ended;
+  {% endif %}
+
   {% if context.next %}
 
     // NEXT : {{context.next.indexKey}}
@@ -33,8 +37,16 @@
       if(nextBlock?.type==='return') return resolve(nextBlock);
       else if(nextBlock?.type!=='block') break;
 
+      {% if hasEndModifiers %}
+      if(nextBlock.toType.ParentTypeId!==_this.constructor.TypeId){
+        {# The steps are done and the flow goes on outside: first the modifiers of this step. #}
+        if(nextBlock.ends?.includes(_this.constructor.TypeId)) { ended=nextBlock; break; }
+        return resolve(nextBlock);
+      }
+      {% else %}
       if(nextBlock.toType.ParentTypeId!==_this.constructor.TypeId)
         return resolve(nextBlock);
+      {% endif %}
 
       current=new nextBlock.toType({ parent:_this, engine, flow, caller:c, error });
       currentArgs=nextBlock.input;

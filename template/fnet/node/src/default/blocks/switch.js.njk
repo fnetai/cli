@@ -16,7 +16,11 @@
 {% endcall %}
 
 {% call block.definition() %}
-  
+
+  {% if hasEndModifiers %}
+  let ended;
+  {% endif %}
+
   {% for child in childs %}
     {% if loop.first %}
       if ({{child.context.transform.condition | safe}}) 
@@ -44,6 +48,12 @@
         {% if context.transform.return %}
         {# The switch has its own return: a branch that ends reaches it. #}
         if (nextBlock) return resolve(nextBlock);
+        {% elif hasEndModifiers %}
+        {# A branch that returns or jumps away does not come back. One that is done reaches the
+           modifiers of this step: with a block when the flow goes on outside, with null when
+           the path ends in the branch. #}
+        if (nextBlock && !nextBlock.ends?.includes(_this.constructor.TypeId)) return resolve(nextBlock);
+        ended=nextBlock ?? null;
         {% else %}
         return resolve(nextBlock);
         {% endif %}
