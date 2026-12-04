@@ -746,7 +746,7 @@ without the key.
 - `retry` and `schedule` next to `try`, `switch`, `if` or `for` do nothing. Put the step that
   can fail inside, and `retry` on it.
 - `modules` next to `steps`, `parallel`, `pipeline` or `raise` are not defined.
-- `wait: next` does not hold a step that contains steps. Next to `steps` the step is built as
+- `wait: next` does not hold a step that contains steps (fnetai/cli#34). Next to `steps` the step is built as
   `wait` and its steps are not run (the build warns). On `if`, `switch` and `try` the steps
   run and the flow goes on without waiting, with no warning. Put `wait: next` on a step of
   its own before or after the group.
