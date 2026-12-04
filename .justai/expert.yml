@@ -5,6 +5,21 @@
 # of someone who meets Flownet for the first time, a developer or an agent: what it is, why it
 # exists, what to install, how to make a first node and a first flow.
 #
-# No extra sources are declared. The documents carry the examples themselves, each one run
-# with the Flownet CLI, so that a search returns one answer per question.
-sources: []
+# The documents carry the examples themselves, each one run with the Flownet CLI, so that a
+# search returns one answer per question.
+#
+# The source of the CLI is synced as well: every file under src/ (the five commands, the node
+# and flow builders, the block compiler, the expression grammar, BPMN). A question about how
+# Flownet does something can then be answered from the code that does it.
+#
+# So are the reference flows in fnet-reference/fnet/: one folder per capability (return, next,
+# if, for, try ...), each flow small, runnable and headed by $meta with the questions it answers.
+# A question about a capability can then be answered with a flow that shows it working.
+#
+# Patterns match the file name and folders are searched already: `*` is every file under src/,
+# `*.yml` every flow under fnet-reference/fnet/.
+sources:
+  - dir: src
+    patterns: ["*"]
+  - dir: fnet-reference/fnet
+    patterns: ["*.yml"]

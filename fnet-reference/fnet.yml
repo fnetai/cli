@@ -16,16 +16,34 @@ t::return-07::flows: g::file://./fnet/return/07.yml
 t::return-08::flows: g::file://./fnet/return/08.yml
 t::return-09::flows: g::file://./fnet/return/09.yml
 t::return-10::flows: g::file://./fnet/return/10.yml
+t::return-11::flows: g::file://./fnet/return/11.yml
+t::return-12::flows: g::file://./fnet/return/12.yml
+t::return-13::flows: g::file://./fnet/return/13.yml
+t::return-14::flows: g::file://./fnet/return/14.yml
+t::return-15::flows: g::file://./fnet/return/15.yml
+t::return-16::flows: g::file://./fnet/return/16.yml
+t::return-17::flows: g::file://./fnet/return/17.yml
+t::return-18::flows: g::file://./fnet/return/18.yml
+t::return-19::flows: g::file://./fnet/return/19.yml
+t::return-20::flows: g::file://./fnet/return/20.yml
+t::return-21::flows: g::file://./fnet/return/21.yml
+t::return-22::flows: g::file://./fnet/return/22.yml
+t::return-23::flows: g::file://./fnet/return/23.yml
+t::return-24::flows: g::file://./fnet/return/24.yml
 
 t::assign-01::flows: g::file://./fnet/assign/01.yml
 t::assign-02::flows: g::file://./fnet/assign/02.yml
 t::assign-03::flows: g::file://./fnet/assign/03.yml
 t::assign-04::flows: g::file://./fnet/assign/04.yml
 t::assign-05::flows: g::file://./fnet/assign/05.yml
+t::assign-06::flows: g::file://./fnet/assign/06.yml
 
 t::next-01::flows: g::file://./fnet/next/01.yml
 t::next-02::flows: g::file://./fnet/next/02.yml
 t::next-03::flows: g::file://./fnet/next/03.yml
+t::next-04::flows: g::file://./fnet/next/04.yml
+t::next-05::flows: g::file://./fnet/next/05.yml
+t::next-06::flows: g::file://./fnet/next/06.yml
 
 t::if-01::flows: g::file://./fnet/if/01.yml
 t::if-02::flows: g::file://./fnet/if/02.yml
@@ -42,8 +60,45 @@ t::output-05::flows: g::file://./fnet/output/05.yml
 t::enabled-01::flows: g::file://./fnet/enabled/01.yml
 
 t::for-01::flows: g::file://./fnet/for/01.yml
+t::for-02::flows: g::file://./fnet/for/02.yml
+t::for-03::flows: g::file://./fnet/for/03.yml
+t::for-04::flows: g::file://./fnet/for/04.yml
+t::for-05::flows: g::file://./fnet/for/05.yml
 
 t::template-01::flows: g::file://./fnet/template/01.yml
+
+t::steps-01::flows: g::file://./fnet/steps/01.yml
+t::steps-02::flows: g::file://./fnet/steps/02.yml
+t::steps-03::flows: g::file://./fnet/steps/03.yml
+
+t::switch-01::flows: g::file://./fnet/switch/01.yml
+t::switch-02::flows: g::file://./fnet/switch/02.yml
+t::switch-03::flows: g::file://./fnet/switch/03.yml
+
+t::call-01::flows: g::file://./fnet/call/01.yml
+t::call-02::flows: g::file://./fnet/call/02.yml
+t::call-03::flows: g::file://./fnet/call/03.yml
+t::call-04::flows: g::file://./fnet/call/04.yml
+t::call-05::flows: g::file://./fnet/call/05.yml
+t::call-06::flows: g::file://./fnet/call/06.yml
+
+t::params-01::flows: g::file://./fnet/params/01.yml
+
+t::parallel-01::flows: g::file://./fnet/parallel/01.yml
+t::parallel-02::flows: g::file://./fnet/parallel/02.yml
+
+t::retry-01::flows: g::file://./fnet/retry/01.yml
+t::retry-02::flows: g::file://./fnet/retry/02.yml
+
+t::try-01::flows: g::file://./fnet/try/01.yml
+t::try-02::flows: g::file://./fnet/try/02.yml
+t::try-03::flows: g::file://./fnet/try/03.yml
+t::try-04::flows: g::file://./fnet/try/04.yml
+t::try-05::flows: g::file://./fnet/try/05.yml
+t::try-06::flows: g::file://./fnet/try/06.yml
+
+t::flow-01::flows: g::file://./fnet/flow/01.yml
+t::flow-02::flows: g::file://./fnet/flow/02.yml
 
 commands:
   base:
@@ -68,6 +123,73 @@ commands:
       - frun return-08
       - frun return-09
       - frun return-10
+      - frun return-11
+      - frun return-12
+      - frun return-13
+      - frun return-14
+      - frun return-15
+      - frun return-16
+      - frun return-17
+      - frun return-18
+      - frun return-19
+      - frun return-20
+      - frun return-21
+      - frun return-22
+      - frun return-23
+      - frun return-24
+      - frun assign-01
+      - frun assign-02
+      - frun assign-03
+      - frun assign-04
+      - frun assign-05
+      - frun assign-06
+      - frun next-01
+      - frun next-02
+      - frun next-03
+      - frun next-04
+      - frun next-05
+      - frun next-06
+      - frun if-01
+      - frun if-02
+      - frun if-03
+      - frun if-04
+      - frun if-05
+      - frun output-01
+      - frun output-02
+      - frun output-03
+      - frun output-04
+      - frun output-05
+      - frun enabled-01
+      - frun for-01
+      - frun for-02
+      - frun for-03
+      - frun for-04
+      - frun for-05
+      - frun template-01
+      - frun steps-01
+      - frun steps-02
+      - frun steps-03
+      - frun switch-01
+      - frun switch-02
+      - frun switch-03
+      - frun call-01
+      - frun call-02
+      - frun call-03
+      - frun call-04
+      - frun call-05
+      - frun call-06
+      - frun params-01
+      - frun parallel-01
+      - frun parallel-02
+      - frun retry-01
+      - frun retry-02
+      - frun try-01
+      - frun try-02
+      - frun try-03
+      - frun try-04
+      - frun try-05
+      - frun flow-01
+      - frun flow-02
 
   return:
     usage: frun return
@@ -82,6 +204,20 @@ commands:
       - frun return-08
       - frun return-09
       - frun return-10
+      - frun return-11
+      - frun return-12
+      - frun return-13
+      - frun return-14
+      - frun return-15
+      - frun return-16
+      - frun return-17
+      - frun return-18
+      - frun return-19
+      - frun return-20
+      - frun return-21
+      - frun return-22
+      - frun return-23
+      - frun return-24
 
   assign:
     usage: frun assign
@@ -91,6 +227,7 @@ commands:
       - frun assign-03
       - frun assign-04
       - frun assign-05
+      - frun assign-06
 
   next:
     usage: frun next
@@ -98,6 +235,9 @@ commands:
       - frun next-01
       - frun next-02
       - frun next-03
+      - frun next-04
+      - frun next-05
+      - frun next-06
 
   if:
     usage: frun if
@@ -122,10 +262,76 @@ commands:
     steps:
       - frun enabled-01
 
+  for:
+    usage: frun for
+    steps:
+      - frun for-01
+      - frun for-02
+      - frun for-03
+      - frun for-04
+      - frun for-05
+
   template:
     usage: frun template
     steps:
       - frun template-01
+
+  steps:
+    usage: frun steps
+    steps:
+      - frun steps-01
+      - frun steps-02
+      - frun steps-03
+
+  switch:
+    usage: frun switch
+    steps:
+      - frun switch-01
+      - frun switch-02
+      - frun switch-03
+
+  call:
+    usage: frun call
+    steps:
+      - frun call-01
+      - frun call-02
+      - frun call-03
+      - frun call-04
+      - frun call-05
+      - frun call-06
+
+  params:
+    usage: frun params
+    steps:
+      - frun params-01
+
+  parallel:
+    usage: frun parallel
+    steps:
+      - frun parallel-01
+      - frun parallel-02
+
+  retry:
+    usage: frun retry
+    steps:
+      - frun retry-01
+      - frun retry-02
+
+  try:
+    usage: frun try
+    steps:
+      - frun try-01
+      - frun try-02
+      - frun try-03
+      - frun try-04
+      - frun try-05
+      # try-06 is left out until fnetai/cli#15 is fixed
+
+  flow:
+    usage: frun flow
+    steps:
+      - frun flow-01
+      - frun flow-02
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -137,16 +343,34 @@ commands:
   return-08: frun base --category return --index 08
   return-09: frun base --category return --index 09
   return-10: frun base --category return --index 10
+  return-11: frun base --category return --index 11
+  return-12: frun base --category return --index 12
+  return-13: frun base --category return --index 13
+  return-14: frun base --category return --index 14
+  return-15: frun base --category return --index 15
+  return-16: frun base --category return --index 16
+  return-17: frun base --category return --index 17
+  return-18: frun base --category return --index 18
+  return-19: frun base --category return --index 19
+  return-20: frun base --category return --index 20
+  return-21: frun base --category return --index 21
+  return-22: frun base --category return --index 22
+  return-23: frun base --category return --index 23
+  return-24: frun base --category return --index 24
 
   assign-01: frun base --category assign --index 01
   assign-02: frun base --category assign --index 02
   assign-03: frun base --category assign --index 03
   assign-04: frun base --category assign --index 04
   assign-05: frun base --category assign --index 05
+  assign-06: frun base --category assign --index 06
 
   next-01: frun base --category next --index 01
   next-02: frun base --category next --index 02
   next-03: frun base --category next --index 03
+  next-04: frun base --category next --index 04
+  next-05: frun base --category next --index 05
+  next-06: frun base --category next --index 06
 
   if-01: frun base --category if --index 01
   if-02: frun base --category if --index 02
@@ -162,6 +386,43 @@ commands:
 
   enabled-01: frun base --category enabled --index 01
 
+  for-01: frun base --category for --index 01
+  for-02: frun base --category for --index 02
+  for-03: frun base --category for --index 03
+  for-04: frun base --category for --index 04
+  for-05: frun base --category for --index 05
+
   template-01: frun base --category template --index 01
 
-  for-01: frun base --category for --index 01
+  steps-01: frun base --category steps --index 01
+  steps-02: frun base --category steps --index 02
+  steps-03: frun base --category steps --index 03
+
+  switch-01: frun base --category switch --index 01
+  switch-02: frun base --category switch --index 02
+  switch-03: frun base --category switch --index 03
+
+  call-01: frun base --category call --index 01
+  call-02: frun base --category call --index 02
+  call-03: frun base --category call --index 03
+  call-04: frun base --category call --index 04
+  call-05: frun base --category call --index 05
+  call-06: frun base --category call --index 06
+
+  params-01: frun base --category params --index 01
+
+  parallel-01: frun base --category parallel --index 01
+  parallel-02: frun base --category parallel --index 02
+
+  retry-01: frun base --category retry --index 01
+  retry-02: frun base --category retry --index 02
+
+  try-01: frun base --category try --index 01
+  try-02: frun base --category try --index 02
+  try-03: frun base --category try --index 03
+  try-04: frun base --category try --index 04
+  try-05: frun base --category try --index 05
+  try-06: frun base --category try --index 06
+
+  flow-01: frun base --category flow --index 01
+  flow-02: frun base --category flow --index 02

@@ -1,0 +1,42 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - flow
+    - subflow
+    - variable
+    - scope
+  queries:
+    - "Does a called flow see the variables of the caller?"
+    - "How to pass data to a called flow?"
+    - "Variables of a sub flow"
+    - "called flow variable scope"
+    - "v:: is undefined in a called flow"
+
+main:
+  steps:
+    - setup:
+        assign:
+          - city: Paris
+          - country: France
+
+    - describe:
+        call: describe-city  # the flow below, not a function in src/
+        args:
+          name: v::city      # only what is passed in args reaches the called flow
+        result: described
+
+    - finish:
+        return:
+          described: e::v::described?.value
+          caller-still-has: v::country
+          caller-sees-label: e::v::label ?? 'not set'  # set inside the called flow
+
+describe-city:
+  params:
+    - name
+  steps:
+    - build-label:
+        assign:
+          - label: e::`${v::name}, ${v::country ?? 'unknown country'}`
+        return: v::label

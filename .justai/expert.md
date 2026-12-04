@@ -7,8 +7,8 @@ tags:
 
 summary: |
   The index for the Flownet CLI repo (`fnetai/cli`, package `@fnet/cli`) and the place where
-  the first questions about Flownet are answered. Every document is short and answers one
-  question. Each line below names one document and what it holds.
+  the first questions about Flownet are answered. Every document but the reference is short
+  and answers one question. Each line below names one document and what it holds.
 
 queries:
   # Questions
@@ -35,8 +35,9 @@ queries:
 `fnetai/cli` is the home of `@fnet/cli`, the tool Flownet is used through. It is also where
 Flownet introduces itself.
 
-Every document here is short and answers one question. The examples were run with the Flownet
-CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
+Every document here is short and answers one question, except the reference near the end. The
+examples were run with the Flownet CLI 1.26.1, in projects made with `fnode create` and
+`fnet create`.
 
 ## What Flownet is
 
@@ -114,6 +115,15 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `return-in-the-same-step-as-another-action.md` | `assign` or `call` together with `return` |
 | `read-the-value-a-called-flow-returned.md` | `result?.value` |
 | `what-does-a-flow-give-back-without-return.md` | a flow with no `return` |
+
+## The reference
+
+One long document instead of many short ones: the whole of a subject in one place, for
+questions the short documents do not answer yet.
+
+| Document | Holds |
+| --- | --- |
+| `reference/flows.md` | flows: the flows file, params, steps and their keys, expressions, the order a step runs in, `next`, `return`, errors, building, the known limits |
 
 ## Writing knowledge for Flownet
 
