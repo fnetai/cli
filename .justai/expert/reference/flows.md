@@ -232,8 +232,10 @@ main:
 
 - One param per list item. A param without a default is `undefined` unless the caller gives
   it.
-- A default is any YAML value: text, number, boolean, list, map. Today a text default comes out
-  HTML-escaped when it contains `'`, `"`, `&`, `<` or `>` (see Known limits).
+- A default is any YAML value: text, number, boolean, list, map. It reaches the flow as
+  written: quotes, `&`, `<`, `>`, a backslash, several lines (`params/02.yml`). Before 1.28.0 a
+  text default was HTML-escaped (`It's me` gave `It&#39;s me`, fnetai/cli#14), a backslash in
+  it began a JavaScript escape, and a default of several lines broke the build.
 - A flow takes params only when it declares `params:`. A flow without them gets nothing, from
   the command line or from a caller.
 - `v::$params` holds everything the caller gave, declared or not, without the defaults.
@@ -560,12 +562,12 @@ fnet-reference
 /main/apply-discount
 /discount
 /discount/check
-/discount/check/e::v::total &gt; 30
+/discount/check/e::v::total > 30
 /main/finish
 ```
 
-An `if` branch is named after its condition. The `&gt;` is a `>` that the path prints
-escaped.
+An `if` branch is named after its condition. Before 1.28.0 the path was printed HTML-escaped:
+`&gt;` for `>` (fnetai/cli#14).
 
 ## Build, run and use
 
@@ -604,13 +606,6 @@ escaped.
 
 These are known in the CLI today. A flow written around them keeps working when they are
 fixed, unless it relies on the wrong behaviour.
-
-**Expressions and values.**
-
-- A text param default with `'`, `"`, `&`, `<` or `>` comes out HTML-escaped: `It's me` gives
-  `It&#39;s me`. Lists and maps are not affected. Until it is fixed, pass such text from the
-  caller, or set it with `assign`. The paths printed by `print_steps` are escaped the same way
-  (`&gt;` for `>`) (fnetai/cli#14).
 
 **Steps that contain steps** (fnetai/cli#17).
 

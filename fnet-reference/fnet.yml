@@ -90,6 +90,7 @@ t::call-05::flows: g::file://./fnet/call/05.yml
 t::call-06::flows: g::file://./fnet/call/06.yml
 
 t::params-01::flows: g::file://./fnet/params/01.yml
+t::params-02::flows: g::file://./fnet/params/02.yml
 
 t::parallel-01::flows: g::file://./fnet/parallel/01.yml
 t::parallel-02::flows: g::file://./fnet/parallel/02.yml
@@ -205,6 +206,7 @@ commands:
       - frun call-05
       - frun call-06
       - frun params-01
+      - frun params-02
       - frun parallel-01
       - frun parallel-02
       - frun retry-01
@@ -347,6 +349,7 @@ commands:
     usage: frun params
     steps:
       - frun params-01
+      - frun params-02
 
   parallel:
     usage: frun parallel
@@ -478,6 +481,7 @@ commands:
   call-06: frun base --category call --index 06
 
   params-01: frun base --category params --index 01
+  params-02: frun base --category params --index 02
 
   parallel-01: frun base --category parallel --index 01
   parallel-02: frun base --category parallel --index 02
