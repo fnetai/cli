@@ -42,8 +42,9 @@ queries:
 fnode create --name hello
 ```
 
-This writes the project, builds it once and initialises a git repository. Add
-`--vscode false` if it should not open VS Code.
+This writes the project, builds it once and initialises a git repository. In a terminal it
+then opens VS Code; `--no-vscode` (or `--vscode false`) turns that off. Run by a script or
+an agent, it opens nothing.
 
 Write the function:
 
@@ -72,5 +73,6 @@ is no build step while you edit.
 ## Related
 
 - `build-a-node-and-run-the-built-program.md`
+- `what-does-create-write-into-a-new-project.md`
 - `which-files-of-a-flownet-project-do-i-write.md`
 - `what-is-a-node.md`

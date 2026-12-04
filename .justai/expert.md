@@ -79,6 +79,8 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | Document | Holds |
 | --- | --- |
 | `which-files-of-a-flownet-project-do-i-write.md` | the layout of a node and a flow project |
+| `what-does-create-write-into-a-new-project.md` | the files and steps of `create`, its options, the `.vscode` folder |
+| `update-the-files-of-an-existing-project.md` | `project -u`: missing template files, never an overwrite |
 | `what-is-the-workspace-folder.md` | the generated folder and its contents |
 | `what-is-the-workspace-folder-for.md` | its two jobs, and why it is apart from your files |
 | `is-it-safe-to-delete-the-workspace-folder.md` | why a delete loses nothing, what a rebuild restores |
