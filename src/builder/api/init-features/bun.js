@@ -225,8 +225,9 @@ export default async function initFeaturesBun({ atom, context, setProgress }) {
   features.runtime.type = "bun";
   features.runtime.template = "bun";
 
-  // BPMN features
-  features.bpmn = features.bpmn || {};
+  // BPMN features. The key is a map; bpmn: true and bpmn: false are its short forms
+  // ({ enabled: true }, { enabled: false }), as the other features have them.
+  if (features.bpmn === null || typeof features.bpmn !== 'object') features.bpmn = { enabled: features.bpmn !== false };
   features.bpmn.enabled = features.bpmn.enabled !== false; // Default: true
   features.bpmn.per_flow = features.bpmn.per_flow === true; // Default: false
 
