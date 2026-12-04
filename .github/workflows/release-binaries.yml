@@ -88,12 +88,18 @@ jobs:
             fi
           done
 
-      - name: Verify macOS binary signatures
+      # Apple silicon kills a binary whose signature does not match its content
+      # (fnetai/cli#19: every darwin-arm64 binary of v1.26.1). Sign ad hoc again,
+      # check the signature against the file (`codesign -d` only displays it), and
+      # run each binary, so that one that cannot start is never released.
+      - name: Sign and verify macOS binaries
         if: runner.os == 'macOS'
         run: |
           for CLI in frun fbin fservice fnode fnet; do
-            echo "Verifying release/$CLI..."
-            codesign -dvv release/$CLI 2>&1
+            echo "Signing and verifying release/$CLI..."
+            codesign --force --sign - release/$CLI
+            codesign --verify --strict --verbose=2 release/$CLI
+            ./release/$CLI --version
           done
 
       - name: Package binaries (tar.gz)
