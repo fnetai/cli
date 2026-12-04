@@ -1,0 +1,54 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - call
+    - flow
+    - collect
+  queries:
+    - "How do I call a flow for each item of a list?"
+    - "How do I collect the results of a loop?"
+    - "for with call"
+    - "Run a flow once per item and keep what it returns"
+  notes:
+    - |
+      A loop body can call another flow. Each round passes the item in args
+      and reads what the flow returned from result?.value. The results are
+      kept in a variable set before the loop: a variable of the flow is seen
+      and changed in every round.
+
+main:
+  params:
+    - prices:
+        - 10
+        - 25
+        - 40
+  steps:
+    - setup:
+        assign:
+          - totals: e::[]
+
+    - price-each:
+        for:
+          in: v::prices
+          as: price
+          steps:
+            - add-tax:
+                call: with-tax
+                args:
+                  amount: for::price
+                result: taxed
+
+            - keep:
+                assign:
+                  - totals: e::[...v::totals, v::taxed?.value]
+
+    - finish:
+        return: v::totals  # Should be [12, 30, 48]
+
+with-tax:
+  params:
+    - amount
+  steps:
+    - calc:
+        return: e::v::amount * 1.2

@@ -1,0 +1,49 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - break
+    - next
+    - early-exit
+  queries:
+    - "How do I leave a for loop early without ending the flow?"
+    - "Is there a break in a for loop?"
+    - "next to a step outside the loop"
+    - "Stop a loop and go on with the flow"
+  notes:
+    - |
+      A next inside the loop body that names a step outside the loop leaves
+      the loop: the remaining items are not visited and the flow goes on at
+      that step. It is the break of a for loop. To end the flow with a value
+      instead, use return in the body (return/11.yml).
+
+main:
+  params:
+    - budget: 50
+    - prices:
+        - 20
+        - 25
+        - 30
+        - 5
+  steps:
+    - setup:
+        assign:
+          - spent: 0
+          - bought: 0
+
+    - buy-while-affordable:
+        for:
+          in: v::prices
+          as: price
+          steps:
+            - check-budget:
+                if::e::v::spent + for::price > v::budget:
+                  next: summary  # leaves the loop: 5 is never looked at
+
+            - buy:
+                assign:
+                  - spent: e::v::spent + for::price
+                  - bought: e::v::bought + 1
+
+    - summary:
+        return: "e::({ bought: v::bought, spent: v::spent })"  # Should be { bought: 2, spent: 45 }
