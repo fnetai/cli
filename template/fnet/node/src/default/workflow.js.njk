@@ -74,7 +74,7 @@ export default class Workflow extends Object {
     {% endif %}
 
     {% if context.transform.sleep %}
-      await sleep({{context.transform.sleep}});
+      await sleep({{context.transform.sleep | safe}});
     {% endif %}
 
     await this.init(context);

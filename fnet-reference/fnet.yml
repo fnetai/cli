@@ -99,6 +99,8 @@ t::call-03::flows: g::file://./fnet/call/03.yml
 t::call-04::flows: g::file://./fnet/call/04.yml
 t::call-05::flows: g::file://./fnet/call/05.yml
 t::call-06::flows: g::file://./fnet/call/06.yml
+t::call-07::flows: g::file://./fnet/call/07.yml
+t::call-08::flows: g::file://./fnet/call/08.yml
 
 t::params-01::flows: g::file://./fnet/params/01.yml
 t::params-02::flows: g::file://./fnet/params/02.yml
@@ -114,6 +116,7 @@ t::wait-05::flows: g::file://./fnet/wait/05.yml
 
 t::retry-01::flows: g::file://./fnet/retry/01.yml
 t::retry-02::flows: g::file://./fnet/retry/02.yml
+t::retry-03::flows: g::file://./fnet/retry/03.yml
 
 t::try-01::flows: g::file://./fnet/try/01.yml
 t::try-02::flows: g::file://./fnet/try/02.yml
@@ -237,6 +240,8 @@ commands:
       - frun call-04
       - frun call-05
       - frun call-06
+      - frun call-07
+      - frun call-08
       - frun params-01
       - frun params-02
       - frun parallel-01
@@ -248,6 +253,7 @@ commands:
       - frun wait-05
       - frun retry-01
       - frun retry-02
+      - frun retry-03
       - frun try-01
       - frun try-02
       - frun try-03
@@ -397,6 +403,8 @@ commands:
       - frun call-04
       - frun call-05
       - frun call-06
+      - frun call-07
+      - frun call-08
 
   params:
     usage: frun params
@@ -424,6 +432,7 @@ commands:
     steps:
       - frun retry-01
       - frun retry-02
+      - frun retry-03
 
   try:
     usage: frun try
@@ -556,6 +565,8 @@ commands:
   call-04: frun base --category call --index 04
   call-05: frun base --category call --index 05
   call-06: frun base --category call --index 06
+  call-07: frun base --category call --index 07
+  call-08: frun base --category call --index 08
 
   params-01: frun base --category params --index 01
   params-02: frun base --category params --index 02
@@ -571,6 +582,7 @@ commands:
 
   retry-01: frun base --category retry --index 01
   retry-02: frun base --category retry --index 02
+  retry-03: frun base --category retry --index 03
 
   try-01: frun base --category try --index 01
   try-02: frun base --category try --index 02

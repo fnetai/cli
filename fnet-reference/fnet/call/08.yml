@@ -1,0 +1,43 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - new
+    - class
+    - import
+    - method
+  queries:
+    - "How do I create an object from a class in a flow?"
+    - "What does new do in a flow step?"
+    - "How do I call a method of a new object?"
+    - "Use Set, Map, Date or URL in a flow"
+  notes:
+    - |
+      new makes an object from a class. import names the class: use:e::
+      for one that JavaScript knows by name, such as Set, Map, Date or URL.
+      The value of new is what the constructor gets: a list gives one
+      argument per item.
+    - |
+      With new alone, result is the object. With call next to it, call
+      names a method of the new object, args are given to that method, and
+      result is what the method gives back.
+
+main:
+  steps:
+    - unique:
+        import: use:e::Set
+        new:
+          - e::[1, 2, 2, 3]  # the constructor gets this list
+        result: numbers      # the Set itself
+
+    - parse:
+        import: use:e::URL
+        new:
+          - https://flownet.ai/docs?topic=flows
+        call: toString       # a method of the new URL
+        result: address
+
+    - finish:
+        return:
+          size: e::v::numbers.size  # 3
+          address: v::address       # "https://flownet.ai/docs?topic=flows"

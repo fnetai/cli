@@ -39,5 +39,5 @@ debugger;
 {% endif %}
 
 {% if context.transform.sleep %}
-await sleep({{context.transform.sleep}});
+await sleep({{context.transform.sleep | safe}});
 {% endif %}

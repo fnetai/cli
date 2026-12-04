@@ -1,0 +1,45 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - use
+    - expression
+    - arrow-function
+    - inline
+  queries:
+    - "How do I call a function written in the flow itself?"
+    - "Can call: use:e:: take an arrow function?"
+    - "Call a JavaScript expression that gives a function"
+    - "SyntaxError: Unexpected token in a call block"
+  notes:
+    - |
+      What follows use:e:: is a JavaScript expression that gives a
+      function: a name such as Math.max (call/01.yml), or a function
+      written in place, as here. The args are given to it.
+    - |
+      The value is YAML first: quote it when it holds a quote of its own, a
+      colon followed by a space, or a # after a space.
+    - |
+      Before 1.28.0 such an expression compiled only without =>, <, >, &
+      and quotes. With one of them the build stopped with a SyntaxError in
+      the call block (fnetai/cli#37).
+
+main:
+  steps:
+    - pause:
+        call: use:e::(ms => new Promise(done => setTimeout(() => done(ms), ms)))
+        args:
+          - 50
+        result: waited  # 50, after 50 ms
+
+    - join:
+        call: "use:e::((...parts) => parts.join(' & '))"  # quoted: it holds quotes
+        args:
+          - bread
+          - butter
+        result: joined
+
+    - finish:
+        return:
+          waited: v::waited
+          joined: v::joined  # "bread & butter"
