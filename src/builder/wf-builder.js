@@ -33,6 +33,7 @@ import fnetParseNodeUrl from '@flownet/lib-parse-node-url';
 import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from './bpmn/index.js';
 import fnetConfig from '@fnet/config';
 import fnetParseImports from '@flownet/lib-parse-imports-js';
+import rewriteOnError from './block/common/onerror.js';
 import { parseFlowExpression } from './expression/index.js';  // ← Flow-specific parser (build-time only)
 import restoreExpression from './expression/restore.js';
 import fnetYaml from '@fnet/yaml';
@@ -341,8 +342,7 @@ class Builder {
   }
 
   /**
-   * Transforms the given step based on certain rules.
-   * For example, replaces 'onerror' with 'try-except' structure.
+   * Checks the shape of a step and of the steps of its `steps` group.
    * @param {Object} step - The step to be transformed.
    * @returns {Object} The transformed step.
    */
@@ -352,14 +352,8 @@ class Builder {
 
     const [stepName, stepDefinition] = Object.entries(step)[0];
 
-    // Transform 'onerror' into 'try-except'.
-    if (stepDefinition.hasOwnProperty('onerror')) {
-      const { onerror, ...rest } = stepDefinition;
-      step[stepName] = {
-        try: rest,
-        except: onerror
-      };
-    }
+    // 'onerror' becomes try/except in initNode, for every node of the tree: a step in a for
+    // body or in a branch never passes through here.
 
     // Recursively transform child steps if they exist.
     if (step[stepName].hasOwnProperty('steps')) {
@@ -441,6 +435,9 @@ class Builder {
 
     node.workflow = node.parent.workflow || node; //?
     node.depth = node.parent.depth + 1;
+
+    // The short form of try/except, before the block type is chosen
+    if (node.type !== 'workflow' && node.type !== 'subworkflow') rewriteOnError(node.definition);
 
     let blockType = 'unknown';
 

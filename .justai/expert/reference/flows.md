@@ -375,9 +375,7 @@ So `return` sees every variable that the step set.
 
 This holds fully for steps that do one thing (`call`, `assign`, `http` ...). Steps that
 contain steps follow it in part today: when another step follows them, their own `assign`
-and `output` are skipped. `raise` takes no modifiers. `onerror` works
-only on the steps of a flow and of the `steps` groups under them. The details are in Known
-limits. Inside loops, branches and parallel, use `try`/`except`.
+and `output` are skipped. `raise` takes no modifiers. The details are in Known limits.
 
 ## Values and expressions
 
@@ -534,8 +532,8 @@ Reference: `return/`.
   `next: <name>` to a step outside the loop leaves the loop (`for/08.yml`); an async generator
   is closed then. `return` ends the flow.
 - An error in a round ends the flow, unless a `try`/`except` in the body catches it; the loop
-  then goes on with the next item (`for/11.yml`). `onerror` does not work in a loop body
-  (Known limits).
+  then goes on with the next item (`for/11.yml`). `onerror` on the step does the same in
+  short (`try/06.yml`).
 - A loop over an empty list runs no round, and the flow goes on with the step after it
   (`for/12.yml`).
 
@@ -546,9 +544,21 @@ Reference: `for/`.
 - An error in a step ends the flow with that error, unless a `try`/`except` or an `onerror`
   around the step catches it. The error can come from a call that fails, from `raise`, or from
   an `assert` that does not hold.
-- After `except` the flow goes on with the step after the `try` step. With `onerror`, a `next`
-  or `return` of the step is not followed when the step fails: the flow goes on with the
-  following step.
+- After `except` the flow goes on with the step after the `try` step.
+- `onerror` is the short form for one step: the step is the `try`, and what stands under
+  `onerror` is the `except` (`try/05.yml`). It works wherever a step can be written: in a
+  flow, a `steps` group, a `for` body, a branch of `if`, `switch` or `parallel`, inside `try`
+  or `except`, and in a module (`try/06.yml`, `try/07.yml`).
+- `onerror: <name>` names the step to go to when the step fails; `error` holds the error
+  there. Several steps can name the same step (`try/09.yml`).
+- With `onerror`, the `return` of the step belongs to the work that can fail: it is given only
+  when the step succeeds. The `next` of the step says where the flow goes when the step is
+  done, so it is followed after a handled error too (`try/08.yml`).
+- Before 1.28.0 (fnetai/cli#15), `onerror` worked only on the steps of a flow and of the
+  `steps` groups under them, and was ignored elsewhere: the error was not caught. A step with
+  `enabled: false` and `onerror` ran, and after a handled error the flow went on with the
+  following step, not with `next`. `onerror: <name>` broke the build on a step of a flow
+  (`Undefined step type.`).
 
 Reference: `try/`.
 
@@ -618,15 +628,6 @@ fixed, unless it relies on the wrong behaviour.
   these are skipped.
 - An `if`/`switch` step whose branch ran runs them only when it has its own `return`.
 - Put such modifiers on a step of their own.
-
-**Where some keys work.**
-
-- `onerror` is ignored in a `for` body, an `if`/`switch` branch, `parallel`, `try`/`except`
-  and modules, and in a `steps` group inside any of these. In those places the error is not
-  caught (fnetai/cli#15).
-- Where `onerror` works, it moves `enabled` and `next` into the `try`. A step with
-  `enabled: false` and `onerror` runs, and after a handled error the flow goes on with the
-  next step in the list, not with `next` (fnetai/cli#15).
 
 **Silent build outcomes** (fnetai/cli#18).
 

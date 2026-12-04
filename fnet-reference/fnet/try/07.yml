@@ -1,0 +1,64 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - onerror
+    - if
+    - parallel
+    - modules
+  queries:
+    - "Does onerror work inside an if branch?"
+    - "Can a parallel branch catch its own error with onerror?"
+    - "onerror in a module"
+    - "Where can I write onerror?"
+  notes:
+    - |
+      onerror works wherever a step can be written: here in an if branch, in
+      a branch of parallel and in a module. The error is in error, as in
+      except. Before 1.28.0 it was ignored in these places and the error
+      ended the flow (fnetai/cli#15).
+
+main:
+  params:
+    - strict: true
+  steps:
+    - setup:
+        assign:
+          - log: e::[]
+
+    - check:
+        if::e::v::strict:
+          raise: too strict
+          onerror:
+            assign:
+              - log: e::[...v::log, 'if branch caught ' + error.message]
+
+    - load-all:
+        parallel:
+          - users:
+              raise: users are down
+              onerror:
+                return: e::[]  # this branch gives an empty list instead of failing
+          - products:
+              return: e::['pen']
+        result: loaded
+
+    - define:
+        modules:
+          parse:
+            export: true
+            call: use:e::JSON.parse
+            args:
+              - e::input
+            return: e::result
+            onerror:
+              return: null
+
+    - use:
+        assign:
+          - good: e::await m::parse('[1, 2]')
+          - bad: e::await m::parse('not json')
+
+    - finish:
+        return: "e::({ log: v::log, users: v::loaded[0]?.value, products: v::loaded[1]?.value, good: v::good, bad: v::bad })"
+        # Should be { log: ["if branch caught too strict"], users: [], products: ["pen"], good: [1, 2], bad: null }

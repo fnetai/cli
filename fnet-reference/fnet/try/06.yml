@@ -12,10 +12,10 @@ $meta:
     - "Handle the error of one item and go on with the next"
   notes:
     - |
-      Today this fails with `JSON Parse error: Unexpected identifier "not"`:
-      onerror is not applied inside a for body (fnetai/cli#15). Expected
-      result: [ { a: 1 }, "skipped", { b: 2 } ]. It joins test-all when
-      that is fixed. Until then, put a try/except step in the loop body.
+      onerror on a step in a loop body catches the error of one item, and the
+      loop goes on with the next. It is the short form of a try/except step
+      (for/11.yml). Before 1.28.0, onerror was ignored inside a for body and
+      the flow ended with the error (fnetai/cli#15).
 
 main:
   steps:

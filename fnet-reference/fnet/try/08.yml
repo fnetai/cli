@@ -1,0 +1,55 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - onerror
+    - next
+    - return
+    - enabled
+  queries:
+    - "Is next followed after onerror handled an error?"
+    - "Does a step with onerror return when it fails?"
+    - "onerror with next"
+    - "onerror with enabled: false"
+  notes:
+    - |
+      With onerror, the step is the try and onerror is the except. The return
+      of the step belongs to the work that can fail: it is given only when the
+      step succeeds. The next of the step says where the flow goes when the
+      step is done, so it is followed after a handled error too. A step with
+      enabled: false is left out, with or without onerror.
+    - |
+      Before 1.28.0, next and enabled moved into the try: after a handled
+      error the flow went on with the following step, and a step with
+      enabled: false and onerror ran (fnetai/cli#15).
+
+main:
+  steps:
+    - setup:
+        assign:
+          - log: e::[]
+
+    - switched-off:
+        enabled: false
+        assign:
+          - log: e::[...v::log, 'switched off step ran']
+        onerror:
+          assign:
+            - log: e::[...v::log, 'never']
+
+    - parse:
+        call: use:e::JSON.parse
+        args:
+          - not json
+        return: parsed  # only when the call succeeds
+        next: report
+        onerror:
+          assign:
+            - log: e::[...v::log, 'parse failed']
+
+    - not-on-the-path:  # next of parse goes past this step
+        assign:
+          - log: e::[...v::log, 'not on the path']
+
+    - report:
+        return: v::log  # Should be ["parse failed"]
