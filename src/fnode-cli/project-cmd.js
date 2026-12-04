@@ -5,6 +5,7 @@ import os from 'node:os';
 import fnetRender from '@flownet/lib-render-templates-dir';
 import fnetShellJs from '@fnet/shelljs';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
+import { renderVscodeFiles } from '../utils/project-files.js';
 import { createContext } from './context.js';
 
 /**
@@ -20,6 +21,11 @@ const command = {
         default: false,
         alias: '-u',
         describe: 'Update project files'
+      })
+      .option('vscode-files', {
+        type: 'boolean',
+        default: false,
+        describe: 'With --update, also write the .vscode folder (launch.json, tasks.json)'
       });
   },
   handler: async (argv) => {
@@ -30,16 +36,20 @@ const command = {
       const context = await createContext(argv);
 
       if (argv.update) {
+        const templateContext = {
+          name: context.project.projectFileParsed.name,
+          runtime: context.project.runtime.type,
+          platform: os.platform(),
+        };
+
         await fnetRender({
           dir: templateDir,
           outDir,
-          context: {
-            name: context.project.projectFileParsed.name,
-            runtime: context.project.runtime.type,
-            platform: os.platform(),
-          },
+          context: templateContext,
           copyUnmatchedAlso: true
         });
+
+        if (argv.vscodeFiles) await renderVscodeFiles({ kind: 'fnode', outDir, context: templateContext });
 
         let shellResult = await fnetShellJs(`fnode build`, { cwd: outDir });
         if (shellResult.code !== 0) throw new Error('Failed to build project.');
