@@ -1136,7 +1136,9 @@ class Builder {
         transform: {
           v: 'v.{stmt}',
           for: 'c.for.{stmt}',
-          m: 'c.module?.{stmt}||flow.module?.{stmt}',
+          // In parentheses: m::double(21) calls whichever of the two is there. Without them the
+          // call bound to the second one only, and `await` or `typeof` to the first one only.
+          m: '(c.module?.{stmt}||flow.module?.{stmt})',
           f: 'c.form.{stmt}'
         }
       });

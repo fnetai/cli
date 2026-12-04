@@ -1,0 +1,41 @@
+$meta:
+  subject: modules
+  tags:
+    - modules
+    - function
+    - export
+    - call
+  queries:
+    - "How do I define a small function inside a flow?"
+    - "What is a module in a flow?"
+    - "m::"
+    - "Reuse a few steps from several places in a flow"
+  notes:
+    - |
+      A modules step defines small functions written as steps. A module with
+      export: true can be called from the other steps as m::<name>. What the
+      caller gives is input in the module, and the return of the module is
+      the value the caller gets; the flow goes on.
+
+main:
+  steps:
+    - define:
+        modules:
+          double:
+            export: true
+            return: e::input * 2
+
+    - first:
+        call: use:m::double
+        args:
+          - 21
+        result: first
+
+    - second:
+        call: use:m::double
+        args:
+          - v::first
+        result: second
+
+    - finish:
+        return: "e::({ first: v::first, second: v::second })"  # Should be { first: 42, second: 84 }

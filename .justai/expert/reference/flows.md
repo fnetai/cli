@@ -285,7 +285,7 @@ The action is the key that says what the step is. A step has one action.
 | `schedule` | runs the rest of the step on a cron schedule | |
 | `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `return/24.yml` |
 | `form` | shows a form in the app | |
-| `modules` | defines small functions; the other steps call one through `m::<name>` when it has `export: true` | `return/16.yml` |
+| `modules` | defines small functions written as steps; the other steps call one through `m::<name>` when it has `export` | `modules/` |
 
 The shorthand keys are `config`, `yaml`, `prompt`, `html-link`, `html-script`, `http-server`,
 `shell`, `list-files`, `up-list-files`, `auto-conda-env`, `ollama-chat`, `ai`, `invoke`,
@@ -300,6 +300,23 @@ The shorthand keys are `config`, `yaml`, `prompt`, `html-link`, `html-script`, `
 
 So a misspelt flow name becomes an empty function that returns `undefined`. `call: main`
 goes the same way, because `main` is not a callable flow.
+
+**Modules.**
+
+- A `modules` step defines functions written as steps: each key is a name, and under it stands
+  one step, or `steps` with several (`modules/01.yml`, `modules/03.yml`).
+- With `export: true` the other steps reach the module as `m::<name>`; with `export: <name>`,
+  under that name. Without `export` no other step can call it.
+- `input` is the first argument, `args` holds all of them. `return` gives the value to the
+  caller, and the flow goes on.
+- A module runs in the flow that defines it: it reads the variables of the flow, and a
+  variable it sets is a variable of the flow.
+- Call it with `call: use:m::<name>` and `args`, or inside an expression. A module runs steps,
+  so the call gives a promise: `e::await m::double(21)`,
+  `e::await Promise.all(v::prices.map(p => m::double(p)))` (`modules/02.yml`). Before 1.28.0
+  the call inside an expression did not work: `await m::double(21)` gave the promise itself.
+- A key written `m::<name>` inside the values of a step makes a module on the spot: the value
+  under that key is a function that runs what is written there (`return/23.yml`).
 
 **One action per step.**
 
@@ -362,7 +379,7 @@ one of these prefixes is computed when the step runs:
 | `v::` | a variable | `v::total`, `v::user.name` |
 | `e::` | a JavaScript expression | `e::v::total * 0.9` |
 | `for::` | the item of the enclosing `for` | `for::item.price` |
-| `m::` | an exported module | `call: use:e::m::double` |
+| `m::` | an exported module | `call: use:m::double`, `e::await m::double(21)` |
 | `f::` | a value of the enclosing form | |
 
 Inside `e::` the other prefixes are parts of the expression: `e::v::a + v::b` adds two

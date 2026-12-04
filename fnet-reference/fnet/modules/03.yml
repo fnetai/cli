@@ -1,0 +1,54 @@
+$meta:
+  subject: modules
+  tags:
+    - modules
+    - args
+    - steps
+    - export
+    - variables
+  queries:
+    - "Can a module take more than one argument?"
+    - "Can a module have several steps?"
+    - "How do I export a module under another name?"
+    - "Does a module see the variables of the flow?"
+  notes:
+    - |
+      input is the first argument of a module; args holds all of them, so a
+      second argument is args[1]. export can be a name: the module is then
+      called by that name. A module can be a list of steps.
+    - |
+      A module runs in the flow that defines it: it reads the variables of
+      the flow, and a variable it sets is a variable of the flow. A module
+      without export cannot be called from another step.
+
+main:
+  params:
+    - currency: EUR
+  steps:
+    - define:
+        modules:
+          add:
+            export: plus  # the other steps call it as m::plus
+            return: e::args[0] + args[1]
+
+          price-line:
+            export: priceLine
+            steps:
+              - format:
+                  assign:
+                    - last-line: e::`${input.name} ${input.price} ${v::currency}`
+              - give:
+                  return: e::v['last-line']
+
+          private:  # no export: not there for the other steps
+            return: 1
+
+    - use:
+        assign:
+          - sum: e::await m::plus(2, 3)
+          - line: "e::await m::priceLine({ name: 'pen', price: 3 })"
+          - private: e::typeof m::private
+
+    - finish:
+        return: "e::({ sum: v::sum, line: v::line, lastLine: v['last-line'], private: v::private })"
+        # Should be { sum: 5, line: "pen 3 EUR", lastLine: "pen 3 EUR", private: "undefined" }
