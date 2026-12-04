@@ -1,29 +1,42 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - basics
+    - in
+    - as
+  queries:
+    - "How do I loop over a list in a flow?"
+    - "What do in and as mean in a for step?"
+    - "for::"
+    - "Run steps once for each item of a list"
+  notes:
+    - |
+      for runs its steps once for each item of in. as names the item, and the
+      steps read it as for::<name>. as is required: without it the build stops
+      with "requires 'as'". The steps of a round run in order, and a step can
+      pass a value to the next one with output, as anywhere in a flow.
+
 main:
   steps:
+    - setup:
+        assign:
+          - messages: e::[]
+
     - for-loop:
         for:
-          in: e::[1, 2, 3, 4, 5]
+          in: e::[1, 2, 3]
           as: number
           steps:
-            - print-number:
+            - make-message:
                 assign:
                   - message: e::`Number:${for::number}`
                 output:
                   message: v::message
 
-            - print-number-2:
+            - keep-message:
                 assign:
-                  - message: e::`Number:${for::number}`
-                output:
-                  message: v::message
+                  - messages: e::[...v::messages, input.message]
 
-            # TODO: BUG
-            # - child-steps:
-            #     steps:
-            #       - print-number-2:
-            #           assign:
-            #             - message: e::`Number:${for::number}`
-            #           output:
-            #             message: v::message
     - final-step:
-        return: Done!
+        return: v::messages  # Should be ["Number:1", "Number:2", "Number:3"]

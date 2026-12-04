@@ -1,0 +1,48 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - index
+    - entries
+    - object
+  queries:
+    - "How do I get the index of the item in a for loop?"
+    - "How do I loop over the keys and values of an object?"
+    - "for index"
+    - "Loop over Object.entries in a flow"
+  notes:
+    - |
+      A for loop gives the item, under the name set with as. For the index,
+      loop over entries(): each item is then a pair, [index, value]. The
+      same goes for an object with Object.entries(): each item is
+      [key, value].
+
+main:
+  params:
+    - names:
+        - Ada
+        - Grace
+    - stock:
+        book: 3
+        pen: 0
+  steps:
+    - setup:
+        assign:
+          - lines: e::[]
+
+    - number-the-names:
+        for:
+          in: e::v::names.entries()
+          as: entry
+          assign:
+            - lines: e::[...v::lines, `${for::entry[0] + 1}. ${for::entry[1]}`]
+
+    - list-the-stock:
+        for:
+          in: e::Object.entries(v::stock)
+          as: pair
+          assign:
+            - lines: e::[...v::lines, `${for::pair[0]}=${for::pair[1]}`]
+
+    - finish:
+        return: v::lines  # Should be ["1. Ada", "2. Grace", "book=3", "pen=0"]

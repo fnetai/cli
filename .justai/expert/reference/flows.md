@@ -475,6 +475,32 @@ Only a flow that relied on the doubled backslash itself gives a different value.
 
 Reference: `return/`.
 
+**`for`.**
+
+- `for` runs its steps once for each item of `in`, one round after another. `as` names the
+  item, and the steps read it as `for::<name>`. `as` is required.
+- `in` is a list, or anything JavaScript can loop over. The loop waits for each item, so an
+  async iterable works too: an async generator, a stream, a paged reader (`for/10.yml`).
+- A body of one step can be written in the `for` itself, without `steps` (`for/03.yml`).
+- For the position of an item, loop over `e::v::names.entries()`; for the keys and values of
+  an object, over `e::Object.entries(v::stock)`. The item is then a pair: `for::entry[0]`,
+  `for::entry[1]` (`for/09.yml`).
+- The loop has no variables of its own: a variable set in a round is a variable of the flow
+  and is there in the next round and after the loop. That is how a loop adds up or collects
+  (`for/02.yml`). `for::<name>` exists only inside the loop.
+- In a nested loop, the inner steps read the outer item too (`for/05.yml`). An inner `as` of
+  the same name hides the outer one until the inner loop ends.
+- `next: end` ends the round, and the loop goes on with the next item (`for/07.yml`).
+  `next: <name>` to a step outside the loop leaves the loop (`for/08.yml`); an async generator
+  is closed then. `return` ends the flow.
+- An error in a round ends the flow, unless a `try`/`except` in the body catches it; the loop
+  then goes on with the next item (`for/11.yml`). `onerror` does not work in a loop body
+  (Known limits).
+- A loop over an empty list runs no round, and the flow goes on with the step after it
+  (`for/12.yml`).
+
+Reference: `for/`.
+
 **Errors.**
 
 - An error in a step ends the flow with that error, unless a `try`/`except` or an `onerror`

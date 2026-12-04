@@ -1,0 +1,51 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - steps
+    - group
+    - empty
+  queries:
+    - "Can a for loop body hold a group of steps?"
+    - "What happens when a for loop gets an empty list?"
+    - "steps inside for"
+    - "Does the flow go on after a loop over nothing?"
+  notes:
+    - |
+      A loop body can hold a steps group; the round goes on with the step
+      after the group. A loop over an empty list runs no round, and the flow
+      goes on with the step after the loop.
+
+main:
+  steps:
+    - setup:
+        assign:
+          - log: e::[]
+
+    - each-item:
+        for:
+          in: e::['a', 'b']
+          as: item
+          steps:
+            - prepare:
+                steps:
+                  - open:
+                      assign:
+                        - log: e::[...v::log, 'open ' + for::item]
+                  - check:
+                      assign:
+                        - log: e::[...v::log, 'check ' + for::item]
+
+            - close:  # runs after the group, in the same round
+                assign:
+                  - log: e::[...v::log, 'close ' + for::item]
+
+    - nothing-to-do:
+        for:
+          in: e::[]
+          as: item
+          assign:
+            - log: e::[...v::log, 'never']
+
+    - finish:
+        return: v::log  # Should be [open a, check a, close a, open b, check b, close b]

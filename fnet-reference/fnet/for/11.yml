@@ -1,0 +1,42 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - try
+    - except
+    - error-handling
+  queries:
+    - "How do I keep a for loop going when one item fails?"
+    - "try except inside a for loop"
+    - "Skip a failing item in a loop"
+    - "Handle the error of one item and go on with the next"
+  notes:
+    - |
+      A try/except step in the loop body catches the error of one item, and
+      the loop goes on with the next. The short form onerror does not work
+      in a loop body yet (fnetai/cli#15, try/06.yml); try/except does.
+
+main:
+  steps:
+    - setup:
+        assign:
+          - parsed: e::[]
+
+    - parse-all:
+        for:
+          in: e::['{"a":1}', 'not json', '{"b":2}']
+          as: text
+          steps:
+            - parse-one:
+                try:
+                  call: use:e::JSON.parse
+                  args:
+                    - for::text
+                  assign:
+                    - parsed: e::[...v::parsed, result]
+                except:
+                  assign:
+                    - parsed: e::[...v::parsed, 'skipped']
+
+    - finish:
+        return: v::parsed  # Should be [{ a: 1 }, "skipped", { b: 2 }]

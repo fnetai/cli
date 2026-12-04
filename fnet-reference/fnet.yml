@@ -64,6 +64,13 @@ t::for-02::flows: g::file://./fnet/for/02.yml
 t::for-03::flows: g::file://./fnet/for/03.yml
 t::for-04::flows: g::file://./fnet/for/04.yml
 t::for-05::flows: g::file://./fnet/for/05.yml
+t::for-06::flows: g::file://./fnet/for/06.yml
+t::for-07::flows: g::file://./fnet/for/07.yml
+t::for-08::flows: g::file://./fnet/for/08.yml
+t::for-09::flows: g::file://./fnet/for/09.yml
+t::for-10::flows: g::file://./fnet/for/10.yml
+t::for-11::flows: g::file://./fnet/for/11.yml
+t::for-12::flows: g::file://./fnet/for/12.yml
 
 t::template-01::flows: g::file://./fnet/template/01.yml
 
@@ -172,6 +179,13 @@ commands:
       - frun for-03
       - frun for-04
       - frun for-05
+      - frun for-06
+      - frun for-07
+      - frun for-08
+      - frun for-09
+      - frun for-10
+      - frun for-11
+      - frun for-12
       - frun template-01
       - frun steps-01
       - frun steps-02
@@ -283,6 +297,13 @@ commands:
       - frun for-03
       - frun for-04
       - frun for-05
+      - frun for-06
+      - frun for-07
+      - frun for-08
+      - frun for-09
+      - frun for-10
+      - frun for-11
+      - frun for-12
 
   template:
     usage: frun template
@@ -414,6 +435,13 @@ commands:
   for-03: frun base --category for --index 03
   for-04: frun base --category for --index 04
   for-05: frun base --category for --index 05
+  for-06: frun base --category for --index 06
+  for-07: frun base --category for --index 07
+  for-08: frun base --category for --index 08
+  for-09: frun base --category for --index 09
+  for-10: frun base --category for --index 10
+  for-11: frun base --category for --index 11
+  for-12: frun base --category for --index 12
 
   template-01: frun base --category template --index 01
 

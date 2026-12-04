@@ -1,0 +1,48 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - skip
+    - continue
+    - next
+    - if
+  queries:
+    - "How do I skip an item in a for loop?"
+    - "Is there a continue in a for loop?"
+    - "next: end in a for loop"
+    - "Go on with the next item of a loop"
+  notes:
+    - |
+      next: end inside a loop body ends the round, not the loop: the steps
+      after it are skipped for this item and the loop goes on with the next
+      one. It is the continue of a for loop.
+
+main:
+  params:
+    - orders:
+        - id: 1
+          paid: true
+        - id: 2
+          paid: false
+        - id: 3
+          paid: true
+  steps:
+    - setup:
+        assign:
+          - shipped: e::[]
+
+    - ship-paid-orders:
+        for:
+          in: v::orders
+          as: order
+          steps:
+            - skip-unpaid:
+                if::e::!for::order.paid:
+                  next: end  # this round ends here
+
+            - ship:
+                assign:
+                  - shipped: e::[...v::shipped, for::order.id]
+
+    - finish:
+        return: v::shipped  # Should be [1, 3]
