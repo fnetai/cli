@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -116,7 +116,7 @@ jobs:
         # Templates are platform-independent, only package once (arm64 job)
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ steps.platform.outputs.os }}-${{ steps.platform.outputs.arch }}
           path: release/*
@@ -126,7 +126,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           path: release
           merge-multiple: true
@@ -137,7 +137,7 @@ jobs:
           sha256sum * > checksums.txt
 
       - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release/*
           generate_release_notes: true
@@ -147,7 +147,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -171,7 +171,7 @@ jobs:
           echo "All bin/ files are JS shims"
 
       - name: Setup Node.js (for npm publish)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
@@ -195,13 +195,28 @@ jobs:
         run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
-      - name: Wait for npm propagation
+      # npm accepts a publish at once but serves the new version only after it has
+      # processed it, which can take minutes. Ask the registry the way an install does
+      # (the package document npm and bun read) until the version is in it.
+      - name: Wait until npm serves this version
         shell: bash
-        run: sleep 30
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          for i in $(seq 1 60); do
+            if curl -sf -H 'Accept: application/vnd.npm.install-v1+json' \
+                https://registry.npmjs.org/@fnet%2fcli | grep -q "\"${VERSION}\""; then
+              echo "@fnet/cli@${VERSION} is on npm"
+              exit 0
+            fi
+            echo "Waiting for @fnet/cli@${VERSION} on npm ($i/60)"
+            sleep 20
+          done
+          echo "@fnet/cli@${VERSION} is not on npm after 20 minutes"
+          exit 1
 
       - name: Install
         run: npm install -g @fnet/cli@${{ steps.version.outputs.version }}
@@ -251,9 +266,24 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      - name: Wait for npm propagation
+      # npm accepts a publish at once but serves the new version only after it has
+      # processed it, which can take minutes. Ask the registry the way an install does
+      # (the package document npm and bun read) until the version is in it.
+      - name: Wait until npm serves this version
         shell: bash
-        run: sleep 30
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          for i in $(seq 1 60); do
+            if curl -sf -H 'Accept: application/vnd.npm.install-v1+json' \
+                https://registry.npmjs.org/@fnet%2fcli | grep -q "\"${VERSION}\""; then
+              echo "@fnet/cli@${VERSION} is on npm"
+              exit 0
+            fi
+            echo "Waiting for @fnet/cli@${VERSION} on npm ($i/60)"
+            sleep 20
+          done
+          echo "@fnet/cli@${VERSION} is not on npm after 20 minutes"
+          exit 1
 
       - name: Install
         shell: bash
@@ -302,9 +332,11 @@ jobs:
         id: version
         run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
 
+      # Homebrew loads formulae from a third-party tap only once the tap is trusted.
       - name: Install via Homebrew
         run: |
           brew tap fnetai/tap
+          brew trust fnetai/tap
           brew install fnet
 
       - name: Verify install
@@ -380,7 +412,7 @@ jobs:
           echo "templates=$(get_sha fnet-templates)" >> $GITHUB_OUTPUT
 
       - name: Checkout homebrew-tap
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           repository: fnetai/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
