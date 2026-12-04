@@ -146,10 +146,6 @@ class Builder {
       { key: 'new', type: 'new', block: newBlock, action: true, modules: true },
       { key: 'raise', type: 'raise', block: raiseBlock, action: true },
       { key: 'form', type: 'form', block: formBlock, action: true, modules: true },
-      // A step that contains steps cannot hold them for a signal yet. So `wait` next to
-      // `steps` stays what it always was, a step that only waits, and the build says that
-      // the steps are not run.
-      { key: 'wait', type: 'wait', block: { hits: async (api) => await waitBlock.hits(api) && await stepsBlock.hits(api), init: waitBlock.init } },
       { key: 'steps', type: 'steps', block: stepsBlock, action: true },
       // The built-in blocks (shell, config, ai ...) are calls. They stand before the keys below,
       // which are added to an action: `shell` with `next` runs the shell, then follows next.

@@ -9,7 +9,6 @@ $meta:
     - "Can a group of steps send a signal when it is done?"
     - "signal on a steps group"
     - "Release a waiting step when several steps are done"
-    - "Can a group of steps wait for a signal?"
   notes:
     - |
       signal is added to an action, and a group of steps is one: the group
@@ -20,9 +19,8 @@ $meta:
       signal was sent, and the waiter read a message that was never set
       (fnetai/cli#18).
     - |
-      wait is different: a group of steps cannot wait for a signal yet. With
-      wait: next and steps in one step, the step only waits, and the build
-      warns that the steps are not run.
+      A group can wait as well: with wait: next it runs its steps, then is
+      held until a signal comes (wait/02.yml).
 
 main:
   steps:

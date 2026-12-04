@@ -1,0 +1,53 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - if
+    - try
+  queries:
+    - "Can an if step wait for a signal?"
+    - "wait: next on if, switch or try"
+    - "My if step with wait goes on without waiting"
+    - "Wait for a signal after a branch has run"
+  notes:
+    - |
+      if, switch and try/except are steps that contain steps, so wait: next
+      works on them as on a steps group: the branch runs, then the step is
+      held until the signal comes. When no branch runs, the step waits all
+      the same.
+    - |
+      Before 1.28.0 the flow went on at once when a branch had run. Only an
+      if or switch without else or default waited, and only when none of
+      its branches ran (fnetai/cli#34).
+
+main:
+  params:
+    - rush: true
+  steps:
+    - side-by-side:
+        parallel:
+          - kitchen:
+              steps:
+                - check:
+                    if::e::v::rush:
+                      assign:
+                        - order: e::['rush order plated']
+                    else:
+                      assign:
+                        - order: e::['order plated']
+                    wait: next  # after the branch that ran
+                - serve:
+                    assign:
+                      - order: e::[...v::order, 'served']
+
+          - floor:
+              steps:
+                - set-table:
+                    sleep: 100
+                    assign:
+                      - order: e::[...v::order, 'table set']
+                    signal: next
+
+    - finish:
+        return: v::order  # ["rush order plated", "table set", "served"]

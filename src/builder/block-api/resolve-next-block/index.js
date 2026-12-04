@@ -183,6 +183,11 @@ export default function resolveNextBlock({ node }) {
     // is passed either.
     if (!node.context.next) delete node.context.ends;
 
+    // A step whose end the way on passes has something to hold there: with
+    // wait: next it keeps the block until the signal came. A step that no way
+    // passes hands nothing on, so it does not wait.
+    for (const parent of node.context.ends || []) parent.endIsPassed = true;
+
     if (node.context.next && isLogEnabled('tree')) {
       treeLogger.info(`[RESOLVED] auto next: ${node.context.next.indexKey} (${step} steps)`);
     } else if (isLogEnabled('tree')) {

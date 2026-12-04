@@ -106,6 +106,12 @@ t::params-02::flows: g::file://./fnet/params/02.yml
 t::parallel-01::flows: g::file://./fnet/parallel/01.yml
 t::parallel-02::flows: g::file://./fnet/parallel/02.yml
 
+t::wait-01::flows: g::file://./fnet/wait/01.yml
+t::wait-02::flows: g::file://./fnet/wait/02.yml
+t::wait-03::flows: g::file://./fnet/wait/03.yml
+t::wait-04::flows: g::file://./fnet/wait/04.yml
+t::wait-05::flows: g::file://./fnet/wait/05.yml
+
 t::retry-01::flows: g::file://./fnet/retry/01.yml
 t::retry-02::flows: g::file://./fnet/retry/02.yml
 
@@ -235,6 +241,11 @@ commands:
       - frun params-02
       - frun parallel-01
       - frun parallel-02
+      - frun wait-01
+      - frun wait-02
+      - frun wait-03
+      - frun wait-04
+      - frun wait-05
       - frun retry-01
       - frun retry-02
       - frun try-01
@@ -399,6 +410,15 @@ commands:
       - frun parallel-01
       - frun parallel-02
 
+  wait:
+    usage: frun wait
+    steps:
+      - frun wait-01
+      - frun wait-02
+      - frun wait-03
+      - frun wait-04
+      - frun wait-05
+
   retry:
     usage: frun retry
     steps:
@@ -542,6 +562,12 @@ commands:
 
   parallel-01: frun base --category parallel --index 01
   parallel-02: frun base --category parallel --index 02
+
+  wait-01: frun base --category wait --index 01
+  wait-02: frun base --category wait --index 02
+  wait-03: frun base --category wait --index 03
+  wait-04: frun base --category wait --index 04
+  wait-05: frun base --category wait --index 05
 
   retry-01: frun base --category retry --index 01
   retry-02: frun base --category retry --index 02
