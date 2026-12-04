@@ -18,7 +18,7 @@
       const LibClass=LIBRARY;
     {% elseif context.lib.atom.protocol==='use:' %}
       {# For use:e:: protocol, call value is the class name (e.g., use:e::Map → Map) #}
-      const LibClass={{context.transform.import}};
+      const LibClass={{context.transform.import | safe}};
       if(!LibClass) throw new Error('[use] Couldnt find class.');
     {% else %}
       throw new Error('Cannot instantiate: unsupported lib type.');
@@ -44,14 +44,14 @@
     {# EXISTING: Normal function/method call (no 'new') #}
     {% if context.lib.type==='atom'%}
       {% if context.transform.libExp %}
-        const lib={{context.transform.libExp}};
+        const lib={{context.transform.libExp | safe}};
       {% else %}
         const lib=LIBRARY;
       {% endif %}
     {% elseif context.lib.type==='subworkflow' %}
       const lib={{context.lib.codeKey}};
     {% elseif target.atom.protocol==='use:' %}
-      const lib={{context.transform.call}};
+      const lib={{context.transform.call | safe}};
       if(!lib) throw new Error('[use] Couldnt find lib.');
     {% else %}
       const lib=undefined;

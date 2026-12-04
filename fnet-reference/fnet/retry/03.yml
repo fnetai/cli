@@ -1,0 +1,52 @@
+$meta:
+  subject: retry
+  tags:
+    - retry
+    - sleep
+    - expression
+    - delay
+  queries:
+    - "Can the attempts or the delay of retry come from a variable?"
+    - "Can sleep take an expression?"
+    - "Compute the delay of a retry"
+    - "gt is not defined in a retry step"
+  notes:
+    - |
+      The numbers of retry (attempts, delay, maxDelay) and of sleep can be
+      e:: expressions. They are read when the step runs, so they can use
+      params and variables.
+    - |
+      Before 1.28.0 such an expression worked only without <, >, & and
+      quotes. With one of them, sleep stopped the build with a SyntaxError,
+      and retry built but failed when it ran, with "gt is not defined"
+      (fnetai/cli#37).
+
+main:
+  params:
+    - patient: true
+  steps:
+    - setup:
+        assign:
+          - attempts: 0
+
+    - flaky:
+        retry:
+          attempts: "e::v::patient ? 3 : 1"
+          delay: "e::v::attempts > 1 ? 20 : 10"
+        steps:
+          - count:
+              assign:
+                - attempts: e::v::attempts + 1
+          - fail-twice:
+              if::e::v::attempts < 3:
+                raise: Not yet!
+
+    - rest:
+        sleep: "e::v::attempts > 2 ? 10 : 100"  # 10 ms: three attempts were made
+        assign:
+          - rested: true
+
+    - finish:
+        return:
+          attempts: v::attempts  # 3
+          rested: v::rested

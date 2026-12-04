@@ -33,6 +33,8 @@ queries:
   - "Can a step have two actions, such as call and steps?"
   - "How do wait and signal work in a flow?"
   - "Can a steps group, an if step or a try step wait for a signal?"
+  - "Can call: use:e:: take an arrow function?"
+  - "How do I create an object from a class with new in a flow?"
 
   # Noun/keyword phrases
   - "flows file"
@@ -78,6 +80,8 @@ queries:
   - "onerror is ignored inside a for loop"
   - "the flow hangs on wait: next"
   - "wait: next on a steps group does not run its steps"
+  - "SyntaxError: Unexpected token in a call block with an arrow function"
+  - "gt is not defined in a retry step"
   - "a step with enabled: false still runs"
   - "the assign of a steps group or an if step did not run"
   - "my step ignores one of its keys"
@@ -322,7 +326,7 @@ The action is the key that says what the step is. A step has one action.
 | `output` | passes a value to the next step, which reads it as `input` | `output/` |
 | `return` | ends the flow with a value | `return/` |
 | `call` | calls a function and keeps its value. Targets: a function in `src/` (`call: name`), an npm package (`npm:`), a Node.js module (`node:`), a JavaScript expression (`use:e::...`), or another flow of the file | `call/` |
-| `new` | creates an object from a class | |
+| `new` | creates an object from a class; with `call` next to it, calls a method of the new object | `call/08.yml` |
 | `config`, `yaml`, `shell`, `fetch`, `ai` and others | shorthand for calling a Flownet package: `yaml: <file>` is `call: npm:@fnet/yaml` | |
 | `http` | makes an HTTP request | |
 | `pipeline` | runs a program, gives it input on standard input, and reads its output | |
@@ -356,6 +360,20 @@ goes the same way, because `main` is not a callable flow. The build says what it
 `created src/discont.js for call: discont, as no flow and no function has that name.` When a
 flow of the file has a name close to it, the message asks: `Did you mean the flow
 'discount'?` Before 1.28.0 the file appeared without a word.
+
+**`call: use:e::` and `new`.**
+
+- What follows `use:e::` is a JavaScript expression that gives a function: a name
+  (`use:e::Math.max`, `call/01.yml`) or a function written in place
+  (`use:e::(ms => new Promise(done => setTimeout(done, ms)))`, `call/07.yml`).
+- `new` makes an object from the class that `import` names; `import: use:e::Set` takes a
+  class that JavaScript knows by name. The value of `new` goes to the constructor. With
+  `call` in the same step, `call` names a method of the new object (`call/08.yml`).
+- The numbers of `retry` (`attempts`, `delay`, `maxDelay`) and of `sleep` can be `e::`
+  expressions (`retry/03.yml`).
+- Before 1.28.0 (fnetai/cli#37) these expressions were written into the program as HTML:
+  with `=>`, `<`, `>`, `&` or a quote in them, a `call` or a `sleep` stopped the build with a
+  `SyntaxError`, and a `retry` built and then failed with `gt is not defined`.
 
 **Modules.**
 
@@ -421,7 +439,7 @@ another action they are modifiers. These keys can be added to an action:
 | `onerror` | short form of `try`/`except` for this one step |
 | `print` | prints a value when the step is done |
 | `assert` | `[condition, message]`: fails the step when the condition is false |
-| `sleep` | waits so many milliseconds before the step |
+| `sleep` | waits so many milliseconds before the step; a number or an `e::` expression (`retry/03.yml`) |
 | `enabled: false` | leaves the step out |
 
 The parts of a step run in this order, whatever order the keys have in the YAML:

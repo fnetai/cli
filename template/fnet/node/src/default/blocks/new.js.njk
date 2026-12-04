@@ -18,7 +18,7 @@
       const LibClass=LIBRARY;
     {% elseif context.lib.atom.protocol==='use:' %}
       {# For use:e:: protocol, call value is the class name (e.g., use:e::Map → Map) #}
-      const LibClass={{context.transform.import}};
+      const LibClass={{context.transform.import | safe}};
       if(!LibClass) throw new Error('[use] Couldnt find class.');
     {% else %}
       throw new Error('Cannot instantiate: unsupported lib type.');
