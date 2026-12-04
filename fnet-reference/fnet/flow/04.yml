@@ -1,0 +1,35 @@
+$meta:
+  subject: flow
+  tags:
+    - flow
+    - call
+    - file
+    - getter
+    - g::file
+  queries:
+    - "How do I take a flow from another file into a flows file?"
+    - "Can a flow of a flows file come from g::file://?"
+    - "Give a flow from a file another name"
+    - "Split a flows file into several files"
+  notes:
+    - |
+      A flow of a flows file can be taken from a file: its name, then
+      g::file:// and the path. The path is read from the folder of the
+      file that holds the line. The file holds one flow, params and steps.
+    - |
+      This is the explicit way: the flow gets the name written here, and
+      the file can be anywhere. With a file in src/ named as the flow, the
+      line is not needed (flow/03.yml).
+
+main:
+  steps:
+    - total:
+        call: with-tax
+        args:
+          price: 50
+        result: total
+
+    - finish:
+        return: e::v::total.value  # 60
+
+with-tax: g::file://../../src/price-with-tax.yml

@@ -7,8 +7,8 @@ tags:
   - getting-started
 
 summary: |
-  `fnode create` and `fnet create` write a few files (the project file, `fnet/targets.yaml`,
-  `.gitignore`, and for a flow `fnet/flows.yaml`), build once, and run `git init`. The
+  `fnode create` and `fnet create` write a few files (the project file, `.gitignore`, for a
+  node `fnet/targets.yaml`, for a flow `src/index.yml`), build once, and run `git init`. The
   `.vscode` folder is written only with `--vscode-files`. VS Code is opened only in an
   interactive terminal, or with `--vscode`.
 
@@ -66,10 +66,15 @@ The files:
 ```text
 hello/                           hello-flow/
 |- fnode.yml                     |- fnet.yml
-|- fnet/targets.yaml             |- fnet/flows.yaml
-|- .gitignore                    |- fnet/targets.yaml
-'- src/index.js   (first build)  '- .gitignore
+|- fnet/targets.yaml             |- src/index.yml
+|- .gitignore                    '- .gitignore
+'- src/index.js   (first build)
 ```
+
+A flow project has its flow in `src/index.yml` and its deploy targets under `targets:` in
+`fnet.yml`, so it has no `fnet/` folder. Before 1.28.0 `fnet create` wrote
+`fnet/flows.yaml` and `fnet/targets.yaml`; a project in that layout keeps working
+(fnetai/cli#10).
 
 `--runtime` chooses the runtime: `node` (the default), `bun`, and for a node project also
 `python`.

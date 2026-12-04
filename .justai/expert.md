@@ -85,6 +85,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `what-is-the-workspace-folder-for.md` | its two jobs, and why it is apart from your files |
 | `is-it-safe-to-delete-the-workspace-folder.md` | why a delete loses nothing, what a rebuild restores |
 | `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
+| `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
 | `what-is-in-the-readme-of-a-published-package.md` | the parts of the package readme, and why its file is `README.md` |
 
@@ -106,7 +107,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `call-a-function-from-a-flow.md` | `call`, `args`, `result`, `params` |
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
-| `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn` |
+| `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn`, where the diagram goes, `features.bpmn.dir` |
 | `what-do-the-warnings-of-fnet-build-mean.md` | each `Warning:` line of the build, and what to change |
 
 ## The steps of a flow

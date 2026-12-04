@@ -42,7 +42,7 @@ queries:
 | `fnet.yml` | the project file of a flow project |
 | `@fnet/...` | the npm scope of Flownet packages, such as `@fnet/cli` and `@fnet/yaml` |
 | `fnetai` | the GitHub organisation |
-| `fnet/` in a project | project files next to the main one, such as `fnet/targets.yaml` and `fnet/flows.yaml` |
+| `fnet/` in a project | project files next to the main one, such as `fnet/targets.yaml`; in older flow projects also `fnet/flows.yaml` |
 | `~/.fnet/` | your user data: installed binaries (`bin/`) and service manifests (`services/`) |
 
 When someone says "the fnet CLI" they mean the whole Flownet CLI, `@fnet/cli`, not only the

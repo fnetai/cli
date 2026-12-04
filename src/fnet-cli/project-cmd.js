@@ -41,11 +41,14 @@ const command = {
           runtime: 'node'
         };
 
+        // The entry flow of the template (src/index.yml) is for a new project. A project
+        // that is updated has its flows already, wherever it keeps them.
         await fnetRender({
           dir: templateDir,
           outDir,
           context: templateContext,
           copyUnmatchedAlso: true,
+          ignore: ['src/**'],
           platform: os.platform()
         });
 

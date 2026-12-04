@@ -7,7 +7,7 @@ tags:
 
 summary: |
   `fnet create --name hello-flow` makes a flow project with a `main` flow in
-  `fnet/flows.yaml` that returns `Hello World!`. `fnet build` builds it and `fnet cli` runs
+  `src/index.yml` that returns `Hello World!`. `fnet build` builds it and `fnet cli` runs
   it.
 
 queries:
@@ -41,7 +41,7 @@ fnet create --name hello-flow
 The new project has one flow:
 
 ```yaml
-# fnet/flows.yaml
+# src/index.yml
 main:
   steps:
     - hello-world:

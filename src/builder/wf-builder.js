@@ -69,6 +69,12 @@ import os from 'node:os';
 // The top-level keys of a flows file that describe the file; every other key is a flow.
 const RESERVED_FLOW_KEYS = ['$meta', '$project', '$features', '$input', '$output', '$commands'];
 
+// The flows that are entries of the built package (see initEntryFiles).
+const ENTRY_FLOWS = ['main', 'cli', 'app', 'api'];
+
+// What the build writes for `call: <name>` when nothing has that name: src/<name>.js.
+const EMPTY_FUNCTION = 'export default async (input)=>{\n}';
+
 class Builder {
 
   #auth;
@@ -95,6 +101,8 @@ class Builder {
   #blockBuilderContext;
   #npmBlocks = []
   #blockTypes = []
+  // call names with a YAML file in src/ that is not run as a flow, and why (addFlowsFromSrc)
+  #srcFlowsNotRun = new Map()
 
   constructor(context) {
 
@@ -224,6 +232,7 @@ class Builder {
       await this.initNodeTreeIndex({ root });
 
       await this.initNodeCalls({ root });
+      await this.addFlowsFromSrc({ root, workflow: this.#workflow });
       await this.initNodeCallLibs({ root });
 
       await this.initNodeForms({ root });
@@ -387,6 +396,139 @@ class Builder {
 
     if (this.#buildMode) throw new Error(message);
     warn(message);
+  }
+
+  /**
+   * A flow kept in a file of its own. `call: <name>` runs `src/<name>.yml` (or `.yaml`) when
+   * the flows file has no flow of that name and `src/<name>.js` does not exist. The file holds
+   * one flow, its `params` and `steps`, as a flow of the flows file holds them under its name.
+   *
+   * The order stays what it was for what existed: a flow of the flows file first, then the
+   * function in `src/<name>.js`. Only where the build used to create an empty
+   * `src/<name>.js` does it now look for the YAML file first. So the files are looked for
+   * from the call steps of the tree, the ones that are built: a `call` key in data, in a
+   * step that is left out or next to an action that wins over it never asks for a file.
+   *
+   * A flow that is found joins the tree as a flow of the flows file would, and its own call
+   * steps are looked at in turn.
+   * @param {Object} root - The tree. root.context.calls holds its call steps.
+   * @param {Object} workflow - The flows of the file, by name. Flows found in `src/` are added.
+   */
+  async addFlowsFromSrc({ root, workflow }) {
+    // Only where a bare name means a file in src/ (the default protocol of a project).
+    if (this.#protocol !== 'src:') return;
+
+    const srcDir = this.#context.projectSrcDir;
+    if (!srcDir || !fs.existsSync(srcDir)) return;
+
+    const calls = root.context.calls;
+    const looked = new Set();
+
+    // calls grows while flows are added
+    for (let i = 0; i < calls.length; i++) {
+      const node = calls[i];
+      const { call: name } = node.definition;
+
+      // A bare name, a file of src/: no protocol (npm:, use:, m:: ...), no folder, and not a
+      // member of something else (from, import).
+      if (node.type !== 'call' || typeof name !== 'string' || !/^[\w.-]+$/.test(name)) continue;
+      if (Reflect.has(node.definition, 'from') || Reflect.has(node.definition, 'import')) continue;
+
+      const fileOf = () => [`${name}.yml`, `${name}.yaml`].map(w => path.resolve(srcDir, w)).find(w => fs.existsSync(w));
+
+      // main, cli, app and api are the entries of the package. A file does not become one
+      // because a step calls it.
+      if (ENTRY_FLOWS.includes(name)) {
+        const entryFile = name !== 'main' && fileOf();
+        if (entryFile)
+          this.#srcFlowsNotRun.set(name,
+            `src/${path.basename(entryFile)} is not run: '${name}' is the name of an entry of the package ` +
+            `(${ENTRY_FLOWS.join(', ')}). Give the file another name.`);
+        continue;
+      }
+
+      // A flow has the name: one of the flows file, also one that is left out (enabled:
+      // false), or one that the call finds the way it looks for its flow.
+      if (Reflect.has(workflow, name)) continue;
+      if (await this.findNodeCallTarget({ refNode: node, curNode: node.parent })) continue;
+
+      if (looked.has(name)) continue;
+      looked.add(name);
+
+      const file = fileOf();
+      if (!file) continue;
+
+      const shown = path.join('src', path.basename(file));
+      const isFlowOf = w => w !== null && typeof w === 'object' && Array.isArray(w.steps);
+
+      // The function wins, as it always did, whatever the YAML file holds. One case is a
+      // trap: the empty function that an earlier build created for this call, next to a flow
+      // that was meant to run.
+      const jsFile = path.resolve(srcDir, `${name}.js`);
+      if (fs.existsSync(jsFile)) {
+        if (fs.readFileSync(jsFile, 'utf8').trim() === EMPTY_FUNCTION.trim()) {
+          let beside;
+          try { beside = (await fnetYaml({ file, tags: this.#context.tags })).parsed; } catch { /* not ours to read */ }
+          if (isFlowOf(beside) && beside.enabled !== false)
+            warn(
+              `call: ${name} runs src/${name}.js, the empty function a build created, and not the flow in ${shown}. ` +
+              `Delete src/${name}.js to run the flow.`
+            );
+        }
+        continue;
+      }
+
+      let flow;
+      try {
+        flow = (await fnetYaml({ file, tags: this.#context.tags })).parsed;
+      } catch (error) {
+        throw new Error(`${shown}: ${error.message}`, { cause: error });
+      }
+
+      const isFlow = isFlowOf(flow);
+
+      if (!isFlow) {
+        warn(
+          `call: ${name} does not run ${shown}: the file has no steps: at its top. ` +
+          `A file that call runs holds one flow, its params and steps` +
+          (flow && Reflect.has(flow, 'main') ? `; this one is a flows file (it has main:).` : `.`)
+        );
+        continue;
+      }
+
+      // Left out, as a flow of the flows file with enabled: false is.
+      if (flow.enabled === false) {
+        this.#srcFlowsNotRun.set(name, `The flow in ${shown} has enabled: false, so it is not built and cannot be called.`);
+        continue;
+      }
+
+      workflow[name] = flow;
+      this.transformWorkflow({ workflow: { [name]: flow } });
+
+      const flowNode = {
+        name,
+        type: 'subworkflow',
+        enabled: true,
+        childs: [],
+        parent: root,
+        definition: flow,
+        // after the last flow: the flows that are left out keep their place in the count
+        index: root.childs.reduce((last, w) => Math.max(last, w.index), -1) + 1,
+        depth: root.depth + 1,
+        context: {},
+        block_child_auto_jump_to_parent: true,
+      };
+      root.childs.push(flowNode);
+
+      await this.initNode({ node: flowNode });
+      await this.initNodeIndex({ node: flowNode, index: root.context.index });
+
+      const collect = (w) => {
+        if (w.type === 'call' || w.type === 'new') calls.push(w);
+        w.childs.forEach(collect);
+      };
+      collect(flowNode);
+    }
   }
 
   /**
@@ -992,9 +1134,7 @@ class Builder {
 
         if (!fs.existsSync(srcFilePath)) {
           fs.mkdirSync(path.dirname(srcFilePath), { recursive: true });
-          let template = 'export default async (input)=>{\n';
-          template += '}';
-          fs.writeFileSync(srcFilePath, template, 'utf8');
+          fs.writeFileSync(srcFilePath, EMPTY_FUNCTION, 'utf8');
           this.#reportCreatedFunction({ root, libRef: atomLibRef, file: `src/${atomLib.fileName || atomLib.name}.js` });
         }
 
@@ -1040,6 +1180,9 @@ class Builder {
 
       if (this.#workflow?.[name]?.enabled === false)
         return warn(`${created}. The flow '${name}' has enabled: false, so it is not built and cannot be called.`);
+
+      if (this.#srcFlowsNotRun.has(name))
+        return warn(`${created}. ${this.#srcFlowsNotRun.get(name)}`);
 
       const flows = root.childs.filter(w => w.type === 'subworkflow').map(w => w.name);
       const similar = closestName(name, flows);
@@ -1410,36 +1553,47 @@ class Builder {
         await this.initNunjucks();
 
         if (this.#bpmnMode) {
-          let bpmnDir = this.#context.project?.projectDir || this.#context.projectDir;
-          bpmnDir = path.resolve(bpmnDir, 'fnet');
-          if (fs.existsSync(bpmnDir)) {
-            // delete if flow.bpmn exists (old naming)
-            if (fs.existsSync(path.resolve(bpmnDir, 'flow.bpmn'))) {
-              fs.unlinkSync(path.resolve(bpmnDir, 'flow.bpmn'));
+          const features = this.#atom.doc.features || {};
+          const bpmnFeatures = features.bpmn || {};
+
+          // Where the diagram goes: the folder named by features.bpmn.dir; without it the
+          // fnet/ folder of the project, as it always did; and in a project that has no
+          // fnet/ folder, .workspace, where the generated files are. It used to be skipped
+          // there, without a word.
+          const baseDir = this.#context.project?.projectDir || this.#context.projectDir;
+          let bpmnDir = path.resolve(baseDir, 'fnet');
+          if (typeof bpmnFeatures.dir === 'string' && bpmnFeatures.dir) {
+            bpmnDir = path.resolve(baseDir, bpmnFeatures.dir);
+            fs.mkdirSync(bpmnDir, { recursive: true });
+          }
+          else if (!fs.existsSync(bpmnDir)) bpmnDir = this.#context.projectDir;
+
+          // delete if flow.bpmn exists (old naming): in fnet/ only, where it was written
+          if (bpmnDir === path.resolve(baseDir, 'fnet') && fs.existsSync(path.resolve(bpmnDir, 'flow.bpmn'))) {
+            fs.unlinkSync(path.resolve(bpmnDir, 'flow.bpmn'));
+          }
+
+          // Write full engine BPMN (all flows)
+          const bpmnFile = path.resolve(bpmnDir, 'flows.bpmn');
+          fs.writeFileSync(bpmnFile, network.diagramXML, 'utf8');
+          console.log(`BPMN diagram written to ${path.relative(baseDir, bpmnFile) || bpmnFile}`);
+
+          // Check if per-flow BPMN generation is enabled
+          const perFlowEnabled = bpmnFeatures.per_flow === true;
+
+          if (perFlowEnabled) {
+            // Create bpmn directory for individual flow files
+            const bpmnSubDir = path.resolve(bpmnDir, 'bpmn');
+            if (!fs.existsSync(bpmnSubDir)) {
+              fs.mkdirSync(bpmnSubDir, { recursive: true });
             }
 
-            // Write full engine BPMN (all flows)
-            fs.writeFileSync(path.resolve(bpmnDir, 'flows.bpmn'), network.diagramXML, 'utf8');
-
-            // Check if per-flow BPMN generation is enabled
-            const features = this.#atom.doc.features || {};
-            const bpmnFeatures = features.bpmn || {};
-            const perFlowEnabled = bpmnFeatures.per_flow === true;
-
-            if (perFlowEnabled) {
-              // Create bpmn directory for individual flow files
-              const bpmnSubDir = path.resolve(bpmnDir, 'bpmn');
-              if (!fs.existsSync(bpmnSubDir)) {
-                fs.mkdirSync(bpmnSubDir, { recursive: true });
-              }
-
-              // Generate and write individual BPMN files for each flow
-              const perFlowBpmns = await generateBpmnModelsPerFlow({ root: this.#root });
-              for (const flowBpmn of perFlowBpmns) {
-                const flowFileName = `${flowBpmn.flowName}.bpmn`;
-                const flowFilePath = path.resolve(bpmnSubDir, flowFileName);
-                fs.writeFileSync(flowFilePath, flowBpmn.diagramXML, 'utf8');
-              }
+            // Generate and write individual BPMN files for each flow
+            const perFlowBpmns = await generateBpmnModelsPerFlow({ root: this.#root });
+            for (const flowBpmn of perFlowBpmns) {
+              const flowFileName = `${flowBpmn.flowName}.bpmn`;
+              const flowFilePath = path.resolve(bpmnSubDir, flowFileName);
+              fs.writeFileSync(flowFilePath, flowBpmn.diagramXML, 'utf8');
             }
           }
         }

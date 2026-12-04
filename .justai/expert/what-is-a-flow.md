@@ -7,7 +7,7 @@ tags:
 
 summary: |
   A flow is a list of steps written in YAML that calls functions, nodes and other flows in an
-  order. You write `fnet/flows.yaml`; `fnet` builds it into the same kind of output a node has.
+  order. You write `src/index.yml`; `fnet` builds it into the same kind of output a node has.
 
 queries:
   # Questions
@@ -15,6 +15,7 @@ queries:
   - "What is a Flownet flow?"
   - "What does a flow look like?"
   - "What is fnet/flows.yaml?"
+  - "What is src/index.yml in a flow project?"
   - "What is an fnet project?"
 
   # Noun/keyword phrases
@@ -35,7 +36,7 @@ A flow is a list of steps, written in YAML, that calls functions, nodes and othe
 order.
 
 ```yaml
-# fnet/flows.yaml
+# src/index.yml
 main:
   params:
     - name

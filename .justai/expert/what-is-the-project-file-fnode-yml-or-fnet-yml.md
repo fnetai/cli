@@ -25,7 +25,9 @@ queries:
   - "Project file"
   - "features section"
   - "s::runtime.type: node"
+  - "flows: g::file://./src/index.yml"
   - "flows: g::file://./fnet/flows.yaml"
+  - "targets: in fnet.yml"
 
   # Imperative/task forms
   - "Show the project file of a new project"
@@ -52,17 +54,26 @@ A new flow project has:
 # fnet.yml
 name: hello-flow
 
-flows: g::file://./fnet/flows.yaml
+flows: g::file://./src/index.yml
 
 features:
   s::runtime.type: node
+
+targets:
+  npm-default:
+    type: npm
+    enabled: false
+    version: "0.1.0"
+    params:
+      name: "@fnet/hello-flow"
 ```
 
 | Part | Says |
 | --- | --- |
 | `name` | the name of the project |
 | `features` | what the CLI generates: the runtime, the command line modes and more |
-| `flows` | where the flow is (flow projects) |
+| `flows` | where the flow is (flow projects). Older projects have `g::file://./fnet/flows.yaml` here; both work |
+| `targets` | where the project is published, and the version of each target. A project can keep them in `fnet/targets.yaml` instead (`where-are-the-deploy-targets-of-a-project.md`) |
 | `commands` | the command groups run by `frun` |
 
 The prefixes `s::` and `g::` are expressions of `@fnet/yaml`, the node every project file is

@@ -131,6 +131,8 @@ t::try-10::flows: g::file://./fnet/try/10.yml
 
 t::flow-01::flows: g::file://./fnet/flow/01.yml
 t::flow-02::flows: g::file://./fnet/flow/02.yml
+t::flow-03::flows: g::file://./fnet/flow/03.yml
+t::flow-04::flows: g::file://./fnet/flow/04.yml
 
 t::modules-01::flows: g::file://./fnet/modules/01.yml
 t::modules-02::flows: g::file://./fnet/modules/02.yml
@@ -266,6 +268,8 @@ commands:
       - frun try-10
       - frun flow-01
       - frun flow-02
+      - frun flow-03
+      - frun flow-04
       - frun modules-01
       - frun modules-02
       - frun modules-03
@@ -453,6 +457,8 @@ commands:
     steps:
       - frun flow-01
       - frun flow-02
+      - frun flow-03
+      - frun flow-04
 
   modules:
     usage: frun modules
@@ -597,6 +603,8 @@ commands:
 
   flow-01: frun base --category flow --index 01
   flow-02: frun base --category flow --index 02
+  flow-03: frun base --category flow --index 03
+  flow-04: frun base --category flow --index 04
 
   modules-01: frun base --category modules --index 01
   modules-02: frun base --category modules --index 02
