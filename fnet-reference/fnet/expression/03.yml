@@ -1,0 +1,32 @@
+$meta:
+  subject: expression
+  tags:
+    - expression
+    - e
+    - multiline
+    - folded
+  queries:
+    - "How do I write a long e:: expression on several lines?"
+    - "Can an e:: expression span lines?"
+    - ">- folded e:: expression"
+    - "Split a long e:: expression over lines"
+  notes:
+    - |
+      A long expression can be written with >-, which folds its lines into
+      one. Every line must start at the same indentation: a line indented
+      further keeps its line break, and a line break between the parts of an
+      expression breaks the build (fnetai/cli#13).
+
+main:
+  params:
+    - items:
+        - price: 10
+          qty: 2
+        - price: 5
+          qty: 3
+  steps:
+    - finish:
+        return: >-
+          e::v.items
+          .map(i => i.price * i.qty)
+          .reduce((a, b) => a + b, 0)

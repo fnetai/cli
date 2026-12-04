@@ -100,6 +100,13 @@ t::try-06::flows: g::file://./fnet/try/06.yml
 t::flow-01::flows: g::file://./fnet/flow/01.yml
 t::flow-02::flows: g::file://./fnet/flow/02.yml
 
+t::expression-01::flows: g::file://./fnet/expression/01.yml
+t::expression-02::flows: g::file://./fnet/expression/02.yml
+t::expression-03::flows: g::file://./fnet/expression/03.yml
+t::expression-04::flows: g::file://./fnet/expression/04.yml
+t::expression-05::flows: g::file://./fnet/expression/05.yml
+t::expression-06::flows: g::file://./fnet/expression/06.yml
+
 commands:
   base:
     usage: frun base --category <category> --index <index>
@@ -190,6 +197,12 @@ commands:
       - frun try-05
       - frun flow-01
       - frun flow-02
+      - frun expression-01
+      - frun expression-02
+      - frun expression-03
+      - frun expression-04
+      - frun expression-05
+      - frun expression-06
 
   return:
     usage: frun return
@@ -333,6 +346,16 @@ commands:
       - frun flow-01
       - frun flow-02
 
+  expression:
+    usage: frun expression
+    steps:
+      - frun expression-01
+      - frun expression-02
+      - frun expression-03
+      - frun expression-04
+      - frun expression-05
+      - frun expression-06
+
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
   return-03: frun base --category return --index 03
@@ -426,3 +449,10 @@ commands:
 
   flow-01: frun base --category flow --index 01
   flow-02: frun base --category flow --index 02
+
+  expression-01: frun base --category expression --index 01
+  expression-02: frun base --category expression --index 02
+  expression-03: frun base --category expression --index 03
+  expression-04: frun base --category expression --index 04
+  expression-05: frun base --category expression --index 05
+  expression-06: frun base --category expression --index 06
