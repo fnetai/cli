@@ -13,6 +13,11 @@ class NpmWrapper {
     this.#extras = extras;
   }
 
+  // The key that makes a step this block: shell, config, ai ...
+  get key() {
+    return this.#key;
+  }
+
   hits({ node }) {
     return node.definition.hasOwnProperty(this.#key);
   }

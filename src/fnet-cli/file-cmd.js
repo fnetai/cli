@@ -32,7 +32,7 @@ const command = {
   },
   handler: async (argv) => {
     try {
-      const context = await createContext({ ...argv, mode: "file" });
+      const context = await createContext({ ...argv, mode: "file" }, { build: true });
 
       const builder = new Builder(context);
       await builder.init();

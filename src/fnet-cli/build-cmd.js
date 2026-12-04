@@ -51,7 +51,7 @@ const command = {
   handler: async (argv) => {
     try {
 
-      const context = await createContext(argv);
+      const context = await createContext(argv, { build: true });
 
       const builder = new Builder(context);
       await builder.init();

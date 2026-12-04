@@ -2,6 +2,7 @@ import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import hasEndModifiers from '../common/end-modifiers.js';
+import { stepPath } from '../../report.js';
 
 async function hits({ node }) {
   const hit = node.definition.hasOwnProperty('switch');
@@ -43,6 +44,8 @@ async function init({ node, initNode }) {
     if (temp.hasOwnProperty('default')) {
       key = 'default';
       temp = temp.default;
+      if (temp === null || typeof temp !== 'object' || Array.isArray(temp))
+        throw new Error(`The default (or else) branch of step ${stepPath(node)} has no keys under it; write what it does there, or leave the branch out.`);
     }
 
     const childNode = {

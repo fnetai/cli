@@ -44,6 +44,7 @@ t::next-03::flows: g::file://./fnet/next/03.yml
 t::next-04::flows: g::file://./fnet/next/04.yml
 t::next-05::flows: g::file://./fnet/next/05.yml
 t::next-06::flows: g::file://./fnet/next/06.yml
+t::next-07::flows: g::file://./fnet/next/07.yml
 
 t::if-01::flows: g::file://./fnet/if/01.yml
 t::if-02::flows: g::file://./fnet/if/02.yml
@@ -84,6 +85,8 @@ t::steps-03::flows: g::file://./fnet/steps/03.yml
 t::steps-04::flows: g::file://./fnet/steps/04.yml
 t::steps-05::flows: g::file://./fnet/steps/05.yml
 t::steps-06::flows: g::file://./fnet/steps/06.yml
+t::steps-07::flows: g::file://./fnet/steps/07.yml
+t::steps-08::flows: g::file://./fnet/steps/08.yml
 
 t::switch-01::flows: g::file://./fnet/switch/01.yml
 t::switch-02::flows: g::file://./fnet/switch/02.yml
@@ -181,6 +184,7 @@ commands:
       - frun next-04
       - frun next-05
       - frun next-06
+      - frun next-07
       - frun if-01
       - frun if-02
       - frun if-03
@@ -215,6 +219,8 @@ commands:
       - frun steps-04
       - frun steps-05
       - frun steps-06
+      - frun steps-07
+      - frun steps-08
       - frun switch-01
       - frun switch-02
       - frun switch-03
@@ -301,6 +307,7 @@ commands:
       - frun next-04
       - frun next-05
       - frun next-06
+      - frun next-07
 
   if:
     usage: frun if
@@ -359,6 +366,8 @@ commands:
       - frun steps-04
       - frun steps-05
       - frun steps-06
+      - frun steps-07
+      - frun steps-08
 
   switch:
     usage: frun switch
@@ -472,6 +481,7 @@ commands:
   next-04: frun base --category next --index 04
   next-05: frun base --category next --index 05
   next-06: frun base --category next --index 06
+  next-07: frun base --category next --index 07
 
   if-01: frun base --category if --index 01
   if-02: frun base --category if --index 02
@@ -512,6 +522,8 @@ commands:
   steps-04: frun base --category steps --index 04
   steps-05: frun base --category steps --index 05
   steps-06: frun base --category steps --index 06
+  steps-07: frun base --category steps --index 07
+  steps-08: frun base --category steps --index 08
 
   switch-01: frun base --category switch --index 01
   switch-02: frun base --category switch --index 02
