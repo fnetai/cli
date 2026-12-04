@@ -56,6 +56,7 @@ function and a short project file; the package around them appears here.
 |- package.json       name, exports, bin, scripts, dependencies
 |- rollup.config.mjs  the bundler configuration (build.js with the bun runtime)
 |- fnode.yml          the project file as the CLI read it, every default filled in
+|- README.md          the readme of the package, when the project has a `readme.md`
 |- src/default/       the library entry
 |- src/cli/           the command line entry
 |- src/app/           the app entry
@@ -85,4 +86,5 @@ function and a short project file; the package around them appears here.
 
 - What it is for: `what-is-the-workspace-folder-for.md`
 - `which-files-of-a-flownet-project-do-i-write.md`
+- `what-is-in-the-readme-of-a-published-package.md`
 - `what-is-core-and-what-are-layers.md`
