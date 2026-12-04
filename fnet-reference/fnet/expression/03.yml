@@ -18,6 +18,10 @@ $meta:
       one. Before 1.28.0, a line break between the parts of an expression
       broke the build (fnetai/cli#13), so only >- with every line at the same
       indentation worked; that form still works.
+    - |
+      The lines of a | block can end with a // comment, as in JavaScript.
+      A >- block cannot: it folds the lines into one, and the comment would
+      take the rest of the expression with it.
 
 main:
   params:
@@ -33,10 +37,15 @@ main:
               e::v.items
                 .map(i => i.price * i.qty)
                 .reduce((a, b) => a + b, 0)
+          - commented: |
+              e::v.items.reduce( // the sum of the quantities
+                (sum, i) => sum + i.qty, // one item at a time
+                0
+              ) + ' pieces'
           - folded: >-
               e::v.items
               .map(i => i.qty)
               .reduce((a, b) => a + b, 0)
 
     - finish:
-        return: "e::({ total: v.total, folded: v.folded })"
+        return: "e::({ total: v.total, commented: v.commented, folded: v.folded })"

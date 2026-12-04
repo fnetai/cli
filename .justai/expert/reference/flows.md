@@ -370,7 +370,7 @@ variables. These names are available too:
 
 | Name | Is |
 | --- | --- |
-| `v` | the variables: `e::v.total` is the same as `v::total` |
+| `v` | the variables: `e::v::total` and `e::v.total` both read `total` |
 | `input` | what the step before passed on with `output` |
 | `result` | the value of the action of the same step, for `call`, `new`, `http`, `pipeline` and `parallel` |
 | `error` | the caught error, inside `except` and in the steps after it on the same path |
@@ -387,8 +387,15 @@ YAML reads the value first, so:
 
 - Strings can be written with single quotes, double quotes or backticks
   (`expression/02.yml`).
-- A long expression can span lines in a `|` block, with any indentation. `>-` works too: it
-  folds the lines into one (`expression/03.yml`):
+- Inside an expression, `v::name` reads a variable, as it does on its own, and `for::`, `m::`
+  and `f::` work the same way: `e::for::item.qty - v::reserved`. The compiler writes `v::name`
+  as `v.name`; `v::name` is the form that does not depend on the name of the variable in the
+  generated code. `v::` takes a name: for a name with a dash, write `v['next-total']`. A prefix
+  inside a string, the text of a template literal or a regular expression is text and stays as
+  it is: `'see v::total'` (`expression/07.yml`).
+- A long expression can span lines in a `|` block, with any indentation, and a line can end
+  with a `//` comment. `>-` works too: it folds the lines into one, so it cannot hold a `//`
+  comment (`expression/03.yml`):
 
   ```yaml
   total: |
@@ -414,16 +421,22 @@ YAML reads the value first, so:
   `Failed to parse URL from undefined`. A plain, single-quoted or `|` value keeps the backslash
   as it is.
 
-**Before 1.28.0** (fnetai/cli#13), the text reached JavaScript still JSON-escaped:
+**Before 1.28.0**:
 
-- a backslash was doubled, so `/\d/` matched nothing and `'\n'` was a backslash and an `n`;
+- the text reached JavaScript still JSON-escaped (fnetai/cli#13): a backslash was doubled, so
+  `/\d/` matched nothing and `'\n'` was a backslash and an `n`;
 - a double-quoted JavaScript string broke the build with `Unterminated string constant`;
 - a line break between the parts of an expression broke the build, so only `>-` with every
-  line at the same indentation could split one.
+  line at the same indentation could split one;
+- a prefix (`v::`, `for::`, `m::`, `f::`) inside a string, the text of a template literal or a
+  regular expression was replaced too: `'see v::total'` became `'see v.total'`;
+- a minus sign straight after a name and before a prefix, `for::item.qty-v::reserved`, broke
+  the build: `qty-v` was read as the prefix. A space before the minus sign avoided it.
 
 The forms written around these limits still work and give the same values: `[0-9]` for `\d`,
 `[ \t\r\n]` in a double-quoted value for `\s`, `'\n'` in a double-quoted value, single quotes.
-Only a flow that relied on the doubled backslash itself gives a different value.
+Only a flow that relied on the doubled backslash, or on a prefix being replaced inside a string
+or a regular expression, gives a different value.
 
 ## Variables
 

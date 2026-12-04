@@ -1,0 +1,48 @@
+$meta:
+  subject: expression
+  tags:
+    - expression
+    - e
+    - v
+    - variable
+  queries:
+    - "Should I write v::name or v.name inside an e:: expression?"
+    - "How do I read a variable inside an e:: expression?"
+    - "e::v::total"
+    - "Read a variable with a dash in its name in an e:: expression"
+  notes:
+    - |
+      Inside an e:: expression, v::name reads a variable, as it does on its
+      own. The compiler writes it as v.name, so e::v.name gives the same
+      value; v::name is the form that does not depend on the name of the
+      variable in the generated code. v:: takes a name: for a variable whose
+      name is not a JavaScript name, such as one with a dash, write
+      v['next-total'].
+    - |
+      v:: is read only in the code of the expression: inside a string, the
+      text of a template literal or a regular expression it is text, so
+      'see v::total' stays as it is. Before 1.28.0 it was replaced there too,
+      and 'see v::total' became 'see v.total'. The same holds for for::, m::
+      and f::.
+    - |
+      A minus sign needs no space before v::. Before 1.28.0,
+      v::items.length-v::total broke the build: length-v was read as the
+      prefix.
+
+main:
+  params:
+    - total: 42
+    - items:
+        - book
+        - pen
+  steps:
+    - read:
+        assign:
+          - next-total: e::v::total + 1
+          - label: e::`${v::items.length} items, total ${v::total}`
+          - text: e::'see v::total'
+          - pattern: e::'v::total is 42'.replace(/v::total/, 'it')
+          - short: e::v::items.length-v::total
+
+    - finish:
+        return: "e::({ nextTotal: v['next-total'], label: v::label, text: v::text, pattern: v::pattern, short: v::short, same: v::total === v.total })"

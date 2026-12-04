@@ -106,6 +106,7 @@ t::expression-03::flows: g::file://./fnet/expression/03.yml
 t::expression-04::flows: g::file://./fnet/expression/04.yml
 t::expression-05::flows: g::file://./fnet/expression/05.yml
 t::expression-06::flows: g::file://./fnet/expression/06.yml
+t::expression-07::flows: g::file://./fnet/expression/07.yml
 
 commands:
   base:
@@ -203,6 +204,7 @@ commands:
       - frun expression-04
       - frun expression-05
       - frun expression-06
+      - frun expression-07
 
   return:
     usage: frun return
@@ -355,6 +357,7 @@ commands:
       - frun expression-04
       - frun expression-05
       - frun expression-06
+      - frun expression-07
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -456,3 +459,4 @@ commands:
   expression-04: frun base --category expression --index 04
   expression-05: frun base --category expression --index 05
   expression-06: frun base --category expression --index 06
+  expression-07: frun base --category expression --index 07

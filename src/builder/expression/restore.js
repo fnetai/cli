@@ -1,8 +1,6 @@
-import { parseExpression } from '@babel/parser';
+import literalRanges from './literals.js';
 
 const CONTROL = /[\u0000-\u001f]/;
-const CONTROL_ALL = /[\u0000-\u001f]/g;
-const LITERALS = new Set(['StringLiteral', 'RegExpLiteral', 'TemplateElement', 'DirectiveLiteral']);
 
 /**
  * Restore the text of an expression that went through JSON.stringify.
@@ -53,36 +51,4 @@ export default function restoreExpression(inner) {
     out += inLiteral ? JSON.stringify(ch).slice(1, -1) : ch;
   }
   return out;
-}
-
-/**
- * The [start, end) ranges of the strings, template literal parts and regular expressions of an
- * expression, in order, or null when it does not parse.
- */
-function literalRanges(text) {
-  let ast;
-  try {
-    // Same length, so the ranges hold for the text; a control character inside a literal would
-    // not parse as it is
-    ast = parseExpression(text.replace(CONTROL_ALL, ' '), {
-      allowAwaitOutsideFunction: true,
-      errorRecovery: false,
-    });
-  } catch {
-    return null;
-  }
-
-  const ranges = [];
-  const walk = node => {
-    if (!node || typeof node.type !== 'string') return;
-    if (LITERALS.has(node.type)) ranges.push([node.start, node.end]);
-    for (const key of Object.keys(node)) {
-      if (key === 'loc' || key === 'extra' || key === 'leadingComments' || key === 'trailingComments' || key === 'innerComments') continue;
-      const value = node[key];
-      if (Array.isArray(value)) value.forEach(walk);
-      else if (value && typeof value === 'object') walk(value);
-    }
-  };
-  walk(ast);
-  return ranges.sort((a, b) => a[0] - b[0]);
 }

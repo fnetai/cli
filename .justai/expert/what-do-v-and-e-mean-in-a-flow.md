@@ -7,8 +7,8 @@ tags:
 
 summary: |
   In a flow, `v::name` reads the variable `name`, and `e::` introduces a JavaScript
-  expression in which the variables are on `v`. Params and results become variables. An `e::`
-  expression that builds an object must be quoted.
+  expression in which `v::name` (or `v.name`) reads a variable. Params and results become
+  variables. An `e::` expression that builds an object must be quoted.
 
 queries:
   # Questions
@@ -17,6 +17,7 @@ queries:
   - "How do I write an expression in a flow?"
   - "How do I set a variable in a flow?"
   - "How do I return an object from a flow?"
+  - "Should I write v::name or v.name inside e::?"
 
   # Noun/keyword phrases
   - "v::"
@@ -42,9 +43,12 @@ queries:
 | Prefix | Meaning | Example |
 | --- | --- | --- |
 | `v::` | read a variable | `v::greeting` |
-| `e::` | a JavaScript expression; variables are on `v` | `e::v.greeting.toUpperCase()` |
+| `e::` | a JavaScript expression; `v::name` reads a variable in it too | `e::v::greeting.toUpperCase()` |
 
-Params, the `result` of a call and everything set with `assign` are variables.
+Params, the `result` of a call and everything set with `assign` are variables. Inside `e::`,
+`v::greeting` and `v.greeting` read the same variable; `v::` does not depend on the name of the
+variable in the generated code. `v::` inside a string or a regular expression is text:
+`e::'v::greeting'` is those characters (from 1.28.0).
 
 ```yaml
 main:
@@ -58,9 +62,9 @@ main:
         result: greeting
     - shout:
         assign:
-          - loud: e::v.greeting.toUpperCase()
+          - loud: e::v::greeting.toUpperCase()
     - done:
-        return: "e::({ greeting: v.greeting, loud: v.loud })"
+        return: "e::({ greeting: v::greeting, loud: v::loud })"
 ```
 
 `fnet cli --name Ada` prints:
@@ -82,4 +86,5 @@ Nested mappings are not allowed in compact mappings
 ## Related
 
 - `call-a-function-from-a-flow.md`
+- `reference/flows.md`, Writing `e::` expressions
 - `create-your-first-flow.md`
