@@ -10,6 +10,17 @@ import fnetConfig from '@fnet/config';
 
 
 /**
+ * Hand the exit code of the program that a command ran back to the shell: a failed run is a
+ * failed command. A program ended by a signal has no code; that counts as a failure. The code
+ * is set, not forced, so the process ends on its own and nothing is cut short.
+ *
+ * @param {number|null} code - The exit code of the child process
+ */
+function passExitCode(code) {
+  if (code !== 0) process.exitCode = code ?? 1;
+}
+
+/**
  * Bind a simple context command to a yargs builder
  *
  * @param {Object} builder - Yargs builder
@@ -35,17 +46,10 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
         const context = await createContext(argv);
         const { projectDir } = context;
 
-        const escapeArg = (arg) => {
-          if (!arg.includes(' ')) return arg;
-
-          if (process.platform === 'win32') {
-            return `"${arg.replace(/(["^])/g, '^$1')}"`;
-          } else {
-            return `"${arg.replace(/(["\\$`])/g, '\\$1')}"`;
-          }
-        };
-
-        const rawArgs = process.argv.slice(3).map(escapeArg);
+        // The arguments go to the program as they were typed. The program is started without a
+        // shell, so an argument with a space needs no quoting: quotes added here would reach
+        // the program as part of the value.
+        const rawArgs = process.argv.slice(3);
 
         // Prepare environment variables to isolate node_modules to projectDir
         const env = { ...process.env };
@@ -71,11 +75,12 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
         }
 
         // Wait for subprocess to complete
-        await new Promise((resolve) => {
+        const exitCode = await new Promise((resolve) => {
           subprocess.on('close', (code) => {
             resolve(code);
           });
         });
+        passExitCode(exitCode);
       } catch (error) {
         console.error(error.message);
         process.exit(1);
@@ -108,17 +113,10 @@ export function bindCondaContextCommand(builder, { name, bin, preArgs = [], crea
         const context = await createContext(argv);
         const { projectDir } = context;
 
-        const escapeArg = (arg) => {
-          if (!arg.includes(' ')) return arg;
-
-          if (process.platform === 'win32') {
-            return `"${arg.replace(/(["^])/g, '^$1')}"`;
-          } else {
-            return `"${arg.replace(/(["\\$`])/g, '\\$1')}"`;
-          }
-        };
-
-        const rawArgs = process.argv.slice(3).map(escapeArg);
+        // The arguments go to the program as they were typed. The program is started without a
+        // shell, so an argument with a space needs no quoting: quotes added here would reach
+        // the program as part of the value.
+        const rawArgs = process.argv.slice(3);
 
         bin = path.join(projectDir, '.conda', 'bin', bin || name);
 
@@ -137,11 +135,12 @@ export function bindCondaContextCommand(builder, { name, bin, preArgs = [], crea
         }
 
         // Wait for subprocess to complete
-        await new Promise((resolve) => {
+        const exitCode = await new Promise((resolve) => {
           subprocess.on('close', (code) => {
             resolve(code);
           });
         });
+        passExitCode(exitCode);
       } catch (error) {
         console.error(error.message);
         process.exit(1);
@@ -178,18 +177,8 @@ export function bindCondaBinCommand(builder, { name, createContext, processManag
         const context = await createContext(argv);
         const { projectDir } = context;
 
-        const escapeArg = (arg) => {
-          if (!arg.includes(' ')) return arg;
-
-          if (process.platform === 'win32') {
-            return `"${arg.replace(/(["^])/g, '^$1')}"`;
-          } else {
-            return `"${arg.replace(/(["\\$`])/g, '\\$1')}"`;
-          }
-        };
-
         const binaryName = argv.binary;
-        const rawArgs = process.argv.slice(4).map(escapeArg); // Skip 'fnode', 'bin', and binary name
+        const rawArgs = process.argv.slice(4); // Skip 'fnode', 'bin', and binary name; as typed, see above
 
         const bin = path.join(projectDir, '.conda', 'bin', binaryName);
 
@@ -208,11 +197,12 @@ export function bindCondaBinCommand(builder, { name, createContext, processManag
         }
 
         // Wait for subprocess to complete
-        await new Promise((resolve) => {
+        const exitCode = await new Promise((resolve) => {
           subprocess.on('close', (code) => {
             resolve(code);
           });
         });
+        passExitCode(exitCode);
       } catch (error) {
         console.error(error.message);
         process.exit(1);
@@ -272,11 +262,12 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
         }
 
         // Wait for subprocess to complete
-        await new Promise((resolve) => {
+        const exitCode = await new Promise((resolve) => {
           subprocess.on('close', (code) => {
             resolve(code);
           });
         });
+        passExitCode(exitCode);
       } catch (error) {
         console.error(error.message);
         process.exit(1);

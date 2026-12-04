@@ -45,6 +45,13 @@ fnode bun --version
 
 In a flow project use `fnet` the same way. You do not `cd` into `.workspace/`.
 
+The arguments go to the tool as you typed them, and the command ends with the exit code of the
+tool, so `fnode npm test && fnode npm publish` stops when the tests fail. The same holds for
+`cli`, `serve`, `compile` and the other commands that run the built program.
+
+Before 1.28.0 these commands always ended with `0`, and an argument with a space reached the
+tool inside double quotes.
+
 ## Related
 
 - `what-is-the-workspace-folder.md`
