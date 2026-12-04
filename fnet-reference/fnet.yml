@@ -105,6 +105,9 @@ t::try-03::flows: g::file://./fnet/try/03.yml
 t::try-04::flows: g::file://./fnet/try/04.yml
 t::try-05::flows: g::file://./fnet/try/05.yml
 t::try-06::flows: g::file://./fnet/try/06.yml
+t::try-07::flows: g::file://./fnet/try/07.yml
+t::try-08::flows: g::file://./fnet/try/08.yml
+t::try-09::flows: g::file://./fnet/try/09.yml
 
 t::flow-01::flows: g::file://./fnet/flow/01.yml
 t::flow-02::flows: g::file://./fnet/flow/02.yml
@@ -218,6 +221,10 @@ commands:
       - frun try-03
       - frun try-04
       - frun try-05
+      - frun try-06
+      - frun try-07
+      - frun try-08
+      - frun try-09
       - frun flow-01
       - frun flow-02
       - frun modules-01
@@ -374,7 +381,10 @@ commands:
       - frun try-03
       - frun try-04
       - frun try-05
-      # try-06 is left out until fnetai/cli#15 is fixed
+      - frun try-06
+      - frun try-07
+      - frun try-08
+      - frun try-09
 
   flow:
     usage: frun flow
@@ -499,6 +509,9 @@ commands:
   try-04: frun base --category try --index 04
   try-05: frun base --category try --index 05
   try-06: frun base --category try --index 06
+  try-07: frun base --category try --index 07
+  try-08: frun base --category try --index 08
+  try-09: frun base --category try --index 09
 
   flow-01: frun base --category flow --index 01
   flow-02: frun base --category flow --index 02
