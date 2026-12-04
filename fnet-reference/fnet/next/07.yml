@@ -1,0 +1,36 @@
+$meta:
+  subject: next
+  tags:
+    - next
+    - fetch
+    - shorthand
+    - jump
+  queries:
+    - "Can a fetch step have next?"
+    - "next on a step that uses a shorthand key such as fetch, shell or config"
+    - "My fetch step with next does not run"
+    - "Does a step with shell and next run the shell?"
+  notes:
+    - |
+      The shorthand keys (fetch, shell, config, yaml, ai and the others) are
+      calls, so they take the keys a call takes: result, assign, next. The
+      step does its work, sets its variables, then follows next.
+    - |
+      Before 1.28.0 a shorthand key next to next was dropped without a word:
+      the step only jumped, and text was never set (fnetai/cli#18). The same
+      happened next to signal, wait and modules.
+
+main:
+  steps:
+    - load:
+        fetch: data:text/plain,hello from the page
+        assign:
+          - text: e::await result.text()
+        next: report  # after the fetch and the assign
+
+    - skipped:
+        assign:
+          - skipped: true
+
+    - report:
+        return: "e::({ text: v::text, skipped: v::skipped ?? false })"  # { text: "hello from the page", skipped: false }

@@ -9,7 +9,8 @@ summary: |
   The reference for Flownet flows. A flow is a program written in YAML that the Flownet CLI
   compiles to JavaScript. This document covers where the flows file lives and how it is read,
   the flows in it, params, steps with their actions and modifiers, expressions, variables, how a
-  flow runs (order, next, return, errors), how it is built and used, and the known limits.
+  flow runs (order, next, return, errors), how it is built and used, what the build reports
+  (warnings and errors), and the known limits.
 
 queries:
   # Questions
@@ -27,6 +28,9 @@ queries:
   - "How is a flow built, run and used as a library?"
   - "What exit code does fnet cli give when the flow fails?"
   - "How do I give a flow a param value with a space?"
+  - "What do the warnings of fnet build mean?"
+  - "Which mistakes in a flow does the build warn about?"
+  - "Can a step have two actions, such as call and steps?"
 
   # Noun/keyword phrases
   - "flows file"
@@ -43,6 +47,8 @@ queries:
   - "output and input between steps"
   - "print_steps"
   - "fnet build --flow"
+  - "build warnings"
+  - "one action per step"
 
   # Imperative/task forms
   - "Write a flow"
@@ -54,6 +60,16 @@ queries:
 
   # Symptoms
   - "Undefined step type."
+  - "Warning: step has more than one action"
+  - "Step has no action"
+  - "Step is empty; check the indentation"
+  - "The flows file has no main flow"
+  - "no flows file found; building an empty main flow"
+  - "created src/name.js for call"
+  - "Invalid escape sequence \\d in a flows file"
+  - "a shell or fetch step with next does not run"
+  - "assign sets nothing"
+  - "null is not an object (evaluating 'step[stepName].hasOwnProperty')"
   - "fnet cli prints nothing"
   - "v:: is undefined in a called flow"
   - "onerror is ignored inside a for loop"
@@ -172,12 +188,18 @@ these places that is set:
 | 5 | `flow.main.yaml` | the oldest name |
 
 - `flows:` has to be the flows themselves, which is what `g::file://` gives. A plain path
-  (`flows: ./src/main.yml`) is ignored.
-- A `--flow` file that does not exist fails the build, and the message is misleading:
-  `Flows file not found ...`, then `fetch() URL is invalid`. A YAML error in the flows file
-  ends the same way.
+  (`flows: ./src/main.yml`) is not read as a file. The build warns, and names the form to
+  write: `flows: g::file://./src/main.yml`.
 - When none of the places gives a flow, the project builds an empty `main`, so `fnet cli`
-  prints nothing, and there is no warning. A misspelt file name in `main:` ends the same way.
+  prints nothing. The build warns: `no flows file found (looked at: fnet/flows.yaml,
+  flow.main.yaml); building an empty main flow.` A misspelt file name in `main:` ends the same
+  way, and the warning names that file.
+- A build stops when the project cannot be read, and the reason is its message: a `--flow`
+  file that does not exist (`Flows file not found: ...`), a folder without `fnet.yml`, or a
+  YAML error, which names the file, the line and the column.
+- Before 1.28.0 (fnetai/cli#18) the plain path and the missing file gave no warning, and a
+  build that could not read the project went on and ended with an unrelated message:
+  `fetch() URL is invalid`, or `Failed to parse URL from undefined/v1/atom/get?id=undefined`.
 
 Two layouts are in use, and both stay valid:
 
@@ -217,6 +239,10 @@ queries), and the Flownet expert reads it.
 `main` itself cannot be called from another flow. When `main` and `cli` need the same work,
 both call a third flow. Reference: `flow/02.yml`.
 
+A flows file without `main` stops the build: `The flows file has no 'main' flow; main is
+required (cli and app are optional).` Before 1.28.0 the bundler failed instead, with
+`ModuleNotFound resolving "./src/default/index.js"`.
+
 A flow has `params` (its inputs) and `steps`. With `enabled: false` the flow is left out of the
 build.
 
@@ -232,7 +258,8 @@ main:
 ```
 
 - One param per list item. A param without a default is `undefined` unless the caller gives
-  it.
+  it. An item with two keys (`greeting: Hello` and `times: 3` under one `-`) declares only the
+  first; the build warns and names both.
 - A default is any YAML value: text, number, boolean, list, map. It reaches the flow as
   written: quotes, `&`, `<`, `>`, a backslash, several lines (`params/02.yml`). Before 1.28.0 a
   text default was HTML-escaped (`It's me` gave `It&#39;s me`, fnetai/cli#14), a backslash in
@@ -263,7 +290,16 @@ steps:
 ```
 
 `steps` is a list, and each item is a map with one key: the name of the step. The name is what
-`next:` jumps to, and it appears in the step path that `print_steps` prints. In a list of
+`next:` jumps to, and it appears in the step path that `print_steps` prints.
+
+- The keys of a step stand under its name, one level in. Keys at the level of the name leave
+  the step empty, and the build stops: `Step 'start' in /main is empty; check the indentation
+  of the keys under it.`
+- An item with two names holds two steps where one was meant. Only the first is read, and the
+  build warns: `a list item in /main holds more than one step (first, second)`. Each step
+  starts with `- `.
+
+In a list of
 steps, a step with `enabled: false` is left out: it is not built, so it does not run and
 nothing can jump to it. That holds for the steps of a flow, of a `steps` group and of a `for`
 body, and for the branches of `parallel` (`enabled/02.yml`). `enabled` is read when the flow is
@@ -311,7 +347,10 @@ The shorthand keys are `config`, `yaml`, `prompt`, `html-link`, `html-script`, `
    filled in.
 
 So a misspelt flow name becomes an empty function that returns `undefined`. `call: main`
-goes the same way, because `main` is not a callable flow.
+goes the same way, because `main` is not a callable flow. The build says what it created:
+`created src/discont.js for call: discont, as no flow and no function has that name.` When a
+flow of the file has a name close to it, the message asks: `Did you mean the flow
+'discount'?` Before 1.28.0 the file appeared without a word.
 
 **Modules.**
 
@@ -332,18 +371,38 @@ goes the same way, because `main` is not a callable flow.
 
 **One action per step.**
 
-- A step with none of the action keys fails the build with `Undefined step type.` The message
-  does not name the step.
-- A step with two action keys, `call` and `steps` for instance, builds as one of them and drops
-  the other without a warning. The one kept is the first in this order: `try`, `switch`, `if`,
-  `for`, `retry`, `schedule`, `parallel`, `pipeline`, `http`, `call`, `new`, `raise`, `form`,
-  `signal`, `wait`, `steps`, `next`, `modules`, the shorthand keys, `assign`, `output`,
-  `return`.
-- Some keys can share a step on purpose:
+- A step with none of the action keys stops the build: `Step /main/just-print has no action
+  (it has: print). Give it one, such as call, assign, steps, if, for or return.` `print`,
+  `assert`, `sleep`, `args` and `result` are added to an action; they are not steps of their
+  own. `try` and `except` are written together.
+- A step with two actions, `call` and `steps` for instance, builds as one of them and does not
+  run the other. The build warns and names both: `step /main/both has more than one action
+  (call, steps); it is built as 'call', and 'steps' is ignored.` Write the other as a step of
+  its own; to keep them together, make a group and put the call in it (`steps/08.yml`).
+- The one that is built is the first in this order: `try`, `switch`, `if`, `for`, `retry`,
+  `schedule`, `parallel`, `pipeline`, `http`, `call`, `new`, `raise`, `form`, `steps`, the
+  shorthand keys. Then come the keys that are steps of their own only when no action is there:
+  `signal`, `wait`, `next`, `modules`, `assign`, `output`, `return`. One exception: `wait`
+  next to `steps` is built as `wait`.
+- Some keys share a step on purpose:
   - `retry` and `schedule` take the rest of the step as what they repeat or schedule, so
-    `retry: 3` next to a `call` is right;
-  - `wait` and `signal` also work next to another action;
-  - `modules` can sit on a step that has another action.
+    `retry: 3` next to a `call` is right. Next to `try`, `switch`, `if` or `for` they are not
+    read, and the build warns;
+  - `new` next to `call` makes an object from the class first, and `call` names the method of
+    it to call;
+  - `signal` and `next` work next to any action: a `steps` group or a shorthand key such as
+    `fetch` does its work, then signals or jumps (`steps/07.yml`, `next/07.yml`);
+  - `wait: next` works next to an action that does not contain steps, such as `call`, a
+    shorthand key or `assign`. Next to `steps` the step only waits and its steps are not run;
+    the build warns (see Known limits);
+  - `modules` can sit on a step with another action, but not next to `steps`, `parallel`,
+    `pipeline` or `raise`: there the modules are not read, and the build warns.
+- Before 1.28.0 (fnetai/cli#18):
+  - the step without an action failed with `Undefined step type.`, which did not name it;
+  - the second action was dropped without a warning;
+  - a shorthand key next to `next`, `signal`, `wait` or `modules` was itself dropped: a step
+    with `fetch` and `next` only jumped. A `steps` group next to `signal` was dropped the same
+    way.
 
 ### Modifiers
 
@@ -640,19 +699,57 @@ An `if` branch is named after its condition. Before 1.28.0 the path was printed 
 - **Binary.** `fnet cli:compile` turns the command line program into one binary, as for a
   node.
 
+## What the build reports
+
+A build ends in one of three ways: it succeeds, it succeeds with warnings, or it stops with an
+error. A warning starts with `Warning:` and goes to standard error. It means the flow was
+built, but a part of what is written in it is not read; the build does not stop, so a project
+that built before keeps building. Messages name a step by its path, as `print_steps` prints
+it: `/main/load/read`.
+
+| The build says | What is written | What to do |
+| --- | --- | --- |
+| `step ... has more than one action (call, steps)` | two actions in one step; one is not run | make the second a step of its own |
+| `a list item in ... holds more than one step` | two step names under one `- ` | start each step with `- ` |
+| `flow 'main' has a params item with more than one key` | two params under one `- ` | one param per item |
+| `step ... has an assign item with more than one key` | two variables under one `- ` | one variable per item |
+| `step ... has an assign that is not a list` | `assign:` as a map | write `- name: value` items |
+| `step ... has modules next to 'steps'` | modules on a step that does not read them | define them in a step of their own |
+| `step ... has next: "x", but no step with that name can be reached` | a `next` to a name outside its reach | name a step of the same list or of a containing one, or use `next: end` |
+| `created src/x.js for call: x` | a call to a name that is no flow and no function | fill in the function, or correct the flow name |
+| `no flows file found (looked at: ...)` | no flows anywhere the CLI looks | create the file, or point `flows:` at it |
+| `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
+
+| The build stops with | Cause |
+| --- | --- |
+| `Step ... has no action` | none of the action keys is in the step |
+| `Step 'x' in ... is empty; check the indentation` | the keys of the step are at the level of its name |
+| `The flows file has no 'main' flow` | `main` is missing; `cli` and `app` do not replace it |
+| `<file>: <YAML error> at line N, column M` | the file is not valid YAML. `Invalid escape sequence \d`: in a double-quoted value write `\\d`, or use single quotes or no quotes |
+| `Flows file not found: ...` | the `--flow` file does not exist |
+| `fnet.yml file not found in current directory.` | the build was started outside a flow project |
+
+Before 1.28.0 (fnetai/cli#18) none of the warnings existed except the one for `next`, and the
+errors read `Undefined step type.`, `null is not an object`, `ModuleNotFound`, or `fetch() URL
+is invalid`.
+
 ## Known limits
 
 These are known in the CLI today. A flow written around them keeps working when they are
 fixed, unless it relies on the wrong behaviour.
 
-**Silent build outcomes** (fnetai/cli#18).
+**Keys that are not read.** The build warns about each of these; the flow builds and runs
+without the key.
 
-- A second action key in a step is dropped without a warning.
-- A missing flows file, a misspelt `main:` file and `flows:` given as a plain path all build
-  an empty flow without a warning.
-- A `call:` to a flow name that does not exist creates an empty `src/<name>.js` without a
-  word.
-- A params item with two keys declares only the first.
+- `assign` is read only as a list. Written as a map (`a: 1` under `assign:` without `- `) it
+  sets nothing. An item of the list with two keys sets only the first.
+- `retry` and `schedule` next to `try`, `switch`, `if` or `for` do nothing. Put the step that
+  can fail inside, and `retry` on it.
+- `modules` next to `steps`, `parallel`, `pipeline` or `raise` are not defined.
+- `wait: next` does not hold a step that contains steps. Next to `steps` the step is built as
+  `wait` and its steps are not run (the build warns). On `if`, `switch` and `try` the steps
+  run and the flow goes on without waiting, with no warning. Put `wait: next` on a step of
+  its own before or after the group.
 
 **The command line.**
 

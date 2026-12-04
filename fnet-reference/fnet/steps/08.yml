@@ -1,0 +1,42 @@
+$meta:
+  subject: steps
+  tags:
+    - steps
+    - group
+    - call
+    - action
+    - warning
+  queries:
+    - "Can a step have two actions, such as call and steps?"
+    - "Warning: step has more than one action"
+    - "My step runs its call but not its steps"
+    - "How do I run a call and then more steps as one group?"
+  notes:
+    - |
+      A step does one thing: it has one action. To do a call and then more
+      work as one unit, make a group, and write the call as the first step
+      of the group.
+    - |
+      With call and steps side by side in one step, the build keeps the call
+      and does not run the steps. It warns: "step /main/price has more than
+      one action (call, steps); it is built as 'call', and 'steps' is
+      ignored." Before 1.28.0 there was no warning (fnetai/cli#18).
+
+main:
+  params:
+    - prices: [12, 40, 7]
+  steps:
+    - price:
+        steps:
+          - highest:  # the call is a step of the group, not a key next to steps
+              call: use:e::Math.max
+              args: v::prices
+              result: highest
+          - label:
+              assign:
+                - label: e::`highest ${v::highest}`
+        assign:
+          - done: true
+
+    - finish:
+        return: "e::({ label: v::label, done: v::done })"  # { label: "highest 40", done: true }

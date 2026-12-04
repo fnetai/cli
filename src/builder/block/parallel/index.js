@@ -1,6 +1,7 @@
 import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
+import { readStepItem, stepPath } from '../../report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('parallel');
@@ -17,7 +18,9 @@ async function init({ node, initNode }) {
   const parallel = node.definition.parallel || [];
 
   for await (const step of parallel) {
-    const key = Object.keys(step)[0];
+    const item = readStepItem({ item: step, where: stepPath(node) });
+    if (!item) continue;
+    const key = item.name;
     if (!stepEnabled(step[key])) continue;
     const childNode = {
       name: key,

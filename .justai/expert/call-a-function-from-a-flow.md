@@ -67,6 +67,10 @@ export default async (input)=>{
 }
 ```
 
+The build says so: `Note: created src/make-greeting.js for call: make-greeting, as no flow
+and no function has that name.` When the name was meant to be another flow of the file and is
+misspelt, the same line asks `Did you mean the flow '...'?`
+
 Fill it in:
 
 ```js

@@ -1,3 +1,5 @@
+import { warn, warnExtraKeys } from '../../report.js';
+
 export default async function initCommonResolve({ node, transformExpression }) {
   const transform = node.context.transform;
 
@@ -14,6 +16,10 @@ export default async function initCommonResolve({ node, transformExpression }) {
   }
 
   if (Reflect.has(transform, 'assign')) {
+    // Only a list is read. A mapping (`assign:` with `a: 1` under it, no "- ") sets nothing.
+    if (!Array.isArray(transform.assign))
+      warn(`step ${node.indexKey} has an assign that is not a list, so it sets nothing. Write each variable as an item: "- name: value".`);
+
     for (let i = 0; i < transform.assign?.length; i++) {
       let assign = transform.assign[i];
       if(Object.keys(assign).length === 0) {
@@ -21,6 +27,8 @@ export default async function initCommonResolve({ node, transformExpression }) {
         i--;
         continue;
       }
+      warnExtraKeys({ item: assign, what: 'an assign item', where: `step ${node.indexKey}`, advice: 'Write one variable per item.' });
+
       let assignKey = Object.keys(assign)[0];
       let assingValue = assign[assignKey];
 

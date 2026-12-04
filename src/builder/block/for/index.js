@@ -3,6 +3,7 @@ import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
+import { readStepItem, stepPath } from '../../report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('for');
@@ -29,6 +30,8 @@ async function init({ node, initNode }) {
   if (!node.definition.for.hasOwnProperty('steps')) {
     // Extract reserved properties using destructuring
     const { as, in: inValue, ...child } = node.definition.for;
+    if (Object.keys(child).length === 0)
+      throw new Error(`For step ${stepPath(node)} has nothing to run: write its steps under for, next to in and as.`);
     // Create self object with only the reserved properties
     const self = {};
     if (as !== undefined) self.as = as;
@@ -53,7 +56,9 @@ async function init({ node, initNode }) {
   for (let i = 0; i < node.definition.for.steps.length; i++) {
 
     const temp = node.definition.for.steps[i];
-    const key = Object.keys(temp)[0];
+    const item = readStepItem({ item: temp, where: stepPath(node) });
+    if (!item) continue;
+    const key = item.name;
     if (!stepEnabled(temp[key])) continue;
 
     const childNode = {

@@ -47,7 +47,7 @@ const command = {
 
       argv.dev = true;
 
-      const context = await createContext(argv);
+      const context = await createContext(argv, { build: true });
 
       const builder = new Builder(context);
       await builder.init();
