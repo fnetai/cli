@@ -4,12 +4,23 @@ on:
   push:
     tags:
       - 'v*'
+  # Check that a published version installs, without releasing anything: only the
+  # install-verify jobs run. Homebrew installs the formula the tap has now.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Published version to check, e.g. 1.27.0'
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   build:
+    # A release starts only from a tag; release, npm-publish and update-homebrew
+    # follow build and are skipped with it.
+    if: github.event_name == 'push'
     strategy:
       matrix:
         include:
@@ -183,16 +194,22 @@ jobs:
 
   install-verify-npm:
     needs: npm-publish
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.npm-publish.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Get version from tag
+      - name: Get the version
         id: version
         shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then V="${INPUT_VERSION#v}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
+          echo "version=$V" >> $GITHUB_OUTPUT
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -250,16 +267,22 @@ jobs:
 
   install-verify-bun:
     needs: npm-publish
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.npm-publish.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Get version from tag
+      - name: Get the version
         id: version
         shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then V="${INPUT_VERSION#v}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
+          echo "version=$V" >> $GITHUB_OUTPUT
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -326,11 +349,18 @@ jobs:
 
   install-verify-brew:
     needs: update-homebrew
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.update-homebrew.result == 'success') }}
     runs-on: macos-latest
     steps:
-      - name: Get version from tag
+      - name: Get the version
         id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then V="${INPUT_VERSION#v}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
+          echo "version=$V" >> $GITHUB_OUTPUT
 
       # Homebrew loads formulae from a third-party tap only once the tap is trusted.
       - name: Install via Homebrew
