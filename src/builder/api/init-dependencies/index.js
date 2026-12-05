@@ -64,6 +64,10 @@ export default async function initDependencies({ atom, packageDependencies, pack
   packageDevDependencies.push({ package: "rollup", version: "^4" });
   if (atom.doc.features.dts_enabled) {
     packageDevDependencies.push({ package: "rollup-plugin-dts", version: "^6" });
+    // tsc writes the declarations and rollup-plugin-dts joins them into one file. TypeScript 7
+    // has no compiler API, so the plugin reads the declarations with this package next to it.
+    packageDevDependencies.push({ package: "typescript", version: "^7" });
+    packageDevDependencies.push({ package: "@typescript/typescript6", version: "^6" });
   }
   packageDevDependencies.push({ package: "rollup-plugin-peer-deps-external", version: "^2" });
   packageDevDependencies.push({ package: "@rollup/plugin-alias", version: "^5" });
