@@ -169,7 +169,11 @@ class NodeBuilder extends BuilderBase {
   async createAtomLibFiles({ libs }) {
     await this.setProgress({ message: "Creating external lib files." });
 
+    // Where tsc writes the declarations of the entry, and the folder it counts paths from
+    // (rootDir). With functions in the project's src/, the sources are in two places, the
+    // project and the generated folder, so paths are counted from the project folder.
     this.atom.typesDir = './types';
+    this.atom.typesRootDir = './src';
 
     const atomLibRefs = libs.filter(w => w.type === 'atom');
     for (let i = 0; i < atomLibRefs.length; i++) {
@@ -191,6 +195,7 @@ class NodeBuilder extends BuilderBase {
         atomLib.relativePath = relativePath.split(path.sep).join('/');
 
         this.atom.typesDir = `./types/${path.basename(projectDir)}/src`;
+        this.atom.typesRootDir = '..';
       }
       else {
         const atomLibPath = path.join(projectDir, 'src', 'libs', `${atomLib.id}.js`);
