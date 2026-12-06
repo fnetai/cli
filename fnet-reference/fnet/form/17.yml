@@ -1,0 +1,111 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - group
+    - mount
+    - form-group
+    - typeform
+    - ux
+  queries:
+    - "How do I show a group of questions under one heading in a flow?"
+    - "How do I build a question group like the one of Typeform?"
+    - "How do I keep a title on the screen while the questions change, without writing a form?"
+    - "Can the questions of a group branch on an earlier answer?"
+    - "form: npm:@fnet/form-group in a flow"
+    - "m::flow of @fnet/form-group"
+  notes:
+    - |
+      A group of questions under one heading, with the published form
+      @fnet/form-group: its title and its words stay on the screen, and
+      the form steps of the flow visit are shown under them, one after
+      another. No form is written in the project.
+    - |
+      The flow inside is an ordinary flow. Here it branches: the question
+      What went wrong? is asked only after a low rating, and the heading
+      stays through all of it.
+    - |
+      The group is one step of main. Its result is what the flow inside
+      returned, and the step after it reads that as any variable.
+    - |
+      form/13 does the same with a form of the project (src/shell.js),
+      to show what such a form is made of.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/form-group 0.1.1 or
+      later.
+  play:
+    entry: library
+    steps:
+      - screen: "Your visit | Three short questions. | What should we call you? | OK | press Enter ↵"
+      - type: Ada
+        into: ".asya-field"
+      - click: OK
+      - screen: "Your visit | Three short questions. | How was it, Ada? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
+      - click: "2 of 5"
+      - click: OK
+      - screen: "Your visit | Three short questions. | What went wrong? | OK | Ctrl + Enter ↵"
+      - type: The room was cold.
+        into: ".asya-field"
+      - click: OK
+      - screen: "Thank you, Ada | Done"
+      - click: Done
+      - returns:
+          name: Ada
+          stars: 2
+          wrong: The room was cold.
+
+main:
+  steps:
+    - about:
+        form: npm:@fnet/form-group
+        props:
+          title: Your visit
+          description: Three short questions.
+          m::flow:
+            call: visit
+            return: e::result?.value
+        result: answers
+
+    - thanks:
+        form: npm:@fnet/form-dialog
+        props:
+          title: e::`Thank you, ${v::answers.name}`
+          controls:
+            - title: Done
+        return: v::answers
+
+visit:
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What should we call you?
+          input:
+            required: true
+        result: name
+
+    - stars:
+        form: npm:@fnet/form-rating
+        props:
+          title: e::`How was it, ${v::name}?`
+          input:
+            required: true
+        result: stars
+
+    - good-enough:
+        if::e::v.stars >= 3:
+          next: end
+
+    - wrong:
+        form: npm:@fnet/form-text
+        props:
+          title: What went wrong?
+          input:
+            multiline: true
+        result: wrong
+
+    - end:
+        return:
+          name: v::name
+          stars: v::stars
+          wrong: v::wrong
