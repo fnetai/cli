@@ -5,7 +5,7 @@
 {% endif %}
 
 function actionClick(){
-  flow.continueForNext({key:'{{indexKey}}',only:true});
+  flow.continueForNext({key:'{{indexKey}}',wait});
 }
 
 // The form is done, and this is its answer. The answer is the result of the step: result:
@@ -14,7 +14,7 @@ function actionClick(){
 function actionAnswer(value){
   result=value;
   answered=true;
-  flow.continueForNext({key:'{{indexKey}}',only:true});
+  flow.continueForNext({key:'{{indexKey}}',wait});
 }
 
 formProps.form=form;

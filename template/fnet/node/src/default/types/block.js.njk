@@ -61,7 +61,7 @@
               let result;
               let answered=false;
               {% endif %}
-              flow.waitForNext({
+              const wait={
                 key:'{{indexKey}}',
                 next: async () => {
                   {# What is worked out when the signal comes (a result, a return, an output)
@@ -90,7 +90,16 @@
                     reject(error);
                   }
                 }
-              });
+              };
+              flow.waitForNext(wait);
+
+              {# A step is over once. Whichever way it is left (its signal or its answer, a
+                 function of it that jumps to another step, an error), its wait is taken back:
+                 what comes later is not taken for it, and nothing keeps the process running
+                 for it. #}
+              const handOn=resolve, fail=reject;
+              resolve=(value) => { flow.stopWaiting(wait); handOn(value); };
+              reject=(reason) => { flow.stopWaiting(wait); fail(reason); };
               {% endif %}
 
               {{ caller() }}

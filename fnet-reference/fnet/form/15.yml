@@ -1,0 +1,136 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - mount
+    - panes
+    - modules
+    - m
+    - subflow
+    - ux
+  queries:
+    - "How do I show two flows side by side on one screen?"
+    - "Can a form mount more than one flow?"
+    - "How do I build a screen with panes that each run a flow?"
+    - "Do two mounted flows wait for each other?"
+    - "m:: function inside a list of props"
+  notes:
+    - |
+      One form, two pieces of flow side by side. src/panes.js gets a list
+      of panes, each with a name, a title and a piece of the flow
+      (m::flow), and gives each piece to a Mount of its own. Each Mount
+      has its own screen, so the two flows go their own way: the person
+      answers in any order.
+    - |
+      Here the drink is answered first, though it is the second pane. A
+      pane whose flow returned says Noted, and the other goes on. When
+      both have returned, the form answers with what each returned under
+      the name of its pane, and that is the result of the form step.
+    - |
+      Each pane calls a flow of this file (table, drink). A called flow
+      has a waiting place and variables of its own, which is why two of
+      them can wait for an answer at the same time.
+    - |
+      An m:: function can be written inside a list of props, as it is
+      for the buttons of @fnet/form-dialog (controls).
+    - |
+      Needs the Flownet CLI after 1.28.0, @fnet/react-app 0.1.23 and
+      @fnet/react-layout-asya 0.2.4 or later.
+  play:
+    entry: library
+    steps:
+      - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Tea or coffee? | A | Tea | B | Coffee | OK | press Enter ↵"
+      - click: Coffee
+      - click: "[data-pane=drink] button"
+      - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Which size? | A | Small | B | Large | OK | press Enter ↵"
+      - click: Large
+      - click: "[data-pane=drink] button"
+      - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Noted."
+      - click: In the garden
+      - click: "[data-pane=table] button"
+      - type: "4"
+        into: "[data-pane=table] .asya-field"
+      - click: "[data-pane=table] button"
+      - returns:
+          table:
+            place: In the garden
+            guests: 4
+          drink:
+            kind: Coffee
+            size: Large
+
+main:
+  steps:
+    - booking:
+        form: panes
+        props:
+          title: A table for tonight
+          panes:
+            - name: table
+              title: The table
+              done: Noted.
+              m::flow:
+                call: table
+                return: e::result?.value
+            - name: drink
+              title: The first drink
+              done: Noted.
+              m::flow:
+                call: drink
+                return: e::result?.value
+        result: booking
+
+    - done:
+        return: v::booking
+
+table:
+  steps:
+    - place:
+        form: npm:@fnet/form-choice
+        props:
+          title: Where would you like to sit?
+          input:
+            options: [By the window, In the garden]
+            required: true
+        result: place
+
+    - guests:
+        form: npm:@fnet/form-text
+        props:
+          title: How many guests?
+          input:
+            type: number
+            integer: true
+            min: 1
+            required: true
+        result: guests
+
+    - end:
+        return:
+          place: v::place
+          guests: v::guests
+
+drink:
+  steps:
+    - kind:
+        form: npm:@fnet/form-choice
+        props:
+          title: Tea or coffee?
+          input:
+            options: [Tea, Coffee]
+            required: true
+        result: kind
+
+    - size:
+        form: npm:@fnet/form-choice
+        props:
+          title: Which size?
+          input:
+            options: [Small, Large]
+            required: true
+        result: size
+
+    - end:
+        return:
+          kind: v::kind
+          size: v::size

@@ -50,10 +50,11 @@ export default class Workflow extends Object {
   }
 
   async continueForNext(context){
-    {# A form says that its own step is done (only: true). When another step is the one that
-       waits by now (the flow went on, and a form that is still on the screen answers late),
-       that step is not released by it. A signal releases whoever waits, as before. #}
-    if(context?.only===true && this.#waitContext?.key!==context.key) return;
+    {# A form says that its own showing is done: it names the wait it started (wait). When
+       that is no longer the one that waits (the flow went on, or the same step is shown
+       again, and a form that is still on the screen answers late), nothing is released by
+       it. A signal names no wait and releases whoever waits, as before. #}
+    if(context?.wait && this.#waitContext!==context.wait) return;
     const next=this.#waitContext?.next;
     this.#waitContext?.timeoutId && clearTimeout(this.#waitContext.timeoutId) && (this.#waitContext.timeoutId=undefined);
     this.#waitContext=undefined;

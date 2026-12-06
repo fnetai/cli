@@ -20,9 +20,9 @@ $meta:
       flow goes on to the step after, and the shell is replaced by it.
     - |
       The shell hears that the piece ended and says it is done
-      (actionAnswer), a moment after the flow has moved on. A form only
-      ever ends its own step: the step that waits by then, after, is not
-      released by it and waits for its own answer.
+      (actionAnswer), a moment after the flow has moved on. A form ends
+      the showing it belongs to and no other: the step that waits by
+      then, after, is not released by it and waits for its own answer.
     - |
       Until the Flownet CLI 1.28.0 a form that answered late released
       whichever step was waiting.
