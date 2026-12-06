@@ -75,6 +75,10 @@ const ENTRY_FLOWS = ['main', 'cli', 'app', 'api'];
 // What the build writes for `call: <name>` when nothing has that name: src/<name>.js.
 const EMPTY_FUNCTION = 'export default async (input)=>{\n}';
 
+// Whether a file still holds that empty function. Earlier releases named its argument `args`,
+// and a file they wrote is the same thing.
+const isEmptyFunction = (content) => /^export default async \((input|args)\)=>\{\s*\}$/.test(content.trim());
+
 // What the build writes for a form step that names a file which is not there. A form is a
 // React component, so the file starts as one: it says where it is, shows the names of the
 // props the flow gave it, and has a button that lets the step go on. A flow of forms can then
@@ -1164,12 +1168,16 @@ class Builder {
           fs.writeFileSync(srcFilePath, isForm ? emptyForm(file) : EMPTY_FUNCTION, 'utf8');
           this.#reportCreatedFunction({ root, libRef: atomLibRef, file, isForm });
         }
-        else if (isForm && fs.readFileSync(srcFilePath, 'utf8').trim() === EMPTY_FUNCTION.trim()) {
-          // The empty function of an earlier build (or of a call to the same name): the page
+        else if (isForm && isEmptyFunction(fs.readFileSync(srcFilePath, 'utf8'))) {
+          // The empty function of an earlier build, or of a call to the same name: the page
           // cannot show it. The file is the project's, so it is left as it is.
+          const called = root.context.callLibs?.find(w => w.type === 'atom' && w.atom?.protocol === 'src:'
+            && (w.atom.fileName || w.atom.name) === (atomLib.fileName || atomLib.name));
           warn(
-            `form: ${atomLibRef.name} shows ${file}, which holds an empty function and not a form. ` +
-            `Write a React component there, or delete the file and build again to get a form to start from.`
+            `form: ${atomLibRef.name} shows ${file}, which holds an empty function and not a form. ` + (called
+              // Deleting the file would not help here: the call comes first and writes the function again.
+              ? `call: ${called.name} names the same file. A form and a function need a file each: give one of them another name.`
+              : `Write a React component there, or delete the file and build again to get a form to start from.`)
           );
         }
 

@@ -793,6 +793,8 @@ it: `/main/load/read`.
 | `step ... has modules next to 'steps'` | modules on a step that does not read them | define them in a step of their own |
 | `step ... has next: "x", but no step with that name can be reached` | a `next` to a name outside its reach | name a step of the same list or of a containing one, or use `next: end` |
 | `created src/x.js for call: x` | a call to a name that is no flow and no function | fill in the function, or correct the flow name |
+| `created src/x.js for form: x` | a form step that names a file which is not there; the file made is a React component with a `Next` button | write the form there |
+| `form: x shows src/x.js, which holds an empty function and not a form` | a form step on a file an earlier build made for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; with a `call:` of the same name, rename one of the two |
 | `no flows file found (looked at: ...)` | no flows anywhere the CLI looks | create the file, or point `flows:` at it |
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
 
