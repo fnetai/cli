@@ -14,7 +14,7 @@ summary: |
   one for the command line (`cli`) and one for the app (`app`), and one build gives all three.
   This document covers what `form:` names, what a form gets, how the step waits and goes on,
   the functions of a form (`m::`), reaching the form from a step (`f::`), when props, assign and
-  return are worked out, which flow each output runs, `features: server: true`, a backend and
+  return are worked out, a piece of flow shown inside a form (mount), which flow each output runs, `features: server: true`, a backend and
   its interface in one project, building and running, the limits and the symptoms.
 
 queries:
@@ -39,6 +39,12 @@ queries:
   - "What is f:: in a flow?"
   - "When are the props of a form worked out?"
   - "Can a flow with a form return a value?"
+  - "How do I show a flow inside a form?"
+  - "How do I mount a flow in a part of the screen?"
+  - "What is the difference between calling a flow and mounting it?"
+  - "How do I keep a header on the screen while the questions change?"
+  - "Can a flow be given to a form as a prop?"
+  - "Does a form that answers late release the next step?"
   - "Can one project have a flow for the command line and another for the app?"
   - "Which flow does the app run?"
   - "What does features server true on a flow do?"
@@ -69,6 +75,10 @@ queries:
   - "fnet app"
   - "@fnet/react-app"
   - "print_form_mounts"
+  - "mount a flow"
+  - "Mount flow onDone"
+  - "m::questions call"
+  - "a shell around the questions"
   - "UX with a flow"
   - "screens of a flow"
 
@@ -80,6 +90,7 @@ queries:
   - "Ask in the terminal and in the browser with the same project"
   - "Serve the app of a flow from its own server"
   - "Check the screens of a flow without a browser"
+  - "Show a flow inside a form that keeps its place"
   - "Understand how a flow meets its user"
 
   # Symptoms
@@ -90,6 +101,8 @@ queries:
   - "the form does not change when a variable changes"
   - "e::args is undefined in the second step of a handler"
   - "the flow stays on the last form"
+  - "the flow skipped a form after a mounted flow ended"
+  - "the questions of a mounted flow replace the whole screen"
   - "Browser build cannot require() Node.js builtin: readline"
 ---
 
@@ -200,6 +213,21 @@ A button of `@fnet/form-dialog` without an action of its own calls `actionClick`
 such forms the order of the screens is the order of the steps.
 
 A form step that is the last step, with nothing that ends it, keeps the flow there.
+
+**A form ends the showing it belongs to, and no other.** A form can still be on the screen
+for a moment after the flow has moved on (a function of it jumped with `next:`, and then
+the form calls `actionAnswer` or `actionClick`). That late call does nothing: the step that
+waits by then waits for its own form, also when it is the same step, shown again. Until the
+CLI 1.28.0 the late call released whichever step was waiting, so the form after was passed
+over. A `signal:` step is different and unchanged: it releases the step that waits,
+whichever it is. Reference: `form/14.yml` (another step waits), `form/16.yml` (the same
+step, shown again).
+
+A step that waits and is left in another way than by its signal or its answer (a function
+of it jumps to another step, or it fails) takes its wait back as it leaves: nothing that
+comes later is taken for it, and a program that runs the flow is not kept running by it.
+A step that contains steps did this already. (Until the CLI 1.28.0 a flow whose waiting
+step failed inside `retry:` or `try:` gave its result and then did not end.)
 
 ## The answer of a form: `result:`
 
@@ -381,6 +409,116 @@ const answer = await new Engine().run({ container });   // { name: 'Ada' }
 `container` is the element the forms are shown in. Reference: `form/05.yml`.
 
 The page of the app starts the flow and does not use what it returns.
+
+## A piece of flow inside a form: mount
+
+A form step shows one form in place of the one before it. A form can also keep its place
+and let a piece of the flow run inside itself: a title that stays while the questions under
+it change, two panes that each go their own way. That is mounting. (From the CLI after
+1.28.0, with `@fnet/react-app` 0.1.23 or later.)
+
+| | Runs the flow | Its form steps are shown |
+| --- | --- | --- |
+| `call: <flow>` as a step | as a step of the flow that calls it | on the screen, in place of the form that was there |
+| the same call, mounted | inside a form, which stays | in a screen of their own, inside that form |
+
+Nothing new is written in the flow. The piece is given to the form as a function, a prop
+written as `m::<name>`, and what makes it a mount is the form: it gives the function to
+`Mount`.
+
+```yaml
+main:
+  steps:
+    - survey:
+        form: shell
+        props:
+          title: Your visit
+          m::questions:
+            call: questions            # a flow of the same file, with form steps of its own
+            return: e::result?.value   # a called flow gives its value wrapped
+        result: answers                # what the flow inside returned
+
+    - done:
+        return: v::answers
+
+questions:
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What should we call you?
+        result: name
+    - end:
+        return:
+          name: v::name
+```
+
+```jsx
+// src/shell.js
+import React from 'react';
+import Layout from '@fnet/react-layout-asya';
+import { Mount } from '@fnet/react-app';
+
+export default function Shell({ title, questions, actionAnswer, form }) {
+  return (
+    <Layout title={title} form={form}>
+      <Mount flow={questions} onDone={actionAnswer} />
+    </Layout>
+  );
+}
+```
+
+- **`Mount` opens a screen of its own** in the form and runs the function with it. The form
+  steps of `questions` are shown there, one after another; the title of the shell stays.
+- **When the piece returns**, `onDone` gets what the function returned. Here the shell
+  answers with it (`actionAnswer`), so the result of the form step is the result of the flow
+  inside it.
+- **The flow that is mounted is an ordinary flow.** `questions` could be called as a step as
+  well. It has variables of its own; it gets values as the arguments of the call and gives
+  them back with `return:`.
+- **The piece can leave the form.** A function that ends with `next: <step>` takes the flow
+  to that step of the flow around it, and the form with its mount is replaced
+  (`form/14.yml`). The step can be the form step itself: the form is shown again, its props
+  worked out anew, with a new piece mounted in it (`form/16.yml`).
+- **Several mounts.** A form can hold more than one `Mount`, each with a function and a
+  screen of its own: panes side by side, each running a flow, answered in any order. The
+  flows do not wait for each other; the form decides when it is done (in `form/15.yml`,
+  when every pane has returned). An `m::` function can be written inside a list of props,
+  so a form can take any number of panes:
+
+  ```yaml
+  props:
+    panes:
+      - name: table
+        m::flow:
+          call: table
+          return: e::result?.value
+      - name: drink
+        m::flow:
+          call: drink
+          return: e::result?.value
+  ```
+
+  A key goes to the pane that has the focus. (Enter was tried in Chrome; for the letter
+  keys of `@fnet/form-choice` this is read from its code.)
+- **Write the form steps in a flow that the function calls**, as above. Form steps written
+  directly in the function (`m::questions: { steps: [ - ask: { form: ... } ] }`) are shown
+  inside the form and run to their end, and then the flow stays where it is: it never goes
+  on from the form step. A flow has one place for a step that waits, and the form step of
+  the function took it from the form around it (fnetai/cli#38). A called flow has a place
+  of its own.
+- **A mount that is taken away does not stop its piece.** See the reference of
+  `@fnet/react-app`, "Mount".
+
+How the function knows its screen: `Mount` calls it with its App as `this`. A function of a
+flow that is called that way runs its steps with that screen; called in any other way (a
+button of a form, a callback) it runs as before, with the screen of the flow. The props of
+`Mount` (`flow`, `args`, `onDone`, `onError`, `style`) are in the reference of
+`@fnet/react-app`.
+
+Reference: `form/13.yml` (a shell around two questions), `form/14.yml` (a mounted piece
+that goes on to a step of the flow around it), `form/15.yml` (two flows side by side),
+`form/16.yml` (a mounted piece that shows its form again).
 
 ## The flows a project is entered through
 
@@ -590,12 +728,19 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 ## Limits
 
 - **A flow as a form.** `form:` with the name of a flow of the same file builds, and the page
-  fails with `Objects are not valid as a React child (found: [object Promise])`. A flow
-  cannot be shown inside a form step today.
+  fails with `Objects are not valid as a React child (found: [object Promise])`. A flow is
+  shown inside a form by mounting it (see "A piece of flow inside a form: mount"), not by
+  naming it in `form:`.
 - **A `prompt` step and the app, with the `bun` runtime.** The app holds the flow it runs.
   When that flow has a `prompt` step, the build of the app fails with `Browser build cannot
   require() Node.js builtin: "readline"` (fnetai/cli#50). A `prompt` step in the `cli` flow of
   a project that has an `app` flow is not in the app, and builds.
+- **Two form steps of one flow that wait at the same time.** A flow has one place for a step
+  that waits (fnetai/cli#38). Two form steps in the branches of a `parallel:`, or a form
+  step written directly in a function of a form that is on the screen, cannot both be
+  answered: the one that started to wait last can, and the answer of the other does
+  nothing. (Read from the code a build writes; the second case was also run.) Flows that
+  are called have a place each, which is how two mounted flows wait side by side.
 - **The result of the app flow.** The page does not use what the flow returns.
 - **A form on the screen** does not follow the variables of the flow (see "When things are
   worked out").
@@ -612,6 +757,9 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 | the screen says `src/<name>.js: write the form here.` | the form is still the component the build created | write the form in that file |
 | the screen does not change after a variable changed | props are worked out when the step runs | call a function of the form with `f::`, or jump to a step |
 | `e::args` is not what the function was called with, in its second step | each step sees what the step before handed on | hand the value on with `output:` and read `e::input` |
+| a form was passed over after a function of the form before it jumped with `next:`; a form that is shown again was passed over | the form before (or the earlier showing) answered a moment after the jump, and until the CLI 1.28.0 that released the step that was waiting | build with a CLI after 1.28.0 |
+| the form steps of a mounted flow take the whole screen, and the shell is gone | the flow was built with the CLI 1.28.0 or earlier, or the function is not given to `Mount` (the form calls it itself) | build with a CLI after 1.28.0; give the function to `Mount` |
+| a mounted piece ends and the flow does not go on | the form steps are written directly in the `m::` function, and took the waiting place of the form around them (fnetai/cli#38) | put them in a flow of their own and call it from the function |
 | the flow never ends | the last form has nothing that ends it | a button without an action, `actionClick()`, or a function with `next:` |
 
 ## Examples
@@ -632,6 +780,10 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/10.yml` | `@fnet/form-choice`: a yes or no, an `if:` that leaves out the next question on No, and several of a list as the answer |
 | `form/11.yml` | `@fnet/form-rating` and `@fnet/form-net-promote-score`: a rating, a follow-up question only when it is low, a score from 0 to 10 |
 | `form/12.yml` | `@fnet/form-fields` and `@fnet/form-auto-complete`: contact fields with a wrong email refused, an answer that is an object, a long list found by typing whose answer is the value of the option |
+| `form/13.yml` | a mount: a form of the project that keeps its title and shows a flow of two questions inside itself; the result of the form step is what that flow returned |
+| `form/14.yml` | a mounted piece of flow that leaves with `next:`; the form that answers late does not release the step after |
+| `form/15.yml` | two flows mounted side by side in one form of the project (`src/panes.js`), answered in any order; the answer of the form holds what each returned |
+| `form/16.yml` | a mounted piece of flow that jumps back to its form step until it has two names; the form is shown again and is not ended by the late answer of its earlier showing |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 
@@ -643,9 +795,12 @@ form (`result:`, `actionAnswer`, `form/06` to `09`) with the CLI on `main` after
 `@fnet/form-text` 0.2.12, `@fnet/form-choice` 0.1.1, `@fnet/form-rating` 0.2.11,
 `@fnet/form-net-promote-score` 0.2.9, `@fnet/form-fields` 0.1.1, `@fnet/form-auto-complete` 0.2.20,
 `@fnet/form-dialog` 0.2.11, `@fnet/react-layout-asya` 0.2.3,
-`@fnet/react-app` 0.1.22 and `@fnet/react-app-state` 0.1.26. All twelve form flows and the
-two flows with an app play with these. The screens were
-played in a DOM (jsdom 31) inside one process, not in a browser. `fnet app` was read from the
+`@fnet/react-app` 0.1.22 and `@fnet/react-app-state` 0.1.26; the mount (`form/13` to
+`form/16`) with the CLI on `main` after 1.28.0, `@fnet/react-app` 0.1.24 and
+`@fnet/react-layout-asya` 0.2.4. All sixteen form flows and the two flows with an app play
+with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
+browser; `form/15.yml` was also gone through by hand in Chrome, from `dist/app/esm` served
+on a local port (the panes go on one by one, nothing on the console). `fnet app` was read from the
 `package.json` the build writes, not run.
 
 ## Related

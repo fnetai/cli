@@ -1,0 +1,93 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - mount
+    - next
+    - again
+    - wait
+    - late
+  queries:
+    - "Can a mounted flow show the form around it again?"
+    - "What happens when a form step is shown again while its earlier form is still answering?"
+    - "Why was a form that is shown a second time passed over?"
+    - "How do I ask again in a form that mounts a flow?"
+    - "next: back to the form step from a function of the form"
+  notes:
+    - |
+      A piece of flow that is mounted in a form can go back to the step of
+      that form: here the function ends with next: survey until two names
+      are known. The step runs again, so the shell is shown again with its
+      props worked out anew (its title counts the names), and a new piece
+      is mounted in it.
+    - |
+      The shell of the first showing hears that its piece ended and says
+      it is done (actionAnswer), a moment after the step was started
+      again. A form ends the showing it belongs to and no other: the
+      second showing is not ended by it, and waits for its own answer.
+    - |
+      Until the Flownet CLI 1.28.0 that late answer ended the second
+      showing without an answer, and the flow went on with one name.
+  play:
+    entry: library
+    steps:
+      - screen: "Guest 1 | What should we call you? | OK | press Enter ↵"
+      - type: Ada
+        into: ".asya-field"
+      - click: OK
+      - screen: "Guest 2 | What should we call you? | OK | press Enter ↵"
+      - type: Grace
+        into: ".asya-field"
+      - click: OK
+      - screen: "Welcome, Ada and Grace | Done"
+      - click: Done
+      - returns:
+          names:
+            - Ada
+            - Grace
+
+main:
+  steps:
+    - start:
+        assign:
+          - names: e::[]
+
+    - survey:
+        form: shell
+        props:
+          title: e::`Guest ${v::names.length + 1}`
+          m::questions:
+            steps:
+              - ask:
+                  call: ask-name
+                  assign:
+                    - names: e::[...v::names, result?.value]
+
+              - more:
+                  if::e::v::names.length < 2:
+                    next: survey
+
+              - enough:
+                  next: welcome
+
+    - welcome:
+        form: npm:@fnet/form-dialog
+        props:
+          title: e::`Welcome, ${v::names.join(' and ')}`
+          controls:
+            - title: Done
+        return:
+          names: v::names
+
+ask-name:
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What should we call you?
+          input:
+            required: true
+        result: name
+
+    - end:
+        return: v::name

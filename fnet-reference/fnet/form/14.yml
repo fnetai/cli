@@ -1,0 +1,79 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - mount
+    - next
+    - modules
+    - wait
+    - late
+  queries:
+    - "What happens when a mounted flow jumps to a step of the flow around it?"
+    - "Can a piece of flow that is mounted in a form go on to another step with next?"
+    - "Why did my flow skip a form after a mounted flow ended?"
+    - "Does a form that answers late release the next step?"
+    - "next: in an m:: function that is mounted"
+  notes:
+    - |
+      A piece of flow that is mounted in a form can leave it: here the
+      function ends with next: after, so when the questions are done the
+      flow goes on to the step after, and the shell is replaced by it.
+    - |
+      The shell hears that the piece ended and says it is done
+      (actionAnswer), a moment after the flow has moved on. A form ends
+      the showing it belongs to and no other: the step that waits by
+      then, after, is not released by it and waits for its own answer.
+    - |
+      Until the Flownet CLI 1.28.0 a form that answered late released
+      whichever step was waiting.
+  play:
+    entry: library
+    steps:
+      - screen: "Your visit | Two questions. | What should we call you? | OK | press Enter ↵"
+      - type: Ada
+        into: ".asya-field"
+      - click: OK
+      - screen: "Anything else, Ada? | OK | press Enter ↵"
+      - type: No, thank you.
+        into: ".asya-field"
+      - click: OK
+      - returns:
+          name: Ada
+          more: No, thank you.
+
+main:
+  steps:
+    - survey:
+        form: shell
+        props:
+          title: Your visit
+          description: Two questions.
+          m::questions:
+            call: ask-name
+            assign:
+              - name: e::result?.value
+            next: after
+
+    - after:
+        form: npm:@fnet/form-text
+        props:
+          title: e::`Anything else, ${v::name}?`
+        result: more
+
+    - done:
+        return:
+          name: v::name
+          more: v::more
+
+ask-name:
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What should we call you?
+          input:
+            required: true
+        result: name
+
+    - end:
+        return: v::name

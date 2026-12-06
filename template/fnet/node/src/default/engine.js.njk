@@ -53,6 +53,22 @@ export default class Engine extends Object {
         return this.#app;
     }
 
+    {# A piece of the flow can be shown in a screen of its own: a form mounts it in itself.
+       The steps of that piece get this engine with the other screen, and the same engine
+       in everything else. #}
+    withScreen(app) {
+        const engine = this;
+        return new Proxy(engine, {
+            get(target, key) {
+                if (key === 'setActiveForm') return async (context) => { await app.setActiveForm({ form: context.form, props: context.props }); };
+                if (key === 'app') return app;
+                if (key === 'withScreen') return (other) => engine.withScreen(other);
+                const value = Reflect.get(target, key, target);
+                return typeof value === 'function' ? value.bind(target) : value;
+            }
+        });
+    }
+
     {% endif %}
     
     // Main entry function to run workflow
