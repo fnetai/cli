@@ -29,6 +29,9 @@
 
     "exports":{
       ".":{
+        {% if atom.doc.features.dts_enabled ===true %}
+        "types":"./dist/default/types/index.d.ts",
+        {% endif %}
         "import":"./dist/default/esm/index.js",
         "require":"./dist/default/cjs/index.cjs"
       }
@@ -41,6 +44,9 @@
     "type":"module",
     "exports":{
       ".":{
+        {% if atom.doc.features.dts_enabled ===true %}
+        "types":"./dist/default/types/index.d.ts",
+        {% endif %}
         "import":"./dist/default/esm/index.js",
         "require":"./dist/default/cjs/index.cjs"
       }
