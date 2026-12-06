@@ -49,5 +49,6 @@ Two things follow:
 
 ## Related
 
+- `why-is-a-unit-of-software-built-as-a-flow-or-a-node.md`
 - `what-is-core-and-what-are-layers.md`
 - `who-is-flownet-for.md`
