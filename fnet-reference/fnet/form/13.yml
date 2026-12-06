@@ -1,0 +1,92 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - mount
+    - modules
+    - m
+    - subflow
+    - shell
+    - ux
+  queries:
+    - "How do I show a flow inside a form?"
+    - "How do I mount a flow in a part of the screen?"
+    - "How do I keep a header on the screen while the questions change?"
+    - "What is the difference between calling a flow and mounting it?"
+    - "Mount of @fnet/react-app in a flow"
+    - "m:: function given to Mount"
+  notes:
+    - |
+      A form step shows one form in place of the one before it. Here one
+      form keeps its place: src/shell.js shows a title and a few words,
+      and inside it a piece of the flow. That is mounting.
+    - |
+      The piece is given to the form as a function: m::questions, which
+      calls the flow questions of this file. The form hands it to Mount
+      (from @fnet/react-app), and Mount shows the form steps of that flow
+      inside the shell, one after another. The title of the shell stays
+      on the screen while the questions change.
+    - |
+      A call runs a flow as a step and its forms take the screen. A mount
+      runs it in a screen of its own, inside a form. The flow that is
+      mounted is an ordinary flow: questions could also be called.
+    - |
+      When the mounted flow returns, Mount gives what the function
+      returned to the shell, which answers with it (actionAnswer): the
+      result of the form step is the result of the flow inside it. The
+      function returns e::result?.value, because a called flow gives its
+      value wrapped (see flow/02).
+    - |
+      Needs the Flownet CLI after 1.28.0, @fnet/react-app 0.1.23 and
+      @fnet/react-layout-asya 0.2.4 or later.
+  play:
+    entry: library
+    steps:
+      - screen: "Your visit | Two questions, and this line stays. | What should we call you? | OK | press Enter ↵"
+      - type: Ada
+        into: ".asya-field"
+      - click: OK
+      - screen: "Your visit | Two questions, and this line stays. | How was it, Ada? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
+      - click: "4 of 5"
+      - click: OK
+      - returns:
+          name: Ada
+          stars: 4
+
+main:
+  steps:
+    - survey:
+        form: shell
+        props:
+          title: Your visit
+          description: Two questions, and this line stays.
+          m::questions:
+            call: questions
+            return: e::result?.value
+        result: answers
+
+    - done:
+        return: v::answers
+
+questions:
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What should we call you?
+          input:
+            required: true
+        result: name
+
+    - stars:
+        form: npm:@fnet/form-rating
+        props:
+          title: e::`How was it, ${v::name}?`
+          input:
+            required: true
+        result: stars
+
+    - end:
+        return:
+          name: v::name
+          stars: v::stars
