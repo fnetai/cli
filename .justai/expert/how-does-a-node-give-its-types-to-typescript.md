@@ -106,7 +106,6 @@ are kept in the declaration, so an editor shows them.
 | --- | --- |
 | TypeScript with module resolution `bundler` or `node16`, from an ES module | yes |
 | TypeScript from a CommonJS file (`require`) | no: the import is `any`, as before. There is one declaration file and it is for the ES module |
-| an editor on a JavaScript file | yes, through the same condition |
 
 TypeScript reads `exports` before the top-level `"types"`. That is why the condition has to
 be inside `exports`: until 1.28.0 it was not, and the types of every published node were not
