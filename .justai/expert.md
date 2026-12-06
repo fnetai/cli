@@ -131,6 +131,7 @@ questions the short documents do not answer yet.
 | --- | --- |
 | `reference/flows.md` | flows: the flows file, params, steps and their keys, expressions, the order a step runs in, `next`, `return`, errors, building, the known limits |
 | `reference/forms.md` | the form step: what a form gets, how the step waits, `m::` functions, `f::`; the `main`, `cli` and `app` flows of a project; a server and its app in one project |
+| `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
 
 ## Writing knowledge for Flownet
 

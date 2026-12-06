@@ -129,6 +129,7 @@ version is written").
 
 ## Related
 
+- What a deploy does with a target: `reference/deploy.md`
 - `what-is-the-project-file-fnode-yml-or-fnet-yml.md`
 - `which-files-of-a-flownet-project-do-i-write.md`
 - `what-does-create-write-into-a-new-project.md`
