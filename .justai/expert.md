@@ -54,6 +54,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `why-is-a-unit-of-software-built-as-a-flow-or-a-node.md` | the flow as the index of a unit: fast understanding, right operation |
 | `who-is-flownet-for.md` | developers and agents |
 | `what-one-function-becomes-after-a-build.md` | library, command line, HTTP, MCP from one function |
+| `how-does-a-node-give-its-types-to-typescript.md` | `dts: true`: declarations from JavaScript and JSDoc, and how an importer finds them |
 | `is-flownet-built-with-flownet.md` | the nodes the CLI itself runs on |
 | `what-does-fnet-mean.md` | the short name and where it appears |
 

@@ -472,6 +472,11 @@ Reference: `flow/06.yml`.
 
   `run(props)` gives its props to the flow as params. `fnet app` serves `dist/app/esm` for a
   browser.
+
+  The body of that page is as high as the screen that is visible (`height: 100dvh`, after
+  `100vh` for a browser that does not know it), and the element fills it. So a form is as
+  high as the screen, and on a phone its buttons are not under the browser's bar. (From the
+  CLI after 1.28.0; until then the page said `100vh` only.)
 - **The command line.** `fnet cli` does not show forms. It runs `cli`, or `main`; when the
   flow it runs has a form step, it ends with `document is not defined` and exit code 1.
 - **Seeing the screens come and go.** With `print_form_mounts: true` under `features` in
