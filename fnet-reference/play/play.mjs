@@ -112,9 +112,12 @@ const screen = () => {
 // option of a list, a box to tick, a link).
 const CLICKED = 'button, a, [role="button"], [role="radio"], [role="checkbox"], [role="option"], [role="link"]';
 
-// The words of an element as they are read out: without the parts that are only decoration
-// (aria-hidden), such as the letter key before an option.
+// The words of an element as they are read out: its aria-label when it has one (a star is
+// "3 of 5"), else its text without the parts that are only decoration (aria-hidden), such as
+// the letter key before an option.
 const wordsOf = (element) => {
+  const label = element.getAttribute('aria-label');
+  if (label) return label.trim();
   const copy = element.cloneNode(true);
   copy.querySelectorAll('[aria-hidden="true"]').forEach((hidden) => hidden.remove());
   return copy.textContent.trim();
@@ -153,8 +156,10 @@ for (const step of play.steps) {
   } else if ('type' in step) {
     const input = await until(() => find(step.into));
     if (input) {
-      // React watches the value setter of the element, so the value is set through it.
-      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, String(step.type));
+      // React watches the value setter of the element, so the value is set through it. A
+      // field with lines (a textarea) has a setter of its own.
+      const kind = input.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement : window.HTMLInputElement;
+      Object.getOwnPropertyDescriptor(kind.prototype, 'value').set.call(input, String(step.type));
       input.dispatchEvent(new window.Event('input', { bubbles: true }));
     }
     report(!!input, `type: ${step.type} into ${step.into}`, 'no such input on the screen');

@@ -1,0 +1,86 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - form-rating
+    - form-net-promote-score
+    - rating
+    - scale
+    - nps
+    - if
+    - typeform
+    - ux
+  queries:
+    - "How do I ask for a star rating in a flow?"
+    - "How do I ask a Net Promoter Score question in a flow?"
+    - "How do I ask a follow-up question only when the rating is low?"
+    - "form: npm:@fnet/form-rating with result"
+    - "form: npm:@fnet/form-net-promote-score with result"
+    - "A feedback form as a flow"
+  notes:
+    - |
+      @fnet/form-rating is a question answered with stars: the answer is
+      the number of the star that was picked. @fnet/form-net-promote-score
+      is a scale of numbers, 0 to 10 as it comes.
+    - |
+      Both answers are numbers, so the flow can compare them. A rating
+      under 3 gets one more question, what went wrong; a better one goes
+      straight to the score.
+    - |
+      The play gives two stars, so the follow-up is asked, and then picks 9.
+    - |
+      Needs the Flownet CLI after 1.28.0, @fnet/form-rating 0.2.11 and
+      @fnet/form-net-promote-score 0.2.9 or later.
+  play:
+    entry: library
+    steps:
+      - screen: "How was your visit? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
+      - click: "2 of 5"
+      - click: OK
+      - screen: "What went wrong? | OK | Ctrl + Enter ↵"
+      - type: The room was cold.
+        into: ".asya-field"
+      - click: OK
+      - screen: "How likely are you to recommend us? | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 0 | · | Not likely at all | 10 | · | Extremely likely | OK | press Enter ↵"
+      - click: "9"
+      - click: OK
+      - returns:
+          stars: 2
+          wrong: The room was cold.
+          score: 9
+
+main:
+  steps:
+    - visit:
+        form: npm:@fnet/form-rating
+        props:
+          title: How was your visit?
+          input:
+            required: true
+        result: stars
+
+    - good-enough:
+        if::e::v.stars >= 3:
+          next: score
+
+    - wrong:
+        form: npm:@fnet/form-text
+        props:
+          title: What went wrong?
+          input:
+            multiline: true
+        result: wrong
+
+    - score:
+        form: npm:@fnet/form-net-promote-score
+        props:
+          title: How likely are you to recommend us?
+          input:
+            required: true
+        result: score
+
+    - finish:
+        return:
+          stars: v::stars
+          wrong: v::wrong
+          score: v::score
