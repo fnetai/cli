@@ -46,6 +46,7 @@ described in one YAML file, and `frun --list` shows what can be run.
 
 ## Related
 
+- `why-templates-matter-for-ai-agents.md`
 - `why-is-a-unit-of-software-built-as-a-flow-or-a-node.md`
 - `why-does-flownet-exist.md`
 - `which-files-of-a-flownet-project-do-i-write.md`
