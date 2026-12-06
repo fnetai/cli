@@ -16,10 +16,17 @@
 # if, for, try ...), each flow small, runnable and headed by $meta with the questions it answers.
 # A question about a capability can then be answered with a flow that shows it working.
 #
-# Patterns match the file name and folders are searched already: `*` is every file under src/,
-# `*.yml` every flow under fnet-reference/fnet/.
+# So are the templates in template/: what a build writes around the Core of a project. The
+# node and flow layers (library, CLI, HTTP, MCP, app), the blocks of a flow, the files of a new
+# project and what each deploy target writes. Flownet is built on templates, so a question
+# about what a build produces, or where a new capability belongs, is answered there.
+#
+# Patterns match the file name and folders are searched already: `*` is every file under src/
+# and under template/, `*.yml` every flow under fnet-reference/fnet/.
 sources:
   - dir: src
+    patterns: ["*"]
+  - dir: template
     patterns: ["*"]
   - dir: fnet-reference/fnet
     patterns: ["*.yml"]
