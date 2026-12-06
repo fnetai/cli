@@ -1,0 +1,68 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - matrix
+    - likert
+    - form-matrix
+    - typeform
+    - ux
+  queries:
+    - "How do I ask the same question about several things in a flow?"
+    - "How do I build a matrix question in a flow?"
+    - "How do I build a Likert scale in a flow?"
+    - "What does a matrix question give back to the flow?"
+    - "How do I read the answer of one row of a matrix?"
+    - "form: npm:@fnet/form-matrix in a flow"
+  notes:
+    - |
+      A question that asks the same thing about several things, with the
+      published form @fnet/form-matrix: a line for each row, and the same
+      choices in every line. Every choice says what it is, so there is no
+      table with headings.
+    - |
+      The rows are written with a short value and the words a person
+      reads. The answer is an object by those values, so the last step
+      reads one line of it as v.satisfied.delivery.
+    - |
+      required true asks for an answer in every line. Here the second
+      line is left out at first: the form says which line, marks it with
+      a star, and does not send.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/form-matrix 0.1.1 or
+      later.
+  play:
+    entry: library
+    steps:
+      - screen: "How satisfied are you? | Delivery | Bad | Fine | Good | Price | Bad | Fine | Good | OK | press Enter ↵"
+      - click: "[data-cell='0:2']"
+      - click: OK
+      - screen: "How satisfied are you? | Delivery | Bad | Fine | Good | Price | * | Bad | Fine | Good | Price: Please pick one. | OK | press Enter ↵"
+      - click: "[data-cell='1:1']"
+      - click: OK
+      - returns:
+          delivery: Good
+          all:
+            delivery: Good
+            price: Fine
+
+main:
+  steps:
+    - satisfied:
+        form: npm:@fnet/form-matrix
+        props:
+          title: How satisfied are you?
+          input:
+            rows:
+              - value: delivery
+                label: Delivery
+              - value: price
+                label: Price
+            columns: [Bad, Fine, Good]
+            required: true
+        result: satisfied
+
+    - finish:
+        return:
+          delivery: e::v::satisfied.delivery
+          all: v::satisfied
