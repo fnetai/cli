@@ -18,6 +18,8 @@
 //         - type: Ada                              # type into an input ...
 //           into: "#name"                          # ... found by a CSS selector
 //         - click: Send                            # a button, an option or a link by its words, or a CSS selector
+//         - choose: { name: cv.pdf, type: application/pdf, text: "..." }   # give a file (or a list of
+//           into: "[data-picker]"                  # files) to a file input, as the dialog of a browser would
 //         - returns: { name: Ada }                 # entry: library only: what the flow returned
 //
 // Run it from fnet-reference: `frun form-01` (which is `frun play --category form --index 01`:
@@ -167,12 +169,23 @@ for (const step of play.steps) {
     const button = await until(() => find(step.click));
     if (button) button.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     report(!!button, `click: ${step.click}`, `nothing to click; the screen shows: ${screen()}`);
+  } else if ('choose' in step) {
+    const input = await until(() => find(step.into));
+    const chosen = Array.isArray(step.choose) ? step.choose : [step.choose];
+    if (input) {
+      // What a person would pick in the dialog of the browser, which a DOM without a screen
+      // does not have: the files are made here and given to the file input.
+      const files = chosen.map((one) => new window.File([one.text ?? ''], one.name, { type: one.type ?? '' }));
+      Object.defineProperty(input, 'files', { configurable: true, value: files });
+      input.dispatchEvent(new window.Event('change', { bubbles: true }));
+    }
+    report(!!input, `choose: ${chosen.map((one) => one.name).join(', ')} into ${step.into}`, 'no such file input on the screen');
   } else if ('returns' in step) {
     await until(() => hasReturned);
     report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
       hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not returned');
   } else {
-    report(false, JSON.stringify(step), 'not a play step: screen, type, click or returns');
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose or returns');
   }
 }
 
