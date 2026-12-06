@@ -46,6 +46,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `what-is-flownet.md` | the short definition |
 | `what-is-core-and-what-are-layers.md` | the two halves of a project |
 | `why-does-flownet-exist.md` | the problem it takes over |
+| `why-is-a-unit-of-software-built-as-a-flow-or-a-node.md` | the flow as the index of a unit: fast understanding, right operation |
 | `who-is-flownet-for.md` | developers and agents |
 | `what-one-function-becomes-after-a-build.md` | library, command line, HTTP, MCP from one function |
 | `is-flownet-built-with-flownet.md` | the nodes the CLI itself runs on |
