@@ -1,0 +1,94 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - form-fields
+    - form-auto-complete
+    - contact
+    - dropdown
+    - fields
+    - object
+    - typeform
+    - ux
+  queries:
+    - "How do I ask for several fields on one screen in a flow?"
+    - "How do I ask for contact details in a flow form?"
+    - "How do I ask the user to pick from a long list in a flow?"
+    - "How do I read one field of what a form answered?"
+    - "form: npm:@fnet/form-fields with result"
+    - "form: npm:@fnet/form-auto-complete with result"
+  notes:
+    - |
+      @fnet/form-fields asks for several things on one screen. With
+      type: contact it brings its fields; fields picks which, required
+      says which must be filled. The answer is an object, read as any
+      object: v.who.first.
+    - |
+      A field that is wrong is said with its label, and the form stays:
+      the play sends an email address without an @ first.
+    - |
+      @fnet/form-auto-complete is a long list found by typing. The
+      answer is the value of the option, here the code nl and not the
+      word Netherlands.
+    - |
+      Needs the Flownet CLI after 1.28.0, @fnet/form-fields 0.1.1 and
+      @fnet/form-auto-complete 0.2.20 or later.
+  play:
+    entry: library
+    steps:
+      - screen: "How can we reach you? | First name | * | Email | * | OK | press Enter ↵"
+      - type: Ada
+        into: "input[name=first]"
+      - type: ada
+        into: "input[name=email]"
+      - click: OK
+      - screen: "How can we reach you? | First name | * | Email | * | Email: That does not look like an email address. | OK | press Enter ↵"
+      - type: ada@example.com
+        into: "input[name=email]"
+      - click: OK
+      - screen: "Where do you live, Ada? | OK | press Enter ↵"
+      - type: neth
+        into: ".asya-field"
+      - click: Netherlands
+      - click: OK
+      - returns:
+          first: Ada
+          email: ada@example.com
+          country: nl
+
+main:
+  steps:
+    - who:
+        form: npm:@fnet/form-fields
+        props:
+          title: How can we reach you?
+          input:
+            type: contact
+            fields:
+              - first
+              - email
+            required:
+              - first
+              - email
+        result: who
+
+    - where:
+        form: npm:@fnet/form-auto-complete
+        props:
+          title: e::`Where do you live, ${v.who.first}?`
+          input:
+            options:
+              - value: de
+                label: Germany
+              - value: nl
+                label: Netherlands
+              - value: tr
+                label: Türkiye
+            required: true
+        result: country
+
+    - finish:
+        return:
+          first: e::v.who.first
+          email: e::v.who.email
+          country: v::country
