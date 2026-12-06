@@ -17,7 +17,7 @@
 //         - screen: "What is your name? | Send"    # the texts on the screen, joined with " | "
 //         - type: Ada                              # type into an input ...
 //           into: "#name"                          # ... found by a CSS selector
-//         - click: Send                            # a button by its text, or a CSS selector
+//         - click: Send                            # a button, an option or a link by its words, or a CSS selector
 //         - returns: { name: Ada }                 # entry: library only: what the flow returned
 //
 // Run it from fnet-reference: `frun form-01` (which is `frun play --category form --index 01`:
@@ -108,10 +108,22 @@ const screen = () => {
   return texts.join(' | ');
 };
 
+// What a person clicks: a button, or anything that says by its role that it is clicked (an
+// option of a list, a box to tick, a link).
+const CLICKED = 'button, a, [role="button"], [role="radio"], [role="checkbox"], [role="option"], [role="link"]';
+
+// The words of an element as they are read out: without the parts that are only decoration
+// (aria-hidden), such as the letter key before an option.
+const wordsOf = (element) => {
+  const copy = element.cloneNode(true);
+  copy.querySelectorAll('[aria-hidden="true"]').forEach((hidden) => hidden.remove());
+  return copy.textContent.trim();
+};
+
 const find = (target) => {
   let element = null;
   try { element = window.document.querySelector(target); } catch {}
-  return element || [...window.document.querySelectorAll('button')].find((button) => button.textContent.trim() === target);
+  return element || [...window.document.querySelectorAll(CLICKED)].find((clicked) => wordsOf(clicked) === target);
 };
 
 // Start the flow.
