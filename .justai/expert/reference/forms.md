@@ -273,6 +273,7 @@ in its repo, and all of them send their answer with `actionAnswer`:
 | `npm:@fnet/form-dialog` | a screen that says something: a welcome, a statement, the end |
 | `npm:@fnet/form-text` | a question answered by typing: text, lines, email, web address, phone, number, day (`input.type`), with `required` and checks |
 | `npm:@fnet/form-choice` | a question answered by picking: one or several of a list, an Other that is typed, yes or no, accept or not, a box to tick, options with pictures |
+| `npm:@fnet/form-auto-complete` | a question answered by picking from a long list (a country, a year), found by typing; not yet in a reference flow |
 | `npm:@fnet/form-rating` | a question answered with a rating: so many stars out of five |
 | `npm:@fnet/form-net-promote-score` | a question answered with a number on a scale: the Net Promoter Score question as it comes, any opinion scale with `min`, `max`, `labels` |
 
