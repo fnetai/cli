@@ -28,7 +28,8 @@ $meta:
       of a form step runs when the form is shown, see form/03.)
     - |
       A form that is done without an answer (actionClick, the Skip
-      button here) leaves the result empty: the variable is undefined.
+      button here) sets nothing: last was never set, so it is undefined.
+      See form/08 for a variable that had a value before.
     - |
       Needs the Flownet CLI after 1.28.0.
   play:

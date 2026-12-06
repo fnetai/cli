@@ -155,6 +155,7 @@ t::form-04::flows: g::file://./fnet/form/04.yml
 t::form-05::flows: g::file://./fnet/form/05.yml
 t::form-06::flows: g::file://./fnet/form/06.yml
 t::form-07::flows: g::file://./fnet/form/07.yml
+t::form-08::flows: g::file://./fnet/form/08.yml
 
 commands:
   base:
@@ -308,6 +309,7 @@ commands:
       - frun form-05
       - frun form-06
       - frun form-07
+      - frun form-08
 
   return:
     usage: frun return
@@ -518,6 +520,7 @@ commands:
       - frun form-05
       - frun form-06
       - frun form-07
+      - frun form-08
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -668,3 +671,4 @@ commands:
   form-05: frun play --category form --index 05
   form-06: frun play --category form --index 06
   form-07: frun play --category form --index 07
+  form-08: frun play --category form --index 08

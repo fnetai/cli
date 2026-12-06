@@ -8,13 +8,12 @@ function actionClick(){
   flow.continueForNext({key:'{{indexKey}}'});
 }
 
-// What the form answered. It is the result of the step: result: sets variables from it, and
-// return, output and next can read it as e::result.
-let result;
-
-// The form is done, and this is its answer.
+// The form is done, and this is its answer. The answer is the result of the step: result:
+// sets variables from it, and return, output and next can read it as e::result.
+// (result and answered are declared where the step starts to wait.)
 function actionAnswer(value){
   result=value;
+  answered=true;
   flow.continueForNext({key:'{{indexKey}}'});
 }
 

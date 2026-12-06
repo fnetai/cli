@@ -1,0 +1,63 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - result
+    - try
+    - except
+    - error
+    - actionClick
+  queries:
+    - "What happens to result when a form is skipped?"
+    - "Does result on a form step change the variable when the form gives no answer?"
+    - "How do I catch an error in a form step?"
+    - "Why does my flow hang after a form?"
+    - "try except around a form step"
+  notes:
+    - |
+      result: is set when the form answers. A form that is left without
+      an answer (actionClick, the Skip button) sets nothing: the variable
+      keeps what it had. Here name stays "nobody" after Skip.
+    - |
+      What a form step works out when the form is done (result:, return:,
+      output:) can fail, and it fails the step: a try around the step
+      catches it. The second step returns a field of a variable that is
+      not there; except takes over and the flow ends with what it returns.
+    - |
+      Until the Flownet CLI 1.28.0 such an error was not caught and the
+      flow did not end.
+  play:
+    entry: library
+    steps:
+      - screen: "Your name? | Send | Skip"
+      - click: Skip
+      - screen: "Again? | Send | Skip"
+      - click: Skip
+      - returns:
+          name: nobody
+          caught: true
+
+main:
+  steps:
+    - start:
+        assign:
+          - name: nobody
+
+    - ask:
+        form: ask-answer
+        props:
+          title: Your name?
+        result: name
+
+    - again:
+        try:
+          steps:
+            - fails:
+                form: ask-answer
+                props:
+                  title: Again?
+                return: e::v.nothing.field
+        except:
+          return:
+            name: v::name
+            caught: true
