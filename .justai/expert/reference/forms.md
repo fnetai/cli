@@ -27,6 +27,10 @@ queries:
   - "How do I write my own form for a flow?"
   - "What does a form get as props?"
   - "What is actionClick in a form?"
+  - "How do I get the answer of a form into a variable?"
+  - "What is result on a form step?"
+  - "What is actionAnswer in a form?"
+  - "What is e::result in a form step?"
   - "What is m:: in the props of a form?"
   - "What is f:: in a flow?"
   - "When are the props of a form worked out?"
@@ -50,6 +54,8 @@ queries:
   - "m::action"
   - "f::setTitle"
   - "actionClick"
+  - "actionAnswer"
+  - "result: on a form step"
   - "app flow"
   - "cli flow and app flow"
   - "entry flows main cli app"
@@ -147,12 +153,13 @@ another name: a form and a function need a file each.
 
 ## What a form gets
 
-A form is a React component. It gets the props written in the flow, and two more:
+A form is a React component. It gets the props written in the flow, and three more:
 
 | Prop | Is |
 | --- | --- |
 | the keys of `props:` | values, worked out by the flow; a key written as `m::<name>` arrives as a function named `<name>` |
-| `actionClick` | a function: calling it says the form is done |
+| `actionAnswer` | a function: calling it with a value says the form is done and that this is its answer (see "The answer of a form"). From the CLI after 1.28.0 |
+| `actionClick` | a function: calling it says the form is done, without an answer |
 | `form` | an object the form may put functions on, for the steps to call (see `f::`) |
 
 A form of the project, complete:
@@ -180,7 +187,8 @@ A form step waits until one of these happens:
 
 | What happens | Then | |
 | --- | --- | --- |
-| the form calls `actionClick()` | the step is done: the flow goes on to the next step, or returns when the step has `return:` | `form/01.yml`, `form/05.yml` |
+| the form calls `actionAnswer(value)` | the step is done and `value` is its result: `result:` is set, then the flow goes on or returns | `form/06.yml`, `form/07.yml` |
+| the form calls `actionClick()` | the step is done, without a result: the flow goes on to the next step, or returns when the step has `return:` | `form/01.yml`, `form/05.yml` |
 | a function of the form jumps with `next:` | the flow goes to that step | `form/02.yml` |
 | a function of the form runs without `next:` | the function does its work; the form stays and the step still waits | `form/03.yml` |
 
@@ -188,6 +196,68 @@ A button of `@fnet/form-dialog` without an action of its own calls `actionClick`
 such forms the order of the screens is the order of the steps.
 
 A form step that is the last step, with nothing that ends it, keeps the flow there.
+
+## The answer of a form: `result:`
+
+A form step has a result, as a `call:` step and a `prompt:` step have: what the form
+answered. (From the CLI after 1.28.0.)
+
+```yaml
+main:
+  steps:
+    - first:
+        form: ask-answer
+        props:
+          title: First name?
+        result: first          # v.first is what the form answered
+
+    - finish:
+        return:
+          first: v::first
+```
+
+The form gives its answer in one call:
+
+```js
+export default function AskAnswer({ title, actionAnswer, actionClick }) {
+  const [value, setValue] = React.useState('');
+  return (
+    <div>
+      <h2>{title}</h2>
+      <input value={value} onChange={(event) => setValue(event.target.value)} />
+      <button onClick={() => actionAnswer(value)}>Send</button>
+      <button onClick={() => actionClick()}>Skip</button>
+    </div>
+  );
+}
+```
+
+- **`result: <name>`** puts the answer in a variable. **A list** sets one variable for each
+  item from an expression, which reads the answer as `e::result`:
+  `result: [ - family: e::result.last ]`.
+- **In the same step**, `return:`, `output:` and the way on can read the answer as
+  `e::result`: `output: e::result.toUpperCase()` hands it on as the `e::input` of the next
+  step.
+- **`result:` is set when the form answers**, not when it is shown. (`assign:` of a form
+  step runs when the form is shown.)
+- **A form that is left without an answer** (`actionClick`: a Skip button) sets nothing. A
+  variable that had a value keeps it; one that was never set is `undefined`. To empty it for
+  each showing, set it in `assign:` of the step.
+- The forms of Flownet (`@fnet/form-text` and the others on `@fnet/react-layout-asya` 0.2)
+  call `actionAnswer` when their next step is pressed or Enter is typed. A form made for an
+  earlier CLI has no `actionAnswer`; it gives its answer through an `m::` function and
+  `actionClick`, as in `form/05.yml`, and that keeps working.
+
+Reference: `form/06.yml` (two questions), `form/07.yml` (`e::result`, a list, an answer that
+is an object), `form/08.yml` (a form that is skipped).
+
+### When what is worked out fails
+
+`result:`, `return:` and `output:` of a form step are worked out when the form is done. An
+expression there can fail (`e::result.last` when there was no answer). It fails the step: a
+`try` around the step catches it, and without one the flow ends with the error. Until the
+CLI 1.28.0 such an error was not caught and the flow did not end; the same held for any
+step that waits (`wait: next`). Reference: `form/08.yml`.
 
 ## The functions of a form: `m::`
 
@@ -249,7 +319,8 @@ of the functions `@fnet/form-dialog` gives. Reference: `form/04.yml`.
 | --- | --- |
 | `props:` | each time the step runs. A form that is shown again reads the variables as they are then |
 | `assign:` | when the form is shown, not when it is answered |
-| `return:` | when the form says it is done |
+| `result:` | when the form answers (`actionAnswer`); not at all when it is left without an answer |
+| `return:`, `output:` | when the form says it is done |
 
 The props of a form that is on the screen are not worked out again when a variable changes.
 To change what is shown, call a function of the form (`f::`) or go to a step. Reference:
@@ -527,13 +598,17 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/03.yml` | `output` and `next` in a function, `e::input` in the next form; when props and `assign` are worked out; a function without `next` |
 | `form/04.yml` | `f::setTitle`: a step changes the form on the screen |
 | `form/05.yml` | a form step with `return`: the flow gives the answer of the form back |
+| `form/06.yml` | `result:` on a form step and `actionAnswer` in the form: two questions, two variables |
+| `form/07.yml` | `e::result` in `output:` and `return:`, `result:` as a list, an answer that is an object |
+| `form/08.yml` | a form that is skipped leaves the variable as it was; an error in a form step is caught by `try` |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 
 ## What it was checked with
 
 The Flownet CLI 1.28.0 with Bun 1.4.5, `@fnet/form-dialog` 0.2.10, `@fnet/react-app` 0.1.21,
-`@fnet/node-express` 0.3.8, `@fnet/fetch` 0.2.2 and `@fnet/prompt` 0.2.16. The screens were
+`@fnet/node-express` 0.3.8, `@fnet/fetch` 0.2.2 and `@fnet/prompt` 0.2.16; the answer of a
+form (`result:`, `actionAnswer`, `form/06` to `08`) with the CLI on `main` after 1.28.0. The screens were
 played in a DOM (jsdom 31) inside one process, not in a browser. `fnet app` was read from the
 `package.json` the build writes, not run.
 

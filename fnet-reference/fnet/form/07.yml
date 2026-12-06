@@ -1,0 +1,63 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - result
+    - actionAnswer
+    - return
+    - output
+    - next
+    - expression
+  queries:
+    - "Can a form step return what the form answered?"
+    - "How do I read the answer of a form in the same step?"
+    - "What is e::result in a form step?"
+    - "Pass the answer of a form to the next step as its input"
+    - "Take one field of what a form answered"
+    - "result as a list on a form step"
+  notes:
+    - |
+      Inside the step, what the form answered is e::result. output: and
+      return: are worked out when the form answers, so they can read it.
+      Here the first step hands the answer on as the input of the next.
+    - |
+      result: can be a list, as on a call step: each item sets one
+      variable from an expression, which can take a part of the answer.
+    - |
+      The second form answers with an object, { first, last }.
+    - |
+      Needs the Flownet CLI after 1.28.0.
+  play:
+    entry: library
+    steps:
+      - screen: "Who are you? | Send | Skip"
+      - type: ada
+        into: "#name"
+      - click: Send
+      - screen: "ADA, your last name? | Send"
+      - type: Lovelace
+        into: "#last"
+      - click: Send
+      - returns:
+          greeting: Hello, ADA Lovelace!
+          answer:
+            first: ADA
+            last: Lovelace
+
+main:
+  steps:
+    - who:
+        form: ask-answer
+        props:
+          title: Who are you?
+        output: e::result.toUpperCase()
+
+    - last:
+        form: ask-last
+        props:
+          first: e::input
+        result:
+          - family: e::result.last
+        return:
+          greeting: e::`Hello, ${result.first} ${v::family}!`
+          answer: e::result

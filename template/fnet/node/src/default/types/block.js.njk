@@ -54,16 +54,41 @@
               {% endif %}
 
               {% if waits %}
+              {% if answers === true %}
+              {# What a step that is answered (a form) was answered with, and whether it was.
+                 Declared before the wait and before anything of the step is worked out, so
+                 that no expression and no early signal finds it missing. #}
+              let result;
+              let answered=false;
+              {% endif %}
               flow.waitForNext({
                 key:'{{indexKey}}',
                 next: async () => {
-                  {% if context.transform.return %}
-                    resolve({type:'return',value: await ({{context.transform.return | safe}})});
-                  {% elseif context.next %}
-                    {% include "src/default/macros/block-next.js.njk" %}
-                  {% else %}
-                    resolve();
-                  {% endif %}
+                  {# What is worked out when the signal comes (a result, a return, an output)
+                     can fail. It fails the step, as it would have before the wait, so that a
+                     try around the step catches it and the flow does not hang. #}
+                  try {
+                    {# The result of a step that is answered is known now, not when it started.
+                       It is set only when there is an answer: a form that is left without one
+                       (actionClick) sets nothing, as it set nothing before. #}
+                    {% if answers === true and context.transform.result %}
+                    if (answered) {
+                      {% for assign in context.transform.result %}
+                        flow.set({{assign.key | safe}},{{assign.value | safe}});
+                      {% endfor%}
+                    }
+                    {% endif %}
+                    {% if context.transform.return %}
+                      resolve({type:'return',value: await ({{context.transform.return | safe}})});
+                    {% elseif context.next %}
+                      {% include "src/default/macros/block-next.js.njk" %}
+                    {% else %}
+                      resolve();
+                    {% endif %}
+                  }
+                  catch(error){
+                    reject(error);
+                  }
                 }
               });
               {% endif %}
