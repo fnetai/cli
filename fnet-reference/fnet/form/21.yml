@@ -1,0 +1,62 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - signature
+    - form-signature
+    - typeform
+    - ux
+  queries:
+    - "How do I ask for a signature in a flow?"
+    - "What does a signature question give back to the flow?"
+    - "How do I tell whether a signature was drawn or typed?"
+    - "Can a signature be given without a mouse or a finger?"
+    - "form: npm:@fnet/form-signature in a flow"
+  notes:
+    - |
+      A question that is answered with a signature, with the published
+      form @fnet/form-signature. The person draws with a finger, a pen
+      or the mouse, or types the name instead.
+    - |
+      play has no pointer to draw with, so here the name is typed: the
+      button Type instead leads to a field, and the answer says how it
+      was signed, { kind: typed, text }. A drawing comes as
+      { kind: drawn, svg, strokes }, with the drawing as the text of an
+      SVG picture; that way is tested in the repo of the form and was
+      tried in a browser.
+    - |
+      required true: sending with nothing signed says Please sign.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/form-signature 0.1.1
+      or later.
+  play:
+    entry: library
+    steps:
+      - screen: "Please sign | With your finger, or type your name. | Sign here | Clear | Type instead | OK | press Enter ↵"
+      - click: OK
+      - screen: "Please sign | With your finger, or type your name. | Sign here | Clear | Type instead | Please sign. | OK | press Enter ↵"
+      - click: Type instead
+      - type: Ada Lovelace
+        into: "[data-typed]"
+      - click: OK
+      - returns:
+          how: typed
+          signature:
+            kind: typed
+            text: Ada Lovelace
+
+main:
+  steps:
+    - sign:
+        form: npm:@fnet/form-signature
+        props:
+          title: Please sign
+          description: With your finger, or type your name.
+          input:
+            required: true
+        result: signature
+
+    - finish:
+        return:
+          how: e::v::signature.kind
+          signature: v::signature

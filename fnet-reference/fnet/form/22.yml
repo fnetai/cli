@@ -1,0 +1,85 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - file
+    - upload
+    - form-file
+    - typeform
+    - ux
+  queries:
+    - "How do I ask for a file in a flow?"
+    - "How do I build a file upload question in a flow?"
+    - "What does a file question give back to the flow?"
+    - "Where does the file of a file question go?"
+    - "How do I read a file that was chosen in a form?"
+    - "How do I allow only a PDF in a file question?"
+    - "form: npm:@fnet/form-file in a flow"
+  notes:
+    - |
+      A question that is answered with a file, with the published form
+      @fnet/form-file. The person touches the place and picks from the
+      device, or drops a file on it. What was chosen is listed with its
+      name and size.
+    - |
+      The form sends the file nowhere. The answer is
+      { name, size, type, file }, where file is the File of the browser,
+      and where it goes is the flow's business. Here the next step reads
+      it: src/read-file.js returns its text, which a step that sends it
+      to a server would do in the same place.
+    - |
+      accept names the kinds that can be chosen. The notes.txt that is
+      given first is not a PDF: it is not taken, and the form says why.
+    - |
+      play gives the files to the file input with choose:, as the dialog
+      of a browser would.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/form-file 0.1.1 or
+      later.
+  play:
+    entry: library
+    steps:
+      - screen: "Your CV | A PDF. | Choose a file | or drop it here | OK | press Enter ↵"
+      - choose:
+          name: notes.txt
+          type: text/plain
+          text: not a cv
+        into: "[data-picker]"
+      - screen: "Your CV | A PDF. | Choose a file | or drop it here | notes.txt: this kind of file cannot be sent. | OK | press Enter ↵"
+      - choose:
+          name: cv.pdf
+          type: application/pdf
+          text: Ada Lovelace, mathematician
+        into: "[data-picker]"
+      - screen: "Your CV | A PDF. | Choose a file | or drop it here | cv.pdf | 27 B | ✕ | OK | press Enter ↵"
+      - click: OK
+      - returns:
+          name: cv.pdf
+          size: 27
+          type: application/pdf
+          text: Ada Lovelace, mathematician
+
+main:
+  steps:
+    - cv:
+        form: npm:@fnet/form-file
+        props:
+          title: Your CV
+          description: A PDF.
+          input:
+            accept: .pdf
+            required: true
+        result: cv
+
+    - read:
+        call: read-file
+        args:
+          file: v::cv.file
+        result: text
+
+    - finish:
+        return:
+          name: v::cv.name
+          size: v::cv.size
+          type: v::cv.type
+          text: v::text

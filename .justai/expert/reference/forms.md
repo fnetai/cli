@@ -307,6 +307,8 @@ in its repo, and all of them send their answer with `actionAnswer`:
 | `npm:@fnet/form-net-promote-score` | a question answered with a number on a scale: the Net Promoter Score question as it comes, any opinion scale with `min`, `max`, `labels` |
 | `npm:@fnet/form-ranking` | a question answered by putting things in order: the options are picked one after another, all of them or a top few (`max`); the answer is the list of values, the first one first |
 | `npm:@fnet/form-matrix` | a question that asks the same thing about several things: a line for each, the same choices in every line (a matrix, a Likert scale), one choice in a line or several; the answer is an object, each line with what was picked in it |
+| `npm:@fnet/form-signature` | a question answered with a signature, drawn with a finger, a pen or the mouse, or typed; a drawing comes as the text of an SVG picture |
+| `npm:@fnet/form-file` | a question answered with a file, or several, picked from the device or dropped; the form sends it nowhere, the answer holds the `File` for the next step |
 | `npm:@fnet/form-group` | a screen that keeps its title while a group of questions, a flow, runs under it; with `panes`, several flows side by side. Its answer is what the flow inside returned |
 
 They are the frame of a screen, `@fnet/react-layout-asya`, with one thing in it. A form of a
@@ -729,7 +731,8 @@ Reference: `flow/06.yml`.
   each form step.
 - **Checking without a browser.** In `fnet-reference`, `frun play --category form --index 01`
   builds an example and plays the list in its `$meta.play` in a DOM: the screen it expects,
-  what to type, what to click, what the flow returns. See `fnet-reference/play/play.mjs`.
+  what to type, what to click, a file to give to a file input (`choose:`), what the flow
+  returns. See `fnet-reference/play/play.mjs`. It has no pointer to draw with.
 
 The examples are built with the `bun` runtime. The same flows were built and played with the
 `node` runtime as well.
@@ -797,6 +800,8 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/18.yml` | `@fnet/form-group` with `panes`: two flows side by side, the second answered first |
 | `form/19.yml` | `@fnet/form-ranking`: four things put in order, one moved a place, the order refused until all are ranked; the first item of the answer read in a later step |
 | `form/20.yml` | `@fnet/form-matrix`: two lines with three choices, rows with short values, a line that is missing said by name; one line of the answer read in a later step |
+| `form/21.yml` | `@fnet/form-signature`: a signature that is required, given by typing the name; the answer says how it was signed |
+| `form/22.yml` | `@fnet/form-file`: a PDF asked for, a file of another kind refused, and the chosen file read by the next step (`src/read-file.js`) |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 
@@ -812,8 +817,10 @@ form (`result:`, `actionAnswer`, `form/06` to `09`) with the CLI on `main` after
 `form/16`) with the CLI on `main` after 1.28.0, `@fnet/react-app` 0.1.24 and
 `@fnet/react-layout-asya` 0.2.4; the published group (`form/17`, `form/18`) with
 `@fnet/form-group` 0.1.1 and `@fnet/react-layout-asya` 0.2.5; the ranking (`form/19`) with
-`@fnet/form-ranking` 0.1.1; the matrix (`form/20`) with `@fnet/form-matrix` 0.1.1. All twenty
-form flows and the two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
+`@fnet/form-ranking` 0.1.1; the matrix (`form/20`) with `@fnet/form-matrix` 0.1.1; the
+signature (`form/21`) with `@fnet/form-signature` 0.1.1; the file (`form/22`) with
+`@fnet/form-file` 0.1.1. All twenty-two form flows and the two flows with an app play with
+these. The screens were played in a DOM (jsdom 31) inside one process, not in a
 browser; `form/15.yml` was also gone through by hand in Chrome, from `dist/app/esm` served
 on a local port (the panes go on one by one, nothing on the console). `fnet app` was read from the
 `package.json` the build writes, not run.
