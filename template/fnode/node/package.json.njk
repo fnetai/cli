@@ -27,7 +27,14 @@
 
     "exports":{
       ".":{
+        {% if atom.doc.features.dts_enabled ===true and atom.doc.features.rollup_output.esm.enabled === true %}
+        "import":{
+          "types":"./dist/default/types/index.d.ts",
+          "default":"./dist/default/esm/index.js"
+        },
+        {% else %}
         "import":"./dist/default/esm/index.js",
+        {% endif %}
         "require":"./dist/default/cjs/index.cjs"
       }
   },
@@ -39,7 +46,14 @@
     "type":"module",
     "exports":{
       ".":{
+        {% if atom.doc.features.dts_enabled ===true %}
+        "import":{
+          "types":"./dist/default/types/index.d.ts",
+          "default":"./dist/default/esm/index.js"
+        },
+        {% else %}
         "import":"./dist/default/esm/index.js",
+        {% endif %}
         "require":"./dist/default/cjs/index.cjs"
       }
   },
