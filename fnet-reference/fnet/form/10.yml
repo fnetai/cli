@@ -1,0 +1,89 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - form-choice
+    - choice
+    - yesno
+    - multiple
+    - if
+    - branch
+    - typeform
+    - ux
+  queries:
+    - "How do I ask a multiple choice question in a flow?"
+    - "How do I ask a yes or no question in a flow and branch on the answer?"
+    - "How do I let the user pick several options in a flow form?"
+    - "How does a form skip a question depending on an earlier answer?"
+    - "form: npm:@fnet/form-choice with result"
+    - "Logic jump in a form built as a flow"
+  notes:
+    - |
+      @fnet/form-choice is a question answered by picking. With
+      options, the answer is the value of the option that was picked;
+      with multiple: true, a list of values; with type: yesno, true or
+      false.
+    - |
+      The answers are variables, so the flow branches on them as on any
+      variable. Here the question about drinks is asked only when the
+      answer to "Will you stay?" is yes: what a form tool calls a logic
+      jump is an if: step.
+    - |
+      The play picks No first and gets the end at once; then it starts
+      over and picks Yes, and the flow asks the next question.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/form-choice 0.1.1 or
+      later.
+  play:
+    entry: library
+    steps:
+      - screen: "Will you stay for a drink? | A | Yes | B | No | OK | press Enter ↵"
+      - click: "Yes"
+      - click: OK
+      - screen: "What would you like? | Pick one or two. | A | Tea | B | Coffee | C | Water | OK | press Enter ↵"
+      - click: Tea
+      - click: Water
+      - click: OK
+      - returns:
+          stay: true
+          drinks:
+            - Tea
+            - Water
+
+main:
+  steps:
+    - stay:
+        form: npm:@fnet/form-choice
+        props:
+          title: Will you stay for a drink?
+          input:
+            type: yesno
+            required: true
+        result: stay
+
+    - leaving:
+        if::e::v.stay === false:
+          return:
+            stay: false
+            drinks: []
+
+    - drinks:
+        form: npm:@fnet/form-choice
+        props:
+          title: What would you like?
+          description: Pick one or two.
+          input:
+            options:
+              - Tea
+              - Coffee
+              - Water
+            multiple: true
+            min: 1
+            max: 2
+            required: true
+        result: drinks
+
+    - finish:
+        return:
+          stay: v::stay
+          drinks: v::drinks
