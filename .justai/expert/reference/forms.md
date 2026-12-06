@@ -38,6 +38,8 @@ queries:
   - "How do I run the app of a flow?"
   - "Can the user of a flow be an agent?"
   - "Does a flow need a browser to ask something?"
+  - "What does the build do when the file of a form does not exist?"
+  - "Can I walk through a flow of forms before the forms are written?"
 
   # Noun/keyword phrases
   - "form step"
@@ -129,10 +131,19 @@ Reference: `form/01.yml`.
 | `npm:<package>` | the default export of a published form node; the build adds the package to the dependencies of the project | `form/01.yml` |
 | `<name>` | the default export of `src/<name>.js`, a React component of the project | `form/02.yml` |
 
-A name with no file is not an error of the build: it creates `src/<name>.js` with an empty
-function and says `Note: created src/<name>.js for form: <name>`. That function is not a
-component, and the page fails with `Objects are not valid as a React child (found: [object
-Promise])` until a component is written there.
+A name with no file is not an error of the build: it creates `src/<name>.js` and says
+`Note: created src/<name>.js for form: <name>, as no form has that name`. The file holds a
+small React component to start from: it shows its own path, the names of the props it got,
+and a `Next` button that calls `actionClick`. So a flow of forms can be walked through in the
+app before any form is written.
+
+The build creates the file once and leaves it alone afterwards. A file that holds the empty
+function of a `call:` step (created by an earlier build, or by a `call:` of the same name) is
+not a component: the build warns `form: <name> shows src/<name>.js, which holds an empty
+function and not a form`, and the page fails with `Objects are not valid as a React child
+(found: [object Promise])`. Write a component there, or delete the file and build again to
+get the one to start from. When a `call:` names the same file, give the form or the function
+another name: a form and a function need a file each.
 
 ## What a form gets
 
@@ -492,8 +503,10 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 | --- | --- | --- |
 | `document is not defined` when the flow runs as a library or with `fnet cli`, and the flow has no form step | the project has a form step in another flow, so this one is built to show forms too | `features: server: true` on the flow |
 | `document is not defined` with `fnet cli`, and the flow it runs has a form step | forms need a page | see the forms in the app (`fnet app`); give the command line a `cli` flow of its own |
-| `Objects are not valid as a React child (found: [object Promise])` | `form:` names a file with a function that is not a component (the file the build created), or a flow | write the component in `src/<name>.js` |
-| `Note: created src/<name>.js for form: <name>` | no file of that name in `src/` | write the component there, or correct the name |
+| `Objects are not valid as a React child (found: [object Promise])` | `form:` names a file with a function that is not a component (the empty function a build created for a `call:`), or a flow | write the component in `src/<name>.js`, or delete the file and build again; give the form another name when a `call:` uses the same file |
+| `form: <name> shows src/<name>.js, which holds an empty function and not a form` at build | the same, said by the build before the page fails | as above |
+| `Note: created src/<name>.js for form: <name>, as no form has that name` | no file of that name in `src/`; the build wrote a component to start from | write the form there, or correct the name and delete the file |
+| the screen says `src/<name>.js: write the form here.` | the form is still the component the build created | write the form in that file |
 | the screen does not change after a variable changed | props are worked out when the step runs | call a function of the form with `f::`, or jump to a step |
 | `e::args` is not what the function was called with, in its second step | each step sees what the step before handed on | hand the value on with `output:` and read `e::input` |
 | the flow never ends | the last form has nothing that ends it | a button without an action, `actionClick()`, or a function with `next:` |
