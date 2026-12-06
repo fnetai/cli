@@ -1,6 +1,9 @@
 {% set waitForNext=true %}
 {% set assign=true %}
 {% set signal=true %}
+{# The form can give an answer when it says it is done (actionAnswer). result: is set from it
+   then, before the step goes on or returns. #}
+{% set answers=true %}
 
 {% import "src/default/types/block.js.njk" as block with context %}
 

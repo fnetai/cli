@@ -57,6 +57,12 @@
               flow.waitForNext({
                 key:'{{indexKey}}',
                 next: async () => {
+                  {# A step that is answered (a form): its result is known now, not when it started. #}
+                  {% if answers === true %}
+                    {% for assign in context.transform.result %}
+                      flow.set({{assign.key | safe}},{{assign.value | safe}});
+                    {% endfor%}
+                  {% endif %}
                   {% if context.transform.return %}
                     resolve({type:'return',value: await ({{context.transform.return | safe}})});
                   {% elseif context.next %}

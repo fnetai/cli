@@ -1,0 +1,64 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - result
+    - actionAnswer
+    - answer
+    - variable
+    - ux
+  queries:
+    - "How do I get the answer of a form into a variable?"
+    - "What is result on a form step?"
+    - "What is actionAnswer in a form?"
+    - "How does a form give its answer to the flow in one call?"
+    - "Ask two questions and use both answers"
+    - "result: on a form step"
+  notes:
+    - |
+      A form step has a result, as a prompt step has: what the form
+      answered. result: name puts it in the variable name.
+    - |
+      The form gives its answer with actionAnswer, which every form gets
+      among its props: actionAnswer('Ada') says the form is done and that
+      this is the answer. No function has to be written in the flow for
+      it (compare form/02, where m::submit does the same in three lines).
+    - |
+      result: is set when the form answers, not when it is shown. (assign:
+      of a form step runs when the form is shown, see form/03.)
+    - |
+      A form that is done without an answer (actionClick, the Skip
+      button here) leaves the result empty: the variable is undefined.
+    - |
+      Needs the Flownet CLI after 1.28.0.
+  play:
+    entry: library
+    steps:
+      - screen: "First name? | Send | Skip"
+      - type: Ada
+        into: "#name"
+      - click: Send
+      - screen: "Last name? | Send | Skip"
+      - click: Skip
+      - returns:
+          first: Ada
+          hasLast: false
+
+main:
+  steps:
+    - first:
+        form: ask-answer
+        props:
+          title: First name?
+        result: first
+
+    - last:
+        form: ask-answer
+        props:
+          title: Last name?
+        result: last
+
+    - finish:
+        return:
+          first: v::first
+          hasLast: e::v.last !== undefined

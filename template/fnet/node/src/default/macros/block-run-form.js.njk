@@ -8,9 +8,21 @@ function actionClick(){
   flow.continueForNext({key:'{{indexKey}}'});
 }
 
+// What the form answered. It is the result of the step: result: sets variables from it, and
+// return, output and next can read it as e::result.
+let result;
+
+// The form is done, and this is its answer.
+function actionAnswer(value){
+  result=value;
+  flow.continueForNext({key:'{{indexKey}}'});
+}
+
 formProps.form=form;
 
 formProps.actionClick=actionClick;
+
+formProps.actionAnswer=actionAnswer;
 
 function Form(){
   React.useEffect(()=>{
