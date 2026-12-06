@@ -1,7 +1,7 @@
 $meta:
   subject: return
   tags:
-    - null
+    - "null"
     - empty
   queries:
     - Can I return null?

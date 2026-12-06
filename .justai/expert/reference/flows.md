@@ -252,6 +252,10 @@ queries), and the Flownet expert reads it.
 `main` itself cannot be called from another flow. When `main` and `cli` need the same work,
 both call a third flow. Reference: `flow/02.yml`.
 
+So one project can meet its user in the terminal with its `cli` flow and in a page with its
+`app` flow, and be a library with `main`. `reference/forms.md` covers this, the form step and
+`features: server: true` on a flow. Reference: `flow/05.yml`, `flow/06.yml`.
+
 A flows file without `main` stops the build: `The flows file has no 'main' flow; main is
 required (cli and app are optional).` Before 1.28.0 the bundler failed instead, with
 `ModuleNotFound resolving "./src/default/index.js"`.
@@ -345,7 +349,7 @@ The action is the key that says what the step is. A step has one action.
 | `retry` | runs the rest of the step again when it fails | `retry/` |
 | `schedule` | runs the rest of the step on a cron schedule | |
 | `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `wait/` |
-| `form` | shows a form in the app | |
+| `form` | shows a form in the app and waits for it; see `reference/forms.md` | `form/` |
 | `modules` | defines small functions written as steps; the other steps call one through `m::<name>` when it has `export` | `modules/` |
 
 The shorthand keys are `config`, `yaml`, `prompt`, `html-link`, `html-script`, `http-server`,
@@ -525,7 +529,7 @@ one of these prefixes is computed when the step runs:
 | `e::` | a JavaScript expression | `e::v::total * 0.9` |
 | `for::` | the item of the enclosing `for` | `for::item.price` |
 | `m::` | an exported module | `call: use:m::double`, `e::await m::double(21)` |
-| `f::` | a value of the enclosing form | |
+| `f::` | a function the form on the screen gave to the flow | `call: use:f::setTitle` |
 
 Inside `e::` the other prefixes are parts of the expression: `e::v::a + v::b` adds two
 variables. These names are available too:
@@ -853,4 +857,5 @@ does not come, and the program does not end.
 - The first steps: `create-your-first-flow.md`, `call-a-function-from-a-flow.md`
 - Single questions: `what-do-v-and-e-mean-in-a-flow.md`, `does-return-end-the-whole-flow.md`,
   `read-the-value-a-called-flow-returned.md`
+- Forms, and the `main`, `cli` and `app` flows of a project: `reference/forms.md`
 - Runnable flows for every action: `fnet-reference/fnet/<action>/`

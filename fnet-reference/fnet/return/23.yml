@@ -7,7 +7,7 @@ $meta:
   queries:
     - Can return give back a function written as steps?
     - How to return an inline module?
-    - What is m:: in a return?
+    - "What is m:: in a return?"
   notes:
     - |
       A key written m::name inside return turns its body into a module: the

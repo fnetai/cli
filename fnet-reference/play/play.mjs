@@ -1,0 +1,164 @@
+// play.mjs <flows file>
+//
+// Plays the app of a built reference flow and checks what its forms show.
+//
+// A flow with a form step cannot be checked with `fnet cli`: its forms need a page. This tool
+// gives the built app a DOM (jsdom) inside this process, then does what the `play` list in the
+// `$meta` of the flows file says: look at the screen, type, click. `fnet app` shows the same app
+// in a real browser.
+//
+//   $meta:
+//     play:
+//       entry: app            # app (default): dist/app/esm, the way the page starts it.
+//                             # library: dist/default/esm, to see what the flow returns.
+//       server:               # optional: start the command line program first, and let the
+//         port: 8791          # page ask it (the app of a flow whose main is a server).
+//       steps:
+//         - screen: "What is your name? | Send"    # the texts on the screen, joined with " | "
+//         - type: Ada                              # type into an input ...
+//           into: "#name"                          # ... found by a CSS selector
+//         - click: Send                            # a button by its text, or a CSS selector
+//         - returns: { name: Ada }                 # entry: library only: what the flow returned
+//
+// Run it from fnet-reference: `frun form-01` (which is `frun play --category form --index 01`:
+// a build, then this file with the flows file).
+
+import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { JSDOM } from 'jsdom';
+import { parse } from 'yaml';
+
+const flowsFile = process.argv[2];
+if (!flowsFile) {
+  console.error('Usage: play.mjs <flows file>');
+  process.exit(2);
+}
+
+const play = parse(readFileSync(flowsFile, 'utf8'))?.$meta?.play;
+if (!play?.steps) {
+  console.error(`${flowsFile} has no $meta.play.steps`);
+  process.exit(2);
+}
+
+const workspace = resolve('.workspace');
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Tries until check() gives something, for at most `ms`.
+const until = async (check, ms = 5000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await check();
+    if (value || Date.now() > end) return value;
+    await sleep(50);
+  }
+};
+
+// The command line program of the flow, when the app needs its server.
+let server;
+let address = 'http://localhost/';
+if (play.server) {
+  address = `http://127.0.0.1:${play.server.port}/`;
+  server = spawn('bun', ['./dist/cli/esm/index.js', '--port', String(play.server.port)], { cwd: workspace, stdio: 'inherit' });
+  const up = await until(() => fetch(address).then(() => true, () => false), 10000);
+  if (!up) {
+    console.error(`The server did not answer at ${address}`);
+    server.kill();
+    process.exit(1);
+  }
+}
+
+// A page: a container, as dist/app/esm/index.html has it.
+const { window } = new JSDOM('<!doctype html><html><head></head><body><div id="container" style="height:100%"></div></body></html>', {
+  url: address,
+  pretendToBeVisual: true,
+});
+window.matchMedia ||= () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+window.ResizeObserver ||= class { observe() {} unobserve() {} disconnect() {} };
+
+// The app is written for a browser: what it reads from the global scope comes from the page.
+for (const key of Object.getOwnPropertyNames(window)) {
+  if (key in globalThis || key === 'window' || key === 'document') continue;
+  try {
+    Object.defineProperty(globalThis, key, { configurable: true, get: () => window[key], set: (value) => { try { window[key] = value; } catch {} } });
+  } catch {}
+}
+for (const [key, value] of Object.entries({ window, document: window.document, navigator: window.navigator })) {
+  Object.defineProperty(globalThis, key, { configurable: true, value });
+}
+
+// A page asks its own server with a path; fetch outside a browser needs the whole address.
+const plainFetch = globalThis.fetch;
+const pageFetch = (input, init) => plainFetch(typeof input === 'string' ? new URL(input, window.location.href).href : input, init);
+Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: pageFetch });
+window.fetch = pageFetch;
+
+const container = window.document.getElementById('container');
+
+// The texts on the screen, in order, joined with " | ".
+const screen = () => {
+  const texts = [];
+  const walker = window.document.createTreeWalker(container, window.NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const text = walker.currentNode.textContent.replace(/\s+/g, ' ').trim();
+    if (text) texts.push(text);
+  }
+  return texts.join(' | ');
+};
+
+const find = (target) => {
+  let element = null;
+  try { element = window.document.querySelector(target); } catch {}
+  return element || [...window.document.querySelectorAll('button')].find((button) => button.textContent.trim() === target);
+};
+
+// Start the flow.
+let returned;
+let hasReturned = false;
+if (play.entry === 'library') {
+  const { default: Engine } = await import(pathToFileURL(resolve(workspace, 'dist/default/esm/index.js')).href);
+  new Engine().run({ container }).then((value) => { returned = value; hasReturned = true; });
+} else {
+  const { createApp } = await import(pathToFileURL(resolve(workspace, 'dist/app/esm/index.js')).href);
+  createApp({ container })();
+}
+
+let failed = 0;
+const report = (ok, line, detail) => {
+  console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
+  if (!ok) {
+    failed += 1;
+    console.log(`        ${detail}`);
+  }
+};
+
+for (const step of play.steps) {
+  if ('screen' in step) {
+    const same = await until(() => screen() === step.screen);
+    report(same, `screen: ${step.screen}`, `the screen shows: ${screen()}`);
+  } else if ('type' in step) {
+    const input = await until(() => find(step.into));
+    if (input) {
+      // React watches the value setter of the element, so the value is set through it.
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, String(step.type));
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    report(!!input, `type: ${step.type} into ${step.into}`, 'no such input on the screen');
+  } else if ('click' in step) {
+    const button = await until(() => find(step.click));
+    if (button) button.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    report(!!button, `click: ${step.click}`, `nothing to click; the screen shows: ${screen()}`);
+  } else if ('returns' in step) {
+    await until(() => hasReturned);
+    report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
+      hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not returned');
+  } else {
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click or returns');
+  }
+}
+
+server?.kill();
+console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
+process.exit(failed ? 1 : 0);

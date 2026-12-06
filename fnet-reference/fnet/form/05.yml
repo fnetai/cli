@@ -1,0 +1,50 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - return
+    - library
+    - component
+    - actionClick
+  queries:
+    - "Can a flow with a form return a value?"
+    - "How do I get the answer of a form as the result of a flow?"
+    - "When does a form step with return give its value?"
+    - "What is actionClick in a form?"
+    - "Use a flow with a form as a component that gives a value back"
+  notes:
+    - |
+      A form step can return, as any step. The return waits as the step
+      does: its value is worked out when the form says it is done, so it
+      can hold what the form gave to the flow.
+    - |
+      Every form gets actionClick among its props: calling it says the
+      form is done. src/ask-and-go.js first calls keep (m::keep, which
+      puts the name in a variable) and then actionClick.
+    - |
+      So the one who runs the flow gets the answer of the form as the
+      result of the flow: new Engine().run({ container }) gives
+      { name: 'Ada' }. container is the element the forms are shown in.
+      The page of the app (dist/app/esm) starts the flow and does not use
+      what it returns; play starts it from dist/default/esm to see it.
+  play:
+    entry: library
+    steps:
+      - screen: "Name? | Send"
+      - type: Ada
+        into: "#name"
+      - click: Send
+      - returns:
+          name: Ada
+
+main:
+  steps:
+    - ask:
+        form: ask-and-go
+        props:
+          title: Name?
+          m::keep:
+            assign:
+              - name: e::args[0]
+        return:
+          name: v::name
