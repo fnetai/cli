@@ -225,7 +225,9 @@ step, shown again).
 
 A step that waits and is left in another way than by its signal or its answer (a function
 of it jumps to another step, or it fails) takes its wait back as it leaves: nothing that
-comes later is taken for it. A step that contains steps did this already.
+comes later is taken for it, and a program that runs the flow is not kept running by it.
+A step that contains steps did this already. (Until the CLI 1.28.0 a flow whose waiting
+step failed inside `retry:` or `try:` gave its result and then did not end.)
 
 ## The answer of a form: `result:`
 
@@ -733,6 +735,12 @@ The examples are built with the `bun` runtime. The same flows were built and pla
   When that flow has a `prompt` step, the build of the app fails with `Browser build cannot
   require() Node.js builtin: "readline"` (fnetai/cli#50). A `prompt` step in the `cli` flow of
   a project that has an `app` flow is not in the app, and builds.
+- **Two form steps of one flow that wait at the same time.** A flow has one place for a step
+  that waits (fnetai/cli#38). Two form steps in the branches of a `parallel:`, or a form
+  step written directly in a function of a form that is on the screen, cannot both be
+  answered: the one that started to wait last can, and the answer of the other does
+  nothing. (Read from the code a build writes; the second case was also run.) Flows that
+  are called have a place each, which is how two mounted flows wait side by side.
 - **The result of the app flow.** The page does not use what the flow returns.
 - **A form on the screen** does not follow the variables of the flow (see "When things are
   worked out").
