@@ -1,0 +1,74 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - ranking
+    - order
+    - form-ranking
+    - typeform
+    - ux
+  queries:
+    - "How do I ask someone to put things in order in a flow?"
+    - "How do I ask for a ranking in a flow?"
+    - "How do I ask for a top three in a flow?"
+    - "What does a ranking question give back to the flow?"
+    - "How do I read the first choice of a ranking?"
+    - "form: npm:@fnet/form-ranking in a flow"
+  notes:
+    - |
+      A question that is answered with an order, with the published form
+      @fnet/form-ranking. The person picks the options one after
+      another: the first one picked is number 1, and what is ranked
+      stands at the top.
+    - |
+      Here Speed is picked first, then Price, then Support. Support is
+      then moved a place up with the button beside it. Quality is left
+      out: required true asks for all of them, so the form says so and
+      does not send. With Quality picked it sends.
+    - |
+      The line that says what just happened (Support is number 3.) is
+      for a screen reader: it is on the screen for play, and not seen.
+    - |
+      The answer is a list of the values, the first one first. It is the
+      result of the step, a variable as any other: the last step reads
+      its first item.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/form-ranking 0.1.1 or
+      later.
+  play:
+    entry: library
+    steps:
+      - screen: "What matters most to you? | Pick them in order. | Price | Quality | Speed | Support | OK | press Enter ↵"
+      - click: Speed
+      - click: Price
+      - click: Support
+      - screen: "What matters most to you? | Pick them in order. | 1 | Speed | ↑ | ↓ | 2 | Price | ↑ | ↓ | 3 | Support | ↑ | ↓ | Quality | Support is number 3. | OK | press Enter ↵"
+      - click: Move Support up
+      - click: OK
+      - screen: "What matters most to you? | Pick them in order. | 1 | Speed | ↑ | ↓ | 2 | Support | ↑ | ↓ | 3 | Price | ↑ | ↓ | Quality | Support is number 2. | Please put all of them in order. | OK | press Enter ↵"
+      - click: Quality
+      - click: OK
+      - returns:
+          first: Speed
+          order:
+            - Speed
+            - Support
+            - Price
+            - Quality
+
+main:
+  steps:
+    - matters:
+        form: npm:@fnet/form-ranking
+        props:
+          title: What matters most to you?
+          description: Pick them in order.
+          input:
+            options: [Price, Quality, Speed, Support]
+            required: true
+        result: order
+
+    - finish:
+        return:
+          first: e::v::order[0]
+          order: v::order
