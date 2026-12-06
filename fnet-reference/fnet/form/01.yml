@@ -1,0 +1,64 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - app
+    - controls
+    - next
+    - ux
+  queries:
+    - "How do I show a form in a flow?"
+    - "What is a form step?"
+    - "How does a flow go from one screen to the next?"
+    - "Use a form from an npm package in a flow"
+    - "What does a button of a form do without an action?"
+    - "form: npm:@fnet/form-dialog"
+  notes:
+    - |
+      A form step shows something to the one who uses the flow and waits.
+      form: names what is shown, here a published form node
+      (@fnet/form-dialog: a title, a description, buttons). props: is what
+      the form gets.
+    - |
+      The step waits until the form says it is done. A button of
+      @fnet/form-dialog without an action of its own does that, and the
+      flow goes on to the next step. So the order of the screens is the
+      order of the steps.
+    - |
+      The last step has no button: the flow stays there.
+    - |
+      A form needs a page. fnet cli runs this flow in a terminal, where it
+      ends with "document is not defined". fnet app serves the built app
+      (dist/app/esm) for a browser. frun form-01 builds it and plays the
+      list below in a DOM.
+  play:
+    steps:
+      - screen: "Step one | The first screen. | Next"
+      - click: Next
+      - screen: "Step two | The second screen. | Finish"
+      - click: Finish
+      - screen: "Done | No button here: the flow waits."
+
+main:
+  steps:
+    - first:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Step one
+          description: The first screen.
+          controls:
+            - title: Next
+
+    - second:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Step two
+          description: The second screen.
+          controls:
+            - title: Finish
+
+    - last:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Done
+          description: "No button here: the flow waits."

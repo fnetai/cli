@@ -133,6 +133,8 @@ t::flow-01::flows: g::file://./fnet/flow/01.yml
 t::flow-02::flows: g::file://./fnet/flow/02.yml
 t::flow-03::flows: g::file://./fnet/flow/03.yml
 t::flow-04::flows: g::file://./fnet/flow/04.yml
+t::flow-05::flows: g::file://./fnet/flow/05.yml
+t::flow-06::flows: g::file://./fnet/flow/06.yml
 
 t::modules-01::flows: g::file://./fnet/modules/01.yml
 t::modules-02::flows: g::file://./fnet/modules/02.yml
@@ -146,6 +148,12 @@ t::expression-05::flows: g::file://./fnet/expression/05.yml
 t::expression-06::flows: g::file://./fnet/expression/06.yml
 t::expression-07::flows: g::file://./fnet/expression/07.yml
 
+t::form-01::flows: g::file://./fnet/form/01.yml
+t::form-02::flows: g::file://./fnet/form/02.yml
+t::form-03::flows: g::file://./fnet/form/03.yml
+t::form-04::flows: g::file://./fnet/form/04.yml
+t::form-05::flows: g::file://./fnet/form/05.yml
+
 commands:
   base:
     usage: frun base --category <category> --index <index>
@@ -155,6 +163,15 @@ commands:
       - fnet cli
     env:
       FNET_LOG_CATEGORIES: "tree,bpmn"
+
+  # A flow with a form step needs a page, so `fnet cli` cannot show it. play builds the flow and
+  # plays the list in its $meta.play (screens, typing, clicks) in a DOM: see play/play.mjs.
+  play:
+    usage: frun play --category <category> --index <index>
+    steps:
+      - bun install --cwd ./play --silent
+      - fnet build --ftag {{args.category}}-{{args.index}}
+      - bun ./play/play.mjs ./fnet/{{args.category}}/{{args.index}}.yml
 
   all:
     usage: frun all
@@ -270,6 +287,8 @@ commands:
       - frun flow-02
       - frun flow-03
       - frun flow-04
+      - frun flow-05
+      - frun flow-06
       - frun modules-01
       - frun modules-02
       - frun modules-03
@@ -280,6 +299,11 @@ commands:
       - frun expression-05
       - frun expression-06
       - frun expression-07
+      - frun form-01
+      - frun form-02
+      - frun form-03
+      - frun form-04
+      - frun form-05
 
   return:
     usage: frun return
@@ -459,6 +483,8 @@ commands:
       - frun flow-02
       - frun flow-03
       - frun flow-04
+      - frun flow-05
+      - frun flow-06
 
   modules:
     usage: frun modules
@@ -477,6 +503,15 @@ commands:
       - frun expression-05
       - frun expression-06
       - frun expression-07
+
+  form:
+    usage: frun form
+    steps:
+      - frun form-01
+      - frun form-02
+      - frun form-03
+      - frun form-04
+      - frun form-05
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -605,6 +640,8 @@ commands:
   flow-02: frun base --category flow --index 02
   flow-03: frun base --category flow --index 03
   flow-04: frun base --category flow --index 04
+  flow-05: frun play --category flow --index 05
+  flow-06: frun play --category flow --index 06
 
   modules-01: frun base --category modules --index 01
   modules-02: frun base --category modules --index 02
@@ -617,3 +654,9 @@ commands:
   expression-05: frun base --category expression --index 05
   expression-06: frun base --category expression --index 06
   expression-07: frun base --category expression --index 07
+
+  form-01: frun play --category form --index 01
+  form-02: frun play --category form --index 02
+  form-03: frun play --category form --index 03
+  form-04: frun play --category form --index 04
+  form-05: frun play --category form --index 05

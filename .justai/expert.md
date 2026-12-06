@@ -124,12 +124,13 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 
 ## The reference
 
-One long document instead of many short ones: the whole of a subject in one place, for
+Long documents instead of many short ones: the whole of a subject in one place, for
 questions the short documents do not answer yet.
 
 | Document | Holds |
 | --- | --- |
 | `reference/flows.md` | flows: the flows file, params, steps and their keys, expressions, the order a step runs in, `next`, `return`, errors, building, the known limits |
+| `reference/forms.md` | the form step: what a form gets, how the step waits, `m::` functions, `f::`; the `main`, `cli` and `app` flows of a project; a server and its app in one project |
 
 ## Writing knowledge for Flownet
 

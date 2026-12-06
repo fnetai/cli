@@ -1,0 +1,70 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - app
+    - react
+    - modules
+    - m
+    - next
+    - ux
+  queries:
+    - "How do I write my own form for a flow?"
+    - "Where does a flow look for a form of the project?"
+    - "How does a form give its value to the flow?"
+    - "What is m:: in the props of a form?"
+    - "Go to another step when a form is submitted"
+    - "form: with a file in src"
+  notes:
+    - |
+      form: ask-name is a form of this project: src/ask-name.js, a React
+      component as its default export. The flow gives it the props.
+    - |
+      A prop written as m::<name> is a function the form can call. Its
+      value is a piece of flow: here an assign and a next. When the form
+      calls submit('Ada'), the steps see what it was called with as
+      e::args, keep the name in a variable and jump to the step greet.
+      So what happens after a click is written in the flow, not in the
+      form.
+    - |
+      The second form is from a package, and its button has an action:
+      m::action jumps back to the first step. A flow of forms can go
+      round as any flow can.
+  play:
+    steps:
+      - screen: "What is your name? | Send"
+      - type: Ada
+        into: "#name"
+      - click: Send
+      - screen: "Hello, Ada! | A step of the flow made this. | Again"
+      - click: Again
+      - screen: "What is your name? | Send"
+      - type: Grace
+        into: "#name"
+      - click: Send
+      - screen: "Hello, Grace! | A step of the flow made this. | Again"
+
+main:
+  steps:
+    - ask:
+        form: ask-name
+        props:
+          title: What is your name?
+          m::submit:
+            assign:
+              - name: e::args[0]
+            next: greet
+
+    - greet:
+        assign:
+          - text: e::`Hello, ${v::name}!`
+
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: v::text
+          description: A step of the flow made this.
+          controls:
+            - title: Again
+              m::action:
+                next: ask

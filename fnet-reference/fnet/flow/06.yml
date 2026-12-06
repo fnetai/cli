@@ -1,0 +1,133 @@
+$meta:
+  subject: flow
+  tags:
+    - flow
+    - main
+    - app
+    - server
+    - api
+    - form
+    - express
+    - fetch
+  queries:
+    - "How do I build a backend and its user interface in one flow project?"
+    - "main as a server and app as the user interface"
+    - "Serve the app of a flow from its own server"
+    - "How does the app flow call an API of the main flow?"
+    - "Write an API handler as steps of a flow"
+    - "How do the steps of a handler keep the request and the response?"
+    - "server.useStatic dist/app/esm"
+  notes:
+    - |
+      One project holds the backend and the interface. main is the
+      backend: it starts a server (@fnet/node-express), serves the built
+      app from dist/app/esm, and answers POST /api/greet. app is the
+      interface: a form in the page that sends the name to that API and
+      shows the answer. features: server: true on main says it runs
+      without a page.
+    - |
+      The handler of the API is written as steps (m::handler). express
+      calls it with the request and the response; the first step sees
+      them as e::args. A later step gets what the step before it handed
+      on, not the arguments of the handler, so greet hands the response
+      on with output: and reply reads it as e::input.
+    - |
+      express needs res.json to be called on res, so the answer is sent
+      by a function of the project (src/send-json.js).
+    - |
+      In the app, the function of the form calls the API with @fnet/fetch
+      and reads the JSON of the answer, then jumps to the form that shows
+      it. The path /api/greet is asked of the server the page came from.
+    - |
+      Run it: fnet cli starts main, which keeps running; the app is then
+      at http://localhost:8791/. frun flow-06 builds, starts the
+      server, plays the list below against it and stops it.
+  play:
+    server:
+      port: 8791
+    steps:
+      - screen: "What is your name? | Send"
+      - type: Ada
+        into: "#name"
+      - click: Send
+      - screen: "Hello, Ada! | The server answered. | Again"
+
+main:
+  features:
+    server: true
+  params:
+    - port: 8791
+  steps:
+    - create-server:
+        call: npm:@fnet/node-express
+        args:
+          server_port: v::port
+        result: server
+
+    - serve-app:
+        call: use:v::server.useStatic
+        args:
+          - /
+          - dist/app/esm
+
+    - greet-api:
+        call: use:v::server.post
+        args:
+          - /api/greet
+          - m::handler
+        modules:
+          handler:
+            steps:
+              - greet:
+                  call: greeting
+                  args:
+                    name: e::args[0].body.name
+                  output:
+                    res: e::args[1]
+                    text: e::result?.value
+
+              - reply:
+                  call: send-json
+                  args:
+                    res: e::input.res
+                    body:
+                      text: e::input.text
+
+    - wait-server:
+        call: use:v::server.wait
+
+app:
+  steps:
+    - ask:
+        form: ask-name
+        props:
+          title: What is your name?
+          m::submit:
+            steps:
+              - call-api:
+                  call: npm:@fnet/fetch
+                  args:
+                    url: /api/greet
+                    method: POST
+                    body:
+                      name: e::args[0]
+                  assign:
+                    - reply: e::await result.json()
+                  next: show
+
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: v::reply.text
+          description: The server answered.
+          controls:
+            - title: Again
+              m::action:
+                next: ask
+
+greeting:
+  params:
+    - name
+  steps:
+    - build:
+        return: e::`Hello, ${v::name}!`

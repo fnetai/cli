@@ -1,0 +1,75 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - modules
+    - output
+    - input
+    - assign
+    - props
+    - expression
+  queries:
+    - "How do I pass a value from one form to the next?"
+    - "Can a form step read e::input?"
+    - "When are the props of a form worked out?"
+    - "What does a function of a form do without next?"
+    - "When does assign of a form step run?"
+    - "output and next in a function of a form"
+  notes:
+    - |
+      A function of a form (m::submit) can hand a value on: with output:
+      and next:, the step it jumps to reads the value as e::input. Here
+      the name and its upper case reach the second form that way.
+    - |
+      The props are worked out each time the step runs. The second time
+      ask is shown, its title counts what was sent so far, from the
+      variable count.
+    - |
+      assign: of a form step runs when the form is shown, not when it is
+      answered: shownAt is set before anything is typed.
+    - |
+      A function without next: does its work and the form stays. Stay
+      adds 10 to count; the screen does not change, because the props of
+      a form on the screen are not worked out again. The new count shows
+      when ask comes back.
+  play:
+    steps:
+      - screen: "Name? (0 so far) | Send"
+      - type: Ada
+        into: "#name"
+      - click: Send
+      - screen: "Ada / ADA | shown while ask was on the screen | count 1 | Stay | Again"
+      - click: Stay
+      - screen: "Ada / ADA | shown while ask was on the screen | count 1 | Stay | Again"
+      - click: Again
+      - screen: "Name? (11 so far) | Send"
+
+main:
+  steps:
+    - ask:
+        form: ask-name
+        assign:
+          - shownAt: shown while ask was on the screen
+        props:
+          title: e::`Name? (${v::count ?? 0} so far)`
+          m::submit:
+            assign:
+              - count: e::(v::count ?? 0) + 1
+            next: show
+            output:
+              name: e::args[0]
+              upper: e::args[0].toUpperCase()
+
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: e::`${input.name} / ${input.upper}`
+          description: e::`${v::shownAt} | count ${v::count}`
+          controls:
+            - title: Stay
+              m::action:
+                assign:
+                  - count: e::v::count + 10
+            - title: Again
+              m::action:
+                next: ask

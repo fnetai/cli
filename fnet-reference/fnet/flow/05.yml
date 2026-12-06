@@ -1,0 +1,109 @@
+$meta:
+  subject: flow
+  tags:
+    - flow
+    - main
+    - cli
+    - app
+    - entry
+    - form
+    - prompt
+    - ux
+  queries:
+    - "Can one project have a flow for the command line and another for the app?"
+    - "What is the app flow?"
+    - "Which flow does the app run?"
+    - "One project as a library, a command line program and an app"
+    - "Ask in the terminal and in the browser with the same flow project"
+    - "main, cli and app flows in one file"
+    - "What does features server true on a flow do?"
+    - "document is not defined when I use my flow as a library"
+  notes:
+    - |
+      One project, three ways in. One build gives three outputs, each with
+      the flow of its name: the library (dist/default) runs main, the
+      command line program (dist/cli) runs cli, the app (dist/app) runs
+      app. Without a cli flow or an app flow, that output runs main.
+    - |
+      Each flow meets the one who uses it in its own place. cli asks in
+      the terminal with prompt:, app asks in the page with a form, main
+      asks nobody and takes a param. The work itself is in a fourth flow,
+      greeting, which all three call.
+    - |
+      features: server: true on main says that main runs without a page.
+      A project with a form step gives every flow the means to show
+      forms, except the cli flow and a flow with server: true. Without
+      that line, main run as a library outside a browser fails with
+      "document is not defined".
+    - |
+      Run them. fnet cli asks the name and prints Hello, Ada! (it needs a
+      terminal). fnet cli is not the way to run main here, because cli
+      exists; as a library, new Engine().run({ name: 'Ada' }) gives
+      Hello, Ada!. frun flow-05 builds it and plays the app.
+  play:
+    steps:
+      - screen: "What is your name? | Send"
+      - type: Ada
+        into: "#name"
+      - click: Send
+      - screen: "Hello, Ada! | The greeting flow made this. | Again"
+
+main:
+  features:
+    server: true
+  params:
+    - name: world
+  steps:
+    - greet:
+        call: greeting
+        args:
+          name: v::name
+        return: e::result?.value
+
+cli:
+  steps:
+    - ask:
+        prompt: What is your name?
+        assign:
+          - name: e::result.input
+
+    - greet:
+        call: greeting
+        args:
+          name: v::name
+        return: e::result?.value
+
+app:
+  steps:
+    - ask:
+        form: ask-name
+        props:
+          title: What is your name?
+          m::submit:
+            assign:
+              - name: e::args[0]
+            next: greet
+
+    - greet:
+        call: greeting
+        args:
+          name: v::name
+        assign:
+          - text: e::result?.value
+
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: v::text
+          description: The greeting flow made this.
+          controls:
+            - title: Again
+              m::action:
+                next: ask
+
+greeting:
+  params:
+    - name
+  steps:
+    - build:
+        return: e::`Hello, ${v::name}!`
