@@ -475,9 +475,9 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 
 ## Limits
 
-- **A flow as a form.** `form:` with the name of a flow of the same file builds, and the page
-  fails with `Objects are not valid as a React child (found: [object Promise])`. A flow
-  cannot be shown inside a form step today.
+- **A flow as a form.** `form:` does not look among the flows of the file. The name of a flow
+  is taken as the name of a file, as any other name: the build creates `src/<name>.js`, and
+  the flow is not shown. A flow cannot be shown inside a form step today.
 - **A `prompt` step and the app, with the `bun` runtime.** The app holds the flow it runs.
   When that flow has a `prompt` step, the build of the app fails with `Browser build cannot
   require() Node.js builtin: "readline"` (fnetai/cli#50). A `prompt` step in the `cli` flow of
@@ -492,7 +492,7 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 | --- | --- | --- |
 | `document is not defined` when the flow runs as a library or with `fnet cli`, and the flow has no form step | the project has a form step in another flow, so this one is built to show forms too | `features: server: true` on the flow |
 | `document is not defined` with `fnet cli`, and the flow it runs has a form step | forms need a page | see the forms in the app (`fnet app`); give the command line a `cli` flow of its own |
-| `Objects are not valid as a React child (found: [object Promise])` | `form:` names a file with a function that is not a component (the file the build created), or a flow | write the component in `src/<name>.js` |
+| `Objects are not valid as a React child (found: [object Promise])` | `form:` names a file with a function that is not a component: the file the build created | write the component in `src/<name>.js` |
 | `Note: created src/<name>.js for form: <name>` | no file of that name in `src/` | write the component there, or correct the name |
 | the screen does not change after a variable changed | props are worked out when the step runs | call a function of the form with `f::`, or jump to a step |
 | `e::args` is not what the function was called with, in its second step | each step sees what the step before handed on | hand the value on with `output:` and read `e::input` |
