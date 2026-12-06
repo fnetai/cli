@@ -75,6 +75,25 @@ const ENTRY_FLOWS = ['main', 'cli', 'app', 'api'];
 // What the build writes for `call: <name>` when nothing has that name: src/<name>.js.
 const EMPTY_FUNCTION = 'export default async (input)=>{\n}';
 
+// What the build writes for a form step that names a file which is not there. A form is a
+// React component, so the file starts as one: it says where it is, shows the names of the
+// props the flow gave it, and has a button that lets the step go on. A flow of forms can then
+// be run before its forms are written.
+const emptyForm = (file) => `import React from 'react';
+
+// The form of the step that names it: a React component. It gets the props written in the
+// flow, and actionClick: calling it lets the step go on.
+export default function Form({ actionClick, form, ...props }) {
+  return (
+    <div style={{ padding: 24, fontFamily: 'sans-serif' }}>
+      <p>${file}: write the form here.</p>
+      <p>{'props: ' + (Object.keys(props).join(', ') || 'none')}</p>
+      <button onClick={actionClick}>Next</button>
+    </div>
+  );
+}
+`;
+
 class Builder {
 
   #auth;
@@ -1136,10 +1155,22 @@ class Builder {
         // const srcFilePath = path.resolve(this.#context.projectSrcDir, `${atomLib.fileName || atomLib.name}.js`);
         const relativePath = path.relative(`${this.#context.projectDir}/src/default/blocks`, srcFilePath);
 
+        // A file named by a form step is a component, not a function
+        const isForm = root.context.formLibs?.includes(atomLibRef) === true;
+        const file = `src/${atomLib.fileName || atomLib.name}.js`;
+
         if (!fs.existsSync(srcFilePath)) {
           fs.mkdirSync(path.dirname(srcFilePath), { recursive: true });
-          fs.writeFileSync(srcFilePath, EMPTY_FUNCTION, 'utf8');
-          this.#reportCreatedFunction({ root, libRef: atomLibRef, file: `src/${atomLib.fileName || atomLib.name}.js` });
+          fs.writeFileSync(srcFilePath, isForm ? emptyForm(file) : EMPTY_FUNCTION, 'utf8');
+          this.#reportCreatedFunction({ root, libRef: atomLibRef, file, isForm });
+        }
+        else if (isForm && fs.readFileSync(srcFilePath, 'utf8').trim() === EMPTY_FUNCTION.trim()) {
+          // The empty function of an earlier build (or of a call to the same name): the page
+          // cannot show it. The file is the project's, so it is left as it is.
+          warn(
+            `form: ${atomLibRef.name} shows ${file}, which holds an empty function and not a form. ` +
+            `Write a React component there, or delete the file and build again to get a form to start from.`
+          );
         }
 
         atomLib.relativePath = relativePath.split(path.sep).join('/');
@@ -1170,13 +1201,18 @@ class Builder {
   // A CALL TO A NAME THAT IS NEITHER A FLOW NOR A FUNCTION YET: the build writes an empty
   // function for it. That is how a new function starts, and it is also what a misspelt flow
   // name turns into, so the build says what it created.
-  #reportCreatedFunction({ root, libRef, file }) {
+  #reportCreatedFunction({ root, libRef, file, isForm }) {
     const name = libRef.name;
     const definition = libRef.definition;
 
     // The key of the step that names the file: call, or from / import next to it, or form
     const key = !definition ? 'form' : ['from', 'import', 'call'].find(w => definition[w] === name) || 'call';
     const created = `created ${file} for ${key}: ${name}`;
+
+    if (isForm) {
+      console.warn(`Note: ${created}, as no form has that name. It shows a placeholder with a Next button; write the form there.`);
+      return;
+    }
 
     // Only `call: <name>` is looked up among the flows of the file
     if (key === 'call') {
