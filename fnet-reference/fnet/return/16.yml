@@ -1,0 +1,31 @@
+$meta:
+  subject: return
+  tags:
+    - modules
+    - function
+    - export
+  queries:
+    - What does return do inside a module?
+    - How to make a small function in a flow?
+    - Does return in a module end the flow?
+  notes:
+    - |
+      RETURN in a module ends the module and gives the value to whoever
+      called the module, like return in a function. The flow goes on.
+
+main:
+  steps:
+    - define:
+        modules:
+          double:
+            export: true  # other steps can call it as m::double
+            return: e::input * 2
+
+    - use:
+        call: use:e::m::double
+        args:
+          - 21
+        result: answer
+
+    - finish:
+        return: v::answer  # Should be 42

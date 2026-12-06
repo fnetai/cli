@@ -1,0 +1,23 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - result
+    - assign
+    - return
+  queries:
+    - How to use the result of a call in the same step?
+    - Can I assign and return in a call step?
+    - What is e::result?
+
+main:
+  steps:
+    - parse:
+        call: use:e::JSON.parse
+        args:
+          - '{"name":"John","age":30}'
+        assign:  # result is the value the call returned
+          - name: e::result.name
+        return:
+          name: v::name
+          age: e::result.age

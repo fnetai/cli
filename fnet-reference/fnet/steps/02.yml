@@ -1,0 +1,33 @@
+$meta:
+  subject: steps
+  tags:
+    - steps
+    - group
+    - nested
+    - variable
+    - scope
+  queries:
+    - Can I nest groups of steps in each other?
+    - Are variables shared between nested steps?
+    - Show me nested steps
+
+main:
+  steps:
+    - level-one:
+        steps:
+          - enter-one:
+              assign:
+                - path: one
+          - level-two:
+              steps:
+                - enter-two:
+                    assign:
+                      - path: e::v::path + ' > two'
+                - level-three:
+                    steps:
+                      - enter-three:
+                          assign:
+                            - path: e::v::path + ' > three'
+
+    - finish:  # variables set in any level are visible here
+        return: v::path

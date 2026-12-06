@@ -1,0 +1,662 @@
+name: fnet-reference
+
+features:
+  print_steps: true
+  # print_runners: true
+  runtime:
+    type: bun
+
+t::return-01::flows: g::file://./fnet/return/01.yml
+t::return-02::flows: g::file://./fnet/return/02.yml
+t::return-03::flows: g::file://./fnet/return/03.yml
+t::return-04::flows: g::file://./fnet/return/04.yml
+t::return-05::flows: g::file://./fnet/return/05.yml
+t::return-06::flows: g::file://./fnet/return/06.yml
+t::return-07::flows: g::file://./fnet/return/07.yml
+t::return-08::flows: g::file://./fnet/return/08.yml
+t::return-09::flows: g::file://./fnet/return/09.yml
+t::return-10::flows: g::file://./fnet/return/10.yml
+t::return-11::flows: g::file://./fnet/return/11.yml
+t::return-12::flows: g::file://./fnet/return/12.yml
+t::return-13::flows: g::file://./fnet/return/13.yml
+t::return-14::flows: g::file://./fnet/return/14.yml
+t::return-15::flows: g::file://./fnet/return/15.yml
+t::return-16::flows: g::file://./fnet/return/16.yml
+t::return-17::flows: g::file://./fnet/return/17.yml
+t::return-18::flows: g::file://./fnet/return/18.yml
+t::return-19::flows: g::file://./fnet/return/19.yml
+t::return-20::flows: g::file://./fnet/return/20.yml
+t::return-21::flows: g::file://./fnet/return/21.yml
+t::return-22::flows: g::file://./fnet/return/22.yml
+t::return-23::flows: g::file://./fnet/return/23.yml
+t::return-24::flows: g::file://./fnet/return/24.yml
+
+t::assign-01::flows: g::file://./fnet/assign/01.yml
+t::assign-02::flows: g::file://./fnet/assign/02.yml
+t::assign-03::flows: g::file://./fnet/assign/03.yml
+t::assign-04::flows: g::file://./fnet/assign/04.yml
+t::assign-05::flows: g::file://./fnet/assign/05.yml
+t::assign-06::flows: g::file://./fnet/assign/06.yml
+
+t::next-01::flows: g::file://./fnet/next/01.yml
+t::next-02::flows: g::file://./fnet/next/02.yml
+t::next-03::flows: g::file://./fnet/next/03.yml
+t::next-04::flows: g::file://./fnet/next/04.yml
+t::next-05::flows: g::file://./fnet/next/05.yml
+t::next-06::flows: g::file://./fnet/next/06.yml
+t::next-07::flows: g::file://./fnet/next/07.yml
+
+t::if-01::flows: g::file://./fnet/if/01.yml
+t::if-02::flows: g::file://./fnet/if/02.yml
+t::if-03::flows: g::file://./fnet/if/03.yml
+t::if-04::flows: g::file://./fnet/if/04.yml
+t::if-05::flows: g::file://./fnet/if/05.yml
+t::if-06::flows: g::file://./fnet/if/06.yml
+t::if-07::flows: g::file://./fnet/if/07.yml
+
+t::output-01::flows: g::file://./fnet/output/01.yml
+t::output-02::flows: g::file://./fnet/output/02.yml
+t::output-03::flows: g::file://./fnet/output/03.yml
+t::output-04::flows: g::file://./fnet/output/04.yml
+t::output-05::flows: g::file://./fnet/output/05.yml
+t::output-06::flows: g::file://./fnet/output/06.yml
+
+t::enabled-01::flows: g::file://./fnet/enabled/01.yml
+t::enabled-02::flows: g::file://./fnet/enabled/02.yml
+
+t::for-01::flows: g::file://./fnet/for/01.yml
+t::for-02::flows: g::file://./fnet/for/02.yml
+t::for-03::flows: g::file://./fnet/for/03.yml
+t::for-04::flows: g::file://./fnet/for/04.yml
+t::for-05::flows: g::file://./fnet/for/05.yml
+t::for-06::flows: g::file://./fnet/for/06.yml
+t::for-07::flows: g::file://./fnet/for/07.yml
+t::for-08::flows: g::file://./fnet/for/08.yml
+t::for-09::flows: g::file://./fnet/for/09.yml
+t::for-10::flows: g::file://./fnet/for/10.yml
+t::for-11::flows: g::file://./fnet/for/11.yml
+t::for-12::flows: g::file://./fnet/for/12.yml
+
+t::template-01::flows: g::file://./fnet/template/01.yml
+
+t::steps-01::flows: g::file://./fnet/steps/01.yml
+t::steps-02::flows: g::file://./fnet/steps/02.yml
+t::steps-03::flows: g::file://./fnet/steps/03.yml
+t::steps-04::flows: g::file://./fnet/steps/04.yml
+t::steps-05::flows: g::file://./fnet/steps/05.yml
+t::steps-06::flows: g::file://./fnet/steps/06.yml
+t::steps-07::flows: g::file://./fnet/steps/07.yml
+t::steps-08::flows: g::file://./fnet/steps/08.yml
+
+t::switch-01::flows: g::file://./fnet/switch/01.yml
+t::switch-02::flows: g::file://./fnet/switch/02.yml
+t::switch-03::flows: g::file://./fnet/switch/03.yml
+t::switch-04::flows: g::file://./fnet/switch/04.yml
+
+t::call-01::flows: g::file://./fnet/call/01.yml
+t::call-02::flows: g::file://./fnet/call/02.yml
+t::call-03::flows: g::file://./fnet/call/03.yml
+t::call-04::flows: g::file://./fnet/call/04.yml
+t::call-05::flows: g::file://./fnet/call/05.yml
+t::call-06::flows: g::file://./fnet/call/06.yml
+t::call-07::flows: g::file://./fnet/call/07.yml
+t::call-08::flows: g::file://./fnet/call/08.yml
+
+t::params-01::flows: g::file://./fnet/params/01.yml
+t::params-02::flows: g::file://./fnet/params/02.yml
+
+t::parallel-01::flows: g::file://./fnet/parallel/01.yml
+t::parallel-02::flows: g::file://./fnet/parallel/02.yml
+
+t::wait-01::flows: g::file://./fnet/wait/01.yml
+t::wait-02::flows: g::file://./fnet/wait/02.yml
+t::wait-03::flows: g::file://./fnet/wait/03.yml
+t::wait-04::flows: g::file://./fnet/wait/04.yml
+t::wait-05::flows: g::file://./fnet/wait/05.yml
+
+t::retry-01::flows: g::file://./fnet/retry/01.yml
+t::retry-02::flows: g::file://./fnet/retry/02.yml
+t::retry-03::flows: g::file://./fnet/retry/03.yml
+
+t::try-01::flows: g::file://./fnet/try/01.yml
+t::try-02::flows: g::file://./fnet/try/02.yml
+t::try-03::flows: g::file://./fnet/try/03.yml
+t::try-04::flows: g::file://./fnet/try/04.yml
+t::try-05::flows: g::file://./fnet/try/05.yml
+t::try-06::flows: g::file://./fnet/try/06.yml
+t::try-07::flows: g::file://./fnet/try/07.yml
+t::try-08::flows: g::file://./fnet/try/08.yml
+t::try-09::flows: g::file://./fnet/try/09.yml
+t::try-10::flows: g::file://./fnet/try/10.yml
+
+t::flow-01::flows: g::file://./fnet/flow/01.yml
+t::flow-02::flows: g::file://./fnet/flow/02.yml
+t::flow-03::flows: g::file://./fnet/flow/03.yml
+t::flow-04::flows: g::file://./fnet/flow/04.yml
+t::flow-05::flows: g::file://./fnet/flow/05.yml
+t::flow-06::flows: g::file://./fnet/flow/06.yml
+
+t::modules-01::flows: g::file://./fnet/modules/01.yml
+t::modules-02::flows: g::file://./fnet/modules/02.yml
+t::modules-03::flows: g::file://./fnet/modules/03.yml
+
+t::expression-01::flows: g::file://./fnet/expression/01.yml
+t::expression-02::flows: g::file://./fnet/expression/02.yml
+t::expression-03::flows: g::file://./fnet/expression/03.yml
+t::expression-04::flows: g::file://./fnet/expression/04.yml
+t::expression-05::flows: g::file://./fnet/expression/05.yml
+t::expression-06::flows: g::file://./fnet/expression/06.yml
+t::expression-07::flows: g::file://./fnet/expression/07.yml
+
+t::form-01::flows: g::file://./fnet/form/01.yml
+t::form-02::flows: g::file://./fnet/form/02.yml
+t::form-03::flows: g::file://./fnet/form/03.yml
+t::form-04::flows: g::file://./fnet/form/04.yml
+t::form-05::flows: g::file://./fnet/form/05.yml
+
+commands:
+  base:
+    usage: frun base --category <category> --index <index>
+    steps:
+      - fnet build --ftag {{args.category}}-{{args.index}}
+      # - cp ./fnet/flows.bpmn ./fnet/{{args.category}}/{{args.index}}.bpmn
+      - fnet cli
+    env:
+      FNET_LOG_CATEGORIES: "tree,bpmn"
+
+  # A flow with a form step needs a page, so `fnet cli` cannot show it. play builds the flow and
+  # plays the list in its $meta.play (screens, typing, clicks) in a DOM: see play/play.mjs.
+  play:
+    usage: frun play --category <category> --index <index>
+    steps:
+      - bun install --cwd ./play --silent
+      - fnet build --ftag {{args.category}}-{{args.index}}
+      - bun ./play/play.mjs ./fnet/{{args.category}}/{{args.index}}.yml
+
+  all:
+    usage: frun all
+    steps:
+      - frun return-01
+      - frun return-02
+      - frun return-03
+      - frun return-04
+      - frun return-05
+      - frun return-06
+      - frun return-07
+      - frun return-08
+      - frun return-09
+      - frun return-10
+      - frun return-11
+      - frun return-12
+      - frun return-13
+      - frun return-14
+      - frun return-15
+      - frun return-16
+      - frun return-17
+      - frun return-18
+      - frun return-19
+      - frun return-20
+      - frun return-21
+      - frun return-22
+      - frun return-23
+      - frun return-24
+      - frun assign-01
+      - frun assign-02
+      - frun assign-03
+      - frun assign-04
+      - frun assign-05
+      - frun assign-06
+      - frun next-01
+      - frun next-02
+      - frun next-03
+      - frun next-04
+      - frun next-05
+      - frun next-06
+      - frun next-07
+      - frun if-01
+      - frun if-02
+      - frun if-03
+      - frun if-04
+      - frun if-05
+      - frun if-06
+      - frun if-07
+      - frun output-01
+      - frun output-02
+      - frun output-03
+      - frun output-04
+      - frun output-05
+      - frun output-06
+      - frun enabled-01
+      - frun enabled-02
+      - frun for-01
+      - frun for-02
+      - frun for-03
+      - frun for-04
+      - frun for-05
+      - frun for-06
+      - frun for-07
+      - frun for-08
+      - frun for-09
+      - frun for-10
+      - frun for-11
+      - frun for-12
+      - frun template-01
+      - frun steps-01
+      - frun steps-02
+      - frun steps-03
+      - frun steps-04
+      - frun steps-05
+      - frun steps-06
+      - frun steps-07
+      - frun steps-08
+      - frun switch-01
+      - frun switch-02
+      - frun switch-03
+      - frun switch-04
+      - frun call-01
+      - frun call-02
+      - frun call-03
+      - frun call-04
+      - frun call-05
+      - frun call-06
+      - frun call-07
+      - frun call-08
+      - frun params-01
+      - frun params-02
+      - frun parallel-01
+      - frun parallel-02
+      - frun wait-01
+      - frun wait-02
+      - frun wait-03
+      - frun wait-04
+      - frun wait-05
+      - frun retry-01
+      - frun retry-02
+      - frun retry-03
+      - frun try-01
+      - frun try-02
+      - frun try-03
+      - frun try-04
+      - frun try-05
+      - frun try-06
+      - frun try-07
+      - frun try-08
+      - frun try-09
+      - frun try-10
+      - frun flow-01
+      - frun flow-02
+      - frun flow-03
+      - frun flow-04
+      - frun flow-05
+      - frun flow-06
+      - frun modules-01
+      - frun modules-02
+      - frun modules-03
+      - frun expression-01
+      - frun expression-02
+      - frun expression-03
+      - frun expression-04
+      - frun expression-05
+      - frun expression-06
+      - frun expression-07
+      - frun form-01
+      - frun form-02
+      - frun form-03
+      - frun form-04
+      - frun form-05
+
+  return:
+    usage: frun return
+    steps:
+      - frun return-01
+      - frun return-02
+      - frun return-03
+      - frun return-04
+      - frun return-05
+      - frun return-06
+      - frun return-07
+      - frun return-08
+      - frun return-09
+      - frun return-10
+      - frun return-11
+      - frun return-12
+      - frun return-13
+      - frun return-14
+      - frun return-15
+      - frun return-16
+      - frun return-17
+      - frun return-18
+      - frun return-19
+      - frun return-20
+      - frun return-21
+      - frun return-22
+      - frun return-23
+      - frun return-24
+
+  assign:
+    usage: frun assign
+    steps:
+      - frun assign-01
+      - frun assign-02
+      - frun assign-03
+      - frun assign-04
+      - frun assign-05
+      - frun assign-06
+
+  next:
+    usage: frun next
+    steps:
+      - frun next-01
+      - frun next-02
+      - frun next-03
+      - frun next-04
+      - frun next-05
+      - frun next-06
+      - frun next-07
+
+  if:
+    usage: frun if
+    steps:
+      - frun if-01
+      - frun if-02
+      - frun if-03
+      - frun if-04
+      - frun if-05
+      - frun if-06
+      - frun if-07
+
+  output:
+    usage: frun output
+    steps:
+      - frun output-01
+      - frun output-02
+      - frun output-03
+      - frun output-04
+      - frun output-05
+      - frun output-06
+
+  enabled:
+    usage: frun enabled
+    steps:
+      - frun enabled-01
+      - frun enabled-02
+
+  for:
+    usage: frun for
+    steps:
+      - frun for-01
+      - frun for-02
+      - frun for-03
+      - frun for-04
+      - frun for-05
+      - frun for-06
+      - frun for-07
+      - frun for-08
+      - frun for-09
+      - frun for-10
+      - frun for-11
+      - frun for-12
+
+  template:
+    usage: frun template
+    steps:
+      - frun template-01
+
+  steps:
+    usage: frun steps
+    steps:
+      - frun steps-01
+      - frun steps-02
+      - frun steps-03
+      - frun steps-04
+      - frun steps-05
+      - frun steps-06
+      - frun steps-07
+      - frun steps-08
+
+  switch:
+    usage: frun switch
+    steps:
+      - frun switch-01
+      - frun switch-02
+      - frun switch-03
+      - frun switch-04
+
+  call:
+    usage: frun call
+    steps:
+      - frun call-01
+      - frun call-02
+      - frun call-03
+      - frun call-04
+      - frun call-05
+      - frun call-06
+      - frun call-07
+      - frun call-08
+
+  params:
+    usage: frun params
+    steps:
+      - frun params-01
+      - frun params-02
+
+  parallel:
+    usage: frun parallel
+    steps:
+      - frun parallel-01
+      - frun parallel-02
+
+  wait:
+    usage: frun wait
+    steps:
+      - frun wait-01
+      - frun wait-02
+      - frun wait-03
+      - frun wait-04
+      - frun wait-05
+
+  retry:
+    usage: frun retry
+    steps:
+      - frun retry-01
+      - frun retry-02
+      - frun retry-03
+
+  try:
+    usage: frun try
+    steps:
+      - frun try-01
+      - frun try-02
+      - frun try-03
+      - frun try-04
+      - frun try-05
+      - frun try-06
+      - frun try-07
+      - frun try-08
+      - frun try-09
+      - frun try-10
+
+  flow:
+    usage: frun flow
+    steps:
+      - frun flow-01
+      - frun flow-02
+      - frun flow-03
+      - frun flow-04
+      - frun flow-05
+      - frun flow-06
+
+  modules:
+    usage: frun modules
+    steps:
+      - frun modules-01
+      - frun modules-02
+      - frun modules-03
+
+  expression:
+    usage: frun expression
+    steps:
+      - frun expression-01
+      - frun expression-02
+      - frun expression-03
+      - frun expression-04
+      - frun expression-05
+      - frun expression-06
+      - frun expression-07
+
+  form:
+    usage: frun form
+    steps:
+      - frun form-01
+      - frun form-02
+      - frun form-03
+      - frun form-04
+      - frun form-05
+
+  return-01: frun base --category return --index 01
+  return-02: frun base --category return --index 02
+  return-03: frun base --category return --index 03
+  return-04: frun base --category return --index 04
+  return-05: frun base --category return --index 05
+  return-06: frun base --category return --index 06
+  return-07: frun base --category return --index 07
+  return-08: frun base --category return --index 08
+  return-09: frun base --category return --index 09
+  return-10: frun base --category return --index 10
+  return-11: frun base --category return --index 11
+  return-12: frun base --category return --index 12
+  return-13: frun base --category return --index 13
+  return-14: frun base --category return --index 14
+  return-15: frun base --category return --index 15
+  return-16: frun base --category return --index 16
+  return-17: frun base --category return --index 17
+  return-18: frun base --category return --index 18
+  return-19: frun base --category return --index 19
+  return-20: frun base --category return --index 20
+  return-21: frun base --category return --index 21
+  return-22: frun base --category return --index 22
+  return-23: frun base --category return --index 23
+  return-24: frun base --category return --index 24
+
+  assign-01: frun base --category assign --index 01
+  assign-02: frun base --category assign --index 02
+  assign-03: frun base --category assign --index 03
+  assign-04: frun base --category assign --index 04
+  assign-05: frun base --category assign --index 05
+  assign-06: frun base --category assign --index 06
+
+  next-01: frun base --category next --index 01
+  next-02: frun base --category next --index 02
+  next-03: frun base --category next --index 03
+  next-04: frun base --category next --index 04
+  next-05: frun base --category next --index 05
+  next-06: frun base --category next --index 06
+  next-07: frun base --category next --index 07
+
+  if-01: frun base --category if --index 01
+  if-02: frun base --category if --index 02
+  if-03: frun base --category if --index 03
+  if-04: frun base --category if --index 04
+  if-05: frun base --category if --index 05
+  if-06: frun base --category if --index 06
+  if-07: frun base --category if --index 07
+
+  output-01: frun base --category output --index 01
+  output-02: frun base --category output --index 02
+  output-03: frun base --category output --index 03
+  output-04: frun base --category output --index 04
+  output-05: frun base --category output --index 05
+  output-06: frun base --category output --index 06
+
+  enabled-01: frun base --category enabled --index 01
+  enabled-02: frun base --category enabled --index 02
+
+  for-01: frun base --category for --index 01
+  for-02: frun base --category for --index 02
+  for-03: frun base --category for --index 03
+  for-04: frun base --category for --index 04
+  for-05: frun base --category for --index 05
+  for-06: frun base --category for --index 06
+  for-07: frun base --category for --index 07
+  for-08: frun base --category for --index 08
+  for-09: frun base --category for --index 09
+  for-10: frun base --category for --index 10
+  for-11: frun base --category for --index 11
+  for-12: frun base --category for --index 12
+
+  template-01: frun base --category template --index 01
+
+  steps-01: frun base --category steps --index 01
+  steps-02: frun base --category steps --index 02
+  steps-03: frun base --category steps --index 03
+  steps-04: frun base --category steps --index 04
+  steps-05: frun base --category steps --index 05
+  steps-06: frun base --category steps --index 06
+  steps-07: frun base --category steps --index 07
+  steps-08: frun base --category steps --index 08
+
+  switch-01: frun base --category switch --index 01
+  switch-02: frun base --category switch --index 02
+  switch-03: frun base --category switch --index 03
+  switch-04: frun base --category switch --index 04
+
+  call-01: frun base --category call --index 01
+  call-02: frun base --category call --index 02
+  call-03: frun base --category call --index 03
+  call-04: frun base --category call --index 04
+  call-05: frun base --category call --index 05
+  call-06: frun base --category call --index 06
+  call-07: frun base --category call --index 07
+  call-08: frun base --category call --index 08
+
+  params-01: frun base --category params --index 01
+  params-02: frun base --category params --index 02
+
+  parallel-01: frun base --category parallel --index 01
+  parallel-02: frun base --category parallel --index 02
+
+  wait-01: frun base --category wait --index 01
+  wait-02: frun base --category wait --index 02
+  wait-03: frun base --category wait --index 03
+  wait-04: frun base --category wait --index 04
+  wait-05: frun base --category wait --index 05
+
+  retry-01: frun base --category retry --index 01
+  retry-02: frun base --category retry --index 02
+  retry-03: frun base --category retry --index 03
+
+  try-01: frun base --category try --index 01
+  try-02: frun base --category try --index 02
+  try-03: frun base --category try --index 03
+  try-04: frun base --category try --index 04
+  try-05: frun base --category try --index 05
+  try-06: frun base --category try --index 06
+  try-07: frun base --category try --index 07
+  try-08: frun base --category try --index 08
+  try-09: frun base --category try --index 09
+  try-10: frun base --category try --index 10
+
+  flow-01: frun base --category flow --index 01
+  flow-02: frun base --category flow --index 02
+  flow-03: frun base --category flow --index 03
+  flow-04: frun base --category flow --index 04
+  flow-05: frun play --category flow --index 05
+  flow-06: frun play --category flow --index 06
+
+  modules-01: frun base --category modules --index 01
+  modules-02: frun base --category modules --index 02
+  modules-03: frun base --category modules --index 03
+
+  expression-01: frun base --category expression --index 01
+  expression-02: frun base --category expression --index 02
+  expression-03: frun base --category expression --index 03
+  expression-04: frun base --category expression --index 04
+  expression-05: frun base --category expression --index 05
+  expression-06: frun base --category expression --index 06
+  expression-07: frun base --category expression --index 07
+
+  form-01: frun play --category form --index 01
+  form-02: frun play --category form --index 02
+  form-03: frun play --category form --index 03
+  form-04: frun play --category form --index 04
+  form-05: frun play --category form --index 05

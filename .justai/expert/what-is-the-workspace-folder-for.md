@@ -70,7 +70,7 @@ starts there, so a file beside `fnode.yml` is `../file`.
   feature in the project file or a newer CLI gives a different `.workspace/` from the same
   files.
 - **Nothing in it is an original.** What has to last is written to your files, not here:
-  `fnode deploy` writes the new version number to `fnet/targets.yaml`, not to the generated
+  `fnode deploy` writes the new version number to the targets of the project, not to the generated
   `package.json`. That is why the folder can be thrown away at any time.
 
 ## Related

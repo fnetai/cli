@@ -1,0 +1,26 @@
+$meta:
+  subject: parallel
+  tags:
+    - parallel
+    - concurrent
+    - branches
+  queries:
+    - How to run steps at the same time?
+    - What is parallel in flownet?
+    - Show me the simplest parallel example
+
+main:
+  steps:
+    - load-all:
+        parallel:
+          - load-users:
+              assign:
+                - users: e::['Alice', 'Bob']
+          - load-products:
+              assign:
+                - products: e::['Laptop', 'Phone', 'Tablet']
+
+    - finish:  # runs when every branch is done
+        return:
+          users: v::users.length
+          products: v::products.length

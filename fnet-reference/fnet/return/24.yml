@@ -1,0 +1,31 @@
+$meta:
+  subject: return
+  tags:
+    - wait
+    - signal
+    - parallel
+  queries:
+    - Can a step wait for a signal and then return?
+    - What does wait next with return do?
+    - How does signal release a waiting step?
+  notes:
+    - |
+      A step with wait: next and return waits until another step sends
+      signal: next, then returns. Here both run side by side in parallel.
+
+main:
+  steps:
+    - side-by-side:
+        parallel:
+          - waiter:
+              wait: next
+              return: e::'released with ' + v::message
+          - releaser:
+              sleep: 100
+              assign:
+                - message: hello
+              signal: next
+        result: results
+
+    - finish:
+        return: e::v::results[0].value  # released with hello

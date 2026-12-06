@@ -3,11 +3,11 @@
         "src/**/*.js"
     ],
     "compilerOptions": {
+        "rootDir": "{{ atom.typesRootDir or './src' }}",
         "outDir": "./types",
         "declaration": true,
         "allowJs": true,
         "emitDeclarationOnly": true,
-        "target": "es5",
         "strict": true,
         "forceConsistentCasingInFileNames": true,
         "skipLibCheck": true,

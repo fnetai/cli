@@ -1,0 +1,89 @@
+---
+tags:
+  - flownet
+  - flow
+  - build
+  - warning
+
+summary: |
+  A line of `fnet build` that starts with `Warning:` means the flow was built, but a part of
+  what is written in it is not read. The build does not stop. Each warning names the step and
+  says what was left out; the table here gives what to change for each one.
+
+queries:
+  # Questions
+  - "What do the warnings of fnet build mean?"
+  - "Which mistakes in a flow does the build warn about?"
+  - "Does a warning stop fnet build?"
+  - "Is my flow built when fnet build prints a warning?"
+  - "What is the difference between a warning and an error of fnet build?"
+
+  # Noun/keyword phrases
+  - "fnet build warnings"
+  - "Warning: lines of fnet build"
+  - "build warnings of a flow"
+  - "Note: created src/"
+
+  # Imperative/task forms
+  - "Understand a warning of fnet build"
+  - "Fix a warning of fnet build"
+  - "Find what the build left out of my flow"
+
+  # Symptoms
+  - "Warning: step has more than one action"
+  - "Warning: a list item holds more than one step"
+  - "Warning: no flows file found; building an empty main flow"
+  - "Warning: flows: in fnet.yml is the text, which is not read as a file"
+  - "Warning: step has an assign that is not a list"
+  - "Warning: step has next, but no step with that name can be reached"
+  - "Warning: form shows src/x.js, which holds an empty function and not a form"
+  - "Note: created src/x.js for form: x, as no form has that name"
+  - "fnet build succeeded but my step did not run"
+---
+
+# What do the warnings of `fnet build` mean?
+
+A warning means: the flow was built, and a part of what you wrote is not in it. The build
+goes on, so a project that built before still builds. The line starts with `Warning:`, goes
+to standard error, and names the step by its path: `/main/load/read`.
+
+```text
+Warning: step /main/price has more than one action (call, steps); it is built as 'call',
+and 'steps' is ignored. A step does one thing: write the other as a step of its own.
+```
+
+| The build says | What is written | What to change |
+| --- | --- | --- |
+| `step ... has more than one action (call, steps)` | two actions in one step; the second is not run | make the second a step of its own |
+| `a list item in ... holds more than one step` | two step names under one `- ` | start each step with `- ` |
+| `flow 'main' has a params item with more than one key` | two params under one `- ` | one param per item |
+| `step ... has an assign item with more than one key` | two variables under one `- ` | one variable per item |
+| `step ... has an assign that is not a list` | `assign:` written as a map | write `- name: value` items |
+| `step ... has modules next to 'steps'` | modules on a step that does not read them | define them in a step of their own |
+| `step ... has next: "x", but no step with that name can be reached` | a `next` to a step outside its reach | name a step of the same list or of a containing one |
+| `no flows file found (looked at: ...)` | no flows where the CLI looks; an empty `main` is built | create the file, or point `flows:` at it |
+| `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
+| `form: x shows src/x.js, which holds an empty function and not a form` | a form step names a file that an earlier build created for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; when a `call:` names the same file, give the form or the function another name |
+
+One line starts with `Note:` instead. `Note: created src/x.js for call: x` says that the
+build made an empty function, because no flow and no function has that name. That is how a
+new function starts, so it is not a warning. It becomes one when the name is close to a flow
+of the file (`Did you mean the flow '...'?`), is `main`, or is a flow with `enabled: false`.
+
+For a form step the note is `Note: created src/x.js for form: x, as no form has that name`.
+The file it made is not an empty function but a small React component: it shows its own
+path, the names of the props the step gave it, and a `Next` button that lets the step go on.
+So a flow of forms can be walked through before any form is written.
+
+An error is different: the build stops, and nothing is built. `Step /main/x has no action`
+and `The flows file has no 'main' flow` are errors.
+
+The warnings exist from 1.28.0 on. Before it, only the `next` warning was printed, and the
+other cases built without a word.
+
+## Related
+
+- `reference/flows.md`, section "What the build reports": the errors as well, and the rule
+  behind each warning
+- `call-a-function-from-a-flow.md`
+- `create-your-first-flow.md`

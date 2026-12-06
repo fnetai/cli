@@ -1,0 +1,9 @@
+# One flow in a file of its own: its params and steps, as a flow of a flows file has them
+# under its name. Steps call it by the name of the file: call: price-with-tax (flow/03.yml).
+params:
+  - price
+  - rate: 0.2
+
+steps:
+  - compute:
+      return: e::Math.round(v::price * (1 + v::rate) * 100) / 100

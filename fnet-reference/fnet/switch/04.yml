@@ -1,0 +1,40 @@
+$meta:
+  subject: switch
+  tags:
+    - switch
+    - assign
+    - output
+    - modifiers
+  queries:
+    - "Can a switch step have its own assign?"
+    - "Run something after switch, whichever branch ran"
+    - "output on a switch step"
+  notes:
+    - |
+      A switch step can carry assign and output of its own. They run after
+      the branch that ran, and then the flow goes on with the following
+      step. A branch that jumps away with next, or returns, does not come
+      back to them.
+    - |
+      Before 1.28.0 they were skipped after a branch ran (fnetai/cli#17).
+
+main:
+  params:
+    - plan: team
+  steps:
+    - pick-seats:
+        switch:
+          - condition: e::v::plan === 'solo'
+            assign:
+              - seats: 1
+          - condition: e::v::plan === 'team'
+            assign:
+              - seats: 10
+          - default:
+              return: Unknown plan  # ends the flow: the assign below is not reached
+        assign:
+          - price: e::v::seats * 8
+        output: e::`${v::seats} seats`
+
+    - finish:
+        return: e::`${input} for ${v::price}`  # 10 seats for 80

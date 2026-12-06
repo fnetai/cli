@@ -33,7 +33,10 @@ import fnetParseNodeUrl from '@flownet/lib-parse-node-url';
 import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from './bpmn/index.js';
 import fnetConfig from '@fnet/config';
 import fnetParseImports from '@flownet/lib-parse-imports-js';
+import rewriteOnError from './block/common/onerror.js';
+import { warn, stepPath, checkStepItem, warnExtraKeys, closestName } from './report.js';
 import { parseFlowExpression } from './expression/index.js';  // ← Flow-specific parser (build-time only)
+import restoreExpression from './expression/restore.js';
 import fnetYaml from '@fnet/yaml';
 import chalk from 'chalk';
 import fnetListFiles from '@fnet/list-files';
@@ -63,6 +66,38 @@ import httpBlock from './block/http/index.js';
 import which from './which.js';
 import fnetParseNpmPath from '@flownet/lib-parse-npm-path';
 import os from 'node:os';
+// The top-level keys of a flows file that describe the file; every other key is a flow.
+const RESERVED_FLOW_KEYS = ['$meta', '$project', '$features', '$input', '$output', '$commands'];
+
+// The flows that are entries of the built package (see initEntryFiles).
+const ENTRY_FLOWS = ['main', 'cli', 'app', 'api'];
+
+// What the build writes for `call: <name>` when nothing has that name: src/<name>.js.
+const EMPTY_FUNCTION = 'export default async (input)=>{\n}';
+
+// Whether a file still holds that empty function. Earlier releases named its argument `args`,
+// and a file they wrote is the same thing.
+const isEmptyFunction = (content) => /^export default async \((input|args)\)=>\{\s*\}$/.test(content.trim());
+
+// What the build writes for a form step that names a file which is not there. A form is a
+// React component, so the file starts as one: it says where it is, shows the names of the
+// props the flow gave it, and has a button that lets the step go on. A flow of forms can then
+// be run before its forms are written.
+const emptyForm = (file) => `import React from 'react';
+
+// The form of the step that names it: a React component. It gets the props written in the
+// flow, and actionClick: calling it lets the step go on.
+export default function Form({ actionClick, form, ...props }) {
+  return (
+    <div style={{ padding: 24, fontFamily: 'sans-serif' }}>
+      <p>${file}: write the form here.</p>
+      <p>{'props: ' + (Object.keys(props).join(', ') || 'none')}</p>
+      <button onClick={actionClick}>Next</button>
+    </div>
+  );
+}
+`;
+
 class Builder {
 
   #auth;
@@ -88,6 +123,9 @@ class Builder {
   #apiContext;
   #blockBuilderContext;
   #npmBlocks = []
+  #blockTypes = []
+  // call names with a YAML file in src/ that is not run as a flow, and why (addFlowsFromSrc)
+  #srcFlowsNotRun = new Map()
 
   constructor(context) {
 
@@ -115,6 +153,42 @@ class Builder {
     this.#npmBlocks.push(npmBlock({ key: 'invoke', npm: '@fnet/invoke', master: "method", extras: {} }));
     this.#npmBlocks.push(npmBlock({ key: 'fetch', npm: '@fnet/fetch', master: "url", extras: {} }));
     this.#npmBlocks.push(npmBlock({ key: 'filemap', npm: '@fnet/filemap', master: "target", extras: {} }));
+
+    // THE BLOCK TYPES, in the order a step is read: the first one whose key the step has is
+    // the type of the step.
+    //   action  - what the step does. A step does one thing: a second action is ignored,
+    //             and the build says so.
+    //   wraps   - takes the rest of the step as its child (retry, schedule).
+    //   neither - a key that is added to an action, and is a step of its own without one.
+    //   modules - the type reads the `modules` of the step.
+    //   takes   - a key of another type that this one reads as part of its own work:
+    //             `call` with `new` makes an instance and calls a method of it.
+    this.#blockTypes = [
+      { key: 'try/except', type: 'tryexcept', block: tryExceptBlock, action: true, modules: true },
+      { key: 'switch', type: 'switch', block: switchBlock, action: true, modules: true },
+      { key: 'if', type: 'if', block: ifBlock, action: true, modules: true },
+      { key: 'for', type: 'for', block: forBlock, action: true, modules: true },
+      { key: 'retry', type: 'retry', block: retryBlock, wraps: true },
+      { key: 'schedule', type: 'schedule', block: scheduleBlock, wraps: true },
+      { key: 'parallel', type: 'parallel', block: parralelBlock, action: true },
+      { key: 'pipeline', type: 'pipeline', block: pipelineBlock, action: true },
+      { key: 'http', type: 'http', block: httpBlock, action: true, modules: true },
+      { key: 'call', type: 'call', block: callBlock, action: true, modules: true, takes: ['new'] },
+      { key: 'new', type: 'new', block: newBlock, action: true, modules: true },
+      { key: 'raise', type: 'raise', block: raiseBlock, action: true },
+      { key: 'form', type: 'form', block: formBlock, action: true, modules: true },
+      { key: 'steps', type: 'steps', block: stepsBlock, action: true },
+      // The built-in blocks (shell, config, ai ...) are calls. They stand before the keys below,
+      // which are added to an action: `shell` with `next` runs the shell, then follows next.
+      ...this.#npmBlocks.map(block => ({ key: block.key, type: 'npm-block', block, action: true, modules: true, takes: ['new'] })),
+      { key: 'signal', type: 'signal', block: signalBlock },
+      { key: 'wait', type: 'wait', block: waitBlock },
+      { key: 'next', type: 'next', block: nextBlock },
+      { key: 'modules', type: 'modules', block: modulesBlock, modules: true },
+      { key: 'assign', type: 'assign', block: assignBlock, modules: true },
+      { key: 'output', type: 'output', block: outputBlock, modules: true },
+      { key: 'return', type: 'return', block: returnBlock, modules: true },
+    ];
 
     this.#apiContext = {
       packageDependencies: this.#packageDependencies,
@@ -174,12 +248,14 @@ class Builder {
       // await initFeatures(this.#apiContext);
       // await initDependencies(this.#apiContext);
 
+      this.checkMainFlow({ workflow: this.#workflow });
       this.transformWorkflow({ workflow: this.#workflow });
 
       const root = await this.initNodeTree({ workflow: this.#workflow });
       await this.initNodeTreeIndex({ root });
 
       await this.initNodeCalls({ root });
+      await this.addFlowsFromSrc({ root, workflow: this.#workflow });
       await this.initNodeCallLibs({ root });
 
       await this.initNodeForms({ root });
@@ -325,46 +401,217 @@ class Builder {
   }
 
   /**
-   * Transforms the given workflow by applying transformation rules on each step.
-   * @param {Object} workflow - The workflow to be transformed.
+   * A flows file needs `main`: it is the flow that runs, and the entry of the built package.
+   * Without it the bundler used to fail much later, with ModuleNotFound for
+   * src/default/index.js. Where nothing is bundled (--mode file, --mode bpmn) the files were
+   * written all the same, so there it is a warning.
+   * @param {Object} workflow - The flows of the file, by name.
    */
-  transformWorkflow({ workflow }) {
-    for (const flow of Object.values(workflow)) {
-      // Ensure steps exist as an array.
-      flow.steps = flow.steps || [];
-      flow.steps = flow.steps.filter(w => Object.keys(w).length > 0);
+  checkMainFlow({ workflow }) {
+    if (workflow === null || typeof workflow !== 'object' || Array.isArray(workflow))
+      throw new Error(`The flows file is empty or does not hold flows; it needs a 'main' flow with steps.`);
 
-      // Transform each step.
-      flow.steps = flow.steps.map(step => this.transformStep({ step }));
+    if (Reflect.has(workflow, 'main')) return;
+
+    const flows = Object.keys(workflow).filter(name => !RESERVED_FLOW_KEYS.includes(name));
+    const has = flows.length > 0 ? ` It has: ${flows.join(', ')}.` : '';
+    const message = `The flows file has no 'main' flow; main is required (cli and app are optional).${has}`;
+
+    if (this.#buildMode) throw new Error(message);
+    warn(message);
+  }
+
+  /**
+   * A flow kept in a file of its own. `call: <name>` runs `src/<name>.yml` (or `.yaml`) when
+   * the flows file has no flow of that name and `src/<name>.js` does not exist. The file holds
+   * one flow, its `params` and `steps`, as a flow of the flows file holds them under its name.
+   *
+   * The order stays what it was for what existed: a flow of the flows file first, then the
+   * function in `src/<name>.js`. Only where the build used to create an empty
+   * `src/<name>.js` does it now look for the YAML file first. So the files are looked for
+   * from the call steps of the tree, the ones that are built: a `call` key in data, in a
+   * step that is left out or next to an action that wins over it never asks for a file.
+   *
+   * A flow that is found joins the tree as a flow of the flows file would, and its own call
+   * steps are looked at in turn.
+   * @param {Object} root - The tree. root.context.calls holds its call steps.
+   * @param {Object} workflow - The flows of the file, by name. Flows found in `src/` are added.
+   */
+  async addFlowsFromSrc({ root, workflow }) {
+    // Only where a bare name means a file in src/ (the default protocol of a project).
+    if (this.#protocol !== 'src:') return;
+
+    const srcDir = this.#context.projectSrcDir;
+    if (!srcDir || !fs.existsSync(srcDir)) return;
+
+    const calls = root.context.calls;
+    const looked = new Set();
+
+    // calls grows while flows are added
+    for (let i = 0; i < calls.length; i++) {
+      const node = calls[i];
+      const { call: name } = node.definition;
+
+      // A bare name, a file of src/: no protocol (npm:, use:, m:: ...), no folder, and not a
+      // member of something else (from, import).
+      if (node.type !== 'call' || typeof name !== 'string' || !/^[\w.-]+$/.test(name)) continue;
+      if (Reflect.has(node.definition, 'from') || Reflect.has(node.definition, 'import')) continue;
+
+      const fileOf = () => [`${name}.yml`, `${name}.yaml`].map(w => path.resolve(srcDir, w)).find(w => fs.existsSync(w));
+
+      // main, cli, app and api are the entries of the package. A file does not become one
+      // because a step calls it.
+      if (ENTRY_FLOWS.includes(name)) {
+        const entryFile = name !== 'main' && fileOf();
+        if (entryFile)
+          this.#srcFlowsNotRun.set(name,
+            `src/${path.basename(entryFile)} is not run: '${name}' is the name of an entry of the package ` +
+            `(${ENTRY_FLOWS.join(', ')}). Give the file another name.`);
+        continue;
+      }
+
+      // A flow has the name: one of the flows file, also one that is left out (enabled:
+      // false), or one that the call finds the way it looks for its flow.
+      if (Reflect.has(workflow, name)) continue;
+      if (await this.findNodeCallTarget({ refNode: node, curNode: node.parent })) continue;
+
+      if (looked.has(name)) continue;
+      looked.add(name);
+
+      const file = fileOf();
+      if (!file) continue;
+
+      const shown = path.join('src', path.basename(file));
+      const isFlowOf = w => w !== null && typeof w === 'object' && Array.isArray(w.steps);
+
+      // The function wins, as it always did, whatever the YAML file holds. One case is a
+      // trap: the empty function that an earlier build created for this call, next to a flow
+      // that was meant to run.
+      const jsFile = path.resolve(srcDir, `${name}.js`);
+      if (fs.existsSync(jsFile)) {
+        if (fs.readFileSync(jsFile, 'utf8').trim() === EMPTY_FUNCTION.trim()) {
+          let beside;
+          try { beside = (await fnetYaml({ file, tags: this.#context.tags })).parsed; } catch { /* not ours to read */ }
+          if (isFlowOf(beside) && beside.enabled !== false)
+            warn(
+              `call: ${name} runs src/${name}.js, the empty function a build created, and not the flow in ${shown}. ` +
+              `Delete src/${name}.js to run the flow.`
+            );
+        }
+        continue;
+      }
+
+      let flow;
+      try {
+        flow = (await fnetYaml({ file, tags: this.#context.tags })).parsed;
+      } catch (error) {
+        throw new Error(`${shown}: ${error.message}`, { cause: error });
+      }
+
+      const isFlow = isFlowOf(flow);
+
+      if (!isFlow) {
+        warn(
+          `call: ${name} does not run ${shown}: the file has no steps: at its top. ` +
+          `A file that call runs holds one flow, its params and steps` +
+          (flow && Reflect.has(flow, 'main') ? `; this one is a flows file (it has main:).` : `.`)
+        );
+        continue;
+      }
+
+      // Left out, as a flow of the flows file with enabled: false is.
+      if (flow.enabled === false) {
+        this.#srcFlowsNotRun.set(name, `The flow in ${shown} has enabled: false, so it is not built and cannot be called.`);
+        continue;
+      }
+
+      workflow[name] = flow;
+      this.transformWorkflow({ workflow: { [name]: flow } });
+
+      const flowNode = {
+        name,
+        type: 'subworkflow',
+        enabled: true,
+        childs: [],
+        parent: root,
+        definition: flow,
+        // after the last flow: the flows that are left out keep their place in the count
+        index: root.childs.reduce((last, w) => Math.max(last, w.index), -1) + 1,
+        depth: root.depth + 1,
+        context: {},
+        block_child_auto_jump_to_parent: true,
+      };
+      root.childs.push(flowNode);
+
+      await this.initNode({ node: flowNode });
+      await this.initNodeIndex({ node: flowNode, index: root.context.index });
+
+      const collect = (w) => {
+        if (w.type === 'call' || w.type === 'new') calls.push(w);
+        w.childs.forEach(collect);
+      };
+      collect(flowNode);
     }
   }
 
   /**
-   * Transforms the given step based on certain rules.
-   * For example, replaces 'onerror' with 'try-except' structure.
-   * @param {Object} step - The step to be transformed.
-   * @returns {Object} The transformed step.
+   * Checks the shape of the flows file before the tree is built: every flow holds a list of
+   * steps, and no step is left empty by its indentation.
+   *
+   * This pass reads every flow and every `steps` list, also the ones that are never built (a
+   * flow or a step with `enabled: false`). So it stops only where the build always stopped,
+   * with a message that names the place; what else is wrong with a step is said when the
+   * step is built.
+   * @param {Object} workflow - The flows of the file, by name.
    */
-  transformStep({ step }) {
-    // Validate input.
-    if (Array.isArray(step)) throw new Error('Step must be an object.');
+  transformWorkflow({ workflow }) {
+    for (const [flowName, flow] of Object.entries(workflow)) {
+      if (flow === null || typeof flow !== 'object') {
+        // `$meta` and the other reserved keys describe the file; they are not flows.
+        if (RESERVED_FLOW_KEYS.includes(flowName)) continue;
+        throw new Error(`Flow '${flowName}' must have keys under it, such as steps; check its indentation.`);
+      }
 
-    const [stepName, stepDefinition] = Object.entries(step)[0];
+      // A flow written as a list, without `steps:`, was always built as an empty flow.
+      if (Array.isArray(flow) && !RESERVED_FLOW_KEYS.includes(flowName)) {
+        warn(flowName === 'modules'
+          ? `modules: at the top of the flows file is read as a flow named 'modules', and as a list it is built as an empty flow. Modules are defined in a step: a step with modules: under it.`
+          : `flow '${flowName}' is a list, so it is built as an empty flow. Write its steps under "steps:".`);
+      }
 
-    // Transform 'onerror' into 'try-except'.
-    if (stepDefinition.hasOwnProperty('onerror')) {
-      const { onerror, ...rest } = stepDefinition;
-      step[stepName] = {
-        try: rest,
-        except: onerror
-      };
+      const where = `/${flowName}`;
+
+      // Ensure steps exist as an array.
+      flow.steps = flow.steps || [];
+      if (!Array.isArray(flow.steps)) throw new Error(`The steps of flow '${flowName}' must be a list: start each step with "- ".`);
+
+      flow.steps = flow.steps
+        .filter(item => checkStepItem({ item, where }))
+        .map(step => this.transformStep({ step, where }));
     }
+  }
 
-    // Recursively transform child steps if they exist.
-    if (step[stepName].hasOwnProperty('steps')) {
-      const childSteps = step[stepName].steps;
-      if (!Array.isArray(childSteps)) throw new Error('Steps must be an array.');
-      step[stepName].steps = childSteps.map(childStep => this.transformStep({ step: childStep }));
+  /**
+   * Checks the shape of a step and of the steps of its `steps` group.
+   * @param {Object} step - The list item that holds the step.
+   * @param {string} where - The path of the flow or step that holds the list.
+   * @returns {Object} The same item.
+   */
+  transformStep({ step, where }) {
+    const stepName = Object.keys(step)[0];
+    const definition = step[stepName];
+
+    // 'onerror' becomes try/except in initNode, for every node of the tree: a step in a for
+    // body or in a branch never passes through here.
+
+    // Recursively check child steps if they exist.
+    if (definition !== null && typeof definition === 'object' && Object.prototype.hasOwnProperty.call(definition, 'steps')) {
+      const childSteps = definition.steps;
+      const inner = `${where}/${stepName}`;
+      if (!Array.isArray(childSteps)) throw new Error(`The steps of step ${inner} must be a list: start each step with "- ".`);
+      definition.steps = childSteps
+        .filter(item => checkStepItem({ item, where: inner }))
+        .map(childStep => this.transformStep({ step: childStep, where: inner }));
     }
 
     return step;
@@ -372,8 +619,7 @@ class Builder {
 
   async initNodeTree({ workflow }) {
 
-    const reservedKeys = ['$meta', '$project', '$features', '$input', '$output', '$commands'];
-    const workflowKeys = Object.keys(workflow).filter(w => !reservedKeys.includes(w));
+    const workflowKeys = Object.keys(workflow).filter(w => !RESERVED_FLOW_KEYS.includes(w));
 
     if (isLogEnabled('tree')) treeLogger.info('[TREE] Creating root node');
 
@@ -441,97 +687,29 @@ class Builder {
     node.workflow = node.parent.workflow || node; //?
     node.depth = node.parent.depth + 1;
 
-    let blockType = 'unknown';
+    const isFlow = node.type === 'workflow' || node.type === 'subworkflow';
 
-    if (await tryExceptBlock.hits(api)) {
-      blockType = 'tryexcept';
-      await tryExceptBlock.init(api);
+    // A step that no list read (the body of a for, a branch, a module) can still be empty
+    if (!isFlow && (node.definition === null || typeof node.definition !== 'object' || Array.isArray(node.definition)))
+      throw new Error(`Step ${stepPath(node)} is empty or has no keys under it; check its indentation.`);
+
+    // The short form of try/except, before the block type is chosen
+    if (!isFlow) rewriteOnError(node.definition);
+
+    // Every type whose key the step has, in the order of #blockTypes; the first is the type
+    // of the step. They are read before init, which rewrites the definition.
+    const hits = [];
+    for (const entry of this.#blockTypes) {
+      if (await entry.block.hits(api)) hits.push(entry);
     }
-    else if (await switchBlock.hits(api)) {
-      blockType = 'switch';
-      await switchBlock.init(api);
-    }
-    else if (await ifBlock.hits(api)) {
-      blockType = 'if';
-      await ifBlock.init(api);
-    }
-    else if (await forBlock.hits(api)) {
-      blockType = 'for';
-      await forBlock.init(api);
-    }
-    else if (await retryBlock.hits(api)) {
-      blockType = 'retry';
-      await retryBlock.init(api);
-    }
-    else if (await scheduleBlock.hits(api)) {
-      blockType = 'schedule';
-      await scheduleBlock.init(api);
-    }
-    else if (await parralelBlock.hits(api)) {
-      blockType = 'parallel';
-      await parralelBlock.init(api);
-    }
-    else if (await pipelineBlock.hits(api)) {
-      blockType = 'pipeline';
-      await pipelineBlock.init(api);
-    }
-    else if (await httpBlock.hits(api)) {
-      blockType = 'http';
-      await httpBlock.init(api);
-    }
-    else if (await callBlock.hits(api)) {
-      blockType = 'call';
-      await callBlock.init(api);
-    }
-    else if (await newBlock.hits(api)) {
-      blockType = 'new';
-      await newBlock.init(api);
-    }
-    else if (await raiseBlock.hits(api)) {
-      blockType = 'raise';
-      await raiseBlock.init(api);
-    }
-    else if (await formBlock.hits(api)) {
-      blockType = 'form';
-      await formBlock.init(api);
-    }
-    else if (await signalBlock.hits(api)) {
-      blockType = 'signal';
-      await signalBlock.init(api);
-    }
-    else if (await waitBlock.hits(api)) {
-      blockType = 'wait';
-      await waitBlock.init(api);
-    }
-    else if (await stepsBlock.hits(api)) {
-      blockType = 'steps';
-      await stepsBlock.init(api);
-    }
-    else if (await nextBlock.hits(api)) {
-      blockType = 'next';
-      await nextBlock.init(api);
-    }
-    else if (await modulesBlock.hits(api)) {
-      blockType = 'modules';
-      await modulesBlock.init(api);
-    }
-    else if (this.#npmBlocks.find(w => w.hits(api))) {
-      blockType = 'npm-block';
-      await (this.#npmBlocks.find(w => w.hits(api))).init(api);
-    }
-    else if (await assignBlock.hits(api)) {
-      blockType = 'assign';
-      await assignBlock.init(api);
-    }
-    else if (await outputBlock.hits(api)) {
-      blockType = 'output';
-      await outputBlock.init(api);
-    }
-    else if (await returnBlock.hits(api)) {
-      blockType = 'return';
-      await returnBlock.init(api);
-    }
-    else throw new Error('Undefined step type.');
+
+    const chosen = hits[0];
+    if (!chosen) throw new Error(this.#noActionMessage(node));
+
+    if (!isFlow) this.#reportIgnoredKeys({ node, chosen, hits });
+
+    const blockType = chosen.type;
+    await chosen.block.init(api);
 
     if (isLogEnabled('tree')) {
       const childInfo = node.childs?.length > 0 ? ` (${node.childs.length} childs)` : '';
@@ -539,6 +717,40 @@ class Builder {
     }
 
     return true;
+  }
+
+  // A STEP WITHOUT AN ACTION: none of the block types has a key in it.
+  #noActionMessage(node) {
+    const keys = Object.keys(node.definition);
+    const has = keys.length > 0 ? ` (it has: ${keys.join(', ')})` : '';
+    let hint = '';
+    if (keys.includes('try') !== keys.includes('except')) hint = ' try and except are written together in one step.';
+    else if (keys.some(key => ['print', 'assert', 'sleep', 'result', 'args'].includes(key)))
+      hint = ' print, assert, sleep, args and result are added to an action; they are not steps of their own.';
+    return `Step ${stepPath(node)} has no action${has}. Give it one, such as call, assign, steps, if, for or return.${hint}`;
+  }
+
+  // KEYS OF A STEP THAT ARE NOT READ: the step builds, and runs without them.
+  #reportIgnoredKeys({ node, chosen, hits }) {
+    // retry and schedule hand the rest of the step to their child, which is read in its turn
+    if (chosen.wraps) return;
+
+    const ignored = hits.filter(entry => entry !== chosen && (entry.action || entry.wraps) && !chosen.takes?.includes(entry.key));
+    if (ignored.length > 0) {
+      const keys = [chosen, ...ignored].map(entry => entry.key).join(', ');
+      const dropped = ignored.map(entry => `'${entry.key}'`).join(', ');
+      warn(
+        `step ${stepPath(node)} has more than one action (${keys}); it is built as '${chosen.key}', ` +
+        `and ${dropped} ${ignored.length > 1 ? 'are' : 'is'} ignored. A step does one thing: write the other as a step of its own.`
+      );
+    }
+
+    if (!chosen.modules && Reflect.has(node.definition, 'modules')) {
+      warn(
+        `step ${stepPath(node)} has modules next to '${chosen.key}', which does not read them: they are ignored. ` +
+        `Define the modules in a step of their own.`
+      );
+    }
   }
 
   async initNodeTreeIndex({ root }) {
@@ -883,6 +1095,8 @@ class Builder {
           continue;
         }
 
+        warnExtraKeys({ item: param, what: 'a params item', where: `flow '${node.name}'`, advice: 'Write one param per item.' });
+
         const paramKey = Object.keys(param)[0];
         transform.params[i] = { key: paramKey, hasDefault: true, default: param[paramKey], type: typeof param[paramKey] };
       }
@@ -926,7 +1140,11 @@ class Builder {
   async createAtomLibFiles({ root }) {
     await this.setProgress({ message: "Creating external lib files." });
 
+    // Where tsc writes the declarations of the entry, and the folder it counts paths from
+    // (rootDir). With functions in the project's src/, the sources are in two places, the
+    // project and the generated folder, so paths are counted from the project folder.
     this.#atom.typesDir = './types';
+    this.#atom.typesRootDir = './src';
 
     const libs = root.context.libs;
     const atomLibRefs = libs.filter(w => w.type === 'atom');
@@ -941,16 +1159,32 @@ class Builder {
         // const srcFilePath = path.resolve(this.#context.projectSrcDir, `${atomLib.fileName || atomLib.name}.js`);
         const relativePath = path.relative(`${this.#context.projectDir}/src/default/blocks`, srcFilePath);
 
+        // A file named by a form step is a component, not a function
+        const isForm = root.context.formLibs?.includes(atomLibRef) === true;
+        const file = `src/${atomLib.fileName || atomLib.name}.js`;
+
         if (!fs.existsSync(srcFilePath)) {
           fs.mkdirSync(path.dirname(srcFilePath), { recursive: true });
-          let template = 'export default async (input)=>{\n';
-          template += '}';
-          fs.writeFileSync(srcFilePath, template, 'utf8');
+          fs.writeFileSync(srcFilePath, isForm ? emptyForm(file) : EMPTY_FUNCTION, 'utf8');
+          this.#reportCreatedFunction({ root, libRef: atomLibRef, file, isForm });
+        }
+        else if (isForm && isEmptyFunction(fs.readFileSync(srcFilePath, 'utf8'))) {
+          // The empty function of an earlier build, or of a call to the same name: the page
+          // cannot show it. The file is the project's, so it is left as it is.
+          const called = root.context.callLibs?.find(w => w.type === 'atom' && w.atom?.protocol === 'src:'
+            && (w.atom.fileName || w.atom.name) === (atomLib.fileName || atomLib.name));
+          warn(
+            `form: ${atomLibRef.name} shows ${file}, which holds an empty function and not a form. ` + (called
+              // Deleting the file would not help here: the call comes first and writes the function again.
+              ? `call: ${called.name} names the same file. A form and a function need a file each: give one of them another name.`
+              : `Write a React component there, or delete the file and build again to get a form to start from.`)
+          );
         }
 
         atomLib.relativePath = relativePath.split(path.sep).join('/');
 
         this.#atom.typesDir = `./types/${path.basename(projectDir)}/src`;
+        this.#atom.typesRootDir = '..';
       }
       else if (atomLib.protocol === 'npm:') {
         // nothing
@@ -970,6 +1204,42 @@ class Builder {
         fs.writeFileSync(path.normalize(atomLibPath), content.content, 'utf8');
       }
     }
+  }
+
+  // A CALL TO A NAME THAT IS NEITHER A FLOW NOR A FUNCTION YET: the build writes an empty
+  // function for it. That is how a new function starts, and it is also what a misspelt flow
+  // name turns into, so the build says what it created.
+  #reportCreatedFunction({ root, libRef, file, isForm }) {
+    const name = libRef.name;
+    const definition = libRef.definition;
+
+    // The key of the step that names the file: call, or from / import next to it, or form
+    const key = !definition ? 'form' : ['from', 'import', 'call'].find(w => definition[w] === name) || 'call';
+    const created = `created ${file} for ${key}: ${name}`;
+
+    if (isForm) {
+      console.warn(`Note: ${created}, as no form has that name. It shows a placeholder with a Next button; write the form there.`);
+      return;
+    }
+
+    // Only `call: <name>` is looked up among the flows of the file
+    if (key === 'call') {
+      if (name === 'main')
+        return warn(`${created}. The main flow is not a call target: a step can call the other flows of the file, not main.`);
+
+      if (this.#workflow?.[name]?.enabled === false)
+        return warn(`${created}. The flow '${name}' has enabled: false, so it is not built and cannot be called.`);
+
+      if (this.#srcFlowsNotRun.has(name))
+        return warn(`${created}. ${this.#srcFlowsNotRun.get(name)}`);
+
+      const flows = root.childs.filter(w => w.type === 'subworkflow').map(w => w.name);
+      const similar = closestName(name, flows);
+      if (similar)
+        return warn(`${created}, as no flow and no function has that name. Did you mean the flow '${similar}'?`);
+    }
+
+    console.warn(`Note: ${created}, as no ${key === 'call' ? 'flow and no ' : ''}function has that name. Write the function there.`);
   }
 
   async createEngine({ root }) {
@@ -1135,7 +1405,9 @@ class Builder {
         transform: {
           v: 'v.{stmt}',
           for: 'c.for.{stmt}',
-          m: 'c.module?.{stmt}||flow.module?.{stmt}',
+          // In parentheses: m::double(21) calls whichever of the two is there. Without them the
+          // call bound to the second one only, and `await` or `typeof` to the first one only.
+          m: '(c.module?.{stmt}||flow.module?.{stmt})',
           f: 'c.form.{stmt}'
         }
       });
@@ -1171,7 +1443,8 @@ class Builder {
       return text;
     }
     const pattern1 = /"\$::(.*?)::"/g;
-    let temp = text.replace(pattern1, "$1");
+    // The text inside a marker is still JSON-escaped: give the code the expression as it was written
+    let temp = text.replace(pattern1, (match, inner) => restoreExpression(inner));
     // remove new lines
     // temp = temp.replace(/(\r\n|\n|\r)/g, "");
     return temp;
@@ -1329,36 +1602,47 @@ class Builder {
         await this.initNunjucks();
 
         if (this.#bpmnMode) {
-          let bpmnDir = this.#context.project?.projectDir || this.#context.projectDir;
-          bpmnDir = path.resolve(bpmnDir, 'fnet');
-          if (fs.existsSync(bpmnDir)) {
-            // delete if flow.bpmn exists (old naming)
-            if (fs.existsSync(path.resolve(bpmnDir, 'flow.bpmn'))) {
-              fs.unlinkSync(path.resolve(bpmnDir, 'flow.bpmn'));
+          const features = this.#atom.doc.features || {};
+          const bpmnFeatures = features.bpmn || {};
+
+          // Where the diagram goes: the folder named by features.bpmn.dir; without it the
+          // fnet/ folder of the project, as it always did; and in a project that has no
+          // fnet/ folder, .workspace, where the generated files are. It used to be skipped
+          // there, without a word.
+          const baseDir = this.#context.project?.projectDir || this.#context.projectDir;
+          let bpmnDir = path.resolve(baseDir, 'fnet');
+          if (typeof bpmnFeatures.dir === 'string' && bpmnFeatures.dir) {
+            bpmnDir = path.resolve(baseDir, bpmnFeatures.dir);
+            fs.mkdirSync(bpmnDir, { recursive: true });
+          }
+          else if (!fs.existsSync(bpmnDir)) bpmnDir = this.#context.projectDir;
+
+          // delete if flow.bpmn exists (old naming): in fnet/ only, where it was written
+          if (bpmnDir === path.resolve(baseDir, 'fnet') && fs.existsSync(path.resolve(bpmnDir, 'flow.bpmn'))) {
+            fs.unlinkSync(path.resolve(bpmnDir, 'flow.bpmn'));
+          }
+
+          // Write full engine BPMN (all flows)
+          const bpmnFile = path.resolve(bpmnDir, 'flows.bpmn');
+          fs.writeFileSync(bpmnFile, network.diagramXML, 'utf8');
+          console.log(`BPMN diagram written to ${path.relative(baseDir, bpmnFile) || bpmnFile}`);
+
+          // Check if per-flow BPMN generation is enabled
+          const perFlowEnabled = bpmnFeatures.per_flow === true;
+
+          if (perFlowEnabled) {
+            // Create bpmn directory for individual flow files
+            const bpmnSubDir = path.resolve(bpmnDir, 'bpmn');
+            if (!fs.existsSync(bpmnSubDir)) {
+              fs.mkdirSync(bpmnSubDir, { recursive: true });
             }
 
-            // Write full engine BPMN (all flows)
-            fs.writeFileSync(path.resolve(bpmnDir, 'flows.bpmn'), network.diagramXML, 'utf8');
-
-            // Check if per-flow BPMN generation is enabled
-            const features = this.#atom.doc.features || {};
-            const bpmnFeatures = features.bpmn || {};
-            const perFlowEnabled = bpmnFeatures.per_flow === true;
-
-            if (perFlowEnabled) {
-              // Create bpmn directory for individual flow files
-              const bpmnSubDir = path.resolve(bpmnDir, 'bpmn');
-              if (!fs.existsSync(bpmnSubDir)) {
-                fs.mkdirSync(bpmnSubDir, { recursive: true });
-              }
-
-              // Generate and write individual BPMN files for each flow
-              const perFlowBpmns = await generateBpmnModelsPerFlow({ root: this.#root });
-              for (const flowBpmn of perFlowBpmns) {
-                const flowFileName = `${flowBpmn.flowName}.bpmn`;
-                const flowFilePath = path.resolve(bpmnSubDir, flowFileName);
-                fs.writeFileSync(flowFilePath, flowBpmn.diagramXML, 'utf8');
-              }
+            // Generate and write individual BPMN files for each flow
+            const perFlowBpmns = await generateBpmnModelsPerFlow({ root: this.#root });
+            for (const flowBpmn of perFlowBpmns) {
+              const flowFileName = `${flowBpmn.flowName}.bpmn`;
+              const flowFilePath = path.resolve(bpmnSubDir, flowFileName);
+              fs.writeFileSync(flowFilePath, flowBpmn.diagramXML, 'utf8');
             }
           }
         }

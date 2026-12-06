@@ -7,8 +7,8 @@ tags:
 
 summary: |
   In a node project you write `src/index.js`, `fnode.yml` and `fnet/targets.yaml`. In a flow
-  project you write `fnet/flows.yaml`, the functions in `src/`, `fnet.yml` and
-  `fnet/targets.yaml`. Everything in `.workspace/` is generated.
+  project you write `src/index.yml`, the functions and flows it calls in `src/`, and
+  `fnet.yml`. Everything in `.workspace/` is generated.
 
 queries:
   # Questions
@@ -47,12 +47,14 @@ A flow project:
 
 ```text
 hello-flow/
-|- fnet/flows.yaml       your flow
-|- src/                  the functions the flow calls
-|- fnet.yml              the project file
-|- fnet/targets.yaml     where it is published
+|- src/index.yml         your flow
+|- src/                  the functions and flows it calls (<name>.js, <name>.yml)
+|- fnet.yml              the project file; its targets: say where it is published
 '- .workspace/           generated
 ```
+
+A flow project made before 1.28.0 has its flow in `fnet/flows.yaml` and its targets in
+`fnet/targets.yaml`. That layout keeps working; nothing has to be moved.
 
 Commit everything except `.workspace/`. A new project already lists it in `.gitignore`.
 

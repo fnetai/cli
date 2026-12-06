@@ -1,0 +1,42 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - onerror
+    - for
+    - loop
+  queries:
+    - "Does onerror work inside a for loop?"
+    - "Skip a failing item in a loop"
+    - "onerror in a loop body"
+    - "Handle the error of one item and go on with the next"
+  notes:
+    - |
+      onerror on a step in a loop body catches the error of one item, and the
+      loop goes on with the next. It is the short form of a try/except step
+      (for/11.yml). Before 1.28.0, onerror was ignored inside a for body and
+      the flow ended with the error (fnetai/cli#15).
+
+main:
+  steps:
+    - setup:
+        assign:
+          - parsed: e::[]
+
+    - parse-all:
+        for:
+          in: e::['{"a":1}', 'not json', '{"b":2}']
+          as: text
+          steps:
+            - parse-one:
+                call: use:e::JSON.parse
+                args:
+                  - for::text
+                assign:
+                  - parsed: e::[...v::parsed, result]
+                onerror:  # this item failed: note it and go on with the next
+                  assign:
+                    - parsed: e::[...v::parsed, 'skipped']
+
+    - finish:
+        return: v::parsed

@@ -1,0 +1,32 @@
+$meta:
+  subject: assign
+  tags:
+    - assign
+    - variable
+    - path
+    - nested
+    - object
+  queries:
+    - "How to set a nested value in a flow variable?"
+    - "Can an assign key be a path?"
+    - "assign user.name"
+    - "Set one field of an object variable"
+  notes:
+    - |
+      An assign key is a path: `user.name` sets the field name of the variable
+      user and creates user when it does not exist yet. The other fields of
+      user stay as they are.
+
+main:
+  steps:
+    - create-user:
+        assign:
+          - user.name: Ada        # creates user = { name: 'Ada' }
+          - user.address.city: London
+
+    - update-user:
+        assign:
+          - user.name: Ada Lovelace  # address stays
+
+    - finish:
+        return: v::user

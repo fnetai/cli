@@ -31,7 +31,7 @@ const c={
 };
 
 {% if workflow.parent.context.atom.doc.features.print_steps %}
-console.log(new Date().toLocaleString(),'{{indexKey}}');
+console.log(new Date().toLocaleString(),{{indexKey | dump | safe}});
 {% endif %}
 
 {% if context.transform.debugger %}
@@ -39,5 +39,5 @@ debugger;
 {% endif %}
 
 {% if context.transform.sleep %}
-await sleep({{context.transform.sleep}});
+await sleep({{context.transform.sleep | safe}});
 {% endif %}

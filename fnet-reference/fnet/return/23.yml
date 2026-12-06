@@ -1,0 +1,24 @@
+$meta:
+  subject: return
+  tags:
+    - modules
+    - function
+    - inline-module
+  queries:
+    - Can return give back a function written as steps?
+    - How to return an inline module?
+    - "What is m:: in a return?"
+  notes:
+    - |
+      A key written m::name inside return turns its body into a module: the
+      value under that key is a function that runs the body.
+
+main:
+  steps:
+    - make-tools:
+        return:
+          m::double:
+            return: e::input * 2
+
+    - unreachable:
+        return: Never reached!

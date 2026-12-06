@@ -4,10 +4,11 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import fnetYaml from '@fnet/yaml';
-import yaml from 'yaml';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
+import { findProjectReadme } from '../utils/readme-file.js';
+import { loadTargets } from '../utils/project-targets.js';
 
 /**
  * Create a context object for CLI commands
@@ -128,28 +129,20 @@ async function loadProject({ tags }) {
     }
   }
 
-  // Load targets file if it exists
-  if (fs.existsSync(targetsPath)) {
-    const { raw, parsed } = await fnetYaml({
-      file: targetsPath,
-      tags
-    });
-    const yamlDocument = yaml.parseDocument(raw);
-    project.devops = {
-      filePath: targetsPath,
-      fileContent: raw,
-      yamlDocument,
-      doc: { ...parsed },
-      type: 'library.deploy',
-      save: async () => {
-        fs.writeFileSync(project.devops.filePath, yamlDocument.toString());
-      }
-    };
-  }
+  // The deploy targets: targets: in fnode.yml, or fnet/targets.yaml
+  const devops = await loadTargets({
+    projectDir,
+    projectFilePath,
+    projectFileContent: raw,
+    projectFileParsed: parsed,
+    tags,
+    type: 'library.deploy'
+  });
+  if (devops) project.devops = devops;
 
-  // Check for readme file
-  const readmePath = path.resolve(projectDir, 'readme.md');
-  if (fs.existsSync(readmePath)) {
+  // The readme of the project: readme.md, in any letter case
+  const readmePath = findProjectReadme(projectDir);
+  if (readmePath) {
     const readmeContent = fs.readFileSync(readmePath, 'utf8');
     project.readme = {
       filePath: readmePath,

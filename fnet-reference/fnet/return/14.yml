@@ -1,0 +1,42 @@
+$meta:
+  subject: return
+  tags:
+    - sub-flow
+    - call
+    - result
+  queries:
+    - What does a flow get when it calls another flow?
+    - How to read the value a sub-flow returned?
+    - Does return in a sub-flow end the calling flow?
+  notes:
+    - |
+      RETURN in a called flow ends that flow only. The calling flow goes on.
+
+      The caller does not get the bare value. It gets what return produced:
+        { type: 'return', value: <the value> }
+
+      So read the value with result.value (or result?.value).
+
+main:
+  steps:
+    - add-numbers:
+        call: add  # the flow named add, below
+        args:
+          a: 2
+          b: 3
+        assign:
+          - sum: e::result?.value
+
+    - finish:  # the calling flow continues after the sub-flow returned
+        return:
+          sum: v::sum
+
+add:
+  params:
+    - a
+    - b
+  steps:
+    - calculate:
+        return: e::v::a + v::b
+    - unreachable:  # return ended the sub-flow
+        return: Never reached!

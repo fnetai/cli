@@ -23,6 +23,7 @@ queries:
   - "npm install -g @fnet/cli"
   - "Flownet installation"
   - "brew tap fnetai/tap"
+  - "brew trust fnetai/tap"
   - "bun install -g @fnet/cli"
 
   # Imperative/task forms
@@ -33,6 +34,7 @@ queries:
   # Symptoms
   - "fnode: command not found"
   - "fnet: command not found"
+  - "Refusing to load formula fnetai/tap/fnet from untrusted tap"
 ---
 
 # Install the Flownet CLI
@@ -42,8 +44,13 @@ Pick one way.
 ```bash
 # Homebrew (macOS, Linux)
 brew tap fnetai/tap
+brew trust fnetai/tap
 brew install fnet
 ```
+
+Recent Homebrew loads a formula from a tap outside Homebrew only after the tap is trusted;
+without `brew trust` it stops with `Refusing to load formula fnetai/tap/fnet from untrusted
+tap`. An older Homebrew has no `brew trust` and does not need that line.
 
 ```bash
 # npm

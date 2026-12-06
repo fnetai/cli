@@ -43,7 +43,11 @@
   {% set strategy = context.transform.strategy | default('all') %}
   let result;
 
-  {% if strategy == 'race' %}
+  {% if not childs.length %}
+    // No branch: every one of them has enabled: false. race would wait for ever and any would
+    // fail, so the result is the empty list for every strategy.
+    result = [];
+  {% elif strategy == 'race' %}
     // Promise.race - first to complete wins
     result = [await Promise.race(promises)];
   {% elif strategy == 'any' %}

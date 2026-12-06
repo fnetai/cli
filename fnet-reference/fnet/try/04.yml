@@ -1,0 +1,35 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - try
+    - except
+    - steps
+  queries:
+    - Can try contain several steps?
+    - Which steps are skipped after an error in try?
+    - Show me try with steps
+
+main:
+  steps:
+    - setup:
+        assign:
+          - log: e::[]
+
+    - import-data:
+        try:
+          steps:
+            - open:
+                assign:
+                  - log: e::[...v::log, 'open']
+            - read:
+                raise: File is empty!
+            - close:  # skipped: the error jumps to except
+                assign:
+                  - log: e::[...v::log, 'close']
+        except:
+          assign:
+            - log: e::[...v::log, 'except']
+
+    - finish:
+        return: v::log  # open, except

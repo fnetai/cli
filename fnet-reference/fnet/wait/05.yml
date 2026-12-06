@@ -1,0 +1,50 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - last-step
+    - return
+  queries:
+    - "Does the last step of a flow wait for a signal?"
+    - "wait: next on a step with nothing after it"
+    - "My last step with wait does not wait"
+    - "Hold the end of a branch until a signal comes"
+  notes:
+    - |
+      wait: next holds what a step hands on: the step after it, or its own
+      return. A step with nothing after it and no return has nothing to
+      hold, so it does not wait: the branch ends at once, although no
+      signal was given.
+    - |
+      To hold the end of a branch, give the waiting step a return (or put
+      a step after it). The second branch here does that.
+
+main:
+  steps:
+    - side-by-side:
+        parallel:
+          - no-hold:
+              steps:
+                - last:
+                    assign:
+                      - first: e::Date.now()
+                    wait: next  # nothing after it: the branch ends here, no wait
+
+          - hold:
+              steps:
+                - last:
+                    wait: next  # held, then returns
+                    return: released
+
+          - floor:
+              steps:
+                - set-table:
+                    sleep: 100
+                    signal: next
+        result: branches
+
+    - finish:
+        return:
+          no-hold: e::v::branches[0] ?? 'ended without a value'
+          hold: e::v::branches[1].value  # "released"

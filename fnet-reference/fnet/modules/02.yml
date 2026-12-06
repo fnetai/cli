@@ -1,0 +1,44 @@
+$meta:
+  subject: modules
+  tags:
+    - modules
+    - expression
+    - e
+    - await
+  queries:
+    - "How do I call a module inside an e:: expression?"
+    - "Can I use m:: in an expression?"
+    - "e::await m::double(21)"
+    - "Call a module for each item of a list in one expression"
+  notes:
+    - |
+      Inside an e:: expression, m::<name> is the function of the module, so
+      it can be called there: m::double(21). A module runs steps, so the call
+      gives a promise: write await before it, or Promise.all for a list.
+    - |
+      Before 1.28.0 a module could only be called with call: use:m::<name>.
+      In an expression, await m::double(21) gave a promise that had not been
+      waited for, and typeof m::double gave "undefined".
+
+main:
+  params:
+    - prices:
+        - 10
+        - 25
+  steps:
+    - define:
+        modules:
+          double:
+            export: true
+            return: e::input * 2
+
+    - use:
+        assign:
+          - one: e::await m::double(21)
+          - sum: e::await m::double(1) + await m::double(2)
+          - all: e::await Promise.all(v::prices.map(price => m::double(price)))
+          - kind: e::typeof m::double
+
+    - finish:
+        return: "e::({ one: v::one, sum: v::sum, all: v::all, kind: v::kind })"
+        # Should be { one: 42, sum: 6, all: [20, 50], kind: "function" }

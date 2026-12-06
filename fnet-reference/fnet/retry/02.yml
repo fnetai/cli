@@ -1,0 +1,36 @@
+$meta:
+  subject: retry
+  tags:
+    - retry
+    - delay
+    - backoff
+  queries:
+    - How to wait between retries?
+    - What are the options of retry?
+    - How to use exponential backoff in retry?
+
+main:
+  steps:
+    - setup:
+        assign:
+          - attempts: 0
+          - startedAt: e::Date.now()
+
+    - flaky:
+        retry:
+          attempts: 3
+          delay: 100            # wait in ms before the second attempt
+          backoff: exponential  # fixed | linear | exponential
+          maxDelay: 1000        # never wait longer than this
+        steps:
+          - count:
+              assign:
+                - attempts: e::v::attempts + 1
+          - fail-twice:
+              if::e::v::attempts < 3:
+                raise: Not yet!
+
+    - finish:
+        return:
+          attempts: v::attempts
+          waited: e::Date.now() - v::startedAt >= 300  # 100 ms, then 200 ms

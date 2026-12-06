@@ -1,0 +1,49 @@
+$meta:
+  subject: flow
+  tags:
+    - flow
+    - call
+    - src
+    - file
+  queries:
+    - "Can a flow be kept in a file of its own?"
+    - "How do I call a flow that is in another YAML file?"
+    - "What does call do when src has a .yml file with that name?"
+    - "Replace a function in src with a flow"
+  notes:
+    - |
+      call: <name> looks for its target in this order: a flow of this file,
+      the function in src/<name>.js, the flow in src/<name>.yml (or .yaml).
+      Here there is no flow and no function named price-with-tax, so the
+      call runs src/price-with-tax.yml.
+    - |
+      Such a file holds one flow: params and steps at its top, without a
+      name above them. The name is the name of the file.
+    - |
+      It is a called flow like any other: args go to its params, it does
+      not see the variables of the caller, and result holds what it
+      returned under .value.
+    - |
+      Before 1.28.0 the YAML file was not looked at: the build created an
+      empty src/price-with-tax.js and the call gave nothing
+      (fnetai/cli#10).
+
+main:
+  steps:
+    - total:
+        call: price-with-tax  # src/price-with-tax.yml
+        args:
+          price: 50
+        result: total
+
+    - reduced:
+        call: price-with-tax
+        args:
+          price: 50
+          rate: 0.08
+        result: reduced
+
+    - finish:
+        return:
+          total: e::v::total.value      # 60
+          reduced: e::v::reduced.value  # 54

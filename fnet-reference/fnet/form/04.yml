@@ -1,0 +1,48 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - f
+    - modules
+    - call
+    - use
+  queries:
+    - "How does a flow change a form that is on the screen?"
+    - "What is f:: in a flow?"
+    - "Call a function of a form from a step"
+    - "call: use:f::setTitle"
+    - "Change the title of a form from a step"
+  notes:
+    - |
+      A form can give functions to the flow: it puts them on the form
+      object it gets as a prop (props.form.setTitle = ...). A step reaches
+      them as f::<name>. setTitle is one of those @fnet/form-dialog gives.
+    - |
+      Here the button Rename calls f::setTitle with a new title. The form
+      stays on the screen and shows the new title; the step still waits.
+      Finish has no action, so it lets the flow go on.
+  play:
+    steps:
+      - screen: "A title | Rename | Finish"
+      - click: Rename
+      - screen: "Renamed by a step | Rename | Finish"
+      - click: Finish
+      - screen: "Done"
+
+main:
+  steps:
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: A title
+          controls:
+            - title: Rename
+              m::action:
+                call: use:f::setTitle
+                args: Renamed by a step
+            - title: Finish
+
+    - last:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Done

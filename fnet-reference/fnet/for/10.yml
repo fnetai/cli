@@ -1,0 +1,49 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - async
+    - generator
+    - stream
+    - pages
+  queries:
+    - "Can a for loop read from an async generator?"
+    - "How do I loop over the pages of an API in a flow?"
+    - "for await"
+    - "Loop over a stream or an async iterable"
+  notes:
+    - |
+      A for loop waits for each item, so in can be an async iterable as well
+      as a list: an async generator, a stream, a paged reader. The function
+      src/read-pages.js is an async generator that gives one page at a time.
+      The loop takes each page when it arrives and can leave before the
+      reader is done; the generator is closed then, so a finally in it runs.
+
+main:
+  steps:
+    - setup:
+        assign:
+          - seen: e::[]
+
+    - open-reader:
+        call: read-pages  # src/read-pages.js, an async generator
+        args:
+          pages: 5
+          size: 2
+        result: reader
+
+    - read-until-enough:
+        for:
+          in: v::reader
+          as: page
+          steps:
+            - keep:
+                assign:
+                  - seen: e::[...v::seen, ...for::page.items]
+
+            - enough:
+                if::e::v::seen.length >= 6:
+                  next: finish  # pages 4 and 5 are never read
+
+    - finish:
+        return: v::seen  # Should be [1, 2, 3, 4, 5, 6]

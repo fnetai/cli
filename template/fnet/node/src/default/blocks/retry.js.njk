@@ -13,10 +13,10 @@
 
 {% call block.definition() %}
   // Retry configuration (always an object)
-  const attempts = {{ context.transform.retry.attempts }};
-  const initialDelay = {{ context.transform.retry.delay }};
+  const attempts = {{ context.transform.retry.attempts | safe }};
+  const initialDelay = {{ context.transform.retry.delay | safe }};
   const backoff = "{{ context.transform.retry.backoff }}";
-  const maxDelay = {% if context.transform.retry.maxDelay %}{{ context.transform.retry.maxDelay }}{% else %}null{% endif %};
+  const maxDelay = {% if context.transform.retry.maxDelay %}{{ context.transform.retry.maxDelay | safe }}{% else %}null{% endif %};
 
   {% if childs[0] %}
   // Create child block instance
@@ -29,11 +29,12 @@
   // Retry logic with backoff
   let lastError;
   let currentDelay = initialDelay;
+  let childResult;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       // Execute child block
-      await retryableBlock.run();
+      childResult = await retryableBlock.run();
 
       // Success! Break out of retry loop
       break;
@@ -62,6 +63,9 @@
       }
     }
   }
+
+  // The child's return, or the step it goes on to
+  return resolve(childResult);
   {% endif %}
 
 {% endcall %}

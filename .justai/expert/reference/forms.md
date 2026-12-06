@@ -1,0 +1,539 @@
+---
+tags:
+  - flownet
+  - flow
+  - form
+  - app
+  - ux
+  - reference
+
+summary: |
+  The reference for the form step of a Flownet flow and for the flows a project is entered
+  through. A form step shows a component to the one who uses the flow and waits; what happens
+  after a click is written in the flow. One project can hold a flow for the library (`main`),
+  one for the command line (`cli`) and one for the app (`app`), and one build gives all three.
+  This document covers what `form:` names, what a form gets, how the step waits and goes on,
+  the functions of a form (`m::`), reaching the form from a step (`f::`), when props, assign and
+  return are worked out, which flow each output runs, `features: server: true`, a backend and
+  its interface in one project, building and running, the limits and the symptoms.
+
+queries:
+  # Questions
+  - "How do I show a form in a flow?"
+  - "What is a form step in Flownet?"
+  - "How do I build a user interface with a flow?"
+  - "How does a form give its value to the flow?"
+  - "How does a flow go from one screen to the next?"
+  - "How do I write my own form for a flow?"
+  - "What does a form get as props?"
+  - "What is actionClick in a form?"
+  - "What is m:: in the props of a form?"
+  - "What is f:: in a flow?"
+  - "When are the props of a form worked out?"
+  - "Can a flow with a form return a value?"
+  - "Can one project have a flow for the command line and another for the app?"
+  - "Which flow does the app run?"
+  - "What does features server true on a flow do?"
+  - "How do I build a backend and its user interface in one flow project?"
+  - "How do I run the app of a flow?"
+  - "Can the user of a flow be an agent?"
+  - "Does a flow need a browser to ask something?"
+  - "What does the build do when the file of a form does not exist?"
+  - "Can I walk through a flow of forms before the forms are written?"
+
+  # Noun/keyword phrases
+  - "form step"
+  - "form: npm:@fnet/form-dialog"
+  - "form props"
+  - "controls of a form"
+  - "m::submit"
+  - "m::action"
+  - "f::setTitle"
+  - "actionClick"
+  - "app flow"
+  - "cli flow and app flow"
+  - "entry flows main cli app"
+  - "features server true"
+  - "dist/app/esm"
+  - "createApp container"
+  - "fnet app"
+  - "@fnet/react-app"
+  - "print_form_mounts"
+  - "UX with a flow"
+  - "screens of a flow"
+
+  # Imperative/task forms
+  - "Show a screen and wait for a click"
+  - "Write a form component for a flow"
+  - "Pass a value from one form to the next"
+  - "Change a form on the screen from a step"
+  - "Ask in the terminal and in the browser with the same project"
+  - "Serve the app of a flow from its own server"
+  - "Check the screens of a flow without a browser"
+  - "Understand how a flow meets its user"
+
+  # Symptoms
+  - "document is not defined"
+  - "Objects are not valid as a React child (found: [object Promise])"
+  - "created src/name.js for form"
+  - "fnet cli fails for a flow with a form"
+  - "the form does not change when a variable changes"
+  - "e::args is undefined in the second step of a handler"
+  - "the flow stays on the last form"
+  - "Browser build cannot require() Node.js builtin: readline"
+---
+
+# Forms and the flows of a project
+
+A flow often has to meet the one who uses it: to show something, to ask something, to wait
+for a choice. That one can be a person, or an agent; and the place can be a terminal or a
+page. Flownet has a step for each place:
+
+| Place | Step | What it is |
+| --- | --- | --- |
+| a terminal | `prompt:` | a question asked with `@fnet/prompt` (`fnetai/prompt`) |
+| a page | `form:` | a component shown in the app of the project |
+
+This document is about the second, and about how one project holds both.
+
+The idea of a form step: **each screen is a component, and the flow is what joins them.**
+Which screen comes next, what is asked of a server in between, when to go back: these are
+steps. The component only shows its props and calls the functions it was given. So the same
+form is used by many flows, and a flow of forms is read, changed and checked as any flow is.
+
+A flow with forms is in turn something that can be used: the app of the project, or a part
+that gives a value back to whoever runs it (see "A form step can return").
+
+## A form step
+
+```yaml
+main:
+  steps:
+    - first:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Step one
+          description: The first screen.
+          controls:
+            - title: Next
+
+    - second:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Step two
+```
+
+`form:` names what is shown. `props:` is what it gets. The step shows the form and waits.
+Reference: `form/01.yml`.
+
+| `form:` | Shows | |
+| --- | --- | --- |
+| `npm:<package>` | the default export of a published form node; the build adds the package to the dependencies of the project | `form/01.yml` |
+| `<name>` | the default export of `src/<name>.js`, a React component of the project | `form/02.yml` |
+
+A name with no file is not an error of the build: it creates `src/<name>.js` and says
+`Note: created src/<name>.js for form: <name>, as no form has that name`. The file holds a
+small React component to start from: it shows its own path, the names of the props it got,
+and a `Next` button that calls `actionClick`. So a flow of forms can be walked through in the
+app before any form is written.
+
+The build creates the file once and leaves it alone afterwards. A file that holds the empty
+function of a `call:` step (created by an earlier build, or by a `call:` of the same name) is
+not a component: the build warns `form: <name> shows src/<name>.js, which holds an empty
+function and not a form`, and the page fails with `Objects are not valid as a React child
+(found: [object Promise])`. Write a component there, or delete the file and build again to
+get the one to start from. When a `call:` names the same file, give the form or the function
+another name: a form and a function need a file each.
+
+## What a form gets
+
+A form is a React component. It gets the props written in the flow, and two more:
+
+| Prop | Is |
+| --- | --- |
+| the keys of `props:` | values, worked out by the flow; a key written as `m::<name>` arrives as a function named `<name>` |
+| `actionClick` | a function: calling it says the form is done |
+| `form` | an object the form may put functions on, for the steps to call (see `f::`) |
+
+A form of the project, complete:
+
+```js
+// src/ask-name.js
+import React from 'react';
+
+export default function AskName({ title, submit }) {
+  const [value, setValue] = React.useState('');
+
+  return (
+    <div>
+      <h2>{title}</h2>
+      <input id="name" value={value} onChange={(event) => setValue(event.target.value)} />
+      <button id="send" onClick={() => submit(value)}>Send</button>
+    </div>
+  );
+}
+```
+
+## How the step waits and goes on
+
+A form step waits until one of these happens:
+
+| What happens | Then | |
+| --- | --- | --- |
+| the form calls `actionClick()` | the step is done: the flow goes on to the next step, or returns when the step has `return:` | `form/01.yml`, `form/05.yml` |
+| a function of the form jumps with `next:` | the flow goes to that step | `form/02.yml` |
+| a function of the form runs without `next:` | the function does its work; the form stays and the step still waits | `form/03.yml` |
+
+A button of `@fnet/form-dialog` without an action of its own calls `actionClick`. So with
+such forms the order of the screens is the order of the steps.
+
+A form step that is the last step, with nothing that ends it, keeps the flow there.
+
+## The functions of a form: `m::`
+
+A prop written as `m::<name>` is a function the form can call. Its value is a piece of flow:
+one step, or `steps:`.
+
+```yaml
+- ask:
+    form: ask-name
+    props:
+      title: What is your name?
+      m::submit:
+        assign:
+          - name: e::args[0]
+        next: greet
+```
+
+When the form calls `submit('Ada')`:
+
+- the step sees what it was called with as `e::args` (`e::args[0]` is `'Ada'`);
+- `assign:` sets variables of the flow, which every later step reads with `v::`;
+- `next:` jumps to a step of the flow; with `output:` beside it, that step reads the value as
+  `e::input` (`form/03.yml`);
+- `call:` runs a function, a package or another flow, as in any step.
+
+With `steps:`, only the first step sees the arguments of the function as `e::args`. A later
+step gets what the step before it handed on with `output:`, as `e::input`. To keep an
+argument for a later step, hand it on (`flow/06.yml` does this with the response of a
+request).
+
+The buttons of `@fnet/form-dialog` take the same thing as `m::action`:
+
+```yaml
+controls:
+  - title: Again
+    m::action:
+      next: ask
+```
+
+## Reaching the form from a step: `f::`
+
+A form can give functions to the flow. It puts them on the `form` object it got as a prop
+(`props.form.setTitle = ...`), and a step of that form calls them as `f::<name>`:
+
+```yaml
+controls:
+  - title: Rename
+    m::action:
+      call: use:f::setTitle
+      args: Renamed by a step
+```
+
+The form stays on the screen and shows the new title; the step still waits. `setTitle` is one
+of the functions `@fnet/form-dialog` gives. Reference: `form/04.yml`.
+
+## When things are worked out
+
+| Part of the form step | Worked out |
+| --- | --- |
+| `props:` | each time the step runs. A form that is shown again reads the variables as they are then |
+| `assign:` | when the form is shown, not when it is answered |
+| `return:` | when the form says it is done |
+
+The props of a form that is on the screen are not worked out again when a variable changes.
+To change what is shown, call a function of the form (`f::`) or go to a step. Reference:
+`form/03.yml`.
+
+## A form step can return
+
+```yaml
+main:
+  steps:
+    - ask:
+        form: ask-and-go
+        props:
+          title: Name?
+          m::keep:
+            assign:
+              - name: e::args[0]
+        return:
+          name: v::name
+```
+
+`src/ask-and-go.js` calls `keep(value)` and then `actionClick()`. The return is worked out
+then, so the one who runs the flow gets the answer of the form as the result of the flow:
+
+```js
+import Engine from './dist/default/esm/index.js';
+
+const answer = await new Engine().run({ container });   // { name: 'Ada' }
+```
+
+`container` is the element the forms are shown in. Reference: `form/05.yml`.
+
+The page of the app starts the flow and does not use what it returns.
+
+## The flows a project is entered through
+
+One build gives three outputs, and each runs the flow of its name:
+
+| Output | Runs | Is |
+| --- | --- | --- |
+| `dist/default/` | `main` | the library: `new Engine().run(params)` |
+| `dist/cli/esm/index.js` | `cli`, or `main` when there is no `cli` flow | the command line program: `fnet cli` |
+| `dist/app/esm/` (`index.html`, `index.js`) | `app`, or `main` when there is no `app` flow | the app: a page |
+
+So one project can meet its user in each place in its own way, and keep the work itself in a
+flow that all of them call:
+
+```yaml
+main:                      # the library: takes a param, asks nobody
+  features:
+    server: true
+  params:
+    - name: world
+  steps:
+    - greet:
+        call: greeting
+        args:
+          name: v::name
+        return: e::result?.value
+
+cli:                       # the command line: asks in the terminal
+  steps:
+    - ask:
+        prompt: What is your name?
+        assign:
+          - name: e::result.input
+    - greet:
+        call: greeting
+        args:
+          name: v::name
+        return: e::result?.value
+
+app:                       # the app: asks in the page
+  steps:
+    - ask:
+        form: ask-name
+        props:
+          title: What is your name?
+          m::submit:
+            assign:
+              - name: e::args[0]
+            next: greet
+    - greet:
+        call: greeting
+        args:
+          name: v::name
+        assign:
+          - text: e::result?.value
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: v::text
+
+greeting:
+  params:
+    - name
+  steps:
+    - build:
+        return: e::`Hello, ${v::name}!`
+```
+
+`fnet cli` asks `What is your name?` and prints `Hello, Ada!`. The page shows the form and
+then `Hello, Ada!`. `new Engine().run({ name: 'Ada' })` gives `Hello, Ada!`. Reference:
+`flow/05.yml`.
+
+### Which flows can show forms
+
+A project with a form step gives its flows the means to show forms: an app object from
+`@fnet/react-app`, which needs a page. Two kinds of flow do not get it:
+
+| Flow | Why |
+| --- | --- |
+| `cli` | it runs in a terminal |
+| a flow with `features: server: true` | the line says it runs without a page |
+
+```yaml
+main:
+  features:
+    server: true
+```
+
+Without that line, `main` of a project with forms fails outside a browser, as a library or
+as the command line program, with `document is not defined`. So in a project where the forms
+are in `app`, give `main` the line.
+
+## A backend and its interface in one project
+
+`main` can be a server, and `app` the interface that uses it:
+
+```yaml
+main:
+  features:
+    server: true
+  params:
+    - port: 8791
+  steps:
+    - create-server:
+        call: npm:@fnet/node-express
+        args:
+          server_port: v::port
+        result: server
+
+    - serve-app:
+        call: use:v::server.useStatic
+        args:
+          - /
+          - dist/app/esm
+
+    - greet-api:
+        call: use:v::server.post
+        args:
+          - /api/greet
+          - m::handler
+        modules:
+          handler:
+            steps:
+              - greet:
+                  call: greeting
+                  args:
+                    name: e::args[0].body.name
+                  output:
+                    res: e::args[1]
+                    text: e::result?.value
+              - reply:
+                  call: send-json
+                  args:
+                    res: e::input.res
+                    body:
+                      text: e::input.text
+
+    - wait-server:
+        call: use:v::server.wait
+
+app:
+  steps:
+    - ask:
+        form: ask-name
+        props:
+          title: What is your name?
+          m::submit:
+            steps:
+              - call-api:
+                  call: npm:@fnet/fetch
+                  args:
+                    url: /api/greet
+                    method: POST
+                    body:
+                      name: e::args[0]
+                  assign:
+                    - reply: e::await result.json()
+                  next: show
+
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: v::reply.text
+```
+
+- `main` serves the built app (`dist/app/esm`) itself, so `fnet cli` starts everything: the
+  page is at `http://localhost:8791/`, and the path `/api/greet` is asked of the same server.
+- The handler of the API is steps. express calls it with the request and the response, which
+  the first step reads as `e::args`.
+- express needs `res.json` to be called on `res`, so the answer is sent by a function of the
+  project: `export default ({ res, body }) => res.json(body);` in `src/send-json.js`.
+
+Reference: `flow/06.yml`.
+
+## Build and run
+
+- **Build.** `fnet build`, as for any flow. A form step makes the build add `react`,
+  `react-dom`, `@fnet/react-app` and `@fnet/react-app-state` to the dependencies of the
+  project, and the package of each `npm:` form.
+- **The app.** `dist/app/esm/index.html` holds one element and starts the flow in it:
+
+  ```js
+  import { createApp } from './index.js';
+  const run = createApp({ container: document.getElementById('container') });
+  run();
+  ```
+
+  `run(props)` gives its props to the flow as params. `fnet app` serves `dist/app/esm` for a
+  browser.
+- **The command line.** `fnet cli` does not show forms. It runs `cli`, or `main`; when the
+  flow it runs has a form step, it ends with `document is not defined` and exit code 1.
+- **Seeing the screens come and go.** With `print_form_mounts: true` under `features` in
+  `fnet.yml`, the console of the page says `MOUNT: /main/ask` and `UNMOUNT: /main/ask` for
+  each form step.
+- **Checking without a browser.** In `fnet-reference`, `frun play --category form --index 01`
+  builds an example and plays the list in its `$meta.play` in a DOM: the screen it expects,
+  what to type, what to click, what the flow returns. See `fnet-reference/play/play.mjs`.
+
+The examples are built with the `bun` runtime. The same flows were built and played with the
+`node` runtime as well.
+
+## Limits
+
+- **A flow as a form.** `form:` with the name of a flow of the same file builds, and the page
+  fails with `Objects are not valid as a React child (found: [object Promise])`. A flow
+  cannot be shown inside a form step today.
+- **A `prompt` step and the app, with the `bun` runtime.** The app holds the flow it runs.
+  When that flow has a `prompt` step, the build of the app fails with `Browser build cannot
+  require() Node.js builtin: "readline"` (fnetai/cli#50). A `prompt` step in the `cli` flow of
+  a project that has an `app` flow is not in the app, and builds.
+- **The result of the app flow.** The page does not use what the flow returns.
+- **A form on the screen** does not follow the variables of the flow (see "When things are
+  worked out").
+
+## Symptoms
+
+| Symptom | Cause | Do |
+| --- | --- | --- |
+| `document is not defined` when the flow runs as a library or with `fnet cli`, and the flow has no form step | the project has a form step in another flow, so this one is built to show forms too | `features: server: true` on the flow |
+| `document is not defined` with `fnet cli`, and the flow it runs has a form step | forms need a page | see the forms in the app (`fnet app`); give the command line a `cli` flow of its own |
+| `Objects are not valid as a React child (found: [object Promise])` | `form:` names a file with a function that is not a component (the empty function a build created for a `call:`), or a flow | write the component in `src/<name>.js`, or delete the file and build again; give the form another name when a `call:` uses the same file |
+| `form: <name> shows src/<name>.js, which holds an empty function and not a form` at build | the same, said by the build before the page fails | as above |
+| `Note: created src/<name>.js for form: <name>, as no form has that name` | no file of that name in `src/`; the build wrote a component to start from | write the form there, or correct the name and delete the file |
+| the screen says `src/<name>.js: write the form here.` | the form is still the component the build created | write the form in that file |
+| the screen does not change after a variable changed | props are worked out when the step runs | call a function of the form with `f::`, or jump to a step |
+| `e::args` is not what the function was called with, in its second step | each step sees what the step before handed on | hand the value on with `output:` and read `e::input` |
+| the flow never ends | the last form has nothing that ends it | a button without an action, `actionClick()`, or a function with `next:` |
+
+## Examples
+
+Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
+
+| Flow | Shows |
+| --- | --- |
+| `form/01.yml` | a form from a package; a button without an action goes on to the next step |
+| `form/02.yml` | a form of the project; `m::submit` with `assign` and `next`; a button that goes back |
+| `form/03.yml` | `output` and `next` in a function, `e::input` in the next form; when props and `assign` are worked out; a function without `next` |
+| `form/04.yml` | `f::setTitle`: a step changes the form on the screen |
+| `form/05.yml` | a form step with `return`: the flow gives the answer of the form back |
+| `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
+| `flow/06.yml` | `main` as a server with an API, `app` as its interface |
+
+## What it was checked with
+
+The Flownet CLI 1.28.0 with Bun 1.4.5, `@fnet/form-dialog` 0.2.10, `@fnet/react-app` 0.1.21,
+`@fnet/node-express` 0.3.8, `@fnet/fetch` 0.2.2 and `@fnet/prompt` 0.2.16. The screens were
+played in a DOM (jsdom 31) inside one process, not in a browser. `fnet app` was read from the
+`package.json` the build writes, not run.
+
+## Related
+
+- Flows as a whole: `reference/flows.md`
+- The question step for a terminal: the `prompt:` step, documented in `fnetai/prompt`
+- Functions written as steps: `fnet-reference/fnet/modules/`

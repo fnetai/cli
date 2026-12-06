@@ -1,0 +1,56 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - try
+    - except
+    - assign
+    - modifiers
+  queries:
+    - "Run something after try/except, whether it failed or not"
+    - "Can a try step have its own assign?"
+    - "Is there something like finally in try/except?"
+    - "assign next to try and except"
+  notes:
+    - |
+      A try/except step can carry assign, output, print and assert of its
+      own. They run when the step is done: after try when nothing failed,
+      after except when it caught an error. Then the flow goes on with the
+      following step.
+    - |
+      It is not a full finally: when try or except ends the flow with
+      return, jumps away with next, or except itself fails, they are not
+      reached.
+    - |
+      Before 1.28.0 they were skipped when another step followed
+      (fnetai/cli#17).
+
+main:
+  steps:
+    - setup:
+        assign:
+          - log: e::[]
+
+    - read-all:
+        for:
+          in: e::['{"a":1}', 'not json']
+          as: text
+          steps:
+            - read:
+                try:
+                  call: use:e::JSON.parse
+                  args:
+                    - for::text
+                  assign:
+                    - log: e::[...v::log, 'parsed']
+                except:
+                  assign:
+                    - log: e::[...v::log, 'failed']
+                assign:  # after try or except
+                  - log: e::[...v::log, 'closed']
+            - next-one:
+                assign:
+                  - log: e::[...v::log, '-']
+
+    - finish:
+        return: v::log  # parsed, closed, -, failed, closed, -

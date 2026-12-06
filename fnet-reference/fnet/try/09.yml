@@ -1,0 +1,46 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - onerror
+    - next
+    - jump
+  queries:
+    - "Can onerror jump to another step?"
+    - "onerror with the name of a step"
+    - "Send every failing step to one error step"
+    - "How do I read the error in the step that onerror jumps to?"
+  notes:
+    - |
+      onerror can be the name of a step: when the step fails, the flow goes on
+      at that step, and error holds the error there. Several steps can name
+      the same step, so one place handles their errors. It is the short form
+      of onerror with a next under it.
+    - |
+      Before 1.28.0 this form broke the build on a step of a flow
+      (Undefined step type.) and was ignored elsewhere.
+
+main:
+  params:
+    - text: not json
+  steps:
+    - parse:
+        call: use:e::JSON.parse
+        args:
+          - v::text
+        result: parsed
+        onerror: failed
+
+    - count:
+        assign:
+          - count: e::v::parsed.length
+        assert:
+          - e::Array.isArray(v::parsed)
+          - a list is expected
+        onerror: failed
+
+    - done:
+        return: e::`${v::count} items`
+
+    - failed:
+        return: e::`Stopped. ${error.message}`

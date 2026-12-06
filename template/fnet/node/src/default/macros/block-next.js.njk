@@ -13,6 +13,10 @@ resolve ({
     fromClosure: c,
     toType:{{context.next.codeKey}},
     error,
+    {% if context.ends and context.ends.length %}
+    {# The steps whose end this way passes: each runs its own modifiers, then hands this on. #}
+    ends: [{% for step in context.ends %}{{ step.typeId | dump | safe }}{% if not loop.last %},{% endif %}{% endfor %}],
+    {% endif %}
     {% if context.transform.output %}
     input: {{context.transform.output | safe}},
     {% endif %}

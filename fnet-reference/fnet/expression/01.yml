@@ -1,0 +1,26 @@
+$meta:
+  subject: expression
+  tags:
+    - expression
+    - e
+    - quote
+    - object
+  queries:
+    - "How do I return an object from an e:: expression?"
+    - "Why does YAML read my e:: expression as a map?"
+    - "e::({ ... })"
+    - "Build an object in an e:: expression"
+  notes:
+    - |
+      Quote the whole value when the expression contains a colon followed by
+      a space, an object literal for instance. Unquoted, YAML reads the value
+      as a map before Flownet sees it. Wrap an object literal in parentheses,
+      as in any JavaScript arrow body.
+
+main:
+  params:
+    - total: 42
+    - currency: EUR
+  steps:
+    - finish:
+        return: "e::({ total: v.total, currency: v.currency })"

@@ -1,0 +1,46 @@
+$meta:
+  subject: steps
+  tags:
+    - steps
+    - group
+    - signal
+    - parallel
+  queries:
+    - "Can a group of steps send a signal when it is done?"
+    - "signal on a steps group"
+    - "Release a waiting step when several steps are done"
+  notes:
+    - |
+      signal is added to an action, and a group of steps is one: the group
+      runs its steps, then sends its signal. Here the waiter is released
+      only when both steps of the group are done.
+    - |
+      Before 1.28.0 a group with signal did not run its steps: only the
+      signal was sent, and the waiter read a message that was never set
+      (fnetai/cli#18).
+    - |
+      A group can wait as well: with wait: next it runs its steps, then is
+      held until a signal comes (wait/02.yml).
+
+main:
+  steps:
+    - side-by-side:
+        parallel:
+          - waiter:
+              wait: next
+              return: e::'released with ' + v::message
+
+          - releaser:
+              steps:
+                - write:
+                    sleep: 100
+                    assign:
+                      - message: hello
+                - sign:
+                    assign:
+                      - message: e::v::message + ', Ada'
+              signal: next  # when write and sign are done
+        result: results
+
+    - finish:
+        return: e::v::results[0].value  # released with hello, Ada

@@ -1,0 +1,33 @@
+$meta:
+  subject: expression
+  tags:
+    - expression
+    - e
+    - regex
+    - backslash
+  queries:
+    - "Why does my regular expression match nothing in an e:: expression?"
+    - "How do I write \\d or \\s in an e:: expression?"
+    - "regex backslash e::"
+    - "Use a regular expression in an e:: expression"
+  notes:
+    - |
+      A regular expression in an e:: expression is written as in JavaScript:
+      \d, \s and the other escapes work. Before 1.28.0, a backslash reached
+      JavaScript doubled (fnetai/cli#13): /\d/ became /\\d/ and matched
+      nothing. The forms written around it then, [0-9] for \d, and [ \t\r\n]
+      in a double-quoted value for \s, still work.
+
+main:
+  params:
+    - text: "a1  b2"
+  steps:
+    - clean:
+        assign:
+          - digits: e::v.text.replace(/\d/g, '#')
+          - spaces: e::v.text.replace(/\s+/g, ' ')
+          - digits-class: e::v.text.replace(/[0-9]/g, '#')
+          - spaces-class: "e::v.text.replace(/[ \t\r\n]+/g, ' ')"
+
+    - finish:
+        return: "e::({ digits: v.digits, spaces: v.spaces, same: v.digits === v['digits-class'] && v.spaces === v['spaces-class'] })"

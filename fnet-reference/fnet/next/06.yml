@@ -1,0 +1,31 @@
+$meta:
+  subject: next
+  tags:
+    - try
+    - except
+    - jump
+  queries:
+    - Can a try step have next?
+    - Where does the flow go after try or except?
+    - Go to the same step after an error is handled
+  notes:
+    - |
+      next on a try step applies to both ways out: after try when nothing
+      failed, and after except when something did.
+
+main:
+  steps:
+    - risky:
+        try:
+          raise: Something went wrong!
+        except:
+          assign:
+            - status: recovered
+        next: finish
+
+    - skipped:
+        assign:
+          - status: e::v::status + ', then skipped'
+
+    - finish:
+        return: v::status  # Should be "recovered"

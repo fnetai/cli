@@ -1,0 +1,38 @@
+$meta:
+  subject: parallel
+  tags:
+    - parallel
+    - concurrent
+    - sleep
+    - order
+  queries:
+    - Do parallel branches really run at the same time?
+    - In which order do parallel branches finish?
+    - Can a parallel branch have several steps?
+
+main:
+  steps:
+    - setup:
+        assign:
+          - finished: e::[]
+          - startedAt: e::Date.now()
+
+    - race-tasks:
+        parallel:
+          - slow-task:
+              steps:
+                - work:
+                    sleep: 300
+                    assign:
+                      - finished: e::[...v::finished, 'slow']
+          - fast-task:
+              steps:
+                - work:
+                    sleep: 100
+                    assign:
+                      - finished: e::[...v::finished, 'fast']
+
+    - finish:
+        return:
+          finished: v::finished  # fast, slow
+          together: e::Date.now() - v::startedAt < 400  # not 300 + 100

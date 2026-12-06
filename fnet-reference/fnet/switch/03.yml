@@ -1,0 +1,31 @@
+$meta:
+  subject: switch
+  tags:
+    - conditional
+    - switch
+    - no-default
+  queries:
+    - Can I use switch without default?
+    - What happens when no switch condition is true?
+    - Show me switch without a default branch
+
+main:
+  steps:
+    - check-condition:
+        assign:
+          - score: 40
+          - grade: none
+
+    - set-grade:
+        switch:
+          - condition: e::v::score >= 90
+            assign:
+              - grade: A
+          - condition: e::v::score >= 70
+            assign:
+              - grade: B
+
+    - show-grade:  # no condition was true: the flow continues here
+        return:
+          score: v::score
+          grade: v::grade

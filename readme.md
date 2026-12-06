@@ -67,8 +67,11 @@ Five CLI tools that work together to cover the full development lifecycle: creat
 
 ```bash
 brew tap fnetai/tap
+brew trust fnetai/tap
 brew install fnet
 ```
+
+Recent Homebrew loads a formula from a third-party tap only after the tap is trusted (`brew trust`); an older Homebrew has no `brew trust` and does not need that line.
 
 Installs all 5 CLI tools (`frun`, `fbin`, `fservice`, `fnode`, `fnet`) as native binaries plus templates. No Node.js or npm required.
 

@@ -1,0 +1,24 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - npm
+    - package
+    - import
+  queries:
+    - How to call a function of an npm package?
+    - Do I have to install the npm package myself?
+    - Show me a call to an npm package
+
+main:
+  steps:
+    - format-date:
+        import: npm:date-fns  # added to the dependencies by the build
+        call: format
+        args:
+          - e::new Date(2026, 0, 15)
+          - yyyy-MM-dd
+        result: day
+
+    - finish:
+        return: v::day

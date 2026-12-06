@@ -4,18 +4,36 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import fnetYaml from '@fnet/yaml';
-import yaml from 'yaml';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
+import { findProjectReadme } from '../utils/readme-file.js';
+import { loadTargets } from '../utils/project-targets.js';
+
+// Where the flows are when fnet.yml names no place (no flows:, no main:), in this order.
+// The first two are the older layouts and keep their rank; src/ is where a new project has
+// its flows.
+const DEFAULT_FLOWS_FILES = [
+  path.join('fnet', 'flows.yaml'),
+  'flow.main.yaml',
+  path.join('src', 'index.yml'),
+  path.join('src', 'index.yaml')
+];
 
 /**
  * Create a context object for CLI commands
  *
+ * A command that builds (build, build:dev, file, deploy) passes `build: true`: it cannot go on
+ * without the project, so a project that does not load is its error, and it is told what the
+ * loader fell back to. The other commands (cli, npm, bun ...) run inside a project that was
+ * built before, and keep working with a warning.
+ *
  * @param {Object} argv - Command line arguments
+ * @param {Object} [options]
+ * @param {boolean} [options.build] - The command builds the project
  * @returns {Promise<Object>} Context object
  */
-export async function createContext(argv) {
+export async function createContext(argv, { build = false } = {}) {
   // if (argv.id) {
   //   return {
   //     id: argv.id,
@@ -31,7 +49,7 @@ export async function createContext(argv) {
   // } else {
   const tags = withSystemTags(argv.ftag);
   try {
-    const project = await loadProject({ tags, flowsPath: argv.flows });
+    const project = await loadProject({ tags, flowsPath: argv.flows, report: build });
     return {
       buildId: argv.buildId,
       mode: argv.mode,
@@ -55,6 +73,10 @@ export async function createContext(argv) {
       bpmn: argv.bpmn === true
     };
   } catch (error) {
+    // A build has nothing to build: the reason the project did not load is its error.
+    // It used to go on, and fail later with "fetch() URL is invalid".
+    if (build) throw error;
+
     // If project loading fails, return a minimal context
     console.warn(`Warning: Could not load project: ${error.message}`);
     return {
@@ -66,21 +88,40 @@ export async function createContext(argv) {
 }
 
 /**
+ * Read a YAML file of the project. An error names the file: the message of the parser gives
+ * the line and the column, not the file they are in.
+ */
+async function readYaml({ file, tags }) {
+  try {
+    return await fnetYaml({ file, tags });
+  } catch (error) {
+    const name = path.relative(process.cwd(), file) || file;
+    // "\d" in a regular expression is the usual case: YAML reads the backslash first
+    const escape = error.message.match(/Invalid escape sequence (\\\S+)/)?.[1];
+    const hint = escape
+      ? `\nIn a double-quoted YAML value a backslash starts an escape. Write it twice (\\${escape}), or use single quotes or no quotes: they keep the backslash as it is.`
+      : '';
+    throw new Error(`${name}: ${error.message}${hint}`, { cause: error });
+  }
+}
+
+/**
  * Load project information
  *
  * @param {Object} options - Options
  * @param {Array} options.tags - Tags for conditional configuration
  * @param {string} options.flowsPath - Optional path to flows file
+ * @param {boolean} options.report - Say what the loader fell back to (for a build)
  * @returns {Promise<Object>} Project information
  */
-async function loadProject({ tags, flowsPath }) {
+async function loadProject({ tags, flowsPath, report }) {
   const projectFile = resolveProjectFile(process.cwd(), 'fnet');
   if (!projectFile) {
     throw new Error(`${getProjectFileName('fnet')} file not found in current directory.`);
   }
   const projectFilePath = projectFile.path;
 
-  const { raw: projectFileContent, parsed: projectFileParsed } = await fnetYaml({
+  const { raw: projectFileContent, parsed: projectFileParsed } = await readYaml({
     file: projectFilePath,
     tags
   });
@@ -102,7 +143,7 @@ async function loadProject({ tags, flowsPath }) {
     if (!fs.existsSync(resolvedFlowsPath)) {
       throw new Error(`Flows file not found: ${resolvedFlowsPath}`);
     }
-    const { parsed: flowsParsed } = await fnetYaml({
+    const { parsed: flowsParsed } = await readYaml({
       file: resolvedFlowsPath,
       tags
     });
@@ -110,19 +151,36 @@ async function loadProject({ tags, flowsPath }) {
   } else if (typeof projectFileParsed.flows === 'object') {
     flowsContent = projectFileParsed.flows;
   } else {
-    let defaultFlowsFile = 'flow.main.yaml';
-
-    if (fs.existsSync(path.join(projectDir, 'fnet', 'flows.yaml'))) {
-      defaultFlowsFile = path.join('fnet', 'flows.yaml');
-    }
+    const defaultFlowsFile =
+      DEFAULT_FLOWS_FILES.find(file => fs.existsSync(path.join(projectDir, file))) || 'flow.main.yaml';
 
     const mainFileName = projectFileParsed.main || defaultFlowsFile;
     let projectMainFilePath = path.resolve(projectDir, mainFileName);
+    const found = fs.existsSync(projectMainFilePath);
 
-    if (!fs.existsSync(projectMainFilePath)) {
+    // `flows: src/app.yml` is not read: only an object is, such as the one that
+    // `flows: g::file://./src/app.yml` loads.
+    if (report && typeof projectFileParsed.flows === 'string') {
+      const value = projectFileParsed.flows;
+      const file = value.replace(/^file:\/\//, '').replace(/^\.\//, '');
+      const asFile = `g::file://${file.startsWith('/') ? '' : './'}${file}`;
+      console.warn(
+        `Warning: flows: in ${path.basename(projectFilePath)} is the text "${value}", which is not read as a file. ` +
+        `To load the flows from a file, write "flows: ${asFile}".` +
+        (found ? ` The flows are read from ${mainFileName}.` : '')
+      );
+    }
+
+    if (!found) {
+      if (report) {
+        const looked = projectFileParsed.main
+          ? `${mainFileName}, named by main: in ${path.basename(projectFilePath)}`
+          : DEFAULT_FLOWS_FILES.join(', ');
+        console.warn(`Warning: no flows file found (looked at: ${looked}); building an empty main flow.`);
+      }
       flowsContent = { main: { steps: [] } };
     } else {
-      const { parsed: projectMainFileParsed } = await fnetYaml({
+      const { parsed: projectMainFileParsed } = await readYaml({
         file: projectMainFilePath,
         tags
       });
@@ -148,29 +206,20 @@ async function loadProject({ tags, flowsPath }) {
     runtime: features.runtime
   };
 
-  // Check for targets file
-  let targetsPath = path.resolve(projectDir, 'fnet/targets.yaml');
-  if (fs.existsSync(targetsPath)) {
-    const { raw, parsed } = await fnetYaml({
-      file: targetsPath,
-      tags
-    });
-    const yamlDocument = yaml.parseDocument(raw);
-    project.devops = {
-      filePath: targetsPath,
-      fileContent: raw,
-      yamlDocument,
-      doc: { ...parsed },
-      type: 'workflow.deploy',
-      save: async () => {
-        fs.writeFileSync(project.devops.filePath, yamlDocument.toString());
-      }
-    };
-  }
+  // The deploy targets: targets: in fnet.yml, or fnet/targets.yaml
+  const devops = await loadTargets({
+    projectDir,
+    projectFilePath,
+    projectFileContent,
+    projectFileParsed,
+    tags,
+    type: 'workflow.deploy'
+  });
+  if (devops) project.devops = devops;
 
-  // Check for readme file
-  const readmePath = path.resolve(projectDir, 'readme.md');
-  if (fs.existsSync(readmePath)) {
+  // The readme of the project: readme.md, in any letter case
+  const readmePath = findProjectReadme(projectDir);
+  if (readmePath) {
     const readmeContent = fs.readFileSync(readmePath, 'utf8');
     project.readme = {
       filePath: readmePath,

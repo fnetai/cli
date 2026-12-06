@@ -1,0 +1,27 @@
+$meta:
+  subject: for
+  tags:
+    - loop
+    - short-form
+    - single-step
+  queries:
+    - Can I write a for loop without steps?
+    - What is the short form of a for loop?
+    - How to run a single step for each item?
+
+main:
+  steps:
+    - setup:
+        assign:
+          - names: e::[]
+
+    - collect-names:
+        for:
+          in: e::['Ada', 'Grace', 'Linus']
+          as: name
+          # one step body, written directly in the for
+          assign:
+            - names: e::[...v::names, for::name.toUpperCase()]
+
+    - finish:
+        return: v::names

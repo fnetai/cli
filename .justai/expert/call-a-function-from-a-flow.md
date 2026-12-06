@@ -38,7 +38,7 @@ queries:
 # Call a function from a flow
 
 ```yaml
-# fnet/flows.yaml
+# src/index.yml
 main:
   params:
     - name
@@ -66,6 +66,10 @@ Run `fnet build` once. It finds the call and creates the file:
 export default async (input)=>{
 }
 ```
+
+The build says so: `Note: created src/make-greeting.js for call: make-greeting, as no flow
+and no function has that name.` When the name was meant to be another flow of the file and is
+misspelt, the line is a warning and asks `Did you mean the flow '...'?`
 
 Fill it in:
 

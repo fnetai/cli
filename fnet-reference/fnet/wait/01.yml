@@ -1,0 +1,46 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - parallel
+    - basics
+  queries:
+    - "What do wait and signal do in a flow?"
+    - "How do I hold a step until another step is done?"
+    - "wait: next and signal: next"
+    - "How do two parallel branches meet at one point?"
+  notes:
+    - |
+      wait: next holds a step. The step does its work, then stays where it
+      is until a step somewhere else in the flow gives signal: next. Then
+      it goes on with the step after it. The two usually stand in different
+      branches of a parallel step.
+    - |
+      Both keys are added to an action: here to assign. A step that has
+      only wait, or only signal, does nothing else.
+
+main:
+  steps:
+    - side-by-side:
+        parallel:
+          - kitchen:
+              steps:
+                - plate:
+                    assign:
+                      - order: e::['plated']
+                    wait: next  # held here until the other branch signals
+                - serve:
+                    assign:
+                      - order: e::[...v::order, 'served']
+
+          - floor:
+              steps:
+                - set-table:
+                    sleep: 100
+                    assign:
+                      - order: e::[...v::order, 'table set']
+                    signal: next  # releases the step that waits
+
+    - finish:
+        return: v::order  # ["plated", "table set", "served"]

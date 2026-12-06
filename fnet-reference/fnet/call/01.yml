@@ -1,0 +1,24 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - use
+    - javascript
+    - result
+  queries:
+    - How to call a JavaScript function from a flow?
+    - What is call in flownet?
+    - How to read the result of a call?
+
+main:
+  steps:
+    - find-max:
+        call: use:e::Math.max
+        args:  # a list: each item is one argument
+          - 3
+          - 42
+          - 7
+        result: max
+
+    - finish:
+        return: v::max

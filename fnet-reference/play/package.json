@@ -1,0 +1,10 @@
+{
+  "name": "fnet-reference-play",
+  "private": true,
+  "type": "module",
+  "description": "Plays the app of a reference flow in a DOM: the screens of its forms, typing and clicking.",
+  "dependencies": {
+    "jsdom": "^31",
+    "yaml": "^2"
+  }
+}

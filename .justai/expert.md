@@ -7,8 +7,8 @@ tags:
 
 summary: |
   The index for the Flownet CLI repo (`fnetai/cli`, package `@fnet/cli`) and the place where
-  the first questions about Flownet are answered. Every document is short and answers one
-  question. Each line below names one document and what it holds.
+  the first questions about Flownet are answered. Every document but the reference is short
+  and answers one question. Each line below names one document and what it holds.
 
 queries:
   # Questions
@@ -35,8 +35,9 @@ queries:
 `fnetai/cli` is the home of `@fnet/cli`, the tool Flownet is used through. It is also where
 Flownet introduces itself.
 
-Every document here is short and answers one question. The examples were run with the Flownet
-CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
+Every document here is short and answers one question, except the reference near the end. The
+examples were run with the Flownet CLI 1.28.0, in projects made with `fnode create` and
+`fnet create`.
 
 ## What Flownet is
 
@@ -50,6 +51,7 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `is-flownet-a-scaffolding-tool.md` | generated on every build, not once |
 | `why-templates-matter-for-ai-agents.md` | determinism, verification, speed, tokens, small and local models |
 | `what-is-a-reference-core.md` | a Core without Layers, and why it moves to another language |
+| `why-is-a-unit-of-software-built-as-a-flow-or-a-node.md` | the flow as the index of a unit: fast understanding, right operation |
 | `who-is-flownet-for.md` | developers and agents |
 | `what-one-function-becomes-after-a-build.md` | library, command line, HTTP, MCP from one function |
 | `is-flownet-built-with-flownet.md` | the nodes the CLI itself runs on |
@@ -84,11 +86,15 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | Document | Holds |
 | --- | --- |
 | `which-files-of-a-flownet-project-do-i-write.md` | the layout of a node and a flow project |
+| `what-does-create-write-into-a-new-project.md` | the files and steps of `create`, its options, the `.vscode` folder |
+| `update-the-files-of-an-existing-project.md` | `project -u`: missing template files, never an overwrite |
 | `what-is-the-workspace-folder.md` | the generated folder and its contents |
 | `what-is-the-workspace-folder-for.md` | its two jobs, and why it is apart from your files |
 | `is-it-safe-to-delete-the-workspace-folder.md` | why a delete loses nothing, what a rebuild restores |
 | `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
+| `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
+| `what-is-in-the-readme-of-a-published-package.md` | the parts of the package readme, and why its file is `README.md` |
 
 ## The first node
 
@@ -108,7 +114,31 @@ CLI 1.26.1, in projects made with `fnode create` and `fnet create`.
 | `call-a-function-from-a-flow.md` | `call`, `args`, `result`, `params` |
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
-| `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn` |
+| `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn`, where the diagram goes, `features.bpmn.dir` |
+| `what-do-the-warnings-of-fnet-build-mean.md` | each `Warning:` line of the build, and what to change |
+
+## The steps of a flow
+
+| Document | Holds |
+| --- | --- |
+| `what-does-return-do-in-a-flow.md` | `return`: the result of a flow, and where it goes |
+| `what-can-a-flow-return.md` | the values `return` takes |
+| `does-return-end-the-whole-flow.md` | `return` in loops, branches, called flows, `parallel`, modules |
+| `return-in-the-same-step-as-another-action.md` | `assign` or `call` together with `return` |
+| `read-the-value-a-called-flow-returned.md` | `result?.value` |
+| `keep-a-flow-in-a-file-of-its-own.md` | `call: <name>` runs `src/<name>.yml`; when the file is used and when it is not |
+| `what-does-a-flow-give-back-without-return.md` | a flow with no `return` |
+
+## The reference
+
+Long documents instead of many short ones: the whole of a subject in one place, for
+questions the short documents do not answer yet.
+
+| Document | Holds |
+| --- | --- |
+| `reference/flows.md` | flows: the flows file, params, steps and their keys, expressions, the order a step runs in, `next`, `return`, errors, building, the known limits |
+| `reference/forms.md` | the form step: what a form gets, how the step waits, `m::` functions, `f::`; the `main`, `cli` and `app` flows of a project; a server and its app in one project |
+| `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
 
 ## Writing knowledge for Flownet
 

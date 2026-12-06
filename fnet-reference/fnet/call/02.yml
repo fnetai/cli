@@ -1,0 +1,22 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - src
+    - local-function
+    - args
+  queries:
+    - How to call my own function from a flow?
+    - Where does the flow look for a called function?
+    - How to pass arguments to a function in src?
+
+main:
+  steps:
+    - greet:
+        call: make-greeting  # the default export of src/make-greeting.js
+        args:  # an object: the function gets it as one argument
+          name: Flownet
+        result: greeting
+
+    - finish:
+        return: v::greeting

@@ -1,0 +1,51 @@
+$meta:
+  subject: expression
+  tags:
+    - expression
+    - e
+    - multiline
+    - literal-block
+    - folded
+  queries:
+    - "How do I write a long e:: expression on several lines?"
+    - "Can an e:: expression span lines?"
+    - "| block e:: expression"
+    - "Split a long e:: expression over lines"
+  notes:
+    - |
+      A long expression can be written over several lines in a | block, with
+      any indentation, as in JavaScript. >- works too: it folds the lines into
+      one. Before 1.28.0, a line break between the parts of an expression
+      broke the build (fnetai/cli#13), so only >- with every line at the same
+      indentation worked; that form still works.
+    - |
+      The lines of a | block can end with a // comment, as in JavaScript.
+      A >- block cannot: it folds the lines into one, and the comment would
+      take the rest of the expression with it.
+
+main:
+  params:
+    - items:
+        - price: 10
+          qty: 2
+        - price: 5
+          qty: 3
+  steps:
+    - totals:
+        assign:
+          - total: |
+              e::v.items
+                .map(i => i.price * i.qty)
+                .reduce((a, b) => a + b, 0)
+          - commented: |
+              e::v.items.reduce( // the sum of the quantities
+                (sum, i) => sum + i.qty, // one item at a time
+                0
+              ) + ' pieces'
+          - folded: >-
+              e::v.items
+              .map(i => i.qty)
+              .reduce((a, b) => a + b, 0)
+
+    - finish:
+        return: "e::({ total: v.total, commented: v.commented, folded: v.folded })"

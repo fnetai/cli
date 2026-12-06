@@ -1,0 +1,50 @@
+$meta:
+  subject: flow
+  tags:
+    - flow
+    - cli
+    - main
+    - entry
+  queries:
+    - "Which flow does fnet cli run?"
+    - "What is the cli flow?"
+    - "Run a different flow on the command line than in the library"
+    - "cli flow and main flow"
+    - "Can a flow call main?"
+  notes:
+    - |
+      When a flows file has a flow named cli, the command line program runs
+      it instead of main. The library entry still runs main.
+
+      main and cli share their work through a third flow. A flow cannot call
+      main itself: call: main looks for a function src/main.js, and the build
+      creates an empty one when it is missing.
+
+main:
+  params:
+    - name: world
+  steps:
+    - greet:
+        call: greeting
+        args:
+          name: v::name
+        return: e::result?.value
+
+cli:
+  params:
+    - name: world
+  steps:
+    - greet:
+        call: greeting
+        args:
+          name: v::name
+        return:
+          greeting: e::result?.value
+          from: the cli flow
+
+greeting:
+  params:
+    - name
+  steps:
+    - build:
+        return: e::`Hello, ${v::name}!`

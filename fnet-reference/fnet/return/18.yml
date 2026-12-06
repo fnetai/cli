@@ -1,0 +1,42 @@
+$meta:
+  subject: return
+  tags:
+    - no-return
+    - parallel
+    - modules
+    - scope
+  queries:
+    - Is a return in a parallel branch the result of the flow?
+    - Is a return in a module the result of the flow?
+    - Why does my flow give nothing back although a branch returned?
+  notes:
+    - |
+      A return inside a parallel branch or a module ends only that branch
+      or module. It is not the result of the flow.
+
+      This flow has no return of its own, so it gives nothing back.
+
+main:
+  steps:
+    - define:
+        modules:
+          double:
+            export: true
+            return: e::input * 2
+
+    - use:
+        call: use:e::m::double
+        args:
+          - 21
+        result: answer  # 42 is here, not in the result of the flow
+
+    - load-all:
+        parallel:
+          - load-users:
+              return: 2
+          - load-products:
+              return: 3
+
+    - last-step:  # no return: the flow gives nothing back
+        assign:
+          - done: true

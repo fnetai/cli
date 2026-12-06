@@ -1,0 +1,38 @@
+$meta:
+  subject: return
+  tags:
+    - retry
+    - own-return
+  queries:
+    - Can a retried step return?
+    - Is the return of a retried step evaluated more than once?
+    - Does a return inside a retried group end the flow?
+  notes:
+    - |
+      retry repeats the whole step, return included. The return runs once,
+      when an attempt succeeds. A return inside the retried group ends the
+      flow like anywhere else.
+
+main:
+  steps:
+    - setup:
+        assign:
+          - attempts: 0
+          - returns: 0
+
+    - flaky:
+        retry: 3
+        steps:
+          - try-once:
+              assign:
+                - attempts: e::v::attempts + 1
+          - fail-first:
+              if::e::v::attempts < 2:
+                raise: Not yet!
+          - done:
+              return:
+                attempts: v::attempts  # Should be 2
+                returns: e::v::returns + 1  # Should be 1
+
+    - unreachable:
+        return: Never reached!

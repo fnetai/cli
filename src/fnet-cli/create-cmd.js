@@ -8,6 +8,7 @@ import fnetRender from '@flownet/lib-render-templates-dir';
 import fnetShellJs from '@fnet/shelljs';
 import which from '../builder/which.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
+import { renderVscodeFiles, opensEditor } from '../utils/project-files.js';
 
 /**
  * Command configuration
@@ -23,9 +24,13 @@ const command = {
       })
       .option('vscode', {
         type: 'boolean',
-        default: true,
         alias: 'vs',
-        describe: 'Open in VS Code after creation'
+        describe: 'Open in VS Code after creation (default: only in an interactive terminal)'
+      })
+      .option('vscode-files', {
+        type: 'boolean',
+        default: false,
+        describe: 'Write the .vscode folder (launch.json, tasks.json)'
       })
       .option('runtime', {
         type: 'string',
@@ -67,6 +72,8 @@ const command = {
         platform: os.platform()
       });
 
+      if (argv.vscodeFiles) await renderVscodeFiles({ kind: 'fnet', outDir, context: argv });
+
       if (argv.build) {
         let shellResult = await fnetShellJs(`fnet build`, { cwd: outDir });
         if (shellResult.code !== 0) throw new Error('Failed to build project.');
@@ -77,7 +84,7 @@ const command = {
         if (shellResult.code !== 0) throw new Error('Failed to initialize git.');
       }
 
-      if (argv.vscode && which('code')) {
+      if (opensEditor(argv.vscode) && which('code')) {
         let shellResult = await fnetShellJs(`cd ${outDir} && code .`);
         if (shellResult.code !== 0) throw new Error('Failed to open vscode.');
       }

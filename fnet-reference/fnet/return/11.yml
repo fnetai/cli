@@ -1,0 +1,24 @@
+$meta:
+  subject: return
+  tags:
+    - for
+    - loop
+    - early-exit
+  queries:
+    - Can I return from inside a for loop?
+    - How to stop a loop when I found what I was looking for?
+    - Does return in a loop end the loop or the flow?
+
+main:
+  steps:
+    - find-first-large:
+        for:
+          in: e::[3, 8, 12, 20]
+          as: number
+          steps:
+            - check:
+                if::e::for::number > 10:
+                  return: for::number  # ends the loop and the flow: 20 is never checked
+
+    - not-found:  # runs only when the loop ends without a return
+        return: none

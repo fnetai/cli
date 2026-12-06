@@ -1,0 +1,51 @@
+$meta:
+  subject: output
+  tags:
+    - output
+    - input
+    - steps
+    - group
+    - modifiers
+  queries:
+    - "Does the output of the last step in a group reach the step after the group?"
+    - "output from inside a group of steps"
+    - "Which output wins, the one of the group or the one of its last step?"
+    - "Pass a value out of an if branch to the next step"
+  notes:
+    - |
+      The output of the last step inside a group, an if branch or a try goes
+      on to the step after it, also when the step that contains it has an
+      assign of its own. When that step has its own output, the next step
+      reads that one.
+    - |
+      Before 1.28.0 the assign and the output of such a step were skipped
+      when another step followed (fnetai/cli#17).
+
+main:
+  steps:
+    - load:
+        steps:
+          - read:
+              output: e::['pen', 'ink', 'pad']  # the last step of the group
+        assign:
+          - loaded: true
+
+    - count:  # input is the output of read
+        if::e::input.length > 2:
+          output: e::`${input.length} items, many`
+        else:
+          output: e::`${input.length} items, few`
+        assign:
+          - counted: true
+
+    - wrap:  # input is the output of the branch that ran
+        steps:
+          - inner:
+              output: e::input.toUpperCase()
+        output: e::`[${input}]`  # the group's own output goes on; its input is what count passed
+
+    - finish:
+        return:  # { text: "[3 items, many]", loaded: true, counted: true }
+          text: e::input
+          loaded: v::loaded
+          counted: v::counted
