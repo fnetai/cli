@@ -20,8 +20,8 @@
         "@fnet/key-value-transformer": "^0.1.4",
         "@fnet/npm-list-versions": "^0.1.35",
         "@fnet/npm-pick-versions": "^0.1.14",
-        "@fnet/object-from-schema": "^0.1.25",
-        "@fnet/prompt": "^0.2.16",
+        "@fnet/object-from-schema": "^0.1.26",
+        "@fnet/prompt": "^0.2.17",
         "@fnet/rollup-plugin-delete": "^0.1.10",
         "@fnet/service": "^0.1.9",
         "@fnet/shell-flow": "^0.4.2",
@@ -209,9 +209,9 @@
 
     "@fnet/npm-pick-versions": ["@fnet/npm-pick-versions@0.1.14", "", { "dependencies": { "@fnet/args": "^0.1", "@fnet/npm-list-versions": "^0.1" }, "bin": { "fnet-npm-pick-versions": "dist/cli/esm/index.js", "lib-pick-npm-versions": "dist/cli/esm/index.js" } }, "sha512-Gw+wRZgTaAu3etSzklSeAxmLufotpAzJpENb+h6SUf2hbYq9AtE+95sfu2VppkX19r3PT3dKJBEnbNI9kbp5mw=="],
 
-    "@fnet/object-from-schema": ["@fnet/object-from-schema@0.1.25", "", { "dependencies": { "@fnet/args": "^0.1", "@fnet/prompt": "^0.2", "@fnet/yaml": "^0.1", "yaml": "^2.7" }, "bin": { "fnet-object-from-schema": "dist/cli/esm/index.js" } }, "sha512-VOZz0hYh0pZYKfXK1pi00IWfsf8pHWjWK4JYr3wamXY8z61bG8P5x345NwopV6ggHKaXwUeSIShMeiXhUCbocA=="],
+    "@fnet/object-from-schema": ["@fnet/object-from-schema@0.1.26", "", { "dependencies": { "@fnet/args": "^0.1", "@fnet/prompt": "^0.2", "@fnet/yaml": "^0.1", "yaml": "^2.7" }, "bin": { "fnet-object-from-schema": "dist/cli/esm/index.js" } }, "sha512-fiwcvzOXiviaIphEhNJwi2hGUE5heaUjjaxlMoDBe94xrRKi3CAxthWDm+WZrxVbOewlT8uYuy5Z2vGaean8sg=="],
 
-    "@fnet/prompt": ["@fnet/prompt@0.2.16", "", { "dependencies": { "@fnet/args": "^0.1", "enquirer": "^2.4" } }, "sha512-On4pWyDu4n/Ku5v+/XMamlSrDY3Zh+srSyVGHoj2JvZNXm9usn19G2ATxb3CAHttmWf4lP3mY63fgnmyfxuEQg=="],
+    "@fnet/prompt": ["@fnet/prompt@0.2.17", "", { "dependencies": { "@fnet/args": "^0.1", "enquirer": "^2.4" }, "bin": { "prompt": "dist/cli/esm/index.js" } }, "sha512-NN8ExVkcSUUSFOBAe9WW3YaIphsBg4YRQslzjre+CvSS3kimMjxh8A8NtvUxMMZWDIlTJ9fMr8WeeoRwXp8waQ=="],
 
     "@fnet/rollup-plugin-delete": ["@fnet/rollup-plugin-delete@0.1.10", "", { "dependencies": { "del": "^8.0" } }, "sha512-P4Ntl/QeUfkGWaDzx/oOHvRpG/mnS14ksyZBu2A5ntwaq0SsH3WkjTJ1moKUgPnRmelJsYCa2rSf+up/R73KXQ=="],
 
@@ -1043,10 +1043,6 @@
 
     "@fnet/npm-list-versions/semver": ["semver@7.7.1", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-hlq8tAfn0m/61p4BVRcPzIGr6LKiMwo4VM6dGi6pt4qcRkmNzTcWq6eCEjEh+qXjkMDvPlOFFSGwQjoEa6gyMA=="],
 
-    "@fnet/object-from-schema/@fnet/yaml": ["@fnet/yaml@0.1.39", "", { "dependencies": { "@fnet/expression": "^0.1", "get-value": "^4.0", "yaml": "^2.7" } }, "sha512-oZ921PlPEG2rtjdJHFAWEcm44yRq4L9jAsppe5/L8s8Lp1uT9I1Xlcrh+lQnOx/r6p/t7Zoic/+NMmSEcolIYQ=="],
-
-    "@fnet/object-from-schema/yaml": ["yaml@2.7.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-10ULxpnOCQXxJvBgxsn9ptjq6uviG/htZKk9veJGhlqn3w/DxQ631zFF+nlQXLwmImeS5amR2dl2U8sg6U9jsQ=="],
-
     "@fnet/shell-flow/nanoid": ["nanoid@5.1.11", "", { "bin": { "nanoid": "bin/nanoid.js" } }, "sha512-v+KEsUv2ps74PaSKv0gHTxTCgMXOIfBEbaqa6w6ISIGC7ZsvHN4N9oJ8d4cmf0n5oTzQz2SLmThbQWhjd/8eKg=="],
 
     "@fnet/yaml/get-value": ["get-value@4.0.1", "", {}, "sha512-QTDzwunK3V+VlJJlL0BlCzebAaE8OSlUC+UVd80PiekTw1gpzQSb3cfEQB2LYFWr1lbWfbdqL4pjAoJDPCLxhQ=="],
@@ -1136,10 +1132,6 @@
     "@aws-crypto/sha256-browser/@smithy/util-utf8/@smithy/util-buffer-from": ["@smithy/util-buffer-from@2.2.0", "", { "dependencies": { "@smithy/is-array-buffer": "^2.2.0", "tslib": "^2.6.2" } }, "sha512-IJdWBbTcMQ6DA0gdNhh/BwrLkDR+ADW5Kr1aZmd4k3DIF6ezMV4R2NIAmT08wQJ3yUK82thHWmC/TnK/wpMMIA=="],
 
     "@aws-crypto/util/@smithy/util-utf8/@smithy/util-buffer-from": ["@smithy/util-buffer-from@2.2.0", "", { "dependencies": { "@smithy/is-array-buffer": "^2.2.0", "tslib": "^2.6.2" } }, "sha512-IJdWBbTcMQ6DA0gdNhh/BwrLkDR+ADW5Kr1aZmd4k3DIF6ezMV4R2NIAmT08wQJ3yUK82thHWmC/TnK/wpMMIA=="],
-
-    "@fnet/object-from-schema/@fnet/yaml/@fnet/expression": ["@fnet/expression@0.1.29", "", {}, "sha512-06S/BUPjdcZU8IqvufTXhxzJZjlQ6i99eLECSaVkH3HUjebSxJYViQPrg/SLXF0WkxWJ7TY9q4rYmtgLTozyAw=="],
-
-    "@fnet/object-from-schema/@fnet/yaml/get-value": ["get-value@4.0.1", "", {}, "sha512-QTDzwunK3V+VlJJlL0BlCzebAaE8OSlUC+UVd80PiekTw1gpzQSb3cfEQB2LYFWr1lbWfbdqL4pjAoJDPCLxhQ=="],
 
     "@isaacs/cliui/string-width/emoji-regex": ["emoji-regex@9.2.2", "", {}, "sha512-L18DaJsXSUk2+42pv8mLs5jJT2hqFkFE4j21wOmgbUqsZ2hL72NsUU785g9RXgo3s0ZNgVl42TiHp3ZtOv/Vyg=="],
 
