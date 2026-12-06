@@ -36,6 +36,8 @@ queries:
   - "Warning: flows: in fnet.yml is the text, which is not read as a file"
   - "Warning: step has an assign that is not a list"
   - "Warning: step has next, but no step with that name can be reached"
+  - "Warning: form shows src/x.js, which holds an empty function and not a form"
+  - "Note: created src/x.js for form: x, as no form has that name"
   - "fnet build succeeded but my step did not run"
 ---
 
@@ -61,11 +63,17 @@ and 'steps' is ignored. A step does one thing: write the other as a step of its 
 | `step ... has next: "x", but no step with that name can be reached` | a `next` to a step outside its reach | name a step of the same list or of a containing one |
 | `no flows file found (looked at: ...)` | no flows where the CLI looks; an empty `main` is built | create the file, or point `flows:` at it |
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
+| `form: x shows src/x.js, which holds an empty function and not a form` | a form step names a file that an earlier build created for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; when a `call:` names the same file, give the form or the function another name |
 
 One line starts with `Note:` instead. `Note: created src/x.js for call: x` says that the
 build made an empty function, because no flow and no function has that name. That is how a
 new function starts, so it is not a warning. It becomes one when the name is close to a flow
 of the file (`Did you mean the flow '...'?`), is `main`, or is a flow with `enabled: false`.
+
+For a form step the note is `Note: created src/x.js for form: x, as no form has that name`.
+The file it made is not an empty function but a small React component: it shows its own
+path, the names of the props the step gave it, and a `Next` button that lets the step go on.
+So a flow of forms can be walked through before any form is written.
 
 An error is different: the build stops, and nothing is built. `Step /main/x has no action`
 and `The flows file has no 'main' flow` are errors.
