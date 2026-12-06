@@ -1,0 +1,110 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - group
+    - panes
+    - mount
+    - form-group
+    - ux
+  queries:
+    - "How do I show two flows side by side with a published form?"
+    - "panes of @fnet/form-group in a flow"
+    - "How do I build a screen with panes without writing a form?"
+    - "What does a form with panes give back to the flow?"
+  notes:
+    - |
+      Two flows side by side with the published form @fnet/form-group:
+      panes is a list, and each pane has a name, a title, the words it
+      says when it is done, and a piece of the flow (m::flow).
+    - |
+      The panes go their own way. Here the second is answered first. A
+      pane whose flow returned says Noted, and when both have returned
+      the form answers with what each returned, by the name of its pane.
+    - |
+      form/15 does the same with a form of the project (src/panes.js).
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/form-group 0.1.1 or
+      later.
+  play:
+    entry: library
+    steps:
+      - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Tea or coffee? | A | Tea | B | Coffee | OK | press Enter ↵"
+      - click: Coffee
+      - click: "[data-pane=drink] button"
+      - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Noted."
+      - click: In the garden
+      - click: "[data-pane=table] button"
+      - type: "4"
+        into: "[data-pane=table] .asya-field"
+      - click: "[data-pane=table] button"
+      - returns:
+          table:
+            place: In the garden
+            guests: 4
+          drink: Coffee
+
+main:
+  steps:
+    - booking:
+        form: npm:@fnet/form-group
+        props:
+          title: A table for tonight
+          panes:
+            - name: table
+              title: The table
+              done: Noted.
+              m::flow:
+                call: table
+                return: e::result?.value
+            - name: drink
+              title: The first drink
+              done: Noted.
+              m::flow:
+                call: drink
+                return: e::result?.value
+        result: booking
+
+    - done:
+        return: v::booking
+
+table:
+  steps:
+    - place:
+        form: npm:@fnet/form-choice
+        props:
+          title: Where would you like to sit?
+          input:
+            options: [By the window, In the garden]
+            required: true
+        result: place
+
+    - guests:
+        form: npm:@fnet/form-text
+        props:
+          title: How many guests?
+          input:
+            type: number
+            integer: true
+            min: 1
+            required: true
+        result: guests
+
+    - end:
+        return:
+          place: v::place
+          guests: v::guests
+
+drink:
+  steps:
+    - kind:
+        form: npm:@fnet/form-choice
+        props:
+          title: Tea or coffee?
+          input:
+            options: [Tea, Coffee]
+            required: true
+        result: kind
+
+    - end:
+        return: v::kind

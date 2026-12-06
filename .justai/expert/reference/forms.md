@@ -305,6 +305,7 @@ in its repo, and all of them send their answer with `actionAnswer`:
 | `npm:@fnet/form-auto-complete` | a question answered by picking from a long list (a country, a year), found by typing |
 | `npm:@fnet/form-rating` | a question answered with a rating: so many stars out of five |
 | `npm:@fnet/form-net-promote-score` | a question answered with a number on a scale: the Net Promoter Score question as it comes, any opinion scale with `min`, `max`, `labels` |
+| `npm:@fnet/form-group` | a screen that keeps its title while a group of questions, a flow, runs under it; with `panes`, several flows side by side. Its answer is what the flow inside returned |
 
 They are the frame of a screen, `@fnet/react-layout-asya`, with one thing in it. A form of a
 project that uses the same frame looks like them and sends its answer the same way (see the
@@ -426,6 +427,11 @@ Nothing new is written in the flow. The piece is given to the form as a function
 written as `m::<name>`, and what makes it a mount is the form: it gives the function to
 `Mount`.
 
+**A form for it is published:** `npm:@fnet/form-group` takes the piece as `m::flow` (or
+several in `panes`) and needs no form in the project (`form/17.yml`, `form/18.yml`; its
+reference is in `fnetai/form-group`). What follows shows what such a form is made of, with
+a form of the project.
+
 ```yaml
 main:
   steps:
@@ -518,7 +524,8 @@ button of a form, a callback) it runs as before, with the screen of the flow. Th
 
 Reference: `form/13.yml` (a shell around two questions), `form/14.yml` (a mounted piece
 that goes on to a step of the flow around it), `form/15.yml` (two flows side by side),
-`form/16.yml` (a mounted piece that shows its form again).
+`form/16.yml` (a mounted piece that shows its form again), `form/17.yml` and `form/18.yml`
+(the same as 13 and 15 with the published `@fnet/form-group`).
 
 ## The flows a project is entered through
 
@@ -784,6 +791,8 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/14.yml` | a mounted piece of flow that leaves with `next:`; the form that answers late does not release the step after |
 | `form/15.yml` | two flows mounted side by side in one form of the project (`src/panes.js`), answered in any order; the answer of the form holds what each returned |
 | `form/16.yml` | a mounted piece of flow that jumps back to its form step until it has two names; the form is shown again and is not ended by the late answer of its earlier showing |
+| `form/17.yml` | `@fnet/form-group`: a group of questions under one heading, with a question inside that is asked only after a low rating; the answers of the group as one result |
+| `form/18.yml` | `@fnet/form-group` with `panes`: two flows side by side, the second answered first |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 
@@ -797,8 +806,9 @@ form (`result:`, `actionAnswer`, `form/06` to `09`) with the CLI on `main` after
 `@fnet/form-dialog` 0.2.11, `@fnet/react-layout-asya` 0.2.3,
 `@fnet/react-app` 0.1.22 and `@fnet/react-app-state` 0.1.26; the mount (`form/13` to
 `form/16`) with the CLI on `main` after 1.28.0, `@fnet/react-app` 0.1.24 and
-`@fnet/react-layout-asya` 0.2.4. All sixteen form flows and the two flows with an app play
-with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
+`@fnet/react-layout-asya` 0.2.4; the published group (`form/17`, `form/18`) with
+`@fnet/form-group` 0.1.1 and `@fnet/react-layout-asya` 0.2.5. All eighteen form flows and the
+two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
 browser; `form/15.yml` was also gone through by hand in Chrome, from `dist/app/esm` served
 on a local port (the panes go on one by one, nothing on the console). `fnet app` was read from the
 `package.json` the build writes, not run.
