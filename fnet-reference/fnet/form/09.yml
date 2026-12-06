@@ -1,0 +1,99 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - form-text
+    - form-dialog
+    - result
+    - question
+    - required
+    - number
+    - typeform
+    - ux
+  queries:
+    - "How do I build a form with several questions as a flow?"
+    - "How do I ask for a text and a number in a flow and use the answers?"
+    - "How do I make an answer required in a flow form?"
+    - "Build a survey with a welcome screen, questions and a thank you screen"
+    - "form: npm:@fnet/form-text with result"
+    - "What does a Typeform-like form look like in Flownet?"
+  notes:
+    - |
+      A form of several screens is a flow: each screen is a step, and
+      the order of the steps is the order of the screens. Here a welcome,
+      two questions and a thank you.
+    - |
+      @fnet/form-dialog is a screen that says something. @fnet/form-text
+      is a question answered by typing; what is typed is the result of
+      the step (result:). input.type says the kind of answer: with
+      number the result is a number, here 36 and not "36".
+    - |
+      A required answer cannot be sent empty: the form says "Please fill
+      this in." and stays. The second question uses the first answer in
+      its title.
+    - |
+      The answers are variables of the flow, so the flow can do with them
+      what any flow can: here it returns them when the last button is
+      clicked.
+    - |
+      Needs the Flownet CLI after 1.28.0, @fnet/form-text 0.2.12 and
+      @fnet/form-dialog 0.2.11 or later.
+  play:
+    entry: library
+    steps:
+      - screen: "Tell us about yourself | Two short questions. | Start"
+      - click: Start
+      - screen: "What should we call you? | OK | press Enter ↵"
+      - click: OK
+      - screen: "What should we call you? | Please fill this in. | OK | press Enter ↵"
+      - type: Ada
+        into: ".asya-field"
+      - click: OK
+      - screen: "How old are you, Ada? | OK | press Enter ↵"
+      - type: "36"
+        into: ".asya-field"
+      - click: OK
+      - screen: "Thank you, Ada | Done"
+      - click: Done
+      - returns:
+          name: Ada
+          age: 36
+
+main:
+  steps:
+    - welcome:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Tell us about yourself
+          description: Two short questions.
+          controls:
+            - title: Start
+
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What should we call you?
+          input:
+            required: true
+        result: name
+
+    - age:
+        form: npm:@fnet/form-text
+        props:
+          title: e::`How old are you, ${v::name}?`
+          input:
+            type: number
+            integer: true
+            min: 0
+            max: 120
+        result: age
+
+    - thanks:
+        form: npm:@fnet/form-dialog
+        props:
+          title: e::`Thank you, ${v::name}`
+          controls:
+            - title: Done
+        return:
+          name: v::name
+          age: v::age

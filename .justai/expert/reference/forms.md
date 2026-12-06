@@ -31,6 +31,8 @@ queries:
   - "What is result on a form step?"
   - "What is actionAnswer in a form?"
   - "What is e::result in a form step?"
+  - "How do I build a survey like Typeform as a flow?"
+  - "Which forms does Flownet have?"
   - "What is m:: in the props of a form?"
   - "What is f:: in a flow?"
   - "When are the props of a form worked out?"
@@ -258,6 +260,20 @@ expression there can fail (`e::result.last` when there was no answer). It fails 
 `try` around the step catches it, and without one the flow ends with the error. Until the
 CLI 1.28.0 such an error was not caught and the flow did not end; the same held for any
 step that waits (`wait: next`). Reference: `form/08.yml`.
+
+### The forms of Flownet
+
+A form does not have to be written. These are published, each with a reference of its own
+in its repo, and all of them send their answer with `actionAnswer`:
+
+| Form | Is |
+| --- | --- |
+| `npm:@fnet/form-dialog` | a screen that says something: a welcome, a statement, the end |
+| `npm:@fnet/form-text` | a question answered by typing: text, lines, email, web address, phone, number, day (`input.type`), with `required` and checks |
+
+They are the frame of a screen, `@fnet/react-layout-asya`, with one thing in it. A form of a
+project that uses the same frame looks like them and sends its answer the same way (see the
+reference of the frame, "A screen that asks"). Reference: `form/09.yml`.
 
 ## The functions of a form: `m::`
 
@@ -601,6 +617,7 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/06.yml` | `result:` on a form step and `actionAnswer` in the form: two questions, two variables |
 | `form/07.yml` | `e::result` in `output:` and `return:`, `result:` as a list, an answer that is an object |
 | `form/08.yml` | a form that is skipped leaves the variable as it was; an error in a form step is caught by `try` |
+| `form/09.yml` | a small survey with the forms of Flownet: a welcome (`@fnet/form-dialog`), a required text and a number (`@fnet/form-text`), a thank you; the answers returned |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 
@@ -608,7 +625,10 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 
 The Flownet CLI 1.28.0 with Bun 1.4.5, `@fnet/form-dialog` 0.2.10, `@fnet/react-app` 0.1.21,
 `@fnet/node-express` 0.3.8, `@fnet/fetch` 0.2.2 and `@fnet/prompt` 0.2.16; the answer of a
-form (`result:`, `actionAnswer`, `form/06` to `08`) with the CLI on `main` after 1.28.0. The screens were
+form (`result:`, `actionAnswer`, `form/06` to `09`) with the CLI on `main` after 1.28.0,
+`@fnet/form-text` 0.2.12, `@fnet/form-dialog` 0.2.11, `@fnet/react-layout-asya` 0.2.3,
+`@fnet/react-app` 0.1.22 and `@fnet/react-app-state` 0.1.26. All nine form flows and the two
+flows with an app play with these. The screens were
 played in a DOM (jsdom 31) inside one process, not in a browser. `fnet app` was read from the
 `package.json` the build writes, not run.
 
