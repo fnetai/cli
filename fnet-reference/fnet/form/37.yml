@@ -1,0 +1,133 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - history
+    - browser
+    - features
+    - ux
+    - phone
+  queries:
+    - "How do I make the back button of the browser go back one question in a flow?"
+    - "How do I make the swipe back of a phone go to the form before?"
+    - "Why does the back button of the browser leave my flow instead of going back a screen?"
+    - "What does features history true on a flow do?"
+    - "Does the forward button of the browser work in a flow of forms?"
+    - "What happens to what I typed when I go back with the browser?"
+    - "features: history: true"
+  notes:
+    - |
+      features: history: true on the flow that is the page: the back of the
+      browser, and the swipe back of a phone, lead the way back of the flow
+      (features: back: true), one screen for each press. Without it the
+      back of the browser leaves the page, whatever screen is shown.
+    - |
+      Each screen that comes going on, and has a way back, adds an entry to
+      the history of the browser, at the same address. Going back in the
+      browser takes one off and presses the arrow of the screen for the
+      person: what was typed and not sent goes with it, as with the arrow.
+      Here Lon is typed, the person goes back in the browser and on again,
+      and Lon is there.
+    - |
+      The arrow and the browser stay together: after the arrow, the browser
+      has one entry less. Forward in the browser leads nowhere, since a
+      screen is reached by answering the one before; the browser is put
+      back where it was.
+    - |
+      Where the flow has no way back (the first screen, or after
+      back: false), the back of the browser leaves the page, as it does
+      without a flow. Here the last screen closes the way: there is nothing
+      to go back to after the answers are in.
+    - |
+      Needs the Flownet CLI after 1.28.0, @fnet/react-app 0.1.27 and
+      @fnet/react-layout-asya 0.2.8 or later.
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Where do you live, Ada? | OK | press Enter ↵"
+      - type: Lon
+        into: .asya-field
+      - browser: back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - there: ".asya-column[data-arrived='back']"
+      - field: Ada
+        of: .asya-field
+      - browser: forward
+      - screen: "What is your name? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Where do you live, Ada? | OK | press Enter ↵"
+      - field: Lon
+        of: .asya-field
+      - type: London
+        into: .asya-field
+      - click: OK
+      - screen: "What do you do? | OK | press Enter ↵"
+      - click: Back
+      - screen: "Where do you live, Ada? | OK | press Enter ↵"
+      - browser: back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Where do you live, Ada? | OK | press Enter ↵"
+      - click: OK
+      - screen: "What do you do? | OK | press Enter ↵"
+      - type: Engineer
+        into: .asya-field
+      - click: OK
+      - screen: "Thank you, Ada | Done"
+      - gone: .asya-back
+      - browser: back
+      - screen: "Thank you, Ada | Done"
+      - click: Done
+      - returns:
+          name: Ada
+          city: London
+          job: Engineer
+
+main:
+  features:
+    back: true
+    history: true
+    progress: dots
+    transition: push
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+          input:
+            required: true
+        result: name
+
+    - city:
+        form: npm:@fnet/form-text
+        props:
+          title: e::`Where do you live, ${v::name}?`
+          input:
+            required: true
+        result: city
+
+    - job:
+        form: npm:@fnet/form-text
+        props:
+          title: What do you do?
+        result: job
+
+    - thanks:
+        form: npm:@fnet/form-dialog
+        props:
+          title: e::`Thank you, ${v::name}`
+          progress: 1
+          controls:
+            - title: Done
+        back: false
+
+    - finish:
+        return:
+          name: v::name
+          city: v::city
+          job: v::job
