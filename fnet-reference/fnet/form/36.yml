@@ -1,0 +1,185 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - transition
+    - progress
+    - ux
+    - gallery
+    - expression
+  queries:
+    - "Where can I see every transition between forms that Flownet has?"
+    - "Where can I try the kinds of progress a flow of forms can show?"
+    - "How do I choose the transition of a form while the flow runs?"
+    - "How do I say the progress of a form step by hand, as a step among steps?"
+    - "Can the transition of a form be an expression?"
+    - "transition: e::v::how"
+    - "progress: { step, of, kind }"
+  notes:
+    - |
+      A gallery to look at in a browser: pick how the screens change and
+      how the flow says how far, answer four short questions to see both,
+      and pick again. Build it (fnet build --ftag form-36) and open
+      .workspace/dist/app/esm/index.html from a web server.
+    - |
+      transition and progress are props of a form, so a step can work them
+      out while the flow runs. Here both come from what the person picked:
+      transition: e::v::how, and progress: e::({ step, of, kind }) with the
+      place said by hand. features: transition and features: progress on a
+      flow write the same props for every form step, with a fixed name and
+      the place counted.
+    - |
+      progress said by hand: a number is a share (0 to 1) and a line that
+      fills; { step, of, kind } is a place among steps, shown as bar,
+      steps, dots, count or ring; { value: 1, of, kind } is every step
+      done.
+    - |
+      Needs the Flownet CLI after 1.28.0, @fnet/react-app 0.1.26 and
+      @fnet/react-layout-asya 0.2.7 or later.
+  play:
+    entry: library
+    steps:
+      - screen: "How should the screens change? | Pick one, then answer four short questions to see it. | A | slide | B | fade | C | push | D | scroll | E | zoom | F | cards | G | flip | H | reveal | I | blur | J | none | OK | press Enter ↵"
+      - click: cards
+      - click: OK
+      - screen: "And how should it say how far? | A | bar | B | steps | C | dots | D | count | E | ring | OK | press Enter ↵"
+      - transition: cards
+      - click: ring
+      - click: OK
+      - screen: "1 | What should we call you? | OK | press Enter ↵"
+      - transition: cards
+      - there: ".asya-progress[data-kind='ring'][aria-valuetext='Step 1 of 4']"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "2 | Where do you live, Ada? | OK | press Enter ↵"
+      - there: ".asya-progress[data-kind='ring'][aria-valuetext='Step 2 of 4']"
+      - click: Back
+      - screen: "1 | What should we call you? | OK | press Enter ↵"
+      - transition: cards back
+      - click: OK
+      - screen: "2 | Where do you live, Ada? | OK | press Enter ↵"
+      - click: OK
+      - screen: "3 | Did you like it? | A | Yes | B | No | OK | press Enter ↵"
+      - click: "Yes"
+      - click: OK
+      - screen: "4 | Anything to add? | OK | press Enter ↵"
+      - click: OK
+      - screen: "That was cards, with a ring | Try another | Enough"
+      - there: ".asya-progress[data-kind='ring'][aria-valuenow='100']"
+      - there: ".asya-ring-tick"
+      - click: Try another
+      - screen: "How should the screens change? | Pick one, then answer four short questions to see it. | A | slide | B | fade | C | push | D | scroll | E | zoom | F | cards | G | flip | H | reveal | I | blur | J | none | OK | press Enter ↵"
+      - transition: cards
+      - click: none
+      - click: OK
+      - screen: "And how should it say how far? | A | bar | B | steps | C | dots | D | count | E | ring | OK | press Enter ↵"
+      - transition: none
+      - click: count
+      - click: OK
+      - screen: "1 | / 4 | What should we call you? | OK | press Enter ↵"
+      - click: OK
+      - screen: "2 | / 4 | Where do you live? | OK | press Enter ↵"
+      - click: OK
+      - click: "No"
+      - click: OK
+      - screen: "4 | / 4 | Anything to add? | OK | press Enter ↵"
+      - click: OK
+      - screen: "4 | / 4 | That was none, with a count | Try another | Enough"
+      - click: Enough
+      - returns:
+          how: none
+          kind: count
+
+main:
+  features:
+    back: true
+  steps:
+    - how:
+        form: npm:@fnet/form-choice
+        props:
+          title: How should the screens change?
+          description: Pick one, then answer four short questions to see it.
+          # Coming here again, the screen comes the way that was picked last.
+          transition: e::v::how ?? 'slide'
+          input:
+            options:
+              - slide
+              - fade
+              - push
+              - scroll
+              - zoom
+              - cards
+              - flip
+              - reveal
+              - blur
+              - none
+            required: true
+        result: how
+
+    - kind:
+        form: npm:@fnet/form-choice
+        props:
+          title: And how should it say how far?
+          transition: e::v::how
+          input:
+            options:
+              - bar
+              - steps
+              - dots
+              - count
+              - ring
+            required: true
+        result: kind
+
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What should we call you?
+          transition: e::v::how
+          progress: "e::({ step: 1, of: 4, kind: v::kind })"
+        result: name
+
+    - city:
+        form: npm:@fnet/form-text
+        props:
+          title: "e::v::name ? `Where do you live, ${v::name}?` : 'Where do you live?'"
+          transition: e::v::how
+          progress: "e::({ step: 2, of: 4, kind: v::kind })"
+        result: city
+
+    - liked:
+        form: npm:@fnet/form-choice
+        props:
+          title: Did you like it?
+          transition: e::v::how
+          progress: "e::({ step: 3, of: 4, kind: v::kind })"
+          input:
+            type: yesno
+        result: liked
+
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything to add?
+          transition: e::v::how
+          progress: "e::({ step: 4, of: 4, kind: v::kind })"
+        result: more
+
+    - seen:
+        form: npm:@fnet/form-dialog
+        props:
+          title: "e::`That was ${v::how}, with ${v::kind === 'bar' ? 'a bar' : v::kind === 'ring' ? 'a ring' : v::kind === 'count' ? 'a count' : v::kind}`"
+          transition: e::v::how
+          progress: "e::({ value: 1, of: 4, kind: v::kind })"
+          controls:
+            - title: Try another
+              m::action:
+                next: how
+            - title: Enough
+        back: false
+
+    - finish:
+        return:
+          how: v::how
+          kind: v::kind

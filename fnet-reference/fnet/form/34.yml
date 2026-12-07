@@ -1,0 +1,126 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - progress
+    - features
+    - ux
+    - steps
+    - dots
+  queries:
+    - "How do I show the progress of a flow as dots instead of a bar?"
+    - "How do I show step 3 of 9 in a flow of forms?"
+    - "What kinds of progress can a flow of forms show?"
+    - "How do I show the progress of a flow as steps, a count or a ring?"
+    - "How do I make the last screen show that every step is done?"
+    - "features: progress: dots"
+    - "features: progress: steps | dots | count | ring"
+  notes:
+    - |
+      features: progress on a flow takes true or a kind. true is a line
+      that fills (a share). A kind says the place among the steps and how
+      to show it: bar (a line), steps (a line in pieces, one for each
+      step), dots (a dot for each step, the one the person is at is
+      longer), count (the words: 2 / 3) or ring (a small ring that closes,
+      with the step in it).
+    - |
+      With a kind each counted form step is given { step, of, kind }
+      instead of a number. The frame of the form (@fnet/react-layout-asya
+      0.2.7 or later) draws it, and says it to a screen reader as
+      "Step 2 of 3". It moves from what the screen before said to its own.
+    - |
+      A form step that writes progress: itself is not counted, as with
+      progress: true. The welcome says progress: false and shows nothing.
+      The last screen says progress: 1: with a kind on the flow that share
+      is shown in the same kind, here as dots with every step behind.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.7
+      or later in the forms.
+  play:
+    entry: library
+    steps:
+      - screen: "A few questions | Start"
+      - progress: none
+      - click: Start
+      - screen: "What is your name? | OK | press Enter ↵"
+      - there: ".asya-progress[data-kind='dots'][aria-valuetext='Step 1 of 3']"
+      - there: ".asya-dots > i[data-now]:nth-child(1)"
+      - progress: 0
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Where do you live? | OK | press Enter ↵"
+      - there: ".asya-progress[data-kind='dots'][aria-valuetext='Step 2 of 3']"
+      - there: ".asya-dots > i[data-now]:nth-child(2)"
+      - there: ".asya-dots > i[data-done]:nth-child(1)"
+      - progress: 33
+      - click: Back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - there: ".asya-progress[aria-valuetext='Step 1 of 3']"
+      - click: OK
+      - screen: "Where do you live? | OK | press Enter ↵"
+      - type: London
+        into: .asya-field
+      - click: OK
+      - screen: "What do you do? | OK | press Enter ↵"
+      - there: ".asya-progress[data-kind='dots'][aria-valuetext='Step 3 of 3']"
+      - progress: 67
+      - type: Engineer
+        into: .asya-field
+      - click: OK
+      - screen: "Thank you, Ada | Done"
+      - there: ".asya-progress[data-kind='dots'][aria-valuenow='100']"
+      - gone: ".asya-dots > i[data-now]"
+      - click: Done
+      - returns:
+          name: Ada
+          city: London
+          job: Engineer
+
+main:
+  features:
+    progress: dots
+    back: true
+  steps:
+    - welcome:
+        form: npm:@fnet/form-dialog
+        props:
+          title: A few questions
+          progress: false
+          controls:
+            - title: Start
+
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+          input:
+            required: true
+        result: name
+
+    - city:
+        form: npm:@fnet/form-text
+        props:
+          title: Where do you live?
+        result: city
+
+    - job:
+        form: npm:@fnet/form-text
+        props:
+          title: What do you do?
+        result: job
+
+    - thanks:
+        form: npm:@fnet/form-dialog
+        props:
+          title: e::`Thank you, ${v::name}`
+          progress: 1
+          controls:
+            - title: Done
+        back: false
+
+    - finish:
+        return:
+          name: v::name
+          city: v::city
+          job: v::job

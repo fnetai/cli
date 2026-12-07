@@ -25,6 +25,8 @@
 //         - progress: 50                           # how far the screen says it is, in percent; none: no line
 //         - there: ".asya-back"                    # something is on the screen, by a CSS selector
 //         - gone: ".asya-back"                     # ... or is not
+//         - transition: push                       # how the last screen came: the name of the transition
+//                                                  # (with " back" when the person went back), or none
 //         - returns: { name: Ada }                 # entry: library only: what the flow returned
 //
 // Run it from fnet-reference: `frun form-01` (which is `frun play --category form --index 01`:
@@ -84,6 +86,17 @@ const { window } = new JSDOM('<!doctype html><html><head></head><body><div id="c
 });
 window.matchMedia ||= () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
 window.ResizeObserver ||= class { observe() {} unobserve() {} disconnect() {} };
+
+// A DOM without a screen has no view transitions. A stand-in takes their place: the app goes
+// the way it goes in a browser that has them, nothing moves, and the play can ask how the last
+// screen came. (The way of a browser without them is checked by the tests of @fnet/react-app.)
+let came = 'none';
+window.document.startViewTransition = (update) => {
+  const root = window.document.documentElement;
+  came = [root.getAttribute('data-fnet-transition') || 'unnamed', root.getAttribute('data-fnet-way') === 'back' ? 'back' : null].filter(Boolean).join(' ');
+  const done = Promise.resolve().then(update);
+  return { ready: done, updateCallbackDone: done, finished: done };
+};
 
 // The app is written for a browser: what it reads from the global scope comes from the page.
 for (const key of Object.getOwnPropertyNames(window)) {
@@ -161,6 +174,7 @@ for (const step of play.steps) {
     const same = await until(() => screen() === step.screen);
     report(same, `screen: ${step.screen}`, `the screen shows: ${screen()}`);
   } else if ('type' in step) {
+    came = 'none';
     const input = await until(() => find(step.into));
     if (input) {
       // React watches the value setter of the element, so the value is set through it. A
@@ -172,6 +186,8 @@ for (const step of play.steps) {
     report(!!input, `type: ${step.type} into ${step.into}`, 'no such input on the screen');
   } else if ('click' in step) {
     const button = await until(() => find(step.click));
+    // What the person does next starts anew: a screen that then simply takes the place says none.
+    came = 'none';
     if (button) button.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     report(!!button, `click: ${step.click}`, `nothing to click; the screen shows: ${screen()}`);
   } else if ('choose' in step) {
@@ -204,12 +220,16 @@ for (const step of play.steps) {
   } else if ('gone' in step) {
     const none = await until(() => !window.document.querySelector(step.gone));
     report(!!none, `gone: ${step.gone}`, 'it is on the screen');
+  } else if ('transition' in step) {
+    // How the screen came since the last thing the person did (a click, typing).
+    const same = await until(() => came === String(step.transition), 1000);
+    report(!!same, `transition: ${step.transition}`, `the last screen came with: ${came}`);
   } else if ('returns' in step) {
     await until(() => hasReturned);
     report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
       hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not returned');
   } else {
-    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone or returns');
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition or returns');
   }
 }
 

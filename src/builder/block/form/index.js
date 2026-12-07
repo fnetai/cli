@@ -31,18 +31,43 @@ function saysHowFar(node) {
   return props !== null && typeof props === 'object' && Reflect.has(props, 'progress');
 }
 
-// HOW FAR: with features: progress: true on the flow, each form step gets its place among
-// the form steps of the flow: `index` screens come before it, of `of`. The form is given
-// index / of as its progress.
+// HOW FAR: with features: progress on the flow, each form step gets its place among the
+// form steps of the flow: `index` screens come before it, of `of`.
+//
+//   progress: true     the form is given index / of as its progress: a line that fills.
+//   progress: <kind>   the form is given { step, of, kind }: its place among the steps, and
+//                      the way to show it (bar, steps, dots, count, ring: what the frame of
+//                      the form knows; the flow hands the word on as it is).
+//
+// A form step that says how far itself is not counted and gets no place. With a kind on
+// the flow it is told the kind and the number of steps, so that a share it says (1 on the
+// last screen) is shown the same way as the places around it.
 function screenOf(node) {
-  if (node.workflow?.definition?.features?.progress !== true) return;
-  if (saysHowFar(node)) return;
+  let said = node.workflow?.definition?.features?.progress;
+  // The words true and false, written as text, are what they say, not kinds.
+  if (typeof said === 'string' && ['true', 'false', ''].includes(said.trim().toLowerCase())) said = said.trim().toLowerCase() === 'true';
+
+  const kind = typeof said === 'string' ? said.trim() : undefined;
+  if (said !== true && !kind) return;
 
   const counted = formStepsOf(node.workflow).filter(step => !saysHowFar(step));
+
+  // Without a counted step there are no steps to show a share among: it stays a share.
+  if (saysHowFar(node)) return kind && counted.length > 0 ? { own: true, of: counted.length, kind } : undefined;
+
   const index = counted.indexOf(node);
   if (index === -1) return;
 
-  return { index, of: counted.length };
+  return { index, of: counted.length, ...(kind ? { kind } : {}) };
+}
+
+// HOW THE SCREENS CHANGE: with features: transition on the flow, each form step whose
+// props do not say one is given it (a name, or false for none). The app the forms are
+// shown in reads it from the props of the form that comes.
+function transitionOf(node) {
+  const said = node.workflow?.definition?.features?.transition;
+  if (said === false) return { value: false };
+  if (typeof said === 'string' && said.trim() !== '') return { value: said.trim() };
 }
 
 async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExpression }) {
@@ -62,6 +87,9 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
 
   const screen = screenOf(node);
   if (screen) node.context.screen = screen;
+
+  const transition = transitionOf(node);
+  if (transition) node.context.transition = transition;
 
   await initCommonResolve({ node, transformExpression });
 
