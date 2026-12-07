@@ -551,6 +551,7 @@ that was checked. A step says so with `back: false`.
 | a form step | this screen has no way back, and the screens after it go back to it at most |
 | any other step | once this step has run, there is no way back to the screens before it |
 | the step of a function of a form (`m::`) | once the function has run; the button that sends is such a function |
+| a step of a flow that was called | the way closes in that flow and in the flow that called it (in every flow up the calls that keeps its screens): nobody goes back past the `call:` step and has it done a second time |
 
 ```yaml
     - pay:
@@ -570,7 +571,10 @@ back. A `try:` step that caught the failure of its steps has run: `back: false` 
 `try:` step itself closes the way either way, so write it on the step inside that must
 succeed. Reference: `form/26.yml` (a step that sends), `form/27.yml` (a welcome nobody
 comes back to), `form/29.yml` (a step that fails), `form/31.yml` (a group of steps, and
-the function of a button).
+the function of a button), `form/33.yml` (a payment in a flow that is called).
+
+`back: false` is read in a flow that says `features: back: true`. In a flow without it
+there are no screens kept and nothing to close, also not for a flow that called it.
 
 ### What going back does not do
 
@@ -960,6 +964,8 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 - **No step goes back.** The way back is the person's (`actionBack` of a form). A step
   cannot say "go to the screen before"; a function of a form that needs it names the step
   with `next:`, as before.
+- **The screens a flow showed are kept as long as it runs**, one for each screen shown;
+  `back: false` lets go of the ones before it.
 - **How far is counted over the whole flow**, not over the way a person takes, and not over
   the screens of flows that are called.
 - **The result of the app flow.** The page does not use what the flow returns.
@@ -1028,6 +1034,7 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/30.yml` | the way back around a `for:` (an earlier pass is not gone into) and to a form that is the branch of an `if` |
 | `form/31.yml` | where the way back ends: a branch of a `parallel:` has none; `back: false` on a group of steps closes it when the group has run, and so does `back: false` on the function of a button |
 | `form/32.yml` | a step that is gone back to is given the input it had (`output:` of the step before); an `if` that reads it takes the same branch, and another one after the answer changed; a question further on keeps what was typed |
+| `form/33.yml` | `back: false` in a flow that is called: the question after the `call:` step has no way back, so the payment the called flow made is not made twice |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 
@@ -1045,9 +1052,9 @@ form (`result:`, `actionAnswer`, `form/06` to `09`) with the CLI on `main` after
 `@fnet/form-group` 0.1.1 and `@fnet/react-layout-asya` 0.2.5; the ranking (`form/19`) with
 `@fnet/form-ranking` 0.1.1; the matrix (`form/20`) with `@fnet/form-matrix` 0.1.1; the
 signature (`form/21`) with `@fnet/form-signature` 0.1.1; the file (`form/22`) with
-`@fnet/form-file` 0.1.1; how far and the way back (`form/23` to `form/32`) with the CLI on
+`@fnet/form-file` 0.1.1; how far and the way back (`form/23` to `form/33`) with the CLI on
 `main` after 1.28.0, `@fnet/react-layout-asya` 0.2.6, `@fnet/form-text` 0.2.13,
-`@fnet/form-choice` 0.1.2 and `@fnet/form-dialog` 0.2.11. All thirty-two form flows and
+`@fnet/form-choice` 0.1.2 and `@fnet/form-dialog` 0.2.11. All thirty-three form flows and
 the two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
 browser; `form/15.yml` was also gone through by hand in Chrome, from `dist/app/esm` served
 on a local port (the panes go on one by one, nothing on the console); `form/25.yml` was

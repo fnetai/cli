@@ -1,0 +1,121 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - features
+    - call
+    - subflow
+    - payment
+    - ux
+  queries:
+    - "Does back: false inside a called flow close the way back of the flow that called it?"
+    - "How do I stop a person from going back past a payment that a sub flow made?"
+    - "Can a person go back past a call step whose flow did something that cannot be taken back?"
+    - "back: false in a flow that is called"
+  notes:
+    - |
+      A door that closes in a flow that is called closes in the flow that
+      called it too. Here main calls checkout between two questions. The
+      step pay of checkout says back: false: it stands for charging the
+      card.
+    - |
+      After the call, the question of main has no way back. Without that,
+      a person could go back to the first question, and going on would
+      call checkout again and charge a second time.
+    - |
+      Both flows say features: back: true. A door closes in a flow that
+      keeps its screens, and in every such flow that called it.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
+      or later in the forms.
+  play:
+    entry: library
+    steps:
+      - screen: "What would you like? | OK | press Enter ↵"
+      - type: Tea
+        into: .asya-field
+      - click: OK
+      - screen: "Card number? | OK | press Enter ↵"
+      - gone: .asya-back
+      - type: "4242"
+        into: .asya-field
+      - click: OK
+      - screen: "Paid. A note for the kitchen? | OK | press Enter ↵"
+      - gone: .asya-back
+      - type: No sugar
+        into: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - there: .asya-back
+      - click: Back
+      - screen: "Paid. A note for the kitchen? | OK | press Enter ↵"
+      - gone: .asya-back
+      - field: No sugar
+        of: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: OK
+      - returns:
+          order: Tea
+          charges: 1
+          note: No sugar
+
+main:
+  features:
+    back: true
+  steps:
+    - order:
+        form: npm:@fnet/form-text
+        props:
+          title: What would you like?
+          input:
+            required: true
+        result: order
+
+    - checkout:
+        call: checkout
+        args:
+          charges: e::v::charges ?? 0
+        result:
+          - charges: e::result?.value
+
+    - note:
+        form: npm:@fnet/form-text
+        props:
+          title: Paid. A note for the kitchen?
+        result: note
+
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+
+    - finish:
+        return:
+          order: v::order
+          charges: v::charges
+          note: v::note
+
+checkout:
+  features:
+    back: true
+  params:
+    - charges
+  steps:
+    - card:
+        form: npm:@fnet/form-text
+        props:
+          title: Card number?
+          input:
+            required: true
+        result: card
+
+    # Stands for charging the card: it cannot be taken back.
+    - pay:
+        assign:
+          - charges: e::v::charges + 1
+        back: false
+
+    - end:
+        return: v::charges

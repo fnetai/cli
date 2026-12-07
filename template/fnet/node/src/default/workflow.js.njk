@@ -21,6 +21,8 @@ export default class Workflow extends Object {
     {% if definition.features and definition.features.back === true %}
     {# Called by a step that ran before: the screens this flow showed then (see calledScreens). #}
     if(Array.isArray(context?.screens)) this.#screens=context.screens;
+    {# The flow that called this one: a door that closes here closes there too. #}
+    this.#calledBy=context?.flow;
     {% endif %}
   }
 
@@ -105,6 +107,7 @@ export default class Workflow extends Object {
   #returning;
   {# For the flows this one calls before its first screen: see calledScreens. #}
   #start={};
+  #calledBy;
 
   {# The tokens of the loops around `block`, as far as a jump from it is handed on. #}
   #loops(block) {
@@ -227,12 +230,15 @@ export default class Workflow extends Object {
     return lists[nth] ??= [];
   }
 
-  {# A step with back: false has run: no way back to the screens before it. #}
+  {# A step with back: false has run: no way back to the screens before it. Not in this
+     flow, and not in the flow that called it: what cannot be taken back here cannot be
+     gone back past there, or going on would do it a second time. #}
   closeWayBack() {
     this.#screens.length=0;
     this.#at=-1;
     this.#returning=undefined;
     this.#start={};
+    this.#calledBy?.closeWayBack?.();
   }
   {% endif %}
 
