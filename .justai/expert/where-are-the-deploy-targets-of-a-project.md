@@ -38,6 +38,8 @@ queries:
   - "The new version of a target was not written to fnet.yml"
   - "Warning: targets: in fnet.yml is not read"
   - "Does fnet deploy reformat my fnet.yml?"
+  - "Deployment project targets are deprecated"
+  - "node.devops.yaml"
 ---
 
 # Where are the deploy targets of a project?
@@ -120,6 +122,26 @@ before comments are made even.
   `the new version of npm-dev was not written` and leaves the file as it is. Change the
   version by hand. A plain target of the same name is not touched.
 
+## A list from an older CLI
+
+Older projects kept the targets as a list, in `node.devops.yaml`:
+
+```yaml
+targets:
+  - name: npm
+    enabled: true
+    params:
+      name: "@fnet/hello"
+      version: 0.1.4
+```
+
+The CLI moves that file to `fnet/targets.yaml` and writes the list again as the map above:
+the `name` of an item becomes the key and the `type` of its target, and the version comes
+out of `params`. It says so once (`Migrated fnet/targets.yaml: ...`). Up to 1.28.0 the file
+was moved and the list stayed; a deploy then stopped with
+`Deployment project targets are deprecated`. See
+`upgrade-a-node-project-written-for-an-older-cli.md`.
+
 ## Before 1.28.0
 
 Only `fnet/targets.yaml` was read; a `targets:` key in the project file was ignored
@@ -130,6 +152,7 @@ version is written").
 ## Related
 
 - What a deploy does with a target: `reference/deploy.md`
+- `upgrade-a-node-project-written-for-an-older-cli.md`
 - `what-is-the-project-file-fnode-yml-or-fnet-yml.md`
 - `which-files-of-a-flownet-project-do-i-write.md`
 - `what-does-create-write-into-a-new-project.md`

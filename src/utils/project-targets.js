@@ -140,6 +140,81 @@ async function fromProjectFile({ projectFilePath, projectFileContent, targets, t
   });
 }
 
+// The targets file as it was written before a target had a key of its own: a list under
+// `targets:`, the name of an item saying what kind of target it is and its version standing
+// in its params.
+//
+//   targets:                      npm:
+//     - name: npm                   type: npm
+//       enabled: true        ->     enabled: true
+//       params:                     version: 0.1.47
+//         name: "@fnet/x"           params:
+//         version: 0.1.47             name: "@fnet/x"
+//
+// A deploy does not read that list. The file is written again as the map it reads, the
+// content and the comments of each target kept, and the CLI says that it did so. A file that
+// is not that list and nothing else is left as it is.
+export function upgradeListOfTargets(filePath, { label = path.basename(filePath) } = {}) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  const document = yaml.parseDocument(text);
+  if (document.errors.length > 0 || !yaml.isMap(document.contents)) return false;
+  if (document.contents.items.length !== 1) return false;
+
+  const list = document.get('targets', true);
+  if (!yaml.isSeq(list) || list.items.length === 0) return false;
+
+  const nameOf = (item) => (yaml.isMap(item) ? item.get('name') : undefined);
+  if (!list.items.every((item) => typeof nameOf(item) === 'string' && nameOf(item) !== '')) return false;
+
+  const listKey = document.contents.items[0].key;
+  const targets = new yaml.YAMLMap();
+  for (const item of list.items) {
+    const kind = nameOf(item);
+
+    // Two targets of one kind: npm, npm-2
+    let key = kind;
+    for (let n = 2; targets.has(key); n++) key = `${kind}-${n}`;
+
+    const params = item.get('params', true);
+    const version = yaml.isMap(params) && !item.has('version') ? params.get('version', true) : undefined;
+
+    const target = new yaml.YAMLMap();
+    target.add(document.createPair('type', kind));
+
+    for (const pair of item.items) {
+      const name = yaml.isScalar(pair.key) ? pair.key.value : pair.key;
+      if (name === 'name') continue;
+      if (name === 'params' && version !== undefined) {
+        target.add(document.createPair('version', version));
+        params.delete('version');
+      }
+      target.add(pair);
+    }
+
+    // The comment above an item of the list stands above the key of its target; the one
+    // above `targets:` above the first of them. (The comment above the first item is held
+    // by the list.)
+    const pair = document.createPair(key, target);
+    const first = targets.items.length === 0;
+    const above = [first && listKey?.commentBefore, first && list.commentBefore, item.commentBefore].filter(Boolean);
+    if (above.length > 0) pair.key.commentBefore = above.join('\n');
+    targets.add(pair);
+  }
+
+  document.contents = targets;
+
+  const out = document.toString({ lineWidth: 0 });
+  const read = yaml.parseDocument(out);
+  if (read.errors.length > 0) return false;
+
+  fs.writeFileSync(filePath, out);
+  console.log(
+    `Migrated ${label}: the list under targets: is now one key for each target ` +
+    `(${targets.items.map((pair) => pair.key.value ?? pair.key).join(', ')}), as a deploy reads them.`
+  );
+  return true;
+}
+
 /**
  * Load the deploy targets of a project.
  *
@@ -169,5 +244,13 @@ export async function loadTargets({ projectDir, projectFilePath, projectFileCont
   }
 
   const filePath = path.resolve(projectDir, TARGETS_FILE);
-  if (fs.existsSync(filePath)) return await fromFile({ filePath, tags, type });
+  if (fs.existsSync(filePath)) {
+    // A file of an older CLI holds a list; a deploy reads a map
+    try {
+      upgradeListOfTargets(filePath, { label: TARGETS_FILE });
+    } catch (error) {
+      console.warn(`Warning: ${TARGETS_FILE} could not be looked at for the list of an older CLI: ${error.message}`);
+    }
+    return await fromFile({ filePath, tags, type });
+  }
 }

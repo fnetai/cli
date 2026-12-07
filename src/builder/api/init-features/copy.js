@@ -6,8 +6,13 @@ export default function initCopyFeature(apiContext) {
   const features = atom.doc.features;
 
   if(features.runtime.type === 'bun') return;
-  
-  const options = {};
+
+  // What is copied was once written next to the switch (copy: true, copy_options: { targets }).
+  // Projects of that time still say it so; features.copy.options, where given, goes over it.
+  const written = features.copy_options;
+  const options = written !== null && typeof written === 'object' && !Array.isArray(written)
+    ? JSON.parse(JSON.stringify(written))
+    : {};
 
   // TODO: remove it later
   // app specific
