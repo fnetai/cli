@@ -223,11 +223,13 @@ for (const step of play.steps) {
     report(!!none, `gone: ${step.gone}`, 'it is on the screen');
   } else if ('browser' in step) {
     came = 'none';
-    const way = step.browser === 'forward' ? 'forward' : 'back';
-    window.history[way]();
-    // The browser moves a moment later, and tells the page then.
-    await sleep(100);
-    report(step.browser === 'back' || step.browser === 'forward', `browser: ${step.browser}`, 'back or forward');
+    const known = step.browser === 'back' || step.browser === 'forward';
+    if (known) {
+      window.history[step.browser]();
+      // The browser moves a moment later, and tells the page then.
+      await sleep(100);
+    }
+    report(known, `browser: ${step.browser}`, 'back or forward');
   } else if ('transition' in step) {
     // How the screen came since the last thing the person did (a click, typing).
     const same = await until(() => came === String(step.transition), 1000);

@@ -1239,14 +1239,18 @@ signature (`form/21`) with `@fnet/form-signature` 0.1.1; the file (`form/22`) wi
 `main` after 1.28.0, `@fnet/react-layout-asya` 0.2.6, `@fnet/form-text` 0.2.13,
 `@fnet/form-choice` 0.1.2 and `@fnet/form-dialog` 0.2.11; the kinds of how far and the
 transitions (`form/34` to `form/36`) with the CLI on `main` after 1.28.0,
-`@fnet/react-layout-asya` 0.2.7 and `@fnet/react-app` 0.1.26. All thirty-six form flows and
-the two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
+`@fnet/react-layout-asya` 0.2.7 and `@fnet/react-app` 0.1.26; the back of the browser
+(`form/37`) with `@fnet/react-layout-asya` 0.2.8 and `@fnet/react-app` 0.1.27. All
+thirty-seven form flows and the two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
 browser; `form/15.yml` was also gone through by hand in Chrome, from `dist/app/esm` served
 on a local port (the panes go on one by one, nothing on the console); `form/25.yml` was
 gone through in Chrome with `@fnet/react-app` 0.1.25 (forward, back with a word typed and
 not sent, forward again); the gallery (`form/36.yml`) was gone through in Chrome with
 `@fnet/react-app` 0.1.26, each transition run going on and coming back and read from the
-page half way (a play has no browser: it sees the name of a transition, not the motion). A longer flow with both features, a group, photos and a signature
+page half way (a play has no browser: it sees the name of a transition, not the motion);
+`form/37.yml` was gone through in Chrome with the back and forward of the browser itself
+(back twice in a row, forward, the arrow, and back after the door closed, which left the
+page). A longer flow with both features, a group, photos and a signature
 is `fnetai/damage-report`. `fnet app` was read from the
 `package.json` the build writes, not run.
 
