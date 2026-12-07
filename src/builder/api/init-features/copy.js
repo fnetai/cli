@@ -8,9 +8,11 @@ export default function initCopyFeature(apiContext) {
   if(features.runtime.type === 'bun') return;
 
   // What is copied was once written next to the switch (copy: true, copy_options: { targets }).
-  // Projects of that time still say it so; features.copy.options, where given, goes over it.
+  // Projects of that time still say it so. It is read where features.copy has no options of
+  // its own; the two are not mixed (their lists of targets would be merged item by item).
+  const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
   const written = features.copy_options;
-  const options = written !== null && typeof written === 'object' && !Array.isArray(written)
+  const options = isMap(written) && !isMap(features.copy?.options)
     ? JSON.parse(JSON.stringify(written))
     : {};
 

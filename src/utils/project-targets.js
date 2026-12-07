@@ -153,7 +153,8 @@ async function fromProjectFile({ projectFilePath, projectFileContent, targets, t
 //
 // A deploy does not read that list. The file is written again as the map it reads, the
 // content and the comments of each target kept, and the CLI says that it did so. A file that
-// is not that list and nothing else is left as it is.
+// is not that list and nothing else is left as it is, and so is a list with an item of
+// another shape.
 export function upgradeListOfTargets(filePath, { label = path.basename(filePath) } = {}) {
   const text = fs.readFileSync(filePath, 'utf8');
   const document = yaml.parseDocument(text);
@@ -163,31 +164,46 @@ export function upgradeListOfTargets(filePath, { label = path.basename(filePath)
   const list = document.get('targets', true);
   if (!yaml.isSeq(list) || list.items.length === 0) return false;
 
-  const nameOf = (item) => (yaml.isMap(item) ? item.get('name') : undefined);
-  if (!list.items.every((item) => typeof nameOf(item) === 'string' && nameOf(item) !== '')) return false;
+  const keyOf = (pair) => (yaml.isScalar(pair.key) ? pair.key.value : pair.key);
+  // version, or version under a tag (t::prod::version)
+  const isVersion = (pair) => typeof keyOf(pair) === 'string' && /(^|::)version$/.test(keyOf(pair));
+
+  // Only the shape that is known: a name that says the kind, and params written in the item
+  // itself. An item of another shape (no params, params taken from elsewhere with an alias,
+  // a type of its own) is not understood, and then the whole file is left as it is.
+  const known = (item) => {
+    if (!yaml.isMap(item)) return false;
+    const name = item.get('name');
+    if (typeof name !== 'string' || name === '') return false;
+    if (item.has('type')) return false;
+    return yaml.isMap(item.get('params', true));
+  };
+  if (!list.items.every(known)) return false;
 
   const listKey = document.contents.items[0].key;
   const targets = new yaml.YAMLMap();
   for (const item of list.items) {
-    const kind = nameOf(item);
+    const kind = item.get('name');
 
     // Two targets of one kind: npm, npm-2
     let key = kind;
     for (let n = 2; targets.has(key); n++) key = `${kind}-${n}`;
 
+    // The version comes out of params with its key (plain or under a tag) and its comments,
+    // unless the item has a version of its own already
     const params = item.get('params', true);
-    const version = yaml.isMap(params) && !item.has('version') ? params.get('version', true) : undefined;
+    const versions = item.items.some(isVersion) ? [] : params.items.filter(isVersion);
+    params.items = params.items.filter((pair) => !versions.includes(pair));
 
+    // name: npm becomes type: npm, the pair itself, so that what is written beside it stays
     const target = new yaml.YAMLMap();
-    target.add(document.createPair('type', kind));
+    const named = item.items.find((pair) => keyOf(pair) === 'name');
+    named.key.value = 'type';
+    target.add(named);
 
     for (const pair of item.items) {
-      const name = yaml.isScalar(pair.key) ? pair.key.value : pair.key;
-      if (name === 'name') continue;
-      if (name === 'params' && version !== undefined) {
-        target.add(document.createPair('version', version));
-        params.delete('version');
-      }
+      if (pair === named) continue;
+      if (keyOf(pair) === 'params') versions.forEach((version) => target.add(version));
       target.add(pair);
     }
 
@@ -210,7 +226,7 @@ export function upgradeListOfTargets(filePath, { label = path.basename(filePath)
   fs.writeFileSync(filePath, out);
   console.log(
     `Migrated ${label}: the list under targets: is now one key for each target ` +
-    `(${targets.items.map((pair) => pair.key.value ?? pair.key).join(', ')}), as a deploy reads them.`
+    `(${targets.items.map((pair) => keyOf(pair)).join(', ')}), as a deploy reads them.`
   );
   return true;
 }
@@ -249,7 +265,10 @@ export async function loadTargets({ projectDir, projectFilePath, projectFileCont
     try {
       upgradeListOfTargets(filePath, { label: TARGETS_FILE });
     } catch (error) {
-      console.warn(`Warning: ${TARGETS_FILE} could not be looked at for the list of an older CLI: ${error.message}`);
+      console.warn(
+        `Warning: ${TARGETS_FILE} holds the list of targets of an older CLI and could not be written again ` +
+        `as the map a deploy reads: ${error.message}`
+      );
     }
     return await fromFile({ filePath, tags, type });
   }

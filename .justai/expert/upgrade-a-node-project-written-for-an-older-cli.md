@@ -91,8 +91,14 @@ targets:                           npm:
       version: 0.1.47                  name: "@fnet/db-setup"
 ```
 
-Two targets of one kind get `npm` and `npm-2`. Comments stay. A file that is already a map,
-or that holds anything besides that list, is left as it is.
+Two targets of one kind get `npm` and `npm-2`. Comments stay, and so does a version under a
+tag (`t::prod::version`), which moves out of `params` with its key.
+
+A file is left as it is when it is already a map, when it holds anything besides that list,
+or when one of its items has another shape: no `params` of its own (the still older
+`deploy: { params }`, or `params` taken from another item with an alias), or a `type` beside
+its `name`. A deploy then stops with `Deployment project targets are deprecated`, and the
+targets are written as a map by hand (`where-are-the-deploy-targets-of-a-project.md`).
 
 In the project file, `copy: true` with `copy_options:` is read as it was written
 (`ship-files-that-are-not-code-with-the-build.md`).

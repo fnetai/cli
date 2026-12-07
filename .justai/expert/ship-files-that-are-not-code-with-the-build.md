@@ -118,7 +118,8 @@ features:
         dest: dist
 ```
 
-This is read as well. When both are given, `features.copy.options` goes over `copy_options`.
+This is read as well. When both are given, `features.copy.options` is used and
+`copy_options` is not: the two lists of targets are not mixed.
 
 For a while it was not: from 0.58.5 up to 1.28.0, `copy_options` was ignored, and a project
 that used it built without its files.
