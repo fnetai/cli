@@ -21,9 +21,12 @@ const command = {
         type: 'string',
         describe: 'The lists to play, by name. Without one, every list is played'
       })
+      // One tag for each --ftag, so that what follows it is the name of a list and not
+      // another tag: `fnet play --ftag dev short` plays the list short.
       .option('ftag', {
         type: 'array',
-        describe: 'Tags for conditional configuration'
+        nargs: 1,
+        describe: 'Tags for conditional configuration (one for each --ftag)'
       })
       .option('flows', {
         type: 'string',

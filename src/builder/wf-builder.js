@@ -247,8 +247,11 @@ class Builder {
       await this.initWorkflow();
 
       // The play lists of the flows file ($play): with any, the build writes the player.
+      // (features: play: false in the project file leaves the player out.)
       this.#apiContext.playLists = playListsOf(this.#workflow);
-      this.#atom.doc.features.play = { enabled: Object.keys(this.#apiContext.playLists).length > 0 };
+      if (Object.keys(this.#apiContext.playLists).length > 0 && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
+        this.#atom.doc.features.play = { ...(this.#atom.doc.features.play || {}), enabled: true };
+      }
 
       // await initFeatures(this.#apiContext);
       // await initDependencies(this.#apiContext);
@@ -571,9 +574,11 @@ class Builder {
    */
   transformWorkflow({ workflow }) {
     for (const [flowName, flow] of Object.entries(workflow)) {
+      // `$meta`, `$play` and the other reserved keys describe the file; they are not flows,
+      // whatever they hold, and nothing under them is read as a step.
+      if (RESERVED_FLOW_KEYS.includes(flowName)) continue;
+
       if (flow === null || typeof flow !== 'object') {
-        // `$meta` and the other reserved keys describe the file; they are not flows.
-        if (RESERVED_FLOW_KEYS.includes(flowName)) continue;
         throw new Error(`Flow '${flowName}' must have keys under it, such as steps; check its indentation.`);
       }
 

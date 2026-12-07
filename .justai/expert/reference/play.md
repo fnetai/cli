@@ -74,7 +74,12 @@ fnet play late       # the list named late
 fnet play --no-build # what was built last
 ```
 
-It ends with 0 when every step was as written, and with 1 when one differs.
+It ends with 0 when every step was as written, with 1 when one differs (or the build
+fails), and with 2 when a list could not be played at all: no list has that name, or the
+project has no page or no program for it.
+
+With `--ftag`, one tag follows each `--ftag`, so what comes after it is the name of a list:
+`fnet play --ftag dev short` plays the list `short` of the build with the tag `dev`.
 
 ## Where a list is written
 
@@ -122,7 +127,11 @@ $play:
 
 `fnet play` plays them in the order they are written, each in a process of its own, and
 says at the end how many differ. `$play` is not a flow: it is one of the keys of a flows
-file that describe it, as `$meta` is.
+file that describe it, as `$meta` is, and nothing under it is read as a step of a flow.
+
+Either one list (`steps:` under `$play`) or named ones, not both: with `steps:` there, the
+other keys are not lists. `features: play: false` in the project file leaves the player out
+of a build.
 
 ## Why a project has nothing else for it
 
@@ -183,10 +192,17 @@ $play:
 ```
 
 - **`server:`** starts the command line program of the project with `--port`, waits until
-  it answers, and gives the page that address. It is stopped when the list is over.
+  it answers, and gives the page that address. It is stopped when the list is over, also
+  when the list could not be played to its end.
 - **`args:`** are more options for its command line. The value `<tmp>` is a new, empty
   folder made for this list, so that a list never writes where a person keeps things.
 - **`kept:`** then says which files the server wrote into that folder.
+
+## What a build with a list carries
+
+A flows file with a list makes the build install jsdom into the workspace, as a
+development dependency, and write `play/` there. None of it is published: a deploy sends
+`dist/`, without the scripts and the development dependencies of the workspace.
 
 ## What a play cannot see
 
