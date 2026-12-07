@@ -19,6 +19,11 @@
       const entry=new {{child.codeKey}}({engine: screen ? engine.withScreen(screen) : engine,flow,parent:_this,caller:c,module:true{% if workflow.definition.features and workflow.definition.features.back === true %},up:true{% endif %}});
       const nextBlock=await entry.run.apply(entry,arguments);
 
+      {% if workflow.definition.features and workflow.definition.features.back === true %}
+      {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
+      if(entry.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
+      {% endif %}
+
       if(nextBlock?.type==='return') return nextBlock.value;
       else if(nextBlock?.type==='block') {
         {% if workflow.parent.context.atom.doc.features.print_module_final_next %}

@@ -24,7 +24,7 @@
     parent: _this,
     engine: engine,
     flow: flow{% if workflow.definition.features and workflow.definition.features.back === true %},
-    up: 'again'{% endif %}
+    up: true{% endif %}
   });
 
   // Retry logic with backoff

@@ -64,7 +64,9 @@
       const callLib = workflow.run.bind(workflow);
     {% elseif context.lib.type==='subworkflow'%}
       const Workflow=lib;
-      const workflow=new Workflow({engine,flow,caller:c});
+      {# (screens: a flow that keeps its screens finds the ones it showed when this step ran
+         before, so that their answers are there again after the person went back.) #}
+      const workflow=new Workflow({engine,flow,caller:c{% if workflow.definition.features and workflow.definition.features.back === true %}, screens: flow.calledScreens(_this.constructor){% endif %}});
       const callLib = workflow.run.bind(workflow);
     {% else %}
       const callLib = lib;

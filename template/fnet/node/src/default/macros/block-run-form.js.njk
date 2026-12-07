@@ -16,7 +16,14 @@ formProps.progress={{ context.screen.index }}/{{ context.screen.of }};
    given the way back (actionBack). #}
 {% set keepsScreens = workflow.definition.features and workflow.definition.features.back === true %}
 {% if keepsScreens %}
-const screen=flow.enterScreen({ block:_this{% if context.transform.back === false %}, closed:true{% endif %} });
+const screen=flow.enterScreen({ block:_this, args{% if context.transform.back === false %}, closed:true{% endif %} });
+{# A screen is left once, whichever way the step ends: its answer, a function of the form
+   that jumps, an error. After that its way back does nothing. #}
+{
+  const done=resolve, failed=reject;
+  resolve=(value) => { screen.left=true; done(value); };
+  reject=(reason) => { screen.left=true; failed(reason); };
+}
 if(screen.answered) formProps.input={ ...formProps.input, value: screen.answer };
 if(screen.arrived) formProps.arrived=screen.arrived;
 if(screen.back) formProps.actionBack=function(value){
@@ -25,11 +32,11 @@ if(screen.back) formProps.actionBack=function(value){
   if(screen.left) return;
   {# The answer as it is now goes with it, sent or not: it is offered again when the person
      comes this way again. The step is left for the screen before, as by a next: to it. #}
-  const to=flow.back({ block:_this, screen, value, given: arguments.length>0 });
-  if(!to) return;
-  screen.left=true;
-  {# (back: the loops that hand this on know that a step is left by going back.) #}
-  resolve({ type:'block', from:_this, fromType:_this.constructor, fromClosure:c, toType:to, error, back:true });
+  const before=flow.back({ block:_this, screen, value, given: arguments.length>0 });
+  if(!before) return;
+  {# The step that is run again is given what it was given then (input). back: the loops
+     that hand this on know that a step is left by going back. #}
+  resolve({ type:'block', from:_this, fromType:_this.constructor, fromClosure:c, toType:before.to, input:before.args, error, back:true });
 };
 {% endif %}
 

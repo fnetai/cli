@@ -491,13 +491,15 @@ they were when it was shown, and with its answer.
 - **Going back is going to the moment the screen before was shown.** The variables of the
   flow are what they were then, and that step runs again: its `props` are worked out
   again, and its form is shown.
+- **The step is given what it was given the first time**: what the step before handed it
+  with `output:` is its `e::input` again.
 - **The form is given the answer it had**, as `input.value`, so the person finds the
   question as they left it. They can send it again as it is, or change it.
 - **What was typed and not sent is kept too.** The frame calls `actionBack` with the answer
   as it is now, and the flow offers it when the person comes that way again.
-- **Going on along the same way, each screen has the answer it had.** A screen that is no
-  longer on the way (an answer changed, and a question is left out) is forgotten with what
-  it set.
+- **Going on, each screen that is come to again has the answer it had**, also when
+  another question came in between. What a screen that is no longer on the way had set is
+  gone with the variables.
 - **A screen the person came back to gets `arrived: 'back'`**. The frame lets it arrive
   from above, and the page lets the screen that goes leave downwards (`@fnet/react-app`
   0.1.25).
@@ -508,7 +510,8 @@ without photos. By hand (a button with `next:` to an earlier step) the photos wo
 be in their variable.
 
 Reference: `form/25.yml` (the answers come back, what was typed is kept), `form/26.yml` (a
-way that is not taken again).
+way that is not taken again), `form/32.yml` (the input of a step, and an `if` that takes
+another branch after the answer before it changed).
 
 ### Where the way back leads
 
@@ -522,12 +525,17 @@ cannot be gone into from outside.
 | a step of the flow | the form step before it in the flow |
 | inside a group (`steps:`, the steps of a `try` or of an `except`) | the form step before it in the group; from the first one, the screen before the group |
 | after a group | the screen before the group. The screens inside are passed over. Going on from there, each of them has the answer it had |
-| the branch of an `if` or a `switch` (a form step written as the branch itself) | as a step of the list the `if` is in. It is gone back to through the `if`, which runs again and, with the variables of then, takes the same branch |
+| the branch of an `if` or a `switch` (a form step written as the branch itself) | as a step of the list the `if` is in. It is gone back to through the `if`, which runs again with the variables and the input of then, and takes the same branch. When it takes another (a condition that reads something else, the time for one), the form of that branch is shown in its place |
+| the step of a `retry:` | it has a way back, but is not gone back to from a later screen: it is passed over |
 | inside a `for:` | the form step before it in the same pass; from the first of a pass, the screen before the loop. An earlier pass is not gone into. Going on from there, each pass has the answer it had |
 | shown again by a loop written with `next:` to an earlier step | the showing before: there are no passes, each showing is a screen of the flow |
 | a branch of a `parallel:` | nowhere outside the branch |
 | the first screen of a flow that was called or mounted | nowhere. A called flow keeps its own screens, when it says `features: back: true` itself |
-| after a step that called a flow with forms | the screen before that step: the screens of the called flow are not this flow's, and the called flow starts anew when the person goes on |
+| after a step that called a flow with forms | the screen before that step: the screens of the called flow are not this flow's. Going on from there, the step calls the flow again, and a flow that keeps its screens is given the ones it kept: its questions have the answers they had |
+
+A flow that is shown inside a form (mounted, as the questions of `@fnet/form-group` are) is
+a flow that a function of that form calls, so the same holds: when the person comes back
+to the form, the questions inside have the answers they had.
 
 Reference: `form/27.yml` (a group), `form/28.yml` (a flow that is called), `form/29.yml` (a
 loop with `next:`), `form/30.yml` (a `for:`, and a form that is the branch of an `if`),
@@ -542,6 +550,7 @@ that was checked. A step says so with `back: false`.
 | --- | --- |
 | a form step | this screen has no way back, and the screens after it go back to it at most |
 | any other step | once this step has run, there is no way back to the screens before it |
+| the step of a function of a form (`m::`) | once the function has run; the button that sends is such a function |
 
 ```yaml
     - pay:
@@ -557,8 +566,11 @@ that was checked. A step says so with `back: false`.
 On a step that is not a form, the way closes when the step has run, whichever way the flow
 goes on from it, also when it is a step that contains steps. Two things close nothing: a
 step that fails (and is caught by a `try` around it), and a step that is left by going
-back. Reference: `form/26.yml` (a step that sends), `form/27.yml` (a welcome nobody comes
-back to), `form/29.yml` (a step that fails), `form/31.yml` (a group of steps).
+back. A `try:` step that caught the failure of its steps has run: `back: false` on the
+`try:` step itself closes the way either way, so write it on the step inside that must
+succeed. Reference: `form/26.yml` (a step that sends), `form/27.yml` (a welcome nobody
+comes back to), `form/29.yml` (a step that fails), `form/31.yml` (a group of steps, and
+the function of a button).
 
 ### What going back does not do
 
@@ -583,7 +595,8 @@ gets the arrow and the line from the frame. Two things are the form's own:
 The forms of Flownet all start with `input.value` (`@fnet/form-signature` from 0.1.3,
 `@fnet/form-file` from 0.1.2). Played for a text, a choice, files and a signature; for the
 others read from their code. `@fnet/form-group` shows its flow from its first question
-again: the flow inside is a new one each time.
+again; the questions have the answers they had when that flow says `features: back: true`
+itself (see "Where the way back leads").
 
 ### By hand
 
@@ -933,12 +946,17 @@ The examples are built with the `bun` runtime. The same flows were built and pla
   are called have a place each, which is how two mounted flows wait side by side.
 - **The way back stays inside one flow.** It does not go into a flow that was called or
   mounted, and the first screen of such a flow has none (see "Where the way back leads").
-  A group of questions shown with `@fnet/form-group` is asked again from its first question
-  when the person comes back to it.
+  A person who comes back to a group of questions (`@fnet/form-group`) starts at its first
+  question, with the answers there, not at its last.
 - **The way back does not lead into an earlier pass of a `for:`**, into a group from
   outside, or out of a branch of a `parallel:` (see "Where the way back leads").
-- **`back: false` on a branch of a `parallel:`** or on the step of a `schedule:` is not
-  read. (Read from the code a build writes.)
+- **`back: false` on a `schedule:` step** is not read: the step is over when its task is
+  set, not when the task has run. (Read from the code a build writes.)
+- **After `back: false` in a function of the form that is on the screen**, that screen
+  still shows its arrow until the next screen comes; the arrow does nothing.
+- **A form shown by a function that is called after its step is over** (a library that
+  keeps the function and calls it later) must not offer the way back: going back from it
+  puts the variables back and leads nowhere. (Read from the code a build writes.)
 - **No step goes back.** The way back is the person's (`actionBack` of a form). A step
   cannot say "go to the screen before"; a function of a form that needs it names the step
   with `next:`, as before.
@@ -1005,10 +1023,11 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/25.yml` | `features: back: true`: every screen after the first has the way back; the answers come back, an answer that was typed and not sent is kept, a changed answer shows in the next question |
 | `form/26.yml` | the way back with a branch and a door: the variable of a question that is left out after going back is gone; `back: false` on a step that sends closes the way behind it |
 | `form/27.yml` | the way back inside and around a group of steps; `back: false` on a form step, so nobody comes back to the welcome |
-| `form/28.yml` | the way back and a flow that is called: the called flow keeps its own screens; from after the call the way back leads to before it, and the called flow starts anew |
+| `form/28.yml` | the way back and a flow that is called: the called flow keeps its own screens; from after the call the way back leads to before it, and the called flow, called again, has the answers it had |
 | `form/29.yml` | the way back in a loop written with `next:`: the list the flow built is what it was; a step that fails does not close the way |
 | `form/30.yml` | the way back around a `for:` (an earlier pass is not gone into) and to a form that is the branch of an `if` |
-| `form/31.yml` | where the way back ends: a branch of a `parallel:` has none; `back: false` on a group of steps closes it when the group has run |
+| `form/31.yml` | where the way back ends: a branch of a `parallel:` has none; `back: false` on a group of steps closes it when the group has run, and so does `back: false` on the function of a button |
+| `form/32.yml` | a step that is gone back to is given the input it had (`output:` of the step before); an `if` that reads it takes the same branch, and another one after the answer changed; a question further on keeps what was typed |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 
@@ -1026,9 +1045,9 @@ form (`result:`, `actionAnswer`, `form/06` to `09`) with the CLI on `main` after
 `@fnet/form-group` 0.1.1 and `@fnet/react-layout-asya` 0.2.5; the ranking (`form/19`) with
 `@fnet/form-ranking` 0.1.1; the matrix (`form/20`) with `@fnet/form-matrix` 0.1.1; the
 signature (`form/21`) with `@fnet/form-signature` 0.1.1; the file (`form/22`) with
-`@fnet/form-file` 0.1.1; how far and the way back (`form/23` to `form/31`) with the CLI on
+`@fnet/form-file` 0.1.1; how far and the way back (`form/23` to `form/32`) with the CLI on
 `main` after 1.28.0, `@fnet/react-layout-asya` 0.2.6, `@fnet/form-text` 0.2.13,
-`@fnet/form-choice` 0.1.2 and `@fnet/form-dialog` 0.2.11. All thirty-one form flows and
+`@fnet/form-choice` 0.1.2 and `@fnet/form-dialog` 0.2.11. All thirty-two form flows and
 the two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
 browser; `form/15.yml` was also gone through by hand in Chrome, from `dist/app/esm` served
 on a local port (the panes go on one by one, nothing on the console); `form/25.yml` was

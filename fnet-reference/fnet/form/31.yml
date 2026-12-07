@@ -26,6 +26,10 @@ $meta:
       it has run, whichever way the flow goes on from it. Here the group
       send says back: false: the screen after it has no way back.
     - |
+      back: false on the function of a button closes it when the function
+      has run. Here the last screen has a button that confirms: after it,
+      the screen that follows has no way back.
+    - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
   play:
@@ -46,10 +50,17 @@ $meta:
       - screen: "Sent. A word for us? | OK | press Enter ↵"
       - gone: .asya-back
       - click: OK
+      - screen: "Shall we keep your address? | Keep it"
+      - there: .asya-back
+      - click: Keep it
+      - screen: "Kept. | Done"
+      - gone: .asya-back
+      - click: Done
       - returns:
           name: Ada
           note: Ring twice
           sent: true
+          kept: true
 
 main:
   features:
@@ -92,8 +103,28 @@ main:
         props:
           title: Sent. A word for us?
 
+    - keep:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Shall we keep your address?
+          controls:
+            - title: Keep it
+              m::action:
+                assign:
+                  - kept: true
+                back: false
+                next: kept
+
+    - kept:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Kept.
+          controls:
+            - title: Done
+
     - finish:
         return:
           name: v::name
           note: v::note
           sent: v::sent
+          kept: v::kept

@@ -11,7 +11,7 @@ $meta:
     - "Does the way back go into a flow that was called?"
     - "Does a called flow have a way back of its own?"
     - "Why does the first question of a called flow have no back button?"
-    - "Why are the questions of a called flow empty after going back?"
+    - "Are the answers of a called flow still there after going back?"
     - "features: back: true on a flow that is called"
   notes:
     - |
@@ -27,9 +27,13 @@ $meta:
       question after the call, the way back leads to the question before
       the call, and the variables are those of then.
     - |
-      Going on from there, the call runs again, and the called flow is a
-      new one: its questions are empty. The question after the call is a
-      screen of main, so it has what was typed there.
+      Going on from there, the call runs again. The called flow is a new
+      one, but it is given the screens it kept when this step ran before,
+      so its questions have the answers they had. Here the street is
+      changed and the town is sent as it was.
+    - |
+      The question after the call is a screen of main, and has what was
+      typed there.
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
@@ -66,14 +70,15 @@ $meta:
         of: .asya-field
       - click: OK
       - screen: "Street? | OK | press Enter ↵"
-      - field: ""
+      - gone: .asya-back
+      - field: 12 Mill Lane
         of: .asya-field
       - type: 3 High Street
         into: .asya-field
       - click: OK
       - screen: "Town? | OK | press Enter ↵"
-      - type: York
-        into: .asya-field
+      - field: London
+        of: .asya-field
       - click: OK
       - screen: "Anything else, Ada? | OK | press Enter ↵"
       - field: Ring twice
@@ -83,7 +88,7 @@ $meta:
           name: Ada
           address:
             street: 3 High Street
-            town: York
+            town: London
           more: Ring twice
 
 main:
