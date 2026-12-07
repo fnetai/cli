@@ -79,18 +79,48 @@ export default class Workflow extends Object {
      that is not taken again is gone.
 
      The variables are kept by name: a value that a later step changed in place (a list it
-     pushed to) is not put back. #}
+     pushed to) is not put back.
+
+     WHERE THE WAY BACK LEADS. Steps are run by loops: the flow runs its steps, a step that
+     contains steps runs those (steps, each pass of a for, try, except). Each such loop gives
+     the steps it runs a token of its own (run, in their context). A loop can run a step of
+     its list again, and nothing else can: so a screen can be gone back to from a step whose
+     loop, or a loop around it, is the one that ran that screen.
+
+     A step that was not started by such a loop has no token. A branch of an if or a switch,
+     and the step of a retry, are reached by running the step around them again (again), so
+     a form there is gone back to through that step. A function of a step hands a jump of its
+     steps on to its step (up). Anything else (a branch of a parallel, a schedule) ends the
+     way: nothing outside it can be gone back to from inside. #}
   #screens=[];
   #at=-1;
   #returning;
 
-  {# The screen before that `block` can go to: next reaches a step in the list of the block
-     or in the list of a step that contains it, and so does the way back. A screen inside
-     another group (an if, a try, a function of a step) is passed over. #}
+  {# The tokens of the loops around `block`, as far as a jump from it is handed on. #}
+  #loops(block) {
+    const loops=new Set();
+    for(let step=block; step?.context; step=step.context.parent) {
+      if(step.context.run) loops.add(step.context.run);
+      else if(!step.context.up) break;
+    }
+    return loops;
+  }
+
+  {# What a loop runs to show the form of `block` again: the step itself, or the step around
+     it when it is a branch of one (again). Nothing when no loop can. #}
+  #place(block) {
+    let step=block;
+    while(step?.context && !step.context.run && step.context.up==='again') step=step.context.parent;
+    return step?.context?.run ? { to: step.constructor, run: step.context.run } : {};
+  }
+
+  {# The screen before that `block` can go back to. #}
   #before(block) {
-    const reach=new Set();
-    for(let parent=block?.context?.parent; parent; parent=parent.context?.parent) reach.add(parent.constructor.TypeId);
-    for(let index=this.#at-1; index>=0; index--) if(reach.has(this.#screens[index].type.ParentTypeId)) return index;
+    const loops=this.#loops(block);
+    for(let index=this.#at-1; index>=0; index--) {
+      const screen=this.#screens[index];
+      if(screen.run && loops.has(screen.run)) return index;
+    }
     return -1;
   }
 
@@ -123,6 +153,11 @@ export default class Workflow extends Object {
       this.#at++;
     }
 
+    {# Where it is run from now: the loop of this showing. #}
+    const place=this.#place(block);
+    entry.to=place.to;
+    entry.run=place.run;
+
     {# back: false on the step: nothing before this screen can be gone back to. #}
     if(closed) { this.#screens.splice(0,this.#at); this.#at=0; }
 
@@ -136,7 +171,7 @@ export default class Workflow extends Object {
     };
   }
 
-  {# The person goes back from the screen that is shown. Gives the step to go to, or nothing
+  {# The person goes back from the screen that is shown. Gives the step to run, or nothing
      when there is none, or when the screen that asks is not the one that is shown. #}
   back({ block, screen, value, given }) {
     if(this.#screens[this.#at]!==screen?.entry) return;
@@ -152,7 +187,7 @@ export default class Workflow extends Object {
     for(const key of Reflect.ownKeys(target.variables)) variables[key]=target.variables[key];
 
     this.#returning=to;
-    return target.type;
+    return target.to;
   }
 
   {# A step with back: false has run: no way back to the screens before it. #}
@@ -189,7 +224,11 @@ export default class Workflow extends Object {
       {# closure #}
       const c={};
 
-      let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c });
+      {% if definition.features and definition.features.back === true %}
+      {# The steps of the flow are one list: the way back leads among them. #}
+      const run={};
+      {% endif %}
+      let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });
       let currentArgs;
 
       do {
@@ -202,13 +241,18 @@ export default class Workflow extends Object {
           : Array.isArray(currentArgs)? await current.run.apply(current,currentArgs) : await current.run(currentArgs) ;
 
 
+        {% if definition.features and definition.features.back === true %}
+        {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
+        if(current.constructor.ClosesWayBack===true && !nextBlock?.back) this.closeWayBack();
+        {% endif %}
+
         if(nextBlock?.type==='return') return nextBlock;
         else if(nextBlock?.type!=='block') break;
 
         if(nextBlock.toType.ParentTypeId!==this.constructor.TypeId)
           throw new Error('Unknown situation');
 
-        current=new nextBlock.toType({ parent:this, engine:this.engine, flow:this, caller:c, error:nextBlock.error });
+        current=new nextBlock.toType({ parent:this, engine:this.engine, flow:this, caller:c, error:nextBlock.error{% if definition.features and definition.features.back === true %}, run{% endif %} });
         currentArgs=nextBlock.input;
 
       } while(true);

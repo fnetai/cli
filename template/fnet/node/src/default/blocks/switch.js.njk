@@ -37,13 +37,20 @@
           const { default: {{child.codeKey}} } = await import("./{{child.codeKey}}.js");
         {% endif %}
 
-        const current=new {{child.codeKey}}({ parent:_this, engine, flow, caller:c, error });
+        {# (again: running this step again leads to the same branch, so a form that is a branch
+           is gone back to through this step.) #}
+        const current=new {{child.codeKey}}({ parent:_this, engine, flow, caller:c, error{% if workflow.definition.features and workflow.definition.features.back === true %}, up:'again'{% endif %} });
 
         {% if workflow.parent.context.atom.doc.features.print_runners %}
           console.log(new Date().toLocaleString(),' * ',_this.constructor.IndexKey,' -> ',current.constructor.IndexKey);
         {% endif %}
 
         const nextBlock = Array.isArray(args)? await current.run.apply(current,args) : await current.run(args);
+
+{% if workflow.definition.features and workflow.definition.features.back === true %}
+        {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
+        if(current.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
+        {% endif %}
 
         {% if context.transform.return %}
         {# The switch has its own return: a branch that ends reaches it. #}

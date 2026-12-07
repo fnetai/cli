@@ -1,0 +1,136 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - features
+    - for
+    - if
+    - loop
+    - ux
+  queries:
+    - "Does the way back work for a form step inside a for loop?"
+    - "Why does going back in a for loop lead to the screen before the loop?"
+    - "Can a person go back to an earlier pass of a for loop?"
+    - "Does the way back work for a form that is the branch of an if?"
+    - "features: back: true with for and if"
+  notes:
+    - |
+      The way back (features: back: true) around a for and through an if.
+    - |
+      Each pass of a for is a list of its own. A pass cannot be gone into
+      from outside, and that holds for the next pass as well: from the
+      second item the way back passes over the first and leads to the
+      screen before the loop, with the variables of then. Going on from
+      there, each pass has the answer it had.
+    - |
+      A loop written with next: to an earlier step has no passes of that
+      kind: there each showing can be gone back to (form/29).
+    - |
+      A form that is the branch of an if is gone back to through the if:
+      the step is run again, and with the variables of then it takes the
+      same branch. So Is that right? goes back to Anything with it?, which
+      is asked only when there are two items.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
+      or later in the forms.
+  play:
+    entry: library
+    steps:
+      - screen: "Who orders? | OK | press Enter ↵"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Item 1? | OK | press Enter ↵"
+      - there: .asya-back
+      - type: Tea
+        into: .asya-field
+      - click: OK
+      - screen: "Item 2? | OK | press Enter ↵"
+      - there: .asya-back
+      - type: Cake
+        into: .asya-field
+      - click: Back
+      - screen: "Who orders? | OK | press Enter ↵"
+      - field: Ada
+        of: .asya-field
+      - click: OK
+      - screen: "Item 1? | OK | press Enter ↵"
+      - field: Tea
+        of: .asya-field
+      - click: OK
+      - screen: "Item 2? | OK | press Enter ↵"
+      - field: Cake
+        of: .asya-field
+      - click: OK
+      - screen: "Anything with it? | OK | press Enter ↵"
+      - there: .asya-back
+      - type: Milk
+        into: .asya-field
+      - click: OK
+      - screen: "Is that right? | Tea, Cake, with Milk | Yes"
+      - click: Back
+      - screen: "Anything with it? | OK | press Enter ↵"
+      - field: Milk
+        of: .asya-field
+      - click: OK
+      - screen: "Is that right? | Tea, Cake, with Milk | Yes"
+      - click: "Yes"
+      - returns:
+          who: Ada
+          items: [Tea, Cake]
+          extra: Milk
+
+main:
+  features:
+    back: true
+  steps:
+    - who:
+        form: npm:@fnet/form-text
+        props:
+          title: Who orders?
+          input:
+            required: true
+        result: who
+
+    - start:
+        assign:
+          - items: e::[]
+
+    - each:
+        for:
+          in: e::[1, 2]
+          as: i
+          steps:
+            - item:
+                form: npm:@fnet/form-text
+                props:
+                  title: e::`Item ${c.for.i}?`
+                  input:
+                    required: true
+                result: item
+
+            - keep:
+                assign:
+                  - items: e::[...v::items, v::item]
+
+    - extra:
+        if::e::v::items.length === 2:
+          form: npm:@fnet/form-text
+          props:
+            title: Anything with it?
+          result: extra
+
+    - right:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Is that right?
+          description: e::`${v::items.join(', ')}, with ${v::extra}`
+          controls:
+            - title: "Yes"
+
+    - finish:
+        return:
+          who: v::who
+          items: v::items
+          extra: v::extra

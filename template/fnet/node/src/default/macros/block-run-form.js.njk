@@ -28,7 +28,8 @@ if(screen.back) formProps.actionBack=function(value){
   const to=flow.back({ block:_this, screen, value, given: arguments.length>0 });
   if(!to) return;
   screen.left=true;
-  resolve({ type:'block', from:_this, fromType:_this.constructor, fromClosure:c, toType:to, error });
+  {# (back: the loops that hand this on know that a step is left by going back.) #}
+  resolve({ type:'block', from:_this, fromType:_this.constructor, fromClosure:c, toType:to, error, back:true });
 };
 {% endif %}
 
@@ -46,7 +47,9 @@ function actionAnswer(value){
   result=value;
   answered=true;
   {% if keepsScreens %}
-  screen.keep(value);
+  {# A screen that was left by going back keeps the answer it was left with: a form that
+     answers after that changes nothing. #}
+  if(!screen.left) screen.keep(value);
   screen.left=true;
   {% endif %}
   flow.continueForNext({key:'{{indexKey}}',wait});

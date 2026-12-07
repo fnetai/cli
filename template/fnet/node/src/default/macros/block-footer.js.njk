@@ -1,3 +1,8 @@
 Block.TypeId="{{ typeId }}";
 Block.ParentTypeId="{{ parent.typeId }}";
 Block.IndexKey={{ indexKey | dump | safe }};
+{# back: false on a step that is not a form, in a flow that keeps its screens (features: back:
+   true): whoever runs the step closes the way back once it has run. #}
+{% if context.transform.back === false and type !== 'form' and workflow.definition.features and workflow.definition.features.back === true %}
+Block.ClosesWayBack=true;
+{% endif %}

@@ -23,7 +23,8 @@
   const retryableBlock = new {{childs[0].codeKey}}({
     parent: _this,
     engine: engine,
-    flow: flow
+    flow: flow{% if workflow.definition.features and workflow.definition.features.back === true %},
+    up: 'again'{% endif %}
   });
 
   // Retry logic with backoff
@@ -63,6 +64,11 @@
       }
     }
   }
+
+{% if workflow.definition.features and workflow.definition.features.back === true %}
+  {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
+  if(retryableBlock.constructor.ClosesWayBack===true && !childResult?.back) flow.closeWayBack();
+  {% endif %}
 
   // The child's return, or the step it goes on to
   return resolve(childResult);

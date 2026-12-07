@@ -5,10 +5,3 @@ console.log({{context.transform.print | safe}});
 {% if context.transform.assert %}
 assert({{context.transform.assert | safe}});
 {% endif%}
-
-{# back: false on a step that is not a form: once it has run there is no way back to the
-   screens before it (what it did cannot be taken back). Only in a flow that keeps its
-   screens (features: back: true). #}
-{% if context.transform.back === false and type !== 'form' and workflow.definition.features and workflow.definition.features.back === true %}
-flow.closeWayBack();
-{% endif %}
