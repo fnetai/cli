@@ -35,6 +35,8 @@ export default class Workflow extends Object {
     }
     {# The flow that called this one: a door that closes here closes there too. #}
     this.#calledBy=context?.flow;
+    {# What the one that called says when the passing of this flow is over (see resumeEnded). #}
+    this.#ended=context?.ended;
     {% endif %}
   }
 
@@ -122,6 +124,7 @@ export default class Workflow extends Object {
   #calledBy;
   {# A flow that is come back into: where it goes on to (see the constructor). #}
   #resume;
+  #ended;
 
   {# Screens are numbered in the order they are shown, over all the flows of one run. #}
   #tick() {
@@ -138,9 +141,17 @@ export default class Workflow extends Object {
      What is shown from here on is shown going on; the flows around are told. #}
   endResume() {
     this.#resume=undefined;
-    const here=this.#screens[this.#at];
-    if(here?.resuming) here.resuming.ended=true;
-    this.#calledBy?.endResume?.();
+    this.#ended?.();
+  }
+  {# Whether a screen holds the newest screen of the run inside itself: in a flow that a
+     function of its form showed in a screen of its own (mounted). #}
+  #holds(entry, last) {
+    for(const lists of entry.called?.values() || []) {
+      for(const list of lists) {
+        if(list.mounted===true && list.last===last) return true;
+      }
+    }
+    return false;
   }
   {# The function of a step that `block` is in (its first step), when it is in one. #}
   #functionOf(block) {
@@ -222,7 +233,11 @@ export default class Workflow extends Object {
         {# How it was left the last time it was shown: by its answer, by being done without
            one, or another way (a function of the form that jumps, the way back). #}
         const done=entry.how==='answer' || entry.how==='click';
-        if(kept && entry===target) { arrived='back'; this.endResume(); }
+        {# The screen to go on to: this flow's own; or a screen whose form shows a flow in
+           itself, when the newest screen is in there. It is shown as come back to, and the
+           flow inside it is come back into in its turn. #}
+        const within=target===null && this.#resume.last!==undefined && this.#holds(entry, this.#resume.last);
+        if(kept && (entry===target || within)) { arrived='back'; this.endResume(); }
         else if(kept && done && (target===null || this.#screens.includes(target))) pass=entry.how;
         else this.endResume();
       }
@@ -245,7 +260,8 @@ export default class Workflow extends Object {
        this one again: where it is. The list is the one the caller keeps. #}
     entry.cameBack=arrived==='back';
     entry.how=undefined;
-    entry.resuming=undefined;
+    {# The functions of this showing that were come back into: each once. #}
+    entry.cameInto=new Set();
     entry.stamp=this.#tick();
     this.#screens.at=this.#at;
     this.touch(entry.stamp);
@@ -290,6 +306,9 @@ export default class Workflow extends Object {
   comeBackInto(first) {
     const here=this.#screens[this.#at];
     if(!here || here.cameBack!==true || here.how!==undefined) return;
+    {# Once for each showing: a function that the form runs again starts at its first screen. #}
+    if(here.cameInto?.has(first)) return;
+    here.cameInto?.add(first);
     let last;
     for(const lists of here.called?.values() || []) {
       for(const list of lists) {
@@ -297,7 +316,18 @@ export default class Workflow extends Object {
       }
     }
     if(last===undefined) return;
-    return here.resuming={ last };
+    return { last };
+  }
+
+  {# What a flow that `block` calls says when its passing is over: the function it is called
+     in is done with coming back (each function has its own), and so is this flow, when it
+     is passing itself. #}
+  resumeEnded(block) {
+    const resuming=this.#functionOf(block)?.context.resume;
+    return () => {
+      if(resuming) resuming.ended=true;
+      if(this.#resume!==undefined) this.endResume();
+    };
   }
 
   {# What a flow that `block` calls is told about coming back into it, with the screens it
@@ -327,8 +357,11 @@ export default class Workflow extends Object {
     if(!here.called.has(type)) here.called.set(type, []);
     const lists=here.called.get(type);
     const list=lists[nth] ??= [];
-    {# Which function of a step the call is made in (the class of its first step), for comeBackInto. #}
-    list.by=this.#functionOf(block)?.constructor;
+    {# Which function of a step the call is made in (the class of its first step), and
+       whether that function was given a screen of its own: for comeBackInto and #holds. #}
+    const made=this.#functionOf(block);
+    list.by=made?.constructor;
+    list.mounted=made?.context.mounted===true;
     return list;
   }
 

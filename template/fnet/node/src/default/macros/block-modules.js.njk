@@ -16,7 +16,7 @@
          asked for, so that a function called as a method of something else is not taken for it. #}
       const screen=this && typeof this.setActiveForm==='function' && typeof this.init==='function' && typeof this.destroy==='function'
         && typeof engine.withScreen==='function' ? this : null;
-      const entry=new {{child.codeKey}}({engine: screen ? engine.withScreen(screen) : engine,flow,parent:_this,caller:c,module:true{% if workflow.definition.features and workflow.definition.features.back === true %},up:true,resume: screen ? flow.comeBackInto({{child.codeKey}}) : undefined{% endif %}});
+      const entry=new {{child.codeKey}}({engine: screen ? engine.withScreen(screen) : engine,flow,parent:_this,caller:c,module:true{% if workflow.definition.features and workflow.definition.features.back === true %},up:true,mounted: !!screen,resume: screen ? flow.comeBackInto({{child.codeKey}}) : undefined{% endif %}});
       const nextBlock=await entry.run.apply(entry,arguments);
 
       {% if workflow.definition.features and workflow.definition.features.back === true %}

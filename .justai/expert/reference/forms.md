@@ -662,8 +662,14 @@ goes on to the screen that was shown last before the form was left.
   screen. A flow called by a step, or by the function of a button, starts at its first
   screen, as before; also inside a flow that was come back into, once its last screen is
   reached.
+- **A screen whose form shows a flow in itself** (a group inside the group) is not passed
+  when the screen that was shown last is in there: it is shown as come back to, and its
+  flow is come back into in its turn.
 - All the flows on the way say `features: back: true`: the one around keeps the screens
-  of the one inside, and the one inside takes them.
+  of the one inside, and the one inside takes them. A flow in between that does not say
+  it, or that showed no screen the last time, cannot be passed: it starts at its first
+  screen, and when it shows a form the passing is over there. What follows comes going
+  on.
 
 So the way back through a group and the screens around it is the way the person came:
 the screen after it, its last question, the questions before, the screen before the group.
