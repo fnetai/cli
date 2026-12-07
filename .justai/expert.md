@@ -89,6 +89,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `which-files-of-a-flownet-project-do-i-write.md` | the layout of a node and a flow project |
 | `what-does-create-write-into-a-new-project.md` | the files and steps of `create`, its options, the `.vscode` folder |
 | `update-the-files-of-an-existing-project.md` | `project -u`: missing template files, never an overwrite |
+| `upgrade-a-node-project-written-for-an-older-cli.md` | `node.yaml` and `node.devops.yaml`: what the CLI moves by itself, what is pinned and checked by hand |
 | `what-is-the-workspace-folder.md` | the generated folder and its contents |
 | `what-is-the-workspace-folder-for.md` | its two jobs, and why it is apart from your files |
 | `is-it-safe-to-delete-the-workspace-folder.md` | why a delete loses nothing, what a rebuild restores |
@@ -96,6 +97,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
 | `what-is-in-the-readme-of-a-published-package.md` | the parts of the package readme, and why its file is `README.md` |
+| `ship-files-that-are-not-code-with-the-build.md` | `features.copy`: SQL files, templates and data in `dist/` and in the package, and how the code finds them |
 
 ## The first node
 
