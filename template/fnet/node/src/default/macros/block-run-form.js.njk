@@ -55,6 +55,8 @@ if(screen.back) formProps.actionBack=function(value){
 
 function actionClick(){
   {% if keepsScreens %}
+  {# Left without an answer: a flow that is come back into passes such a screen the same way. #}
+  if(!screen.left) screen.click();
   screen.left=true;
   {% endif %}
   flow.continueForNext({key:'{{indexKey}}',wait});
@@ -98,4 +100,11 @@ function Form(){
   return React.createElement(formLib,formProps);
 }
 
+{% if keepsScreens %}
+{# Come back into a flow that is shown inside a form: a screen before the one the flow was
+   left at is not shown again. It is done the way it was done then, a moment later, as a
+   form that is done at once would be. #}
+if(screen.pass) Promise.resolve().then(() => (screen.pass==='answer' ? actionAnswer(screen.answer) : actionClick()));
+else
+{% endif %}
 engine.setActiveForm({ form: Form, props:formProps });

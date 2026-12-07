@@ -21,6 +21,10 @@ export default class Workflow extends Object {
     {% if definition.features and definition.features.back === true %}
     {# Called by a step that ran before: the screens this flow showed then (see calledScreens). #}
     if(Array.isArray(context?.screens)) this.#screens=context.screens;
+    {# Come back into: the form that shows this flow in itself was come back to (resume).
+       The flow then goes on to the screen it was at when it was left, past the ones before
+       it, which are answered as they were (see enterScreen). #}
+    if(context?.resume===true && this.#screens.at>0 && this.#screens[this.#screens.at]) this.#resume=this.#screens[this.#screens.at];
     {# The flow that called this one: a door that closes here closes there too. #}
     this.#calledBy=context?.flow;
     {% endif %}
@@ -108,6 +112,8 @@ export default class Workflow extends Object {
   {# For the flows this one calls before its first screen: see calledScreens. #}
   #start={};
   #calledBy;
+  {# The screen to go on to, of a flow that is come back into. #}
+  #resume;
 
   {# The tokens of the loops around `block`, as far as a jump from it is handed on. #}
   #loops(block) {
@@ -140,7 +146,7 @@ export default class Workflow extends Object {
   {# A form step is about to show its form. #}
   enterScreen({ block, args, closed }) {
     const type=block.constructor;
-    let entry, arrived;
+    let entry, arrived, pass;
 
     if(this.#returning!==undefined) {
       {# The person came back. To this screen; or, when the step that was run again shows
@@ -148,6 +154,7 @@ export default class Workflow extends Object {
          in its place. #}
       const at=this.#returning;
       this.#returning=undefined;
+      this.#resume=undefined;
       arrived='back';
       if(this.#screens[at]?.type===type) { this.#at=at; entry=this.#screens[at]; }
       else this.#at=at-1;
@@ -170,6 +177,19 @@ export default class Workflow extends Object {
         this.#screens.splice(this.#at+1, 0, entry);
       }
       this.#at++;
+
+      {# Come back into: a screen the flow showed then, before the one it was left at, is
+         passed: it is not shown, and is answered as it was. The one it was left at is shown,
+         as a screen the person came back to. A screen that was not on the way then, or one
+         that was left another way than by its answer, ends the passing: it is shown. #}
+      if(this.#resume!==undefined) {
+        const kept=known!==-1 && this.#screens.includes(this.#resume);
+        if(kept && entry!==this.#resume && (entry.answered===true || entry.clicked===true)) pass=entry.answered===true ? 'answer' : 'click';
+        else {
+          if(kept && entry===this.#resume) arrived='back';
+          this.#resume=undefined;
+        }
+      }
     }
 
     {# Where it is run from now: the loop of this showing, and what the step was given. A
@@ -185,13 +205,20 @@ export default class Workflow extends Object {
     {# back: false on the step: nothing before this screen can be gone back to. #}
     if(closed) { this.#screens.splice(0,this.#at); this.#at=0; }
 
+    {# For a flow that is shown inside this screen (cameBack), and for the flow that calls
+       this one again: where it is. The list is the one the caller keeps. #}
+    entry.cameBack=arrived==='back';
+    this.#screens.at=this.#at;
+
     return {
       entry,
       arrived,
+      pass,
       answered: entry.answered===true,
       answer: entry.answer,
       back: this.#before(block)!==-1,
-      keep: (value) => { entry.answer=value; entry.answered=true; }
+      keep: (value) => { entry.answer=value; entry.answered=true; },
+      click: () => { entry.clicked=true; }
     };
   }
 
@@ -212,6 +239,12 @@ export default class Workflow extends Object {
 
     this.#returning=to;
     return { to: target.to, args: target.args };
+  }
+
+  {# The screen that is shown is one the person came back to. A flow that is shown inside it
+     (mounted in its form) is then come back into: see resume. #}
+  cameBack() {
+    return this.#screens[this.#at]?.cameBack===true;
   }
 
   {# A step calls a flow. A flow that keeps its screens is given the list it filled when this
@@ -237,6 +270,7 @@ export default class Workflow extends Object {
     this.#screens.length=0;
     this.#at=-1;
     this.#returning=undefined;
+    this.#resume=undefined;
     this.#start={};
     this.#calledBy?.closeWayBack?.();
   }

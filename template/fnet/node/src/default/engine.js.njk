@@ -62,6 +62,7 @@ export default class Engine extends Object {
             get(target, key) {
                 if (key === 'setActiveForm') return async (context) => { await app.setActiveForm({ form: context.form, props: context.props }); };
                 if (key === 'app') return app;
+                if (key === 'mounted') return true;
                 if (key === 'withScreen') return (other) => engine.withScreen(other);
                 const value = Reflect.get(target, key, target);
                 return typeof value === 'function' ? value.bind(target) : value;
