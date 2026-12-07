@@ -65,9 +65,26 @@
     {% elseif context.lib.type==='subworkflow'%}
       const Workflow=lib;
       {# (screens: a flow that keeps its screens finds the ones it showed when this step ran
-         before, so that their answers are there again after the person went back.) #}
-      const workflow=new Workflow({engine,flow,caller:c{% if workflow.definition.features and workflow.definition.features.back === true %}, screens: flow.calledScreens(_this.constructor){% endif %}});
+         before, so that their answers are there again after the person went back. resume:
+         when the flow is shown inside a form (called by a function that was given a screen of
+         its own) and that form was come back to, the flow is come back into: it goes on to
+         the screen that was shown last. See resumeOf of the flow.) #}
+      {% if workflow.definition.features and workflow.definition.features.back === true %}
+      const kept=flow.calledScreens(_this.constructor, _this);
+      const workflow=new Workflow({engine,flow,caller:c, screens: kept, resume: flow.resumeOf(_this, kept), ended: flow.resumeEnded(_this)});
+      {# A flow that kept no screens (it showed none the last time, or does not keep them)
+         cannot be passed. When it shows a form, the passing of the flows around it is over:
+         what comes after it comes going on. #}
+      const runFlow=workflow.run.bind(workflow);
+      const callLib = kept.last!==undefined ? runFlow : async (...given) => {
+        const shown=engine.app?.activeForm;
+        try { return await runFlow(...given); }
+        finally { if(engine.app?.activeForm!==shown) flow.resumeEnded(_this)(); }
+      };
+      {% else %}
+      const workflow=new Workflow({engine,flow,caller:c});
       const callLib = workflow.run.bind(workflow);
+      {% endif %}
     {% else %}
       const callLib = lib;
     {% endif %}

@@ -1,0 +1,109 @@
+# P6: stale screens ahead: Q1,Q2,Q3, back to Q2, change so Q3 is skipped, finish; then back from after the group.
+$meta:
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | First? | OK | press Enter ↵"
+      - type: one
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | More? | OK | press Enter ↵"
+      - type: "yes"
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Third? | OK | press Enter ↵"
+      - type: three
+        into: .asya-field
+      - click: Back
+      - screen: "Visit | More? | OK | press Enter ↵"
+      - type: "no"
+        into: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      - screen: "Visit | More? | OK | press Enter ↵"
+      - field: "no"
+        of: .asya-field
+      - there: ".asya .asya .asya-column[data-arrived='back']"
+      - click: Back
+      - screen: "Visit | First? | OK | press Enter ↵"
+      - field: one
+        of: .asya-field
+      - click: Back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Visit | First? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Visit | More? | OK | press Enter ↵"
+      - field: "no"
+        of: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      - screen: "Visit | More? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - type: x
+        into: .asya-field
+      - click: OK
+      - returns:
+          name: Ada
+          visit: { a: one, m: "no" }
+          more: x
+main:
+  features:
+    back: true
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+        result: name
+    - visit:
+        form: npm:@fnet/form-group
+        props:
+          title: Visit
+          m::flow:
+            call: inner
+            return: e::result?.value
+        result: visit
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+    - finish:
+        return:
+          name: v::name
+          visit: v::visit
+          more: v::more
+inner:
+  features:
+    back: true
+  steps:
+    - first:
+        form: npm:@fnet/form-text
+        props:
+          title: First?
+        result: a
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: More?
+        result: m
+    - check:
+        if::e::v::m !== 'yes':
+          next: done
+    - third:
+        form: npm:@fnet/form-text
+        props:
+          title: Third?
+        result: t
+    - done:
+        return:
+          a: v::a
+          m: v::m

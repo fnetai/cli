@@ -185,6 +185,40 @@ t::form-34::flows: g::file://./fnet/form/34.yml
 t::form-35::flows: g::file://./fnet/form/35.yml
 t::form-36::flows: g::file://./fnet/form/36.yml
 t::form-37::flows: g::file://./fnet/form/37.yml
+t::form-38::flows: g::file://./fnet/form/38.yml
+
+# Probes: flows that try to break one capability, each with the play list that says what must
+# happen. They are not examples (the expert does not read them); they are kept so that a
+# change of the engine can be played against them: `frun probes`.
+t::probe-01::flows: g::file://./probes/come-back-into/01.yml
+t::probe-02::flows: g::file://./probes/come-back-into/02.yml
+t::probe-03::flows: g::file://./probes/come-back-into/03.yml
+t::probe-04::flows: g::file://./probes/come-back-into/04.yml
+t::probe-05::flows: g::file://./probes/come-back-into/05.yml
+t::probe-06::flows: g::file://./probes/come-back-into/06.yml
+t::probe-07::flows: g::file://./probes/come-back-into/07.yml
+t::probe-08::flows: g::file://./probes/come-back-into/08.yml
+t::probe-09::flows: g::file://./probes/come-back-into/09.yml
+t::probe-10::flows: g::file://./probes/come-back-into/10.yml
+t::probe-11::flows: g::file://./probes/come-back-into/11.yml
+t::probe-12::flows: g::file://./probes/come-back-into/12.yml
+t::probe-13::flows: g::file://./probes/come-back-into/13.yml
+t::probe-14::flows: g::file://./probes/come-back-into/14.yml
+t::probe-15::flows: g::file://./probes/come-back-into/15.yml
+t::probe-16::flows: g::file://./probes/come-back-into/16.yml
+t::probe-17::flows: g::file://./probes/come-back-into/17.yml
+t::probe-18::flows: g::file://./probes/come-back-into/18.yml
+t::probe-19::flows: g::file://./probes/come-back-into/19.yml
+t::probe-20::flows: g::file://./probes/come-back-into/20.yml
+t::probe-21::flows: g::file://./probes/come-back-into/21.yml
+t::probe-22::flows: g::file://./probes/come-back-into/22.yml
+t::probe-23::flows: g::file://./probes/come-back-into/23.yml
+t::probe-24::flows: g::file://./probes/come-back-into/24.yml
+t::probe-25::flows: g::file://./probes/come-back-into/25.yml
+t::probe-26::flows: g::file://./probes/come-back-into/26.yml
+t::probe-27::flows: g::file://./probes/come-back-into/27.yml
+t::probe-28::flows: g::file://./probes/come-back-into/28.yml
+t::probe-29::flows: g::file://./probes/come-back-into/29.yml
 
 commands:
   base:
@@ -204,6 +238,49 @@ commands:
       - bun install --cwd ./play --silent
       - fnet build --ftag {{args.category}}-{{args.index}}
       - bun ./play/play.mjs ./fnet/{{args.category}}/{{args.index}}.yml
+
+  # One probe: built, then played as a form flow is (see play above).
+  probe:
+    usage: frun probe --index <index>
+    steps:
+      - bun install --cwd ./play --silent
+      - fnet build --ftag probe-{{args.index}}
+      - bun ./play/play.mjs ./probes/come-back-into/{{args.index}}.yml
+
+  # Coming back into a flow that is shown inside a form (see probes/come-back-into/readme.md).
+  # 16 is left out: it shows what a group inside a group does with the arrow today
+  # (fnetai/react-layout-asya), and differs until that is changed.
+  probes:
+    usage: frun probes
+    steps:
+      - frun probe --index 01
+      - frun probe --index 02
+      - frun probe --index 03
+      - frun probe --index 04
+      - frun probe --index 05
+      - frun probe --index 06
+      - frun probe --index 07
+      - frun probe --index 08
+      - frun probe --index 09
+      - frun probe --index 10
+      - frun probe --index 11
+      - frun probe --index 12
+      - frun probe --index 13
+      - frun probe --index 14
+      - frun probe --index 15
+      - frun probe --index 17
+      - frun probe --index 18
+      - frun probe --index 19
+      - frun probe --index 20
+      - frun probe --index 21
+      - frun probe --index 22
+      - frun probe --index 23
+      - frun probe --index 24
+      - frun probe --index 25
+      - frun probe --index 26
+      - frun probe --index 27
+      - frun probe --index 28
+      - frun probe --index 29
 
   all:
     usage: frun all
@@ -368,6 +445,7 @@ commands:
       - frun form-35
       - frun form-36
       - frun form-37
+      - frun form-38
 
   return:
     usage: frun return
@@ -608,6 +686,7 @@ commands:
       - frun form-35
       - frun form-36
       - frun form-37
+      - frun form-38
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -788,3 +867,4 @@ commands:
   form-35: frun play --category form --index 35
   form-36: frun play --category form --index 36
   form-37: frun play --category form --index 37
+  form-38: frun play --category form --index 38
