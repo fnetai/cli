@@ -528,7 +528,10 @@ main:
   the step is given `{ value, of, kind }`, which is every piece filled, or a ring with a
   tick. `progress: false` shows nothing.
 - **The kind is handed on as it is written.** One the frame does not know is drawn as the
-  line. A form of one's own reads `progress.step` and `progress.of` and draws what it
+  line. `"true"` written as text is `true`; `false`, an empty text, a number or a list is no
+  progress, as before.
+- **A flow whose form steps all say `progress:` themselves** has no steps to count: a number
+  such a step writes stays a share, and a line. A form of one's own reads `progress.step` and `progress.of` and draws what it
   likes.
 - By hand, in the props of a step: `progress: { step: 2, of: 4, kind: ring }`, also worked
   out while the flow runs (`progress: "e::({ step: 2, of: 4, kind: v::kind })"`).
@@ -710,7 +713,10 @@ main:
         transition: zoom
   ```
 
-- **It is a prop, so a step can work it out**: `transition: e::v::how`.
+- **It is a prop, so a step can work it out**: `transition: e::v::how`. When what it works
+  out is nothing (`undefined`: the variable is not set yet), the step is given the
+  transition of the flow, as if it had said none of its own. `none` and `false` are kept as
+  written.
 - **The way back and how far are not part of the screen that moves.** They hold their
   place while the question changes around them, and how far moves to its new value. (The
   frame marks them `data-fnet-stays`; a form of one's own marks whatever is the same thing
@@ -1186,12 +1192,16 @@ form (`result:`, `actionAnswer`, `form/06` to `09`) with the CLI on `main` after
 signature (`form/21`) with `@fnet/form-signature` 0.1.1; the file (`form/22`) with
 `@fnet/form-file` 0.1.1; how far and the way back (`form/23` to `form/33`) with the CLI on
 `main` after 1.28.0, `@fnet/react-layout-asya` 0.2.6, `@fnet/form-text` 0.2.13,
-`@fnet/form-choice` 0.1.2 and `@fnet/form-dialog` 0.2.11. All thirty-three form flows and
+`@fnet/form-choice` 0.1.2 and `@fnet/form-dialog` 0.2.11; the kinds of how far and the
+transitions (`form/34` to `form/36`) with the CLI on `main` after 1.28.0,
+`@fnet/react-layout-asya` 0.2.7 and `@fnet/react-app` 0.1.26. All thirty-six form flows and
 the two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
 browser; `form/15.yml` was also gone through by hand in Chrome, from `dist/app/esm` served
 on a local port (the panes go on one by one, nothing on the console); `form/25.yml` was
 gone through in Chrome with `@fnet/react-app` 0.1.25 (forward, back with a word typed and
-not sent, forward again). A longer flow with both features, a group, photos and a signature
+not sent, forward again); the gallery (`form/36.yml`) was gone through in Chrome with
+`@fnet/react-app` 0.1.26, each transition run going on and coming back and read from the
+page half way (a play has no browser: it sees the name of a transition, not the motion). A longer flow with both features, a group, photos and a signature
 is `fnetai/damage-report`. `fnet app` was read from the
 `package.json` the build writes, not run.
 

@@ -43,13 +43,17 @@ function saysHowFar(node) {
 // the flow it is told the kind and the number of steps, so that a share it says (1 on the
 // last screen) is shown the same way as the places around it.
 function screenOf(node) {
-  const said = node.workflow?.definition?.features?.progress;
-  const kind = typeof said === 'string' && said.trim() !== '' ? said.trim() : undefined;
+  let said = node.workflow?.definition?.features?.progress;
+  // The words true and false, written as text, are what they say, not kinds.
+  if (typeof said === 'string' && ['true', 'false', ''].includes(said.trim().toLowerCase())) said = said.trim().toLowerCase() === 'true';
+
+  const kind = typeof said === 'string' ? said.trim() : undefined;
   if (said !== true && !kind) return;
 
   const counted = formStepsOf(node.workflow).filter(step => !saysHowFar(step));
 
-  if (saysHowFar(node)) return kind ? { own: true, of: counted.length, kind } : undefined;
+  // Without a counted step there are no steps to show a share among: it stays a share.
+  if (saysHowFar(node)) return kind && counted.length > 0 ? { own: true, of: counted.length, kind } : undefined;
 
   const index = counted.indexOf(node);
   if (index === -1) return;

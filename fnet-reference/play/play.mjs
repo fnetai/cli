@@ -88,7 +88,8 @@ window.matchMedia ||= () => ({ matches: false, addListener() {}, removeListener(
 window.ResizeObserver ||= class { observe() {} unobserve() {} disconnect() {} };
 
 // A DOM without a screen has no view transitions. A stand-in takes their place: the app goes
-// the way it goes in a browser, nothing moves, and the play can ask how the last screen came.
+// the way it goes in a browser that has them, nothing moves, and the play can ask how the last
+// screen came. (The way of a browser without them is checked by the tests of @fnet/react-app.)
 let came = 'none';
 window.document.startViewTransition = (update) => {
   const root = window.document.documentElement;
@@ -173,6 +174,7 @@ for (const step of play.steps) {
     const same = await until(() => screen() === step.screen);
     report(same, `screen: ${step.screen}`, `the screen shows: ${screen()}`);
   } else if ('type' in step) {
+    came = 'none';
     const input = await until(() => find(step.into));
     if (input) {
       // React watches the value setter of the element, so the value is set through it. A
@@ -184,6 +186,8 @@ for (const step of play.steps) {
     report(!!input, `type: ${step.type} into ${step.into}`, 'no such input on the screen');
   } else if ('click' in step) {
     const button = await until(() => find(step.click));
+    // What the person does next starts anew: a screen that then simply takes the place says none.
+    came = 'none';
     if (button) button.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     report(!!button, `click: ${step.click}`, `nothing to click; the screen shows: ${screen()}`);
   } else if ('choose' in step) {
@@ -217,10 +221,9 @@ for (const step of play.steps) {
     const none = await until(() => !window.document.querySelector(step.gone));
     report(!!none, `gone: ${step.gone}`, 'it is on the screen');
   } else if ('transition' in step) {
-    // Asked once for each screen: the next screen that simply takes the place says none.
+    // How the screen came since the last thing the person did (a click, typing).
     const same = await until(() => came === String(step.transition), 1000);
     report(!!same, `transition: ${step.transition}`, `the last screen came with: ${came}`);
-    came = 'none';
   } else if ('returns' in step) {
     await until(() => hasReturned);
     report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,

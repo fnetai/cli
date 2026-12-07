@@ -138,7 +138,7 @@ questions the short documents do not answer yet.
 | Document | Holds |
 | --- | --- |
 | `reference/flows.md` | flows: the flows file, params, steps and their keys, expressions, the order a step runs in, `next`, `return`, errors, building, the known limits |
-| `reference/forms.md` | the form step: what a form gets, how the step waits, the answer of a form (`result:`), `m::` functions, `f::`; how far and the way back for the screens of a flow (`features: progress`, `features: back`, `back: false`); a piece of flow shown inside a form (mount); the `main`, `cli` and `app` flows of a project; a server and its app in one project |
+| `reference/forms.md` | the form step: what a form gets, how the step waits, the answer of a form (`result:`), `m::` functions, `f::`; how far (a line, steps, dots, a count, a ring) and the way back for the screens of a flow (`features: progress`, `features: back`, `back: false`); how one screen changes into the next (`features: transition`: slide, fade, push, scroll, zoom, cards, flip, reveal, blur, none); a piece of flow shown inside a form (mount); the `main`, `cli` and `app` flows of a project; a server and its app in one project |
 | `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
 
 ## Writing knowledge for Flownet
