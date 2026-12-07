@@ -4,10 +4,23 @@
   const formProps={};
 {% endif %}
 
-{# How far: with features: progress: true on the flow, the form is told its place among the
-   form steps of the flow. A step that writes progress: itself has no place given. #}
-{% if context.screen %}
+{# How far: with features: progress on the flow, the form is told its place among the form
+   steps of the flow. With progress: true that is a share, and a line that fills; with a kind
+   (steps, dots, count, ring ...) it is the step, the number of steps and the kind. A step that
+   writes progress: itself has no place given; with a kind on the flow, a share it says is
+   shown in that kind. #}
+{% if context.screen and context.screen.own %}
+if(typeof formProps.progress==='number') formProps.progress={ value:formProps.progress, of:{{ context.screen.of }}, kind:{{ context.screen.kind | dump | safe }} };
+{% elif context.screen and context.screen.kind %}
+formProps.progress={ step:{{ context.screen.index + 1 }}, of:{{ context.screen.of }}, kind:{{ context.screen.kind | dump | safe }} };
+{% elif context.screen %}
 formProps.progress={{ context.screen.index }}/{{ context.screen.of }};
+{% endif %}
+
+{# How the screens change: with features: transition on the flow, a form whose props do not
+   say one is given the one of the flow. #}
+{% if context.transition %}
+if(formProps.transition===undefined) formProps.transition={{ context.transition.value | dump | safe }};
 {% endif %}
 
 {# The way back: with features: back: true on the flow, the flow keeps the screens it showed.

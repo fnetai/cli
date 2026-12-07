@@ -181,6 +181,9 @@ t::form-30::flows: g::file://./fnet/form/30.yml
 t::form-31::flows: g::file://./fnet/form/31.yml
 t::form-32::flows: g::file://./fnet/form/32.yml
 t::form-33::flows: g::file://./fnet/form/33.yml
+t::form-34::flows: g::file://./fnet/form/34.yml
+t::form-35::flows: g::file://./fnet/form/35.yml
+t::form-36::flows: g::file://./fnet/form/36.yml
 
 commands:
   base:
@@ -360,6 +363,9 @@ commands:
       - frun form-31
       - frun form-32
       - frun form-33
+      - frun form-34
+      - frun form-35
+      - frun form-36
 
   return:
     usage: frun return
@@ -596,6 +602,9 @@ commands:
       - frun form-31
       - frun form-32
       - frun form-33
+      - frun form-34
+      - frun form-35
+      - frun form-36
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -772,3 +781,6 @@ commands:
   form-31: frun play --category form --index 31
   form-32: frun play --category form --index 32
   form-33: frun play --category form --index 33
+  form-34: frun play --category form --index 34
+  form-35: frun play --category form --index 35
+  form-36: frun play --category form --index 36

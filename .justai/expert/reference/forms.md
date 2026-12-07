@@ -15,7 +15,9 @@ summary: |
   This document covers what `form:` names, what a form gets, how the step waits and goes on,
   the functions of a form (`m::`), reaching the form from a step (`f::`), when props, assign and
   return are worked out, how far and the way back for the screens of a flow (`features:
-  progress`, `features: back`, `back: false`), a piece of flow shown inside a form (mount), which flow each output runs, `features: server: true`, a backend and
+  progress` as a line, steps, dots, a count or a ring, `features: back`, `back: false`), how
+  one screen changes into the next (`features: transition`: slide, fade, push, scroll, zoom,
+  cards, flip, reveal, blur, none), a piece of flow shown inside a form (mount), which flow each output runs, `features: server: true`, a backend and
   its interface in one project, building and running, the limits and the symptoms.
 
 queries:
@@ -34,6 +36,12 @@ queries:
   - "How do I add a progress bar and a back button to a flow?"
   - "What happens to the answers and the variables when a person goes back?"
   - "How do I stop a person from going back after a payment or after sending?"
+  - "How do I show the progress of a flow as dots, steps, a count or a ring?"
+  - "How do I choose the transition between the forms of a flow?"
+  - "Which transitions between screens can a flow use?"
+  - "How do I animate the change from one form to the next?"
+  - "How do I give one form step a transition of its own?"
+  - "Where can I see all transitions and kinds of progress of a flow?"
   - "Which features can a flow have?"
   - "What is result on a form step?"
   - "What is actionAnswer in a form?"
@@ -188,7 +196,8 @@ A form is a React component. It gets the props written in the flow, and three mo
 
 In a flow that says so (see "How far, and the way back"), a form step is given more: `progress`
 (how far), `actionBack` (the way to the screen before), `arrived` and, when the person
-comes to a screen again, the answer it had as `input.value`.
+comes to a screen again, the answer it had as `input.value`; and `transition` (how this
+screen takes the place of the one before, see "How one screen changes into the next").
 
 A form of the project, complete:
 
@@ -393,6 +402,7 @@ of the functions `@fnet/form-dialog` gives. Reference: `form/04.yml`.
 | `result:` | when the form answers (`actionAnswer`); not at all when it is left without an answer |
 | `return:`, `output:` | when the form says it is done |
 | `progress` given by `features: progress` | when the flow is built |
+| `transition` given by `features: transition` | when the flow is built; one written in `props:` each time the step runs, as any prop |
 | `actionBack`, `arrived`, `input.value` given by `features: back` | each time the step runs, from the screens the flow kept |
 
 The props of a form that is on the screen are not worked out again when a variable changes.
@@ -455,13 +465,17 @@ main:
 
 No step says a number, and no step names the step before it. The forms of Flownet draw
 both: a line that fills, and an arrow before it, above the question (the frame,
-`@fnet/react-layout-asya` 0.2.6 or later).
+`@fnet/react-layout-asya` 0.2.6 or later). How far can be shown in other ways than a line
+(see "How far, in other ways"), and the change from one screen to the next can be chosen
+(see "How one screen changes into the next").
 
 The features a flow can have:
 
 | `features:` on a flow | Does |
 | --- | --- |
-| `progress: true` | every form step of the flow is told how far the person is |
+| `progress: true` | every form step of the flow is told how far the person is, as a share: a line that fills |
+| `progress: <kind>` | the same, as a place among steps, shown as `bar`, `steps`, `dots`, `count` or `ring` |
+| `transition: <name>` | every form step of the flow is told how its screen takes the place of the one before |
 | `back: true` | the flow keeps the screens it showed, and every form step is given the way back |
 | `server: true` | the flow runs without a page (see "Which flows can show forms") |
 
@@ -480,6 +494,47 @@ Each flow says it for itself: a flow that is called or mounted has its own.
   `progress: 1` and is full.
 
 Reference: `form/24.yml`.
+
+### How far, in other ways: `features: progress: <kind>`
+
+A line that fills says a share, as a download does. Questions are counted: a person wants
+to know which one they are at, of how many. With a kind instead of `true`, a form step is
+told its place among the steps and how to show it:
+
+```yaml
+main:
+  features:
+    progress: dots
+```
+
+| `progress:` | The form shows |
+| --- | --- |
+| `true` | a line that fills (the share of the steps behind) |
+| `bar` | the same line, and the place is read out to a screen reader (`Step 3 of 9`) |
+| `steps` | a line in pieces, one for each step, filled up to the one the person is at |
+| `dots` | a dot for each step; the one the person is at is longer. With more than nine steps, seven are seen at a time and the row moves along |
+| `count` | the words: `3 / 9` |
+| `ring` | a small ring that closes, with the step in it; when every step is done, a tick |
+
+- **A form step gets `progress: { step, of, kind }`**: `step` is its place among the counted
+  form steps of the flow, from 1; `of` is how many there are. They are counted as with
+  `true`: when the flow is built, in the order the steps are written.
+- **The frame draws it** (`@fnet/react-layout-asya` 0.2.7 or later), and it moves from what
+  the screen before said to its own: the pieces fill one after another, the long dot gives
+  its length to the next, the number rolls, the ring closes further. Going back, it moves
+  back.
+- **A form step that writes `progress:` itself is not counted**, as with `true`. A number
+  it writes (a share: `progress: 1` on the last screen) is shown in the kind of the flow:
+  the step is given `{ value, of, kind }`, which is every piece filled, or a ring with a
+  tick. `progress: false` shows nothing.
+- **The kind is handed on as it is written.** One the frame does not know is drawn as the
+  line. A form of one's own reads `progress.step` and `progress.of` and draws what it
+  likes.
+- By hand, in the props of a step: `progress: { step: 2, of: 4, kind: ring }`, also worked
+  out while the flow runs (`progress: "e::({ step: 2, of: 4, kind: v::kind })"`).
+
+Reference: `form/34.yml` (dots, with a welcome that is not counted and a last screen with
+every step done), `form/36.yml` (every kind, picked on the screen).
 
 ### The way back: `features: back: true`
 
@@ -609,6 +664,73 @@ step, a second button whose function is `next:` to the step before, and `input.v
 the variable `result:` sets. It costs a number and a name in every step, the variables are
 not put back, and what was typed in the screen that is left is lost. Reference:
 `form/23.yml`.
+
+## How one screen changes into the next: `features: transition`
+
+When a form takes the place of another, the screens change into each other. How is said
+once, on the flow (from the CLI after 1.28.0, with `@fnet/react-app` 0.1.26 or later):
+
+```yaml
+main:
+  features:
+    transition: push
+    progress: dots
+    back: true
+```
+
+| `transition:` | Going on | Coming back |
+| --- | --- | --- |
+| nothing, or `slide` | the screen that goes fades out, a little upwards, and the new one arrives | a little downwards |
+| `fade` | one fades into the other | the same |
+| `push` | the next screen comes in from the side over the one before, which moves away under it: a phone going from a list to one of its rows | the screen on top is pulled away to the side it came from |
+| `scroll` | the next screen comes up from below as the one before goes up, like the next page of a column | both go down |
+| `zoom` | the one before grows towards the person and is gone, the next comes from behind it | the other way |
+| `cards` | the next screen is laid over the one before like a card from below, and the one before steps back | the card is taken off |
+| `flip` | the screen turns over like a card, and the next one is on its back | it turns the other way |
+| `reveal` | the next screen opens in a circle from where the person pressed | the screen closes into the place that was pressed |
+| `blur` | the one before goes out of focus, the next one comes into it | the same |
+| `none` (or `false`) | the new form takes the place | |
+
+- **Every form step of the flow gets the prop `transition`**, unless its `props:` say one.
+  The app the forms are shown in reads it from the form that comes, and does the change
+  with a view transition of the browser.
+- **A transition knows which way the person goes.** No step says a direction: with
+  `features: back: true`, a screen the person came back to is told so (`arrived: back`),
+  and the screens change the other way round. Where lines run from right to left, the
+  sides are mirrored.
+- **A step with a transition of its own** writes it in its props: it says how *that* screen
+  comes, from wherever. A last screen can come with `zoom` in a flow that pushes; a screen
+  with `transition: none` simply takes the place.
+
+  ```yaml
+  - thanks:
+      form: npm:@fnet/form-dialog
+      props:
+        title: Thank you
+        transition: zoom
+  ```
+
+- **It is a prop, so a step can work it out**: `transition: e::v::how`.
+- **The way back and how far are not part of the screen that moves.** They hold their
+  place while the question changes around them, and how far moves to its new value. (The
+  frame marks them `data-fnet-stays`; a form of one's own marks whatever is the same thing
+  on its next screen the same way, a picture for instance, and the app moves it from its
+  place on the one screen to its place on the other. See the reference of
+  `@fnet/react-app`.)
+- **A name that is none of these** is put on the page as it is
+  (`data-fnet-transition="<name>"` on the root element), for a style sheet of the page that
+  says what the two screens do. Without one, the browser fades.
+- **Nothing moves, and the form simply takes the place**: for a person who asked for less
+  motion, in a browser without view transitions, and inside an element that says
+  `data-fnet-motion="none"`.
+- **Each flow says it for itself.** A flow that is called or mounted has its own
+  `features: transition`; the functions of a form (`m::`) belong to the flow they are
+  written in, so the questions of a group change the way the flow says.
+
+To look at all of them: `form/36.yml` is a gallery. Build it
+(`fnet build --ftag form-36` in `fnet-reference`), serve `.workspace/dist/app/esm` and open
+it: the transition and the kind of how far are picked on the screen. Reference:
+`form/35.yml` (a flow that pushes, a step with `zoom`, a step with `none`).
 
 ## A piece of flow inside a form: mount
 
@@ -966,6 +1088,10 @@ The examples are built with the `bun` runtime. The same flows were built and pla
   with `next:`, as before.
 - **The screens a flow showed are kept as long as it runs**, one for each screen shown;
   `back: false` lets go of the ones before it.
+- **A transition is the browser's.** It cannot be stopped half way, and a play in a DOM
+  without a screen sees only its name (`transition:` in a play list), not the motion.
+- **A flow that is called does not take the transition or the kind of how far of the flow
+  that calls it.** It writes its own `features:`.
 - **How far is counted over the whole flow**, not over the way a person takes, and not over
   the screens of flows that are called.
 - **The result of the app flow.** The page does not use what the flow returns.
@@ -993,6 +1119,9 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 | a form has no way back although screens were shown before it | it is the first screen of a called flow, a branch of a `parallel:`, or the first screen after `back: false` | see "Where the way back leads" and "A door that closes" |
 | after going back, a variable that was set is `undefined` | going back put the variables back to the moment that screen was shown | it is set again when the person goes on; read it with a fallback where the way may leave it out (`v::photos || []`) |
 | something was sent or made twice | a step that does it stands before a screen the person came back to | `back: false` on that step |
+| the dots (or steps, count, ring) are a plain line | the forms were built with `@fnet/react-layout-asya` before 0.2.7, or the kind is not one the frame knows | build again; check the spelling |
+| the screens change the same way whatever `features: transition` says | `@fnet/react-app` before 0.1.26 in the build, or the name is not one of the ten and the page has no rules for it | build again; check the spelling |
+| nothing moves between the screens | the person asked for less motion, or the browser has no view transitions | expected |
 | the line of how far jumps | a question was left out; how far is counted over all form steps of the flow | `progress:` of one's own on the steps, or leave it |
 | the flow never ends | the last form has nothing that ends it | a button without an action, `actionClick()`, or a function with `next:` |
 
@@ -1035,6 +1164,9 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/31.yml` | where the way back ends: a branch of a `parallel:` has none; `back: false` on a group of steps closes it when the group has run, and so does `back: false` on the function of a button |
 | `form/32.yml` | a step that is gone back to is given the input it had (`output:` of the step before); an `if` that reads it takes the same branch, and another one after the answer changed; a question further on keeps what was typed |
 | `form/33.yml` | `back: false` in a flow that is called: the question after the `call:` step has no way back, so the payment the called flow made is not made twice |
+| `form/34.yml` | `features: progress: dots`: the place among the steps instead of a share; a welcome that is not counted, going back, and a last screen that says `progress: 1` and shows every step done |
+| `form/35.yml` | `features: transition: push` with a count: the screens push going on and are pulled back going back; one step comes with `zoom`, one with `none` |
+| `form/36.yml` | a gallery: the transition and the kind of how far are picked on the screen and given to the next steps as expressions; made to be looked at in a browser |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 
