@@ -1,0 +1,98 @@
+# P28: a called flow (no features: back) that shows a form and then raises, caught by try:; back from after the group.
+$meta:
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | First? | OK | press Enter ↵"
+      - type: one
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Sub one? | OK | press Enter ↵"
+      - type: a
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Third? | OK | press Enter ↵"
+      - type: three
+        into: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      # the thrower keeps no screens: shown at its first; after it, going on
+      - screen: "Visit | Sub one? | OK | press Enter ↵"
+      - type: b
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Third? | OK | press Enter ↵"
+      - field: three
+        of: .asya-field
+      - gone: ".asya .asya .asya-column[data-arrived='back']"
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - type: x
+        into: .asya-field
+      - click: OK
+      - returns:
+          name: Ada
+          visit: { a: one, h: caught, c: three }
+          more: x
+main:
+  features:
+    back: true
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+        result: name
+    - visit:
+        form: npm:@fnet/form-group
+        props:
+          title: Visit
+          m::flow:
+            call: inner
+            return: e::result?.value
+        result: visit
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+    - finish:
+        return:
+          name: v::name
+          visit: v::visit
+          more: v::more
+inner:
+  features:
+    back: true
+  steps:
+    - first:
+        form: npm:@fnet/form-text
+        props:
+          title: First?
+        result: a
+    - risky:
+        try:
+          call: thrower
+        except:
+          assign:
+            - h: caught
+    - third:
+        form: npm:@fnet/form-text
+        props:
+          title: Third?
+        result: c
+    - fin:
+        return: { a: v::a, h: v::h, c: v::c }
+thrower:
+  steps:
+    - s1:
+        form: npm:@fnet/form-text
+        props:
+          title: Sub one?
+    - boom:
+        raise: after a form

@@ -1,0 +1,100 @@
+# P17: the last screen of the inner flow is itself a group (a nested mount); back from after the outer group.
+$meta:
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | First? | OK | press Enter ↵"
+      - type: one
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
+      - type: d1
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
+      - type: d2
+        into: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - type: x
+        into: .asya-field
+      - click: Back
+      # the screen shown last before the group was left: Deep two
+      - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
+      - field: d2
+        of: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - field: x
+        of: .asya-field
+      - click: OK
+      - returns:
+          name: Ada
+          visit: { a: one, deep: { x: d1, y: d2 } }
+          more: x
+main:
+  features:
+    back: true
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+        result: name
+    - visit:
+        form: npm:@fnet/form-group
+        props:
+          title: Visit
+          m::flow:
+            call: inner
+            return: e::result?.value
+        result: visit
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+    - finish:
+        return:
+          name: v::name
+          visit: v::visit
+          more: v::more
+inner:
+  features:
+    back: true
+  steps:
+    - first:
+        form: npm:@fnet/form-text
+        props:
+          title: First?
+        result: a
+    - deep:
+        form: npm:@fnet/form-group
+        props:
+          title: Deep
+          m::flow:
+            call: deep
+            return: e::result?.value
+        result: d
+    - fin:
+        return: { a: v::a, deep: v::d }
+deep:
+  features:
+    back: true
+  steps:
+    - x:
+        form: npm:@fnet/form-text
+        props:
+          title: Deep one?
+        result: x
+    - y:
+        form: npm:@fnet/form-text
+        props:
+          title: Deep two?
+        result: y
+    - fin:
+        return: { x: v::x, y: v::y }

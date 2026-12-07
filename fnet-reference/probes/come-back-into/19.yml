@@ -1,0 +1,107 @@
+# P19: P18 in a pane, beside a second pane (two mounted functions on one form).
+$meta:
+  play:
+    entry: library
+    steps:
+      - type: k1
+        into: "[data-pane=b] .asya-field"
+      - click: "[data-pane=b] button:not(.asya-back)"
+      - click: Skip
+      - type: a2
+        into: "[data-pane=a] .asya-field"
+      - click: "[data-pane=a] button:not(.asya-back)"
+      - type: b2
+        into: "[data-pane=a] .asya-field"
+      - click: "[data-pane=a] button:not(.asya-back)"
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      - screen: "Pair | A | Welcome | Next | Skip | B | Kay? | OK | press Enter ↵"
+      - click: Next
+      - type: q1
+        into: "[data-pane=a] .asya-field"
+      - click: "[data-pane=a] button:not(.asya-back)"
+      # f2 starts at its first screen, going on
+      - screen: "Pair | A | Two A? | OK | press Enter ↵ | B | Kay? | OK | press Enter ↵"
+      - gone: "[data-pane=a] .asya-column[data-arrived='back']"
+main:
+  features:
+    back: true
+  steps:
+    - pair:
+        form: npm:@fnet/form-group
+        props:
+          title: Pair
+          panes:
+            - name: a
+              title: A
+              m::flow:
+                steps:
+                  - first:
+                      call: f1
+                      assign:
+                        - r1: e::result?.value
+                  - second:
+                      call: f2
+                      return:
+                        one: v::r1
+                        two: e::result?.value
+            - name: b
+              title: B
+              m::flow:
+                call: g
+                return: e::result?.value
+        result: pair
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+    - finish:
+        return: { pair: v::pair, more: v::more }
+g:
+  features:
+    back: true
+  steps:
+    - k:
+        form: npm:@fnet/form-text
+        props:
+          title: Kay?
+        result: k
+    - fin:
+        return: v::k
+f1:
+  features:
+    back: true
+  steps:
+    - w:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Welcome
+          controls:
+            - title: Next
+            - title: Skip
+              m::action:
+                next: fin
+    - q:
+        form: npm:@fnet/form-text
+        props:
+          title: One?
+        result: q
+    - fin:
+        return: { q: v::q }
+f2:
+  features:
+    back: true
+  steps:
+    - a:
+        form: npm:@fnet/form-text
+        props:
+          title: Two A?
+        result: a
+    - b:
+        form: npm:@fnet/form-text
+        props:
+          title: Two B?
+        result: b
+    - fin:
+        return: { a: v::a, b: v::b }

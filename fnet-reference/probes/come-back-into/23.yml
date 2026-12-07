@@ -1,0 +1,117 @@
+# P23: left two calls deep (inner -> call sub -> call subsub), nothing after; back from after the group.
+$meta:
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | First? | OK | press Enter ↵"
+      - type: one
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Sub? | OK | press Enter ↵"
+      - type: s
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Deep one? | OK | press Enter ↵"
+      - type: t1
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Deep two? | OK | press Enter ↵"
+      - type: t2
+        into: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      - screen: "Visit | Deep two? | OK | press Enter ↵"
+      - field: t2
+        of: .asya-field
+      - there: ".asya .asya .asya-column[data-arrived='back']"
+      - click: Back
+      - screen: "Visit | Deep one? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Visit | Deep two? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - type: x
+        into: .asya-field
+      - click: OK
+      - returns:
+          name: Ada
+          visit: { a: one, sub: { s: s, deep: { x: t1, y: t2 } } }
+          more: x
+main:
+  features:
+    back: true
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+        result: name
+    - visit:
+        form: npm:@fnet/form-group
+        props:
+          title: Visit
+          m::flow:
+            call: inner
+            return: e::result?.value
+        result: visit
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+    - finish:
+        return:
+          name: v::name
+          visit: v::visit
+          more: v::more
+inner:
+  features:
+    back: true
+  steps:
+    - first:
+        form: npm:@fnet/form-text
+        props:
+          title: First?
+        result: a
+    - sub:
+        call: sub
+        assign:
+          - r: e::result?.value
+    - fin:
+        return: { a: v::a, sub: v::r }
+sub:
+  features:
+    back: true
+  steps:
+    - s:
+        form: npm:@fnet/form-text
+        props:
+          title: Sub?
+        result: s
+    - deeper:
+        call: subsub
+        assign:
+          - d: e::result?.value
+    - fin:
+        return: { s: v::s, deep: v::d }
+subsub:
+  features:
+    back: true
+  steps:
+    - x:
+        form: npm:@fnet/form-text
+        props:
+          title: Deep one?
+        result: x
+    - y:
+        form: npm:@fnet/form-text
+        props:
+          title: Deep two?
+        result: y
+    - fin:
+        return: { x: v::x, y: v::y }

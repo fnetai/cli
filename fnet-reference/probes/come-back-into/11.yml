@@ -1,0 +1,95 @@
+# P11: two flows side by side (panes, form/18) in a flow with back: true, a screen after.
+$meta:
+  play:
+    entry: library
+    steps:
+      - click: Coffee
+      - click: "[data-pane=drink] button:not(.asya-back)"
+      - click: In the garden
+      - click: "[data-pane=table] button:not(.asya-back)"
+      - type: "4"
+        into: "[data-pane=table] .asya-field"
+      - click: "[data-pane=table] button:not(.asya-back)"
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      - screen: "A table for tonight | The table | How many guests? | OK | press Enter ↵ | The first drink | Tea or coffee? | A | Tea | B | Coffee | OK | press Enter ↵"
+      - field: "4"
+        of: "[data-pane=table] .asya-field"
+      - click: "[data-pane=drink] button:not(.asya-back)"
+      - click: "[data-pane=table] button:not(.asya-back)"
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: OK
+      - returns:
+          table:
+            place: In the garden
+            guests: 4
+          drink: Coffee
+main:
+  features:
+    back: true
+  steps:
+    - booking:
+        form: npm:@fnet/form-group
+        props:
+          title: A table for tonight
+          panes:
+            - name: table
+              title: The table
+              done: Noted.
+              m::flow:
+                call: table
+                return: e::result?.value
+            - name: drink
+              title: The first drink
+              done: Noted.
+              m::flow:
+                call: drink
+                return: e::result?.value
+        result: booking
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+    - done:
+        return: v::booking
+table:
+  features:
+    back: true
+  steps:
+    - place:
+        form: npm:@fnet/form-choice
+        props:
+          title: Where would you like to sit?
+          input:
+            options: [By the window, In the garden]
+            required: true
+        result: place
+    - guests:
+        form: npm:@fnet/form-text
+        props:
+          title: How many guests?
+          input:
+            type: number
+            integer: true
+            min: 1
+            required: true
+        result: guests
+    - end:
+        return:
+          place: v::place
+          guests: v::guests
+drink:
+  features:
+    back: true
+  steps:
+    - kind:
+        form: npm:@fnet/form-choice
+        props:
+          title: Tea or coffee?
+          input:
+            options: [Tea, Coffee]
+            required: true
+        result: kind
+    - end:
+        return: v::kind

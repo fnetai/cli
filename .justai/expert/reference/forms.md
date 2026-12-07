@@ -675,7 +675,8 @@ So the way back through a group and the screens around it is the way the person 
 the screen after it, its last question, the questions before, the screen before the group.
 
 Reference: `form/38.yml` (back into a group of questions, with the arrow and with the back
-of the browser), `form/27.yml` (a group), `form/28.yml` (a flow that is called), `form/29.yml` (a
+of the browser); the probes in `fnet-reference/probes/come-back-into/` try each of the cases
+above (`frun probes`); `form/27.yml` (a group), `form/28.yml` (a flow that is called), `form/29.yml` (a
 loop with `next:`), `form/30.yml` (a `for:`, and a form that is the branch of an `if`),
 `form/31.yml` (a `parallel:`).
 
@@ -1162,6 +1163,9 @@ The examples are built with the `bun` runtime. The same flows were built and pla
   and the first screen of a called flow has none (see "Where the way back leads"). A flow
   that is mounted in a form (the questions of `@fnet/form-group`) is come back into at the
   screen it was left at.
+- **A flow that keeps no screens and whose form is done at once** (a form that answers
+  itself) may be over before the page has changed while the screens are in a transition:
+  the passing then goes on past it. (Read from the code; a play has no transitions.)
 - **Coming back into a flow runs the steps between its passed screens again**, as going on
   does. A step that must not run twice says `back: false`, which closes the way back
   before it, also for the flow around: nobody then comes back into the flow past it.

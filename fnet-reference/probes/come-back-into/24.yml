@@ -1,0 +1,103 @@
+# P24: P3 with a called flow that does not say features: back (the doc asks all flows on the way to say it). Records what happens.
+$meta:
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | First? | OK | press Enter ↵"
+      - type: one
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Sub one? | OK | press Enter ↵"
+      - type: a
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Sub two? | OK | press Enter ↵"
+      - type: b
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Third? | OK | press Enter ↵"
+      - type: c
+        into: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      # the called flow keeps no screens: it starts at its first; what comes after it comes going on
+      - screen: "Visit | Sub one? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Visit | Sub two? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Visit | Third? | OK | press Enter ↵"
+      - field: c
+        of: .asya-field
+      - gone: ".asya .asya .asya-column[data-arrived='back']"
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+main:
+  features:
+    back: true
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+        result: name
+    - visit:
+        form: npm:@fnet/form-group
+        props:
+          title: Visit
+          m::flow:
+            call: inner
+            return: e::result?.value
+        result: visit
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+    - finish:
+        return:
+          name: v::name
+          visit: v::visit
+inner:
+  features:
+    back: true
+  steps:
+    - first:
+        form: npm:@fnet/form-text
+        props:
+          title: First?
+        result: a
+    - sub:
+        call: subflow
+        assign:
+          - s: e::result?.value
+    - third:
+        form: npm:@fnet/form-text
+        props:
+          title: Third?
+        result: c
+    - end:
+        return:
+          a: v::a
+          s: v::s
+          c: v::c
+subflow:
+  steps:
+    - s1:
+        form: npm:@fnet/form-text
+        props:
+          title: Sub one?
+        result: x
+    - s2:
+        form: npm:@fnet/form-text
+        props:
+          title: Sub two?
+        result: y
+    - end:
+        return:
+          x: v::x
+          y: v::y

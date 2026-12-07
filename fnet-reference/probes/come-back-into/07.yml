@@ -1,0 +1,105 @@
+# P7: a mounted function that calls two flows one after the other.
+$meta:
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | One A? | OK | press Enter ↵"
+      - type: a1
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | One B? | OK | press Enter ↵"
+      - type: b1
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Two A? | OK | press Enter ↵"
+      - type: a2
+        into: .asya-field
+      - click: OK
+      - screen: "Visit | Two B? | OK | press Enter ↵"
+      - type: b2
+        into: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      # left at Two B
+      - screen: "Visit | Two B? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - type: x
+        into: .asya-field
+      - click: OK
+      - returns:
+          name: Ada
+          visit: { one: { a: a1, b: b1 }, two: { a: a2, b: b2 } }
+          more: x
+main:
+  features:
+    back: true
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+        result: name
+    - visit:
+        form: npm:@fnet/form-group
+        props:
+          title: Visit
+          m::flow:
+            steps:
+              - first:
+                  call: f1
+                  assign:
+                    - r1: e::result?.value
+              - second:
+                  call: f2
+                  return:
+                    one: v::r1
+                    two: e::result?.value
+        result: visit
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+    - finish:
+        return:
+          name: v::name
+          visit: v::visit
+          more: v::more
+f1:
+  features:
+    back: true
+  steps:
+    - a:
+        form: npm:@fnet/form-text
+        props:
+          title: One A?
+        result: a
+    - b:
+        form: npm:@fnet/form-text
+        props:
+          title: One B?
+        result: b
+    - end:
+        return: { a: v::a, b: v::b }
+f2:
+  features:
+    back: true
+  steps:
+    - a:
+        form: npm:@fnet/form-text
+        props:
+          title: Two A?
+        result: a
+    - b:
+        form: npm:@fnet/form-text
+        props:
+          title: Two B?
+        result: b
+    - end:
+        return: { a: v::a, b: v::b }
