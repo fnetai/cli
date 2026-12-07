@@ -2,7 +2,9 @@ import merge from 'lodash.merge';
 
 export default function featureTemplate({ feature, features, packageDevDependencies }) {
 
-  const { name, packages, options, extraCheck, explicit } = feature;
+  // mergeOptions: how what the project says goes over what the build starts with. Without
+  // it, a deep merge, which joins two lists item by item.
+  const { name, packages, options, extraCheck, explicit, mergeOptions = merge } = feature;
 
   const keyEnabled = `${name}_enabled`;
 
@@ -14,7 +16,7 @@ export default function featureTemplate({ feature, features, packageDevDependenc
 
   const featureOptions = features[name]?.options;
 
-  if (featureOptions) initialOptions = merge(initialOptions, featureOptions);
+  if (featureOptions) initialOptions = mergeOptions(initialOptions, featureOptions);
 
   const globallyDisabled = !features[name] || features[name]?.enabled === false;
 
