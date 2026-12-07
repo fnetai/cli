@@ -36,6 +36,7 @@ queries:
   - "Warning: flows: in fnet.yml is the text, which is not read as a file"
   - "Warning: step has an assign that is not a list"
   - "Warning: step has next, but no step with that name can be reached"
+  - "Warning: step has next: \"end\". That ends the path at this step"
   - "Warning: form shows src/x.js, which holds an empty function and not a form"
   - "Note: created src/x.js for form: x, as no form has that name"
   - "fnet build succeeded but my step did not run"
@@ -61,6 +62,7 @@ and 'steps' is ignored. A step does one thing: write the other as a step of its 
 | `step ... has an assign that is not a list` | `assign:` written as a map | write `- name: value` items |
 | `step ... has modules next to 'steps'` | modules on a step that does not read them | define them in a step of their own |
 | `step ... has next: "x", but no step with that name can be reached` | a `next` to a step outside its reach | name a step of the same list or of a containing one |
+| `step ... has next: "end". That ends the path at this step; it does not go to the step named "end"` | `next: end` (or `stop`, `none`) where a step within reach has that name: the word ends the path (the flow, a round of a loop, a branch) and does not go to that step | give the step another name and name it in `next` |
 | `no flows file found (looked at: ...)` | no flows where the CLI looks; an empty `main` is built | create the file, or point `flows:` at it |
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
 | `form: x shows src/x.js, which holds an empty function and not a form` | a form step names a file that an earlier build created for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; when a `call:` names the same file, give the form or the function another name |

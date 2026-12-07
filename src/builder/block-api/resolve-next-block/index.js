@@ -30,6 +30,26 @@ function warnNotReachable(node, name, outcome) {
   );
 }
 
+// A RESERVED WORD THAT IS ALSO THE NAME OF A STEP: end, stop and none are words of next,
+// not names. next: end ends the path at the step that says it, also when a step within
+// reach is named end. The flow builds as it did; the build says which of the two it took,
+// because the flow looks right until that branch is taken.
+function warnReservedWord(node, word) {
+  if (warned.has(node)) return;
+  const named = findByName(node.parent, word);
+  if (!named) return;
+  // The step that says it, or a step that contains it, has that name: nobody means a jump
+  // to where they already are
+  for (let within = node; within; within = within.parent) if (within === named) return;
+  warned.add(node);
+  console.warn(
+    `Warning: step ${node.indexKey} has next: "${word}". That ends the path at this step; ` +
+    `it does not go to the step named "${word}" (${named.indexKey}). ` +
+    `${ENDS.join(', ').replace(/, ([^,]*)$/, ' and $1')} are words of next and cannot be reached as names. ` +
+    `To go to that step, give it another name.`
+  );
+}
+
 // THE END OF A STEP THAT CONTAINS OTHER STEPS: when its last child ends, the
 // child falls off the end of `parent`. If `parent` has its own return or next,
 // that is where the child goes, not to the step after `parent`.
@@ -51,6 +71,7 @@ function endOfParent({ node, parent, step }) {
 
   if (ENDS.includes(next)) {
     if (isLogEnabled('tree')) treeLogger.info(`${step}. [BLOCKED] parent ends with next: ${next}: ${parent.indexKey}`);
+    warnReservedWord(parent, next);
     return true;
   }
 
@@ -86,12 +107,15 @@ export default function resolveNextBlock({ node }) {
 
   if (definition.next === 'end') {
     if (isLogEnabled('tree')) treeLogger.info(`[EXPLICIT-END] ${node.indexKey}`);
+    warnReservedWord(node, definition.next);
   }
   else if (definition.next === 'stop') {
     if (isLogEnabled('tree')) treeLogger.info(`[EXPLICIT-STOP] ${node.indexKey}`);
+    warnReservedWord(node, definition.next);
   }
   else if (definition.next === 'none') {
     if (isLogEnabled('tree')) treeLogger.info(`[EXPLICIT-NONE] ${node.indexKey}`);
+    warnReservedWord(node, definition.next);
   }
   else if (definition.next) {
 
