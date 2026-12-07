@@ -29,6 +29,9 @@ queries:
   - "What is Atom CMS?"
   - "How do Flownet and Atom CMS relate?"
   - "Does Flownet need Atom CMS?"
+  - "Where is Atom CMS developed?"
+  - "Is Atom CMS built with Flownet?"
+  - "Can Atom CMS run the flows that Flownet builds?"
   - "Does Flownet need a cloud?"
   - "Why does Flownet care about running locally?"
   - "Why do local AI models matter for Flownet?"
@@ -86,7 +89,10 @@ and leave a person, or a model, with the part only they can decide.
 ## What Atom CMS is
 
 Atom CMS is a small content management system by the author of Flownet, older than
-Flownet. It is not published with Flownet yet; what follows is its idea.
+Flownet. A new Atom is being written in the open, in `fnetai/atom`. Today it is its
+contract: the model written as rules with tests, checked against the earlier Atom. It has
+no kernel yet; `where-is-atom-today.md` in that repository says what exists and in what
+order the rest is built. What follows is its idea.
 
 - **One kind of record.** Everything is an atom: an id, a parent, a type, a name, and a
   document (`doc`) that holds what it is.
@@ -128,6 +134,14 @@ Each makes the other larger.
   of software, and Flownet is where they are made: someone writes the Core, the build
   makes the page, the server and the package, and an installation of the CMS takes the
   package and attaches it to a type.
+- **Atom CMS is where what Flownet builds can run.** An installation serves a published
+  flow at an address, starts it on a call, on a schedule or by hand, and keeps its runs.
+  The table of addresses is made of atoms, like everything else in it. This is planned;
+  it comes after the kernel in the order Atom is built in.
+
+The line between them is kept. The kernel of Atom CMS (the store, the model, the
+permissions) is not built with Flownet: the most critical part depends on nothing but its
+runtime. Flownet comes in at the small applications around it.
 
 ## A system that builds its own tools
 
@@ -226,13 +240,16 @@ Four questions, before something is added or changed:
 | The Flownet CLI: nodes, flows, forms, play, deploy, all local | exists |
 | A diagram from a flow (`fnet build --bpmn`) | exists; not every construct is drawn yet |
 | A flow from a diagram | not yet |
-| Atom CMS | exists as an earlier project; not published with Flownet yet |
+| Atom CMS | the earlier one exists; a new one is written in the open (`fnetai/atom`): its contract exists, its kernel not yet |
+| Atom CMS serving and running what Flownet builds | planned |
 | Atom CMS installed on a desktop | planned |
 | Flownet reading and writing its projects in an Atom CMS | the CLI is shaped for it (`atom.doc`); not connected |
 | A public library of nodes and flows | planned; it will keep its records in an Atom CMS |
 
 ## Related
 
+- `where-is-atom-today.md` in `fnetai/atom`: what exists of the new Atom, and the order it
+  is built in.
 - `why-does-flownet-exist.md`, `what-is-core-and-what-are-layers.md`: the first half of
   the sentence.
 - `why-templates-matter-for-ai-agents.md`: why a small or local model is enough.
