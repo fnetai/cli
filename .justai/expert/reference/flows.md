@@ -643,6 +643,11 @@ or a regular expression, gives a different value.
   - a `parallel` branch;
   - a called flow;
   - otherwise, the flow.
+- `end`, `stop` and `none` are words of `next`, not names. A step may be named `end`; it
+  is then reached by the order of the steps, never by `next`. Where `next: end` stands
+  within reach of a step of that name, the path ends there (the flow, the round, the
+  branch) and `next` does not go to that step; the build says which of the two it took
+  (`next/08.yml`).
 
   Reference: `next/`.
 
@@ -797,6 +802,7 @@ it: `/main/load/read`.
 | `step ... has an assign that is not a list` | `assign:` as a map | write `- name: value` items |
 | `step ... has modules next to 'steps'` | modules on a step that does not read them | define them in a step of their own |
 | `step ... has next: "x", but no step with that name can be reached` | a `next` to a name outside its reach | name a step of the same list or of a containing one, or use `next: end` |
+| `step ... has next: "end". That ends the path at this step; it does not go to the step named "end"` | `next: end` (or `stop`, `none`) where a step within reach has that name | give the step another name and name it in `next` (`next/08.yml`) |
 | `created src/x.js for call: x` | a call to a name that is no flow and no function | fill in the function, or correct the flow name |
 | `created src/x.js for form: x` | a form step that names a file which is not there; the file made is a React component with a `Next` button | write the form there |
 | `form: x shows src/x.js, which holds an empty function and not a form` | a form step on a file an earlier build made for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; with a `call:` of the same name, rename one of the two |

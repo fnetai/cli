@@ -1,0 +1,45 @@
+$meta:
+  subject: next
+  tags:
+    - next
+    - end
+    - reserved
+    - warning
+    - step name
+  queries:
+    - "Can a step be named end?"
+    - "next: end does not go to my step named end"
+    - "Which names are reserved in next?"
+    - "My flow returns nothing when a branch says next: end"
+    - "Warning: step has next: \"end\". That ends the path at this step"
+    - "Are end, stop and none step names or words of next?"
+  notes:
+    - |
+      end, stop and none are words of next: they end the path at the step that
+      says them. A step may still be named end; it is reached by the order of the
+      steps, never by next. So next: end below ends the flow at good-enough, and
+      the step named end is not run: the flow gives nothing back.
+    - |
+      The build says so: step ... has next: "end". That ends the path at this
+      step; it does not go to the step named "end". The flow builds and runs as
+      it did before the warning was there.
+    - |
+      To go to the step, give it another name and name it in next
+      (see next/01.yml).
+
+main:
+  steps:
+    - rate:
+        assign:
+          - stars: 4
+
+    - good-enough:
+        if::e::v.stars >= 3:
+          next: end  # ends the flow here; the step named end is not run
+
+    - ask-why:
+        assign:
+          - why: too slow
+
+    - end:
+        return: "e::({ stars: v::stars, why: v::why ?? null })"  # reached only with fewer than 3 stars

@@ -45,6 +45,7 @@ t::next-04::flows: g::file://./fnet/next/04.yml
 t::next-05::flows: g::file://./fnet/next/05.yml
 t::next-06::flows: g::file://./fnet/next/06.yml
 t::next-07::flows: g::file://./fnet/next/07.yml
+t::next-08::flows: g::file://./fnet/next/08.yml
 
 t::if-01::flows: g::file://./fnet/if/01.yml
 t::if-02::flows: g::file://./fnet/if/02.yml
@@ -318,6 +319,7 @@ commands:
       - frun next-05
       - frun next-06
       - frun next-07
+      - frun next-08
       - frun if-01
       - frun if-02
       - frun if-03
@@ -491,6 +493,7 @@ commands:
       - frun next-05
       - frun next-06
       - frun next-07
+      - frun next-08
 
   if:
     usage: frun if
@@ -723,6 +726,7 @@ commands:
   next-05: frun base --category next --index 05
   next-06: frun base --category next --index 06
   next-07: frun base --category next --index 07
+  next-08: frun base --category next --index 08
 
   if-01: frun base --category if --index 01
   if-02: frun base --category if --index 02
