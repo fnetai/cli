@@ -137,6 +137,7 @@ questions the short documents do not answer yet.
 
 | Document | Holds |
 | --- | --- |
+| `reference/vision.md` | the bigger picture: Flownet takes the Layers off the maker, Atom CMS the schema off the one who stores; how the two relate; a system that builds its own tools; BPMN as the other way to write a flow; why local, what local AI models change and what it balances; four questions before something is added |
 | `reference/flows.md` | flows: the flows file, params, steps and their keys, expressions, the order a step runs in, `next`, `return`, errors, building, the known limits |
 | `reference/forms.md` | the form step: what a form gets, how the step waits, the answer of a form (`result:`), `m::` functions, `f::`; how far (a line, steps, dots, a count, a ring) and the way back for the screens of a flow (`features: progress`, `features: back`, `back: false`); how one screen changes into the next (`features: transition`: slide, fade, push, scroll, zoom, cards, flip, reveal, blur, none); a piece of flow shown inside a form (mount); the `main`, `cli` and `app` flows of a project; a server and its app in one project |
 | `reference/play.md` | `fnet play`: checking a flow with forms by playing it; the lists in the flows file (`$play`), every step of a list, the page or the library, a project with its server; why the player is a layer and not a file of the project |
