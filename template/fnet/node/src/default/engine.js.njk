@@ -39,7 +39,7 @@ export default class Engine extends Object {
     
     async #initApp(context) {
         const container = context.params?.container;
-        await this.#app.init({ container });
+        {# features: history: true on the flow: the back of the browser leads the way back of the flow (the app keeps it; see @fnet/react-app). #}await this.#app.init({ container{% if flow.definition.features.history === true %}, history: true{% endif %} });
     }
     
     async setActiveForm(context) {

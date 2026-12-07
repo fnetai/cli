@@ -37,6 +37,9 @@ queries:
   - "What happens to the answers and the variables when a person goes back?"
   - "How do I stop a person from going back after a payment or after sending?"
   - "How do I show the progress of a flow as dots, steps, a count or a ring?"
+  - "How do I make the back button of the browser go back one question in a flow?"
+  - "How does the swipe back of a phone work in a flow of forms?"
+  - "Why does the browser's back button leave my flow?"
   - "How do I choose the transition between the forms of a flow?"
   - "Which transitions between screens can a flow use?"
   - "How do I animate the change from one form to the next?"
@@ -476,6 +479,7 @@ The features a flow can have:
 | `progress: true` | every form step of the flow is told how far the person is, as a share: a line that fills |
 | `progress: <kind>` | the same, as a place among steps, shown as `bar`, `steps`, `dots`, `count` or `ring` |
 | `transition: <name>` | every form step of the flow is told how its screen takes the place of the one before |
+| `history: true` | on the flow that is the page: the back of the browser, and the swipe back of a phone, lead the way back of the flow |
 | `back: true` | the flow keeps the screens it showed, and every form step is given the way back |
 | `server: true` | the flow runs without a page (see "Which flows can show forms") |
 
@@ -571,6 +575,40 @@ Reference: `form/25.yml` (the answers come back, what was typed is kept), `form/
 way that is not taken again), `form/32.yml` (the input of a step, and an `if` that takes
 another branch after the answer before it changed).
 
+### The back of the browser: `features: history: true`
+
+A person on a phone does not go back with an arrow on the page. They use the back of the
+browser, or swipe from the edge of the screen. Without more, that leaves the page: the
+flow is one page to the browser, whatever screen it shows. The flow that is the page says:
+
+```yaml
+main:
+  features:
+    back: true
+    history: true
+```
+
+- **The back of the browser then leads the way back of the flow**, one screen for each
+  press: the arrow of the screen is pressed for the person, so what was typed and not sent
+  goes with it, the answers come back, and the variables are put back, all as with the
+  arrow.
+- **Where the flow has no way back, it leaves the page**, as without a flow: from the
+  first screen, and from a screen after a door that closed (`back: false`).
+- **Forward in the browser leads nowhere.** A screen is reached by answering the one
+  before.
+- **How**: each screen that comes going on and has a way back adds an entry to the history
+  of the browser, at the same address; going back takes one off. The arrow on the page
+  takes one off too, so the two stay together. The app does it (`@fnet/react-app` 0.1.27;
+  its reference has the rest), and the frame marks the arrow as the way back
+  (`@fnet/react-layout-asya` 0.2.8).
+- **It is said on the flow the page starts with** (`app`, or `main` when there is no
+  `app`). Flows that are called or mounted need not say it: there is one history for the
+  page. Without `features: back: true` it does nothing, since no screen has a way back.
+- **It is not on unless said**, because the history belongs to the page: a flow shown in
+  a part of somebody else's page should not add entries to it without being asked.
+
+Reference: `form/37.yml`.
+
 ### Where the way back leads
 
 Steps are run by lists: the flow runs its steps, and a step that contains steps runs those.
@@ -590,6 +628,11 @@ cannot be gone into from outside.
 | a branch of a `parallel:` | nowhere outside the branch |
 | the first screen of a flow that was called or mounted | nowhere. A called flow keeps its own screens, when it says `features: back: true` itself |
 | after a step that called a flow with forms | the screen before that step: the screens of the called flow are not this flow's. Going on from there, the step calls the flow again, and a flow that keeps its screens is given the ones it kept: its questions have the answers they had |
+
+A group of questions under one heading (`@fnet/form-group`) shows one arrow, in its head.
+It leads the nearest way: to the question before while the question inside has one, and
+from the first question to the screen before the group (`@fnet/react-layout-asya` 0.2.8;
+before, the group and the question each drew an arrow).
 
 A flow that is shown inside a form (mounted, as the questions of `@fnet/form-group` are) is
 a flow that a function of that form calls, so the same holds: when the person comes back
@@ -1125,6 +1168,7 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 | a form has no way back although screens were shown before it | it is the first screen of a called flow, a branch of a `parallel:`, or the first screen after `back: false` | see "Where the way back leads" and "A door that closes" |
 | after going back, a variable that was set is `undefined` | going back put the variables back to the moment that screen was shown | it is set again when the person goes on; read it with a fallback where the way may leave it out (`v::photos || []`) |
 | something was sent or made twice | a step that does it stands before a screen the person came back to | `back: false` on that step |
+| the back of the browser leaves the page though the screen has an arrow | the flow does not say `features: history: true`, or `@fnet/react-app` is before 0.1.27 | say it on the flow the page starts with; build again |
 | the dots (or steps, count, ring) are a plain line | the forms were built with `@fnet/react-layout-asya` before 0.2.7, or the kind is not one the frame knows | build again; check the spelling |
 | the screens change the same way whatever `features: transition` says | `@fnet/react-app` before 0.1.26 in the build, or the name is not one of the ten and the page has no rules for it | build again; check the spelling |
 | nothing moves between the screens | the person asked for less motion, or the browser has no view transitions | expected |
@@ -1172,6 +1216,7 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/33.yml` | `back: false` in a flow that is called: the question after the `call:` step has no way back, so the payment the called flow made is not made twice |
 | `form/34.yml` | `features: progress: dots`: the place among the steps instead of a share; a welcome that is not counted, going back, and a last screen that says `progress: 1` and shows every step done |
 | `form/35.yml` | `features: transition: push` with a count: the screens push going on and are pulled back going back; one step comes with `zoom`, one with `none` |
+| `form/37.yml` | `features: history: true`: the back of the browser leads the way back, with a word typed and not sent kept; forward leads nowhere; after the arrow the browser has one entry less; after `back: false` it leaves the page |
 | `form/36.yml` | a gallery: the transition and the kind of how far are picked on the screen and given to the next steps as expressions; made to be looked at in a browser |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
@@ -1194,14 +1239,18 @@ signature (`form/21`) with `@fnet/form-signature` 0.1.1; the file (`form/22`) wi
 `main` after 1.28.0, `@fnet/react-layout-asya` 0.2.6, `@fnet/form-text` 0.2.13,
 `@fnet/form-choice` 0.1.2 and `@fnet/form-dialog` 0.2.11; the kinds of how far and the
 transitions (`form/34` to `form/36`) with the CLI on `main` after 1.28.0,
-`@fnet/react-layout-asya` 0.2.7 and `@fnet/react-app` 0.1.26. All thirty-six form flows and
-the two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
+`@fnet/react-layout-asya` 0.2.7 and `@fnet/react-app` 0.1.26; the back of the browser
+(`form/37`) with `@fnet/react-layout-asya` 0.2.8 and `@fnet/react-app` 0.1.27. All
+thirty-seven form flows and the two flows with an app play with these. The screens were played in a DOM (jsdom 31) inside one process, not in a
 browser; `form/15.yml` was also gone through by hand in Chrome, from `dist/app/esm` served
 on a local port (the panes go on one by one, nothing on the console); `form/25.yml` was
 gone through in Chrome with `@fnet/react-app` 0.1.25 (forward, back with a word typed and
 not sent, forward again); the gallery (`form/36.yml`) was gone through in Chrome with
 `@fnet/react-app` 0.1.26, each transition run going on and coming back and read from the
-page half way (a play has no browser: it sees the name of a transition, not the motion). A longer flow with both features, a group, photos and a signature
+page half way (a play has no browser: it sees the name of a transition, not the motion);
+`form/37.yml` was gone through in Chrome with the back and forward of the browser itself
+(back twice in a row, forward, the arrow, and back after the door closed, which left the
+page). A longer flow with both features, a group, photos and a signature
 is `fnetai/damage-report`. `fnet app` was read from the
 `package.json` the build writes, not run.
 

@@ -27,6 +27,7 @@
 //         - gone: ".asya-back"                     # ... or is not
 //         - transition: push                       # how the last screen came: the name of the transition
 //                                                  # (with " back" when the person went back), or none
+//         - browser: back                          # the back of the browser (or forward), as a person presses it
 //         - returns: { name: Ada }                 # entry: library only: what the flow returned
 //
 // Run it from fnet-reference: `frun form-01` (which is `frun play --category form --index 01`:
@@ -220,6 +221,15 @@ for (const step of play.steps) {
   } else if ('gone' in step) {
     const none = await until(() => !window.document.querySelector(step.gone));
     report(!!none, `gone: ${step.gone}`, 'it is on the screen');
+  } else if ('browser' in step) {
+    came = 'none';
+    const known = step.browser === 'back' || step.browser === 'forward';
+    if (known) {
+      window.history[step.browser]();
+      // The browser moves a moment later, and tells the page then.
+      await sleep(100);
+    }
+    report(known, `browser: ${step.browser}`, 'back or forward');
   } else if ('transition' in step) {
     // How the screen came since the last thing the person did (a click, typing).
     const same = await until(() => came === String(step.transition), 1000);
@@ -229,7 +239,7 @@ for (const step of play.steps) {
     report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
       hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not returned');
   } else {
-    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition or returns');
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser or returns');
   }
 }
 
