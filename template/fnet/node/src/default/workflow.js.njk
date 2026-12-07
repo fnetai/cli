@@ -68,6 +68,101 @@ export default class Workflow extends Object {
     if(this.#waitContext===context) this.#waitContext=undefined;
   }
 
+  {% if definition.features and definition.features.back === true %}
+  {# THE SCREENS OF THE FLOW (features: back: true). The flow keeps the form steps it showed,
+     in order, and where the person is among them. Each is kept with the variables of the
+     flow as they were when it was shown, and with its answer.
+
+     Going back is going to the moment a screen was shown: the variables are what they were
+     then, and the step runs again, with the answer it had offered in its form. What the
+     flow did after that moment it does again when the person goes on; what was set on a way
+     that is not taken again is gone.
+
+     The variables are kept by name: a value that a later step changed in place (a list it
+     pushed to) is not put back. #}
+  #screens=[];
+  #at=-1;
+  #returning;
+
+  {# The screen before that `block` can go to: next reaches a step in the list of the block
+     or in the list of a step that contains it, and so does the way back. A screen inside
+     another group (an if, a try, a function of a step) is passed over. #}
+  #before(block) {
+    const reach=new Set();
+    for(let parent=block?.context?.parent; parent; parent=parent.context?.parent) reach.add(parent.constructor.TypeId);
+    for(let index=this.#at-1; index>=0; index--) if(reach.has(this.#screens[index].type.ParentTypeId)) return index;
+    return -1;
+  }
+
+  {# A form step is about to show its form. #}
+  enterScreen({ block, closed }) {
+    const type=block.constructor;
+    let entry, arrived;
+
+    if(this.#returning!==undefined) {
+      {# the person came back to it #}
+      const at=this.#returning;
+      this.#returning=undefined;
+      if(this.#screens[at]?.type===type) { this.#at=at; entry=this.#screens[at]; arrived='back'; }
+    }
+
+    if(!entry) {
+      {# A screen that is ahead on the way the person came back along is that screen again:
+         its answer is kept. The screens between are not on the way any more. #}
+      const known=this.#screens.findIndex((screen,index) => index>this.#at && screen.type===type);
+      if(known!==-1) {
+        this.#screens.splice(this.#at+1, known-this.#at-1);
+        entry=this.#screens[this.#at+1];
+        entry.variables={ ...this.get() };
+      }
+      else {
+        this.#screens.length=this.#at+1;
+        entry={ type, variables:{ ...this.get() } };
+        this.#screens.push(entry);
+      }
+      this.#at++;
+    }
+
+    {# back: false on the step: nothing before this screen can be gone back to. #}
+    if(closed) { this.#screens.splice(0,this.#at); this.#at=0; }
+
+    return {
+      entry,
+      arrived,
+      answered: entry.answered===true,
+      answer: entry.answer,
+      back: this.#before(block)!==-1,
+      keep: (value) => { entry.answer=value; entry.answered=true; }
+    };
+  }
+
+  {# The person goes back from the screen that is shown. Gives the step to go to, or nothing
+     when there is none, or when the screen that asks is not the one that is shown. #}
+  back({ block, screen, value, given }) {
+    if(this.#screens[this.#at]!==screen?.entry) return;
+    const to=this.#before(block);
+    if(to===-1) return;
+
+    if(given) screen.keep(value);
+
+    {# (Object is the class of this file's flow here, not the one of the language.) #}
+    const target=this.#screens[to];
+    const variables=this.get();
+    for(const key of Reflect.ownKeys(variables)) delete variables[key];
+    for(const key of Reflect.ownKeys(target.variables)) variables[key]=target.variables[key];
+
+    this.#returning=to;
+    return target.type;
+  }
+
+  {# A step with back: false has run: no way back to the screens before it. #}
+  closeWayBack() {
+    this.#screens.length=0;
+    this.#at=-1;
+    this.#returning=undefined;
+  }
+  {% endif %}
+
   async run(context) {
 
     {% if workflow.parent.context.atom.doc.features.print_steps %}

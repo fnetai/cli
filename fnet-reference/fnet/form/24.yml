@@ -1,0 +1,124 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - progress
+    - features
+    - ux
+  queries:
+    - "How do I show how far a person is in a flow of forms?"
+    - "How do I get a progress bar on every form of a flow?"
+    - "What does features progress true on a flow do?"
+    - "How is the progress of a form step worked out?"
+    - "How do I leave a welcome screen out of the progress of a flow?"
+    - "Why does the progress line jump when a question is left out?"
+    - "features: progress: true"
+  notes:
+    - |
+      features: progress: true on a flow: every form step is told how far
+      the person is, and its form draws the line. No step says a number.
+    - |
+      How far is the place of the step among the form steps of the flow,
+      in the order they are written: the screens before it, divided by all
+      of them. Here four steps are counted (name, pet, pet-name, city), so
+      they say 0, 25, 50 and 75 percent.
+    - |
+      A form step that writes progress: itself is left as it is and is not
+      counted. The welcome says progress: false and has no line; the last
+      screen says progress: 1 and is full.
+    - |
+      The place is worked out when the flow is built, not from the way a
+      person takes. Here the answer No leaves out pet-name, and the line
+      goes from 25 to 75.
+    - |
+      Needs the Flownet CLI after 1.28.0.
+  play:
+    entry: library
+    steps:
+      - screen: "A few questions | Start"
+      - progress: none
+      - click: Start
+      - screen: "What is your name? | OK | press Enter ↵"
+      - progress: 0
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Do you have a pet, Ada? | A | Yes | B | No | OK | press Enter ↵"
+      - progress: 25
+      - click: "No"
+      - click: OK
+      - screen: "Where do you live? | OK | press Enter ↵"
+      - progress: 75
+      - type: London
+        into: .asya-field
+      - click: OK
+      - screen: "Thank you, Ada | Done"
+      - progress: 100
+      - click: Done
+      - returns:
+          name: Ada
+          pet: false
+          city: London
+
+main:
+  features:
+    progress: true
+  steps:
+    - welcome:
+        form: npm:@fnet/form-dialog
+        props:
+          title: A few questions
+          progress: false
+          controls:
+            - title: Start
+
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+          input:
+            required: true
+        result: name
+
+    - pet:
+        form: npm:@fnet/form-choice
+        props:
+          title: e::`Do you have a pet, ${v::name}?`
+          input:
+            type: yesno
+            required: true
+        result: pet
+
+    - no-pet:
+        if::e::v::pet === false:
+          next: city
+
+    - pet-name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is it called?
+          input:
+            required: true
+        result: petName
+
+    - city:
+        form: npm:@fnet/form-text
+        props:
+          title: Where do you live?
+          input:
+            required: true
+        result: city
+
+    - thanks:
+        form: npm:@fnet/form-dialog
+        props:
+          title: e::`Thank you, ${v::name}`
+          progress: 1
+          controls:
+            - title: Done
+
+    - finish:
+        return:
+          name: v::name
+          pet: v::pet
+          city: v::city
