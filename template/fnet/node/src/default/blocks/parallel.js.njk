@@ -35,6 +35,11 @@
         ? await current.run.apply(current, args)
         : await current.run(args);
 
+      {% if workflow.definition.features and workflow.definition.features.back === true %}
+      {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
+      if(current.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
+      {% endif %}
+
       return nextBlock;
     })());
   {% endfor %}

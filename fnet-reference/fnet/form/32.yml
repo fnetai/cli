@@ -1,0 +1,115 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - features
+    - output
+    - input
+    - if
+    - ux
+  queries:
+    - "Does a step that is gone back to get its input again?"
+    - "What does a form step read as e::input after the person went back to it?"
+    - "Does going back work when the next question depends on the output of the one before?"
+    - "What happens when an if takes another branch after going back?"
+    - "features: back: true with output and input"
+  notes:
+    - |
+      A step that is gone back to (features: back: true) is run again with
+      what it was given the first time. Here the first question hands its
+      answer on with output:, and the if after it reads it as e::input: it
+      asks about tea or about coffee. The question after that reads the
+      variable.
+    - |
+      Going back from the last question leads to the question about tea,
+      through the if: the if is run again with the input it had, takes
+      the same branch, and the form has the answer it had.
+    - |
+      Going back once more leads to the first question. A new answer there
+      is handed on, and the if takes the other branch: the question about
+      coffee is a new screen, and the answer about tea is gone with its
+      way.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
+      or later in the forms.
+  play:
+    entry: library
+    steps:
+      - screen: "Tea or coffee? | OK | press Enter ↵"
+      - type: tea
+        into: .asya-field
+      - click: OK
+      - screen: "Which tea? | OK | press Enter ↵"
+      - type: Assam
+        into: .asya-field
+      - click: OK
+      - screen: "With milk? | OK | press Enter ↵"
+      - type: "yes"
+        into: .asya-field
+      - click: Back
+      - screen: "Which tea? | OK | press Enter ↵"
+      - there: ".asya-column[data-arrived='back']"
+      - field: Assam
+        of: .asya-field
+      - click: Back
+      - screen: "Tea or coffee? | OK | press Enter ↵"
+      - field: tea
+        of: .asya-field
+      - type: coffee
+        into: .asya-field
+      - click: OK
+      - screen: "Which roast? | OK | press Enter ↵"
+      - field: ""
+        of: .asya-field
+      - type: Dark
+        into: .asya-field
+      - click: OK
+      - screen: "With milk? | OK | press Enter ↵"
+      - field: "yes"
+        of: .asya-field
+      - click: OK
+      - returns:
+          drink: coffee
+          tea: null
+          roast: Dark
+          milk: "yes"
+
+main:
+  features:
+    back: true
+  steps:
+    - drink:
+        form: npm:@fnet/form-text
+        props:
+          title: Tea or coffee?
+          input:
+            required: true
+        result: drink
+        output:
+          wants: e::result
+
+    - which:
+        if::e::input?.wants === 'tea':
+          form: npm:@fnet/form-text
+          props:
+            title: Which tea?
+          result: tea
+        else:
+          form: npm:@fnet/form-text
+          props:
+            title: Which roast?
+          result: roast
+
+    - milk:
+        form: npm:@fnet/form-text
+        props:
+          title: With milk?
+        result: milk
+
+    - finish:
+        return:
+          drink: v::drink
+          tea: e::v::tea ?? null
+          roast: e::v::roast ?? null
+          milk: v::milk

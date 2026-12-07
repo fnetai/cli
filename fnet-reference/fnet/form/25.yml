@@ -1,0 +1,124 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - features
+    - progress
+    - ux
+  queries:
+    - "How do I let a person go back to the question before in a flow?"
+    - "How do I add a back button to every form of a flow?"
+    - "What does features back true on a flow do?"
+    - "Is the answer still there when a person goes back to a question?"
+    - "What happens to what was typed and not sent when a person goes back?"
+    - "What happens to the variables of a flow when a person goes back?"
+    - "features: back: true"
+  notes:
+    - |
+      features: back: true on a flow: the flow keeps the screens it showed,
+      and every form step after the first is given the way back. The frame
+      of the form draws it as an arrow above the question, beside how far
+      (@fnet/react-layout-asya 0.2.6). No step names the step before it.
+    - |
+      Going back is going to the moment the screen before was shown: the
+      variables of the flow are what they were then, and the step runs
+      again. Its form is given the answer it had, as input.value. Here the
+      name comes back as Ada, is changed to Grace, and the next question
+      says Grace.
+    - |
+      What was typed and not sent is kept too. Lon is typed in the second
+      question, the person goes back and comes again, and Lon is there.
+      Going on along the same way, each screen has the answer it had.
+    - |
+      A screen the person came back to is told so (arrived: back), and the
+      frame lets it arrive from above.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
+      or later in the forms.
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - gone: .asya-back
+      - progress: 0
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Where do you live, Ada? | OK | press Enter ↵"
+      - there: .asya-back
+      - progress: 33
+      - type: Lon
+        into: .asya-field
+      - click: Back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - there: ".asya-column[data-arrived='back']"
+      - gone: .asya-back
+      - field: Ada
+        of: .asya-field
+      - type: Grace
+        into: .asya-field
+      - click: OK
+      - screen: "Where do you live, Grace? | OK | press Enter ↵"
+      - gone: ".asya-column[data-arrived='back']"
+      - field: Lon
+        of: .asya-field
+      - type: London
+        into: .asya-field
+      - click: OK
+      - screen: "What do you do? | OK | press Enter ↵"
+      - progress: 67
+      - click: Back
+      - screen: "Where do you live, Grace? | OK | press Enter ↵"
+      - field: London
+        of: .asya-field
+      - click: Back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - field: Grace
+        of: .asya-field
+      - click: OK
+      - screen: "Where do you live, Grace? | OK | press Enter ↵"
+      - field: London
+        of: .asya-field
+      - click: OK
+      - screen: "What do you do? | OK | press Enter ↵"
+      - type: Engineer
+        into: .asya-field
+      - click: OK
+      - returns:
+          name: Grace
+          city: London
+          job: Engineer
+
+main:
+  features:
+    back: true
+    progress: true
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+          input:
+            required: true
+        result: name
+
+    - city:
+        form: npm:@fnet/form-text
+        props:
+          title: e::`Where do you live, ${v::name}?`
+          input:
+            required: true
+        result: city
+
+    - job:
+        form: npm:@fnet/form-text
+        props:
+          title: What do you do?
+        result: job
+
+    - finish:
+        return:
+          name: v::name
+          city: v::city
+          job: v::job

@@ -20,6 +20,11 @@
 //         - click: Send                            # a button, an option or a link by its words, or a CSS selector
 //         - choose: { name: cv.pdf, type: application/pdf, text: "..." }   # give a file (or a list of
 //           into: "[data-picker]"                  # files) to a file input, as the dialog of a browser would
+//         - field: Ada                             # what an input holds now ...
+//           of: "#name"                            # ... found by a CSS selector
+//         - progress: 50                           # how far the screen says it is, in percent; none: no line
+//         - there: ".asya-back"                    # something is on the screen, by a CSS selector
+//         - gone: ".asya-back"                     # ... or is not
 //         - returns: { name: Ada }                 # entry: library only: what the flow returned
 //
 // Run it from fnet-reference: `frun form-01` (which is `frun play --category form --index 01`:
@@ -180,12 +185,31 @@ for (const step of play.steps) {
       input.dispatchEvent(new window.Event('change', { bubbles: true }));
     }
     report(!!input, `choose: ${chosen.map((one) => one.name).join(', ')} into ${step.into}`, 'no such file input on the screen');
+  } else if ('field' in step) {
+    const holds = () => find(step.of)?.value;
+    const same = await until(() => holds() === String(step.field));
+    report(!!same, `field: ${JSON.stringify(String(step.field))} of ${step.of}`,
+      holds() === undefined ? 'no such input on the screen' : `the field holds: ${JSON.stringify(holds())}`);
+  } else if ('progress' in step) {
+    // How far, as the line of the screen says it to a screen reader.
+    const far = () => {
+      const line = window.document.querySelector('[role="progressbar"]');
+      return line ? (line.getAttribute('aria-valuenow') ?? 'busy') : 'none';
+    };
+    const same = await until(() => far() === String(step.progress));
+    report(!!same, `progress: ${step.progress}`, `the screen says: ${far()}`);
+  } else if ('there' in step) {
+    const found = await until(() => window.document.querySelector(step.there));
+    report(!!found, `there: ${step.there}`, 'not on the screen');
+  } else if ('gone' in step) {
+    const none = await until(() => !window.document.querySelector(step.gone));
+    report(!!none, `gone: ${step.gone}`, 'it is on the screen');
   } else if ('returns' in step) {
     await until(() => hasReturned);
     report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
       hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not returned');
   } else {
-    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose or returns');
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone or returns');
   }
 }
 

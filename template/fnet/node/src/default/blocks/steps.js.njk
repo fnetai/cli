@@ -22,7 +22,11 @@
       const { default: {{context.next.codeKey}} } = await import("./{{context.next.codeKey}}.js");
     {% endif %}
 
-    let current=new {{context.next.codeKey}}({ parent:_this, engine, flow, caller:c , error });
+    {% if workflow.definition.features and workflow.definition.features.back === true %}
+    {# The steps this loop runs are steps of one list: the way back leads among them. #}
+    const run={};
+    {% endif %}
+    let current=new {{context.next.codeKey}}({ parent:_this, engine, flow, caller:c , error{% if workflow.definition.features and workflow.definition.features.back === true %}, run{% endif %} });
     let currentArgs=args;
 
     do {
@@ -33,6 +37,11 @@
 
       const nextBlock= typeof currentArgs==='undefined'? await current.run()
         : Array.isArray(currentArgs)? await current.run.apply(current,currentArgs) : await current.run(currentArgs) ;
+
+{% if workflow.definition.features and workflow.definition.features.back === true %}
+      {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
+      if(current.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
+      {% endif %}
 
       if(nextBlock?.type==='return') return resolve(nextBlock);
       else if(nextBlock?.type!=='block') break;
@@ -48,7 +57,7 @@
         return resolve(nextBlock);
       {% endif %}
 
-      current=new nextBlock.toType({ parent:_this, engine, flow, caller:c, error });
+      current=new nextBlock.toType({ parent:_this, engine, flow, caller:c, error{% if workflow.definition.features and workflow.definition.features.back === true %}, run{% endif %} });
       currentArgs=nextBlock.input;
 
     } while(true);

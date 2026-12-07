@@ -254,7 +254,8 @@ both call a third flow. Reference: `flow/02.yml`.
 
 So one project can meet its user in the terminal with its `cli` flow and in a page with its
 `app` flow, and be a library with `main`. `reference/forms.md` covers this, the form step and
-`features: server: true` on a flow. Reference: `flow/05.yml`, `flow/06.yml`.
+what `features:` on a flow can say (`server: true`; for the screens of a flow `progress: true`
+and `back: true`). Reference: `flow/05.yml`, `flow/06.yml`.
 
 A flows file without `main` stops the build: `The flows file has no 'main' flow; main is
 required (cli and app are optional).` Before 1.28.0 the bundler failed instead, with

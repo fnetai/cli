@@ -1,0 +1,151 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - features
+    - branch
+    - variables
+    - ux
+  queries:
+    - "How do I stop a person from going back past a step in a flow?"
+    - "How do I close the way back after a payment or after sending?"
+    - "What does back false on a step do?"
+    - "What happens to the answers of questions that are left out after going back?"
+    - "Does going back undo what a step did?"
+    - "How far back can a person go in a flow of forms?"
+    - "back: false"
+  notes:
+    - |
+      Two things about the way back (features: back: true) that a flow of
+      some length needs.
+    - |
+      A way that is not taken again leaves nothing behind. The person says
+      the parcel was damaged and describes the damage, goes back twice,
+      and says it was not damaged after all. The question about the damage
+      is then left out, and the variable it had set is gone: the variables
+      are those of the moment the first screen was shown. By hand (a
+      button with next:, form/23) the old description would still be
+      there, and be sent.
+    - |
+      Some doors close. back: false on a step says that once it has run
+      there is no way back to the screens before it: what it did cannot be
+      taken back. Here the step send stands for sending the report. The
+      screen after it has no way back, and the one after that can go back
+      to it and no further.
+    - |
+      On a form step, back: false says the same of that screen: it has no
+      way back, and the screens after it go back to it at most.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
+      or later in the forms.
+  play:
+    entry: library
+    steps:
+      - screen: "Did it arrive damaged? | A | Yes | B | No | OK | press Enter ↵"
+      - click: "Yes"
+      - click: OK
+      - screen: "What is damaged? | OK | press Enter ↵"
+      - type: The lid is cracked.
+        into: .asya-field
+      - click: OK
+      - screen: "What would put it right? | OK | press Enter ↵"
+      - click: Back
+      - screen: "What is damaged? | OK | press Enter ↵"
+      - field: The lid is cracked.
+        of: .asya-field
+      - click: Back
+      - screen: "Did it arrive damaged? | A | Yes | B | No | OK | press Enter ↵"
+      - there: "[role='radio'][aria-checked='true']"
+      - click: "No"
+      - click: OK
+      - screen: "What would put it right? | OK | press Enter ↵"
+      - type: A refund
+        into: .asya-field
+      - click: OK
+      - screen: "Your report is sent. A reference of your own? | OK | press Enter ↵"
+      - gone: .asya-back
+      - type: R-1
+        into: .asya-field
+      - click: OK
+      - screen: "Where may we write to you? | OK | press Enter ↵"
+      - there: .asya-back
+      - click: Back
+      - screen: "Your report is sent. A reference of your own? | OK | press Enter ↵"
+      - gone: .asya-back
+      - field: R-1
+        of: .asya-field
+      - click: OK
+      - screen: "Where may we write to you? | OK | press Enter ↵"
+      - type: ada@example.com
+        into: .asya-field
+      - click: OK
+      - returns:
+          damaged: false
+          damage: null
+          wish: A refund
+          sent: true
+          reference: R-1
+          contact: ada@example.com
+
+main:
+  features:
+    back: true
+  steps:
+    - damaged:
+        form: npm:@fnet/form-choice
+        props:
+          title: Did it arrive damaged?
+          input:
+            type: yesno
+            required: true
+        result: damaged
+
+    - not-damaged:
+        if::e::v::damaged === false:
+          next: wish
+
+    - damage:
+        form: npm:@fnet/form-text
+        props:
+          title: What is damaged?
+          input:
+            required: true
+        result: damage
+
+    - wish:
+        form: npm:@fnet/form-text
+        props:
+          title: What would put it right?
+          input:
+            required: true
+        result: wish
+
+    # Stands for what cannot be taken back: a report that is sent, a payment that is made.
+    - send:
+        assign:
+          - sent: true
+        back: false
+
+    - reference:
+        form: npm:@fnet/form-text
+        props:
+          title: Your report is sent. A reference of your own?
+        result: reference
+
+    - contact:
+        form: npm:@fnet/form-text
+        props:
+          title: Where may we write to you?
+          input:
+            required: true
+        result: contact
+
+    - finish:
+        return:
+          damaged: v::damaged
+          damage: e::v::damage ?? null
+          wish: v::wish
+          sent: v::sent
+          reference: v::reference
+          contact: v::contact

@@ -17,6 +17,13 @@ export default class Workflow extends Object {
     super(context);
 
     this.engine=context.engine;
+
+    {% if definition.features and definition.features.back === true %}
+    {# Called by a step that ran before: the screens this flow showed then (see calledScreens). #}
+    if(Array.isArray(context?.screens)) this.#screens=context.screens;
+    {# The flow that called this one: a door that closes here closes there too. #}
+    this.#calledBy=context?.flow;
+    {% endif %}
   }
 
   async init(context) {
@@ -68,6 +75,173 @@ export default class Workflow extends Object {
     if(this.#waitContext===context) this.#waitContext=undefined;
   }
 
+  {% if definition.features and definition.features.back === true %}
+  {# THE SCREENS OF THE FLOW (features: back: true). The flow keeps the form steps it showed,
+     in order, and where the person is among them. Each is kept with the variables of the
+     flow as they were when it was shown, and with its answer.
+
+     Going back is going to the moment a screen was shown: the variables are what they were
+     then, and the step runs again, with the answer it had offered in its form. What the
+     flow did after that moment it does again when the person goes on; what was set on a way
+     that is not taken again is gone.
+
+     The variables are kept by name: a value that a later step changed in place (a list it
+     pushed to) is not put back.
+
+     WHERE THE WAY BACK LEADS. Steps are run by loops: the flow runs its steps, a step that
+     contains steps runs those (steps, each pass of a for, try, except). Each such loop gives
+     the steps it runs a token of its own (run, in their context). A loop can run a step of
+     its list again, and nothing else can: so a screen can be gone back to from a step whose
+     loop, or a loop around it, is the one that ran that screen.
+
+     A step that was not started by such a loop has no token. A branch of an if or a switch
+     is reached by running the step around it again (again), so a form there is gone back to
+     through that step. A function of a step and a retry hand a jump on to the step around
+     (up), but are not run again from outside. Anything else (a branch of a parallel, a
+     schedule) ends the way: nothing outside it can be gone back to from inside.
+
+     A step that is run again is given what it was given the first time (its arguments, the
+     input an output: handed to it). #}
+  #screens=[];
+  #at=-1;
+  #returning;
+  {# For the flows this one calls before its first screen: see calledScreens. #}
+  #start={};
+  #calledBy;
+
+  {# The tokens of the loops around `block`, as far as a jump from it is handed on. #}
+  #loops(block) {
+    const loops=new Set();
+    for(let step=block; step?.context; step=step.context.parent) {
+      if(step.context.run) loops.add(step.context.run);
+      else if(!step.context.up) break;
+    }
+    return loops;
+  }
+
+  {# What a loop runs to show the form of `block` again: the step itself, or the step around
+     it when it is a branch of one (again). Nothing when no loop can. #}
+  #place(block) {
+    let step=block;
+    while(step?.context && !step.context.run && step.context.up==='again') step=step.context.parent;
+    return step?.context?.run ? { to: step.constructor, run: step.context.run } : {};
+  }
+
+  {# The screen before that `block` can go back to. #}
+  #before(block) {
+    const loops=this.#loops(block);
+    for(let index=this.#at-1; index>=0; index--) {
+      const screen=this.#screens[index];
+      if(screen.run && loops.has(screen.run)) return index;
+    }
+    return -1;
+  }
+
+  {# A form step is about to show its form. #}
+  enterScreen({ block, args, closed }) {
+    const type=block.constructor;
+    let entry, arrived;
+
+    if(this.#returning!==undefined) {
+      {# The person came back. To this screen; or, when the step that was run again shows
+         another form now (a condition that does not read the variables alone), to this one
+         in its place. #}
+      const at=this.#returning;
+      this.#returning=undefined;
+      arrived='back';
+      if(this.#screens[at]?.type===type) { this.#at=at; entry=this.#screens[at]; }
+      else this.#at=at-1;
+    }
+
+    if(!entry) {
+      {# A screen that is ahead on the way the person came back along is that screen again:
+         its answer is kept. The screens between are not on the way any more. #}
+      const known=this.#screens.findIndex((screen,index) => index>this.#at && screen.type===type);
+      if(known!==-1) {
+        this.#screens.splice(this.#at+1, known-this.#at-1);
+        entry=this.#screens[this.#at+1];
+        entry.variables={ ...this.get() };
+      }
+      else {
+        {# A new screen takes its place after the one the flow is at. The screens ahead stay
+           where they are: one of them may be come to again further on, and then it has the
+           answer it had. #}
+        entry={ type, variables:{ ...this.get() } };
+        this.#screens.splice(this.#at+1, 0, entry);
+      }
+      this.#at++;
+    }
+
+    {# Where it is run from now: the loop of this showing, and what the step was given. A
+       branch of an if is given what the if was given. #}
+    const place=this.#place(block);
+    entry.to=place.to;
+    entry.run=place.run;
+    entry.args=args;
+
+    {# A new visit: the flows that are called from here are counted from the first again. #}
+    entry.calling=new Map();
+
+    {# back: false on the step: nothing before this screen can be gone back to. #}
+    if(closed) { this.#screens.splice(0,this.#at); this.#at=0; }
+
+    return {
+      entry,
+      arrived,
+      answered: entry.answered===true,
+      answer: entry.answer,
+      back: this.#before(block)!==-1,
+      keep: (value) => { entry.answer=value; entry.answered=true; }
+    };
+  }
+
+  {# The person goes back from the screen that is shown. Gives the step to run, or nothing
+     when there is none, or when the screen that asks is not the one that is shown. #}
+  back({ block, screen, value, given }) {
+    if(this.#screens[this.#at]!==screen?.entry) return;
+    const to=this.#before(block);
+    if(to===-1) return;
+
+    if(given) screen.keep(value);
+
+    {# (Object is the class of this file's flow here, not the one of the language.) #}
+    const target=this.#screens[to];
+    const variables=this.get();
+    for(const key of Reflect.ownKeys(variables)) delete variables[key];
+    for(const key of Reflect.ownKeys(target.variables)) variables[key]=target.variables[key];
+
+    this.#returning=to;
+    return { to: target.to, args: target.args };
+  }
+
+  {# A step calls a flow. A flow that keeps its screens is given the list it filled when this
+     step ran before from the same screen, so that the person who went back and comes this
+     way again finds the answers. The list belongs to the screen the flow is at, and to how
+     often the step has run since that screen was shown: a step that calls a flow in a loop
+     has a list for each time. #}
+  calledScreens(type) {
+    const here=this.#screens[this.#at] || this.#start;
+    here.calling ??= new Map();
+    here.called ??= new Map();
+    const nth=here.calling.get(type) || 0;
+    here.calling.set(type, nth+1);
+    if(!here.called.has(type)) here.called.set(type, []);
+    const lists=here.called.get(type);
+    return lists[nth] ??= [];
+  }
+
+  {# A step with back: false has run: no way back to the screens before it. Not in this
+     flow, and not in the flow that called it: what cannot be taken back here cannot be
+     gone back past there, or going on would do it a second time. #}
+  closeWayBack() {
+    this.#screens.length=0;
+    this.#at=-1;
+    this.#returning=undefined;
+    this.#start={};
+    this.#calledBy?.closeWayBack?.();
+  }
+  {% endif %}
+
   async run(context) {
 
     {% if workflow.parent.context.atom.doc.features.print_steps %}
@@ -94,7 +268,11 @@ export default class Workflow extends Object {
       {# closure #}
       const c={};
 
-      let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c });
+      {% if definition.features and definition.features.back === true %}
+      {# The steps of the flow are one list: the way back leads among them. #}
+      const run={};
+      {% endif %}
+      let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });
       let currentArgs;
 
       do {
@@ -107,13 +285,18 @@ export default class Workflow extends Object {
           : Array.isArray(currentArgs)? await current.run.apply(current,currentArgs) : await current.run(currentArgs) ;
 
 
+        {% if definition.features and definition.features.back === true %}
+        {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
+        if(current.constructor.ClosesWayBack===true && !nextBlock?.back) this.closeWayBack();
+        {% endif %}
+
         if(nextBlock?.type==='return') return nextBlock;
         else if(nextBlock?.type!=='block') break;
 
         if(nextBlock.toType.ParentTypeId!==this.constructor.TypeId)
           throw new Error('Unknown situation');
 
-        current=new nextBlock.toType({ parent:this, engine:this.engine, flow:this, caller:c, error:nextBlock.error });
+        current=new nextBlock.toType({ parent:this, engine:this.engine, flow:this, caller:c, error:nextBlock.error{% if definition.features and definition.features.back === true %}, run{% endif %} });
         currentArgs=nextBlock.input;
 
       } while(true);

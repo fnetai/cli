@@ -1,0 +1,90 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - progress
+    - next
+    - value
+    - ux
+  queries:
+    - "How do I write a Back button in a flow by hand?"
+    - "How do I give a form the answer it had before?"
+    - "How do I show how far a person is in a flow by hand?"
+    - "What is lost when a button goes back with next?"
+    - "next: back to an earlier form step from a button"
+    - "input value v:: in a form step"
+  notes:
+    - |
+      A way back and how far, written by hand: what a flow can say without
+      features. Each form step says how far itself (progress: a share from
+      0 to 1). The second has a second button, Back, whose function is
+      next: name. And each form is given the answer it had, as
+      input.value, from the variable its result: sets.
+    - |
+      It works, and it shows what by hand costs. Every step says its own
+      share, and the name of the step before it. And what is typed in the
+      second question is lost by going back: a button with an action of
+      its own does not send the answer, so result: sets nothing. The list
+      types London, goes back, and finds the field empty afterwards.
+    - |
+      features: back and features: progress on the flow do all of this for
+      every form step, and keep what was typed: form/24 and form/25.
+  play:
+    entry: library
+    steps:
+      - screen: "What is your name? | OK | press Enter ↵"
+      - progress: 33
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Where do you live, Ada? | OK | Back | press Enter ↵"
+      - progress: 66
+      - type: London
+        into: .asya-field
+      - click: Back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - field: Ada
+        of: .asya-field
+      - click: OK
+      - screen: "Where do you live, Ada? | OK | Back | press Enter ↵"
+      - field: ""
+        of: .asya-field
+      - type: Paris
+        into: .asya-field
+      - click: OK
+      - returns:
+          name: Ada
+          city: Paris
+
+main:
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+          progress: 0.33
+          input:
+            value: v::name
+            required: true
+        result: name
+
+    - city:
+        form: npm:@fnet/form-text
+        props:
+          title: e::`Where do you live, ${v::name}?`
+          progress: 0.66
+          input:
+            value: v::city
+            required: true
+          controls:
+            - title: OK
+            - title: Back
+              m::action:
+                next: name
+        result: city
+
+    - finish:
+        return:
+          name: v::name
+          city: v::city

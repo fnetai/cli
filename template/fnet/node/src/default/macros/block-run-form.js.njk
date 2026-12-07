@@ -4,7 +4,46 @@
   const formProps={};
 {% endif %}
 
+{# How far: with features: progress: true on the flow, the form is told its place among the
+   form steps of the flow. A step that writes progress: itself has no place given. #}
+{% if context.screen %}
+formProps.progress={{ context.screen.index }}/{{ context.screen.of }};
+{% endif %}
+
+{# The way back: with features: back: true on the flow, the flow keeps the screens it showed.
+   This step takes its place among them. A screen the person came back to, or comes to again
+   on the same way, is given the answer it had (input.value); a screen with one before it is
+   given the way back (actionBack). #}
+{% set keepsScreens = workflow.definition.features and workflow.definition.features.back === true %}
+{% if keepsScreens %}
+const screen=flow.enterScreen({ block:_this, args{% if context.transform.back === false %}, closed:true{% endif %} });
+{# A screen is left once, whichever way the step ends: its answer, a function of the form
+   that jumps, an error. After that its way back does nothing. #}
+{
+  const done=resolve, failed=reject;
+  resolve=(value) => { screen.left=true; done(value); };
+  reject=(reason) => { screen.left=true; failed(reason); };
+}
+if(screen.answered) formProps.input={ ...formProps.input, value: screen.answer };
+if(screen.arrived) formProps.arrived=screen.arrived;
+if(screen.back) formProps.actionBack=function(value){
+  {# A screen is left once: after its answer was sent, or after going back, a second touch of
+     the way back does nothing. #}
+  if(screen.left) return;
+  {# The answer as it is now goes with it, sent or not: it is offered again when the person
+     comes this way again. The step is left for the screen before, as by a next: to it. #}
+  const before=flow.back({ block:_this, screen, value, given: arguments.length>0 });
+  if(!before) return;
+  {# The step that is run again is given what it was given then (input). back: the loops
+     that hand this on know that a step is left by going back. #}
+  resolve({ type:'block', from:_this, fromType:_this.constructor, fromClosure:c, toType:before.to, input:before.args, error, back:true });
+};
+{% endif %}
+
 function actionClick(){
+  {% if keepsScreens %}
+  screen.left=true;
+  {% endif %}
   flow.continueForNext({key:'{{indexKey}}',wait});
 }
 
@@ -14,6 +53,12 @@ function actionClick(){
 function actionAnswer(value){
   result=value;
   answered=true;
+  {% if keepsScreens %}
+  {# A screen that was left by going back keeps the answer it was left with: a form that
+     answers after that changes nothing. #}
+  if(!screen.left) screen.keep(value);
+  screen.left=true;
+  {% endif %}
   flow.continueForNext({key:'{{indexKey}}',wait});
 }
 

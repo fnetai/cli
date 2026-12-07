@@ -1,0 +1,142 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - features
+    - group
+    - steps
+    - ux
+  queries:
+    - "Does the way back work for form steps inside an if or a group of steps?"
+    - "Why does going back skip the questions inside a group?"
+    - "How do I make a screen the first one a person can go back to?"
+    - "back: false on a form step"
+    - "Which screens can the way back of a flow lead to?"
+  notes:
+    - |
+      Where the way back (features: back: true) leads when form steps are
+      inside a step that contains steps.
+    - |
+      The way back reaches what next: reaches: a step in the same list, or
+      in the list of a step that contains this one. So inside the group
+      details, the second question goes back to the first, and the first
+      goes back to the question before the group.
+    - |
+      From the question after the group, the way back passes over the
+      screens inside it and leads to the screen before the group: a step
+      cannot be gone into from outside. Nothing is lost by it: going on
+      from there, each screen of the group has the answer it had.
+    - |
+      back: false on a form step: that screen has no way back, and the
+      screens after it go back to it at most. Here the welcome is behind
+      such a door: the first question says back: false, so nobody comes
+      back to the welcome.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
+      or later in the forms.
+  play:
+    entry: library
+    steps:
+      - screen: "Before we start | Start"
+      - click: Start
+      - screen: "What is your name? | OK | press Enter ↵"
+      - gone: .asya-back
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Street? | OK | press Enter ↵"
+      - type: 12 Mill Lane
+        into: .asya-field
+      - click: OK
+      - screen: "Town? | OK | press Enter ↵"
+      - type: London
+        into: .asya-field
+      - click: Back
+      - screen: "Street? | OK | press Enter ↵"
+      - field: 12 Mill Lane
+        of: .asya-field
+      - click: OK
+      - screen: "Town? | OK | press Enter ↵"
+      - field: London
+        of: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - click: Back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - gone: .asya-back
+      - field: Ada
+        of: .asya-field
+      - click: OK
+      - screen: "Street? | OK | press Enter ↵"
+      - field: 12 Mill Lane
+        of: .asya-field
+      - click: Back
+      - screen: "What is your name? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Street? | OK | press Enter ↵"
+      - click: OK
+      - screen: "Town? | OK | press Enter ↵"
+      - field: London
+        of: .asya-field
+      - click: OK
+      - screen: "Anything else? | OK | press Enter ↵"
+      - type: "No."
+        into: .asya-field
+      - click: OK
+      - returns:
+          name: Ada
+          street: 12 Mill Lane
+          town: London
+          more: "No."
+
+main:
+  features:
+    back: true
+  steps:
+    - welcome:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Before we start
+          controls:
+            - title: Start
+
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+          input:
+            required: true
+        back: false
+        result: name
+
+    - details:
+        steps:
+          - street:
+              form: npm:@fnet/form-text
+              props:
+                title: Street?
+                input:
+                  required: true
+              result: street
+
+          - town:
+              form: npm:@fnet/form-text
+              props:
+                title: Town?
+                input:
+                  required: true
+              result: town
+
+    - more:
+        form: npm:@fnet/form-text
+        props:
+          title: Anything else?
+        result: more
+
+    - finish:
+        return:
+          name: v::name
+          street: v::street
+          town: v::town
+          more: v::more

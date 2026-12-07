@@ -1,0 +1,119 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - back
+    - features
+    - loop
+    - try
+    - ux
+  queries:
+    - "Does the way back work when a form step is shown again by a loop?"
+    - "What does going back do to a list that the flow built up?"
+    - "Does a step that fails close the way back?"
+    - "back: false on a step inside try"
+    - "next: back to a form step with features back"
+  notes:
+    - |
+      The way back (features: back: true) in a flow that shows one form
+      step several times, and what a step that fails does to it.
+    - |
+      A form step that is shown again by a loop (next: to an earlier step)
+      is a new screen each time. From the second guest the way back leads
+      to the first, with the variables of then: the list of names is empty
+      again, so the title says Guest 1, and the form has the name it had.
+      Here the first name is changed, and the list ends with the new one.
+    - |
+      The list is put back because the step add sets a new list each time
+      (assign with a new value). A list that a step pushed to in place
+      would keep what was pushed: the variables are put back by name.
+    - |
+      back: false closes the way when its step has run. The step tell
+      fails and is caught by the try around it, so it closes nothing: the
+      last screen still has its way back.
+    - |
+      Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
+      or later in the forms.
+  play:
+    entry: library
+    steps:
+      - screen: "Guest 1 | OK | press Enter ↵"
+      - gone: .asya-back
+      - type: Ada
+        into: .asya-field
+      - click: OK
+      - screen: "Guest 2 | OK | press Enter ↵"
+      - there: .asya-back
+      - type: Lin
+        into: .asya-field
+      - click: Back
+      - screen: "Guest 1 | OK | press Enter ↵"
+      - field: Ada
+        of: .asya-field
+      - type: Grace
+        into: .asya-field
+      - click: OK
+      - screen: "Guest 2 | OK | press Enter ↵"
+      - field: Lin
+        of: .asya-field
+      - type: Linus
+        into: .asya-field
+      - click: OK
+      - screen: "Is that all? | Grace, Linus | Yes"
+      - there: .asya-back
+      - click: Back
+      - screen: "Guest 2 | OK | press Enter ↵"
+      - field: Linus
+        of: .asya-field
+      - click: OK
+      - screen: "Is that all? | Grace, Linus | Yes"
+      - click: "Yes"
+      - returns:
+          names: [Grace, Linus]
+          told: false
+
+main:
+  features:
+    back: true
+  steps:
+    - start:
+        assign:
+          - names: []
+
+    - guest:
+        form: npm:@fnet/form-text
+        props:
+          title: e::`Guest ${v::names.length + 1}`
+          input:
+            required: true
+        result: name
+
+    - add:
+        assign:
+          - names: e::[...v::names, v::name]
+
+    - another:
+        if::e::v::names.length < 2:
+          next: guest
+
+    # Telling the kitchen fails here. A step that fails does not close the way back.
+    - tell:
+        try:
+          raise: The kitchen does not answer
+          back: false
+        except:
+          assign:
+            - told: false
+
+    - all:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Is that all?
+          description: e::v::names.join(', ')
+          controls:
+            - title: "Yes"
+
+    - finish:
+        return:
+          names: v::names
+          told: v::told
