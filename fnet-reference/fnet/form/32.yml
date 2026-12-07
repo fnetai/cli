@@ -33,47 +33,48 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
-  play:
-    entry: library
-    steps:
-      - screen: "Tea or coffee? | OK | press Enter ↵"
-      - type: tea
-        into: .asya-field
-      - click: OK
-      - screen: "Which tea? | OK | press Enter ↵"
-      - type: Assam
-        into: .asya-field
-      - click: OK
-      - screen: "With milk? | OK | press Enter ↵"
-      - type: "yes"
-        into: .asya-field
-      - click: Back
-      - screen: "Which tea? | OK | press Enter ↵"
-      - there: ".asya-column[data-arrived='back']"
-      - field: Assam
-        of: .asya-field
-      - click: Back
-      - screen: "Tea or coffee? | OK | press Enter ↵"
-      - field: tea
-        of: .asya-field
-      - type: coffee
-        into: .asya-field
-      - click: OK
-      - screen: "Which roast? | OK | press Enter ↵"
-      - field: ""
-        of: .asya-field
-      - type: Dark
-        into: .asya-field
-      - click: OK
-      - screen: "With milk? | OK | press Enter ↵"
-      - field: "yes"
-        of: .asya-field
-      - click: OK
-      - returns:
-          drink: coffee
-          tea: null
-          roast: Dark
-          milk: "yes"
+
+$play:
+  entry: library
+  steps:
+    - screen: "Tea or coffee? | OK | press Enter ↵"
+    - type: tea
+      into: .asya-field
+    - click: OK
+    - screen: "Which tea? | OK | press Enter ↵"
+    - type: Assam
+      into: .asya-field
+    - click: OK
+    - screen: "With milk? | OK | press Enter ↵"
+    - type: "yes"
+      into: .asya-field
+    - click: Back
+    - screen: "Which tea? | OK | press Enter ↵"
+    - there: ".asya-column[data-arrived='back']"
+    - field: Assam
+      of: .asya-field
+    - click: Back
+    - screen: "Tea or coffee? | OK | press Enter ↵"
+    - field: tea
+      of: .asya-field
+    - type: coffee
+      into: .asya-field
+    - click: OK
+    - screen: "Which roast? | OK | press Enter ↵"
+    - field: ""
+      of: .asya-field
+    - type: Dark
+      into: .asya-field
+    - click: OK
+    - screen: "With milk? | OK | press Enter ↵"
+    - field: "yes"
+      of: .asya-field
+    - click: OK
+    - returns:
+        drink: coffee
+        tea: null
+        roast: Dark
+        milk: "yes"
 
 main:
   features:

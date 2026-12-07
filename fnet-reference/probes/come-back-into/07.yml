@@ -1,41 +1,40 @@
 # P7: a mounted function that calls two flows one after the other.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | One A? | OK | press Enter ↵"
-      - type: a1
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | One B? | OK | press Enter ↵"
-      - type: b1
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Two A? | OK | press Enter ↵"
-      - type: a2
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Two B? | OK | press Enter ↵"
-      - type: b2
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      # left at Two B
-      - screen: "Visit | Two B? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: x
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          visit: { one: { a: a1, b: b1 }, two: { a: a2, b: b2 } }
-          more: x
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | One A? | OK | press Enter ↵"
+    - type: a1
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | One B? | OK | press Enter ↵"
+    - type: b1
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Two A? | OK | press Enter ↵"
+    - type: a2
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Two B? | OK | press Enter ↵"
+    - type: b2
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    # left at Two B
+    - screen: "Visit | Two B? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: x
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        visit: { one: { a: a1, b: b1 }, two: { a: a2, b: b2 } }
+        more: x
 main:
   features:
     back: true

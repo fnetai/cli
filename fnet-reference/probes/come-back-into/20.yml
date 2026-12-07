@@ -1,49 +1,48 @@
 # P20: a mounted function whose for: calls the same flow twice; left in the second pass.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Name of 1? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Age of 1? | OK | press Enter ↵"
-      - type: "30"
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Name of 2? | OK | press Enter ↵"
-      - type: Bob
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Age of 2? | OK | press Enter ↵"
-      - type: "40"
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Age of 2? | OK | press Enter ↵"
-      - field: "40"
-        of: .asya-field
-      - there: ".asya .asya .asya-column[data-arrived='back']"
-      - click: Back
-      - screen: "Visit | Name of 2? | OK | press Enter ↵"
-      - field: Bob
-        of: .asya-field
-      - click: OK
-      - screen: "Visit | Age of 2? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: x
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          visit: [Ada, Bob]
-          more: x
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Name of 1? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Age of 1? | OK | press Enter ↵"
+    - type: "30"
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Name of 2? | OK | press Enter ↵"
+    - type: Bob
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Age of 2? | OK | press Enter ↵"
+    - type: "40"
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Age of 2? | OK | press Enter ↵"
+    - field: "40"
+      of: .asya-field
+    - there: ".asya .asya .asya-column[data-arrived='back']"
+    - click: Back
+    - screen: "Visit | Name of 2? | OK | press Enter ↵"
+    - field: Bob
+      of: .asya-field
+    - click: OK
+    - screen: "Visit | Age of 2? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: x
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        visit: [Ada, Bob]
+        more: x
 main:
   features:
     back: true

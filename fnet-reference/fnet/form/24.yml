@@ -32,33 +32,34 @@ $meta:
       goes from 25 to 75.
     - |
       Needs the Flownet CLI after 1.28.0.
-  play:
-    entry: library
-    steps:
-      - screen: "A few questions | Start"
-      - progress: none
-      - click: Start
-      - screen: "What is your name? | OK | press Enter ↵"
-      - progress: 0
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Do you have a pet, Ada? | A | Yes | B | No | OK | press Enter ↵"
-      - progress: 25
-      - click: "No"
-      - click: OK
-      - screen: "Where do you live? | OK | press Enter ↵"
-      - progress: 75
-      - type: London
-        into: .asya-field
-      - click: OK
-      - screen: "Thank you, Ada | Done"
-      - progress: 100
-      - click: Done
-      - returns:
-          name: Ada
-          pet: false
-          city: London
+
+$play:
+  entry: library
+  steps:
+    - screen: "A few questions | Start"
+    - progress: none
+    - click: Start
+    - screen: "What is your name? | OK | press Enter ↵"
+    - progress: 0
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Do you have a pet, Ada? | A | Yes | B | No | OK | press Enter ↵"
+    - progress: 25
+    - click: "No"
+    - click: OK
+    - screen: "Where do you live? | OK | press Enter ↵"
+    - progress: 75
+    - type: London
+      into: .asya-field
+    - click: OK
+    - screen: "Thank you, Ada | Done"
+    - progress: 100
+    - click: Done
+    - returns:
+        name: Ada
+        pet: false
+        city: London
 
 main:
   features:

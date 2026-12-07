@@ -42,15 +42,16 @@ $meta:
       Run it: fnet cli starts main, which keeps running; the app is then
       at http://localhost:8791/. frun flow-06 builds, starts the
       server, plays the list below against it and stops it.
-  play:
-    server:
-      port: 8791
-    steps:
-      - screen: "What is your name? | Send"
-      - type: Ada
-        into: "#name"
-      - click: Send
-      - screen: "Hello, Ada! | The server answered. | Again"
+
+$play:
+  server:
+    port: 8791
+  steps:
+    - screen: "What is your name? | Send"
+    - type: Ada
+      into: "#name"
+    - click: Send
+    - screen: "Hello, Ada! | The server answered. | Again"
 
 main:
   features:

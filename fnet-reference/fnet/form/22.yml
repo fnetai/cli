@@ -36,28 +36,29 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/form-file 0.1.1 or
       later.
-  play:
-    entry: library
-    steps:
-      - screen: "Your CV | A PDF. | Choose a file | or drop it here | OK | press Enter ↵"
-      - choose:
-          name: notes.txt
-          type: text/plain
-          text: not a cv
-        into: "[data-picker]"
-      - screen: "Your CV | A PDF. | Choose a file | or drop it here | notes.txt: this kind of file cannot be sent. | OK | press Enter ↵"
-      - choose:
-          name: cv.pdf
-          type: application/pdf
-          text: Ada Lovelace, mathematician
-        into: "[data-picker]"
-      - screen: "Your CV | A PDF. | Choose a file | or drop it here | cv.pdf | 27 B | ✕ | OK | press Enter ↵"
-      - click: OK
-      - returns:
-          name: cv.pdf
-          size: 27
-          type: application/pdf
-          text: Ada Lovelace, mathematician
+
+$play:
+  entry: library
+  steps:
+    - screen: "Your CV | A PDF. | Choose a file | or drop it here | OK | press Enter ↵"
+    - choose:
+        name: notes.txt
+        type: text/plain
+        text: not a cv
+      into: "[data-picker]"
+    - screen: "Your CV | A PDF. | Choose a file | or drop it here | notes.txt: this kind of file cannot be sent. | OK | press Enter ↵"
+    - choose:
+        name: cv.pdf
+        type: application/pdf
+        text: Ada Lovelace, mathematician
+      into: "[data-picker]"
+    - screen: "Your CV | A PDF. | Choose a file | or drop it here | cv.pdf | 27 B | ✕ | OK | press Enter ↵"
+    - click: OK
+    - returns:
+        name: cv.pdf
+        size: 27
+        type: application/pdf
+        text: Ada Lovelace, mathematician
 
 main:
   steps:

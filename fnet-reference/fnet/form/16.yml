@@ -28,23 +28,24 @@ $meta:
     - |
       Until the Flownet CLI 1.28.0 that late answer ended the second
       showing without an answer, and the flow went on with one name.
-  play:
-    entry: library
-    steps:
-      - screen: "Guest 1 | What should we call you? | OK | press Enter ↵"
-      - type: Ada
-        into: ".asya-field"
-      - click: OK
-      - screen: "Guest 2 | What should we call you? | OK | press Enter ↵"
-      - type: Grace
-        into: ".asya-field"
-      - click: OK
-      - screen: "Welcome, Ada and Grace | Done"
-      - click: Done
-      - returns:
-          names:
-            - Ada
-            - Grace
+
+$play:
+  entry: library
+  steps:
+    - screen: "Guest 1 | What should we call you? | OK | press Enter ↵"
+    - type: Ada
+      into: ".asya-field"
+    - click: OK
+    - screen: "Guest 2 | What should we call you? | OK | press Enter ↵"
+    - type: Grace
+      into: ".asya-field"
+    - click: OK
+    - screen: "Welcome, Ada and Grace | Done"
+    - click: Done
+    - returns:
+        names:
+          - Ada
+          - Grace
 
 main:
   steps:

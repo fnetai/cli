@@ -1,56 +1,55 @@
 # P8: the same flow mounted again by a loop with next: (form/16 with back), two screens inside.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "Guest 1 | Name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Guest 1 | Age? | OK | press Enter ↵"
-      - type: "30"
-        into: .asya-field
-      - click: OK
-      - screen: "Guest 2 | Name? | OK | press Enter ↵"
-      - type: Bob
-        into: .asya-field
-      - click: OK
-      - screen: "Guest 2 | Age? | OK | press Enter ↵"
-      - type: "40"
-        into: .asya-field
-      - click: OK
-      - screen: "Welcome, Ada and Bob | Done"
-      - click: Back
-      - screen: "Guest 2 | Age? | OK | press Enter ↵"
-      - field: "40"
-        of: .asya-field
-      - click: Back
-      - screen: "Guest 2 | Name? | OK | press Enter ↵"
-      - field: Bob
-        of: .asya-field
-      - click: Back
-      - screen: "Guest 1 | Age? | OK | press Enter ↵"
-      - field: "30"
-        of: .asya-field
-      - click: Back
-      - screen: "Guest 1 | Name? | OK | press Enter ↵"
-      - field: Ada
-        of: .asya-field
-      - click: OK
-      - screen: "Guest 1 | Age? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Guest 2 | Name? | OK | press Enter ↵"
-      - field: Bob
-        of: .asya-field
-      - click: OK
-      - screen: "Guest 2 | Age? | OK | press Enter ↵"
-      - field: "40"
-        of: .asya-field
-      - click: OK
-      - screen: "Welcome, Ada and Bob | Done"
-      - click: Done
-      - returns:
-          names: [Ada, Bob]
+$play:
+  entry: library
+  steps:
+    - screen: "Guest 1 | Name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Guest 1 | Age? | OK | press Enter ↵"
+    - type: "30"
+      into: .asya-field
+    - click: OK
+    - screen: "Guest 2 | Name? | OK | press Enter ↵"
+    - type: Bob
+      into: .asya-field
+    - click: OK
+    - screen: "Guest 2 | Age? | OK | press Enter ↵"
+    - type: "40"
+      into: .asya-field
+    - click: OK
+    - screen: "Welcome, Ada and Bob | Done"
+    - click: Back
+    - screen: "Guest 2 | Age? | OK | press Enter ↵"
+    - field: "40"
+      of: .asya-field
+    - click: Back
+    - screen: "Guest 2 | Name? | OK | press Enter ↵"
+    - field: Bob
+      of: .asya-field
+    - click: Back
+    - screen: "Guest 1 | Age? | OK | press Enter ↵"
+    - field: "30"
+      of: .asya-field
+    - click: Back
+    - screen: "Guest 1 | Name? | OK | press Enter ↵"
+    - field: Ada
+      of: .asya-field
+    - click: OK
+    - screen: "Guest 1 | Age? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Guest 2 | Name? | OK | press Enter ↵"
+    - field: Bob
+      of: .asya-field
+    - click: OK
+    - screen: "Guest 2 | Age? | OK | press Enter ↵"
+    - field: "40"
+      of: .asya-field
+    - click: OK
+    - screen: "Welcome, Ada and Bob | Done"
+    - click: Done
+    - returns:
+        names: [Ada, Bob]
 main:
   features:
     back: true

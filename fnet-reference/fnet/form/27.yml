@@ -35,60 +35,61 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
-  play:
-    entry: library
-    steps:
-      - screen: "Before we start | Start"
-      - click: Start
-      - screen: "What is your name? | OK | press Enter ↵"
-      - gone: .asya-back
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Street? | OK | press Enter ↵"
-      - type: 12 Mill Lane
-        into: .asya-field
-      - click: OK
-      - screen: "Town? | OK | press Enter ↵"
-      - type: London
-        into: .asya-field
-      - click: Back
-      - screen: "Street? | OK | press Enter ↵"
-      - field: 12 Mill Lane
-        of: .asya-field
-      - click: OK
-      - screen: "Town? | OK | press Enter ↵"
-      - field: London
-        of: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - gone: .asya-back
-      - field: Ada
-        of: .asya-field
-      - click: OK
-      - screen: "Street? | OK | press Enter ↵"
-      - field: 12 Mill Lane
-        of: .asya-field
-      - click: Back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Street? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Town? | OK | press Enter ↵"
-      - field: London
-        of: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: "No."
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          street: 12 Mill Lane
-          town: London
-          more: "No."
+
+$play:
+  entry: library
+  steps:
+    - screen: "Before we start | Start"
+    - click: Start
+    - screen: "What is your name? | OK | press Enter ↵"
+    - gone: .asya-back
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Street? | OK | press Enter ↵"
+    - type: 12 Mill Lane
+      into: .asya-field
+    - click: OK
+    - screen: "Town? | OK | press Enter ↵"
+    - type: London
+      into: .asya-field
+    - click: Back
+    - screen: "Street? | OK | press Enter ↵"
+    - field: 12 Mill Lane
+      of: .asya-field
+    - click: OK
+    - screen: "Town? | OK | press Enter ↵"
+    - field: London
+      of: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - gone: .asya-back
+    - field: Ada
+      of: .asya-field
+    - click: OK
+    - screen: "Street? | OK | press Enter ↵"
+    - field: 12 Mill Lane
+      of: .asya-field
+    - click: Back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Street? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Town? | OK | press Enter ↵"
+    - field: London
+      of: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: "No."
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        street: 12 Mill Lane
+        town: London
+        more: "No."
 
 main:
   features:

@@ -815,9 +815,9 @@ main:
   `features: transition`; the functions of a form (`m::`) belong to the flow they are
   written in, so the questions of a group change the way the flow says.
 
-To look at all of them: `form/36.yml` is a gallery. Build it
-(`fnet build --ftag form-36` in `fnet-reference`), serve `.workspace/dist/app/esm` and open
-it: the transition and the kind of how far are picked on the screen. Reference:
+To look at all of them: `form/36.yml` is a gallery. Build it and serve its page
+(`fnet build --ftag form-36`, then `fnet app`, in `fnet-reference`) and open the address it
+prints: the transition and the kind of how far are picked on the screen. Reference:
 `form/35.yml` (a flow that pushes, a step with `zoom`, a step with `none`).
 
 ## A piece of flow inside a form: mount
@@ -1134,10 +1134,12 @@ Reference: `flow/06.yml`.
 - **Seeing the screens come and go.** With `print_form_mounts: true` under `features` in
   `fnet.yml`, the console of the page says `MOUNT: /main/ask` and `UNMOUNT: /main/ask` for
   each form step.
-- **Checking without a browser.** In `fnet-reference`, `frun play --category form --index 01`
-  builds an example and plays the list in its `$meta.play` in a DOM: the screen it expects,
-  what to type, what to click, a file to give to a file input (`choose:`), what the flow
-  returns. See `fnet-reference/play/play.mjs`. It has no pointer to draw with.
+- **Checking without a browser.** `fnet play` builds the project and plays the lists of its
+  flows file (`$play`) in a DOM: the screen each step expects, what to type, what to click,
+  a file to give to a file input, what the flow returns. The player is written by the
+  build; a project has no file of its own for it. See `reference/play.md`. In
+  `fnet-reference`, `frun form-01` is `fnet play --ftag form-01`. It has no pointer to draw
+  with.
 
 The examples are built with the `bun` runtime. The same flows were built and played with the
 `node` runtime as well.

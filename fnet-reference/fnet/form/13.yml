@@ -39,19 +39,20 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0, @fnet/react-app 0.1.23 and
       @fnet/react-layout-asya 0.2.4 or later.
-  play:
-    entry: library
-    steps:
-      - screen: "Your visit | Two questions, and this line stays. | What should we call you? | OK | press Enter ↵"
-      - type: Ada
-        into: ".asya-field"
-      - click: OK
-      - screen: "Your visit | Two questions, and this line stays. | How was it, Ada? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
-      - click: "4 of 5"
-      - click: OK
-      - returns:
-          name: Ada
-          stars: 4
+
+$play:
+  entry: library
+  steps:
+    - screen: "Your visit | Two questions, and this line stays. | What should we call you? | OK | press Enter ↵"
+    - type: Ada
+      into: ".asya-field"
+    - click: OK
+    - screen: "Your visit | Two questions, and this line stays. | How was it, Ada? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
+    - click: "4 of 5"
+    - click: OK
+    - returns:
+        name: Ada
+        stars: 4
 
 main:
   steps:

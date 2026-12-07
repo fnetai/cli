@@ -30,32 +30,33 @@ $meta:
     - |
       features: back and features: progress on the flow do all of this for
       every form step, and keep what was typed: form/24 and form/25.
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - progress: 33
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Where do you live, Ada? | OK | Back | press Enter ↵"
-      - progress: 66
-      - type: London
-        into: .asya-field
-      - click: Back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - field: Ada
-        of: .asya-field
-      - click: OK
-      - screen: "Where do you live, Ada? | OK | Back | press Enter ↵"
-      - field: ""
-        of: .asya-field
-      - type: Paris
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          city: Paris
+
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - progress: 33
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Where do you live, Ada? | OK | Back | press Enter ↵"
+    - progress: 66
+    - type: London
+      into: .asya-field
+    - click: Back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - field: Ada
+      of: .asya-field
+    - click: OK
+    - screen: "Where do you live, Ada? | OK | Back | press Enter ↵"
+    - field: ""
+      of: .asya-field
+    - type: Paris
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        city: Paris
 
 main:
   steps:

@@ -27,15 +27,16 @@ $meta:
       { name: 'Ada' }. container is the element the forms are shown in.
       The page of the app (dist/app/esm) starts the flow and does not use
       what it returns; play starts it from dist/default/esm to see it.
-  play:
-    entry: library
-    steps:
-      - screen: "Name? | Send"
-      - type: Ada
-        into: "#name"
-      - click: Send
-      - returns:
-          name: Ada
+
+$play:
+  entry: library
+  steps:
+    - screen: "Name? | Send"
+    - type: Ada
+      into: "#name"
+    - click: Send
+    - returns:
+        name: Ada
 
 main:
   steps:

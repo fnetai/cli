@@ -31,23 +31,24 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0, @fnet/form-rating 0.2.11 and
       @fnet/form-net-promote-score 0.2.9 or later.
-  play:
-    entry: library
-    steps:
-      - screen: "How was your visit? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
-      - click: "2 of 5"
-      - click: OK
-      - screen: "What went wrong? | OK | Ctrl + Enter ↵"
-      - type: The room was cold.
-        into: ".asya-field"
-      - click: OK
-      - screen: "How likely are you to recommend us? | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 0 | · | Not likely at all | 10 | · | Extremely likely | OK | press Enter ↵"
-      - click: "9"
-      - click: OK
-      - returns:
-          stars: 2
-          wrong: The room was cold.
-          score: 9
+
+$play:
+  entry: library
+  steps:
+    - screen: "How was your visit? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
+    - click: "2 of 5"
+    - click: OK
+    - screen: "What went wrong? | OK | Ctrl + Enter ↵"
+    - type: The room was cold.
+      into: ".asya-field"
+    - click: OK
+    - screen: "How likely are you to recommend us? | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 0 | · | Not likely at all | 10 | · | Extremely likely | OK | press Enter ↵"
+    - click: "9"
+    - click: OK
+    - returns:
+        stars: 2
+        wrong: The room was cold.
+        score: 9
 
 main:
   steps:

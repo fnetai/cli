@@ -29,21 +29,22 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/form-signature 0.1.1
       or later.
-  play:
-    entry: library
-    steps:
-      - screen: "Please sign | With your finger, or type your name. | Sign here | Clear | Type instead | OK | press Enter ↵"
-      - click: OK
-      - screen: "Please sign | With your finger, or type your name. | Sign here | Clear | Type instead | Please sign. | OK | press Enter ↵"
-      - click: Type instead
-      - type: Ada Lovelace
-        into: "[data-typed]"
-      - click: OK
-      - returns:
-          how: typed
-          signature:
-            kind: typed
-            text: Ada Lovelace
+
+$play:
+  entry: library
+  steps:
+    - screen: "Please sign | With your finger, or type your name. | Sign here | Clear | Type instead | OK | press Enter ↵"
+    - click: OK
+    - screen: "Please sign | With your finger, or type your name. | Sign here | Clear | Type instead | Please sign. | OK | press Enter ↵"
+    - click: Type instead
+    - type: Ada Lovelace
+      into: "[data-typed]"
+    - click: OK
+    - returns:
+        how: typed
+        signature:
+          kind: typed
+          text: Ada Lovelace
 
 main:
   steps:

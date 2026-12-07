@@ -32,17 +32,18 @@ $meta:
       adds 10 to count; the screen does not change, because the props of
       a form on the screen are not worked out again. The new count shows
       when ask comes back.
-  play:
-    steps:
-      - screen: "Name? (0 so far) | Send"
-      - type: Ada
-        into: "#name"
-      - click: Send
-      - screen: "Ada / ADA | shown while ask was on the screen | count 1 | Stay | Again"
-      - click: Stay
-      - screen: "Ada / ADA | shown while ask was on the screen | count 1 | Stay | Again"
-      - click: Again
-      - screen: "Name? (11 so far) | Send"
+
+$play:
+  steps:
+    - screen: "Name? (0 so far) | Send"
+    - type: Ada
+      into: "#name"
+    - click: Send
+    - screen: "Ada / ADA | shown while ask was on the screen | count 1 | Stay | Again"
+    - click: Stay
+    - screen: "Ada / ADA | shown while ask was on the screen | count 1 | Stay | Again"
+    - click: Again
+    - screen: "Name? (11 so far) | Send"
 
 main:
   steps:

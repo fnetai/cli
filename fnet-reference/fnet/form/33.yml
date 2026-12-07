@@ -29,37 +29,38 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
-  play:
-    entry: library
-    steps:
-      - screen: "What would you like? | OK | press Enter ↵"
-      - type: Tea
-        into: .asya-field
-      - click: OK
-      - screen: "Card number? | OK | press Enter ↵"
-      - gone: .asya-back
-      - type: "4242"
-        into: .asya-field
-      - click: OK
-      - screen: "Paid. A note for the kitchen? | OK | press Enter ↵"
-      - gone: .asya-back
-      - type: No sugar
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - there: .asya-back
-      - click: Back
-      - screen: "Paid. A note for the kitchen? | OK | press Enter ↵"
-      - gone: .asya-back
-      - field: No sugar
-        of: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: OK
-      - returns:
-          order: Tea
-          charges: 1
-          note: No sugar
+
+$play:
+  entry: library
+  steps:
+    - screen: "What would you like? | OK | press Enter ↵"
+    - type: Tea
+      into: .asya-field
+    - click: OK
+    - screen: "Card number? | OK | press Enter ↵"
+    - gone: .asya-back
+    - type: "4242"
+      into: .asya-field
+    - click: OK
+    - screen: "Paid. A note for the kitchen? | OK | press Enter ↵"
+    - gone: .asya-back
+    - type: No sugar
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - there: .asya-back
+    - click: Back
+    - screen: "Paid. A note for the kitchen? | OK | press Enter ↵"
+    - gone: .asya-back
+    - field: No sugar
+      of: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: OK
+    - returns:
+        order: Tea
+        charges: 1
+        note: No sugar
 
 main:
   features:

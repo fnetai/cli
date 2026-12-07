@@ -35,26 +35,27 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/form-ranking 0.1.1 or
       later.
-  play:
-    entry: library
-    steps:
-      - screen: "What matters most to you? | Pick them in order. | Price | Quality | Speed | Support | OK | press Enter ↵"
-      - click: Speed
-      - click: Price
-      - click: Support
-      - screen: "What matters most to you? | Pick them in order. | 1 | Speed | ↑ | ↓ | 2 | Price | ↑ | ↓ | 3 | Support | ↑ | ↓ | Quality | Support is number 3. | OK | press Enter ↵"
-      - click: Move Support up
-      - click: OK
-      - screen: "What matters most to you? | Pick them in order. | 1 | Speed | ↑ | ↓ | 2 | Support | ↑ | ↓ | 3 | Price | ↑ | ↓ | Quality | Support is number 2. | Please put all of them in order. | OK | press Enter ↵"
-      - click: Quality
-      - click: OK
-      - returns:
-          first: Speed
-          order:
-            - Speed
-            - Support
-            - Price
-            - Quality
+
+$play:
+  entry: library
+  steps:
+    - screen: "What matters most to you? | Pick them in order. | Price | Quality | Speed | Support | OK | press Enter ↵"
+    - click: Speed
+    - click: Price
+    - click: Support
+    - screen: "What matters most to you? | Pick them in order. | 1 | Speed | ↑ | ↓ | 2 | Price | ↑ | ↓ | 3 | Support | ↑ | ↓ | Quality | Support is number 3. | OK | press Enter ↵"
+    - click: Move Support up
+    - click: OK
+    - screen: "What matters most to you? | Pick them in order. | 1 | Speed | ↑ | ↓ | 2 | Support | ↑ | ↓ | 3 | Price | ↑ | ↓ | Quality | Support is number 2. | Please put all of them in order. | OK | press Enter ↵"
+    - click: Quality
+    - click: OK
+    - returns:
+        first: Speed
+        order:
+          - Speed
+          - Support
+          - Price
+          - Quality
 
 main:
   steps:

@@ -1,32 +1,31 @@
 # P12: the function of a button (not mounted) inside a mounted flow calls a flow, on a screen the person came back to.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - type: one
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Pick | Go"
-      - click: Go
-      - screen: "Visit | Sub one? | OK | press Enter ↵"
-      - type: a
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Sub two? | OK | press Enter ↵"
-      - type: b
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Pick | Go"
-      - click: Go
-      # doc: a flow called by the function of a button starts at its first screen
-      - screen: "Visit | Sub one? | OK | press Enter ↵"
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - type: one
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Pick | Go"
+    - click: Go
+    - screen: "Visit | Sub one? | OK | press Enter ↵"
+    - type: a
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Sub two? | OK | press Enter ↵"
+    - type: b
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Pick | Go"
+    - click: Go
+    # doc: a flow called by the function of a button starts at its first screen
+    - screen: "Visit | Sub one? | OK | press Enter ↵"
 main:
   features:
     back: true

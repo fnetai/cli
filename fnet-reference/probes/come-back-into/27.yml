@@ -1,35 +1,34 @@
 # P27: a called flow (no features: back) that raises without a form, caught by try:, between the inner flow's screens: the passing must go on.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - type: one
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - type: three
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - field: three
-        of: .asya-field
-      - there: ".asya .asya .asya-column[data-arrived='back']"
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: x
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          visit: { a: one, h: caught, c: three }
-          more: x
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - type: one
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - type: three
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - field: three
+      of: .asya-field
+    - there: ".asya .asya .asya-column[data-arrived='back']"
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: x
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        visit: { a: one, h: caught, c: three }
+        more: x
 main:
   features:
     back: true

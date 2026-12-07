@@ -1,46 +1,45 @@
 # P22: P18 with a 300 ms step before the calls (control for P21, no second pane). Was P18: a function calls f1 then f2; f1's first screen was left by a jump. f1 gets 'all', its passing ends at once: f2 must start at its first screen, going on.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Welcome | Next | Skip"
-      - click: Skip
-      - screen: "Visit | Two A? | OK | press Enter ↵"
-      - type: a2
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Two B? | OK | press Enter ↵"
-      - type: b2
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Welcome | Next | Skip"
-      - gone: ".asya .asya .asya-column[data-arrived='back']"
-      - click: Next
-      - screen: "Visit | One? | OK | press Enter ↵"
-      - type: q1
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Two A? | OK | press Enter ↵"
-      - field: a2
-        of: .asya-field
-      - gone: ".asya .asya .asya-column[data-arrived='back']"
-      - click: OK
-      - screen: "Visit | Two B? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: x
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          visit: { one: { q: q1 }, two: { a: a2, b: b2 } }
-          more: x
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Welcome | Next | Skip"
+    - click: Skip
+    - screen: "Visit | Two A? | OK | press Enter ↵"
+    - type: a2
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Two B? | OK | press Enter ↵"
+    - type: b2
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Welcome | Next | Skip"
+    - gone: ".asya .asya .asya-column[data-arrived='back']"
+    - click: Next
+    - screen: "Visit | One? | OK | press Enter ↵"
+    - type: q1
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Two A? | OK | press Enter ↵"
+    - field: a2
+      of: .asya-field
+    - gone: ".asya .asya .asya-column[data-arrived='back']"
+    - click: OK
+    - screen: "Visit | Two B? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: x
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        visit: { one: { q: q1 }, two: { a: a2, b: b2 } }
+        more: x
 main:
   features:
     back: true

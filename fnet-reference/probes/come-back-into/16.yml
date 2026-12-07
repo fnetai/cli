@@ -1,23 +1,22 @@
 # P16: P9 flows, going on only: Back at Deep two? (nested group) - where does it lead on main and branch?
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - type: one
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
-      - type: d1
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - type: one
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
+    - type: d1
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
 main:
   features:
     back: true

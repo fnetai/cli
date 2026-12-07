@@ -38,26 +38,27 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0, @fnet/form-text 0.2.12 and
       @fnet/form-dialog 0.2.11 or later.
-  play:
-    entry: library
-    steps:
-      - screen: "Tell us about yourself | Two short questions. | Start"
-      - click: Start
-      - screen: "What should we call you? | OK | press Enter ↵"
-      - click: OK
-      - screen: "What should we call you? | Please fill this in. | OK | press Enter ↵"
-      - type: Ada
-        into: ".asya-field"
-      - click: OK
-      - screen: "How old are you, Ada? | OK | press Enter ↵"
-      - type: "36"
-        into: ".asya-field"
-      - click: OK
-      - screen: "Thank you, Ada | Done"
-      - click: Done
-      - returns:
-          name: Ada
-          age: 36
+
+$play:
+  entry: library
+  steps:
+    - screen: "Tell us about yourself | Two short questions. | Start"
+    - click: Start
+    - screen: "What should we call you? | OK | press Enter ↵"
+    - click: OK
+    - screen: "What should we call you? | Please fill this in. | OK | press Enter ↵"
+    - type: Ada
+      into: ".asya-field"
+    - click: OK
+    - screen: "How old are you, Ada? | OK | press Enter ↵"
+    - type: "36"
+      into: ".asya-field"
+    - click: OK
+    - screen: "Thank you, Ada | Done"
+    - click: Done
+    - returns:
+        name: Ada
+        age: 36
 
 main:
   steps:

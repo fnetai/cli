@@ -30,19 +30,20 @@ $meta:
       The second form is from a package, and its button has an action:
       m::action jumps back to the first step. A flow of forms can go
       round as any flow can.
-  play:
-    steps:
-      - screen: "What is your name? | Send"
-      - type: Ada
-        into: "#name"
-      - click: Send
-      - screen: "Hello, Ada! | A step of the flow made this. | Again"
-      - click: Again
-      - screen: "What is your name? | Send"
-      - type: Grace
-        into: "#name"
-      - click: Send
-      - screen: "Hello, Grace! | A step of the flow made this. | Again"
+
+$play:
+  steps:
+    - screen: "What is your name? | Send"
+    - type: Ada
+      into: "#name"
+    - click: Send
+    - screen: "Hello, Ada! | A step of the flow made this. | Again"
+    - click: Again
+    - screen: "What is your name? | Send"
+    - type: Grace
+      into: "#name"
+    - click: Send
+    - screen: "Hello, Grace! | A step of the flow made this. | Again"
 
 main:
   steps:

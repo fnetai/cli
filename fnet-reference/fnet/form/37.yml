@@ -42,51 +42,52 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0, @fnet/react-app 0.1.27 and
       @fnet/react-layout-asya 0.2.8 or later.
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Where do you live, Ada? | OK | press Enter ↵"
-      - type: Lon
-        into: .asya-field
-      - browser: back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - there: ".asya-column[data-arrived='back']"
-      - field: Ada
-        of: .asya-field
-      - browser: forward
-      - screen: "What is your name? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Where do you live, Ada? | OK | press Enter ↵"
-      - field: Lon
-        of: .asya-field
-      - type: London
-        into: .asya-field
-      - click: OK
-      - screen: "What do you do? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Where do you live, Ada? | OK | press Enter ↵"
-      - browser: back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Where do you live, Ada? | OK | press Enter ↵"
-      - click: OK
-      - screen: "What do you do? | OK | press Enter ↵"
-      - type: Engineer
-        into: .asya-field
-      - click: OK
-      - screen: "Thank you, Ada | Done"
-      - gone: .asya-back
-      - browser: back
-      - screen: "Thank you, Ada | Done"
-      - click: Done
-      - returns:
-          name: Ada
-          city: London
-          job: Engineer
+
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Where do you live, Ada? | OK | press Enter ↵"
+    - type: Lon
+      into: .asya-field
+    - browser: back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - there: ".asya-column[data-arrived='back']"
+    - field: Ada
+      of: .asya-field
+    - browser: forward
+    - screen: "What is your name? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Where do you live, Ada? | OK | press Enter ↵"
+    - field: Lon
+      of: .asya-field
+    - type: London
+      into: .asya-field
+    - click: OK
+    - screen: "What do you do? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Where do you live, Ada? | OK | press Enter ↵"
+    - browser: back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Where do you live, Ada? | OK | press Enter ↵"
+    - click: OK
+    - screen: "What do you do? | OK | press Enter ↵"
+    - type: Engineer
+      into: .asya-field
+    - click: OK
+    - screen: "Thank you, Ada | Done"
+    - gone: .asya-back
+    - browser: back
+    - screen: "Thank you, Ada | Done"
+    - click: Done
+    - returns:
+        name: Ada
+        city: London
+        job: Engineer
 
 main:
   features:

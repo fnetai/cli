@@ -42,44 +42,45 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0, @fnet/react-app 0.1.26 and
       @fnet/react-layout-asya 0.2.7 or later.
-  play:
-    entry: library
-    steps:
-      - screen: "1 | / 3 | What is your name? | OK | press Enter ↵"
-      - transition: none
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "2 | / 3 | Where do you live? | OK | press Enter ↵"
-      - transition: none
-      - type: London
-        into: .asya-field
-      - click: OK
-      - screen: "3 | / 3 | What do you do? | OK | press Enter ↵"
-      - transition: push
-      - click: Back
-      - screen: "2 | / 3 | Where do you live? | OK | press Enter ↵"
-      - transition: none
-      - field: London
-        of: .asya-field
-      - click: Back
-      - screen: "1 | / 3 | What is your name? | OK | press Enter ↵"
-      - transition: push back
-      - click: OK
-      - screen: "2 | / 3 | Where do you live? | OK | press Enter ↵"
-      - click: OK
-      - screen: "3 | / 3 | What do you do? | OK | press Enter ↵"
-      - transition: push
-      - type: Engineer
-        into: .asya-field
-      - click: OK
-      - screen: "3 | / 3 | Thank you, Ada | Done"
-      - transition: zoom
-      - click: Done
-      - returns:
-          name: Ada
-          city: London
-          job: Engineer
+
+$play:
+  entry: library
+  steps:
+    - screen: "1 | / 3 | What is your name? | OK | press Enter ↵"
+    - transition: none
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "2 | / 3 | Where do you live? | OK | press Enter ↵"
+    - transition: none
+    - type: London
+      into: .asya-field
+    - click: OK
+    - screen: "3 | / 3 | What do you do? | OK | press Enter ↵"
+    - transition: push
+    - click: Back
+    - screen: "2 | / 3 | Where do you live? | OK | press Enter ↵"
+    - transition: none
+    - field: London
+      of: .asya-field
+    - click: Back
+    - screen: "1 | / 3 | What is your name? | OK | press Enter ↵"
+    - transition: push back
+    - click: OK
+    - screen: "2 | / 3 | Where do you live? | OK | press Enter ↵"
+    - click: OK
+    - screen: "3 | / 3 | What do you do? | OK | press Enter ↵"
+    - transition: push
+    - type: Engineer
+      into: .asya-field
+    - click: OK
+    - screen: "3 | / 3 | Thank you, Ada | Done"
+    - transition: zoom
+    - click: Done
+    - returns:
+        name: Ada
+        city: London
+        job: Engineer
 
 main:
   features:

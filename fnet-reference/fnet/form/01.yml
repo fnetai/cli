@@ -31,13 +31,14 @@ $meta:
       ends with "document is not defined". fnet app serves the built app
       (dist/app/esm) for a browser. frun form-01 builds it and plays the
       list below in a DOM.
-  play:
-    steps:
-      - screen: "Step one | The first screen. | Next"
-      - click: Next
-      - screen: "Step two | The second screen. | Finish"
-      - click: Finish
-      - screen: "Done | No button here: the flow waits."
+
+$play:
+  steps:
+    - screen: "Step one | The first screen. | Next"
+    - click: Next
+    - screen: "Step two | The second screen. | Finish"
+    - click: Finish
+    - screen: "Done | No button here: the flow waits."
 
 main:
   steps:

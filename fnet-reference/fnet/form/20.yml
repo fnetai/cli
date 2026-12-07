@@ -31,20 +31,21 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/form-matrix 0.1.1 or
       later.
-  play:
-    entry: library
-    steps:
-      - screen: "How satisfied are you? | Delivery | Bad | Fine | Good | Price | Bad | Fine | Good | OK | press Enter ↵"
-      - click: "[data-cell='0:2']"
-      - click: OK
-      - screen: "How satisfied are you? | Delivery | Bad | Fine | Good | Price | * | Bad | Fine | Good | Price: Please pick one. | OK | press Enter ↵"
-      - click: "[data-cell='1:1']"
-      - click: OK
-      - returns:
+
+$play:
+  entry: library
+  steps:
+    - screen: "How satisfied are you? | Delivery | Bad | Fine | Good | Price | Bad | Fine | Good | OK | press Enter ↵"
+    - click: "[data-cell='0:2']"
+    - click: OK
+    - screen: "How satisfied are you? | Delivery | Bad | Fine | Good | Price | * | Bad | Fine | Good | Price: Please pick one. | OK | press Enter ↵"
+    - click: "[data-cell='1:1']"
+    - click: OK
+    - returns:
+        delivery: Good
+        all:
           delivery: Good
-          all:
-            delivery: Good
-            price: Fine
+          price: Fine
 
 main:
   steps:

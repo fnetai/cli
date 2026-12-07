@@ -26,20 +26,21 @@ $meta:
     - |
       Until the Flownet CLI 1.28.0 a form that answered late released
       whichever step was waiting.
-  play:
-    entry: library
-    steps:
-      - screen: "Your visit | Two questions. | What should we call you? | OK | press Enter ↵"
-      - type: Ada
-        into: ".asya-field"
-      - click: OK
-      - screen: "Anything else, Ada? | OK | press Enter ↵"
-      - type: No, thank you.
-        into: ".asya-field"
-      - click: OK
-      - returns:
-          name: Ada
-          more: No, thank you.
+
+$play:
+  entry: library
+  steps:
+    - screen: "Your visit | Two questions. | What should we call you? | OK | press Enter ↵"
+    - type: Ada
+      into: ".asya-field"
+    - click: OK
+    - screen: "Anything else, Ada? | OK | press Enter ↵"
+    - type: No, thank you.
+      into: ".asya-field"
+    - click: OK
+    - returns:
+        name: Ada
+        more: No, thank you.
 
 main:
   steps:

@@ -55,4 +55,9 @@ export default async function initDependenciesBun({ atom, packageDependencies, p
   if (atom.doc.features.render && atom.doc.features.render.enabled !== false) {
     packageDevDependencies.push({ package: "@flownet/lib-render-templates-dir", version: "0.1.19" });
   }
+
+  // The player of the play lists goes through the forms in a DOM.
+  if (atom.doc.features.play?.enabled === true) {
+    packageDevDependencies.push({ package: "jsdom", version: "^31" });
+  }
 }

@@ -33,26 +33,27 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/form-group 0.1.1 or
       later.
-  play:
-    entry: library
-    steps:
-      - screen: "Your visit | Three short questions. | What should we call you? | OK | press Enter ↵"
-      - type: Ada
-        into: ".asya-field"
-      - click: OK
-      - screen: "Your visit | Three short questions. | How was it, Ada? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
-      - click: "2 of 5"
-      - click: OK
-      - screen: "Your visit | Three short questions. | What went wrong? | OK | Ctrl + Enter ↵"
-      - type: The room was cold.
-        into: ".asya-field"
-      - click: OK
-      - screen: "Thank you, Ada | Done"
-      - click: Done
-      - returns:
-          name: Ada
-          stars: 2
-          wrong: The room was cold.
+
+$play:
+  entry: library
+  steps:
+    - screen: "Your visit | Three short questions. | What should we call you? | OK | press Enter ↵"
+    - type: Ada
+      into: ".asya-field"
+    - click: OK
+    - screen: "Your visit | Three short questions. | How was it, Ada? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
+    - click: "2 of 5"
+    - click: OK
+    - screen: "Your visit | Three short questions. | What went wrong? | OK | Ctrl + Enter ↵"
+    - type: The room was cold.
+      into: ".asya-field"
+    - click: OK
+    - screen: "Thank you, Ada | Done"
+    - click: Done
+    - returns:
+        name: Ada
+        stars: 2
+        wrong: The room was cold.
 
 main:
   steps:

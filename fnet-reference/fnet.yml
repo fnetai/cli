@@ -230,22 +230,18 @@ commands:
     env:
       FNET_LOG_CATEGORIES: "tree,bpmn"
 
-  # A flow with a form step needs a page, so `fnet cli` cannot show it. play builds the flow and
-  # plays the list in its $meta.play (screens, typing, clicks) in a DOM: see play/play.mjs.
+  # A flow with a form step needs a page, so `fnet cli` cannot show it. `fnet play` builds the
+  # flow and plays the list in its $play (screens, typing, clicks) in a DOM.
   play:
     usage: frun play --category <category> --index <index>
     steps:
-      - bun install --cwd ./play --silent
-      - fnet build --ftag {{args.category}}-{{args.index}}
-      - bun ./play/play.mjs ./fnet/{{args.category}}/{{args.index}}.yml
+      - fnet play --ftag {{args.category}}-{{args.index}}
 
-  # One probe: built, then played as a form flow is (see play above).
+  # One probe: played as a form flow is.
   probe:
     usage: frun probe --index <index>
     steps:
-      - bun install --cwd ./play --silent
-      - fnet build --ftag probe-{{args.index}}
-      - bun ./play/play.mjs ./probes/come-back-into/{{args.index}}.yml
+      - fnet play --ftag probe-{{args.index}}
 
   # Coming back into a flow that is shown inside a form (see probes/come-back-into/readme.md).
   # 16 is left out: it shows what a group inside a group does with the arrow today

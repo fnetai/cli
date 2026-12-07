@@ -40,13 +40,14 @@ $meta:
       terminal). fnet cli is not the way to run main here, because cli
       exists; as a library, new Engine().run({ name: 'Ada' }) gives
       Hello, Ada!. frun flow-05 builds it and plays the app.
-  play:
-    steps:
-      - screen: "What is your name? | Send"
-      - type: Ada
-        into: "#name"
-      - click: Send
-      - screen: "Hello, Ada! | The greeting flow made this. | Again"
+
+$play:
+  steps:
+    - screen: "What is your name? | Send"
+    - type: Ada
+      into: "#name"
+    - click: Send
+    - screen: "Hello, Ada! | The greeting flow made this. | Again"
 
 main:
   features:

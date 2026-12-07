@@ -34,21 +34,22 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/form-choice 0.1.1 or
       later.
-  play:
-    entry: library
-    steps:
-      - screen: "Will you stay for a drink? | A | Yes | B | No | OK | press Enter ↵"
-      - click: "Yes"
-      - click: OK
-      - screen: "What would you like? | Pick one or two. | A | Tea | B | Coffee | C | Water | OK | press Enter ↵"
-      - click: Tea
-      - click: Water
-      - click: OK
-      - returns:
-          stay: true
-          drinks:
-            - Tea
-            - Water
+
+$play:
+  entry: library
+  steps:
+    - screen: "Will you stay for a drink? | A | Yes | B | No | OK | press Enter ↵"
+    - click: "Yes"
+    - click: OK
+    - screen: "What would you like? | Pick one or two. | A | Tea | B | Coffee | C | Water | OK | press Enter ↵"
+    - click: Tea
+    - click: Water
+    - click: OK
+    - returns:
+        stay: true
+        drinks:
+          - Tea
+          - Water
 
 main:
   steps:
