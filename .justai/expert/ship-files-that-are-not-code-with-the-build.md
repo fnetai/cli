@@ -11,8 +11,8 @@ summary: |
   A node that needs files that are not code (SQL files, templates, a seed file) names them
   under `features.copy.options.targets` in `fnode.yml`. The build copies them into `dist/`,
   the published package carries `dist/`, and the code finds them next to itself with
-  `import.meta.url`. It works with the node runtime; with `runtime.type: bun` nothing is
-  copied today.
+  `import.meta.url`. The node and the bun runtime copy the same files; where they differ
+  is in what they say about a target they cannot copy.
 
 queries:
   # Questions
@@ -22,6 +22,7 @@ queries:
   - "How does the built code find a file that came with the package?"
   - "Why is my folder not in dist after fnode build?"
   - "Does features.copy work with the bun runtime?"
+  - "Why does my app have no index.html when I copy files of my own?"
   - "What happened to copy_options?"
 
   # Noun/keyword phrases
@@ -42,6 +43,9 @@ queries:
   - "The build succeeds but the folder is missing in dist"
   - "ENOENT for a file of the package after it was installed"
   - "copy: true copies nothing"
+  - "dist/app/esm has index.js but no index.html"
+  - "Warning: copy: nothing is at"
+  - "Warning: copy: is not applied by the bun runtime"
 ---
 
 # Ship files that are not code with the build
@@ -80,8 +84,29 @@ After `fnode build`:
     ...
 ```
 
-The options are those of `rollup-plugin-copy`; the build adds the plugin when the feature is
-on.
+A target can also say:
+
+```yaml
+targets:
+  - src: ../static/*          # a pattern: every file and folder in static
+    dest: dist/static
+  - src: ../single.txt
+    dest: dist
+    rename: renamed.txt       # another name in dest
+  - src: [../pub, ../docs]    # several at once
+    dest: dist/two
+```
+
+What `src` names is copied into `dest` under its own name; a folder goes with all that is
+in it. A pattern does not match names that start with a dot unless the target says
+`dot: true`, and an item of `src` that starts with `!` takes what it matches out again
+(`src: ['../static/*', '!../static/draft.md']`).
+
+With the node runtime the build adds `rollup-plugin-copy` and gives it these options. With
+the bun runtime the build copies the targets itself, after the outputs are built.
+
+A project with an app page has one target of the build's own: `index.html` into the app
+folder. The targets of the project are added after it.
 
 ## Find the files from the code
 
@@ -102,8 +127,17 @@ same `dist/`.
 
 ## Limits
 
-- **Node runtime only.** With `s::runtime.type: bun` the copy feature is not applied: the
-  build succeeds, `dist/` has the code and nothing else, and no message says so.
+- **Under the bun runtime a target is `src`, `dest`, `rename` (a text) and `dot`.**
+  `transform` in a target, and the options beside `targets` (`flatten`, `hook`, `verbose`
+  and the others of `rollup-plugin-copy`), are not applied there, and the build says so
+  for each one it meets: `Warning: copy: the option "flatten" is not applied by the bun runtime`.
+- **A `src` that names nothing.** The bun build says `Warning: copy: nothing is at <src>`;
+  the node build copies nothing and says nothing.
+- **A target that is not whole** (a text, or without `src` or `dest`). The node build stops
+  with the plugin's error; the bun build leaves it out and says
+  `Warning: copy: a target needs src and dest and is not copied`.
+- **`targets` written as one map**, without the dash of a list, is not read; both builds
+  say `Warning: copy: targets is not a list and is not read`.
 
 ## The older way of writing it
 
@@ -123,6 +157,13 @@ This is read as well. When both are given, `features.copy.options` is used and
 
 For a while it was not: from 0.58.5 up to 1.28.0, `copy_options` was ignored, and a project
 that used it built without its files.
+
+## Up to 1.28.0
+
+- With the bun runtime nothing was copied, and no message said so (fnetai/cli#84).
+- In a project with an app page, the first target of the project took the place of the
+  app's `index.html`: the app was built without its page (fnetai/cli#86). A project that
+  worked around it by copying the page itself keeps working.
 
 ## Related
 

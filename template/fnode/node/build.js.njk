@@ -76,6 +76,58 @@ async function buildOutput(name, config) {
   return result;
 }
 
+{% if atom.doc.features.copy_enabled === true %}
+// What the project asks to have copied into the build (features.copy.options.targets),
+// done here because the bun build has no plugin for it. A target is { src, dest, rename }:
+// src a path or a pattern (or a list of them), from this folder; what it names is copied
+// into dest under its own name, a folder with all that is in it. As with the node runtime:
+// a pattern does not match names that start with a dot unless the target says dot: true,
+// and an item of src that starts with ! takes what it matches out again.
+import { cp } from 'node:fs/promises';
+import { basename } from 'node:path';
+
+const COPY_TARGETS = {{ atom.doc.features.copy_targets | dump | safe }};
+
+const hasWildcard = (text) => /[*?[\]{}]/.test(text);
+
+async function findSources(pattern, dot) {
+  if (fs.existsSync(pattern)) return [pattern];
+  if (!hasWildcard(pattern)) return [];
+  // The folder before the first part with a wildcard is where the search starts
+  const parts = pattern.split('/');
+  const first = parts.findIndex(hasWildcard);
+  const base = parts.slice(0, first).join('/') || '.';
+  if (!fs.existsSync(base)) return [];
+  const found = [];
+  for await (const entry of new Bun.Glob(parts.slice(first).join('/')).scan({ cwd: base, onlyFiles: false, dot })) {
+    found.push(base === '.' ? entry : `${base}/${entry}`);
+  }
+  return found.sort();
+}
+
+async function copyTargets() {
+  for (const target of COPY_TARGETS) {
+    const all = [].concat(target.src ?? []).map(String);
+    const sources = all.filter(pattern => !pattern.startsWith('!'));
+    const without = all.filter(pattern => pattern.startsWith('!')).map(pattern => new Bun.Glob(pattern.slice(1)));
+    const dests = [].concat(target.dest ?? []).map(String);
+    const dot = target.dot === true;
+
+    for (const pattern of sources) {
+      const found = await findSources(pattern, dot);
+      if (found.length === 0) console.warn(`Warning: copy: nothing is at ${pattern}`);
+      for (const from of found) {
+        if (without.some(glob => glob.match(from))) continue;
+        for (const dest of dests) {
+          const to = join(dest, typeof target.rename === 'string' ? target.rename : basename(from));
+          await cp(from, to, { recursive: true });
+        }
+      }
+    }
+  }
+}
+{% endif %}
+
 async function main() {
   try {
     {% if atom.doc.features.project.format === 'esm' or atom.doc.features.project.format === undefined %}
@@ -137,6 +189,10 @@ async function main() {
       } else {
         console.log('App not found, skipping App build');
       }
+    {% endif %}
+
+    {% if atom.doc.features.copy_enabled === true %}
+      await copyTargets();
     {% endif %}
 
     console.log('Build completed successfully!');
