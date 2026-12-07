@@ -102,6 +102,7 @@ let address = 'http://localhost/';
 // However this process ends (a list that is over, a step that cannot be read, an app that
 // throws), the server it started ends with it.
 process.on('exit', () => { try { server?.kill(); } catch {} });
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
 if (play.server) {
   if (!PROGRAM) {
     console.error('This list starts the server of the project, and the project has no command line program (features: cli).');

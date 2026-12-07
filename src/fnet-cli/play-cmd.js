@@ -52,9 +52,13 @@ const command = {
 
       const { projectDir } = context;
       if (!fs.existsSync(path.join(projectDir, 'play', 'index.js'))) {
-        console.error(argv.build
-          ? 'The flows file has no play list. Write one under $play: steps: with screen, type, click ...'
-          : 'Nothing to play: the project was not built with a play list. Run fnet play without --no-build.');
+        const said = context.project?.projectFileParsed?.features?.play;
+        const off = said === false || said?.enabled === false;
+        console.error(off
+          ? 'The player is left out of this project: features: play: false in its project file.'
+          : argv.build
+            ? 'The flows file has no play list. Write one under $play: steps: with screen, type, click ...'
+            : 'Nothing to play: the project was not built with a play list. Run fnet play without --no-build.');
         process.exit(1);
       }
 
