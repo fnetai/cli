@@ -204,6 +204,7 @@ A type the CLI does not know is passed over, and the deploy goes on:
 | the package has another name than the project | the name is `params.name` of the target | change it there |
 | `package.json` shows a version that was not published | a deploy with `dryRun: true` left it | build again |
 | `Couldnt publish to npm` | the registry refused: the token, the name or a version that exists | read the lines above the message |
+| `Deployment project targets are deprecated` | the targets are the list of an older CLI, in a place the CLI does not rewrite | write them as a map, one key for each target (`where-are-the-deploy-targets-of-a-project.md`) |
 
 ## What it was checked with
 
