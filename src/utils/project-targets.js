@@ -180,6 +180,15 @@ export function upgradeListOfTargets(filePath, { label = path.basename(filePath)
   };
   if (!list.items.every(known)) return false;
 
+  // An anchor or an alias ties two places of the file together; moving one of them could
+  // change what the other reads. Such a file is left as it is too.
+  let tied = false;
+  yaml.visit(document, {
+    Alias: () => { tied = true; return yaml.visit.BREAK; },
+    Node: (_, node) => { if (node.anchor) { tied = true; return yaml.visit.BREAK; } }
+  });
+  if (tied) return false;
+
   const listKey = document.contents.items[0].key;
   const targets = new yaml.YAMLMap();
   for (const item of list.items) {
@@ -217,11 +226,21 @@ export function upgradeListOfTargets(filePath, { label = path.basename(filePath)
     targets.add(pair);
   }
 
+  // What is written after the last item (a target that is commented out, a note) is held
+  // by the list, or by the map around it
+  const below = [list.comment, document.contents.comment].filter(Boolean);
+  if (below.length > 0) targets.comment = below.join('\n');
+
   document.contents = targets;
 
   const out = document.toString({ lineWidth: 0 });
   const read = yaml.parseDocument(out);
   if (read.errors.length > 0) return false;
+
+  // Every line of comment of the file must still be there; a file where one would be lost
+  // is left as it is
+  const comments = (source) => source.split('\n').map((line) => line.match(/#.*$/)?.[0].trim()).filter(Boolean).sort();
+  if (JSON.stringify(comments(text.replace(/\r/g, ''))) !== JSON.stringify(comments(out))) return false;
 
   fs.writeFileSync(filePath, out);
   console.log(
