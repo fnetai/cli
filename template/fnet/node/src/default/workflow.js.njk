@@ -21,10 +21,18 @@ export default class Workflow extends Object {
     {% if definition.features and definition.features.back === true %}
     {# Called by a step that ran before: the screens this flow showed then (see calledScreens). #}
     if(Array.isArray(context?.screens)) this.#screens=context.screens;
-    {# Come back into: the form that shows this flow in itself was come back to (resume).
-       The flow then goes on to the screen it was at when it was left, past the ones before
-       it, which are answered as they were (see enterScreen). #}
-    if(context?.resume===true && this.#screens.at>0 && this.#screens[this.#screens.at]) this.#resume=this.#screens[this.#screens.at];
+    {# Come back into (resume): the form that shows this flow in itself was come back to.
+       The flow goes on to the screen that was shown last when it was left, past the ones
+       before it, which are done as they were (see enterScreen).
+         true   this flow has that screen: its own last one (target), or, when a flow it
+                called showed a screen after that, one in that flow (target null, and
+                `last` says which call).
+         'all'  that screen comes after this flow: all its screens are passed. #}
+    if(context?.resume==='all') this.#resume={ target:null };
+    else if(context?.resume===true && this.#screens.at>=0 && this.#screens[this.#screens.at]) {
+      const own=this.#screens[this.#screens.at];
+      this.#resume=this.#screens.last>own.stamp ? { target:null, last:this.#screens.last } : { target:own };
+    }
     {# The flow that called this one: a door that closes here closes there too. #}
     this.#calledBy=context?.flow;
     {% endif %}
@@ -112,8 +120,34 @@ export default class Workflow extends Object {
   {# For the flows this one calls before its first screen: see calledScreens. #}
   #start={};
   #calledBy;
-  {# The screen to go on to, of a flow that is come back into. #}
+  {# A flow that is come back into: where it goes on to (see the constructor). #}
   #resume;
+
+  {# Screens are numbered in the order they are shown, over all the flows of one run. #}
+  #tick() {
+    const engine=this.engine;
+    engine.screenClock=(engine.screenClock || 0)+1;
+    return engine.screenClock;
+  }
+  {# A flow this one called showed a screen: the newest screen of this run is in there. #}
+  touch(stamp) {
+    this.#screens.last=stamp;
+    this.#calledBy?.touch?.(stamp);
+  }
+  {# The passing is over: the screen to go on to is shown, or a screen was shown before it.
+     What is shown from here on is shown going on; the flows around are told. #}
+  endResume() {
+    this.#resume=undefined;
+    const here=this.#screens[this.#at];
+    if(here?.resuming) here.resuming.ended=true;
+    this.#calledBy?.endResume?.();
+  }
+  {# The function of a step that `block` is in (its first step), when it is in one. #}
+  #functionOf(block) {
+    for(let step=block; step?.context; step=step.context.parent) {
+      if(step.context.module===true) return step;
+    }
+  }
 
   {# The tokens of the loops around `block`, as far as a jump from it is handed on. #}
   #loops(block) {
@@ -183,12 +217,14 @@ export default class Workflow extends Object {
          as a screen the person came back to. A screen that was not on the way then, or one
          that was left another way than by its answer, ends the passing: it is shown. #}
       if(this.#resume!==undefined) {
-        const kept=known!==-1 && this.#screens.includes(this.#resume);
-        if(kept && entry!==this.#resume && (entry.answered===true || entry.clicked===true)) pass=entry.answered===true ? 'answer' : 'click';
-        else {
-          if(kept && entry===this.#resume) arrived='back';
-          this.#resume=undefined;
-        }
+        const kept=known!==-1;
+        const target=this.#resume.target;
+        {# How it was left the last time it was shown: by its answer, by being done without
+           one, or another way (a function of the form that jumps, the way back). #}
+        const done=entry.how==='answer' || entry.how==='click';
+        if(kept && entry===target) { arrived='back'; this.endResume(); }
+        else if(kept && done && (target===null || this.#screens.includes(target))) pass=entry.how;
+        else this.endResume();
       }
     }
 
@@ -208,7 +244,11 @@ export default class Workflow extends Object {
     {# For a flow that is shown inside this screen (cameBack), and for the flow that calls
        this one again: where it is. The list is the one the caller keeps. #}
     entry.cameBack=arrived==='back';
+    entry.how=undefined;
+    entry.resuming=undefined;
+    entry.stamp=this.#tick();
     this.#screens.at=this.#at;
+    this.touch(entry.stamp);
 
     return {
       entry,
@@ -218,7 +258,8 @@ export default class Workflow extends Object {
       answer: entry.answer,
       back: this.#before(block)!==-1,
       keep: (value) => { entry.answer=value; entry.answered=true; },
-      click: () => { entry.clicked=true; }
+      {# How this showing is left: the first that is said counts. #}
+      leave: (how) => { entry.how ??= how; }
     };
   }
 
@@ -241,10 +282,35 @@ export default class Workflow extends Object {
     return { to: target.to, args: target.args };
   }
 
-  {# The screen that is shown is one the person came back to. A flow that is shown inside it
-     (mounted in its form) is then come back into: see resume. #}
-  cameBack() {
-    return this.#screens[this.#at]?.cameBack===true;
+  {# A function of the form that is on the screen is run with a screen of its own (mounted).
+     When the person came back to that form, the flows the function calls are come back
+     into. Gives what says so to the steps of the function (see resumeOf), or nothing: the
+     form was come to going on, it is left already, or the function showed no screen the
+     last time. `first` is the first step of the function. #}
+  comeBackInto(first) {
+    const here=this.#screens[this.#at];
+    if(!here || here.cameBack!==true || here.how!==undefined) return;
+    let last;
+    for(const lists of here.called?.values() || []) {
+      for(const list of lists) {
+        if(list.by===first && list.last!==undefined && (last===undefined || list.last>last)) last=list.last;
+      }
+    }
+    if(last===undefined) return;
+    return here.resuming={ last };
+  }
+
+  {# What a flow that `block` calls is told about coming back into it, with the screens it
+     kept (`list`): true (the screen to go on to is in it), 'all' (it comes before that
+     screen: all of it is passed) or nothing (it starts at its first screen, as always). #}
+  resumeOf(block, list) {
+    if(list.last===undefined) return false;
+    {# Called by a flow that is passing its own screens. #}
+    if(this.#resume!==undefined) return this.#resume.target===null && list.last===this.#resume.last ? true : 'all';
+    {# Called by a function that was given a screen of its own, in a form the person came back to. #}
+    const resuming=this.#functionOf(block)?.context.resume;
+    if(!resuming || resuming.ended) return false;
+    return list.last===resuming.last ? true : 'all';
   }
 
   {# A step calls a flow. A flow that keeps its screens is given the list it filled when this
@@ -252,7 +318,7 @@ export default class Workflow extends Object {
      way again finds the answers. The list belongs to the screen the flow is at, and to how
      often the step has run since that screen was shown: a step that calls a flow in a loop
      has a list for each time. #}
-  calledScreens(type) {
+  calledScreens(type, block) {
     const here=this.#screens[this.#at] || this.#start;
     here.calling ??= new Map();
     here.called ??= new Map();
@@ -260,7 +326,10 @@ export default class Workflow extends Object {
     here.calling.set(type, nth+1);
     if(!here.called.has(type)) here.called.set(type, []);
     const lists=here.called.get(type);
-    return lists[nth] ??= [];
+    const list=lists[nth] ??= [];
+    {# Which function of a step the call is made in (the class of its first step), for comeBackInto. #}
+    list.by=this.#functionOf(block)?.constructor;
+    return list;
   }
 
   {# A step with back: false has run: no way back to the screens before it. Not in this

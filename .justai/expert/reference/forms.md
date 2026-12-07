@@ -641,22 +641,29 @@ to the form, the questions inside have the answers they had.
 **Coming back into a flow that is shown inside a form.** A person on the screen after a
 group who goes back expects the last question of the group, not its first. So when the
 form that shows a flow in itself is come back to, the flow inside is come back into: it
-goes on to the screen it was at when it was left.
+goes on to the screen that was shown last before the form was left.
 
 - **The screens before that one are passed**: they are not shown, and each is done as it
-  was done then, with the answer it had (or without one, for a screen that was left with
-  `actionClick`). The steps between them run again, as they do for a person who goes on.
-- **The screen it was left at is shown as one the person came back to** (`arrived: back`),
-  with its answer, and with the way back to the question before it.
+  was done the last time it was shown, with the answer it had (or without one, for a
+  screen that was done with `actionClick`). The steps between them run again, as they do
+  for a person who goes on.
+- **The screen that was shown last is shown as one the person came back to**
+  (`arrived: back`), with its answer, and with the way back to the question before it.
 - **The passing ends at a screen that was not on the way then**, or one that was left
-  another way (a function of the form that jumps): that screen is shown.
+  another way the last time (a function of the form that jumped, the way back): that
+  screen is shown, as a screen the person comes to going on, and so is what follows.
+- **Through the flows it calls.** The function of the form may call several flows one
+  after another, and a flow may call flows with forms itself. The flows that came before
+  the screen that was shown last are passed whole; the one that showed it goes on to it.
 - **Coming to the form going on**, after going back out of it, the flow inside starts at
   its first screen, with the answers there.
-- **Only a flow in a screen of its own** (mounted: its function was given an app, as
-  `Mount` does) is come back into. A flow called by a step, or by the function of a
-  button, starts at its first screen, as before.
-- Both flows say `features: back: true`: the one around keeps the screens of the one
-  inside, and the one inside takes them.
+- **Only what a mounted function calls** is come back into: a function of the form that
+  was given a screen of its own (an app, as `Mount` does), while its form is on the
+  screen. A flow called by a step, or by the function of a button, starts at its first
+  screen, as before; also inside a flow that was come back into, once its last screen is
+  reached.
+- All the flows on the way say `features: back: true`: the one around keeps the screens
+  of the one inside, and the one inside takes them.
 
 So the way back through a group and the screens around it is the way the person came:
 the screen after it, its last question, the questions before, the screen before the group.

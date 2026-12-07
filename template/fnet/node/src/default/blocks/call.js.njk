@@ -66,9 +66,15 @@
       const Workflow=lib;
       {# (screens: a flow that keeps its screens finds the ones it showed when this step ran
          before, so that their answers are there again after the person went back. resume:
-         when the flow is shown inside a form, in a screen of its own, and that form was come
-         back to, the flow is come back into: it goes on to the screen it was left at.) #}
-      const workflow=new Workflow({engine,flow,caller:c{% if workflow.definition.features and workflow.definition.features.back === true %}, screens: flow.calledScreens(_this.constructor), resume: engine.mounted===true && flow.cameBack(){% endif %}});
+         when the flow is shown inside a form (called by a function that was given a screen of
+         its own) and that form was come back to, the flow is come back into: it goes on to
+         the screen that was shown last. See resumeOf of the flow.) #}
+      {% if workflow.definition.features and workflow.definition.features.back === true %}
+      const kept=flow.calledScreens(_this.constructor, _this);
+      const workflow=new Workflow({engine,flow,caller:c, screens: kept, resume: flow.resumeOf(_this, kept)});
+      {% else %}
+      const workflow=new Workflow({engine,flow,caller:c});
+      {% endif %}
       const callLib = workflow.run.bind(workflow);
     {% else %}
       const callLib = lib;

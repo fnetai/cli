@@ -34,8 +34,8 @@ const screen=flow.enterScreen({ block:_this, args{% if context.transform.back ==
    that jumps, an error. After that its way back does nothing. #}
 {
   const done=resolve, failed=reject;
-  resolve=(value) => { screen.left=true; done(value); };
-  reject=(reason) => { screen.left=true; failed(reason); };
+  resolve=(value) => { screen.left=true; screen.leave('other'); done(value); };
+  reject=(reason) => { screen.left=true; screen.leave('other'); failed(reason); };
 }
 if(screen.answered) formProps.input={ ...formProps.input, value: screen.answer };
 if(screen.arrived) formProps.arrived=screen.arrived;
@@ -55,8 +55,8 @@ if(screen.back) formProps.actionBack=function(value){
 
 function actionClick(){
   {% if keepsScreens %}
-  {# Left without an answer: a flow that is come back into passes such a screen the same way. #}
-  if(!screen.left) screen.click();
+  {# Done without an answer: a flow that is come back into passes such a screen the same way. #}
+  screen.leave('click');
   screen.left=true;
   {% endif %}
   flow.continueForNext({key:'{{indexKey}}',wait});
@@ -72,6 +72,7 @@ function actionAnswer(value){
   {# A screen that was left by going back keeps the answer it was left with: a form that
      answers after that changes nothing. #}
   if(!screen.left) screen.keep(value);
+  screen.leave('answer');
   screen.left=true;
   {% endif %}
   flow.continueForNext({key:'{{indexKey}}',wait});
