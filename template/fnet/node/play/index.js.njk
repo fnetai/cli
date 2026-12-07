@@ -1,59 +1,88 @@
-// play.mjs <flows file>
+// The player of this project's play lists. Written by the build; run with `fnet play`.
 //
-// Plays the app of a built reference flow and checks what its forms show.
+// A flow with form steps is checked by playing it: this file gives the built flow a DOM
+// (jsdom) inside its own process, and does what a play list says: look at the screen, type,
+// click, go back. No browser is opened. `fnet app` shows the same page in a real one.
 //
-// A flow with a form step cannot be checked with `fnet cli`: its forms need a page. This tool
-// gives the built app a DOM (jsdom) inside this process, then does what the `play` list in the
-// `$meta` of the flows file says: look at the screen, type, click. `fnet app` shows the same app
-// in a real browser.
+// The lists are in lists.json beside this file, as the flows file gave them ($play):
 //
-//   $meta:
-//     play:
-//       entry: app            # app (default): dist/app/esm, the way the page starts it.
-//                             # library: dist/default/esm, to see what the flow returns.
-//       server:               # optional: start the command line program first, and let the
-//         port: 8791          # page ask it (the app of a flow whose main is a server).
-//       steps:
-//         - screen: "What is your name? | Send"    # the texts on the screen, joined with " | "
-//         - type: Ada                              # type into an input ...
-//           into: "#name"                          # ... found by a CSS selector
-//         - click: Send                            # a button, an option or a link by its words, or a CSS selector
-//         - choose: { name: cv.pdf, type: application/pdf, text: "..." }   # give a file (or a list of
-//           into: "[data-picker]"                  # files) to a file input, as the dialog of a browser would
-//         - field: Ada                             # what an input holds now ...
-//           of: "#name"                            # ... found by a CSS selector
-//         - progress: 50                           # how far the screen says it is, in percent; none: no line
-//         - there: ".asya-back"                    # something is on the screen, by a CSS selector
-//         - gone: ".asya-back"                     # ... or is not
-//         - transition: push                       # how the last screen came: the name of the transition
-//                                                  # (with " back" when the person went back), or none
-//         - browser: back                          # the back of the browser (or forward), as a person presses it
-//         - returns: { name: Ada }                 # entry: library only: what the flow returned
+//   entry: app             # app (default): the page, as index.html starts it.
+//                          # library: the flow as a library, to see what it returns.
+//   server:                # optional: start the command line program of the project first,
+//     port: 8791           # and let the page ask it (a flow whose main is a server).
+//     args: { dir: <tmp> } # more for its command line; <tmp> is a new, empty folder
+//   steps:
+//     - screen: "What is your name? | Send"    # the texts on the screen, joined with " | "
+//     - type: Ada                              # type into an input ...
+//       into: "#name"                          # ... found by a CSS selector
+//     - click: Send                            # a button, an option or a link by its words, or a CSS selector
+//     - choose: { name: cv.pdf, type: application/pdf, text: "..." }   # give a file (or a list of
+//       into: "[data-picker]"                  # files) to a file input, as the dialog of a browser would
+//     - field: Ada                             # what an input holds now ...
+//       of: "#name"                            # ... found by a CSS selector
+//     - progress: 50                           # how far the screen says it is, in percent; none: no line
+//     - there: ".asya-back"                    # something is on the screen, by a CSS selector
+//     - gone: ".asya-back"                     # ... or is not
+//     - transition: push                       # how the last screen came: the name of the transition
+//                                              # (with " back" when the person went back), or none
+//     - browser: back                          # the back of the browser (or forward), as a person presses it
+//     - kept: [C-0001/report.json]             # with a <tmp> folder: the files the server wrote into it
+//     - returns: { name: Ada }                 # entry: library only: what the flow returned
 //
-// Run it from fnet-reference: `frun form-01` (which is `frun play --category form --index 01`:
-// a build, then this file with the flows file).
+// Without a name every list is played, each in a process of its own; with names, those.
 
-import { readFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+const LIBRARY = './dist/default/esm/index.js';
+const APP = {% if atom.doc.features.app.enabled %}{{ atom.doc.features.app.output.file | dump | safe }}{% else %}null{% endif %};
+{# The same file the cli script of package.json starts. #}
+const PROGRAM = {% if atom.doc.features.cli.enabled %}{% if atom.doc.features.project.format === 'cjs' %}{{ (atom.doc.features.cli.dir + '/index.cjs') | dump | safe }}{% else %}{{ atom.doc.features.cli.output.file | dump | safe }}{% endif %}{% else %}null{% endif %};
+{% raw %}
+import { readFileSync, mkdtempSync, readdirSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { resolve, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { JSDOM } from 'jsdom';
-import { parse } from 'yaml';
 
-const flowsFile = process.argv[2];
-if (!flowsFile) {
-  console.error('Usage: play.mjs <flows file>');
+const self = fileURLToPath(import.meta.url);
+const lists = JSON.parse(readFileSync(fileURLToPath(new URL('./lists.json', import.meta.url)), 'utf8'));
+
+const given = process.argv.slice(2);
+
+// ── Every list, or the ones that are named: each in a process of its own ──────────────────
+if (given[0] !== '--one') {
+  const names = given.length > 0 ? given : Object.keys(lists);
+  const unknown = names.filter((name) => !Object.hasOwn(lists, name));
+  if (unknown.length > 0) {
+    console.error(`No play list named ${unknown.join(', ')}. The lists: ${Object.keys(lists).join(', ') || 'none'}`);
+    process.exit(2);
+  }
+
+  // 1: a list differs. 2: a list could not be played at all (the project has no page or no
+  // program for it, the list is not a list).
+  let differ = 0;
+  let unplayed = 0;
+  for (const name of names) {
+    if (names.length > 1) console.log(`\n── ${name} ──`);
+    const played = spawnSync(process.execPath, [self, '--one', name], { stdio: 'inherit' });
+    if (played.status === 2) unplayed += 1;
+    else if (played.status !== 0) differ += 1;
+  }
+  if (names.length > 1) {
+    const wrong = [differ ? `${differ} differ` : null, unplayed ? `${unplayed} could not be played` : null].filter(Boolean).join(', ');
+    console.log(wrong ? `\nOf ${names.length} lists, ${wrong}` : `\nAll ${names.length} lists as written`);
+  }
+  process.exit(unplayed ? 2 : (differ ? 1 : 0));
+}
+
+// ── One list ──────────────────────────────────────────────────────────────────────────────
+const play = lists[given[1]];
+if (!play) {
+  console.error(`No play list named ${given[1]}`);
   process.exit(2);
 }
 
-const play = parse(readFileSync(flowsFile, 'utf8'))?.$meta?.play;
-if (!play?.steps) {
-  console.error(`${flowsFile} has no $meta.play.steps`);
-  process.exit(2);
-}
+const { JSDOM } = await import('jsdom');
 
-const workspace = resolve('.workspace');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // Tries until check() gives something, for at most `ms`.
@@ -66,12 +95,27 @@ const until = async (check, ms = 5000) => {
   }
 };
 
-// The command line program of the flow, when the app needs its server.
+// The command line program of the project, when the page needs its server.
 let server;
+let fresh;
 let address = 'http://localhost/';
+// However this process ends (a list that is over, a step that cannot be read, an app that
+// throws), the server it started ends with it.
+process.on('exit', () => { try { server?.kill(); } catch {} });
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
 if (play.server) {
+  if (!PROGRAM) {
+    console.error('This list starts the server of the project, and the project has no command line program (features: cli).');
+    process.exit(2);
+  }
   address = `http://127.0.0.1:${play.server.port}/`;
-  server = spawn('bun', ['./dist/cli/esm/index.js', '--port', String(play.server.port)], { cwd: workspace, stdio: 'inherit' });
+  const more = [];
+  for (const [name, value] of Object.entries(play.server.args || {})) {
+    // <tmp>: a new, empty folder, so that what the server keeps can be looked at (kept:).
+    const said = value === '<tmp>' ? (fresh = mkdtempSync(join(tmpdir(), 'fnet-play-'))) : value;
+    more.push(`--${name}`, String(said));
+  }
+  server = spawn(process.execPath, [PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit' });
   const up = await until(() => fetch(address).then(() => true, () => false), 10000);
   if (!up) {
     console.error(`The server did not answer at ${address}`);
@@ -80,7 +124,7 @@ if (play.server) {
   }
 }
 
-// A page: a container, as dist/app/esm/index.html has it.
+// A page: a container, as the index.html of the app has it.
 const { window } = new JSDOM('<!doctype html><html><head></head><body><div id="container" style="height:100%"></div></body></html>', {
   url: address,
   pretendToBeVisual: true,
@@ -90,7 +134,7 @@ window.ResizeObserver ||= class { observe() {} unobserve() {} disconnect() {} };
 
 // A DOM without a screen has no view transitions. A stand-in takes their place: the app goes
 // the way it goes in a browser that has them, nothing moves, and the play can ask how the last
-// screen came. (The way of a browser without them is checked by the tests of @fnet/react-app.)
+// screen came.
 let came = 'none';
 window.document.startViewTransition = (update) => {
   const root = window.document.documentElement;
@@ -154,10 +198,15 @@ const find = (target) => {
 let returned;
 let hasReturned = false;
 if (play.entry === 'library') {
-  const { default: Engine } = await import(pathToFileURL(resolve(workspace, 'dist/default/esm/index.js')).href);
+  const { default: Engine } = await import(pathToFileURL(resolve(LIBRARY)).href);
   new Engine().run({ container }).then((value) => { returned = value; hasReturned = true; });
 } else {
-  const { createApp } = await import(pathToFileURL(resolve(workspace, 'dist/app/esm/index.js')).href);
+  if (!APP) {
+    console.error('This list plays the page of the project, and the project has none (features: app). Say entry: library to play the flow as a library.');
+    server?.kill();
+    process.exit(2);
+  }
+  const { createApp } = await import(pathToFileURL(resolve(APP)).href);
   createApp({ container })();
 }
 
@@ -171,7 +220,9 @@ const report = (ok, line, detail) => {
 };
 
 for (const step of play.steps) {
-  if ('screen' in step) {
+  if (step === null || typeof step !== 'object') {
+    report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "screen: Hello"');
+  } else if ('screen' in step) {
     const same = await until(() => screen() === step.screen);
     report(same, `screen: ${step.screen}`, `the screen shows: ${screen()}`);
   } else if ('type' in step) {
@@ -234,15 +285,22 @@ for (const step of play.steps) {
     // How the screen came since the last thing the person did (a click, typing).
     const same = await until(() => came === String(step.transition), 1000);
     report(!!same, `transition: ${step.transition}`, `the last screen came with: ${came}`);
+  } else if ('kept' in step) {
+    // What the server wrote into the folder it was given: the files, by their path in it.
+    const filesIn = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : [relative(fresh, join(dir, entry.name))]));
+    const want = [...step.kept].sort();
+    const has = await until(() => { const now = fresh ? filesIn(fresh).sort() : []; return isDeepStrictEqual(now, want) ? now : null; }, 3000);
+    report(!!has, `kept: ${want.join(', ')}`, `the server kept: ${fresh ? filesIn(fresh).sort().join(', ') : 'nothing; it was given no folder'}`);
   } else if ('returns' in step) {
     await until(() => hasReturned);
     report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
       hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not returned');
   } else {
-    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser or returns');
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser, kept or returns');
   }
 }
 
 server?.kill();
 console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
 process.exit(failed ? 1 : 0);
+{% endraw %}

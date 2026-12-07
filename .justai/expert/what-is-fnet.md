@@ -39,6 +39,8 @@ queries:
 | `fnet build` | generate the Layers and build |
 | `fnet cli` | run the built flow |
 | `fnet cli:dev` | run the generated source, without bundling |
+| `fnet app` | serve the built page of a flow with forms |
+| `fnet play` | build, then play the play lists of the flows file (`$play`): a flow with forms checked without a browser |
 | `fnet deploy` | build, then publish to the enabled targets |
 
 The subcommands are the same as those of `fnode`; only the project type differs.

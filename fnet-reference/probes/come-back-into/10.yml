@@ -1,40 +1,39 @@
 # P10: passed screens: result:, output:/e::input, a step between them, all as when answered.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - type: one
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Second after <one>? | OK | press Enter ↵"
-      - type: two
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Third after two, n=1? | OK | press Enter ↵"
-      - type: three
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Third after two, n=1? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Second after <one>? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Visit | Third after two, n=1? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: x
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          visit: { a: one, i: "<one>", b: two, c: three, n: 1 }
-          more: x
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - type: one
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Second after <one>? | OK | press Enter ↵"
+    - type: two
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Third after two, n=1? | OK | press Enter ↵"
+    - type: three
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Third after two, n=1? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Second after <one>? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Visit | Third after two, n=1? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: x
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        visit: { a: one, i: "<one>", b: two, c: three, n: 1 }
+        more: x
 main:
   features:
     back: true

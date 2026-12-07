@@ -26,23 +26,24 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/form-group 0.1.1 or
       later.
-  play:
-    entry: library
-    steps:
-      - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Tea or coffee? | A | Tea | B | Coffee | OK | press Enter ↵"
-      - click: Coffee
-      - click: "[data-pane=drink] button"
-      - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Noted."
-      - click: In the garden
-      - click: "[data-pane=table] button"
-      - type: "4"
-        into: "[data-pane=table] .asya-field"
-      - click: "[data-pane=table] button"
-      - returns:
-          table:
-            place: In the garden
-            guests: 4
-          drink: Coffee
+
+$play:
+  entry: library
+  steps:
+    - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Tea or coffee? | A | Tea | B | Coffee | OK | press Enter ↵"
+    - click: Coffee
+    - click: "[data-pane=drink] button"
+    - screen: "A table for tonight | The table | Where would you like to sit? | A | By the window | B | In the garden | OK | press Enter ↵ | The first drink | Noted."
+    - click: In the garden
+    - click: "[data-pane=table] button"
+    - type: "4"
+      into: "[data-pane=table] .asya-field"
+    - click: "[data-pane=table] button"
+    - returns:
+        table:
+          place: In the garden
+          guests: 4
+        drink: Coffee
 
 main:
   steps:

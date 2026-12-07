@@ -34,43 +34,44 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
-  play:
-    entry: library
-    steps:
-      - screen: "Guest 1 | OK | press Enter ↵"
-      - gone: .asya-back
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Guest 2 | OK | press Enter ↵"
-      - there: .asya-back
-      - type: Lin
-        into: .asya-field
-      - click: Back
-      - screen: "Guest 1 | OK | press Enter ↵"
-      - field: Ada
-        of: .asya-field
-      - type: Grace
-        into: .asya-field
-      - click: OK
-      - screen: "Guest 2 | OK | press Enter ↵"
-      - field: Lin
-        of: .asya-field
-      - type: Linus
-        into: .asya-field
-      - click: OK
-      - screen: "Is that all? | Grace, Linus | Yes"
-      - there: .asya-back
-      - click: Back
-      - screen: "Guest 2 | OK | press Enter ↵"
-      - field: Linus
-        of: .asya-field
-      - click: OK
-      - screen: "Is that all? | Grace, Linus | Yes"
-      - click: "Yes"
-      - returns:
-          names: [Grace, Linus]
-          told: false
+
+$play:
+  entry: library
+  steps:
+    - screen: "Guest 1 | OK | press Enter ↵"
+    - gone: .asya-back
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Guest 2 | OK | press Enter ↵"
+    - there: .asya-back
+    - type: Lin
+      into: .asya-field
+    - click: Back
+    - screen: "Guest 1 | OK | press Enter ↵"
+    - field: Ada
+      of: .asya-field
+    - type: Grace
+      into: .asya-field
+    - click: OK
+    - screen: "Guest 2 | OK | press Enter ↵"
+    - field: Lin
+      of: .asya-field
+    - type: Linus
+      into: .asya-field
+    - click: OK
+    - screen: "Is that all? | Grace, Linus | Yes"
+    - there: .asya-back
+    - click: Back
+    - screen: "Guest 2 | OK | press Enter ↵"
+    - field: Linus
+      of: .asya-field
+    - click: OK
+    - screen: "Is that all? | Grace, Linus | Yes"
+    - click: "Yes"
+    - returns:
+        names: [Grace, Linus]
+        told: false
 
 main:
   features:

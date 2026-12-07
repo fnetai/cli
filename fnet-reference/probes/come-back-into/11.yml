@@ -1,29 +1,28 @@
 # P11: two flows side by side (panes, form/18) in a flow with back: true, a screen after.
-$meta:
-  play:
-    entry: library
-    steps:
-      - click: Coffee
-      - click: "[data-pane=drink] button:not(.asya-back)"
-      - click: In the garden
-      - click: "[data-pane=table] button:not(.asya-back)"
-      - type: "4"
-        into: "[data-pane=table] .asya-field"
-      - click: "[data-pane=table] button:not(.asya-back)"
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "A table for tonight | The table | How many guests? | OK | press Enter ↵ | The first drink | Tea or coffee? | A | Tea | B | Coffee | OK | press Enter ↵"
-      - field: "4"
-        of: "[data-pane=table] .asya-field"
-      - click: "[data-pane=drink] button:not(.asya-back)"
-      - click: "[data-pane=table] button:not(.asya-back)"
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: OK
-      - returns:
-          table:
-            place: In the garden
-            guests: 4
-          drink: Coffee
+$play:
+  entry: library
+  steps:
+    - click: Coffee
+    - click: "[data-pane=drink] button:not(.asya-back)"
+    - click: In the garden
+    - click: "[data-pane=table] button:not(.asya-back)"
+    - type: "4"
+      into: "[data-pane=table] .asya-field"
+    - click: "[data-pane=table] button:not(.asya-back)"
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "A table for tonight | The table | How many guests? | OK | press Enter ↵ | The first drink | Tea or coffee? | A | Tea | B | Coffee | OK | press Enter ↵"
+    - field: "4"
+      of: "[data-pane=table] .asya-field"
+    - click: "[data-pane=drink] button:not(.asya-back)"
+    - click: "[data-pane=table] button:not(.asya-back)"
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: OK
+    - returns:
+        table:
+          place: In the garden
+          guests: 4
+        drink: Coffee
 main:
   features:
     back: true

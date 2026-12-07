@@ -1,28 +1,27 @@
 # P14: P6 flows, no going back at all: does visit come back?
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - type: one
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | More? | OK | press Enter ↵"
-      - type: "no"
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: x
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          visit: { a: one, m: "no" }
-          more: x
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - type: one
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | More? | OK | press Enter ↵"
+    - type: "no"
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: x
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        visit: { a: one, m: "no" }
+        more: x
 main:
   features:
     back: true

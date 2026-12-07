@@ -32,18 +32,19 @@ $meta:
       See form/08 for a variable that had a value before.
     - |
       Needs the Flownet CLI after 1.28.0.
-  play:
-    entry: library
-    steps:
-      - screen: "First name? | Send | Skip"
-      - type: Ada
-        into: "#name"
-      - click: Send
-      - screen: "Last name? | Send | Skip"
-      - click: Skip
-      - returns:
-          first: Ada
-          hasLast: false
+
+$play:
+  entry: library
+  steps:
+    - screen: "First name? | Send | Skip"
+    - type: Ada
+      into: "#name"
+    - click: Send
+    - screen: "Last name? | Send | Skip"
+    - click: Skip
+    - returns:
+        first: Ada
+        hasLast: false
 
 main:
   steps:

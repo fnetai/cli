@@ -34,52 +34,53 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
-  play:
-    entry: library
-    steps:
-      - screen: "Who orders? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Item 1? | OK | press Enter ↵"
-      - there: .asya-back
-      - type: Tea
-        into: .asya-field
-      - click: OK
-      - screen: "Item 2? | OK | press Enter ↵"
-      - there: .asya-back
-      - type: Cake
-        into: .asya-field
-      - click: Back
-      - screen: "Who orders? | OK | press Enter ↵"
-      - field: Ada
-        of: .asya-field
-      - click: OK
-      - screen: "Item 1? | OK | press Enter ↵"
-      - field: Tea
-        of: .asya-field
-      - click: OK
-      - screen: "Item 2? | OK | press Enter ↵"
-      - field: Cake
-        of: .asya-field
-      - click: OK
-      - screen: "Anything with it? | OK | press Enter ↵"
-      - there: .asya-back
-      - type: Milk
-        into: .asya-field
-      - click: OK
-      - screen: "Is that right? | Tea, Cake, with Milk | Yes"
-      - click: Back
-      - screen: "Anything with it? | OK | press Enter ↵"
-      - field: Milk
-        of: .asya-field
-      - click: OK
-      - screen: "Is that right? | Tea, Cake, with Milk | Yes"
-      - click: "Yes"
-      - returns:
-          who: Ada
-          items: [Tea, Cake]
-          extra: Milk
+
+$play:
+  entry: library
+  steps:
+    - screen: "Who orders? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Item 1? | OK | press Enter ↵"
+    - there: .asya-back
+    - type: Tea
+      into: .asya-field
+    - click: OK
+    - screen: "Item 2? | OK | press Enter ↵"
+    - there: .asya-back
+    - type: Cake
+      into: .asya-field
+    - click: Back
+    - screen: "Who orders? | OK | press Enter ↵"
+    - field: Ada
+      of: .asya-field
+    - click: OK
+    - screen: "Item 1? | OK | press Enter ↵"
+    - field: Tea
+      of: .asya-field
+    - click: OK
+    - screen: "Item 2? | OK | press Enter ↵"
+    - field: Cake
+      of: .asya-field
+    - click: OK
+    - screen: "Anything with it? | OK | press Enter ↵"
+    - there: .asya-back
+    - type: Milk
+      into: .asya-field
+    - click: OK
+    - screen: "Is that right? | Tea, Cake, with Milk | Yes"
+    - click: Back
+    - screen: "Anything with it? | OK | press Enter ↵"
+    - field: Milk
+      of: .asya-field
+    - click: OK
+    - screen: "Is that right? | Tea, Cake, with Milk | Yes"
+    - click: "Yes"
+    - returns:
+        who: Ada
+        items: [Tea, Cake]
+        extra: Milk
 
 main:
   features:

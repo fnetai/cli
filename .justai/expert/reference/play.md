@@ -1,0 +1,230 @@
+---
+tags:
+  - flownet
+  - play
+  - test
+  - forms
+  - flow
+  - layers
+  - reference
+
+summary: |
+  The reference for `fnet play`: checking a flow with forms by playing it. A play list says
+  what a person does (type, click, choose a file, go back) and what must be on the screen
+  then; `fnet play` builds the project and goes through its lists in a DOM, without a browser.
+  The lists are part of the flows file (`$play`); the player is a layer the build writes into
+  the workspace, so a project has no script, folder or dependency of its own for it. This
+  document covers the command, where the lists are written, every step of a list, playing the
+  page or the library, a project whose page needs its server, what a play cannot see, and
+  what it was before it was part of the CLI.
+
+queries:
+  # Questions
+  - "How do I test a flow with forms?"
+  - "How do I check a flow without a browser?"
+  - "What is fnet play?"
+  - "What is $play in a flows file?"
+  - "How do I write a play list for a flow?"
+  - "Which steps can a play list have?"
+  - "How do I test what a flow returns after its forms are answered?"
+  - "How do I test a flow whose page asks its own server?"
+  - "How do I play only one list of a flows file?"
+  - "Do I need jsdom in my project to test a flow?"
+  - "Why is the player of a flow not a file of my project?"
+  - "Can a play list press the back button of the browser?"
+  - "Can a play list give a file to a file input?"
+
+  # Noun/keyword phrases
+  - "fnet play"
+  - "$play"
+  - "play list"
+  - "screen type click choose field progress there gone transition browser kept returns"
+  - "entry: library"
+  - "server port args <tmp>"
+  - "fnet play --no-build"
+  - "end to end test of a form flow"
+
+  # Imperative/task forms
+  - "Play a flow and check its screens"
+  - "Write the steps a person takes through a flow"
+  - "Check what a server kept after a flow was played"
+  - "Run the play lists of a project"
+
+  # Symptoms
+  - "The flows file has no play list"
+  - "No play list named"
+  - "DIFFERS screen:"
+  - "the screen shows:"
+  - "This list plays the page of the project, and the project has none"
+---
+
+# `fnet play`
+
+## What it is for
+
+A flow with form steps cannot be checked by running it in a terminal: its forms need a page.
+Opening a browser and clicking through it by hand works once. `fnet play` does it every
+time: it builds the project, gives the built flow a DOM (jsdom) in a process of its own, and
+does what a **play list** says: look at the screen, type, click, go back. It says for each
+step whether the screen was as written.
+
+```bash
+fnet play            # every list of the flows file
+fnet play late       # the list named late
+fnet play --no-build # what was built last
+```
+
+It ends with 0 when every step was as written, with 1 when one differs (or the build
+fails), and with 2 when a list could not be played at all: no list has that name, or the
+project has no page or no program for it.
+
+With `--ftag`, one tag follows each `--ftag`, so what comes after it is the name of a list:
+`fnet play --ftag dev short` plays the list `short` of the build with the tag `dev`.
+
+## Where a list is written
+
+In the flows file, beside the flows it plays, under `$play`:
+
+```yaml
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Hello, Ada | Done"
+    - click: Done
+    - returns:
+        name: Ada
+
+main:
+  steps:
+    - name:
+        form: npm:@fnet/form-text
+        props:
+          title: What is your name?
+        result: name
+    - hello:
+        form: npm:@fnet/form-dialog
+        props:
+          title: e::`Hello, ${v::name}`
+          controls:
+            - title: Done
+        return:
+          name: v::name
+```
+
+Several lists have a name each:
+
+```yaml
+$play:
+  short:
+    steps: [...]
+  late:
+    steps: [...]
+```
+
+`fnet play` plays them in the order they are written, each in a process of its own, and
+says at the end how many differ. `$play` is not a flow: it is one of the keys of a flows
+file that describe it, as `$meta` is, and nothing under it is read as a step of a flow.
+
+Either one list (`steps:` under `$play`) or named ones, not both: with `steps:` there, the
+other keys are not lists. `features: play: false` in the project file leaves the player out
+of a build.
+
+## Why a project has nothing else for it
+
+The list is the project's: it says what this flow must do, which only the project knows.
+The player is not. It is the same for every flow, so it is a **layer**: the build writes it
+into the workspace (`play/index.js`, with the lists beside it), adds the DOM it needs to
+the dependencies of the workspace, and adds a `play` script. A project has no player file,
+no folder for it and no dependency on jsdom; a flows file without `$play` gets none of it
+either.
+
+## The steps of a list
+
+| Step | Does |
+| --- | --- |
+| `screen: "A \| B \| C"` | waits until the texts on the screen, in order and joined with ` \| `, are these. Every text counts: the title, the words, what options say, the hint beside a button |
+| `type: Ada` with `into: <selector>` | types into the input (or the field with lines) found by a CSS selector |
+| `click: OK` | clicks a button, an option, a box to tick or a link by its words (its `aria-label` when it has one: `click: Back`, `click: "3 of 5"`), or by a CSS selector |
+| `choose: { name, type, text }` with `into: <selector>` | gives a file, or a list of files, to a file input, as the dialog of a browser would |
+| `field: Ada` with `of: <selector>` | waits until the input holds this |
+| `progress: 50` | how far the screen says it is, in percent (`aria-valuenow` of its progressbar); `none` for no line |
+| `there: <selector>` | something is on the screen |
+| `gone: <selector>` | something is not |
+| `transition: push` | how the last screen came: the name of its transition, with ` back` when the person went back (`push back`), or `none` |
+| `browser: back` | the back of the browser (or `forward`), as a person presses it |
+| `kept: [C-0001/report.json]` | what the server of the project wrote into the folder it was given (see below): the files, by their path in it |
+| `returns: { name: Ada }` | with `entry: library`: what the flow returned |
+
+A step waits up to five seconds for what it expects, so a list needs no pauses. A step that
+differs says what was there instead:
+
+```text
+DIFFERS screen: Hello, Ada | Done
+        the screen shows: Hello, Grace | Done
+```
+
+## The page, or the library
+
+| `entry:` | Plays | For |
+| --- | --- | --- |
+| `app` (when nothing is said) | the page of the project, as its `index.html` starts it | a project with an `app` flow, or whose `main` is its page |
+| `library` | the flow as a library: its `main`, run with an element to draw in | seeing what the flow **returns** (`returns:`) |
+
+## A project whose page asks its own server
+
+A project can be a server and its page in one (`main` with `features: server: true`, and
+an `app` flow). A list starts the server first:
+
+```yaml
+$play:
+  server:
+    port: 8792
+    args:
+      dir: "<tmp>"
+  steps:
+    - ...
+    - kept:
+        - C-0001/report.json
+```
+
+- **`server:`** starts the command line program of the project with `--port`, waits until
+  it answers, and gives the page that address. It is stopped when the list is over, also
+  when the list could not be played to its end.
+- **`args:`** are more options for its command line. The value `<tmp>` is a new, empty
+  folder made for this list, so that a list never writes where a person keeps things.
+- **`kept:`** then says which files the server wrote into that folder.
+
+## What a build with a list carries
+
+A flows file with a list makes the build install jsdom into the workspace, as a
+development dependency, and write `play/` there. None of it is published: a deploy sends
+`dist/`, without the scripts and the development dependencies of the workspace.
+
+## What a play cannot see
+
+- **Nothing moves.** A DOM without a screen has no view transitions; the play sees the name
+  of a transition, not the motion. It has no layout either: nothing is measured, and
+  nothing is "visible" or not.
+- **No pointer.** A list can click and type; it cannot draw (a signature is given by its
+  typed way) or drag.
+- **One browser, of a kind.** jsdom is not Chrome or Safari. A play shows that the flow does
+  what it should; how it looks is looked at in a browser (`fnet app`).
+- **The platform is none**: a hint that names a key says `Ctrl`, not `⌘`.
+
+## Before it was part of the CLI
+
+Until the CLI after 1.28.0 a play was a file of each project (`play/play.mjs`, with its own
+`package.json`), run by a command of the project that named the workspace by hand, and the
+lists were under `$meta` (`$meta.play`, `$meta.play-<name>`). Those lists are still read,
+under the names they had; a project that has both gets both. What changes for such a
+project: it deletes its `play` folder and its command, and runs `fnet play`.
+
+## Examples
+
+Every form flow of `fnet-reference` in `fnetai/cli` has a list (`fnet/form/01.yml` to
+`38.yml`, `fnet/flow/05.yml` and `06.yml`), played with `fnet play --ftag form-01`. A
+project with four named lists and a server is `fnetai/damage-report`.

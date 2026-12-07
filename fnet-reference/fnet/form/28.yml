@@ -37,59 +37,60 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Street? | OK | press Enter ↵"
-      - gone: .asya-back
-      - type: 12 Mill Lane
-        into: .asya-field
-      - click: OK
-      - screen: "Town? | OK | press Enter ↵"
-      - there: .asya-back
-      - click: Back
-      - screen: "Street? | OK | press Enter ↵"
-      - field: 12 Mill Lane
-        of: .asya-field
-      - click: OK
-      - screen: "Town? | OK | press Enter ↵"
-      - type: London
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else, Ada? | OK | press Enter ↵"
-      - there: .asya-back
-      - type: Ring twice
-        into: .asya-field
-      - click: Back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - field: Ada
-        of: .asya-field
-      - click: OK
-      - screen: "Street? | OK | press Enter ↵"
-      - gone: .asya-back
-      - field: 12 Mill Lane
-        of: .asya-field
-      - type: 3 High Street
-        into: .asya-field
-      - click: OK
-      - screen: "Town? | OK | press Enter ↵"
-      - field: London
-        of: .asya-field
-      - click: OK
-      - screen: "Anything else, Ada? | OK | press Enter ↵"
-      - field: Ring twice
-        of: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          address:
-            street: 3 High Street
-            town: London
-          more: Ring twice
+
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Street? | OK | press Enter ↵"
+    - gone: .asya-back
+    - type: 12 Mill Lane
+      into: .asya-field
+    - click: OK
+    - screen: "Town? | OK | press Enter ↵"
+    - there: .asya-back
+    - click: Back
+    - screen: "Street? | OK | press Enter ↵"
+    - field: 12 Mill Lane
+      of: .asya-field
+    - click: OK
+    - screen: "Town? | OK | press Enter ↵"
+    - type: London
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else, Ada? | OK | press Enter ↵"
+    - there: .asya-back
+    - type: Ring twice
+      into: .asya-field
+    - click: Back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - field: Ada
+      of: .asya-field
+    - click: OK
+    - screen: "Street? | OK | press Enter ↵"
+    - gone: .asya-back
+    - field: 12 Mill Lane
+      of: .asya-field
+    - type: 3 High Street
+      into: .asya-field
+    - click: OK
+    - screen: "Town? | OK | press Enter ↵"
+    - field: London
+      of: .asya-field
+    - click: OK
+    - screen: "Anything else, Ada? | OK | press Enter ↵"
+    - field: Ring twice
+      of: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        address:
+          street: 3 High Street
+          town: London
+        more: Ring twice
 
 main:
   features:

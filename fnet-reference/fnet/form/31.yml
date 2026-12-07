@@ -32,35 +32,36 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
-  play:
-    entry: library
-    steps:
-      - screen: "Your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "A note for the courier? | OK | press Enter ↵"
-      - gone: .asya-back
-      - type: Ring twice
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else, Ada? | OK | press Enter ↵"
-      - there: .asya-back
-      - click: OK
-      - screen: "Sent. A word for us? | OK | press Enter ↵"
-      - gone: .asya-back
-      - click: OK
-      - screen: "Shall we keep your address? | Keep it"
-      - there: .asya-back
-      - click: Keep it
-      - screen: "Kept. | Done"
-      - gone: .asya-back
-      - click: Done
-      - returns:
-          name: Ada
-          note: Ring twice
-          sent: true
-          kept: true
+
+$play:
+  entry: library
+  steps:
+    - screen: "Your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "A note for the courier? | OK | press Enter ↵"
+    - gone: .asya-back
+    - type: Ring twice
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else, Ada? | OK | press Enter ↵"
+    - there: .asya-back
+    - click: OK
+    - screen: "Sent. A word for us? | OK | press Enter ↵"
+    - gone: .asya-back
+    - click: OK
+    - screen: "Shall we keep your address? | Keep it"
+    - there: .asya-back
+    - click: Keep it
+    - screen: "Kept. | Done"
+    - gone: .asya-back
+    - click: Done
+    - returns:
+        name: Ada
+        note: Ring twice
+        sent: true
+        kept: true
 
 main:
   features:

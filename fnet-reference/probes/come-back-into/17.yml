@@ -1,41 +1,40 @@
 # P17: the last screen of the inner flow is itself a group (a nested mount); back from after the outer group.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - type: one
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
-      - type: d1
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
-      - type: d2
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: x
-        into: .asya-field
-      - click: Back
-      # the screen shown last before the group was left: Deep two
-      - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
-      - field: d2
-        of: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - field: x
-        of: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          visit: { a: one, deep: { x: d1, y: d2 } }
-          more: x
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - type: one
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
+    - type: d1
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
+    - type: d2
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: x
+      into: .asya-field
+    - click: Back
+    # the screen shown last before the group was left: Deep two
+    - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
+    - field: d2
+      of: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - field: x
+      of: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        visit: { a: one, deep: { x: d1, y: d2 } }
+        more: x
 main:
   features:
     back: true

@@ -1,38 +1,37 @@
 # P2: a plain call: step inside a mounted flow, after a screen the person came back to (going on).
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - type: one
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Sub one? | OK | press Enter ↵"
-      - type: a
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Sub two? | OK | press Enter ↵"
-      - type: b
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - type: c
-        into: .asya-field
-      # back from after a call: the screen before the call step
-      - click: Back
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - field: one
-        of: .asya-field
-      # going on: the called flow starts at its first screen (doc: a flow called by a step starts at its first screen)
-      - click: OK
-      - screen: "Visit | Sub one? | OK | press Enter ↵"
-      - field: a
-        of: .asya-field
-      - gone: ".asya-column[data-arrived='back']"
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - type: one
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Sub one? | OK | press Enter ↵"
+    - type: a
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Sub two? | OK | press Enter ↵"
+    - type: b
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - type: c
+      into: .asya-field
+    # back from after a call: the screen before the call step
+    - click: Back
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - field: one
+      of: .asya-field
+    # going on: the called flow starts at its first screen (doc: a flow called by a step starts at its first screen)
+    - click: OK
+    - screen: "Visit | Sub one? | OK | press Enter ↵"
+    - field: a
+      of: .asya-field
+    - gone: ".asya-column[data-arrived='back']"
 main:
   features:
     back: true

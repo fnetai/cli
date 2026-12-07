@@ -1,47 +1,46 @@
 # P9: nesting: the inner flow mounts another group; back into both.
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | First? | OK | press Enter ↵"
-      - type: one
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
-      - type: d1
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
-      - type: d2
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - type: three
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - there: ".asya .asya .asya-column[data-arrived='back']"
-      - click: Back
-      - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
-      - field: d2
-        of: .asya-field
-      - click: OK
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: x
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          visit: { a: one, deep: { x: d1, y: d2 }, c: three }
-          more: x
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | First? | OK | press Enter ↵"
+    - type: one
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Deep | Deep one? | OK | press Enter ↵"
+    - type: d1
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
+    - type: d2
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - type: three
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - there: ".asya .asya .asya-column[data-arrived='back']"
+    - click: Back
+    - screen: "Visit | Deep | Deep two? | OK | press Enter ↵"
+    - field: d2
+      of: .asya-field
+    - click: OK
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: x
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        visit: { a: one, deep: { x: d1, y: d2 }, c: three }
+        more: x
 main:
   features:
     back: true

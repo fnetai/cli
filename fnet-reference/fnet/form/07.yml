@@ -27,22 +27,23 @@ $meta:
       The second form answers with an object, { first, last }.
     - |
       Needs the Flownet CLI after 1.28.0.
-  play:
-    entry: library
-    steps:
-      - screen: "Who are you? | Send | Skip"
-      - type: ada
-        into: "#name"
-      - click: Send
-      - screen: "ADA, your last name? | Send"
-      - type: Lovelace
-        into: "#last"
-      - click: Send
-      - returns:
-          greeting: Hello, ADA Lovelace!
-          answer:
-            first: ADA
-            last: Lovelace
+
+$play:
+  entry: library
+  steps:
+    - screen: "Who are you? | Send | Skip"
+    - type: ada
+      into: "#name"
+    - click: Send
+    - screen: "ADA, your last name? | Send"
+    - type: Lovelace
+      into: "#last"
+    - click: Send
+    - returns:
+        greeting: Hello, ADA Lovelace!
+        answer:
+          first: ADA
+          last: Lovelace
 
 main:
   steps:

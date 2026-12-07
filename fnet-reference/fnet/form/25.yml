@@ -36,59 +36,60 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0 and @fnet/react-layout-asya 0.2.6
       or later in the forms.
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - gone: .asya-back
-      - progress: 0
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Where do you live, Ada? | OK | press Enter ↵"
-      - there: .asya-back
-      - progress: 33
-      - type: Lon
-        into: .asya-field
-      - click: Back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - there: ".asya-column[data-arrived='back']"
-      - gone: .asya-back
-      - field: Ada
-        of: .asya-field
-      - type: Grace
-        into: .asya-field
-      - click: OK
-      - screen: "Where do you live, Grace? | OK | press Enter ↵"
-      - gone: ".asya-column[data-arrived='back']"
-      - field: Lon
-        of: .asya-field
-      - type: London
-        into: .asya-field
-      - click: OK
-      - screen: "What do you do? | OK | press Enter ↵"
-      - progress: 67
-      - click: Back
-      - screen: "Where do you live, Grace? | OK | press Enter ↵"
-      - field: London
-        of: .asya-field
-      - click: Back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - field: Grace
-        of: .asya-field
-      - click: OK
-      - screen: "Where do you live, Grace? | OK | press Enter ↵"
-      - field: London
-        of: .asya-field
-      - click: OK
-      - screen: "What do you do? | OK | press Enter ↵"
-      - type: Engineer
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Grace
-          city: London
-          job: Engineer
+
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - gone: .asya-back
+    - progress: 0
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Where do you live, Ada? | OK | press Enter ↵"
+    - there: .asya-back
+    - progress: 33
+    - type: Lon
+      into: .asya-field
+    - click: Back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - there: ".asya-column[data-arrived='back']"
+    - gone: .asya-back
+    - field: Ada
+      of: .asya-field
+    - type: Grace
+      into: .asya-field
+    - click: OK
+    - screen: "Where do you live, Grace? | OK | press Enter ↵"
+    - gone: ".asya-column[data-arrived='back']"
+    - field: Lon
+      of: .asya-field
+    - type: London
+      into: .asya-field
+    - click: OK
+    - screen: "What do you do? | OK | press Enter ↵"
+    - progress: 67
+    - click: Back
+    - screen: "Where do you live, Grace? | OK | press Enter ↵"
+    - field: London
+      of: .asya-field
+    - click: Back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - field: Grace
+      of: .asya-field
+    - click: OK
+    - screen: "Where do you live, Grace? | OK | press Enter ↵"
+    - field: London
+      of: .asya-field
+    - click: OK
+    - screen: "What do you do? | OK | press Enter ↵"
+    - type: Engineer
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Grace
+        city: London
+        job: Engineer
 
 main:
   features:

@@ -1,42 +1,41 @@
 # P1: a screen left by a button that jumps, after it was once left by its plain button (clicked stays true).
-$meta:
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Welcome | Next | Skip"
-      - click: Next
-      - screen: "Visit | Second? | OK | press Enter ↵"
-      - type: two
-        into: .asya-field
-      - click: OK
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - type: three
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Second? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Visit | Welcome | Next | Skip"
-      - click: Skip
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      # Welcome was left by a jump the last time: the passing ends there, shown going on.
-      - screen: "Visit | Welcome | Next | Skip"
-      - gone: ".asya .asya .asya-column[data-arrived='back']"
-      - click: Skip
-      - screen: "Visit | Third? | OK | press Enter ↵"
-      - field: three
-        of: .asya-field
-      - gone: ".asya .asya .asya-column[data-arrived='back']"
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Welcome | Next | Skip"
+    - click: Next
+    - screen: "Visit | Second? | OK | press Enter ↵"
+    - type: two
+      into: .asya-field
+    - click: OK
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - type: three
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Second? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Visit | Welcome | Next | Skip"
+    - click: Skip
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    # Welcome was left by a jump the last time: the passing ends there, shown going on.
+    - screen: "Visit | Welcome | Next | Skip"
+    - gone: ".asya .asya .asya-column[data-arrived='back']"
+    - click: Skip
+    - screen: "Visit | Third? | OK | press Enter ↵"
+    - field: three
+      of: .asya-field
+    - gone: ".asya .asya .asya-column[data-arrived='back']"
 main:
   features:
     back: true

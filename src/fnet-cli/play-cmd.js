@@ -1,0 +1,79 @@
+/**
+ * Play command for fnet CLI
+ *
+ * A flow with forms is checked by playing it: `fnet play` builds the project and goes through
+ * the play lists of its flows file ($play) in a DOM, without a browser. The player is a layer
+ * the build writes into the workspace; this command runs it there.
+ */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import Builder from '../builder/wf-builder.js';
+import { createContext } from './context.js';
+
+const command = {
+  command: 'play [lists..]',
+  describe: 'Build the project and play its play lists ($play in the flows file)',
+  builder: (yargs) => {
+    return yargs
+      .positional('lists', {
+        type: 'string',
+        describe: 'The lists to play, by name. Without one, every list is played'
+      })
+      // One tag for each --ftag, so that what follows it is the name of a list and not
+      // another tag: `fnet play --ftag dev short` plays the list short.
+      .option('ftag', {
+        type: 'array',
+        nargs: 1,
+        describe: 'Tags for conditional configuration (one for each --ftag)'
+      })
+      .option('flows', {
+        type: 'string',
+        alias: 'flow',
+        describe: 'Path to flows file'
+      })
+      .option('build', {
+        type: 'boolean',
+        default: true,
+        describe: 'Build before playing (--no-build plays what was built last)'
+      });
+  },
+  handler: async (argv) => {
+    let exitCode = 1;
+    try {
+      const context = await createContext({ ...argv, mode: 'build' }, { build: argv.build });
+
+      if (argv.build) {
+        const builder = new Builder(context);
+        await builder.init();
+        await builder.build();
+      }
+
+      const { projectDir } = context;
+      if (!fs.existsSync(path.join(projectDir, 'play', 'index.js'))) {
+        const said = context.project?.projectFileParsed?.features?.play;
+        const off = said === false || said?.enabled === false;
+        console.error(off
+          ? 'The player is left out of this project: features: play: false in its project file.'
+          : argv.build
+            ? 'The flows file has no play list. Write one under $play: steps: with screen, type, click ...'
+            : 'Nothing to play: the project was not built with a play list. Run fnet play without --no-build.');
+        process.exit(1);
+      }
+
+      const subprocess = spawn('bun', ['run', 'play', '--', ...(argv.lists || [])], {
+        cwd: projectDir,
+        stdio: 'inherit',
+        shell: false
+      });
+
+      exitCode = await new Promise((resolve) => subprocess.on('close', (code) => resolve(code ?? 1)));
+    } catch (error) {
+      console.error('Play failed!', error.message);
+    }
+    process.exit(exitCode);
+  }
+};
+
+export default command;

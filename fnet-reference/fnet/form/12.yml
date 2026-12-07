@@ -33,28 +33,29 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0, @fnet/form-fields 0.1.1 and
       @fnet/form-auto-complete 0.2.20 or later.
-  play:
-    entry: library
-    steps:
-      - screen: "How can we reach you? | First name | * | Email | * | OK | press Enter ↵"
-      - type: Ada
-        into: "input[name=first]"
-      - type: ada
-        into: "input[name=email]"
-      - click: OK
-      - screen: "How can we reach you? | First name | * | Email | * | Email: That does not look like an email address. | OK | press Enter ↵"
-      - type: ada@example.com
-        into: "input[name=email]"
-      - click: OK
-      - screen: "Where do you live, Ada? | OK | press Enter ↵"
-      - type: neth
-        into: ".asya-field"
-      - click: Netherlands
-      - click: OK
-      - returns:
-          first: Ada
-          email: ada@example.com
-          country: nl
+
+$play:
+  entry: library
+  steps:
+    - screen: "How can we reach you? | First name | * | Email | * | OK | press Enter ↵"
+    - type: Ada
+      into: "input[name=first]"
+    - type: ada
+      into: "input[name=email]"
+    - click: OK
+    - screen: "How can we reach you? | First name | * | Email | * | Email: That does not look like an email address. | OK | press Enter ↵"
+    - type: ada@example.com
+      into: "input[name=email]"
+    - click: OK
+    - screen: "Where do you live, Ada? | OK | press Enter ↵"
+    - type: neth
+      into: ".asya-field"
+    - click: Netherlands
+    - click: OK
+    - returns:
+        first: Ada
+        email: ada@example.com
+        country: nl
 
 main:
   steps:

@@ -1,28 +1,27 @@
 # P19: P18 in a pane, beside a second pane (two mounted functions on one form).
-$meta:
-  play:
-    entry: library
-    steps:
-      - type: k1
-        into: "[data-pane=b] .asya-field"
-      - click: "[data-pane=b] button:not(.asya-back)"
-      - click: Skip
-      - type: a2
-        into: "[data-pane=a] .asya-field"
-      - click: "[data-pane=a] button:not(.asya-back)"
-      - type: b2
-        into: "[data-pane=a] .asya-field"
-      - click: "[data-pane=a] button:not(.asya-back)"
-      - screen: "Anything else? | OK | press Enter ↵"
-      - click: Back
-      - screen: "Pair | A | Welcome | Next | Skip | B | Kay? | OK | press Enter ↵"
-      - click: Next
-      - type: q1
-        into: "[data-pane=a] .asya-field"
-      - click: "[data-pane=a] button:not(.asya-back)"
-      # f2 starts at its first screen, going on
-      - screen: "Pair | A | Two A? | OK | press Enter ↵ | B | Kay? | OK | press Enter ↵"
-      - gone: "[data-pane=a] .asya-column[data-arrived='back']"
+$play:
+  entry: library
+  steps:
+    - type: k1
+      into: "[data-pane=b] .asya-field"
+    - click: "[data-pane=b] button:not(.asya-back)"
+    - click: Skip
+    - type: a2
+      into: "[data-pane=a] .asya-field"
+    - click: "[data-pane=a] button:not(.asya-back)"
+    - type: b2
+      into: "[data-pane=a] .asya-field"
+    - click: "[data-pane=a] button:not(.asya-back)"
+    - screen: "Anything else? | OK | press Enter ↵"
+    - click: Back
+    - screen: "Pair | A | Welcome | Next | Skip | B | Kay? | OK | press Enter ↵"
+    - click: Next
+    - type: q1
+      into: "[data-pane=a] .asya-field"
+    - click: "[data-pane=a] button:not(.asya-back)"
+    # f2 starts at its first screen, going on
+    - screen: "Pair | A | Two A? | OK | press Enter ↵ | B | Kay? | OK | press Enter ↵"
+    - gone: "[data-pane=a] .asya-column[data-arrived='back']"
 main:
   features:
     back: true

@@ -16,6 +16,7 @@ import initDependenciesBun from "./api/init-dependencies/bun.js";
 import createApp from "./api/create-app/index.js";
 import createPackageJson from "./api/create-package-json/index.js";
 import createCli from "./api/create-cli/index.js";
+import createPlay, { playListsOf } from "./api/create-play/index.js";
 import createRollup from "./api/create-rollup/index.js";
 import createBuildJs from "./api/create-build-js/index.js";
 import createInputArgs from "./api/create-input-args/index.js";
@@ -67,7 +68,7 @@ import which from './which.js';
 import fnetParseNpmPath from '@flownet/lib-parse-npm-path';
 import os from 'node:os';
 // The top-level keys of a flows file that describe the file; every other key is a flow.
-const RESERVED_FLOW_KEYS = ['$meta', '$project', '$features', '$input', '$output', '$commands'];
+const RESERVED_FLOW_KEYS = ['$meta', '$play', '$project', '$features', '$input', '$output', '$commands'];
 
 // The flows that are entries of the built package (see initEntryFiles).
 const ENTRY_FLOWS = ['main', 'cli', 'app', 'api'];
@@ -244,6 +245,13 @@ class Builder {
 
       await this.initAuth();
       await this.initWorkflow();
+
+      // The play lists of the flows file ($play): with any, the build writes the player.
+      // (features: play: false in the project file leaves the player out.)
+      this.#apiContext.playLists = playListsOf(this.#workflow);
+      if (Object.keys(this.#apiContext.playLists).length > 0 && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
+        this.#atom.doc.features.play = { ...(this.#atom.doc.features.play || {}), enabled: true };
+      }
 
       // await initFeatures(this.#apiContext);
       // await initDependencies(this.#apiContext);
@@ -566,9 +574,11 @@ class Builder {
    */
   transformWorkflow({ workflow }) {
     for (const [flowName, flow] of Object.entries(workflow)) {
+      // `$meta`, `$play` and the other reserved keys describe the file; they are not flows,
+      // whatever they hold, and nothing under them is read as a step.
+      if (RESERVED_FLOW_KEYS.includes(flowName)) continue;
+
       if (flow === null || typeof flow !== 'object') {
-        // `$meta` and the other reserved keys describe the file; they are not flows.
-        if (RESERVED_FLOW_KEYS.includes(flowName)) continue;
         throw new Error(`Flow '${flowName}' must have keys under it, such as steps; check its indentation.`);
       }
 
@@ -1659,6 +1669,7 @@ class Builder {
         await createInputArgs(this.#apiContext);
         await createCli(this.#apiContext);
         await createApp(this.#apiContext);
+        await createPlay(this.#apiContext);
 
         if (project.runtime.type === 'bun')
           await createBuildJs(this.#apiContext);

@@ -112,6 +112,10 @@
     {% if atom.doc.features.app.enabled %}
       ,"app": "bunx serve {{atom.doc.features.app.dir}}/"
     {% endif %}
+
+    {% if atom.doc.features.play.enabled %}
+      ,"play": "bun ./play/index.js"
+    {% endif %}
   },
   "devDependencies": {
     {% for dep in packageDevDependencies %}

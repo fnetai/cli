@@ -39,72 +39,73 @@ $meta:
     - |
       Needs the Flownet CLI after 1.28.0, @fnet/react-app 0.1.28 and
       @fnet/react-layout-asya 0.2.8 or later.
-  play:
-    entry: library
-    steps:
-      - screen: "What is your name? | OK | press Enter ↵"
-      - type: Ada
-        into: .asya-field
-      - click: OK
-      - screen: "Your visit | Which day? | OK | press Enter ↵"
-      - type: Friday
-        into: .asya-field
-      - click: OK
-      - screen: "Your visit | How many of you? | OK | press Enter ↵"
-      - type: "3"
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      # Back into the group: its last question, not its first.
-      - click: Back
-      - screen: "Your visit | How many of you? | OK | press Enter ↵"
-      - field: "3"
-        of: .asya-field
-      - there: ".asya .asya .asya-column[data-arrived='back']"
-      - gone: ".asya .asya .asya-back"
-      - click: Back
-      - screen: "Your visit | Which day? | OK | press Enter ↵"
-      - field: Friday
-        of: .asya-field
-      # From the first question the arrow leads out of the group.
-      - click: Back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - field: Ada
-        of: .asya-field
-      # Going on, the group starts at its first question.
-      - click: OK
-      - screen: "Your visit | Which day? | OK | press Enter ↵"
-      - field: Friday
-        of: .asya-field
-      - click: OK
-      - screen: "Your visit | How many of you? | OK | press Enter ↵"
-      - type: "4"
-        into: .asya-field
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      # The back of the browser goes the same way.
-      - browser: back
-      - screen: "Your visit | How many of you? | OK | press Enter ↵"
-      - field: "4"
-        of: .asya-field
-      - browser: back
-      - screen: "Your visit | Which day? | OK | press Enter ↵"
-      - browser: back
-      - screen: "What is your name? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Your visit | Which day? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Your visit | How many of you? | OK | press Enter ↵"
-      - click: OK
-      - screen: "Anything else? | OK | press Enter ↵"
-      - type: "No"
-        into: .asya-field
-      - click: OK
-      - returns:
-          name: Ada
-          day: Friday
-          people: "4"
-          more: "No"
+
+$play:
+  entry: library
+  steps:
+    - screen: "What is your name? | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Your visit | Which day? | OK | press Enter ↵"
+    - type: Friday
+      into: .asya-field
+    - click: OK
+    - screen: "Your visit | How many of you? | OK | press Enter ↵"
+    - type: "3"
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    # Back into the group: its last question, not its first.
+    - click: Back
+    - screen: "Your visit | How many of you? | OK | press Enter ↵"
+    - field: "3"
+      of: .asya-field
+    - there: ".asya .asya .asya-column[data-arrived='back']"
+    - gone: ".asya .asya .asya-back"
+    - click: Back
+    - screen: "Your visit | Which day? | OK | press Enter ↵"
+    - field: Friday
+      of: .asya-field
+    # From the first question the arrow leads out of the group.
+    - click: Back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - field: Ada
+      of: .asya-field
+    # Going on, the group starts at its first question.
+    - click: OK
+    - screen: "Your visit | Which day? | OK | press Enter ↵"
+    - field: Friday
+      of: .asya-field
+    - click: OK
+    - screen: "Your visit | How many of you? | OK | press Enter ↵"
+    - type: "4"
+      into: .asya-field
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    # The back of the browser goes the same way.
+    - browser: back
+    - screen: "Your visit | How many of you? | OK | press Enter ↵"
+    - field: "4"
+      of: .asya-field
+    - browser: back
+    - screen: "Your visit | Which day? | OK | press Enter ↵"
+    - browser: back
+    - screen: "What is your name? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Your visit | Which day? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Your visit | How many of you? | OK | press Enter ↵"
+    - click: OK
+    - screen: "Anything else? | OK | press Enter ↵"
+    - type: "No"
+      into: .asya-field
+    - click: OK
+    - returns:
+        name: Ada
+        day: Friday
+        people: "4"
+        more: "No"
 
 main:
   features:

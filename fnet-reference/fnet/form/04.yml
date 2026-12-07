@@ -21,13 +21,14 @@ $meta:
       Here the button Rename calls f::setTitle with a new title. The form
       stays on the screen and shows the new title; the step still waits.
       Finish has no action, so it lets the flow go on.
-  play:
-    steps:
-      - screen: "A title | Rename | Finish"
-      - click: Rename
-      - screen: "Renamed by a step | Rename | Finish"
-      - click: Finish
-      - screen: "Done"
+
+$play:
+  steps:
+    - screen: "A title | Rename | Finish"
+    - click: Rename
+    - screen: "Renamed by a step | Rename | Finish"
+    - click: Finish
+    - screen: "Done"
 
 main:
   steps:

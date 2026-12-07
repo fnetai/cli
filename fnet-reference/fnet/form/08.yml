@@ -26,16 +26,17 @@ $meta:
     - |
       Until the Flownet CLI 1.28.0 such an error was not caught and the
       flow did not end.
-  play:
-    entry: library
-    steps:
-      - screen: "Your name? | Send | Skip"
-      - click: Skip
-      - screen: "Again? | Send | Skip"
-      - click: Skip
-      - returns:
-          name: nobody
-          caught: true
+
+$play:
+  entry: library
+  steps:
+    - screen: "Your name? | Send | Skip"
+    - click: Skip
+    - screen: "Again? | Send | Skip"
+    - click: Skip
+    - returns:
+        name: nobody
+        caught: true
 
 main:
   steps:
