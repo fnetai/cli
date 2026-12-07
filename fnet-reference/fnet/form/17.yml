@@ -35,25 +35,40 @@ $meta:
       later.
 
 $play:
-  entry: library
-  steps:
-    - screen: "Your visit | Three short questions. | What should we call you? | OK | press Enter ↵"
-    - type: Ada
-      into: ".asya-field"
-    - click: OK
-    - screen: "Your visit | Three short questions. | How was it, Ada? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
-    - click: "2 of 5"
-    - click: OK
-    - screen: "Your visit | Three short questions. | What went wrong? | OK | Ctrl + Enter ↵"
-    - type: The room was cold.
-      into: ".asya-field"
-    - click: OK
-    - screen: "Thank you, Ada | Done"
-    - click: Done
-    - returns:
-        name: Ada
-        stars: 2
-        wrong: The room was cold.
+  # Two stars: the question about what went wrong is asked.
+  low:
+    entry: library
+    steps:
+      - screen: "Your visit | Three short questions. | What should we call you? | OK | press Enter ↵"
+      - type: Ada
+        into: ".asya-field"
+      - click: OK
+      - screen: "Your visit | Three short questions. | How was it, Ada? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
+      - click: "2 of 5"
+      - click: OK
+      - screen: "Your visit | Three short questions. | What went wrong? | OK | Ctrl + Enter ↵"
+      - type: The room was cold.
+        into: ".asya-field"
+      - click: OK
+      - screen: "Thank you, Ada | Done"
+      - click: Done
+      - returns:
+          name: Ada
+          stars: 2
+          wrong: The room was cold.
+
+  # Five stars: that question is left out, and the answers still reach the flow around.
+  high:
+    entry: library
+    steps:
+      - screen: "Your visit | Three short questions. | What should we call you? | OK | press Enter ↵"
+      - type: Grace
+        into: ".asya-field"
+      - click: OK
+      - screen: "Your visit | Three short questions. | How was it, Grace? | ★ | ★ | ★ | ★ | ★ | OK | press Enter ↵"
+      - click: "5 of 5"
+      - click: OK
+      - screen: "Thank you, Grace | Done"
 
 main:
   steps:
@@ -93,9 +108,11 @@ visit:
             required: true
         result: stars
 
+    # (The last step is not named end: end, stop and none are what next: says to end the
+    # flow, and a step with such a name is never reached by next:. fnetai/cli#79.)
     - good-enough:
         if::e::v.stars >= 3:
-          next: end
+          next: answers
 
     - wrong:
         form: npm:@fnet/form-text
@@ -105,7 +122,7 @@ visit:
             multiline: true
         result: wrong
 
-    - end:
+    - answers:
         return:
           name: v::name
           stars: v::stars
