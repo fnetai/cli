@@ -7,6 +7,7 @@ $meta:
     - cancel
   queries:
     - How does a Flownet agent receive files?
+    - Can I send a message to a task that is still working?
     - How do I cancel a task of a Flownet agent?
     - What does CancelTask do to the flow of a task?
     - How do the parts of an A2A message become params when they share a name?
@@ -21,6 +22,9 @@ $meta:
       Cancel: a message sent with returnImmediately is answered at once, while
       its task runs on; CancelTask stops its flow (no step starts after it, the
       step that runs ends as it would) and the task is canceled at once.
+      While its flow runs, a task takes no message (the agent refuses one,
+      UnsupportedOperationError); it takes one when its flow asks for one
+      (input-required).
 
 $play:
   entry: a2a
@@ -36,6 +40,10 @@ $play:
     - artifact: { note: for the counter, files: [menu.pdf (application/pdf), note.txt (text/plain)], first: "https://example.com/menu.pdf", second: dHdvIGxhdHRlcw== }
     - send: { skill: brew, data: { seconds: 2 }, background: true }
     - pause: 400
+    # A task that works takes no message until it asks for one.
+    - send: one more, please
+      continue: true
+      refused: true
     - cancel: true
     - state: canceled
 

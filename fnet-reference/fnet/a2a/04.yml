@@ -1,0 +1,162 @@
+$meta:
+  subject: a2a
+  tags:
+    - a2a
+    - agent
+    - skill
+    - prompt
+    - input-required
+    - questions
+  queries:
+    - Can an A2A skill ask the agent that sent the task a question?
+    - How does a prompt step work when the flow runs as an A2A skill?
+    - What is input-required in a Flownet A2A agent?
+    - How does another agent answer the question of my skill?
+    - Can an agent answer a question of a skill with plain text?
+    - What happens when an agent gives an answer that does not fit the question?
+    - How do I cancel a task that waits for an answer?
+  notes:
+    - |
+      A prompt: step asks the terminal when the flow runs in one, the client
+      when the flow is an MCP tool, and the agent that sent the task when the
+      flow is an A2A skill: the same flow. The task needs input
+      (input-required); the message of its status is the question: a text,
+      and the schema of the answer as a data part (application/schema+json).
+    - |
+      The answer is the next message to the same task (its taskId): a data
+      part with the fields of the schema ({ size: large }), or for a question
+      of one field a plain text ("large", "2", "yes", "oat milk, honey"). The
+      flow runs again from the start with the answers it has, until it asks
+      no more; the answers are kept in the metadata of the task. Ask first,
+      then do what changes something: the steps before a question run again
+      for each answer.
+    - |
+      An answer that does not fit the question (not one of the choices, a
+      number that is not one) is asked again, and the message says what is
+      wrong; so is one that its validate refuses. CancelTask ends a task that
+      waits for an answer.
+
+$play:
+  entry: a2a
+  port: 8791
+  steps:
+    - skills: [order]
+    # A whole conversation: each question, answered by data or by a text.
+    - send: { data: {} }
+    - state: input-required
+    - says: Which drink?
+    - schema: { type: object, properties: { drink: { type: string, enum: [latte, cappuccino, tea] } }, required: [drink] }
+    - send: tea
+      continue: true
+    - state: input-required
+    - says: Which size?
+    - send: { data: { size: large } }
+      continue: true
+    - says: How many cups?
+    - schema: { properties: { cups: { type: integer, minimum: 1, default: 1 } } }
+    - send: "9"
+      continue: true
+    - state: input-required
+    - says: "The counter pours at most 4 cups at once.\nHow many cups?"
+    - send: "2"
+      continue: true
+    - says: Anything extra?
+    - send: oat milk, honey
+      continue: true
+    - says: Order 2 large tea with oat milk, honey?
+    - send: "yes"
+      continue: true
+    - state: completed
+    - artifact: { ordered: true, drink: tea, size: large, cups: 2, extras: [oat milk, honey] }
+    - answers: [{ drink: tea }, { size: large }, { cups: 2 }, { extras: [oat milk, honey] }, { ok: true }]
+    # What the message says is not asked; an answer that does not fit is asked again.
+    - send: { data: { drink: latte } }
+    - says: Which size?
+    - send: huge
+      continue: true
+    - state: input-required
+    - says: "That answer does not fit the question: size is one of small, medium, large, not \"huge\".\nWhich size?"
+    - send: { data: { size: small } }
+      continue: true
+    - says: How many cups?
+    # A question with an initial takes it when the answer is empty.
+    - send: { data: {} }
+      continue: true
+    - says: Anything extra?
+    - send: { data: { extras: [] } }
+      continue: true
+    - says: Order 1 small latte?
+    - send: "no"
+      continue: true
+    - state: completed
+    - artifact: { ordered: false, drink: latte, size: small, cups: 1, extras: [] }
+    # A task that waits for an answer is cancelled.
+    - send: { data: { drink: cappuccino } }
+    - state: input-required
+    - cancel: true
+    - state: canceled
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its agent (fnet cli --cli-mode a2a).
+
+order:
+  skill:
+    name: Take an order
+    description: Takes an order for a drink; asks for what it was not told.
+    tags: [coffee, order]
+    examples: ["{ drink: latte }"]
+  params:
+    - drink: ""
+  steps:
+    - which:
+        if::e::!v.drink:
+          prompt:
+            type: select
+            name: drink
+            message: Which drink?
+            choices: [latte, cappuccino, tea]
+          result: picked
+
+    - size:
+        prompt:
+          type: select
+          name: size
+          message: Which size?
+          choices: [small, medium, large]
+        result: sized
+
+    - count:
+        prompt:
+          type: numeral
+          name: cups
+          message: How many cups?
+          min: 1
+          float: false
+          initial: 1
+          validate: "e::(value) => value <= 4 || 'The counter pours at most 4 cups at once.'"
+        result: counted
+
+    - extras:
+        prompt:
+          type: multiselect
+          name: extras
+          message: Anything extra?
+          choices: [oat milk, honey, cinnamon]
+        result: extra
+
+    - sure:
+        prompt:
+          type: confirm
+          name: ok
+          message: "e::'Order ' + v.counted.cups + ' ' + v.sized.size + ' ' + (v.drink || v.picked.drink) + (v.extra.extras.length ? ' with ' + v.extra.extras.join(', ') : '') + '?'"
+        result: sure
+
+    - place:
+        return:
+          ordered: e::v.sure.ok
+          drink: e::v.drink || v.picked.drink
+          size: e::v.sized.size
+          cups: e::v.counted.cups
+          extras: e::v.extra.extras

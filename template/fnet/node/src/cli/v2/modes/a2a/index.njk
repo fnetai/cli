@@ -11,6 +11,11 @@
      are the params of the flow: the texts as text, the data parts as params,
      the files as files. What the flow returns is the artifact of the task,
      and the task is completed; a flow that fails, the task failed.
+   - A prompt: step of a skill asks the agent that sent the task: the task
+     needs input (input-required), its message the question (a text, and the
+     schema of the answer as a data part). The answer is the next message to
+     the task; the flow runs again from the start with the answers it has
+     (kept in the metadata of the task), until it asks no more.
    - The same guards as the MCP server: on a loopback address only local hosts
      and pages, and those the project file names (cli.a2a.hosts, origins).
    ============================================================================ #}
@@ -58,6 +63,7 @@ if (cliMode === 'a2a') {
   // The parts of the protocol, in the shape the SDK keeps them.
   const textPart = (value) => ({ content: { $case: 'text', value }, metadata: undefined, filename: '', mediaType: 'text/plain' });
   const dataPart = (value) => ({ content: { $case: 'data', value }, metadata: undefined, filename: '', mediaType: 'application/json' });
+  const schemaPart = (value) => ({ content: { $case: 'data', value }, metadata: undefined, filename: '', mediaType: 'application/schema+json' });
   const agentMessage = (ctx, parts) => ({ messageId: crypto.randomUUID(), contextId: ctx.contextId, taskId: ctx.taskId, role: Role.ROLE_AGENT, parts, metadata: undefined, extensions: [], referenceTaskIds: [] });
   const status = (state, message) => ({ state, message, timestamp: new Date().toISOString() });
 
@@ -87,18 +93,51 @@ if (cliMode === 'a2a') {
     return params;
   };
 
+  // QUESTIONS. A skill asks its prompt: steps of the agent that sent the task, as a tool asks
+  // its client (the same questions, the same answers).
+  {% include "../questions.njk" %}
+
+  const skillAsker = {
+    secret: 'a skill does not ask the agent that sent the task for one (A2A asks for credentials apart, not in a message).',
+    flat: 'which a skill cannot ask: it asks with the flat fields of a schema',
+    again: 'A skill runs its flow again with each answer'
+  };
+
+  // A message as the reply to a question: the keys of its data parts, and its texts (the field
+  // the data leaves open).
+  const replyOf = (message) => {
+    const content = {};
+    const texts = [];
+    for (const part of message?.parts || []) {
+      const value = part?.content?.value;
+      if (part?.content?.$case === 'text') texts.push(value);
+      else if (part?.content?.$case === 'data' && value !== null && typeof value === 'object' && !Array.isArray(value)) Object.assign(content, value);
+    }
+    return { content, ...(texts.length ? { text: texts.join('\n') } : {}) };
+  };
+
   // What a flow returned, as the parts of the artifact: a text as a text part, anything else as
   // a data part; nothing for nothing.
   const partsOf = (value) => (value === undefined || value === null ? [] : [typeof value === 'string' ? textPart(value) : dataPart(value)]);
 
-  // The runs of the tasks, by task: a cancel stops the flow (no step starts after it).
+  // The runs of the tasks, by task: a cancel stops the flow (no step starts after it). The tasks
+  // at a question, by task: a cancel ends them too.
   const running = new Map();
+  const waitingTasks = new Map();
 
   const executor = {
     async execute(ctx, bus) {
+      // A message to a task whose flow runs is refused before it comes here (see the endpoint);
+      // one that comes as the flow starts stays in the history of the task, and its sender is
+      // answered when the task is over.
+      const busy = running.get(ctx.taskId);
+      if (busy) { await busy.done; return; }
+
       const said = ctx.userMessage?.metadata?.skill ?? ctx.task?.metadata?.skill;
       const skill = said !== undefined ? skills.find((one) => one.card.id === said) : (skills.length === 1 ? skills[0] : undefined);
-      if (!ctx.task) bus.publish(AgentEvent.task({ id: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_SUBMITTED), artifacts: [], history: [ctx.userMessage], metadata: { skill: skill?.card.id } }));
+      // The task first, as a stream of its events starts: a new one, or the task as the message
+      // finds it (an answer to its question).
+      bus.publish(AgentEvent.task(ctx.task ?? { id: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_SUBMITTED), artifacts: [], history: [ctx.userMessage], metadata: { skill: skill?.card.id } }));
       if (!skill) {
         const why = said !== undefined
           ? `The agent has no skill ${JSON.stringify(said)}; its skills: ${skills.map((one) => one.card.id).join(', ')}.`
@@ -107,42 +146,75 @@ if (cliMode === 'a2a') {
         bus.finished();
         return;
       }
+
+      // The answers of the task so far, and the message that answers its question; the params
+      // are those of the message that started the task.
+      // (In the task they are its questions and their answers: { question, answer }.)
+      const known = Array.isArray(ctx.task?.metadata?.answers) ? ctx.task.metadata.answers.map((one) => ({ message: one?.question, action: 'accept', content: one?.answer })) : [];
+      if (ctx.task?.status?.state === TaskState.TASK_STATE_INPUT_REQUIRED) known.push({ message: ctx.task.metadata?.asking, action: 'accept', ...replyOf(ctx.userMessage) });
+      waitingTasks.delete(ctx.taskId);
+      const started = ctx.task ? (ctx.task.history?.[0] ?? ctx.userMessage) : ctx.userMessage;
+
+      const record = () => known.map(({ message, content }) => ({ question: message, answer: content }));
+
       bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_WORKING), metadata: undefined }));
       const controller = new AbortController();
-      running.set(ctx.taskId, { controller, contextId: ctx.contextId });
+      let over;
+      running.set(ctx.taskId, { controller, contextId: ctx.contextId, done: new Promise((done) => { over = done; }) });
+      let asking = false;
       try {
-        const params = paramsOf(ctx.userMessage);
-        log('skill', skill.card.id, JSON.stringify(params));
-        // The engine of the flow, with the signal that stops it.
-        const Engine = class extends skill.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal }); } };
+        const params = paramsOf(started);
+        log('skill', skill.card.id, JSON.stringify(params), known.length ? `(${known.length} answer(s))` : '');
+        const { ask, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker });
+        // The engine of the flow, with the signal that stops it and the asker of its questions.
+        const Engine = class extends skill.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal, ask }); } };
         {% if atom.doc.features.cli.extend === true %}
-        const value = skill.extended ? await runExtended(params, { Engine }) : await new Engine().run(params);
+        const run = skill.extended ? runExtended(params, { Engine }) : new Engine().run(params);
         {% else %}
-        const value = await new Engine().run(params);
+        const run = new Engine().run(params);
         {% endif %}
+        const flow = Promise.resolve(run).then((value) => ({ value }));
+        // A run that is left at a question, and stopped, ends with an error nobody waits for.
+        flow.catch(() => {});
+        const outcome = await Promise.race([flow, waiting.then((question) => ({ question }))]);
         if (controller.signal.aborted) return;
-        const parts = partsOf(value);
+        if (outcome.question) {
+          // The task needs input: the question, and the schema of its answer.
+          controller.abort();
+          asking = true;
+          waitingTasks.set(ctx.taskId, ctx.contextId);
+          const { message, shown, requestedSchema } = outcome.question;
+          log('asks', JSON.stringify(message));
+          bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_INPUT_REQUIRED, agentMessage(ctx, [textPart(shown), schemaPart(requestedSchema)])), metadata: { answers: record(), asking: message } }));
+          return;
+        }
+        const parts = partsOf(outcome.value);
         if (parts.length) {
           bus.publish(AgentEvent.artifactUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, artifact: { artifactId: 'result', name: 'result', description: '', parts, metadata: undefined, extensions: [] }, append: false, lastChunk: true, metadata: undefined }));
         }
-        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_COMPLETED), metadata: undefined }));
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_COMPLETED), metadata: known.length ? { answers: record(), asking: undefined } : undefined }));
       } catch (error) {
         // A cancelled task is over already (cancelTask said so).
         if (controller.signal.aborted) return;
-        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)])), metadata: undefined }));
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)])), metadata: known.length ? { answers: record(), asking: undefined } : undefined }));
       } finally {
         running.delete(ctx.taskId);
+        over();
+        // A task at a question goes on with the next message: the SDK keeps its events open.
+        if (!asking && !controller.signal.aborted) bus.finished();
       }
-      bus.finished();
     },
     // CancelTask: the flow of the task is stopped (no step starts after it; the step that runs
-    // ends as it would), and the task is canceled at once.
+    // ends as it would), or the task at a question is left; the task is canceled at once.
     async cancelTask(taskId, bus) {
       const run = running.get(taskId);
-      if (!run) return;
-      running.delete(taskId);
-      run.controller.abort();
-      bus.publish(AgentEvent.statusUpdate({ taskId, contextId: run.contextId, status: status(TaskState.TASK_STATE_CANCELED), metadata: undefined }));
+      if (run) {
+        running.delete(taskId);
+        run.controller.abort();
+      }
+      const contextId = run?.contextId ?? waitingTasks.get(taskId) ?? '';
+      waitingTasks.delete(taskId);
+      bus.publish(AgentEvent.statusUpdate({ taskId, contextId, status: status(TaskState.TASK_STATE_CANCELED), metadata: undefined }));
       bus.finished();
     }
   };
@@ -197,6 +269,12 @@ if (cliMode === 'a2a') {
         // agent serves the versions its card says: 1.0).
         const version = request.headers.get('a2a-version') || '0.3';
         try { validateVersion(version, card, 'JSONRPC'); } catch (error) { return Response.json(rpcError(id, error)); }
+        // A message to a task whose flow runs: the flow takes a message only when it asks for one
+        // (input-required).
+        const sentTo = body?.params?.message?.taskId ?? body?.params?.message?.task_id;
+        if (['SendMessage', 'SendStreamingMessage'].includes(body?.method) && sentTo && running.has(sentTo)) {
+          return Response.json(rpcError(id, new UnsupportedOperationError(`The task ${sentTo} is working: its flow takes a message only when it asks for one (input-required).`)));
+        }
         const context = new ServerCallContext({ user: new UnauthenticatedUser(), requestedVersion: version });
         let answer;
         try { answer = await rpc.handle(body, context); } catch (error) { return Response.json(rpcError(id, error)); }

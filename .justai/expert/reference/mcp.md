@@ -306,6 +306,9 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
 Reference: `mcp/07.yml` (a question only for what was not given, multiselect, confirm,
 decline), `mcp/08.yml` (several questions in one form, `validate`, unnamed questions).
 
+A skill of the A2A agent of the project asks the same questions of the agent that sent the
+task (`input-required`), with the same forms and answers: `reference/a2a.md`.
+
 ## Progress and cancel
 
 With the SDK v2 (the bun runtime); a server built with the SDK v1 sends no progress and runs

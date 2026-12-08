@@ -11,11 +11,12 @@ summary: |
   The reference for the A2A agent of a Flownet project (Agent2Agent, v1.0). Every flow that
   says `skill:` is a skill of the agent; the command line program serves the agent card and
   the JSON-RPC endpoint (`fnet cli --cli-mode a2a`), on Bun.serve with the official SDK. A
-  message is the params of the flow, what the flow returns is the artifact of the task. This
-  document covers switching it on, the skill of a flow, the agent card, which skill a message
-  goes to, what a message becomes and what a task gives, the server and its guards, playing
-  the agent with `fnet play`, a flow that is a tool and a skill, the BPMN of a skill, and the
-  limits.
+  message is the params of the flow, what the flow returns is the artifact of the task, and a
+  `prompt:` step asks the agent that sent the task (input-required). This document covers
+  switching it on, the skill of a flow, the agent card, which skill a message goes to, what a
+  message becomes and what a task gives, the questions of a skill, the server and its guards,
+  playing the agent with `fnet play`, a flow that is a tool and a skill, the BPMN of a skill,
+  and the limits.
 
 queries:
   # Questions
@@ -29,6 +30,9 @@ queries:
   - "Can a flow be an MCP tool and an A2A skill at once?"
   - "What is the difference between MCP and A2A in Flownet?"
   - "How do I test the A2A agent of a flow?"
+  - "Can an A2A skill ask the agent that sent the task a question?"
+  - "How does another agent answer the question of a skill?"
+  - "What is input-required in a Flownet agent?"
 
   # Noun/keyword phrases
   - "skill: on a flow"
@@ -39,6 +43,8 @@ queries:
   - "metadata.skill"
   - "@a2a-js/sdk"
   - "TASK_STATE_COMPLETED TASK_STATE_FAILED TASK_STATE_REJECTED"
+  - "TASK_STATE_INPUT_REQUIRED"
+  - "application/schema+json"
 
   # Imperative/task forms
   - "Make a flow a skill of an agent"
@@ -54,6 +60,8 @@ queries:
   - "VersionNotSupportedError"
   - "How do I cancel a task of a Flownet agent?"
   - "How does a Flownet agent receive files?"
+  - "That answer does not fit the question"
+  - "is working: its flow takes a message only when it asks for one"
 ---
 
 # The A2A agent of a project
@@ -141,7 +149,8 @@ the same name. Reference: `a2a/03.yml`.
 The task is kept by the agent while it runs (in memory): `GetTask`, `ListTasks`,
 `SendStreamingMessage` and `SubscribeToTask` (SSE, open however long the task is quiet) are
 answered by the SDK. A message to a task that is over is refused
-(`UnsupportedOperationError`), as A2A says.
+(`UnsupportedOperationError`), as A2A says; so is one to a task whose flow runs (`The task
+<id> is working: its flow takes a message only when it asks for one (input-required).`).
 
 **Cancel.** `CancelTask` on a running task stops its flow (no step starts after it; the step
 that runs ends as it would) and the task is canceled at once. A message sent with
@@ -150,6 +159,47 @@ that runs ends as it would) and the task is canceled at once. A message sent wit
 **The version.** The agent serves A2A 1.0. A request says its version with the `A2A-Version`
 header; one that says none is a 0.3 request, as A2A says, and gets `VersionNotSupportedError`
 (-32009) with the versions the agent serves. A body that is not JSON gets `-32700`.
+
+## The questions of a skill
+
+A `prompt:` step asks the terminal when the flow runs in one, the client when the flow is an
+MCP tool (`reference/mcp.md`), and the agent that sent the task when the flow is a skill: the
+same flow, the same questions, the same answers. The flow stops at the question and the task
+needs input:
+
+| The task | Holds |
+| --- | --- |
+| its state | `input-required` |
+| the message of its status | a text part, the question (`Which size?`), and a data part with the schema of the answer (`mediaType: application/schema+json`): flat fields, as `fieldsOf` makes them for MCP |
+| its metadata | `answers`: the questions asked and their answers so far (`[{ question, answer }]`), and `asking`: the question it waits for |
+
+The answer is the next message to the same task (`taskId`, and its `contextId`):
+
+- **a data part** with the fields of the schema: `{ size: large }`; an empty one takes the
+  `initial` of a question that has one;
+- **a text** for the one field the data leaves open: `large` (a choice, in any case), `2` (a
+  number), `yes` / `no`, `oat milk, honey` (a list of choices). A text beside data that fills
+  every field is only words.
+
+The flow runs again from the start, with the params of the message that started the task
+and the answers it has, until it asks no more; then the task is completed (or failed) as
+always, and its metadata keeps the answers. As for a tool: ask first, then do what changes
+something, since the steps before a question run again for each answer; and the questions
+have to be the same each time the flow runs (`PROMPT_CHANGED` fails the task otherwise).
+
+| The answer | The agent |
+| --- | --- |
+| does not fit the question (not a choice, not a number, a required field missing) | asks again: `That answer does not fit the question: size is one of small, medium, large, not "huge".` and the question |
+| is refused by the question's `validate` | asks again: what `validate` said, and the question |
+| fits | goes on |
+
+There is no "decline": an agent that does not want to answer cancels the task (`CancelTask`
+ends a task at a question). A secret (`password`, `invisible`) is not asked (`PROMPT_NOT_ASKED`);
+the question types are those of MCP: `input`, `text`, `numeral`, `number`, `confirm`, `toggle`,
+`select`, `autocomplete`, `multiselect`, `list`, `form`.
+
+A stream (`SendStreamingMessage`) of an answer starts with the task as the answer finds it,
+then `working`, then the next question or the artifact. Reference: `a2a/04.yml`.
 
 ## The server and its guards
 
@@ -196,8 +246,8 @@ that a step of another flow calls has a plain start event too.
 
 ## Limits
 
-- **No questions yet.** A `prompt:` step of a skill does not ask the other agent yet
-  (`input-required` is the next step); keep the questions out of skills for now.
+- **Questions run the flow again.** Each answer replays the flow from its start (as for an
+  MCP tool); a task at a question keeps no run of its flow.
 - **Steps are not streamed.** A stream gives the task, its states and its artifact, not each
   step.
 - **JSON-RPC only**, protocol 1.0: the HTTP+JSON and gRPC bindings and the v0.3 clients are not
@@ -209,6 +259,7 @@ that a step of another flow calls has a plain start event too.
 ## Related
 
 - `publish-a-flow-as-an-a2a-agent.md`
+- `let-an-a2a-skill-ask-the-agent.md`
 - `reference/mcp.md`
 - `reference/play.md`
 - `reference/flows.md`

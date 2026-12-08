@@ -243,11 +243,13 @@ card, and sends JSON-RPC messages to it (A2A 1.0).
 | `card: { ... }` | the agent card has these keys with these values (it may have more; a list has as many items, each fitting) |
 | `skills: [a, b]` | the ids of its skills, in order |
 | `skill: { id, ... }` | what the card says of the skill of that id |
-| `send: "text"` or `send: { text, data, skill, files, background }` | sends a message: a text part, a data part, `skill` in its metadata, file parts (`{ name, mediaType, url }` or `{ name, mediaType, text }`), `background: true` for an answer at once while the task runs on; with `continue: true`, to the last task |
+| `send: "text"` or `send: { text, data, skill, files, background }` | sends a message: a text part, a data part, `skill` in its metadata, file parts (`{ name, mediaType, url }` or `{ name, mediaType, text }`), `background: true` for an answer at once while the task runs on; with `continue: true`, to the last task (the answer to its question); with `refused: true` or `refused: "..."`, the agent refuses it (and says this), and the last task stays the last task |
 | `cancel: true` | cancels the last task |
 | `pause: 400` | waits so many milliseconds |
 | `state: completed` | the state of the last task: `submitted`, `working`, `input-required`, `completed`, `failed`, `canceled`, `rejected` |
-| `says: "..."` | the text of the message of the agent in the status of the last task |
+| `says: "..."` | the text of the message of the agent in the status of the last task (its question, when it is `input-required`) |
+| `schema: { ... }` | the schema of the answer the agent asks for (the `application/schema+json` data part of its message), as `card:` fits |
+| `answers: [{ size: large }, ...]` | the answers the last task was given, in order (its metadata) |
 | `artifact: <value>` | the artifact of the last task: the data of its part, or its text |
 | `refuses: { origin }` or `{ host }` | the agent refuses (403) a request from this page or host |
 
@@ -306,4 +308,4 @@ Every form flow of `fnet-reference` in `fnetai/cli` has a list (`fnet/form/01.ym
 `38.yml`, `fnet/flow/05.yml` and `06.yml`), played with `fnet play --ftag form-01`. A
 project with four named lists and a server is `fnetai/damage-report`. The MCP servers of the `mcp`
 category (`fnet/mcp/01.yml` to `09.yml`) are played with `frun mcp`, the agents of the `a2a`
-category (`fnet/a2a/01.yml` to `03.yml`) with `frun a2a`.
+category (`fnet/a2a/01.yml` to `04.yml`) with `frun a2a`.
