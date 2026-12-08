@@ -1,0 +1,141 @@
+$meta:
+  subject: a2a
+  tags:
+    - a2a
+    - agent
+    - routing
+    - front-desk
+    - skill
+  queries:
+    - How does a Flownet agent route a message that names no skill?
+    - Can I write the routing of an A2A agent as a flow?
+    - What is agent on a flow?
+    - Can another agent talk to my agent in plain words, without naming a skill?
+    - Can the router of an agent ask which skill is meant?
+  notes:
+    - |
+      A flow that says agent: is the front desk of the agent: every message
+      that names no skill goes to it. It routes the message with a step that
+      calls a skill (call: order), answers it itself, or asks: the same flow
+      as any other, its questions, steps and cancel those of a skill. A
+      message that names a skill (metadata.skill) still goes straight to it.
+    - |
+      The front desk is not a skill: it is not on the card (unless it says
+      skill: too). What agent: says is the description of the agent on the
+      card when the project file gives none (cli.a2a.description). An agent
+      has at most one front desk.
+    - |
+      A question of a skill the desk called is the question of the task; the
+      answer runs the desk again from the start, which routes the message the
+      same way and comes to the question with its answer. Each flow decides
+      for its own steps: menu says steps: false, and shows none also when the
+      desk calls it.
+
+$play:
+  entry: a2a
+  port: 8791
+  steps:
+    # The front desk is not a skill.
+    - skills: [order, menu]
+    # Words that say what is wanted: the desk calls the skill.
+    - send: { text: "A latte, please", stream: true }
+    # The steps of the desk, then those of the skill it called.
+    - reported: [/desk/read, /desk/ask, /desk/menu, /desk/order, /order/which, /order/size]
+    - state: input-required
+    - says: Which size?
+    - send: large
+      continue: true
+    - state: completed
+    - artifact: { drink: latte, size: large }
+    # menu says steps: false: the stream shows the steps of the desk, none of the menu.
+    - send: { text: What does it cost?, stream: true }
+    # (The step of a true if:: is named by its condition: fnetai/cli#113.)
+    - reported: [/desk/read, /desk/ask, /desk/menu, "/desk/menu/e::(v.wants || v.picked.wants) === 'menu'"]
+    - state: completed
+    - artifact: { latte: 4.5, cappuccino: 4, tea: 3 }
+    # Words that do not: the desk asks, then the skill asks.
+    - send: Hello
+    - state: input-required
+    - says: Would you like to order, or see the menu?
+    - send: order
+      continue: true
+    - says: Which drink?
+    - send: tea
+      continue: true
+    - says: Which size?
+    - send: small
+      continue: true
+    - state: completed
+    - artifact: { drink: tea, size: small }
+    - answers: [{ wants: order }, { drink: tea }, { size: small }]
+    # A message that names a skill goes straight to it.
+    - send: { text: Hello, skill: menu }
+    - state: completed
+    - artifact: { latte: 4.5, cappuccino: 4, tea: 3 }
+    - send: { text: Hello, skill: tea }
+    - state: rejected
+    - says: "The agent has no skill \"tea\"; its skills: order, menu."
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its agent (fnet cli --cli-mode a2a).
+
+desk:
+  agent: The café counter; say what you would like, in words.
+  params:
+    - text: ""
+  steps:
+    - read:
+        assign:
+          - wants: "e::/menu|price|cost/i.test(v.text) ? 'menu' : (/latte|cappuccino|tea|coffee/i.test(v.text) ? 'order' : '')"
+    - ask:
+        if::e::!v.wants:
+          prompt:
+            type: select
+            name: wants
+            message: Would you like to order, or see the menu?
+            choices: [order, menu]
+          result: picked
+    - menu:
+        if::e::(v.wants || v.picked.wants) === 'menu':
+          call: menu
+          return: e::result?.value
+    - order:
+        call: order
+        args:
+          drink: "e::(v.text.match(/latte|cappuccino|tea/i) || [''])[0].toLowerCase()"
+        return: e::result?.value
+
+order:
+  skill: Takes an order for a drink; asks for what it was not told.
+  params:
+    - drink: ""
+  steps:
+    - which:
+        if::e::!v.drink:
+          prompt:
+            type: select
+            name: drink
+            message: Which drink?
+            choices: [latte, cappuccino, tea]
+          result: picked
+    - size:
+        prompt:
+          type: select
+          name: size
+          message: Which size?
+          choices: [small, large]
+        result: sized
+    - place:
+        return:
+          drink: e::v.drink || v.picked.drink
+          size: e::v.sized.size
+
+menu:
+  skill:
+    description: The menu, with prices.
+    steps: false
+  steps:
+    - list:
+        return: { latte: 4.5, cappuccino: 4, tea: 3 }

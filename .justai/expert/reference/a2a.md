@@ -12,10 +12,11 @@ summary: |
   says `skill:` is a skill of the agent; the command line program serves the agent card and
   the JSON-RPC endpoint (`fnet cli --cli-mode a2a`), on Bun.serve with the official SDK. A
   message is the params of the flow, what the flow returns is the artifact of the task, a
-  `prompt:` step asks the agent that sent the task (input-required), and each step the flow
-  starts is the status of its task (working, at that step). This document covers switching it
+  `prompt:` step asks the agent that sent the task (input-required), each step the flow
+  starts is the status of its task (working, at that step), and a flow that says `agent:`
+  takes the messages that name no skill (the front desk). This document covers switching it
   on, the skill of a flow, the agent card, which skill a message goes to, what a message
-  becomes and what a task gives, the questions of a skill, the steps of a skill, the server and
+  becomes and what a task gives, the front desk, the questions of a skill, the steps of a skill, the server and
   its guards, playing the agent with `fnet play`, a flow that is a tool and a skill, the BPMN
   of a skill, and the limits.
 
@@ -37,6 +38,8 @@ queries:
   - "Can another agent follow the steps of my skill as it works?"
   - "How does a Flownet agent report progress over A2A?"
   - "Are the steps of a flow in the history of an A2A task?"
+  - "How does a Flownet agent route a message that names no skill?"
+  - "What is agent: on a flow?"
 
   # Noun/keyword phrases
   - "skill: on a flow"
@@ -50,6 +53,8 @@ queries:
   - "TASK_STATE_INPUT_REQUIRED"
   - "application/schema+json"
   - "metadata.step"
+  - "agent: on a flow"
+  - "front desk of an agent"
   - "TASK_STATE_WORKING"
 
   # Imperative/task forms
@@ -78,8 +83,8 @@ Flownet project can be both: its flows that say `tool:` are the tools of its MCP
 
 ## Switching it on
 
-A flow that says `skill:` switches the A2A mode of the command line program on; `cli.a2a:
-false` keeps it off. It needs the bun runtime (a project on the node runtime builds with a
+A flow that says `skill:` (or `agent:`, the front desk) switches the A2A mode of the command
+line program on; `cli.a2a: false` keeps it off. It needs the bun runtime (a project on the node runtime builds with a
 warning and no agent). The build adds `@a2a-js/sdk` to the workspace.
 
 ```bash
@@ -116,7 +121,8 @@ Reference: `a2a/01.yml`.
 ## The agent card
 
 `GET /.well-known/agent-card.json`. Its name is `cli.a2a.name` (else the title or the name of
-the project), its description `cli.a2a.description` (else the project's), its version the
+the project), its description `cli.a2a.description` (else what the front desk says, `agent: <text>`; else
+the project's), its version the
 project's; `cli.a2a.provider` (`{ organization, url }`) names who offers it. One interface:
 JSON-RPC at `/a2a` (`cli.a2a.path`), protocol version 1.0. Its address is `cli.a2a.url` when
 the agent is served behind another (a proxy, a domain); else the address it is bound to; on
@@ -127,12 +133,65 @@ offered.
 ## Which skill a message is for
 
 A2A does not say; the agent decides. A Flownet agent:
-- with one skill, gives it every message;
-- with several, reads `skill` from the metadata of the message (`metadata: { skill: price }`);
-  a message that names none, or one the agent does not have, is **rejected**, and the agent
-  says why (`The agent has no skill "brew"; its skills: price, quote.`).
+- gives a message that names a skill (`metadata: { skill: price }`) to that skill; one that
+  names a skill the agent does not have is **rejected**, and the agent says why (`The agent
+  has no skill "brew"; its skills: price, quote.`);
+- gives a message that names none to its **front desk**, the flow that says `agent:` (below);
+- without a front desk: with one skill, gives it every message; with several, rejects a
+  message that names none (`The agent has several skills; say which one ...`).
 
-Reference: `a2a/02.yml`.
+The task keeps where it went: an answer to its question goes to the same flow, whatever its
+metadata says. Reference: `a2a/02.yml`.
+
+## The front desk
+
+A flow that says `agent:` takes every message that names no skill: another agent can talk to
+the agent in its own words, and the flow decides. It is a flow like any other: it reads the
+message (its params, as for a skill), and routes it with a step that calls a skill (`call:
+order`), answers it itself, or asks.
+
+```yaml
+desk:
+  agent: The café counter; say what you would like, in words.
+  params:
+    - text: ""
+  steps:
+    - read:
+        assign:
+          - wants: "e::/menu|price/i.test(v.text) ? 'menu' : (/latte|tea/i.test(v.text) ? 'order' : '')"
+    - ask:
+        if::e::!v.wants:
+          prompt: { type: select, name: wants, message: Would you like to order, or see the menu?, choices: [order, menu] }
+          result: picked
+    - menu:
+        if::e::(v.wants || v.picked.wants) === 'menu':
+          call: menu
+          return: e::result?.value
+    - order:
+        call: order
+        return: e::result?.value
+```
+
+| `agent:` | Meaning |
+| --- | --- |
+| `true` | the flow is the front desk |
+| a text | ... and this is what the agent does: the description of the card, unless `cli.a2a.description` gives one (it comes before the description of the project) |
+| `{ description, steps }` | the same; `steps: false`: the desk shows no step of its own |
+
+- **Not a skill.** The front desk is not on the card, unless it says `skill:` too (then a
+  message that names that skill runs it as a skill, one that names none as the desk).
+- **One.** Two flows that say `agent:` stop the build.
+- **Questions, steps, cancel** are those of a skill. A question of a skill the desk called is
+  the question of the task; the answer runs the desk again from the start, which routes the
+  message the same way and comes to the question with its answer. The stream shows the steps
+  of the desk, then those of the skill it called (`/desk/order`, `/order/size`). Each flow
+  decides for its own steps: a skill that says `steps: false` shows none also when the desk
+  calls it, and a desk that says it hides only its own (a flow that is both a skill and the
+  desk shows none when either says it).
+- **An agent of a front desk only** (no skill) is an agent too: its card lists no skills.
+
+The routing in the reference is a few words matched. It can be anything a flow can do: a
+table, a node, a model that reads the message. Reference: `a2a/06.yml`.
 
 ## What a message becomes, and what a task gives
 
@@ -278,8 +337,10 @@ played so: `frun a2a`.
 
 A flow that is a skill starts when another agent sends it a message: its start event is a
 message start event named `skill: <id>`, with a message element for each skill
-(`message_skill_x3a_<id>`). A flow that is a tool and a skill has a start event for each; one
-that a step of another flow calls has a plain start event too.
+(`message_skill_x3a_<id>`). The front desk starts when another agent sends a message that names
+no skill: a message start event named `agent: <flow>` (`message_agent_x3a_<flow>`). A flow
+that is a tool and a skill (or the front desk) has a start event for each; one that a step of
+another flow calls has a plain start event too.
 
 ## Limits
 
@@ -299,6 +360,7 @@ that a step of another flow calls has a plain start event too.
 - `publish-a-flow-as-an-a2a-agent.md`
 - `let-an-a2a-skill-ask-the-agent.md`
 - `follow-the-steps-of-an-a2a-skill.md`
+- `route-messages-at-an-a2a-agent.md`
 - `reference/mcp.md`
 - `reference/play.md`
 - `reference/flows.md`
