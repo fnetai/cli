@@ -98,6 +98,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
 | `what-is-in-the-readme-of-a-published-package.md` | the parts of the package readme, and why its file is `README.md` |
 | `ship-files-that-are-not-code-with-the-build.md` | `features.copy`: SQL files, templates and data in `dist/` and in the package, and how the code finds them |
+| `bring-a-style-sheet-with-a-node.md` | `css: true`: the styles inside the code and into the page on load, under both runtimes |
 
 ## The first node
 

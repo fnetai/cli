@@ -8,7 +8,8 @@ export default async function runNpmBuild({ setProgress, context }) {
 
   await setProgress({ message: "Building main project." });
 
-  // Determine which script to run based on dev mode
+  // --dev asks for the development build. (From 1.22.0 up to 1.28.0 the name was worked
+  // out and `build` was run all the same.)
   const scriptName = context.dev ? 'build:dev' : 'build';
 
   // Prepare environment variables to isolate node_modules to projectDir
@@ -21,7 +22,7 @@ export default async function runNpmBuild({ setProgress, context }) {
   env.PATH = `${path.join(projectNodeModules, '.bin')}:${env.PATH || ''}`;
 
   await new Promise((resolve, reject) => {
-    const createProcess = spawn(which('bun')? 'bun':'npm', ['run', 'build'], {
+    const createProcess = spawn(which('bun')? 'bun':'npm', ['run', scriptName], {
       stdio: 'inherit',
       shell: false,
       cwd: projectDir,
@@ -33,7 +34,7 @@ export default async function runNpmBuild({ setProgress, context }) {
       if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`bun run build exited with code ${code}`));
+        reject(new Error(`bun run ${scriptName} exited with code ${code}`));
       }
     });
   });

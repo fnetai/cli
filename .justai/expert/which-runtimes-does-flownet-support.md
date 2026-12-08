@@ -56,23 +56,35 @@ features:
 
 ## What a node and a bun build give
 
-The same project gives the same library and program under both, and types that say the
-same. Three things differ in the package:
+The same project gives the same library and program under both, types that say the same
+and a page that looks the same. What differs in the package:
 
 | | node runtime | bun runtime |
 | --- | --- | --- |
 | The library | ES module and CommonJS (`dist/default/esm`, `dist/default/cjs`) | ES module only |
 | `exports` in package.json | `import` and `require` | `import` only |
 | Types (`dts: true`) | one file | the entry and the declarations it reaches, in their folders |
+| Styles (`css: true`) | in the code, as written; `.scss` compiled | in the code, as written; `.css` only (`bring-a-style-sheet-with-a-node.md`) |
 
 A package built with the bun runtime is loaded with `import`. Its package.json names only
 what the build wrote; up to 1.28.0 it also named a CommonJS file and a types file that were
 not there (fnetai/cli#92, #48).
 
+Both build for production unless the build is asked for development (`fnode build --dev`):
+the page of an app carries the production builds of the packages in it. In the built code
+`process.env.NODE_ENV`, written with a dot, is that word and not what the environment says
+when the code runs; `process.env["NODE_ENV"]` is read when it runs.
+
+Up to 1.28.0 the bun build did not say which it was: the page of a React app carried
+React's development build, several times the size, and code of the Core read
+`process.env.NODE_ENV` from the environment. And from 1.22.0 up to 1.28.0 `--dev` ran the
+same build as without it, under both runtimes.
+
 ## Related
 
 - `how-does-a-node-give-its-types-to-typescript.md`
 - `ship-files-that-are-not-code-with-the-build.md`
+- `bring-a-style-sheet-with-a-node.md`
 - `keep-a-javascript-and-a-python-core-in-one-node.md`
 - `what-is-a-reference-core.md`
 - `what-is-the-project-file-fnode-yml-or-fnet-yml.md`
