@@ -55,6 +55,11 @@ export default async function initDependenciesBun(apiContext) {
       }
     }
 
+    // The A2A agent: the SDK of the protocol, served on Bun.serve (no web framework).
+    if (atom.doc.features.cli.a2a && atom.doc.features.cli.a2a.enabled === true) {
+      packageDependencies.push({ package: "@a2a-js/sdk", version: "^1.3" });
+    }
+
     // HTTP mode uses Node.js built-in http module, no additional dependencies needed
   }
 

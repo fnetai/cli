@@ -1,0 +1,82 @@
+$meta:
+  subject: a2a
+  tags:
+    - a2a
+    - agent
+    - skill
+    - agent-card
+  queries:
+    - How do I publish a flow as an A2A agent?
+    - What is skill on a flow?
+    - How does another agent call my flow with A2A?
+    - Where is the agent card of a Flownet project?
+    - What does an A2A message become in a flow?
+  notes:
+    - |
+      The café counter as an A2A agent (Agent2Agent). A flow that says skill:
+      is a skill of the agent of the project; what follows skill: is what it
+      does. The project file needs nothing: a flow that is a skill switches the
+      A2A mode on (the bun runtime). fnet cli --cli-mode a2a --cli-port 8791
+      serves the agent card at /.well-known/agent-card.json and the JSON-RPC
+      endpoint at /a2a (A2A v1.0).
+    - |
+      A message is the params of the flow: its text parts as text, the keys of
+      its data parts as params, its files as files. What the flow returns is
+      the artifact of the task, and the task is completed. A flow that fails
+      fails the task, and the agent says why.
+    - |
+      With one skill every message goes to it. On a loopback address the agent
+      answers only local hosts and pages (403 for another Host or Origin).
+
+$play:
+  entry: a2a
+  port: 8791
+  steps:
+    - card: { name: fnet-reference, supportedInterfaces: [{ protocolBinding: JSONRPC, protocolVersion: "1.0" }] }
+    - skills: [quote]
+    - skill: { id: quote, name: Quote an order, tags: [coffee, price] }
+    - send:
+        data: { items: [latte, croissant, latte] }
+    - state: completed
+    - artifact: { lines: [{ item: latte, count: 2, price: 9 }, { item: croissant, count: 1, price: 3 }], total: 12 }
+    - send:
+        data: { items: [latte, matcha] }
+    - state: failed
+    - says: "Error: The counter has no matcha"
+    - refuses: { origin: "https://evil.example" }
+    - refuses: { host: "evil.example" }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its agent (fnet cli --cli-mode a2a).
+
+quote:
+  skill:
+    name: Quote an order
+    description: Prices an order at the café counter.
+    tags: [coffee, price]
+    examples: ["{ items: [latte, croissant] }"]
+  params:
+    - items: []
+  steps:
+    - menu:
+        assign:
+          - prices: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+          - unknown: e::v.items.filter(item => !(item in v.prices))
+
+    - check:
+        if::e::v.unknown.length > 0:
+          raise: e::'The counter has no ' + v.unknown.join(', ')
+
+    - quote:
+        assign:
+          - names: e::[...new Set(v.items)]
+          - lines: |
+              e::v.names.map(item => {
+                const count = v.items.filter(one => one === item).length;
+                return { item, count, price: count * v.prices[item] };
+              })
+
+    - done:
+        return: "e::({ lines: v.lines, total: v.lines.reduce((sum, line) => sum + line.price, 0) })"

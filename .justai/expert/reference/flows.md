@@ -266,7 +266,8 @@ required (cli and app are optional).` Before 1.28.0 the bundler failed instead, 
 
 A flow has `params` (its inputs) and `steps`. With `enabled: false` the flow is left out of the
 build. With `tool:` it is a tool of the MCP server of the project, named after
-the flow, its params the input schema of the tool (`reference/mcp.md`, `mcp/02.yml`).
+the flow, its params the input schema of the tool (`reference/mcp.md`, `mcp/02.yml`). With
+`skill:` it is a skill of the A2A agent of the project (`reference/a2a.md`, `a2a/01.yml`).
 
 ## Params
 

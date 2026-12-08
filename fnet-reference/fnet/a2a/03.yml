@@ -1,0 +1,70 @@
+$meta:
+  subject: a2a
+  tags:
+    - a2a
+    - agent
+    - files
+    - cancel
+  queries:
+    - How does a Flownet agent receive files?
+    - How do I cancel a task of a Flownet agent?
+    - What does CancelTask do to the flow of a task?
+    - How do the parts of an A2A message become params when they share a name?
+  notes:
+    - |
+      Files: the file parts of a message are the files param of the flow, a
+      list of { name, mediaType, url } for a file named by its address, or
+      { name, mediaType, bytes } (base64) for a file sent in the message.
+      The text parts are text, other data is data (a list); these three take
+      the place of a data key of the same name.
+    - |
+      Cancel: a message sent with returnImmediately is answered at once, while
+      its task runs on; CancelTask stops its flow (no step starts after it, the
+      step that runs ends as it would) and the task is canceled at once.
+
+$play:
+  entry: a2a
+  port: 8791
+  steps:
+    - send:
+        skill: labels
+        text: for the counter
+        files:
+          - { name: menu.pdf, mediaType: application/pdf, url: "https://example.com/menu.pdf" }
+          - { name: note.txt, mediaType: text/plain, text: two lattes }
+    - state: completed
+    - artifact: { note: for the counter, files: [menu.pdf (application/pdf), note.txt (text/plain)], first: "https://example.com/menu.pdf", second: dHdvIGxhdHRlcw== }
+    - send: { skill: brew, data: { seconds: 2 }, background: true }
+    - pause: 400
+    - cancel: true
+    - state: canceled
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its agent (fnet cli --cli-mode a2a).
+
+labels:
+  skill: Lists the files of a message.
+  params:
+    - text: ""
+    - files: []
+  steps:
+    - done:
+        return:
+          note: v::text
+          files: e::v.files.map(file => file.name + ' (' + file.mediaType + ')')
+          first: e::v.files[0].url
+          second: e::v.files[1].bytes
+
+brew:
+  skill: Brews a coffee; takes as many seconds as it is told.
+  params:
+    - seconds: 1
+  steps:
+    - brew:
+        sleep: e::v.seconds * 1000
+        assign:
+          - brewed: true
+    - serve:
+        return: { cup: ready }

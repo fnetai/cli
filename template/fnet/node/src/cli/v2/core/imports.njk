@@ -17,9 +17,9 @@ import { default as Engine } from '../default/{{atom.doc.features.cli_default_en
 {% if atom.doc.features.cli.extend===true %}
 import { default as runExtended } from '../../../cli/index.js';
 {% endif %}
-{# The flows that are tools of the MCP server: each runs from an entry of its own. #}
-{% if atom.doc.features.cli.mcp.enabled === true %}{% for tool in atom.doc.features.mcp_tools %}
-import { default as {{ tool.module }} } from '../default/{{ tool.entryFile }}';
+{# The flows that are tools of the MCP server or skills of the A2A agent: each from an entry of its own. #}
+{% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.a2a.enabled === true %}{% for offered in atom.doc.features.offered_entries %}
+import { default as {{ offered.module }} } from '../default/{{ offered.entryFile }}';
 {% endfor %}{% endif %}
 
 {% elif atom.doc.features.project.format==='cjs' %}
@@ -30,8 +30,8 @@ const { default: Engine } = require('../default/{{atom.doc.features.cli_default_
 {% if atom.doc.features.cli.extend===true %}
 const { default: runExtended } = require('../../../cli/index.js');
 {% endif %}
-{% if atom.doc.features.cli.mcp.enabled === true %}{% for tool in atom.doc.features.mcp_tools %}
-const { default: {{ tool.module }} } = require('../default/{{ tool.entryFile }}');
+{% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.a2a.enabled === true %}{% for offered in atom.doc.features.offered_entries %}
+const { default: {{ offered.module }} } = require('../default/{{ offered.entryFile }}');
 {% endfor %}{% endif %}
 
 {% endif %}

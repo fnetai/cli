@@ -220,6 +220,12 @@ t::mcp-07::flows: g::file://./fnet/mcp/07.yml
 t::mcp-08::flows: g::file://./fnet/mcp/08.yml
 t::mcp-09::flows: g::file://./fnet/mcp/09.yml
 
+# A2A: a flow project as an A2A agent; its flows that say skill: are its skills. Each list
+# plays the agent as another agent asks it (entry: a2a): `frun a2a`.
+t::a2a-01::flows: g::file://./fnet/a2a/01.yml
+t::a2a-02::flows: g::file://./fnet/a2a/02.yml
+t::a2a-03::flows: g::file://./fnet/a2a/03.yml
+
 # Probes: flows that try to break one capability, each with the play list that says what must
 # happen. They are not examples (the expert does not read them); they are kept so that a
 # change of the engine can be played against them: `frun probes`.
@@ -483,6 +489,7 @@ commands:
       - frun form-38
       - frun form-39
       - frun mcp
+      - frun a2a
 
   return:
     usage: frun return
@@ -745,6 +752,13 @@ commands:
       - frun mcp-08
       - frun mcp-09
 
+  a2a:
+    usage: frun a2a
+    steps:
+      - frun a2a-01
+      - frun a2a-02
+      - frun a2a-03
+
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
   return-03: frun base --category return --index 03
@@ -942,3 +956,6 @@ commands:
   mcp-07: frun play --category mcp --index 07
   mcp-08: frun play --category mcp --index 08
   mcp-09: frun play --category mcp --index 09
+  a2a-01: frun play --category a2a --index 01
+  a2a-02: frun play --category a2a --index 02
+  a2a-03: frun play --category a2a --index 03

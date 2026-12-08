@@ -1,0 +1,214 @@
+---
+tags:
+  - flownet
+  - a2a
+  - agent
+  - skill
+  - flow
+  - reference
+
+summary: |
+  The reference for the A2A agent of a Flownet project (Agent2Agent, v1.0). Every flow that
+  says `skill:` is a skill of the agent; the command line program serves the agent card and
+  the JSON-RPC endpoint (`fnet cli --cli-mode a2a`), on Bun.serve with the official SDK. A
+  message is the params of the flow, what the flow returns is the artifact of the task. This
+  document covers switching it on, the skill of a flow, the agent card, which skill a message
+  goes to, what a message becomes and what a task gives, the server and its guards, playing
+  the agent with `fnet play`, a flow that is a tool and a skill, the BPMN of a skill, and the
+  limits.
+
+queries:
+  # Questions
+  - "How do I publish a Flownet flow as an A2A agent?"
+  - "What is skill: on a flow?"
+  - "How does another agent call a Flownet flow?"
+  - "Where is the agent card of a Flownet project?"
+  - "What does an A2A message become in a flow?"
+  - "What does the agent give back when the flow returns?"
+  - "How does a Flownet agent know which skill a message is for?"
+  - "Can a flow be an MCP tool and an A2A skill at once?"
+  - "What is the difference between MCP and A2A in Flownet?"
+  - "How do I test the A2A agent of a flow?"
+
+  # Noun/keyword phrases
+  - "skill: on a flow"
+  - "fnet cli --cli-mode a2a"
+  - "/.well-known/agent-card.json"
+  - "SendMessage"
+  - "entry: a2a"
+  - "metadata.skill"
+  - "@a2a-js/sdk"
+  - "TASK_STATE_COMPLETED TASK_STATE_FAILED TASK_STATE_REJECTED"
+
+  # Imperative/task forms
+  - "Make a flow a skill of an agent"
+  - "Serve a project as an A2A agent"
+  - "Route a message to a skill"
+  - "Play an A2A agent"
+
+  # Symptoms
+  - "The agent has several skills; say which one in the metadata of the message"
+  - "The agent has no skill"
+  - "is a skill of an A2A agent, which needs the bun runtime"
+  - "Unknown CLI mode: a2a"
+  - "VersionNotSupportedError"
+  - "How do I cancel a task of a Flownet agent?"
+  - "How does a Flownet agent receive files?"
+---
+
+# The A2A agent of a project
+
+MCP connects an assistant to its tools; A2A (Agent2Agent) connects agents to each other. A
+Flownet project can be both: its flows that say `tool:` are the tools of its MCP server
+(`reference/mcp.md`), its flows that say `skill:` are the skills of its A2A agent.
+
+## Switching it on
+
+A flow that says `skill:` switches the A2A mode of the command line program on; `cli.a2a:
+false` keeps it off. It needs the bun runtime (a project on the node runtime builds with a
+warning and no agent). The build adds `@a2a-js/sdk` to the workspace.
+
+```bash
+fnet cli --cli-mode a2a --cli-port 8791 [--cli-host 127.0.0.1]
+```
+
+## A skill for each flow
+
+```yaml
+quote:
+  skill:
+    name: Quote an order
+    description: Prices an order at the café counter.
+    tags: [coffee, price]
+    examples: ["{ items: [latte, croissant] }"]
+  params:
+    - items: []
+  steps: [...]
+```
+
+| Key | Meaning |
+| --- | --- |
+| `id` | the id of the skill; the name of the flow when not given |
+| `name` | a name for people; the id when not given |
+| `description` | what it does |
+| `tags`, `examples` | words it is found by, and what one may ask it (lists of texts) |
+| `inputModes`, `outputModes` | the media types it takes and gives, when not the agent's |
+
+`skill: true` and `skill: <what it does>` are the short forms, as for `tool:`. Two skills of
+one id stop the build; a key that is not one of these warns (with the one it meant).
+Reference: `a2a/01.yml`.
+
+## The agent card
+
+`GET /.well-known/agent-card.json`. Its name is `cli.a2a.name` (else the title or the name of
+the project), its description `cli.a2a.description` (else the project's), its version the
+project's; `cli.a2a.provider` (`{ organization, url }`) names who offers it. One interface:
+JSON-RPC at `/a2a` (`cli.a2a.path`), protocol version 1.0. Its address is `cli.a2a.url` when
+the agent is served behind another (a proxy, a domain); else the address it is bound to; on
+every address (`0.0.0.0`, the default), the host the client asked for the card by, so that an
+agent on another machine reaches it. The card says it streams; push notifications are not
+offered.
+
+## Which skill a message is for
+
+A2A does not say; the agent decides. A Flownet agent:
+- with one skill, gives it every message;
+- with several, reads `skill` from the metadata of the message (`metadata: { skill: price }`);
+  a message that names none, or one the agent does not have, is **rejected**, and the agent
+  says why (`The agent has no skill "brew"; its skills: price, quote.`).
+
+Reference: `a2a/02.yml`.
+
+## What a message becomes, and what a task gives
+
+| The message | The flow gets |
+| --- | --- |
+| a data part holding an object | its keys, as params (`{ items: [...] }` → `items`) |
+| text parts | `text`: the texts, joined with new lines |
+| file parts | `files`: `{ name, mediaType, url }`, or `{ name, mediaType, bytes }` (base64) for a file sent in the message |
+| a data part holding something else | `data`: a list of such values |
+
+`text`, `files` and `data` are the parts of the message: they take the place of a data key of
+the same name. Reference: `a2a/03.yml`.
+
+| The flow | The task |
+| --- | --- |
+| returns a text | `completed`, with an artifact of one text part |
+| returns anything else (an object, a list, a number) | `completed`, with an artifact of one data part |
+| returns nothing | `completed`, without an artifact |
+| fails | `failed`; the agent says `Error: <message>` in its status |
+
+The task is kept by the agent while it runs (in memory): `GetTask`, `ListTasks`,
+`SendStreamingMessage` and `SubscribeToTask` (SSE, open however long the task is quiet) are
+answered by the SDK. A message to a task that is over is refused
+(`UnsupportedOperationError`), as A2A says.
+
+**Cancel.** `CancelTask` on a running task stops its flow (no step starts after it; the step
+that runs ends as it would) and the task is canceled at once. A message sent with
+`returnImmediately` is answered at once while its task runs on. Reference: `a2a/03.yml`.
+
+**The version.** The agent serves A2A 1.0. A request says its version with the `A2A-Version`
+header; one that says none is a 0.3 request, as A2A says, and gets `VersionNotSupportedError`
+(-32009) with the versions the agent serves. A body that is not JSON gets `-32700`.
+
+## The server and its guards
+
+`Bun.serve`, no web framework. On a loopback address (`127.0.0.1`, `localhost`, `::1`) the
+agent answers only local hosts and pages; a request with another `Host` or `Origin` header
+gets `403`, against DNS rebinding. `cli.a2a.hosts` and `cli.a2a.origins` name more (the host a
+reverse proxy keeps). On every address (`0.0.0.0`, the default) every host is served unless
+they are named.
+
+## A tool and a skill
+
+A flow that says both `tool:` and `skill:` is a tool of the MCP server and a skill of the A2A
+agent of the same project: the same flow for an assistant and for another agent, from one
+entry. Reference: `a2a/02.yml` (its `quote`), played by two named lists, one with
+`entry: mcp` and one with `entry: a2a`.
+
+## Playing the agent
+
+`fnet play` plays a list with `entry: a2a` as another agent: it starts the program with
+`--cli-mode a2a` on `127.0.0.1` and the port of the list (8791 when not given) and sends it
+JSON-RPC messages.
+
+```yaml
+$play:
+  entry: a2a
+  port: 8791
+  steps:
+    - skills: [quote]
+    - send:
+        data: { items: [latte, croissant] }
+    - state: completed
+    - artifact: { lines: [...], total: 7.5 }
+```
+
+`reference/play.md` lists every step. Each flow of the `a2a` category of `fnet-reference` is
+played so: `frun a2a`.
+
+## BPMN
+
+A flow that is a skill starts when another agent sends it a message: its start event is a
+message start event named `skill: <id>`, with a message element for each skill
+(`message_skill_x3a_<id>`). A flow that is a tool and a skill has a start event for each; one
+that a step of another flow calls has a plain start event too.
+
+## Limits
+
+- **No questions yet.** A `prompt:` step of a skill does not ask the other agent yet
+  (`input-required` is the next step); keep the questions out of skills for now.
+- **Steps are not streamed.** A stream gives the task, its states and its artifact, not each
+  step.
+- **JSON-RPC only**, protocol 1.0: the HTTP+JSON and gRPC bindings and the v0.3 clients are not
+  served.
+- **Tasks in memory.** A restart forgets them; no push notifications, no authentication
+  schemes.
+- **The bun runtime only**, and flow projects only (a node is not a skill).
+
+## Related
+
+- `publish-a-flow-as-an-a2a-agent.md`
+- `reference/mcp.md`
+- `reference/play.md`
+- `reference/flows.md`

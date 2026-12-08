@@ -61,6 +61,10 @@ const crypto = require('crypto');
 {% include "./modes/mcp/imports.njk" %}
 {% endif %}
 
+{% if atom.doc.features.cli.a2a.enabled === true %}
+{% include "./modes/a2a/imports.njk" %}
+{% endif %}
+
 {% if atom.doc.features.cli.http.enabled===true %}
 {% include "./modes/http/imports.njk" %}
 {% endif %}
@@ -116,6 +120,15 @@ const run = async () => {
      --------------------------------------------------------------------------
      REST API server using built-in http module
      -------------------------------------------------------------------------- #}
+  {# --------------------------------------------------------------------------
+     A2A MODE
+     --------------------------------------------------------------------------
+     The agent of the project (Agent2Agent): the flows that say skill:
+     -------------------------------------------------------------------------- #}
+  {% if atom.doc.features.cli.a2a.enabled === true %}
+  {% include "./modes/a2a/index.njk" %}
+  {% endif %}
+
   {% if atom.doc.features.cli.http.enabled===true %}
   {% include "./modes/http/index.njk" %}
   {% endif %}
@@ -170,7 +183,7 @@ const run = async () => {
      UNKNOWN MODE HANDLER
      -------------------------------------------------------------------------- #}
   console.error(`Unknown CLI mode: ${cliMode}`);
-  console.error(`Available modes: default{% if atom.doc.features.cli.mcp.enabled === true %}, mcp{% endif %}{% if atom.doc.features.cli.http.enabled===true %}, http{% endif %}{% if atom.doc.features.cli.pipeline.enabled===true %}, pipeline{% endif %}{% if atom.doc.features.cli.websocket.enabled===true %}, websocket{% endif %}{% if atom.doc.features.cli.webhook.enabled===true %}, webhook{% endif %}`);
+  console.error(`Available modes: default{% if atom.doc.features.cli.mcp.enabled === true %}, mcp{% endif %}{% if atom.doc.features.cli.a2a.enabled === true %}, a2a{% endif %}{% if atom.doc.features.cli.http.enabled===true %}, http{% endif %}{% if atom.doc.features.cli.pipeline.enabled===true %}, pipeline{% endif %}{% if atom.doc.features.cli.websocket.enabled===true %}, websocket{% endif %}{% if atom.doc.features.cli.webhook.enabled===true %}, webhook{% endif %}`);
   process.exit(1);
 };
 

@@ -329,6 +329,7 @@ class Builder {
 
       await this.initEntryFiles({ root, features: this.#atom.doc.features });
       this.initTools({ root, features: this.#atom.doc.features });
+      this.initSkills({ root, features: this.#atom.doc.features, runtime: project.runtime.type });
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
       await initFeatures(this.#apiContext);
@@ -1153,6 +1154,105 @@ class Builder {
     }
   }
 
+  /**
+   * The flows that are skills of the A2A agent of the project: every flow that says `skill:`.
+   *
+   *   skill: true                       the flow is a skill, named after it
+   *   skill: Takes an order.            ... and this is what it does
+   *   skill:                            ... or all that can be said of it:
+   *     id: order                       its id (the name of the flow when not given)
+   *     name: Order a drink             a name for people (the id when not given)
+   *     description: Takes an order ... what it does
+   *     tags: [coffee, order]           words it is found by
+   *     examples: [A latte, please]     what one may ask it
+   *     inputModes: [application/json]  what it takes (the agent's when not given)
+   *     outputModes: [application/json] what it gives
+   *
+   * A flow that is a skill gets the entry of a flow that is offered (the one a tool gets, the
+   * same file when it is both). When any flow is a skill, the A2A mode of the command line
+   * program is switched on (`cli.a2a: false` keeps it off); it needs the bun runtime.
+   * @param {Object} root - The tree of the flows.
+   * @param {Object} features - The features of the project file.
+   * @param {string} runtime - The runtime of the project.
+   */
+  initSkills({ root, features, runtime }) {
+    const KEYS = ['id', 'name', 'description', 'tags', 'examples', 'inputModes', 'outputModes'];
+    const skills = [];
+    const texts = (value, what, flow) => {
+      if (value === undefined) return [];
+      if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+        throw new Error(`The ${what} of the skill of flow '${flow.name}' must be a list of texts.`);
+      }
+      return value;
+    };
+
+    for (const flow of root.childs) {
+      const said = flow.definition?.skill;
+      if (said === undefined || said === null || said === false) continue;
+
+      let skill;
+      if (said === true) skill = {};
+      else if (typeof said === 'string') skill = { description: said };
+      else if (typeof said === 'object' && !Array.isArray(said)) skill = { ...said };
+      else {
+        warn(`flow '${flow.name}' has skill: ${JSON.stringify(said)}, which is not read. skill: is true, what the skill does, or a map of ${KEYS.join(', ')}.`);
+        continue;
+      }
+
+      const unknown = Object.keys(skill).filter(key => !KEYS.includes(key));
+      if (unknown.length) {
+        const near = unknown.map(key => closestName(key, KEYS)).filter(Boolean);
+        warn(`the skill of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a skill has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
+      }
+
+      const id = skill.id === undefined ? flow.name : String(skill.id);
+      const same = skills.find(other => other.id === id);
+      if (same) throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the skill '${id}'; give one of them another id (skill: id: ...).`);
+
+      flow.skill = {
+        flow: flow.name,
+        id,
+        // The entry of a flow that is offered: the one its tool has, when it is a tool too.
+        entryFile: flow.tool?.entryFile || `tool_${flow.codeKey}.js`,
+        module: flow.tool?.module || `Skill_${skills.length}`,
+        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
+        // What the agent card says of it, as A2A names it.
+        card: {
+          id,
+          name: skill.name === undefined ? id : String(skill.name),
+          description: skill.description === undefined ? '' : String(skill.description),
+          tags: texts(skill.tags, 'tags', flow),
+          examples: texts(skill.examples, 'examples', flow),
+          inputModes: texts(skill.inputModes, 'inputModes', flow),
+          outputModes: texts(skill.outputModes, 'outputModes', flow),
+        },
+      };
+      skills.push(flow.skill);
+    }
+
+    features.a2a_skills = skills;
+    // The entries the command line program imports: each offered flow once, a tool or a skill.
+    const offered = [...(features.mcp_tools || []), ...skills];
+    features.offered_entries = offered.filter((one, index) => offered.findIndex(other => other.module === one.module) === index).map(one => ({ module: one.module, entryFile: one.entryFile }));
+    if (skills.length === 0) return;
+
+    const cli = features.cli;
+    const a2a = cli?.a2a;
+    if (a2a === false || a2a?.enabled === false) return;
+    if (cli === false || cli?.enabled === false) {
+      warn(`${skills.map(skill => `'${skill.flow}'`).join(', ')} ${skills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent, and the project has no command line program (features: cli is off), which is the agent; nothing serves ${skills.length > 1 ? 'them' : 'it'}.`);
+      return;
+    }
+    if (runtime !== 'bun') {
+      warn(`${skills.map(skill => `'${skill.flow}'`).join(', ')} ${skills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent, which needs the bun runtime; this project runs on ${runtime || 'node'}, so no agent is built.`);
+      // Not even when the project file switches it on: the agent is served by Bun.serve.
+      if (a2a !== null && typeof a2a === 'object') a2a.enabled = false;
+      return;
+    }
+    features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
+    features.cli.a2a = { ...(a2a !== null && typeof a2a === 'object' ? a2a : {}), enabled: true };
+  }
+
   async findNodeFormTarget({ refNode, curNode }) {
     if (!curNode) return;
 
@@ -1510,9 +1610,12 @@ class Builder {
       const projectDir = this.#context.projectDir;
 
       // A flow that is a tool of the MCP server: an entry that runs it, without a page.
-      if (flow.tool) {
+      // A flow that is a tool of the MCP server or a skill of the A2A agent: one entry that runs
+      // it for a client, without a page.
+      const offered = flow.tool || flow.skill;
+      if (offered) {
         const toolRender = template.render({ flow, ui: { package: "@fnet/react-app" }, tool: true });
-        fs.writeFileSync(path.resolve(projectDir, `src/default/${flow.tool.entryFile}`), toolRender, 'utf8');
+        fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
       }
 
       if (!flow.entryFile) continue;

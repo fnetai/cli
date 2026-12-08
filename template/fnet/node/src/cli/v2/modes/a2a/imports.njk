@@ -1,0 +1,13 @@
+{# ============================================================================
+   A2A MODE - IMPORTS
+   ============================================================================
+   @a2a-js/sdk (A2A v1.0): the request handler, the task store and the
+   JSON-RPC transport, served by Bun.serve.
+   ============================================================================ #}
+{% if atom.doc.features.project.format==='esm' %}
+import { DefaultRequestHandler, InMemoryTaskStore, JsonRpcTransportHandler, ServerCallContext, AgentEvent, UnauthenticatedUser, validateVersion } from "@a2a-js/sdk/server";
+import { TaskState, Role } from "@a2a-js/sdk";
+{% elif atom.doc.features.project.format==='cjs' %}
+const { DefaultRequestHandler, InMemoryTaskStore, JsonRpcTransportHandler, ServerCallContext, AgentEvent, UnauthenticatedUser, validateVersion } = require("@a2a-js/sdk/server");
+const { TaskState, Role } = require("@a2a-js/sdk");
+{% endif %}
