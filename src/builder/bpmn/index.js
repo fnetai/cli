@@ -444,6 +444,43 @@ function createVirtualNodes(context) {
   });
 }
 
+// THE END OF A PATH: next: end (stop, none) ends the path at the step. Drawn as an end event
+// after it, named by what it ends: the innermost of a round of a for loop, a branch of a
+// parallel step, or the flow. Ending the flow from inside a group (an if, a steps group, a
+// try) is a terminate end event: in BPMN that is how a path inside a sub-process ends more
+// than that sub-process. (Up to 1.28.0 nothing was drawn: the path stopped with no element,
+// and inside a group the diagram went on to the next step.)
+const ENDS = ['end', 'stop', 'none'];
+function createPathEnds(context) {
+  const { nodes } = context;
+  for (const node of nodes.filter(n => !n.virtual && n.parent && n.context?.transform)) {
+    const word = node.definition?.next;
+    if (!ENDS.includes(word) || node.hasReturn || node.context.next) continue;
+    if ((node.bpmn?.edges?.length || 0) + (node.bpmn?.outside?.length || 0) > 0) continue;
+
+    let ends = 'flow';
+    let insideGroup = false;
+    for (let up = node.parent; up; up = up.parent) {
+      if (up.type === 'for') { ends = 'round'; break; }
+      if (up.type === 'parallel') { ends = 'branch'; break; }
+      if (up.type === 'workflow' || up.type === 'subworkflow') break;
+      insideGroup = true;
+    }
+    const terminate = ends === 'flow' && insideGroup;
+    const v = createVirtualNode({
+      ...context,
+      parent: node.parent,
+      bpmnType: 'bpmn:EndEvent',
+      type: 'path-end',
+      name: `${word}: ${ends}`,
+      location: node.parent.childs.indexOf(node) + 1,
+      definitions: terminate ? [{ type: 'bpmn:TerminateEventDefinition' }] : undefined
+    });
+    node.bpmn.edges = [{ from: node.indexKey, to: v.indexKey, type: 'bpmn:SequenceFlow' }];
+    if (isLogEnabled('bpmn')) bpmnLogger.info(`[PATH-END] ${node.indexKey}: next: ${word} ends the ${ends}${terminate ? ' (terminate)' : ''}`);
+  }
+}
+
 // SIGNALS: signal: <name> and wait: <name> of a step are BPMN signal events of that name.
 // After the step: an intermediate throw event for its signal, then an intermediate catch
 // event for its wait (a step signals, then waits). What went out of the step goes out of
@@ -752,6 +789,7 @@ async function modelA(context) {
   initNodes({ nodes, nodeIndex, root });
 
   createVirtualNodes({ nodes, nodeIndex, root });
+  createPathEnds({ nodes, nodeIndex, root });
   createSignalEvents({ nodes, nodeIndex, root });
 
   // const defaultDiagram = await loadBpmnFile('default');
@@ -841,6 +879,7 @@ async function generateBpmnModelForSingleFlow(context) {
 
   initNodes({ nodes, nodeIndex, root: singleFlowRoot });
   createVirtualNodes({ nodes, nodeIndex, root: singleFlowRoot });
+  createPathEnds({ nodes, nodeIndex, root: singleFlowRoot });
   createSignalEvents({ nodes, nodeIndex, root: singleFlowRoot });
 
   const moddle = new BpmnModdle({
