@@ -36,6 +36,8 @@ queries:
   - "Warning: flows: in fnet.yml is the text, which is not read as a file"
   - "Warning: step has an assign that is not a list"
   - "Warning: step has next, but no step with that name can be reached"
+  - "Warning: the page of this project (dist/app) was not built"
+  - "Browser build cannot require() Node.js builtin"
   - "Warning: step has next: \"end\". That ends the path at this step"
   - "Warning: form shows src/x.js, which holds an empty function and not a form"
   - "Note: created src/x.js for form: x, as no form has that name"
@@ -63,6 +65,7 @@ and 'steps' is ignored. A step does one thing: write the other as a step of its 
 | `step ... has modules next to 'steps'` | modules on a step that does not read them | define them in a step of their own |
 | `step ... has next: "x", but no step with that name can be reached` | a `next` to a step outside its reach | name a step of the same list or of a containing one |
 | `step ... has next: "end". That ends the path at this step; it does not go to the step named "end"` | `next: end` (or `stop`, `none`) where a step within reach has that name: the word ends the path (the flow, a round of a loop, a branch) and does not go to that step | give the step another name and name it in `next` |
+| `the page of this project (dist/app) was not built: ...` | bun runtime: the page could not be built because the code needs what only Node.js has (`Browser build cannot require() Node.js builtin`, as a flow that asks in a terminal does) and nothing in the project asks for a page; the library and the program are built | nothing, or `app: false` to leave the page out without the line. With `app: true`, a page of the project's own or a form step, the build stops instead |
 | `no flows file found (looked at: ...)` | no flows where the CLI looks; an empty `main` is built | create the file, or point `flows:` at it |
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
 | `form: x shows src/x.js, which holds an empty function and not a form` | a form step names a file that an earlier build created for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; when a `call:` names the same file, give the form or the function another name |

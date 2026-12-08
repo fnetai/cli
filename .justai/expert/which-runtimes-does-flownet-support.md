@@ -80,6 +80,25 @@ React's development build, several times the size, and code of the Core read
 `process.env.NODE_ENV` from the environment. And from 1.22.0 up to 1.28.0 `--dev` ran the
 same build as without it, under both runtimes.
 
+## The page of a project that runs in a terminal
+
+Every project that does not say `app: false` gets a page (`dist/app`). A flow that asks in
+a terminal (`prompt:`) uses a package that needs what only Node.js has (`readline`), and
+its page cannot be built.
+
+| | node runtime | bun runtime |
+| --- | --- | --- |
+| The page cannot be built, and nothing asks for one | rollup writes a page all the same, with what it could not take in left as an import | the page is left out with a warning; the library and the program are built |
+| The page cannot be built, and the project asks for one (`app: true`, an `app/index.js` of its own, a form step) | the same | the build stops |
+
+Only that reason is let pass. A page that cannot be built for another reason (an import
+that cannot be found) stops the build under the bun runtime whether a page was asked for or
+not: the page is the one output that takes the packages in, so that is where it is noticed.
+
+Up to 1.28.0 the bun build stopped in both cases, with
+`Browser build cannot require() Node.js builtin`, and a terminal flow needed `app: false`
+to build at all (fnetai/cli#50).
+
 ## Related
 
 - `how-does-a-node-give-its-types-to-typescript.md`
