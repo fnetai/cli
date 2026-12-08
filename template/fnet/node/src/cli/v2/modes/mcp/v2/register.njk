@@ -1,31 +1,38 @@
 {# MCP MODE (SDK v2) - registering the tools on a server the factory made #}
 {% if atom.doc.features.mcp_tools and atom.doc.features.mcp_tools.length > 0 %}
 for (const tool of mcpTools) {
-  server.registerTool(tool.name, tool.config, async (args) => {
+  server.registerTool(tool.name, tool.config, async (args, ctx) => {
     try {
-      {% if atom.doc.features.cli.extend === true %}
-      // The flow the program runs goes through cli/index.js of the project, as its own runs do.
-      const result = tool.extended
-        ? await runExtended(args || {}, { Engine: tool.Engine })
-        : await new tool.Engine().run(args || {});
-      {% else %}
-      const result = await new tool.Engine().run(args || {});
-      {% endif %}
-      return answerOf(result, tool.structured, tool.name);
+      const outcome = await runAsking(async (ask) => {
+        // The engine of the flow, with the asker: its prompt: steps ask the client.
+        const Engine = class extends tool.Engine { constructor(context) { super({ ...(context || {}), ask }); } };
+        {% if atom.doc.features.cli.extend === true %}
+        // The flow the program runs goes through cli/index.js of the project, as its own runs do.
+        return tool.extended ? await runExtended(args || {}, { Engine }) : await new Engine().run(args || {});
+        {% else %}
+        return await new Engine().run(args || {});
+        {% endif %}
+      }, ctx);
+      if (outcome.asking) return outcome.asking;
+      return answerOf(outcome.value, tool.structured, tool.name);
     } catch (error) {
       return failureOf(error);
     }
   });
 }
 {% else %}
-server.registerTool(mcpToolName, mcpToolConfig, async (args) => {
+server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
   try {
-    {% if atom.doc.features.cli.extend===true %}
-    const result = await runExtended(args, { Engine });
-    {% else %}
-    const result = await new Engine().run(args);
-    {% endif %}
-    return answerOf(result, false);
+    const outcome = await runAsking(async (ask) => {
+      const AskingEngine = class extends Engine { constructor(context) { super({ ...(context || {}), ask }); } };
+      {% if atom.doc.features.cli.extend===true %}
+      return await runExtended(args, { Engine: AskingEngine });
+      {% else %}
+      return await new AskingEngine().run(args);
+      {% endif %}
+    }, ctx);
+    if (outcome.asking) return outcome.asking;
+    return answerOf(outcome.value, false);
   } catch (error) {
     return failureOf(error);
   }

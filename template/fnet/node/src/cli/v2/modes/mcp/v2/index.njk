@@ -3,7 +3,8 @@
    ============================================================================
    The MCP server of the project with @modelcontextprotocol/server.
    - One factory builds the server: serveStdio calls it for the connection,
-     createMcpHandler for each HTTP request.
+     createMcpHandler for each 2026-07-28 HTTP request, and once for each
+     session of a 2025 client.
    - Both protocol eras are answered from it: a 2025 client opens with
      initialize, a 2026-07-28 client with server/discover.
    - stdio: standard output carries only MCP messages.
@@ -53,7 +54,28 @@ if (cliMode === 'mcp') {
     const allowedHosts = loopback ? [...localhostAllowedHostnames(), ...(namedHosts || [])] : namedHosts;
     const allowedOrigins = loopback ? [...localhostAllowedOrigins(), ...(namedOrigins || [])] : namedOrigins;
 
-    const handler = createMcpHandler(createMcpServer);
+    // A 2026-07-28 request is served by a server of its own (createMcpHandler). A 2025 client
+    // is served in a session it opens with initialize, as the SDK v1 served it (Mcp-Session-Id,
+    // its own stream with GET, DELETE to end it): in a session the server can send it requests,
+    // such as the questions of a tool (elicitation/create).
+    const handler = createMcpHandler(createMcpServer, { legacy: 'reject' });
+    const legacySessions = new Map();
+    const serveLegacy = async (request) => {
+      const sessionId = request.headers.get('mcp-session-id');
+      if (sessionId) {
+        const session = legacySessions.get(sessionId);
+        if (session) return session.handleRequest(request);
+        return Response.json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null }, { status: 404 });
+      }
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: () => crypto.randomUUID(),
+        onsessioninitialized: (id) => { legacySessions.set(id, transport); log('session', id); },
+        onsessionclosed: (id) => { legacySessions.delete(id); log('session closed', id); }
+      });
+      transport.onclose = () => { if (transport.sessionId) legacySessions.delete(transport.sessionId); };
+      await createMcpServer().connect(transport);
+      return transport.handleRequest(request);
+    };
 
     {% if atom.doc.features.cli.mcp.http === true %}
     const httpEndpoint = `/${basePath}/input`;
@@ -74,7 +96,9 @@ if (cliMode === 'mcp') {
           || (allowedOrigins && originValidationResponse(request, allowedOrigins));
         if (refused) return refused;
 
-        if (url.pathname === mcpEndpoint) return handler.fetch(request);
+        if (url.pathname === mcpEndpoint) {
+          return (await isLegacyRequest(request.clone())) ? serveLegacy(request) : handler.fetch(request);
+        }
 
         {% if atom.doc.features.cli.mcp.http === true %}
         // The flow for a plain POST of JSON (cli.mcp.http: true).

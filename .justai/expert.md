@@ -120,6 +120,7 @@ examples were run with the Flownet CLI 1.29.0, in projects made with `fnode crea
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
 | `give-a-flow-project-more-than-one-mcp-tool.md` | `tool:` on a flow: a tool of the MCP server for each flow |
+| `let-an-mcp-tool-ask-the-user.md` | a `prompt:` step in a tool asks the client (elicitation) |
 | `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn`, where the diagram goes, `features.bpmn.dir` |
 | `what-do-the-warnings-of-fnet-build-mean.md` | each `Warning:` line of the build, and what to change |
 

@@ -17,6 +17,122 @@ const answerOf = (result, structured, name) => {
 };
 const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true });
 
+// QUESTIONS. A flow that runs as a tool asks its prompt: steps through the client, with
+// the elicitation of MCP: a form of flat fields. The tool answers that it needs input
+// (input_required); the client asks its person (or answers itself) and calls again with the
+// answer, and the flow runs again from the start with the answers it has, until it asks no
+// more. A 2025 client gets the same questions as elicitation/create requests (the SDK does
+// it). The answers of the earlier rounds travel in requestState; each is checked against its
+// question again when the flow comes to it.
+const questionError = (message, code) => Object.assign(new Error(message), { code });
+const answerChecks = new Map();
+const checkAnswer = (schema, content) => {
+  const key = JSON.stringify(schema);
+  if (!answerChecks.has(key)) answerChecks.set(key, fromJsonSchema(schema));
+  const checked = answerChecks.get(key)['~standard'].validate(content);
+  return checked.issues ? checked.issues.map((issue) => issue.message).join('; ') : null;
+};
+
+// The question of a prompt: step (a question of @fnet/prompt, or a list of them) as an
+// elicitation: its message, its fields, and how the answer becomes what @fnet/prompt gives.
+const elicitationOf = (question) => {
+  const list = (Array.isArray(question) ? question : [question]).map((one) => (typeof one === 'string' ? { message: one } : (one || {})));
+  const properties = {};
+  const required = [];
+  const shapes = [];
+  const choiceName = (choice) => (typeof choice === 'string' ? choice : String(choice?.name ?? choice?.value ?? choice?.message));
+  for (const one of list) {
+    const name = one.name || 'input';
+    const type = one.type || 'input';
+    const text = typeof one.message === 'string' ? one.message : name;
+    const initial = typeof one.initial === 'function' ? undefined : one.initial;
+    const field = (schema) => ({ title: text, ...schema, ...(initial !== undefined && !Array.isArray(schema.items) ? { default: initial } : {}) });
+    if (['password', 'invisible', 'basicauth'].includes(type)) {
+      throw questionError(`The question "${text}" asks for a secret (${type}); a tool does not ask its client for one, as MCP keeps secrets out of its forms.`, 'PROMPT_NOT_ASKED');
+    }
+    if (type === 'form') {
+      // Several fields of one answer: one field of the form each, given back as one object.
+      const fields = (one.choices || []).map((choice) => (typeof choice === 'string' ? { name: choice } : choice));
+      for (const part of fields) {
+        properties[`${name}.${part.name}`] = { type: 'string', title: part.message ?? part.name, ...(part.initial !== undefined ? { default: String(part.initial) } : {}) };
+        if (part.initial === undefined) required.push(`${name}.${part.name}`);
+      }
+      shapes.push({ name, kind: 'form', fields: fields.map((part) => ({ name: part.name, initial: part.initial })) });
+      continue;
+    }
+    let schema;
+    if (['input', 'text', 'list'].includes(type)) schema = { type: 'string' };
+    else if (['numeral', 'number'].includes(type)) schema = { type: one.float === false ? 'integer' : 'number', ...(one.min !== undefined ? { minimum: one.min } : {}), ...(one.max !== undefined ? { maximum: one.max } : {}) };
+    else if (['confirm', 'toggle'].includes(type)) schema = { type: 'boolean' };
+    else if (['select', 'autocomplete'].includes(type)) schema = { type: 'string', enum: (one.choices || []).map(choiceName) };
+    else if (type === 'multiselect') schema = { type: 'array', items: { type: 'string', enum: (one.choices || []).map(choiceName) } };
+    else throw questionError(`The question "${text}" is a ${type}, which a tool cannot ask its client: MCP asks with flat fields (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form).`, 'PROMPT_NOT_ASKED');
+    properties[name] = field(schema);
+    if (initial === undefined) required.push(name);
+    shapes.push({ name, kind: type === 'list' ? 'list' : 'value', initial });
+  }
+  const message = list.length === 1 ? (typeof list[0].message === 'string' ? list[0].message : list[0].name || 'input') : list.map((one) => one.message ?? one.name).join('\n');
+  const requestedSchema = { type: 'object', properties, ...(required.length ? { required } : {}) };
+  const toAnswer = (content) => {
+    const answer = {};
+    for (const shape of shapes) {
+      if (shape.kind === 'form') {
+        answer[shape.name] = Object.fromEntries(shape.fields.map((part) => [part.name, content[`${shape.name}.${part.name}`] ?? (part.initial !== undefined ? String(part.initial) : '')]));
+        continue;
+      }
+      const value = content[shape.name] ?? shape.initial;
+      answer[shape.name] = shape.kind === 'list' ? String(value ?? '').split(',').map((item) => item.trim()).filter(Boolean) : value;
+    }
+    return answer;
+  };
+  return { message, requestedSchema, toAnswer };
+};
+
+// Runs a flow that may ask: gives `run` the asker, and gives back what the flow returned, or
+// the input the tool needs (input_required).
+const runAsking = async (run, ctx) => {
+  let known = [];
+  try {
+    const raw = ctx?.mcpReq?.requestState?.();
+    if (typeof raw === 'string' && raw) known = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+  } catch {
+    known = [];
+  }
+  if (!Array.isArray(known)) known = [];
+  for (const [key, response] of Object.entries(ctx?.mcpReq?.inputResponses || {})) {
+    if (key === `q${known.length}`) known.push(response);
+  }
+
+  let asked = 0;
+  let pending;
+  const waiting = new Promise((done) => { pending = done; });
+  const ask = async (question) => {
+    const index = asked++;
+    const { message, requestedSchema, toAnswer } = elicitationOf(question);
+    if (index < known.length) {
+      const response = known[index];
+      if (response?.action !== 'accept') throw questionError('The question was cancelled.', 'PROMPT_CANCELLED');
+      const content = response.content || {};
+      const wrong = checkAnswer(requestedSchema, content);
+      if (wrong) throw questionError(`The answer to "${message}" does not fit the question: ${wrong}`, 'PROMPT_INVALID');
+      return toAnswer(content);
+    }
+    pending({ index, message, requestedSchema });
+    // The flow waits here: this run is left, and the next call runs it again with the answer.
+    return new Promise(() => {});
+  };
+
+  const outcome = await Promise.race([run(ask).then((value) => ({ value })), waiting.then((question) => ({ question }))]);
+  if (!outcome.question) return outcome;
+  const { index, message, requestedSchema } = outcome.question;
+  return {
+    asking: inputRequired({
+      inputRequests: { [`q${index}`]: inputRequired.elicit({ message, requestedSchema }) },
+      requestState: Buffer.from(JSON.stringify(known)).toString('base64url')
+    })
+  };
+};
+
 // The schemas are compiled once, when the server starts, and every server the factory makes
 // shares them (createMcpHandler makes one for each HTTP request). A schema that cannot be
 // compiled stops the program with its name, instead of failing every request.

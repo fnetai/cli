@@ -61,6 +61,12 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
 
   node.context.lib = root.context.libs.find(w => w.name === targetLib);
 
+  // A question (prompt:, which is call: npm:@fnet/prompt) is asked where the flow runs: by the
+  // engine when the one who runs the flow answers its questions (a tool of an MCP server asks
+  // its client), else in the terminal, as always.
+  node.context.asks = typeof targetLib === 'string' && /^npm:@fnet\/prompt(@[^/]+)?$/.test(targetLib)
+    && !Reflect.has(transform, 'new') && !Reflect.has(transform, 'from') && !Reflect.has(transform, 'import');
+
   await initCommonResolve({ node, transformExpression });
 
   await resolveTypeCommon({ node });

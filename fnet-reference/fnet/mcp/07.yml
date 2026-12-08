@@ -1,0 +1,119 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - prompt
+    - elicitation
+    - input-required
+    - agent
+  queries:
+    - Can a flow that is an MCP tool ask the user a question?
+    - How does a prompt step work when the flow runs as an MCP tool?
+    - Does Flownet support MCP elicitation?
+    - What is input_required in a Flownet MCP tool?
+    - What happens when the user declines a question of a tool?
+    - Which prompt types can a tool ask through MCP?
+  notes:
+    - |
+      A prompt: step asks the terminal when the flow runs in one, and the
+      client when the flow runs as a tool of an MCP server (SDK v2, the bun
+      runtime): the same flow asks a person at a terminal, or an assistant
+      and the person behind it. The tool answers that it needs input
+      (input_required, an elicitation form), the client asks and calls again
+      with the answer, and the flow runs again from the start with the
+      answers it has, until it asks no more. A 2025 client gets the same
+      questions as elicitation/create requests.
+    - |
+      Because the flow runs again, the steps before a question run again for
+      each answer: ask first, then do what changes something (here the order
+      is placed only after the last question).
+    - |
+      A question that is declined or closed fails the step as in a terminal
+      (PROMPT_CANCELLED, "The question was cancelled."), and try / except
+      catches it. A password (password, invisible) is not asked through MCP.
+    - |
+      The answer is what @fnet/prompt gives: { drink: "tea" }, { ok: true },
+      a list for multiselect.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [order]
+    - call: order
+      answers:
+        - { drink: tea }
+        - { size: large }
+        - { extras: [oat milk, honey] }
+        - { ok: true }
+    - asked: [Which drink?, Which size?, Anything extra?, "Order a large tea with oat milk, honey?"]
+    - returns: { ordered: true, drink: tea, size: large, extras: [oat milk, honey] }
+    - call: order
+      with: { drink: latte }
+      answers:
+        - { size: small }
+        - { extras: [] }
+        - { ok: true }
+    - asked: [Which size?, Anything extra?, Order a small latte?]
+    - returns: { ordered: true, drink: latte, size: small, extras: [] }
+    - call: order
+      with: { drink: latte }
+      answers: [{ size: medium }, decline]
+    - asked: [Which size?, Anything extra?]
+    - returns: { ordered: false, reason: The question was cancelled. }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask it through its MCP server (fnet cli --cli-mode mcp).
+
+order:
+  tool: Takes an order for a drink; asks for what it was not told.
+  params:
+    - drink: ""
+  steps:
+    - questions:
+        try:
+          steps:
+            - which:
+                if::e::!v.drink:
+                  prompt:
+                    type: select
+                    name: drink
+                    message: Which drink?
+                    choices: [latte, cappuccino, tea]
+                  result: picked
+
+            - size:
+                prompt:
+                  type: select
+                  name: size
+                  message: Which size?
+                  choices: [small, medium, large]
+                result: sized
+
+            - extras:
+                prompt:
+                  type: multiselect
+                  name: extras
+                  message: Anything extra?
+                  choices: [oat milk, honey, cinnamon]
+                result: extra
+
+            - sure:
+                prompt:
+                  type: confirm
+                  name: ok
+                  message: "e::'Order a ' + v.sized.size + ' ' + (v.drink || v.picked.drink) + (v.extra.extras.length ? ' with ' + v.extra.extras.join(', ') : '') + '?'"
+                result: sure
+        except:
+          return:
+            ordered: false
+            reason: e::error.message
+
+    - place:
+        return:
+          ordered: e::v.sure.ok
+          drink: e::v.drink || v.picked.drink
+          size: e::v.sized.size
+          extras: e::v.extra.extras
