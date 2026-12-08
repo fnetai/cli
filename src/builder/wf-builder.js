@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isExportName } from '../utils/export-name.js';
 import path from 'node:path';
 import yaml from "yaml";
 import fnetShellJs from '@fnet/shelljs';
@@ -84,6 +85,34 @@ const isEmptyFunction = (content) => /^export default async \((input|args)\)=>\{
 // React component, so the file starts as one: it says where it is, shows the names of the
 // props the flow gave it, and has a button that lets the step go on. A flow of forms can then
 // be run before its forms are written.
+// The forms a module is asked for by name (form: Login, from: forms/all): one named export
+// for each, so that the steps that name them find them; and a default export when a step
+// shows the module itself, or asks for form: default.
+const emptyForms = (file, names, withDefault) => `import React from 'react';
+
+// The forms of the steps that name this module: React components. Each gets the props
+// written in the flow, and actionClick: calling it lets the step go on.
+${names.map(name => `export function ${name}({ actionClick, form, ...props }) {
+  return (
+    <div style={{ padding: 24, fontFamily: 'sans-serif' }}>
+      <p>${file}, ${name}: write the form here.</p>
+      <p>{'props: ' + (Object.keys(props).join(', ') || 'none')}</p>
+      <button onClick={actionClick}>Next</button>
+    </div>
+  );
+}
+`).join('\n')}${withDefault ? `
+export default function Form({ actionClick, form, ...props }) {
+  return (
+    <div style={{ padding: 24, fontFamily: 'sans-serif' }}>
+      <p>${file}: write the form here.</p>
+      <p>{'props: ' + (Object.keys(props).join(', ') || 'none')}</p>
+      <button onClick={actionClick}>Next</button>
+    </div>
+  );
+}
+` : ''}`;
+
 const emptyForm = (file) => `import React from 'react';
 
 // The form of the step that names it: a React component. It gets the props written in the
@@ -1175,8 +1204,18 @@ class Builder {
 
         if (!fs.existsSync(srcFilePath)) {
           fs.mkdirSync(path.dirname(srcFilePath), { recursive: true });
-          fs.writeFileSync(srcFilePath, isForm ? emptyForm(file) : EMPTY_FUNCTION, 'utf8');
-          this.#reportCreatedFunction({ root, libRef: atomLibRef, file, isForm });
+          // Named in from: or import: of form steps, the module holds the forms they name
+          const libName = atomLibRef.name;
+          const forms = root.context.forms || [];
+          const asked = forms.filter(w => (w.definition.from || w.definition.import) === libName).map(w => w.definition.form);
+          const named = !isForm ? [] : [...new Set(asked.filter(isExportName))];
+          const withDefault = asked.includes('default')
+            || forms.some(w => !w.definition.from && !w.definition.import && w.definition.form === libName);
+          const content = !isForm ? EMPTY_FUNCTION
+            : named.length > 0 ? emptyForms(file, named, withDefault)
+            : emptyForm(file);
+          fs.writeFileSync(srcFilePath, content, 'utf8');
+          this.#reportCreatedFunction({ root, libRef: atomLibRef, file, isForm, named });
         }
         else if (isForm && isEmptyFunction(fs.readFileSync(srcFilePath, 'utf8'))) {
           // The empty function of an earlier build, or of a call to the same name: the page
@@ -1219,7 +1258,7 @@ class Builder {
   // A CALL TO A NAME THAT IS NEITHER A FLOW NOR A FUNCTION YET: the build writes an empty
   // function for it. That is how a new function starts, and it is also what a misspelt flow
   // name turns into, so the build says what it created.
-  #reportCreatedFunction({ root, libRef, file, isForm }) {
+  #reportCreatedFunction({ root, libRef, file, isForm, named = [] }) {
     const name = libRef.name;
     const definition = libRef.definition;
 
@@ -1227,7 +1266,11 @@ class Builder {
     const key = !definition ? 'form' : ['from', 'import', 'call'].find(w => definition[w] === name) || 'call';
     const created = `created ${file} for ${key}: ${name}`;
 
-    if (isForm) {
+    if (isForm && named.length > 0) {
+      console.warn(`Note: created ${file}, the module of from:/import: ${libRef.name}, with a placeholder for ${named.join(', ')}; write the forms there.`);
+      return;
+    }
+    else if (isForm) {
       console.warn(`Note: ${created}, as no form has that name. It shows a placeholder with a Next button; write the form there.`);
       return;
     }

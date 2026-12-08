@@ -171,12 +171,22 @@ Reference: `form/01.yml`.
 | --- | --- | --- |
 | `npm:<package>` | the default export of a published form node; the build adds the package to the dependencies of the project | `form/01.yml` |
 | `<name>` | the default export of `src/<name>.js`, a React component of the project | `form/02.yml` |
+| `<Form>` with `from: <module>` (or `import: <module>`) | the export named `<Form>` of the module: `src/<module>.js`, or `npm:<package>`. Several forms in one file, as a `call:` names a function in a module | `form/39.yml` |
 
 A name with no file is not an error of the build: it creates `src/<name>.js` and says
 `Note: created src/<name>.js for form: <name>, as no form has that name`. The file holds a
 small React component to start from: it shows its own path, the names of the props it got,
 and a `Next` button that calls `actionClick`. So a flow of forms can be walked through in the
 app before any form is written.
+
+With `from:` or `import:`, a module that is not there is written with one stand-in form
+for each name the steps ask for, as named exports:
+`Note: created src/forms/sign.js, the module of from:/import: forms/sign, with a placeholder for AskEmail, Welcome; write the forms there.`
+A step that shows the module itself (`form: forms/sign`) or asks for `form: default` gets a
+default export in it as well. A `form:` that is not a name a module can export (`my-form`)
+is said at build (`Warning: step ... has form: "my-form" with from:/import: ...`).
+Up to 1.28.0 such a step built and failed when it ran, with `Couldnt find form`
+(fnetai/cli#56).
 
 The build creates the file once and leaves it alone afterwards. A file that holds the empty
 function of a `call:` step (created by an earlier build, or by a `call:` of the same name) is
@@ -1204,6 +1214,7 @@ The examples are built with the `bun` runtime. The same flows were built and pla
 | `Objects are not valid as a React child (found: [object Promise])` | `form:` names a file with a function that is not a component (the empty function a build created for a `call:`), or a flow | write the component in `src/<name>.js`, or delete the file and build again; give the form another name when a `call:` uses the same file |
 | `form: <name> shows src/<name>.js, which holds an empty function and not a form` at build | the same, said by the build before the page fails | as above |
 | `Note: created src/<name>.js for form: <name>, as no form has that name` | no file of that name in `src/`; the build wrote a component to start from | write the form there, or correct the name and delete the file |
+| `Couldnt find form` when a step with `from:` or `import:` runs | a CLI up to 1.28.0 did not read those keys on a form step | build with a later CLI; `form:` is then the name of an export of the module |
 | the screen says `src/<name>.js: write the form here.` | the form is still the component the build created | write the form in that file |
 | the screen does not change after a variable changed | props are worked out when the step runs | call a function of the form with `f::`, or jump to a step |
 | `e::args` is not what the function was called with, in its second step | each step sees what the step before handed on | hand the value on with `output:` and read `e::input` |

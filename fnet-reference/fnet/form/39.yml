@@ -1,0 +1,58 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - from
+    - import
+    - module
+    - several forms in one file
+  queries:
+    - "Can one file hold several forms?"
+    - "How does a form step name a form inside a module?"
+    - "form with from: or import:"
+    - "Couldnt find form when the step has from:"
+    - "Show a named export of a module as a form"
+  notes:
+    - |
+      form: names the form; from: (or import:) names the module it is in, as a
+      call: step names a function in a module. Here both forms are in
+      src/forms/sign.js, as named exports. Without from: or import: the module
+      is the form itself (its default export), as in form/06.yml.
+    - |
+      When the module is not there, the build writes it with one stand-in form
+      for each name the steps ask for.
+    - |
+      Up to 1.28.0 a form step with from: or import: built and then failed at
+      run time with "Couldnt find form" (fnetai/cli#56).
+
+$play:
+  entry: library
+  steps:
+    - screen: "Your e-mail? | Continue"
+    - type: ada@example.org
+      into: "#email"
+    - click: Continue
+    - screen: "Welcome | ada@example.org | Done"
+    - click: Done
+    - returns:
+        email: ada@example.org
+
+main:
+  steps:
+    - ask:
+        form: AskEmail
+        from: forms/sign
+        props:
+          title: Your e-mail?
+        result: email
+
+    - welcome:
+        form: Welcome
+        import: forms/sign
+        props:
+          title: Welcome
+          email: v::email
+
+    - finish:
+        return:
+          email: v::email
