@@ -1,0 +1,87 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - tools
+    - agent
+    - params
+  queries:
+    - How do I give an MCP server of a flow project more than one tool?
+    - Can each flow be a tool of the MCP server?
+    - What is tool on a flow?
+    - Where does the input schema of a flow that is a tool come from?
+    - Does a flow that is a tool need anything in the project file?
+  notes:
+    - |
+      The café counter, as tools. A flow that says tool: is a tool of the MCP
+      server of the project, named after the flow; what follows tool: is what
+      the tool does. menu and quote are tools; main is not, and stays what
+      fnet cli runs.
+    - |
+      Nothing is written in the project file: a flow that is a tool switches
+      the MCP mode on (cli.mcp: false keeps it off). When no flow says tool:,
+      the server has one tool, the project (mcp/01).
+    - |
+      The input schema of a tool is built from the params of its flow. A param
+      with a default is that kind of value (string, number, boolean, array,
+      object) and has the default; a param without one is required and may be
+      anything. mcp/03 writes the schema by hand.
+    - |
+      A tool is a flow like any other: quote calls menu, as a step calls any
+      flow of the file.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [menu, quote]
+    - description: Lists what the counter sells, with the price of each.
+      of: menu
+    - input: { type: object, properties: {} }
+      of: menu
+    - input:
+        type: object
+        properties:
+          items: {}
+          takeaway: { type: boolean, default: false }
+          tip: { type: number, default: 0 }
+        required: [items]
+      of: quote
+    - call: menu
+    - returns: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+    - call: quote
+      with: { items: [tea, cookie], tip: 1 }
+    - returns: { items: [tea, cookie], takeaway: false, total: 5.5 }
+    - call: quote
+      with: { items: [latte], takeaway: true }
+    - returns: { items: [latte], takeaway: true, total: 4.75 }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask it through its MCP server (fnet cli --cli-mode mcp).
+
+menu:
+  tool: Lists what the counter sells, with the price of each.
+  steps:
+    - prices:
+        return: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+
+quote:
+  tool: Prices an order; a takeaway cup costs 0.25 more.
+  params:
+    - items
+    - takeaway: false
+    - tip: 0
+  steps:
+    - prices:
+        call: menu
+        result: listed
+
+    - total:
+        assign:
+          - sum: e::v.items.reduce((sum, item) => sum + v.listed.value[item], 0)
+          - cup: "e::v.takeaway ? 0.25 : 0"
+
+    - done:
+        return: "e::({ items: v.items, takeaway: v.takeaway, total: v.sum + v.cup + v.tip })"

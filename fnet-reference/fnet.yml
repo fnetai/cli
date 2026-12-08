@@ -5,6 +5,12 @@ features:
   # print_runners: true
   runtime:
     type: bun
+  # mcp: the flow is an MCP server (fnet cli --cli-mode mcp); see the mcp flows below.
+  t::mcp-01::s::cli.mcp:
+    enabled: true
+    tool:
+      name: quote
+      description: Prices an order at the café counter.
 
 t::return-01::flows: g::file://./fnet/return/01.yml
 t::return-02::flows: g::file://./fnet/return/02.yml
@@ -193,6 +199,21 @@ t::form-36::flows: g::file://./fnet/form/36.yml
 t::form-37::flows: g::file://./fnet/form/37.yml
 t::form-38::flows: g::file://./fnet/form/38.yml
 t::form-39::flows: g::file://./fnet/form/39.yml
+
+# MCP: a flow project as an MCP server. Each flow plays itself as an assistant would ask it
+# (entry: mcp in its $play): `frun mcp`.
+t::mcp-01::flows: g::file://./fnet/mcp/01.yml
+t::mcp-01::input:
+  type: object
+  properties:
+    items:
+      type: array
+      items: { type: string }
+      description: What the guest orders, one name for each piece
+  required: [items]
+t::mcp-02::flows: g::file://./fnet/mcp/02.yml
+t::mcp-03::flows: g::file://./fnet/mcp/03.yml
+t::mcp-04::flows: g::file://./fnet/mcp/04.yml
 
 # Probes: flows that try to break one capability, each with the play list that says what must
 # happen. They are not examples (the expert does not read them); they are kept so that a
@@ -456,6 +477,7 @@ commands:
       - frun form-37
       - frun form-38
       - frun form-39
+      - frun mcp
 
   return:
     usage: frun return
@@ -705,6 +727,14 @@ commands:
       - frun form-38
       - frun form-39
 
+  mcp:
+    usage: frun mcp
+    steps:
+      - frun mcp-01
+      - frun mcp-02
+      - frun mcp-03
+      - frun mcp-04
+
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
   return-03: frun base --category return --index 03
@@ -892,3 +922,8 @@ commands:
   form-37: frun play --category form --index 37
   form-38: frun play --category form --index 38
   form-39: frun play --category form --index 39
+
+  mcp-01: frun play --category mcp --index 01
+  mcp-02: frun play --category mcp --index 02
+  mcp-03: frun play --category mcp --index 03
+  mcp-04: frun play --category mcp --index 04

@@ -6,6 +6,9 @@ import { default as Workflow } from "./{{flow.codeKey}}.js";
 
 {% set form_enabled = false if flow.definition.features.server === true else form_enabled %}
 
+{# The entry of a flow that is a tool of the MCP server runs it for a client, without a page. #}
+{% set form_enabled = false if tool else form_enabled %}
+
 {% if form_enabled %}
 import { App } from "{{ui.package}}";
 {% endif %}

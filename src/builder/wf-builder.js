@@ -74,6 +74,31 @@ const RESERVED_FLOW_KEYS = ['$meta', '$play', '$project', '$features', '$input',
 // The flows that are entries of the built package (see initEntryFiles).
 const ENTRY_FLOWS = ['main', 'cli', 'app', 'api'];
 
+// The input schema of a tool whose flow does not write one: its params. A param with a
+// default is that kind of value and has it as its default; a param without one is asked for
+// (required) and may be anything.
+const inputOfParams = (params) => {
+  const properties = {};
+  const required = [];
+  for (const param of Array.isArray(params) ? params : []) {
+    if (typeof param === 'string') {
+      properties[param] = {};
+      required.push(param);
+    }
+    else if (param !== null && typeof param === 'object' && !Array.isArray(param)) {
+      const key = Object.keys(param)[0];
+      if (key === undefined) continue;
+      const value = param[key];
+      const type = Array.isArray(value) ? 'array'
+        : value === null ? undefined
+          : typeof value === 'number' ? 'number'
+            : ['string', 'boolean', 'object'].includes(typeof value) ? typeof value : undefined;
+      properties[key] = { ...(type ? { type } : {}), default: value };
+    }
+  }
+  return { type: 'object', properties, ...(required.length ? { required } : {}) };
+};
+
 // What the build writes for `call: <name>` when nothing has that name: src/<name>.js.
 const EMPTY_FUNCTION = 'export default async (input)=>{\n}';
 
@@ -299,6 +324,7 @@ class Builder {
       await this.initNodeFormLibs({ root });
 
       await this.initEntryFiles({ root, features: this.#atom.doc.features });
+      this.initTools({ root, features: this.#atom.doc.features });
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
       await initFeatures(this.#apiContext);
@@ -954,6 +980,125 @@ class Builder {
     }
   }
 
+  /**
+   * The flows that are tools of the MCP server of the project: every flow that says `tool:`.
+   *
+   *   tool: true                       the flow is a tool, named after it
+   *   tool: Adds a task to the list.   ... and this is what it does
+   *   tool:                            ... or all that can be said of it:
+   *     name: add_task                 its name (the name of the flow when not given)
+   *     title: Add a task              a name for people
+   *     description: Adds a task ...   what it does, for the one who chooses the tool
+   *     input: { type: object, ... }   what it takes (JSON schema; from params when not given)
+   *     output: { type: object, ... }  what it gives (JSON schema); the result is then also
+   *                                    given as structured content
+   *     annotations: { readOnlyHint: true }   hints for the client, as MCP names them
+   *
+   * A flow that is a tool gets an entry of its own (src/default/tool_<flow>.js) that runs it
+   * with the arguments of the call as its params. When any flow is a tool, the MCP mode of the
+   * command line program is switched on, as play lists switch the player on; `cli.mcp:
+   * false` in the project file keeps it off. When no flow is a tool, the server has one tool,
+   * the project, as it always had.
+   * @param {Object} root - The tree of the flows.
+   * @param {Object} features - The features of the project file.
+   */
+  initTools({ root, features }) {
+    const KEYS = ['name', 'title', 'description', 'input', 'output', 'annotations'];
+    const tools = [];
+
+    for (const flow of root.childs) {
+      const said = flow.definition?.tool;
+      if (said === undefined || said === null || said === false) continue;
+
+      let tool;
+      if (said === true) tool = {};
+      else if (typeof said === 'string') tool = { description: said };
+      else if (typeof said === 'object' && !Array.isArray(said)) tool = { ...said };
+      else {
+        warn(`flow '${flow.name}' has tool: ${JSON.stringify(said)}, which is not read. tool: is true, what the tool does, or a map of ${KEYS.join(', ')}.`);
+        continue;
+      }
+
+      const unknown = Object.keys(tool).filter(key => !KEYS.includes(key));
+      if (unknown.length) {
+        const near = unknown.map(key => closestName(key, KEYS)).filter(Boolean);
+        warn(`the tool of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a tool has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
+      }
+
+      const name = tool.name === undefined ? flow.name : String(tool.name);
+      if (!/^[A-Za-z0-9_.-]{1,128}$/.test(name)) {
+        warn(`the tool of flow '${flow.name}' is named '${name}'. A tool name of MCP is letters, digits, '_', '-' and '.', at most 128; some clients do not take other names.`);
+      }
+      const same = tools.find(other => other.name === name);
+      if (same) {
+        throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the tool '${name}'; give one of them another name (tool: name: ...).`);
+      }
+
+      for (const key of ['input', 'output']) {
+        const schema = tool[key];
+        if (schema === undefined) continue;
+        if (schema === null || typeof schema !== 'object' || Array.isArray(schema) || schema.type !== 'object') {
+          throw new Error(`The ${key} of the tool of flow '${flow.name}' must be a JSON schema of an object (type: object), as MCP takes it.`);
+        }
+      }
+      if (tool.annotations !== undefined && (tool.annotations === null || typeof tool.annotations !== 'object' || Array.isArray(tool.annotations))) {
+        throw new Error(`The annotations of the tool of flow '${flow.name}' must be a map, such as readOnlyHint: true.`);
+      }
+
+      // A tool runs in the program, without a page: a form step has nowhere to show.
+      const forms = [];
+      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(child.name); findForms(child); } };
+      findForms(flow);
+      if (forms.length) {
+        warn(`flow '${flow.name}' is a tool and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A tool runs in the program, without a page, so a call fails when it reaches the form.`);
+      }
+
+      flow.tool = {
+        flow: flow.name,
+        // The flow the command line program runs: with cli/index.js of the project, its
+        // calls go through it, as the program's own runs do.
+        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
+        name,
+        title: tool.title === undefined ? undefined : String(tool.title),
+        description: tool.description === undefined ? '' : String(tool.description),
+        input: tool.input || inputOfParams(flow.definition.params),
+        output: tool.output,
+        annotations: tool.annotations,
+        entryFile: `tool_${flow.codeKey}.js`,
+        module: `Tool_${tools.length}`,
+      };
+      // What tools/list gives for it, as MCP names it.
+      flow.tool.definition = {
+        name: flow.tool.name,
+        title: flow.tool.title,
+        description: flow.tool.description,
+        inputSchema: flow.tool.input,
+        outputSchema: flow.tool.output,
+        annotations: flow.tool.annotations,
+      };
+      tools.push(flow.tool);
+    }
+
+    features.mcp_tools = tools;
+    if (tools.length === 0) return;
+
+    const project = features.cli?.mcp?.tool;
+    if (project !== undefined && project !== null) {
+      warn(`the project file names the one tool of the project (cli.mcp.tool), and ${tools.length > 1 ? 'flows say' : 'a flow says'} tool:, so the server lists the flows (${tools.map(tool => tool.name).join(', ')}) and not that tool. Say tool: on the flow it runs instead.`);
+    }
+
+    const cli = features.cli;
+    if (cli === false || cli?.enabled === false) {
+      warn(`${tools.map(tool => `'${tool.flow}'`).join(', ')} ${tools.length > 1 ? 'are tools' : 'is a tool'} of an MCP server, and the project has no command line program (features: cli is off), which is the server; nothing serves ${tools.length > 1 ? 'them' : 'it'}.`);
+      return;
+    }
+    const mcp = cli?.mcp;
+    if (mcp === false || mcp?.enabled === false) return;
+
+    features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
+    features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
+  }
+
   async findNodeFormTarget({ refNode, curNode }) {
     if (!curNode) return;
 
@@ -1308,10 +1453,17 @@ class Builder {
     for (let i = 0; i < root.childs.length; i++) {
       const flow = root.childs[i];
 
+      const projectDir = this.#context.projectDir;
+
+      // A flow that is a tool of the MCP server: an entry that runs it, without a page.
+      if (flow.tool) {
+        const toolRender = template.render({ flow, ui: { package: "@fnet/react-app" }, tool: true });
+        fs.writeFileSync(path.resolve(projectDir, `src/default/${flow.tool.entryFile}`), toolRender, 'utf8');
+      }
+
       if (!flow.entryFile) continue;
       const templateRender = template.render({ flow, ui: { package: "@fnet/react-app" } });
 
-      const projectDir = this.#context.projectDir;
       const filePath = path.resolve(projectDir, `src/default/${flow.entryFile}`);
       fs.writeFileSync(filePath, templateRender, 'utf8');
     }

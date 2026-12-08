@@ -1,0 +1,81 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - agent
+    - cli-mode
+  queries:
+    - How do I publish a flow as an MCP server?
+    - How does an assistant call my flow as a tool?
+    - Which tool does the MCP server of a flow project list?
+    - Where does the input schema of the MCP tool come from?
+    - What does an MCP client get back when it calls a flow?
+  notes:
+    - |
+      The café counter, as one tool. The project file switches the MCP mode on
+      (features: cli.mcp.enabled), names the tool and says what it does
+      (cli.mcp.tool), and gives the input schema (input:, a JSON schema, the
+      one the command line program checks its flags against). The tool runs
+      the main flow with the arguments of the call as its params.
+    - |
+      What the flow returns goes back as one text, the JSON of the value. A
+      flow that fails gives a result marked as an error, with "Error: " and
+      the message.
+    - |
+      Play it: frun mcp-01. The player starts the program with
+      --cli-mode mcp and talks to it as an assistant does.
+    - |
+      Use it from an assistant: fnet build --ftag mcp-01, then give the
+      client the command `fnet cli --cli-mode mcp` in this folder.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [quote]
+    - description: Prices an order at the café counter.
+      of: quote
+    - input:
+        type: object
+        properties:
+          items:
+            type: array
+            items: { type: string }
+            description: What the guest orders, one name for each piece
+        required: [items]
+      of: quote
+    - call: quote
+      with: { items: [latte, croissant, latte] }
+    - returns:
+        lines:
+          - { item: latte, count: 2, price: 9 }
+          - { item: croissant, count: 1, price: 3 }
+        total: 12
+    - call: quote
+      with: { items: [latte, matcha] }
+    - fails: "Error: The counter has no matcha"
+
+main:
+  params:
+    - items: []
+  steps:
+    - menu:
+        assign:
+          - prices: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+          - unknown: e::v.items.filter(item => !(item in v.prices))
+
+    - check:
+        if::e::v.unknown.length > 0:
+          raise: e::'The counter has no ' + v.unknown.join(', ')
+
+    - quote:
+        assign:
+          - names: e::[...new Set(v.items)]
+          - lines: |
+              e::v.names.map(item => {
+                const count = v.items.filter(one => one === item).length;
+                return { item, count, price: count * v.prices[item] };
+              })
+
+    - done:
+        return: "e::({ lines: v.lines, total: v.lines.reduce((sum, line) => sum + line.price, 0) })"

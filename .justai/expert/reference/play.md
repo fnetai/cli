@@ -15,7 +15,7 @@ summary: |
   The lists are part of the flows file (`$play`); the player is a layer the build writes into
   the workspace, so a project has no script, folder or dependency of its own for it. This
   document covers the command, where the lists are written, every step of a list, playing the
-  page or the library, a project whose page needs its server, what a play cannot see, and
+  page, the library or the MCP server, a project whose page needs its server, what a play cannot see, and
   what it was before it was part of the CLI.
 
 queries:
@@ -33,6 +33,8 @@ queries:
   - "Why is the player of a flow not a file of my project?"
   - "Can a play list press the back button of the browser?"
   - "Can a play list give a file to a file input?"
+  - "How do I test the MCP server of a flow?"
+  - "Can fnet play call the tools of an MCP server?"
 
   # Noun/keyword phrases
   - "fnet play"
@@ -40,6 +42,8 @@ queries:
   - "play list"
   - "screen type click choose field progress there gone transition browser kept returns"
   - "entry: library"
+  - "entry: mcp"
+  - "tools call returns structured fails"
   - "server port args <tmp>"
   - "fnet play --no-build"
   - "end to end test of a form flow"
@@ -157,7 +161,7 @@ either.
 | `transition: push` | how the last screen came: the name of its transition, with ` back` when the person went back (`push back`), or `none` |
 | `browser: back` | the back of the browser (or `forward`), as a person presses it |
 | `kept: [C-0001/report.json]` | what the server of the project wrote into the folder it was given (see below): the files, by their path in it |
-| `returns: { name: Ada }` | with `entry: library`: what the flow returned |
+| `returns: { name: Ada }` | with `entry: library`: what the flow returned (with `entry: mcp`: what the last call gave) |
 
 A step waits up to five seconds for what it expects, so a list needs no pauses. A step that
 differs says what was there instead:
@@ -173,6 +177,45 @@ DIFFERS screen: Hello, Ada | Done
 | --- | --- | --- |
 | `app` (when nothing is said) | the page of the project, as its `index.html` starts it | a project with an `app` flow, or whose `main` is its page |
 | `library` | the flow as a library: its `main`, run with an element to draw in | seeing what the flow **returns** (`returns:`) |
+| `mcp` | the MCP server of the project: its command line program, started with `--cli-mode mcp` | the tools of a project as a client sees and calls them (below) |
+
+## An MCP server
+
+With `entry: mcp` the player is an MCP client. It starts the command line program of the
+project with `--cli-mode mcp`, talks to it over its standard input and output, and stops it
+when the list is over. There is no page and no DOM.
+
+```yaml
+$play:
+  entry: mcp
+  steps:
+    - tools: [receipt, split]
+    - output: { type: object, properties: { each: { type: number } }, required: [each] }
+      of: split
+    - call: split
+      with: { total: 13, guests: 2 }
+    - structured: { each: 6.5 }
+```
+
+| Step | Does |
+| --- | --- |
+| `tools: [a, b]` | the names of the tools the server lists, in order |
+| `description: ...` with `of: <tool>` | what the tool says it does |
+| `title: ...` with `of: <tool>` | its title |
+| `input: <schema>` with `of: <tool>` | its input schema |
+| `output: <schema>` with `of: <tool>` | its output schema |
+| `annotations: { ... }` with `of: <tool>` | its annotations |
+| `call: <tool>` with `with: { ... }` | calls the tool with these arguments; differs when the server refuses the call |
+| `returns: <value>` | what the last call gave: its text, read as JSON |
+| `structured: <value>` | what the last call gave as structured content |
+| `fails: "Error: ..."` | the last call ended with an error, and its text is this |
+
+A call may take ten seconds; `timeout:` on the list, or on a `call` step, gives it more
+(in seconds). At the end the list checks that the server wrote only MCP messages on its
+standard output (`standard output: MCP messages only`): a line of anything else is what a
+client cannot read. A step that differs says what the server gave instead (`the server
+lists: ["quote"]`, `the call gave: ...`, `the call failed: ...`, `the server ended (exit code
+3)`). `reference/mcp.md` covers the tools of a project.
 
 ## A project whose page asks its own server
 
@@ -227,4 +270,5 @@ project: it deletes its `play` folder and its command, and runs `fnet play`.
 
 Every form flow of `fnet-reference` in `fnetai/cli` has a list (`fnet/form/01.yml` to
 `38.yml`, `fnet/flow/05.yml` and `06.yml`), played with `fnet play --ftag form-01`. A
-project with four named lists and a server is `fnetai/damage-report`.
+project with four named lists and a server is `fnetai/damage-report`. The MCP servers of the `mcp`
+category (`fnet/mcp/01.yml` to `04.yml`) are played with `frun mcp`.

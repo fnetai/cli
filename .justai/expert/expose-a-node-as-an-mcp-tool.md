@@ -68,7 +68,13 @@ as text: `{"message":"Hello, Ada!"}`.
 
 The function did not change for this.
 
+A flow project is an MCP server the same way, and each of its flows can be a tool of its own
+(`tool:` on the flow): `give-a-flow-project-more-than-one-mcp-tool.md`. Every key of the
+server, the transports and how to play it without a client: `reference/mcp.md`.
+
 ## Related
 
+- `reference/mcp.md`
+- `give-a-flow-project-more-than-one-mcp-tool.md`
 - `serve-a-node-over-http.md`
 - `what-one-function-becomes-after-a-build.md`

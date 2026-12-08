@@ -234,6 +234,26 @@ function removeDuplicates(array, criteria) {
   });
 }
 
+// A flow that is a tool of the MCP server (tool: on the flow) starts when a client calls the
+// tool: its start event is a message start event, named by the tool, and the message is the
+// call. Any other start event is plain.
+function startOf(node) {
+  if ((node.type === 'workflow' || node.type === 'subworkflow') && node.tool) {
+    return { name: `tool: ${node.tool.name}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: node.tool.name }] };
+  }
+  return {};
+}
+
+// A tool flow that a step of another flow calls (call: <flow>) is started both ways: by the
+// call of a client, and by the call activity of that step, which in BPMN needs a plain start
+// event. It gets both.
+function isCalledFlow(node, nodes) {
+  if (!node.tool) return false;
+  return (nodes || []).some(other => other.type === 'call'
+    && (other.context?.lib?.type === 'subworkflow' || other.context?.lib?.type === 'workflow')
+    && other.context?.lib?.name === node.name);
+}
+
 function createVirtualNodes(context) {
   const { nodes, nodeIndex, root } = context;
 
@@ -384,9 +404,13 @@ function createVirtualNodes(context) {
         }
         else if (node.bpmn.starts.length > 1) {
 
-          const vStartNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start" });
+          const vStartNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start", ...startOf(node) });
           const vSwitchNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:ExclusiveGateway", type: "switch" });
           vStartNode.bpmn.edges = [{ from: vStartNode.indexKey, to: vSwitchNode.indexKey, type: "bpmn:SequenceFlow" }];
+          if (isCalledFlow(node, nodes)) {
+            const vCalledStart = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start" });
+            vCalledStart.bpmn.edges = [{ from: vCalledStart.indexKey, to: vSwitchNode.indexKey, type: "bpmn:SequenceFlow" }];
+          }
           vSwitchNode.bpmn.edges = node.bpmn.starts.map(m => { return { ...m, from: vSwitchNode.indexKey } });
 
           const nextNode = vSwitchNode.bpmn.edges.find(w => w.next === true);
@@ -397,8 +421,12 @@ function createVirtualNodes(context) {
           }
         }
         else {
-          const vStartNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start" });
+          const vStartNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start", ...startOf(node) });
           vStartNode.bpmn.edges.push({ from: vStartNode.indexKey, to: firstNode.indexKey, type: "bpmn:SequenceFlow" });
+          if (isCalledFlow(node, nodes)) {
+            const vCalledStart = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start" });
+            vCalledStart.bpmn.edges.push({ from: vCalledStart.indexKey, to: firstNode.indexKey, type: "bpmn:SequenceFlow" });
+          }
         }
       }
       else {
@@ -619,6 +647,18 @@ function createFlowNodes(context) {
             elementIndex[id] = signal;
           }
           if (signal) temp.signalRef = signal;
+        }
+        // The call of a tool: one message element for each tool, found by its start event
+        if (m.message) {
+          const root = Object.values(elementIndex).find(w => w?.$type === 'bpmn:Definitions');
+          const id = `message_${String(m.message).replace(/[^A-Za-z0-9.-]/g, ch => `_x${ch.charCodeAt(0).toString(16)}_`)}`;
+          let message = elementIndex[id];
+          if (!message && root) {
+            message = moddle.create('bpmn:Message', { id, name: m.message });
+            root.get('rootElements').push(message);
+            elementIndex[id] = message;
+          }
+          if (message) temp.messageRef = message;
         }
         const attrKeys = Object.keys(m.attrs || {});
         attrKeys.forEach(attrKey => {

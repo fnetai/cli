@@ -1,0 +1,107 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - output-schema
+    - structured-content
+  queries:
+    - How does an MCP tool of a flow give structured content?
+    - What is output on a flow that is a tool?
+    - How do I give an MCP tool an output schema?
+    - What happens when a tool with an output schema returns something else?
+  notes:
+    - |
+      output is the JSON schema of what the flow returns. tools/list gives it as
+      the output schema of the tool, and a call gives the value twice: as
+      structured content, which a client can check against the schema, and as
+      the JSON text, for the clients that read only text.
+    - |
+      The structured content of MCP is an object, so output is the schema of
+      an object, and a flow whose tool has one must return an object. When it
+      returns something else, the call fails and says what the flow returned
+      (split, with no guests, returns a text).
+    - |
+      A tool without output (mcp/02, mcp/03) gives the text only, as before.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [receipt, split]
+    - output:
+        type: object
+        properties:
+          lines:
+            type: array
+            items:
+              type: object
+              properties:
+                item: { type: string }
+                price: { type: number }
+          total: { type: number }
+        required: [lines, total]
+      of: receipt
+    - call: receipt
+      with: { items: [latte, cookie] }
+    - structured:
+        lines: [{ item: latte, price: 4.5 }, { item: cookie, price: 2 }]
+        total: 6.5
+    - returns:
+        lines: [{ item: latte, price: 4.5 }, { item: cookie, price: 2 }]
+        total: 6.5
+    - call: split
+      with: { total: 13, guests: 2 }
+    - structured: { each: 6.5 }
+    - call: split
+      with: { total: 13, guests: 0 }
+    - fails: 'Error: the flow of split returned "nobody to split for", and its output is an object'
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask it through its MCP server (fnet cli --cli-mode mcp).
+
+receipt:
+  tool:
+    description: Writes the receipt of an order.
+    output:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              item: { type: string }
+              price: { type: number }
+        total: { type: number }
+      required: [lines, total]
+  params:
+    - items
+  steps:
+    - lines:
+        assign:
+          - prices: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+          - lines: "e::v.items.map(item => ({ item, price: v.prices[item] }))"
+
+    - done:
+        return: "e::({ lines: v.lines, total: v.lines.reduce((sum, line) => sum + line.price, 0) })"
+
+split:
+  tool:
+    description: Splits a bill between the guests.
+    output:
+      type: object
+      properties:
+        each: { type: number }
+      required: [each]
+  params:
+    - total
+    - guests: 1
+  steps:
+    - check:
+        if::e::v.guests < 1:
+          return: nobody to split for
+
+    - each:
+        return: "e::({ each: v.total / v.guests })"
