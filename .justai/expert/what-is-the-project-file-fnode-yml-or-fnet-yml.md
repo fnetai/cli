@@ -24,7 +24,7 @@ queries:
   - "fnet.yml"
   - "Project file"
   - "features section"
-  - "s::runtime.type: node"
+  - "s::runtime.type: bun"
   - "flows: g::file://./src/index.yml"
   - "flows: g::file://./fnet/flows.yaml"
   - "targets: in fnet.yml"
@@ -45,7 +45,7 @@ The project file describes the project to the CLI. A new node project has:
 name: hello
 
 features:
-  s::runtime.type: node
+  s::runtime.type: bun
 ```
 
 A new flow project has:
@@ -57,7 +57,7 @@ name: hello-flow
 flows: g::file://./src/index.yml
 
 features:
-  s::runtime.type: node
+  s::runtime.type: bun
 
 targets:
   npm-default:
@@ -77,7 +77,7 @@ targets:
 | `commands` | the command groups run by `frun` |
 
 The prefixes `s::` and `g::` are expressions of `@fnet/yaml`, the node every project file is
-read through: `s::runtime.type: node` sets a nested value, `g::file://...` takes content from
+read through: `s::runtime.type: bun` sets a nested value, `g::file://...` takes content from
 another file. The documents of `fnetai/yaml` describe them.
 
 ## Related

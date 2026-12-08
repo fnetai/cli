@@ -35,7 +35,7 @@ const command = {
       })
       .option('runtime', {
         type: 'string',
-        default: 'node',
+        default: 'bun',
         choices: ['node', 'python', 'bun'],
         describe: 'Runtime environment'
       })
