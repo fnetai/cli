@@ -187,6 +187,7 @@ t::form-35::flows: g::file://./fnet/form/35.yml
 t::form-36::flows: g::file://./fnet/form/36.yml
 t::form-37::flows: g::file://./fnet/form/37.yml
 t::form-38::flows: g::file://./fnet/form/38.yml
+t::form-39::flows: g::file://./fnet/form/39.yml
 
 # Probes: flows that try to break one capability, each with the play list that says what must
 # happen. They are not examples (the expert does not read them); they are kept so that a
@@ -444,6 +445,7 @@ commands:
       - frun form-36
       - frun form-37
       - frun form-38
+      - frun form-39
 
   return:
     usage: frun return
@@ -686,6 +688,7 @@ commands:
       - frun form-36
       - frun form-37
       - frun form-38
+      - frun form-39
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -868,3 +871,4 @@ commands:
   form-36: frun play --category form --index 36
   form-37: frun play --category form --index 37
   form-38: frun play --category form --index 38
+  form-39: frun play --category form --index 39

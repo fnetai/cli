@@ -1,6 +1,7 @@
 import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
+import { isExportName } from '../../../utils/export-name.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('form');
@@ -83,7 +84,25 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
 
   const root = node.workflow.parent;
 
-  node.context.lib = root.context.libs.find(w => w.name === transform.form);
+  // form: is the name of the form. With from: or import: it is a name in that module, as a
+  // call: is (form: Login, from: forms/all); without them the module is the form itself.
+  const module = transform.from || transform.import;
+  node.context.lib = node.target || root.context.libs.find(w => w.name === (module || transform.form));
+  if (module && node.context.lib?.type === 'atom') {
+    if (transform.form === 'default' || isExportName(transform.form)) {
+      // What the header of a block reads as from + import: the name taken out of the module
+      transform.from = module;
+      transform.import = transform.form;
+    }
+    else {
+      // Not a name a module exports: said at build; the step finds no form when it runs
+      console.warn(
+        `Warning: step ${node.indexKey} has form: ${JSON.stringify(transform.form)} with from:/import: ${module}. ` +
+        `With from: or import:, form: is the name of an export of the module (a name such as Login). The step will not find a form.`
+      );
+      node.context.lib = undefined;
+    }
+  }
 
   const screen = screenOf(node);
   if (screen) node.context.screen = screen;
