@@ -1,0 +1,116 @@
+$meta:
+  subject: a2a
+  tags:
+    - a2a
+    - agent
+    - skill
+    - steps
+    - progress
+    - streaming
+  queries:
+    - Can another agent follow the steps of my A2A skill as it works?
+    - How does a Flownet agent report progress over A2A?
+    - What does a streaming A2A client see while a skill runs?
+    - Where is the flow of a working task (GetTask)?
+    - Are the steps of a flow kept in the history of an A2A task?
+  notes:
+    - |
+      Each step the flow of a skill starts is the status of its task:
+      working, and the step as the message of the status (its path, such as
+      /brew/grind, as text and as metadata.step). A streaming client
+      (SendStreamingMessage, SubscribeToTask) sees each one as it comes;
+      GetTask shows the step the flow is at. Nothing is to be written for it:
+      every skill does it.
+    - |
+      The history of the task keeps the conversation: the messages that were
+      sent, the questions of the skill; not the steps. A skill that asks runs
+      its flow again from the start with each answer: the stream of an answer
+      shows the steps before the question again, then the ones after it.
+    - |
+      A skill that says steps: false shows no step (a flow that loops many
+      times over a large message: each status the SDK publishes copies the
+      task once).
+
+$play:
+  entry: a2a
+  port: 8791
+  steps:
+    - skills: [brew, latte, tea]
+    # A stream shows each step of the flow as the task works.
+    - send: { skill: brew, text: A coffee, data: { seconds: 0.1 }, stream: true }
+    - reported: [/brew/grind, /brew/brew, /brew/serve]
+    - state: completed
+    - artifact: { cup: ready }
+    # The history keeps the conversation, not the steps.
+    - history: [A coffee]
+    # GetTask: the step the flow is at.
+    - send: { skill: brew, data: { seconds: 1.5 }, background: true }
+    - pause: 400
+    - get: true
+    - state: working
+    - says: /brew/brew
+    - cancel: true
+    - state: canceled
+    # A skill that asks: the steps until its question; with the answer, from the start.
+    - send: { skill: latte, text: A latte, stream: true }
+    - reported: [/latte/size]
+    - state: input-required
+    - says: Which size?
+    - send: { text: large, stream: true }
+      continue: true
+    - reported: [/latte/size, /latte/steam, /latte/pour]
+    - state: completed
+    - artifact: { latte: large }
+    - history: [A latte, Which size?, large]
+    # A skill that says steps: false shows no step.
+    - send: { skill: tea, text: A tea, stream: true }
+    - reported: []
+    - state: completed
+    - artifact: { tea: ready }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its agent (fnet cli --cli-mode a2a).
+
+brew:
+  skill: Brews a coffee, step by step; takes as many seconds as it is told.
+  params:
+    - seconds: 1
+  steps:
+    - grind:
+        assign:
+          - ground: true
+    - brew:
+        sleep: e::v.seconds * 1000
+        assign:
+          - brewed: true
+    - serve:
+        return: { cup: ready }
+
+latte:
+  skill: Makes a latte; asks for its size.
+  steps:
+    - size:
+        prompt:
+          type: select
+          name: size
+          message: Which size?
+          choices: [small, large]
+        result: sized
+    - steam:
+        assign:
+          - steamed: true
+    - pour:
+        return: { latte: e::v.sized.size }
+
+tea:
+  skill:
+    description: Makes a tea; shows no step as it works.
+    steps: false
+  steps:
+    - steep:
+        assign:
+          - steeped: true
+    - serve:
+        return: { tea: ready }

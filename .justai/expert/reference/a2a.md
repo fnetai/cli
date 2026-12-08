@@ -11,12 +11,13 @@ summary: |
   The reference for the A2A agent of a Flownet project (Agent2Agent, v1.0). Every flow that
   says `skill:` is a skill of the agent; the command line program serves the agent card and
   the JSON-RPC endpoint (`fnet cli --cli-mode a2a`), on Bun.serve with the official SDK. A
-  message is the params of the flow, what the flow returns is the artifact of the task, and a
-  `prompt:` step asks the agent that sent the task (input-required). This document covers
-  switching it on, the skill of a flow, the agent card, which skill a message goes to, what a
-  message becomes and what a task gives, the questions of a skill, the server and its guards,
-  playing the agent with `fnet play`, a flow that is a tool and a skill, the BPMN of a skill,
-  and the limits.
+  message is the params of the flow, what the flow returns is the artifact of the task, a
+  `prompt:` step asks the agent that sent the task (input-required), and each step the flow
+  starts is the status of its task (working, at that step). This document covers switching it
+  on, the skill of a flow, the agent card, which skill a message goes to, what a message
+  becomes and what a task gives, the questions of a skill, the steps of a skill, the server and
+  its guards, playing the agent with `fnet play`, a flow that is a tool and a skill, the BPMN
+  of a skill, and the limits.
 
 queries:
   # Questions
@@ -33,6 +34,9 @@ queries:
   - "Can an A2A skill ask the agent that sent the task a question?"
   - "How does another agent answer the question of a skill?"
   - "What is input-required in a Flownet agent?"
+  - "Can another agent follow the steps of my skill as it works?"
+  - "How does a Flownet agent report progress over A2A?"
+  - "Are the steps of a flow in the history of an A2A task?"
 
   # Noun/keyword phrases
   - "skill: on a flow"
@@ -45,6 +49,8 @@ queries:
   - "TASK_STATE_COMPLETED TASK_STATE_FAILED TASK_STATE_REJECTED"
   - "TASK_STATE_INPUT_REQUIRED"
   - "application/schema+json"
+  - "metadata.step"
+  - "TASK_STATE_WORKING"
 
   # Imperative/task forms
   - "Make a flow a skill of an agent"
@@ -101,6 +107,7 @@ quote:
 | `description` | what it does |
 | `tags`, `examples` | words it is found by, and what one may ask it (lists of texts) |
 | `inputModes`, `outputModes` | the media types it takes and gives, when not the agent's |
+| `steps` | `false`: its task shows no step as it works (see "The steps of a skill"); not on the card |
 
 `skill: true` and `skill: <what it does>` are the short forms, as for `tool:`. Two skills of
 one id stop the build; a key that is not one of these warns (with the one it meant).
@@ -205,6 +212,32 @@ sent with `returnImmediately` is given back with the task at work (`working`), n
 question it answers; a stream (`SendStreamingMessage`) of an answer starts so too, then gives
 the next question or the artifact. Reference: `a2a/04.yml`.
 
+## The steps of a skill
+
+Each step the flow of a skill starts is the status of its task: `working`, and the step as
+the message of the status: its path (`/order/size`), as a text part and as `metadata.step` of
+the message. Nothing is written for it; every skill does it, as an MCP tool reports each step
+as progress (`reference/mcp.md`).
+
+| Who | Sees |
+| --- | --- |
+| a stream (`SendStreamingMessage`, `SubscribeToTask`) | each step as it starts: a `statusUpdate`, `working`, with the step |
+| `GetTask` while the flow runs | the step the flow is at, in `status.message` |
+| `SendMessage` (blocking) | the task as it ends: the steps are not in it |
+| the history of the task | the conversation: the messages sent to the task and the questions of the skill; not the steps |
+
+The SDK adds each status message to the history of the task; the agent keeps the steps out
+of it, so the history of a long flow stays the conversation. A skill that asks runs its flow
+again from the start with each answer: the stream of an answer shows the steps before the
+question again, then the ones after it. A stopped flow (`CancelTask`, a question) starts no
+step, and shows none; a branch that runs on after the flow has given its outcome (the loser
+of a `race`) shows none either.
+
+**`steps: false`.** A skill that says it (`skill: { steps: false }`) shows no step: its task is
+`working` until it ends, as a stream and `GetTask` show it. For a flow that runs many steps
+over a large message (thousands of loop turns over a file sent in it): the SDK copies the
+task once for each status it publishes. Reference: `a2a/05.yml`.
+
 ## The server and its guards
 
 `Bun.serve`, no web framework. On a loopback address (`127.0.0.1`, `localhost`, `::1`) the
@@ -252,8 +285,8 @@ that a step of another flow calls has a plain start event too.
 
 - **Questions run the flow again.** Each answer replays the flow from its start (as for an
   MCP tool); a task at a question keeps no run of its flow.
-- **Steps are not streamed.** A stream gives the task, its states and its artifact, not each
-  step.
+- **Steps are paths.** The status of a step is its path (`/brew/grind`): the names of the
+  steps of the flow, as another agent sees them.
 - **JSON-RPC only**, protocol 1.0: the HTTP+JSON and gRPC bindings and the v0.3 clients are not
   served.
 - **Tasks in memory.** A restart forgets them; no push notifications, no authentication
@@ -265,6 +298,7 @@ that a step of another flow calls has a plain start event too.
 
 - `publish-a-flow-as-an-a2a-agent.md`
 - `let-an-a2a-skill-ask-the-agent.md`
+- `follow-the-steps-of-an-a2a-skill.md`
 - `reference/mcp.md`
 - `reference/play.md`
 - `reference/flows.md`
