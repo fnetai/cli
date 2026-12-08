@@ -42,6 +42,9 @@
     } catch (error) {
       lastError = error;
 
+      // A stopped run is not tried again: the stop goes on as it is (RUN_STOPPED).
+      if (error?.code === 'RUN_STOPPED' || engine?.signal?.aborted) throw error;
+
       // Last attempt failed - throw error
       if (attempt === attempts) {
         throw new Error(`Retry failed after ${attempts} attempts: ${error.message}`);

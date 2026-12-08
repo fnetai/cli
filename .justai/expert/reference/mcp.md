@@ -18,7 +18,7 @@ summary: |
   This document covers switching the mode on, the SDK and the protocol revisions (v2 under
   bun: 2025 and 2026-07-28 from one server, arguments checked), the one tool of a project, the
   tools of a flow project, what a call gives, a tool that asks (prompt: through elicitation),
-  the transports and their guards, playing the server with `fnet play`, the BPMN
+  progress and cancel, the transports and their guards, playing the server with `fnet play`, the BPMN
   of a tool, and the limits.
 
 queries:
@@ -73,6 +73,10 @@ queries:
   - "PROMPT_CHANGED"
   - "is a tool and asks inside parallel"
   - "cli.mcp.session_idle"
+  - "Does an MCP tool of a flow report progress?"
+  - "Can the client cancel a long tool call?"
+  - "RUN_STOPPED"
+  - "notifications/progress from a flow"
   - "Input validation error: Invalid arguments for tool"
   - "Output validation error: Invalid structured content for tool"
   - "Invalid Origin"
@@ -302,6 +306,26 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
 Reference: `mcp/07.yml` (a question only for what was not given, multiselect, confirm,
 decline), `mcp/08.yml` (several questions in one form, `validate`, unnamed questions).
 
+## Progress and cancel
+
+With the SDK v2 (the bun runtime); a server built with the SDK v1 sends no progress and runs
+a cancelled call to its end.
+
+- **Progress.** A client that asks for progress (a progress token on the call) hears each step
+  the flow starts, as `notifications/progress`: the path of the step is its message
+  (`/brew/grind`, `/brew/brew`, `/brew/serve`), and the count goes up by one. A tool that asks
+  runs its flow again with each answer: the steps before the question are heard again, and the
+  count goes on from where it was. Nothing is written in the flow for it.
+- **Cancel.** A client that cancels the call stops the flow: no step starts after it, not even
+  the steps of an `except` or of a `retry` (a stopped run is not tried again). A step that runs
+  ends as it would, and the one after it does not start. The client gets no answer to a
+  cancelled call, as MCP says. An engine used as a library takes a `signal` too (`new
+  Engine({ signal })`): its `run()` then ends with an error whose code is `RUN_STOPPED`.
+
+Reference: `mcp/09.yml` (each step as progress, and a cancel in the middle of a long step;
+that no step starts after the cancel is seen by the 2025 stdio client of `fnet play`, which
+hears the progress of a call also after it is cancelled).
+
 ## Transports
 
 - **stdio** (when nothing is said): one JSON-RPC message per line on standard input and output.
@@ -381,10 +405,12 @@ has a plain start event too, the one a call activity needs (`menu` in `mcp/02.ym
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
 - **Tools only.** The server lists tools; prompts and resources are not written in a flow yet.
-- **No progress yet.** A tool does not report its progress and is not cancelled mid-run yet.
 - **Questions run the flow again.** The steps before a question run again for each answer
-  (below), and so do the branches of a `parallel` beside a question; the build warns about a
-  question inside `parallel`.
+  (below). The run that asked is stopped, so the branches of a `parallel` beside a question
+  start no new step; the ones already running end as they would, and run again with the next
+  answer. The build warns about a question inside `parallel`.
+- **A stop between steps.** A cancelled call starts no step after it; it does not break into a
+  step that runs (a `fetch`, a `shell`, a `sleep` ends as it would).
 - **A node is one tool.** `tool:` is a key of a flow.
 
 ## Before

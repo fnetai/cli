@@ -1,0 +1,64 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - progress
+    - cancel
+  queries:
+    - Does an MCP tool of a flow report its progress?
+    - What happens when the client cancels a call of a tool?
+    - Can a long flow that is an MCP tool be stopped?
+    - Does a cancelled tool call still run its except or retry steps?
+  notes:
+    - |
+      A client that asks for progress (a progress token on the call) hears
+      each step the flow starts, as notifications/progress: the path of the
+      step is the message (/brew/grind, /brew/brew ...). Nothing is written in
+      the flow for it.
+    - |
+      A client that cancels the call stops the flow: no step starts after it,
+      not even the steps of an except or a retry. A step that runs ends as it
+      would (here the brewing goes on to its end), and the one after it does
+      not start (serve is not reported). The 2025 client of the play hears the
+      progress also after the cancel, so it sees that serve never starts.
+    - |
+      With the SDK v2 (the bun runtime); a server built with the SDK v1 sends
+      no progress and runs a cancelled call to its end.
+    - |
+      The same stop ends a run that a question left (mcp/07): the steps beside
+      the question do not go on.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [brew]
+    - call: brew
+      with: { seconds: 0.1 }
+    - reported: [/brew/grind, /brew/brew, /brew/serve]
+    - returns: { cup: ready }
+    - call: brew
+      with: { seconds: 1.5 }
+      cancel_after: 400
+    - pause: 2500
+    - reported: [/brew/grind, /brew/brew]
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask it through its MCP server (fnet cli --cli-mode mcp).
+
+brew:
+  tool: Brews a coffee, step by step; reports each step.
+  params:
+    - seconds: 1
+  steps:
+    - grind:
+        assign:
+          - ground: true
+    - brew:
+        sleep: e::v.seconds * 1000
+        assign:
+          - brewed: true
+    - serve:
+        return: { cup: ready }
