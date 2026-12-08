@@ -35,15 +35,16 @@
                  something on when it returns, when the way on from its steps passes its end
                  (endIsPassed), or when it goes on itself (an if no branch of which ran). Without
                  one of these it has nothing to hold and does not wait, as any step. #}
-              {% set waitsOnSteps = context.transform.wait==='next' and hasEndModifiers and resolve === true %}
+              {% set waitName = context.transform.wait %}
+              {% set waitsOnSteps = waitName and hasEndModifiers and resolve === true %}
               {% set waitsAtEnd = waitsOnSteps and (context.transform.return or endIsPassed or (context.next and endsWithChildren !== true)) %}
 
               {# Any other step waits for a signal before it goes on or returns #}
-              {% set waits = not waitsOnSteps and ((context.transform.wait==='next' and (context.next or context.transform.return)) or waitForNext === true) %}
+              {% set waits = not waitsOnSteps and ((waitName and (context.next or context.transform.return)) or waitForNext === true) %}
 
               {% if waitsAtEnd %}
               {# The wait starts with the step, so a signal that comes while its steps run counts. #}
-              const wait={ key:'{{indexKey}}', forSignal:true, next: () => { wait.signalled=true; wait.release?.(); } };
+              const wait={ key:'{{indexKey}}', forSignal:true, name: {{ waitName | dump | safe }}, next: () => { wait.signalled=true; wait.release?.(); } };
               flow.waitForNext(wait);
 
               {# A way out that does not pass the end of this step (a return or a jump in its
@@ -97,7 +98,8 @@
               };
               const wait={
                 key:'{{indexKey}}',
-                forSignal: {{ 'true' if context.transform.wait==='next' else 'false' }},
+                forSignal: {{ 'true' if waitName else 'false' }},
+                name: {{ (waitName or 'next') | dump | safe }},
                 next: async () => {
                   if (wait.signalled) return;
                   wait.signalled=true;
