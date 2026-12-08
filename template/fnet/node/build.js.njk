@@ -19,6 +19,99 @@ async function ensureDir(dir) {
   }
 }
 
+{% if atom.doc.features.css_enabled === true %}
+// css: true. A style sheet the code imports becomes code that carries the text of the
+// sheet and puts it into the page when it is loaded there, so that whoever uses the
+// package has nothing to link. The text is the sheet as written; a sheet it imports by a
+// relative path is taken in at that place. Sheets come into the page in the order the
+// code imports them, and a sheet of a part that is loaded later comes with that part.
+//
+// Left to Bun as they are: x.module.css (its class names are what the code imports), and
+// what is not a .css file.
+// The text of a sheet as it goes into the page. A sheet it imports by a relative path
+// (@import "./x.css"; or @import url(./x.css);) is taken in at that place, each file once.
+// Any other @import (an address on the web, a package, one with a condition) stays an
+// @import and is moved to the top of the text, the only place a browser reads one.
+// What stands in a comment is left alone.
+const IMPORT = /\/\*[\s\S]*?\*\/|@import\s+(?:url\(\s*(["']?)([^"')]+)\1\s*\)|(["'])([^"']+)\3)([^;]*);/g;
+
+function sheetText(file) {
+  const taken = new Set();
+  const kept = [];
+
+  const read = (sheet, askedBy) => {
+    if (taken.has(sheet)) return '';
+    taken.add(sheet);
+    if (!fs.existsSync(sheet)) throw new Error(`css: ${askedBy} imports ${sheet}, which is not there`);
+    return fs.readFileSync(sheet, 'utf8').replace(IMPORT, (all, q1, inUrl, q2, quoted, rest) => {
+      if (all.startsWith('/*')) return all;
+      const path = inUrl ?? quoted;
+      if (/^\.{1,2}\//.test(path) && rest.trim() === '') return read(join(dirname(sheet), path), sheet);
+      if (/^\.{1,2}\//.test(path)) {
+        console.warn(`Warning: css: ${sheet} imports ${path} with a condition (${rest.trim()}); it is not taken in and is read from the page.`);
+      }
+      kept.push(all);
+      return '';
+    });
+  };
+
+  const body = read(file, file);
+  return kept.length > 0 ? `${kept.join('\n')}\n${body}` : body;
+}
+
+// Once a page, also when the code is loaded twice.
+function intoThePage(css) {
+  const mark = Bun.hash(css).toString(36);
+  return `const css = ${JSON.stringify(css)};
+if (typeof document !== "undefined" && !document.querySelector('style[data-fnet-css="${mark}"]')) {
+  const style = document.createElement("style");
+  style.setAttribute("type", "text/css");
+  style.setAttribute("data-fnet-css", "${mark}");
+  style.appendChild(document.createTextNode(css));
+  document.head.appendChild(style);
+}
+export default css;
+`;
+}
+
+const NOT_READ = new Set();
+const SHEETS = new Set();
+const STYLE_SHEETS_INTO_THE_CODE = {
+  name: 'style-sheets-into-the-code',
+  setup(build) {
+    build.onLoad({ filter: /\.css$/ }, ({ path }) => {
+      if (/\.module\.css$/.test(path)) return;
+      SHEETS.add(path);
+      return { loader: 'js', contents: intoThePage(sheetText(path)) };
+    });
+    // The bun build reads CSS; a sheet in another language is not compiled by it.
+    build.onLoad({ filter: /\.(scss|sass|less|styl)$/ }, ({ path }) => {
+      if (!NOT_READ.has(path)) console.warn(`Warning: css: ${path} is not compiled by the bun runtime and does not reach the page; write it as .css.`);
+      NOT_READ.add(path);
+    });
+  }
+};
+
+// A sheet goes into the page as written, so nothing has read it as CSS yet. Bun reads
+// every sheet once here, after the outputs: a mistake in one stops the build, as it does
+// under the node runtime. (Not from inside the plugin: a build started there does not
+// come back.)
+async function checkSheets() {
+  if (SHEETS.size === 0) return;
+  let logs = [];
+  try {
+    const result = await Bun.build({ entrypoints: [...SHEETS], throw: false });
+    if (result.success) return;
+    logs = result.logs;
+  } catch (error) {
+    logs = error?.errors ?? [error];
+  }
+  console.error('css: a style sheet could not be read as CSS:');
+  for (const log of logs) console.error(String(log?.message ?? log), log?.position?.file ? `(${log.position.file}:${log.position.line})` : '');
+  process.exit(1);
+}
+{% endif %}
+
 async function buildOutput(name, config) {
   console.log(`Building ${name}...`);
 
@@ -68,6 +161,16 @@ async function buildOutput(name, config) {
   if(config.packages) buildConfig.packages = config.packages;
   if(config.banner) buildConfig.banner = config.banner;
   if(config.footer) buildConfig.footer = config.footer;
+
+  // Built for production unless the build is asked for development (fnode build --dev),
+  // as the node runtime does: process.env.NODE_ENV written with a dot is that word in
+  // every output. The page of an app then carries the production builds of the packages
+  // in it, and JSX is written for the production runtime of React.
+  buildConfig.define['process.env.NODE_ENV'] = JSON.stringify(process.argv.includes('--dev') ? 'development' : 'production');
+
+  {% if atom.doc.features.css_enabled === true %}
+  buildConfig.plugins = [...buildConfig.plugins, STYLE_SHEETS_INTO_THE_CODE];
+  {% endif %}
 
   // Build with Bun.build
   const result = await Bun.build(buildConfig);
@@ -287,6 +390,10 @@ async function main() {
       } else {
         console.log('App not found, skipping App build');
       }
+    {% endif %}
+
+    {% if atom.doc.features.css_enabled === true %}
+      await checkSheets();
     {% endif %}
 
     {% if atom.doc.features.dts_enabled === true %}
