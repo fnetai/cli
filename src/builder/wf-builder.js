@@ -1287,6 +1287,8 @@ class Builder {
 
     features.a2a_skills = skills;
     features.a2a_agent = desk;
+    // The flows that show no step of their own (steps: false), also when the desk calls them.
+    features.a2a_quiet_flows = [...skills.filter(skill => !skill.steps).map(skill => skill.flow), ...(desk && !desk.steps ? [desk.flow] : [])];
     // The entries the command line program imports: each offered flow once, a tool, a skill or
     // the front desk.
     const offered = [...(features.mcp_tools || []), ...skills, ...(desk ? [desk] : [])];

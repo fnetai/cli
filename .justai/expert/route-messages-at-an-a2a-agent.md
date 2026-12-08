@@ -45,7 +45,7 @@ desk:
   steps:
     - read:
         assign:
-          - wants: "e::/menu|price/i.test(v.text) ? 'menu' : 'order'"
+          - wants: "e::/menu|price|cost/i.test(v.text) ? 'menu' : 'order'"
     - menu:
         if::e::v.wants === 'menu':
           call: menu
@@ -71,10 +71,11 @@ menu:
 - **Questions go on.** A question of the skill it called is the question of the task. The
   answer runs the desk again, which routes the message the same way and comes back to the
   question.
-- **Steps** show the desk, then the skill it called: `/desk/order`, `/order/size`.
+- **Steps** show the desk, then the skill it called: `/desk/order`, `/order/size`. Each flow
+  decides for its own: a skill that says `steps: false` shows none when the desk calls it.
 - **Not a skill.** The desk is not on the agent card, unless it also says `skill:`. Its text
-  is the description of the agent when the project file gives none. An agent has at most
-  one desk.
+  is the description of the agent, unless `cli.a2a.description` gives one. An agent has at
+  most one desk, and a desk alone (no skill) is an agent too.
 - **Without a desk** an agent gives every message to its only skill; with several skills, a
   message that names none is rejected.
 

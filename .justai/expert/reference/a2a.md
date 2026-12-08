@@ -83,8 +83,8 @@ Flownet project can be both: its flows that say `tool:` are the tools of its MCP
 
 ## Switching it on
 
-A flow that says `skill:` switches the A2A mode of the command line program on; `cli.a2a:
-false` keeps it off. It needs the bun runtime (a project on the node runtime builds with a
+A flow that says `skill:` (or `agent:`, the front desk) switches the A2A mode of the command
+line program on; `cli.a2a: false` keeps it off. It needs the bun runtime (a project on the node runtime builds with a
 warning and no agent). The build adds `@a2a-js/sdk` to the workspace.
 
 ```bash
@@ -121,7 +121,8 @@ Reference: `a2a/01.yml`.
 ## The agent card
 
 `GET /.well-known/agent-card.json`. Its name is `cli.a2a.name` (else the title or the name of
-the project), its description `cli.a2a.description` (else the project's), its version the
+the project), its description `cli.a2a.description` (else what the front desk says, `agent: <text>`; else
+the project's), its version the
 project's; `cli.a2a.provider` (`{ organization, url }`) names who offers it. One interface:
 JSON-RPC at `/a2a` (`cli.a2a.path`), protocol version 1.0. Its address is `cli.a2a.url` when
 the agent is served behind another (a proxy, a domain); else the address it is bound to; on
@@ -174,8 +175,8 @@ desk:
 | `agent:` | Meaning |
 | --- | --- |
 | `true` | the flow is the front desk |
-| a text | ... and this is what the agent does: the description of the card when the project file gives none (`cli.a2a.description`) |
-| `{ description, steps }` | the same; `steps: false`: its task shows no step |
+| a text | ... and this is what the agent does: the description of the card, unless `cli.a2a.description` gives one (it comes before the description of the project) |
+| `{ description, steps }` | the same; `steps: false`: the desk shows no step of its own |
 
 - **Not a skill.** The front desk is not on the card, unless it says `skill:` too (then a
   message that names that skill runs it as a skill, one that names none as the desk).
@@ -183,7 +184,10 @@ desk:
 - **Questions, steps, cancel** are those of a skill. A question of a skill the desk called is
   the question of the task; the answer runs the desk again from the start, which routes the
   message the same way and comes to the question with its answer. The stream shows the steps
-  of the desk, then those of the skill it called (`/desk/order`, `/order/size`).
+  of the desk, then those of the skill it called (`/desk/order`, `/order/size`). Each flow
+  decides for its own steps: a skill that says `steps: false` shows none also when the desk
+  calls it, and a desk that says it hides only its own (a flow that is both a skill and the
+  desk shows none when either says it).
 - **An agent of a front desk only** (no skill) is an agent too: its card lists no skills.
 
 The routing in the reference is a few words matched. It can be anything a flow can do: a

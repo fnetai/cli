@@ -20,8 +20,8 @@
    - Each step the flow starts is the status of its task: working, and the
      step as its message (its path, such as /order/size; metadata.step). A
      stream shows each one, GetTask the one the flow is at; the history of
-     the task keeps the messages of the conversation, not the steps. A skill
-     that says steps: false shows none.
+     the task keeps the messages of the conversation, not the steps. A flow
+     that says steps: false (a skill, the front desk) shows none of its own.
    - The same guards as the MCP server: on a loopback address only local hosts
      and pages, and those the project file names (cli.a2a.hosts, origins).
    ============================================================================ #}
@@ -37,16 +37,20 @@ if (cliMode === 'a2a') {
   // The skills: the flows of the project that say skill:, in the order of the flows file.
   const skills = [
 {% for skill in atom.doc.features.a2a_skills %}
-    { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and atom.doc.features.cli.extend === true) else 'false' }}, steps: {{ 'false' if skill.steps === false else 'true' }} },
+    { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and atom.doc.features.cli.extend === true) else 'false' }} },
 {% endfor %}
   ];
   // The front desk: the flow that says agent:. Every message that names no skill goes to it; it
   // routes it (a step that calls a skill), answers it, or asks.
 {% if atom.doc.features.a2a_agent %}
-  const desk = { flow: {{ atom.doc.features.a2a_agent.flow | dump | safe }}, Engine: {{ atom.doc.features.a2a_agent.module }}, extended: {{ 'true' if (atom.doc.features.a2a_agent.entry and atom.doc.features.cli.extend === true) else 'false' }}, steps: {{ 'false' if atom.doc.features.a2a_agent.steps === false else 'true' }} };
+  const desk = { flow: {{ atom.doc.features.a2a_agent.flow | dump | safe }}, Engine: {{ atom.doc.features.a2a_agent.module }}, extended: {{ 'true' if (atom.doc.features.a2a_agent.entry and atom.doc.features.cli.extend === true) else 'false' }} };
 {% else %}
   const desk = null;
 {% endif %}
+  // The flows that show no step (steps: false on the skill, or on the front desk). Each flow
+  // decides for its own steps, also when the desk calls it: a step is known by the flow it is
+  // in, the first name of its path (/order/size).
+  const quietFlows = new Set({{ atom.doc.features.a2a_quiet_flows | dump | safe }});
 
   // Where clients reach the agent: the address the project file names (cli.a2a.url) when it is
   // served behind another (a proxy, a domain); else the address it is bound to; on every address
@@ -188,14 +192,14 @@ if (cliMode === 'a2a') {
       const said = atDesk ? undefined : (ctx.task ? (ctx.task.metadata?.skill ?? ctx.userMessage?.metadata?.skill) : ctx.userMessage?.metadata?.skill);
       const skill = atDesk ? undefined : (said !== undefined ? skills.find((one) => one.card.id === said) : (desk ? undefined : (skills.length === 1 ? skills[0] : undefined)));
       // What runs: the skill, or the front desk.
-      const target = skill ? { name: skill.card.id, Engine: skill.Engine, extended: skill.extended, steps: skill.steps } : (said === undefined && desk ? { name: desk.flow, Engine: desk.Engine, extended: desk.extended, steps: desk.steps } : undefined);
+      const target = skill ? { name: skill.card.id, Engine: skill.Engine, extended: skill.extended } : (said === undefined && desk ? { name: desk.flow, Engine: desk.Engine, extended: desk.extended } : undefined);
       // The task first, as a stream of its events starts: a new one, or the task the message
       // answers, at work again (not the question it answers: an answer given back at once, or
       // the first event of a stream, would show it still asked).
       bus.publish(AgentEvent.task(ctx.task ? { ...ctx.task, status: status(TaskState.TASK_STATE_WORKING) } : { id: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_SUBMITTED), artifacts: [], history: [ctx.userMessage], metadata: skill || !target ? { skill: skill?.card.id } : { agent: true } }));
       if (!target) {
         const why = said !== undefined
-          ? (skills.length ? `The agent has no skill ${JSON.stringify(said)}; its skills: ${skills.map((one) => one.card.id).join(', ')}.` : `The agent has no skill ${JSON.stringify(said)}; it has no skills: send the message without one (its front desk takes it).`)
+          ? (skills.length ? `The agent has no skill ${JSON.stringify(said)}; its skills: ${skills.map((one) => one.card.id).join(', ')}.` : (desk ? `The agent has no skill ${JSON.stringify(said)}; it has no skills: send the message without one (its front desk takes it).` : `The agent has no skill ${JSON.stringify(said)}; it has no skills.`))
           : `The agent has several skills; say which one in the metadata of the message (skill: ${skills.map((one) => one.card.id).join(' | ')}).`;
         bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_REJECTED, agentMessage(ctx, [textPart(why)])), metadata: undefined }));
         bus.finished();
@@ -226,9 +230,10 @@ if (cliMode === 'a2a') {
         const { ask, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker });
         // Each step the flow starts: the task is working, at that step. (A stopped flow starts
         // no step; the flow left at a question is stopped before the question is published.)
-        // (A skill that says steps: false shows none.)
-        const step = !target.steps ? undefined : (path) => {
+        // (A flow that says steps: false shows none of its own.)
+        const step = (path) => {
           if (ended || controller.signal.aborted) return;
+          if (quietFlows.has(String(path).split('/')[1])) return;
           bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_WORKING, stepMessage(ctx, path)), metadata: undefined }));
         };
         // The engine of the flow, with the signal that stops it, the asker of its questions and

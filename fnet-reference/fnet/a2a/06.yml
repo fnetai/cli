@@ -27,7 +27,9 @@ $meta:
     - |
       A question of a skill the desk called is the question of the task; the
       answer runs the desk again from the start, which routes the message the
-      same way and comes to the question with its answer.
+      same way and comes to the question with its answer. Each flow decides
+      for its own steps: menu says steps: false, and shows none also when the
+      desk calls it.
 
 $play:
   entry: a2a
@@ -45,7 +47,10 @@ $play:
       continue: true
     - state: completed
     - artifact: { drink: latte, size: large }
-    - send: What does it cost?
+    # menu says steps: false: the stream shows the steps of the desk, none of the menu.
+    - send: { text: What does it cost?, stream: true }
+    # (The step of a true if:: is named by its condition: fnetai/cli#113.)
+    - reported: [/desk/read, /desk/ask, /desk/menu, "/desk/menu/e::(v.wants || v.picked.wants) === 'menu'"]
     - state: completed
     - artifact: { latte: 4.5, cappuccino: 4, tea: 3 }
     # Words that do not: the desk asks, then the skill asks.
@@ -128,7 +133,9 @@ order:
           size: e::v.sized.size
 
 menu:
-  skill: The menu, with prices.
+  skill:
+    description: The menu, with prices.
+    steps: false
   steps:
     - list:
         return: { latte: 4.5, cappuccino: 4, tea: 3 }
