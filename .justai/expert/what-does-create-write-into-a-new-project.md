@@ -76,8 +76,8 @@ A flow project has its flow in `src/index.yml` and its deploy targets under `tar
 `fnet/flows.yaml` and `fnet/targets.yaml`; a project in that layout keeps working
 (fnetai/cli#10).
 
-`--runtime` chooses the runtime: `node` (the default), `bun`, and for a node project also
-`python`.
+`--runtime` chooses the runtime: `bun` (the default), `node`, and for a node project also
+`python`. Up to 1.28.0 the default was `node`.
 
 ## The `.vscode` folder
 

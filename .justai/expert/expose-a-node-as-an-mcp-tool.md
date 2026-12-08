@@ -44,7 +44,7 @@ Switch the mode on in the project file:
 name: hello
 
 features:
-  s::runtime.type: node
+  s::runtime.type: bun
   cli:
     mcp:
       enabled: true

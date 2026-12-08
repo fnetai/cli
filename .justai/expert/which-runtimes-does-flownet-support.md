@@ -7,8 +7,8 @@ tags:
   - python
 
 summary: |
-  A node project runs on `node` (the default), `bun` or `python`. A flow project runs on
-  `node` (the default) or `bun`. The runtime is chosen when the project is created and is
+  A node project runs on `bun` (the default), `node` or `python`. A flow project runs on
+  `bun` (the default) or `node`. The runtime is chosen when the project is created and is
   written in the project file.
 
 queries:
@@ -38,14 +38,17 @@ queries:
 
 | Project | Runtimes |
 | --- | --- |
-| node (`fnode`) | `node` (default), `bun`, `python` |
-| flow (`fnet`) | `node` (default), `bun` |
+| node (`fnode`) | `bun` (default), `node`, `python` |
+| flow (`fnet`) | `bun` (default), `node` |
 
-Choose it when you create the project:
+Bun is where Flownet goes: the node runtime (bundled with rollup) stays for the projects
+that have it and gets no new features. Choose another when you create the project:
 
 ```bash
-fnode create --name hello --runtime bun
+fnode create --name hello --runtime node
 ```
+
+Up to 1.28.0 `create` chose `node` when `--runtime` was not given.
 
 It is written in the project file:
 
@@ -53,6 +56,9 @@ It is written in the project file:
 features:
   s::runtime.type: bun
 ```
+
+A project file without the line runs on `node`, as it always did: an older project keeps its
+runtime.
 
 ## What a node and a bun build give
 
