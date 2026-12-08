@@ -56,6 +56,11 @@ export default async function initDependenciesBun({ atom, packageDependencies, p
     packageDevDependencies.push({ package: "@flownet/lib-render-templates-dir", version: "0.1.19" });
   }
 
+  // dts: true: tsc writes the declarations, and the build brings them into the package.
+  if (atom.doc.features.dts_enabled) {
+    packageDevDependencies.push({ package: "typescript", version: "^7" });
+  }
+
   // The player of the play lists goes through the forms in a DOM.
   if (atom.doc.features.play?.enabled === true) {
     packageDevDependencies.push({ package: "jsdom", version: "^31" });

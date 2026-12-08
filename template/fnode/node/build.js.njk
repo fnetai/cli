@@ -128,6 +128,100 @@ async function copyTargets() {
 }
 {% endif %}
 
+{% if atom.doc.features.dts_enabled === true %}
+// The declarations tsc wrote (./types) brought into the package. The declaration of the
+// entry becomes dist/default/types/index.d.ts, and every declaration it reaches goes
+// beside it, in the folder it is in. Nothing joins them into one file: a reader of types
+// follows the same paths the code does.
+import { readFile } from 'node:fs/promises';
+import { relative, sep } from 'node:path';
+
+const TYPES_ROOT = './types';
+const TYPES_ENTRY = '{{ atom.typesDir }}/default/index.d.ts';
+const TYPES_OUT = './dist/default/types';
+
+// from "./x.js", import("./x.js"), import "./x.js", require("./x.cjs"); also "." and ".."
+const RELATIVE = /(\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(["'])(\.{1,2}(?:\/[^"']*)?)\2/g;
+// /// <reference path="./x.d.ts" />
+const REFERENCE = /<reference\s+path=(["'])(\.{1,2}\/[^"']*)\1/g;
+
+const isFile = (candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+
+// The declaration tsc wrote for what a specifier names: x.js -> x.d.ts, x.mjs -> x.d.mts,
+// x.cjs -> x.d.cts, a name without an extension, or a folder with an index.
+function declarationAt(file) {
+  const named = file.match(/^(.*)\.(js|jsx|ts|tsx|mjs|mts|cjs|cts)$/);
+  const candidates = [];
+  if (named) {
+    const kind = /^m/.test(named[2]) ? 'mts' : /^c/.test(named[2]) ? 'cts' : 'ts';
+    candidates.push(`${named[1]}.d.${kind}`);
+  }
+  for (const kind of ['ts', 'mts', 'cts']) candidates.push(`${file}.d.${kind}`, join(file, `index.d.${kind}`));
+  return candidates.find(isFile);
+}
+
+// Where a declaration of ./types goes in the package. tsc counts paths from the project
+// folder when the Core is in the project's src/, and the generated code is then under the
+// name of this folder; in the package that folder is called engine, not by a name that is
+// only this machine's.
+const HERE = process.cwd().split(sep).pop();
+function placeOf(declaration) {
+  const parts = relative(TYPES_ROOT, declaration).split(sep);
+  if (parts[0] === HERE) parts[0] = 'engine';
+  return join(TYPES_OUT, ...parts);
+}
+
+// How a declaration is named from a folder of the package, with the file said in full: a
+// reader of types that wants the extension (nodenext) then finds it, as a bundler does
+// without.
+function specifierOf(fromDir, declaration) {
+  const code = placeOf(declaration).replace(/\.d\.ts$/, '.js').replace(/\.d\.mts$/, '.mjs').replace(/\.d\.cts$/, '.cjs');
+  const path = relative(fromDir, code).split(sep).join('/');
+  return path.startsWith('./') || path.startsWith('../') ? path : `./${path}`;
+}
+
+// The text of a declaration that stands in `dir` of ./types and will be read from the
+// folder `readFrom` of the package, with every declaration it names said in full and noted
+// in `reached`.
+function withWhatItNames(text, dir, readFrom, reached) {
+  for (const [, , path] of text.matchAll(REFERENCE)) {
+    const file = join(dir, path);
+    if (isFile(file)) reached.push(file);
+  }
+  return text.replace(RELATIVE, (all, lead, quote, specifier) => {
+    const declaration = declarationAt(join(dir, specifier));
+    if (!declaration) return all;
+    reached.push(declaration);
+    return `${lead}${quote}${specifierOf(readFrom, declaration)}${quote}`;
+  });
+}
+
+async function writeTypes() {
+  // Without it the package would name types that are not there
+  if (!fs.existsSync(TYPES_ENTRY)) {
+    throw new Error(`dts: the declaration of the entry was not written (${TYPES_ENTRY})`);
+  }
+
+  // The entry is read from the top of the tree
+  const reached = [];
+  const entry = withWhatItNames(await readFile(TYPES_ENTRY, 'utf8'), dirname(TYPES_ENTRY), TYPES_OUT, reached);
+  await ensureDir(TYPES_OUT);
+  await writeFile(join(TYPES_OUT, 'index.d.ts'), entry);
+
+  // What it reaches, and what those reach, each in the folder it is in
+  const written = new Set();
+  while (reached.length > 0) {
+    const file = reached.pop();
+    if (written.has(file)) continue;
+    written.add(file);
+    const to = placeOf(file);
+    const text = withWhatItNames(await readFile(file, 'utf8'), dirname(file), dirname(to), reached);
+    await ensureDir(dirname(to));
+    await writeFile(to, text);
+  }
+}
+{% endif %}
+
 async function main() {
   try {
     {% if atom.doc.features.project.format === 'esm' or atom.doc.features.project.format === undefined %}
@@ -189,6 +283,10 @@ async function main() {
       } else {
         console.log('App not found, skipping App build');
       }
+    {% endif %}
+
+    {% if atom.doc.features.dts_enabled === true %}
+      await writeTypes();
     {% endif %}
 
     {% if atom.doc.features.copy_enabled === true %}
