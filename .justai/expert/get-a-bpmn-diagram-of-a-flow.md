@@ -11,6 +11,9 @@ summary: |
   folder named by `features.bpmn.dir`. The YAML stays the source.
 
 queries:
+  - "How is next: end drawn in BPMN?"
+  - "How are wait and signal drawn in BPMN?"
+  - "What does each step become in the diagram?"
   # Questions
   - "How do I get a BPMN diagram of my flow?"
   - "Does Flownet generate BPMN?"
@@ -80,6 +83,26 @@ here: the diagram is written when the build is run with `--bpmn`, and only then.
 
 The YAML is the source. The diagram is generated from it, so it is made again with the same
 command whenever the flow changes; it is not edited by hand.
+
+## What a step becomes
+
+| In the flow | In the diagram |
+| --- | --- |
+| a step that calls a function | a service task; a call to a flow of the file is a call activity |
+| a `form:` step | a user task |
+| `return:` | an end event |
+| a step that contains steps (`steps`, `if`, `switch`, `try`, `for`, `parallel`) | a sub-process, with gateways for `if`/`switch` and `parallel`, a loop marker for `for` |
+| `next: <step>` out of a group | an end event in the group named with the path it goes to |
+| `next: end` (`stop`, `none`) | an end event after the step, named by what it ends: `end: flow`, `end: round` (a `for` loop goes on), `end: branch` (a `parallel` branch). Ending the flow from inside a group is a terminate end event |
+| `signal: <name>` | an intermediate throw event after the step, with a signal of that name |
+| `wait: <name>` | an intermediate catch event after the step (after its signal, when it has one), with a signal of that name |
+
+The signals of a diagram are root elements of it, one for each name (`next` is one too), so
+a throw and a catch of one name are one signal to an editor.
+
+Up to 1.28.0 `next: end`, `signal:` and `wait:` were not drawn: the path of a step with
+`next: end` stopped with no element, and inside a group the diagram went on to the next
+step (fnetai/cli#89).
 
 ## Before 1.28.0
 
