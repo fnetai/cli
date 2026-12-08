@@ -107,6 +107,7 @@ quote:
 | `description` | what it does |
 | `tags`, `examples` | words it is found by, and what one may ask it (lists of texts) |
 | `inputModes`, `outputModes` | the media types it takes and gives, when not the agent's |
+| `steps` | `false`: its task shows no step as it works (see "The steps of a skill"); not on the card |
 
 `skill: true` and `skill: <what it does>` are the short forms, as for `tool:`. Two skills of
 one id stop the build; a key that is not one of these warns (with the one it meant).
@@ -229,7 +230,13 @@ The SDK adds each status message to the history of the task; the agent keeps the
 of it, so the history of a long flow stays the conversation. A skill that asks runs its flow
 again from the start with each answer: the stream of an answer shows the steps before the
 question again, then the ones after it. A stopped flow (`CancelTask`, a question) starts no
-step, and shows none. Reference: `a2a/05.yml`.
+step, and shows none; a branch that runs on after the flow has given its outcome (the loser
+of a `race`) shows none either.
+
+**`steps: false`.** A skill that says it (`skill: { steps: false }`) shows no step: its task is
+`working` until it ends, as a stream and `GetTask` show it. For a flow that runs many steps
+over a large message (thousands of loop turns over a file sent in it): the SDK copies the
+task once for each status it publishes. Reference: `a2a/05.yml`.
 
 ## The server and its guards
 

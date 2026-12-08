@@ -26,12 +26,16 @@ $meta:
       sent, the questions of the skill; not the steps. A skill that asks runs
       its flow again from the start with each answer: the stream of an answer
       shows the steps before the question again, then the ones after it.
+    - |
+      A skill that says steps: false shows no step (a flow that loops many
+      times over a large message: each status the SDK publishes copies the
+      task once).
 
 $play:
   entry: a2a
   port: 8791
   steps:
-    - skills: [brew, latte]
+    - skills: [brew, latte, tea]
     # A stream shows each step of the flow as the task works.
     - send: { skill: brew, text: A coffee, data: { seconds: 0.1 }, stream: true }
     - reported: [/brew/grind, /brew/brew, /brew/serve]
@@ -58,6 +62,11 @@ $play:
     - state: completed
     - artifact: { latte: large }
     - history: [A latte, Which size?, large]
+    # A skill that says steps: false shows no step.
+    - send: { skill: tea, text: A tea, stream: true }
+    - reported: []
+    - state: completed
+    - artifact: { tea: ready }
 
 main:
   steps:
@@ -94,3 +103,14 @@ latte:
           - steamed: true
     - pour:
         return: { latte: e::v.sized.size }
+
+tea:
+  skill:
+    description: Makes a tea; shows no step as it works.
+    steps: false
+  steps:
+    - steep:
+        assign:
+          - steeped: true
+    - serve:
+        return: { tea: ready }

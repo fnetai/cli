@@ -1167,6 +1167,8 @@ class Builder {
    *     examples: [A latte, please]     what one may ask it
    *     inputModes: [application/json]  what it takes (the agent's when not given)
    *     outputModes: [application/json] what it gives
+   *     steps: false                    its task shows no step as it works (each step the
+   *                                     flow starts is its status, working, when not said)
    *
    * A flow that is a skill gets the entry of a flow that is offered (the one a tool gets, the
    * same file when it is both). When any flow is a skill, the A2A mode of the command line
@@ -1176,7 +1178,7 @@ class Builder {
    * @param {string} runtime - The runtime of the project.
    */
   initSkills({ root, features, runtime }) {
-    const KEYS = ['id', 'name', 'description', 'tags', 'examples', 'inputModes', 'outputModes'];
+    const KEYS = ['id', 'name', 'description', 'tags', 'examples', 'inputModes', 'outputModes', 'steps'];
     const skills = [];
     const texts = (value, what, flow) => {
       if (value === undefined) return [];
@@ -1205,6 +1207,10 @@ class Builder {
         warn(`the skill of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a skill has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
       }
 
+      if (skill.steps !== undefined && typeof skill.steps !== 'boolean') {
+        throw new Error(`The steps of the skill of flow '${flow.name}' is true or false (false: its task shows no step as it works), not ${JSON.stringify(skill.steps)}.`);
+      }
+
       const id = skill.id === undefined ? flow.name : String(skill.id);
       const same = skills.find(other => other.id === id);
       if (same) throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the skill '${id}'; give one of them another id (skill: id: ...).`);
@@ -1216,6 +1222,8 @@ class Builder {
         entryFile: flow.tool?.entryFile || `tool_${flow.codeKey}.js`,
         module: flow.tool?.module || `Skill_${skills.length}`,
         entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
+        // Each step the flow starts is the status of its task (working), unless it says steps: false.
+        steps: skill.steps !== false,
         // What the agent card says of it, as A2A names it.
         card: {
           id,

@@ -21,6 +21,7 @@ queries:
   - "What does a streaming A2A client see while a skill runs?"
   - "How do I see where the flow of a working A2A task is?"
   - "Why are the steps not in the history of the task?"
+  - "How do I turn off the steps of an A2A skill?"
 
   # Noun/keyword phrases
   - "progress of an A2A skill"
@@ -68,6 +69,9 @@ a stream (`SendStreamingMessage`) of a message to `brew` gives:
 - **A skill that asks** runs its flow again from the start with each answer: the stream of an
   answer shows the steps before the question again, then the ones after it.
 - **A stopped flow** (`CancelTask`, a question) starts no step and shows none.
+- **`steps: false`** on a skill (`skill: { steps: false }`) shows no step: its task is
+  `working` until it ends. For a flow that loops thousands of times over a large message
+  (the SDK copies the task once for each status it publishes).
 
 The same steps are the progress of an MCP tool (`notifications/progress`). The reference flow
 is `fnet-reference/fnet/a2a/05.yml`; play it with `frun a2a-05`. More: `reference/a2a.md`.

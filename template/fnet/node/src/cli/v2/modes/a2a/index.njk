@@ -19,7 +19,8 @@
    - Each step the flow starts is the status of its task: working, and the
      step as its message (its path, such as /order/size; metadata.step). A
      stream shows each one, GetTask the one the flow is at; the history of
-     the task keeps the messages of the conversation, not the steps.
+     the task keeps the messages of the conversation, not the steps. A skill
+     that says steps: false shows none.
    - The same guards as the MCP server: on a loopback address only local hosts
      and pages, and those the project file names (cli.a2a.hosts, origins).
    ============================================================================ #}
@@ -35,7 +36,7 @@ if (cliMode === 'a2a') {
   // The skills: the flows of the project that say skill:, in the order of the flows file.
   const skills = [
 {% for skill in atom.doc.features.a2a_skills %}
-    { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+    { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and atom.doc.features.cli.extend === true) else 'false' }}, steps: {{ 'false' if skill.steps === false else 'true' }} },
 {% endfor %}
   ];
 
@@ -71,16 +72,41 @@ if (cliMode === 'a2a') {
   const agentMessage = (ctx, parts) => ({ messageId: crypto.randomUUID(), contextId: ctx.contextId, taskId: ctx.taskId, role: Role.ROLE_AGENT, parts, metadata: undefined, extensions: [], referenceTaskIds: [] });
   const status = (state, message) => ({ state, message, timestamp: new Date().toISOString() });
   // A step of a flow as the message of its status: the path of the step, as text and as
-  // metadata.step.
-  const stepMessage = (ctx, path) => ({ ...agentMessage(ctx, [textPart(path)]), metadata: { step: path } });
-  const isStep = (message) => message?.role === Role.ROLE_AGENT && typeof message?.metadata?.step === 'string';
+  // metadata.step. The agent knows its step messages by their ids (until the task store has
+  // kept them out of the history): a message a client sends is never taken for one.
+  const stepIds = new Set();
+  const stepMessage = (ctx, path) => {
+    const message = { ...agentMessage(ctx, [textPart(path)]), metadata: { step: path } };
+    stepIds.add(message.messageId);
+    return message;
+  };
 
-  // The tasks, kept in memory. The steps of a flow are the status of its task while it runs: the
-  // history of the task keeps the messages of the conversation (the SDK would add each status
-  // message to it).
+  // The tasks, kept in memory.
+  // - The steps of a flow are the status of its task while it runs: the history of the task
+  //   keeps the messages of the conversation (the SDK adds each status message to it).
+  // - The SDK loads and saves the task for each event, a step too; the store copies what the SDK
+  //   changes (the status, the metadata, the lists of the history and of the artifacts, each
+  //   artifact) and shares the messages and the parts, which it does not change: a step costs
+  //   the same for a task that holds a large file as for one that holds a word.
+  const copyOf = (task) => (task ? {
+    ...task,
+    status: structuredClone(task.status),
+    metadata: structuredClone(task.metadata),
+    history: Array.isArray(task.history) ? [...task.history] : task.history,
+    artifacts: Array.isArray(task.artifacts) ? task.artifacts.map((artifact) => ({ ...artifact, parts: Array.isArray(artifact.parts) ? [...artifact.parts] : artifact.parts })) : task.artifacts
+  } : task);
   class TaskStore extends InMemoryTaskStore {
+    async load(taskId, context) {
+      if (typeof this._scopedStore?.getBucket !== 'function') return super.load(taskId, context);
+      return copyOf(this._scopedStore.getBucket(context)?.get(taskId));
+    }
     async save(task, context) {
-      return super.save(task?.history?.some(isStep) ? { ...task, history: task.history.filter((message) => !isStep(message)) } : task, context);
+      let kept = task;
+      if (task?.history?.some((message) => stepIds.has(message?.messageId))) {
+        kept = { ...task, history: task.history.filter((message) => !stepIds.delete(message?.messageId)) };
+      }
+      if (typeof this._scopedStore?.getOrCreateBucket !== 'function') return super.save(kept, context);
+      this._scopedStore.getOrCreateBucket(context).set(kept.id, copyOf(kept));
     }
   }
 
@@ -181,14 +207,18 @@ if (cliMode === 'a2a') {
       let over;
       running.set(ctx.taskId, { controller, contextId: ctx.contextId, done: new Promise((done) => { over = done; }) });
       let asking = false;
+      // Once the flow has given its outcome, its steps are over for the task (a branch of it that
+      // runs on, such as the loser of a race, shows none).
+      let ended = false;
       try {
         const params = paramsOf(started);
         log('skill', skill.card.id, JSON.stringify(params), known.length ? `(${known.length} answer(s))` : '');
         const { ask, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker });
         // Each step the flow starts: the task is working, at that step. (A stopped flow starts
         // no step; the flow left at a question is stopped before the question is published.)
-        const step = (path) => {
-          if (controller.signal.aborted) return;
+        // (A skill that says steps: false shows none.)
+        const step = !skill.steps ? undefined : (path) => {
+          if (ended || controller.signal.aborted) return;
           bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_WORKING, stepMessage(ctx, path)), metadata: undefined }));
         };
         // The engine of the flow, with the signal that stops it, the asker of its questions and
@@ -203,6 +233,7 @@ if (cliMode === 'a2a') {
         // A run that is left at a question, and stopped, ends with an error nobody waits for.
         flow.catch(() => {});
         const outcome = await Promise.race([flow, waiting.then((question) => ({ question }))]);
+        ended = true;
         if (controller.signal.aborted) return;
         if (outcome.question) {
           // The task needs input: the question, and the schema of its answer.
@@ -220,6 +251,7 @@ if (cliMode === 'a2a') {
         }
         bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_COMPLETED), metadata: known.length ? { answers: record(), asking: undefined } : undefined }));
       } catch (error) {
+        ended = true;
         // A cancelled task is over already (cancelTask said so).
         if (controller.signal.aborted) return;
         bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)])), metadata: known.length ? { answers: record(), asking: undefined } : undefined }));
