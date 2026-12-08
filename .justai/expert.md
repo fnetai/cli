@@ -36,7 +36,7 @@ queries:
 Flownet introduces itself.
 
 Every document here is short and answers one question, except the reference near the end. The
-examples were run with the Flownet CLI 1.29.0, in projects made with `fnode create` and
+examples were run with the Flownet CLI 1.30.0, in projects made with `fnode create` and
 `fnet create`.
 
 ## What Flownet is
