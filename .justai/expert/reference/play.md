@@ -43,6 +43,7 @@ queries:
   - "screen type click choose field progress there gone transition browser kept returns"
   - "entry: library"
   - "entry: mcp"
+  - "entry: a2a"
   - "tools call returns structured fails"
   - "server port args <tmp>"
   - "fnet play --no-build"
@@ -178,6 +179,7 @@ DIFFERS screen: Hello, Ada | Done
 | `app` (when nothing is said) | the page of the project, as its `index.html` starts it | a project with an `app` flow, or whose `main` is its page |
 | `library` | the flow as a library: its `main`, run with an element to draw in | seeing what the flow **returns** (`returns:`) |
 | `mcp` | the MCP server of the project: its command line program, started with `--cli-mode mcp` | the tools of a project as a client sees and calls them (below) |
+| `a2a` | the A2A agent of the project: its command line program, started with `--cli-mode a2a` | the skills of a project as another agent sees and asks them (below) |
 
 ## An MCP server
 
@@ -229,6 +231,23 @@ standard output (`standard output: MCP messages only`): a line of anything else 
 client cannot read. A step that differs says what the server gave instead (`the server
 lists: ["quote"]`, `the call gave: ...`, `the call failed: ...`, `the server ended (exit code
 3)`). `reference/mcp.md` covers the tools of a project.
+
+## An A2A agent
+
+With `entry: a2a` the player is another agent. It starts the command line program of the
+project with `--cli-mode a2a` on `127.0.0.1` and `port:` (8791 when not given), reads the agent
+card, and sends JSON-RPC messages to it (A2A 1.0).
+
+| Step | Does |
+| --- | --- |
+| `card: { ... }` | the agent card has these keys with these values (it may have more; a list has as many items, each fitting) |
+| `skills: [a, b]` | the ids of its skills, in order |
+| `skill: { id, ... }` | what the card says of the skill of that id |
+| `send: "text"` or `send: { text, data, skill }` | sends a message: a text part, a data part, `skill` in its metadata; with `continue: true`, to the last task |
+| `state: completed` | the state of the last task: `submitted`, `working`, `input-required`, `completed`, `failed`, `canceled`, `rejected` |
+| `says: "..."` | the text of the message of the agent in the status of the last task |
+| `artifact: <value>` | the artifact of the last task: the data of its part, or its text |
+| `refuses: { origin }` or `{ host }` | the agent refuses (403) a request from this page or host |
 
 ## A project whose page asks its own server
 
@@ -284,4 +303,5 @@ project: it deletes its `play` folder and its command, and runs `fnet play`.
 Every form flow of `fnet-reference` in `fnetai/cli` has a list (`fnet/form/01.yml` to
 `38.yml`, `fnet/flow/05.yml` and `06.yml`), played with `fnet play --ftag form-01`. A
 project with four named lists and a server is `fnetai/damage-report`. The MCP servers of the `mcp`
-category (`fnet/mcp/01.yml` to `09.yml`) are played with `frun mcp`.
+category (`fnet/mcp/01.yml` to `09.yml`) are played with `frun mcp`, the agents of the `a2a`
+category (`fnet/a2a/01.yml`, `02.yml`) with `frun a2a`.

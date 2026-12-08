@@ -1,0 +1,177 @@
+{# ============================================================================
+   A2A MODE - MAIN
+   ============================================================================
+   The project as an A2A agent: its flows that say skill: are its skills.
+   - The agent card at /.well-known/agent-card.json, the JSON-RPC endpoint at
+     /<path> (a2a), on Bun.serve; SendMessage, SendStreamingMessage (SSE),
+     GetTask, ListTasks, CancelTask through the SDK.
+   - A message goes to its skill (metadata.skill, or the only skill); its parts
+     are the params of the flow: the texts as text, the data parts as params,
+     the files as files. What the flow returns is the artifact of the task,
+     and the task is completed; a flow that fails, the task failed.
+   - The same guards as the MCP server: on a loopback address only local hosts
+     and pages, and those the project file names (cli.a2a.hosts, origins).
+   ============================================================================ #}
+
+if (cliMode === 'a2a') {
+  const port = Number(args['cli-port'] || args.cli_port || 3000);
+  const host = String(args['cli-host'] || args.cli_host || '0.0.0.0');
+  const basePath = {{ (atom.doc.features.cli.a2a.path or 'a2a') | dump | safe }};
+  const endpoint = `/${basePath}`;
+  const verbose = !!(args['cli-verbose'] || args.cli_verbose);
+  const log = (...values) => { if (verbose) console.log('[A2A]', new Date().toISOString(), ...values); };
+
+  // The skills: the flows of the project that say skill:, in the order of the flows file.
+  const skills = [
+{% for skill in atom.doc.features.a2a_skills %}
+    { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+{% endfor %}
+  ];
+
+  // Where clients reach the agent: the address it is served on, or the one the project file
+  // names (cli.a2a.url) when it is served behind another (a proxy, a domain).
+  const publicHost = ['0.0.0.0', '::', '[::]'].includes(host) ? 'localhost' : host;
+  const url = {{ (atom.doc.features.cli.a2a.url or null) | dump | safe }} || `http://${publicHost}:${port}${endpoint}`;
+  const card = {
+    name: {{ (atom.doc.features.cli.a2a.name or atom.doc.title or atom.doc.name) | dump | safe }},
+    description: {{ (atom.doc.features.cli.a2a.description or atom.doc.description or '') | dump | safe }},
+    version: {{ (atom.doc.version or '0.0.1') | dump | safe }},
+    supportedInterfaces: [{ url, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
+    provider: {{ (atom.doc.features.cli.a2a.provider or null) | dump | safe }} || undefined,
+    capabilities: { streaming: true, pushNotifications: false, extensions: [] },
+    securitySchemes: {},
+    securityRequirements: [],
+    defaultInputModes: ['application/json', 'text/plain'],
+    defaultOutputModes: ['application/json', 'text/plain'],
+    skills: skills.map(({ card }) => ({ ...card, securityRequirements: [] })),
+    signatures: []
+  };
+
+  // The parts of the protocol, in the shape the SDK keeps them.
+  const textPart = (value) => ({ content: { $case: 'text', value }, metadata: undefined, filename: '', mediaType: 'text/plain' });
+  const dataPart = (value) => ({ content: { $case: 'data', value }, metadata: undefined, filename: '', mediaType: 'application/json' });
+  const agentMessage = (ctx, parts) => ({ messageId: crypto.randomUUID(), contextId: ctx.contextId, taskId: ctx.taskId, role: Role.ROLE_AGENT, parts, metadata: undefined, extensions: [], referenceTaskIds: [] });
+  const status = (state, message) => ({ state, message, timestamp: new Date().toISOString() });
+
+  // A message as the params of a flow: its texts (text), its data parts (each object's keys
+  // as params), its files (files: name, mediaType, and url or the bytes in base64).
+  const paramsOf = (message) => {
+    const params = {};
+    const texts = [];
+    const files = [];
+    for (const part of message?.parts || []) {
+      const content = part?.content;
+      if (!content) continue;
+      if (content.$case === 'text') texts.push(content.value);
+      else if (content.$case === 'data') {
+        if (content.value !== null && typeof content.value === 'object' && !Array.isArray(content.value)) Object.assign(params, content.value);
+        else (params.data ||= []).push(content.value);
+      }
+      else if (content.$case === 'url') files.push({ name: part.filename || undefined, mediaType: part.mediaType || undefined, url: content.value });
+      else if (content.$case === 'raw') files.push({ name: part.filename || undefined, mediaType: part.mediaType || undefined, bytes: Buffer.from(content.value).toString('base64') });
+    }
+    if (texts.length) params.text ??= texts.join('\n');
+    if (files.length) params.files ??= files;
+    return params;
+  };
+
+  // What a flow returned, as the parts of the artifact: a text as a text part, anything else as
+  // a data part; nothing for nothing.
+  const partsOf = (value) => (value === undefined || value === null ? [] : [typeof value === 'string' ? textPart(value) : dataPart(value)]);
+
+  const executor = {
+    async execute(ctx, bus) {
+      const said = ctx.userMessage?.metadata?.skill ?? ctx.task?.metadata?.skill;
+      const skill = said !== undefined ? skills.find((one) => one.card.id === said) : (skills.length === 1 ? skills[0] : undefined);
+      if (!ctx.task) bus.publish(AgentEvent.task({ id: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_SUBMITTED), artifacts: [], history: [ctx.userMessage], metadata: { skill: skill?.card.id } }));
+      if (!skill) {
+        const why = said !== undefined
+          ? `The agent has no skill ${JSON.stringify(said)}; its skills: ${skills.map((one) => one.card.id).join(', ')}.`
+          : `The agent has several skills; say which one in the metadata of the message (skill: ${skills.map((one) => one.card.id).join(' | ')}).`;
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_REJECTED, agentMessage(ctx, [textPart(why)])), metadata: undefined }));
+        bus.finished();
+        return;
+      }
+      bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_WORKING), metadata: undefined }));
+      try {
+        const params = paramsOf(ctx.userMessage);
+        log('skill', skill.card.id, JSON.stringify(params));
+        {% if atom.doc.features.cli.extend === true %}
+        const value = skill.extended ? await runExtended(params, { Engine: skill.Engine }) : await new skill.Engine().run(params);
+        {% else %}
+        const value = await new skill.Engine().run(params);
+        {% endif %}
+        const parts = partsOf(value);
+        if (parts.length) {
+          bus.publish(AgentEvent.artifactUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, artifact: { artifactId: 'result', name: 'result', description: '', parts, metadata: undefined, extensions: [] }, append: false, lastChunk: true, metadata: undefined }));
+        }
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_COMPLETED), metadata: undefined }));
+      } catch (error) {
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)])), metadata: undefined }));
+      }
+      bus.finished();
+    },
+    async cancelTask(taskId, bus) {
+      // A run of a skill is not stopped yet: the task goes on to its end.
+    }
+  };
+
+  const requestHandler = new DefaultRequestHandler(card, new InMemoryTaskStore(), executor);
+  const rpc = new JsonRpcTransportHandler(requestHandler);
+
+  // Who may reach the agent: on a loopback address local hosts and pages (against DNS
+  // rebinding), and those the project file names; on any other address those it names, or
+  // every one when it names none.
+  const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+  const localNames = ['localhost', '127.0.0.1', '[::1]', '::1'];
+  const namedHosts = {{ (atom.doc.features.cli.a2a.hosts or null) | dump | safe }};
+  const namedOrigins = {{ (atom.doc.features.cli.a2a.origins or null) | dump | safe }};
+  const allowedHosts = loopback ? [...localNames, ...(namedHosts || [])] : namedHosts;
+  const allowedOrigins = namedOrigins || null;
+  const hostnameOf = (value) => { try { return new URL(`http://${value}`).hostname; } catch { return value; } };
+  const refused = (request) => {
+    const hostHeader = request.headers.get('host');
+    if (allowedHosts && hostHeader && !allowedHosts.includes(hostnameOf(hostHeader))) return Response.json({ error: `Invalid Host: ${hostHeader}` }, { status: 403 });
+    const origin = request.headers.get('origin');
+    if (origin) {
+      let originHost;
+      try { originHost = new URL(origin).hostname; } catch { originHost = origin; }
+      const allowed = allowedOrigins ? allowedOrigins.includes(origin) : (loopback ? localNames.includes(originHost) : true);
+      if (!allowed) return Response.json({ error: `Invalid Origin: ${origin}` }, { status: 403 });
+    }
+    return null;
+  };
+
+  Bun.serve({
+    port,
+    hostname: host,
+    async fetch(request) {
+      const url = new URL(request.url);
+      log(request.method, url.pathname);
+      const blocked = refused(request);
+      if (blocked) return blocked;
+      if (url.pathname === '/.well-known/agent-card.json' && request.method === 'GET') return Response.json(card);
+      if (url.pathname === endpoint && request.method === 'POST') {
+        const context = new ServerCallContext({ user: new UnauthenticatedUser(), requestedVersion: request.headers.get('a2a-version') || '1.0' });
+        const answer = await rpc.handle(await request.text(), context);
+        if (answer && typeof answer[Symbol.asyncIterator] === 'function') {
+          // A stream (SendStreamingMessage): each event as an event of SSE.
+          const encoder = new TextEncoder();
+          return new Response(new ReadableStream({
+            async start(controller) {
+              try { for await (const event of answer) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); }
+              finally { controller.close(); }
+            }
+          }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
+        }
+        return Response.json(answer);
+      }
+      return new Response('Not found', { status: 404 });
+    }
+  });
+
+  console.log(`A2A agent started`);
+  console.log(`Agent card: http://${host}:${port}/.well-known/agent-card.json`);
+  console.log(`A2A endpoint (JSON-RPC): http://${host}:${port}${endpoint}`);
+  return;
+}

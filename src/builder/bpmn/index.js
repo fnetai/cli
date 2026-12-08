@@ -241,14 +241,29 @@ function startOf(node) {
   if ((node.type === 'workflow' || node.type === 'subworkflow') && node.tool) {
     return { name: `tool: ${node.tool.name}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: node.tool.name }] };
   }
+  // A flow that is a skill of the A2A agent (skill: on the flow) starts when another agent sends
+  // it a message: a message start event named by the skill.
+  if ((node.type === 'workflow' || node.type === 'subworkflow') && node.skill) {
+    return { name: `skill: ${node.skill.id}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `skill:${node.skill.id}` }] };
+  }
   return {};
 }
 
-// A tool flow that a step of another flow calls (call: <flow>) is started both ways: by the
-// call of a client, and by the call activity of that step, which in BPMN needs a plain start
-// event. It gets both.
+// The other ways a flow starts, beside the one startOf draws: a flow that is a tool and a skill
+// starts by the message of each; a tool or skill that a step of another flow calls also by
+// that call (a plain start event, the one a call activity needs).
+function moreStartsOf(node, nodes) {
+  const more = [];
+  if (node.tool && node.skill) more.push({ name: `skill: ${node.skill.id}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `skill:${node.skill.id}` }] });
+  if (isCalledFlow(node, nodes)) more.push({});
+  return more;
+}
+
+// A tool or skill flow that a step of another flow calls (call: <flow>) is started both ways:
+// by the message of a client, and by the call activity of that step, which in BPMN needs a
+// plain start event. It gets both.
 function isCalledFlow(node, nodes) {
-  if (!node.tool) return false;
+  if (!node.tool && !node.skill) return false;
   return (nodes || []).some(other => other.type === 'call'
     && (other.context?.lib?.type === 'subworkflow' || other.context?.lib?.type === 'workflow')
     && other.context?.lib?.name === node.name);
@@ -407,9 +422,9 @@ function createVirtualNodes(context) {
           const vStartNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start", ...startOf(node) });
           const vSwitchNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:ExclusiveGateway", type: "switch" });
           vStartNode.bpmn.edges = [{ from: vStartNode.indexKey, to: vSwitchNode.indexKey, type: "bpmn:SequenceFlow" }];
-          if (isCalledFlow(node, nodes)) {
-            const vCalledStart = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start" });
-            vCalledStart.bpmn.edges = [{ from: vCalledStart.indexKey, to: vSwitchNode.indexKey, type: "bpmn:SequenceFlow" }];
+          for (const start of moreStartsOf(node, nodes)) {
+            const vMoreStart = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start", ...start });
+            vMoreStart.bpmn.edges = [{ from: vMoreStart.indexKey, to: vSwitchNode.indexKey, type: "bpmn:SequenceFlow" }];
           }
           vSwitchNode.bpmn.edges = node.bpmn.starts.map(m => { return { ...m, from: vSwitchNode.indexKey } });
 
@@ -423,9 +438,9 @@ function createVirtualNodes(context) {
         else {
           const vStartNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start", ...startOf(node) });
           vStartNode.bpmn.edges.push({ from: vStartNode.indexKey, to: firstNode.indexKey, type: "bpmn:SequenceFlow" });
-          if (isCalledFlow(node, nodes)) {
-            const vCalledStart = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start" });
-            vCalledStart.bpmn.edges.push({ from: vCalledStart.indexKey, to: firstNode.indexKey, type: "bpmn:SequenceFlow" });
+          for (const start of moreStartsOf(node, nodes)) {
+            const vMoreStart = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start", ...start });
+            vMoreStart.bpmn.edges.push({ from: vMoreStart.indexKey, to: firstNode.indexKey, type: "bpmn:SequenceFlow" });
           }
         }
       }

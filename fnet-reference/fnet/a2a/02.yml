@@ -1,0 +1,90 @@
+$meta:
+  subject: a2a
+  tags:
+    - a2a
+    - mcp
+    - agent
+    - skill
+    - tool
+    - routing
+  queries:
+    - How does an A2A agent with several skills know which one a message is for?
+    - Can a flow be both an MCP tool and an A2A skill?
+    - What does a text message to a Flownet agent become?
+    - What happens when a message names a skill the agent does not have?
+  notes:
+    - |
+      Two skills: price reads the text of the message, quote the data. A2A
+      does not say which skill a message is for; the agent decides. A Flownet
+      agent with several skills reads it from the metadata of the message
+      (skill: price); a message that names none, or one it does not have, is
+      rejected, and the agent says why. With one skill every message goes to it.
+    - |
+      quote says both tool: and skill:, so it is a tool of the MCP server and a
+      skill of the A2A agent of the same project: the same flow for an
+      assistant (fnet cli --cli-mode mcp) and for another agent (--cli-mode
+      a2a). The two lists below play each.
+
+$play:
+  agent:
+    entry: a2a
+    port: 8791
+    steps:
+      - skills: [price, quote]
+      - send: { text: latte, skill: price }
+      - state: completed
+      - artifact: latte costs 4.5
+      - send: { data: { items: [tea, cookie] }, skill: quote }
+      - state: completed
+      - artifact: { items: [tea, cookie], total: 4.5 }
+      - send: { text: latte }
+      - state: rejected
+      - says: "The agent has several skills; say which one in the metadata of the message (skill: price | quote)."
+      - send: { text: latte, skill: brew }
+      - state: rejected
+      - says: "The agent has no skill \"brew\"; its skills: price, quote."
+  tools:
+    entry: mcp
+    steps:
+      - tools: [quote]
+      - call: quote
+        with: { items: [tea, cookie] }
+      - returns: { items: [tea, cookie], total: 4.5 }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its agent (--cli-mode a2a) or its tools (--cli-mode mcp).
+
+prices:
+  steps:
+    - list:
+        return: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+
+price:
+  skill:
+    description: Says what a drink or a pastry costs; the text of the message names it.
+    tags: [price]
+    examples: [latte]
+  params:
+    - text: ""
+  steps:
+    - prices:
+        call: prices
+        result: listed
+    - say:
+        return: "e::v.text.trim() + ' costs ' + (v.listed.value[v.text.trim()] ?? 'nothing here')"
+
+quote:
+  tool: Prices an order.
+  skill:
+    description: Prices an order; the data of the message holds the items.
+    tags: [price, order]
+  params:
+    - items: []
+  steps:
+    - prices:
+        call: prices
+        result: listed
+    - done:
+        return: "e::({ items: v.items, total: v.items.reduce((sum, item) => sum + v.listed.value[item], 0) })"

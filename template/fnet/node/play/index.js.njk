@@ -33,6 +33,19 @@
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
 // talks to it over its standard input and output, as an MCP client such as an assistant does:
 //
+//   entry: a2a                                 # the A2A agent of the project, as another agent
+//   port: 8791                                 # asks it (--cli-mode a2a on 127.0.0.1 and this port)
+//   steps:
+//     - card: { name: Café counter }           # what the agent card says (the keys written)
+//     - skills: [order]                        # the ids of its skills, in order
+//     - skill: { id: order, tags: [coffee] }   # what the card says of a skill
+//     - send: "A latte, please"                # a message: a text, or { text, data, skill };
+//       continue: true                         # ... to the last task
+//     - state: completed                       # the state of the last task (input-required ...)
+//     - says: "Which size?"                    # the message of the agent in its status
+//     - artifact: { cup: latte }               # the artifact of the task: its data, or its text
+//     - refuses: { origin: "https://x.example" }
+//
 //   entry: mcp
 //   timeout: 10                                # seconds a call may take (also on a call step)
 //   transport: http                            # stdio (when nothing is said) or http ...
@@ -412,6 +425,105 @@ if (play.entry === 'mcp') {
 
   console.log(failed ? `${failed} step(s) differ` : (unplayed ? 'Not every protocol could be played' : 'All steps as written'));
   process.exit(unplayed ? 2 : (failed ? 1 : 0));
+}
+
+// ── An A2A agent: the program of the project, asked as another agent asks it ─────────────
+if (play.entry === 'a2a') {
+  if (!PROGRAM) {
+    console.error('This list plays the A2A agent of the project, and the project has no command line program (features: cli).');
+    process.exit(2);
+  }
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
+  const port = Number(play.port) || 8791;
+  const base = `http://127.0.0.1:${port}`;
+  const agent = spawn(process.execPath, [PROGRAM, '--cli-mode', 'a2a', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  process.on('exit', () => { try { agent.kill(); } catch {} });
+  const card = await until(() => fetch(`${base}/.well-known/agent-card.json`).then((response) => (response.ok ? response.json() : null), () => null), 10000);
+  if (!card) {
+    console.error(`The A2A agent did not answer at ${base}`);
+    agent.kill();
+    process.exit(2);
+  }
+  const endpoint = card.supportedInterfaces?.[0]?.url?.replace(/^https?:\/\/[^/]+/, base) || `${base}/a2a`;
+
+  let failed = 0;
+  const report = (ok, line, detail) => {
+    console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
+    if (!ok) { failed += 1; console.log(`        ${detail}`); }
+  };
+  // Every key the list writes is in what the agent gave, with the same value (the agent may
+  // give more); a list has as many items, each fitting.
+  const fits = (want, have) => {
+    if (Array.isArray(want)) return Array.isArray(have) && want.length === have.length && want.every((item, index) => fits(item, have[index]));
+    if (want !== null && typeof want === 'object') return have !== null && typeof have === 'object' && Object.keys(want).every((key) => fits(want[key], have[key]));
+    return isDeepStrictEqual(want, have);
+  };
+  let lastId = 0;
+  const rpc = async (method, params) => {
+    const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', 'a2a-version': '1.0' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++lastId, method, params }) });
+    return response.json();
+  };
+  const stateOf = (task) => String(task?.status?.state ?? '').replace(/^TASK_STATE_/, '').toLowerCase().replace(/_/g, '-');
+  const textOf = (message) => (message?.parts || []).filter((part) => typeof part.text === 'string').map((part) => part.text).join('\n');
+  const valueOfParts = (parts) => {
+    const values = (parts || []).map((part) => (part.data !== undefined ? part.data : part.text));
+    return values.length === 1 ? values[0] : values;
+  };
+
+  // The last task: what the last message made of it, or the error the agent answered with.
+  let task = null;
+  let refusal = null;
+  for (const step of play.steps) {
+    if (step === null || typeof step !== 'object') {
+      report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "send: hello"');
+    } else if ('card' in step) {
+      report(fits(step.card, card), `card: ${JSON.stringify(step.card)}`, `the card: ${JSON.stringify(card)}`);
+    } else if ('skills' in step) {
+      const ids = (card.skills || []).map((skill) => skill.id);
+      report(isDeepStrictEqual(ids, step.skills), `skills: ${JSON.stringify(step.skills)}`, `the card has: ${JSON.stringify(ids)}`);
+    } else if ('skill' in step) {
+      const want = step.skill || {};
+      const have = (card.skills || []).find((skill) => skill.id === want.id);
+      report(!!have && fits(want, have), `skill: ${JSON.stringify(want)}`, have ? `the card says: ${JSON.stringify(have)}` : `the card has no skill ${want.id}`);
+    } else if ('send' in step) {
+      // A message: a text, or { text, data, skill }; continue: true sends it to the last task.
+      const said = typeof step.send === 'string' ? { text: step.send } : (step.send || {});
+      const parts = [];
+      if (said.text !== undefined) parts.push({ text: String(said.text) });
+      if (said.data !== undefined) parts.push({ data: said.data });
+      const message = {
+        messageId: `play-${lastId + 1}`,
+        role: 'ROLE_USER',
+        parts,
+        ...(said.skill !== undefined ? { metadata: { skill: said.skill } } : {}),
+        ...(step.continue && task ? { taskId: task.id, contextId: task.contextId } : {})
+      };
+      const answer = await rpc('SendMessage', { message });
+      task = answer.result?.task ?? null;
+      refusal = answer.error ?? null;
+      report(!!task, `send: ${JSON.stringify(step.send)}${step.continue ? ' (to the last task)' : ''}`, refusal ? `the agent refused it: ${refusal.message}` : `the agent gave: ${JSON.stringify(answer.result ?? answer)}`);
+    } else if ('state' in step) {
+      report(!!task && stateOf(task) === step.state, `state: ${step.state}`, task ? `the task is ${stateOf(task)}` : 'no task');
+    } else if ('says' in step) {
+      const text = textOf(task?.status?.message);
+      report(!!task && text === step.says, `says: ${JSON.stringify(step.says)}`, task ? `the agent says: ${JSON.stringify(text)}` : 'no task');
+    } else if ('artifact' in step) {
+      const artifact = task?.artifacts?.[0];
+      const value = artifact ? valueOfParts(artifact.parts) : undefined;
+      report(!!artifact && isDeepStrictEqual(value, step.artifact), `artifact: ${JSON.stringify(step.artifact)}`, task ? (artifact ? `the artifact: ${JSON.stringify(value)}` : `the task (${stateOf(task)}) has no artifact`) : 'no task');
+    } else if ('refuses' in step) {
+      const said = step.refuses && typeof step.refuses === 'object' ? step.refuses : {};
+      const headers = { 'content-type': 'application/json', ...(said.origin ? { origin: said.origin } : {}), ...(said.host ? { host: said.host } : {}) };
+      const code = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'GetTask', params: { id: 'none' } }) }).then((response) => response.status, (error) => error.message);
+      report(code === 403, `refuses: ${JSON.stringify(said)}`, `the agent answered ${code}`);
+    } else {
+      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, state, says, artifact or refuses');
+    }
+  }
+
+  agent.kill();
+  console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
+  process.exit(failed ? 1 : 0);
 }
 
 const { JSDOM } = await import('jsdom');

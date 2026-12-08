@@ -437,6 +437,7 @@ A project whose flows do not say `tool:` builds the same tools as before.
 
 - `give-a-flow-project-more-than-one-mcp-tool.md`
 - `let-an-mcp-tool-ask-the-user.md`
+- `reference/a2a.md`
 - `expose-a-node-as-an-mcp-tool.md`
 - `reference/play.md`
 - `reference/flows.md`

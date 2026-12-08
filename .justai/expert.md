@@ -121,6 +121,7 @@ examples were run with the Flownet CLI 1.29.0, in projects made with `fnode crea
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
 | `give-a-flow-project-more-than-one-mcp-tool.md` | `tool:` on a flow: a tool of the MCP server for each flow |
 | `let-an-mcp-tool-ask-the-user.md` | a `prompt:` step in a tool asks the client (elicitation) |
+| `publish-a-flow-as-an-a2a-agent.md` | `skill:` on a flow: the project as an A2A agent |
 | `get-a-bpmn-diagram-of-a-flow.md` | `fnet build --bpmn`, where the diagram goes, `features.bpmn.dir` |
 | `what-do-the-warnings-of-fnet-build-mean.md` | each `Warning:` line of the build, and what to change |
 
@@ -148,6 +149,7 @@ questions the short documents do not answer yet.
 | `reference/forms.md` | the form step: what a form gets, how the step waits, the answer of a form (`result:`), `m::` functions, `f::`; how far (a line, steps, dots, a count, a ring) and the way back for the screens of a flow (`features: progress`, `features: back`, `back: false`); how one screen changes into the next (`features: transition`: slide, fade, push, scroll, zoom, cards, flip, reveal, blur, none); a piece of flow shown inside a form (mount); the `main`, `cli` and `app` flows of a project; a server and its app in one project |
 | `reference/play.md` | `fnet play`: checking a flow with forms by playing it; the lists in the flows file (`$play`), every step of a list, the page or the library, a project with its server; why the player is a layer and not a file of the project |
 | `reference/mcp.md` | the MCP server of a project: the one tool of a project, a tool for each flow (`tool:`: name, title, description, input from params or written, output and structured content, annotations), what a call gives, the transports, playing it (`entry: mcp`), the BPMN of a tool, the limits |
+| `reference/a2a.md` | the A2A agent of a project (Agent2Agent 1.0): `skill:` on a flow, the agent card, which skill a message goes to, what a message becomes and what a task gives, the server and its guards, a tool and a skill, playing it (`entry: a2a`), the BPMN of a skill, the limits |
 | `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
 
 ## Writing knowledge for Flownet
