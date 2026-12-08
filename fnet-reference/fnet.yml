@@ -225,6 +225,7 @@ t::mcp-09::flows: g::file://./fnet/mcp/09.yml
 t::a2a-01::flows: g::file://./fnet/a2a/01.yml
 t::a2a-02::flows: g::file://./fnet/a2a/02.yml
 t::a2a-03::flows: g::file://./fnet/a2a/03.yml
+t::a2a-04::flows: g::file://./fnet/a2a/04.yml
 
 # Probes: flows that try to break one capability, each with the play list that says what must
 # happen. They are not examples (the expert does not read them); they are kept so that a
@@ -758,6 +759,7 @@ commands:
       - frun a2a-01
       - frun a2a-02
       - frun a2a-03
+      - frun a2a-04
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -959,3 +961,4 @@ commands:
   a2a-01: frun play --category a2a --index 01
   a2a-02: frun play --category a2a --index 02
   a2a-03: frun play --category a2a --index 03
+  a2a-04: frun play --category a2a --index 04

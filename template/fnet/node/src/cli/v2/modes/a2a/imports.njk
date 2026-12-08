@@ -7,7 +7,9 @@
 {% if atom.doc.features.project.format==='esm' %}
 import { DefaultRequestHandler, InMemoryTaskStore, JsonRpcTransportHandler, ServerCallContext, AgentEvent, UnauthenticatedUser, validateVersion } from "@a2a-js/sdk/server";
 import { TaskState, Role } from "@a2a-js/sdk";
+import { UnsupportedOperationError } from "@a2a-js/sdk/errors";
 {% elif atom.doc.features.project.format==='cjs' %}
 const { DefaultRequestHandler, InMemoryTaskStore, JsonRpcTransportHandler, ServerCallContext, AgentEvent, UnauthenticatedUser, validateVersion } = require("@a2a-js/sdk/server");
 const { TaskState, Role } = require("@a2a-js/sdk");
+const { UnsupportedOperationError } = require("@a2a-js/sdk/errors");
 {% endif %}

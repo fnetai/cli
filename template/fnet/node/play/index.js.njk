@@ -41,10 +41,13 @@
 //     - skill: { id: order, tags: [coffee] }   # what the card says of a skill
 //     - send: "A latte, please"                # a message: a text, or { text, data, skill, files,
 //       continue: true                         # background }; ... to the last task
+//       refused: "The task ... is working ..." # ... and the agent refuses it, and says this
 //     - cancel: true                           # cancel the last task
 //     - pause: 300                             # wait so many milliseconds
 //     - state: completed                       # the state of the last task (input-required ...)
 //     - says: "Which size?"                    # the message of the agent in its status
+//     - schema: { required: [size] }           # the schema of the answer its question wants
+//     - answers: [{ size: large }]             # the answers the task was given, in order
 //     - artifact: { cup: latte }               # the artifact of the task: its data, or its text
 //     - refuses: { origin: "https://x.example" }
 //
@@ -506,9 +509,15 @@ if (play.entry === 'a2a') {
       };
       // background: true asks the agent to answer at once, while the task runs on.
       const answer = await rpc('SendMessage', { message, ...(said.background ? { configuration: { returnImmediately: true } } : {}) });
-      task = answer.result?.task ?? null;
       refusal = answer.error ?? null;
-      report(!!task, `send: ${JSON.stringify(step.send)}${step.continue ? ' (to the last task)' : ''}`, refusal ? `the agent refused it: ${refusal.message}` : `the agent gave: ${JSON.stringify(answer.result ?? answer)}`);
+      const line = `send: ${JSON.stringify(step.send)}${step.continue ? ' (to the last task)' : ''}`;
+      if ('refused' in step) {
+        // A message the agent is to refuse: the last task stays the last task.
+        report(!!refusal && (step.refused === true || refusal.message === step.refused), `${line}, refused${step.refused === true ? '' : `: ${JSON.stringify(step.refused)}`}`, refusal ? `the agent said: ${JSON.stringify(refusal.message)}` : 'the agent took it');
+      } else {
+        task = answer.result?.task ?? null;
+        report(!!task, line, refusal ? `the agent refused it: ${refusal.message}` : `the agent gave: ${JSON.stringify(answer.result ?? answer)}`);
+      }
     } else if ('cancel' in step) {
       // CancelTask on the last task.
       const answer = task ? await rpc('CancelTask', { id: task.id }) : null;
@@ -522,6 +531,14 @@ if (play.entry === 'a2a') {
     } else if ('says' in step) {
       const text = textOf(task?.status?.message);
       report(!!task && text === step.says, `says: ${JSON.stringify(step.says)}`, task ? `the agent says: ${JSON.stringify(text)}` : 'no task');
+    } else if ('schema' in step) {
+      // The schema of the answer the agent asks for: the data part of its message.
+      const part = (task?.status?.message?.parts || []).find((one) => one.data !== undefined && one.mediaType === 'application/schema+json');
+      report(!!part && fits(step.schema, part.data), `schema: ${JSON.stringify(step.schema)}`, task ? (part ? `the agent wants: ${JSON.stringify(part.data)}` : `the agent (${stateOf(task)}) asks for no schema`) : 'no task');
+    } else if ('answers' in step) {
+      // The answers the task was given (the metadata of the task), in order.
+      const given = (task?.metadata?.answers || []).map((one) => one.answer);
+      report(!!task && fits(step.answers, given), `answers: ${JSON.stringify(step.answers)}`, task ? `the task was given: ${JSON.stringify(given)}` : 'no task');
     } else if ('artifact' in step) {
       const artifact = task?.artifacts?.[0];
       const value = artifact ? valueOfParts(artifact.parts) : undefined;
@@ -532,7 +549,7 @@ if (play.entry === 'a2a') {
       const code = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'GetTask', params: { id: 'none' } }) }).then((response) => response.status, (error) => error.message);
       report(code === 403, `refuses: ${JSON.stringify(said)}`, `the agent answered ${code}`);
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, cancel, pause, state, says, artifact or refuses');
+      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, cancel, pause, state, says, schema, answers, artifact or refuses');
     }
   }
 

@@ -1,0 +1,227 @@
+{# ============================================================================
+   QUESTIONS OF A FLOW THAT ANOTHER RUNS
+   ============================================================================
+   A flow that runs as an MCP tool or an A2A skill asks its prompt: steps of
+   the one who runs it, not of a terminal: it stops at the question, the one
+   who runs it answers, and the flow runs again from the start with the
+   answers it has, until it asks no more. Each answer is checked against its
+   question again when the flow comes to it. A question is asked as
+   @fnet/prompt asks it in a terminal: the same names, skip, initial, validate
+   and result, and the same answer. The MCP mode and the A2A mode share this;
+   each carries the question and its answers in its own way.
+   ============================================================================ #}
+
+const questionError = (message, code) => Object.assign(new Error(message), { code });
+
+// The questions of a prompt: step, named as @fnet/prompt names them: a question alone is
+// input when it has no name, the questions of a list input_0, input_1 ...
+const questionsOf = (question) => (Array.isArray(question)
+  ? question.map((one, index) => ({ type: 'input', ...(typeof one === 'string' ? { message: one } : (one || {})), name: (one && typeof one === 'object' && one.name) || `input_${index}` }))
+  : [{ type: 'input', ...(typeof question === 'string' ? { message: question } : (question || {})), name: (question && typeof question === 'object' && question.name) || 'input' }]);
+
+// A function of a question (skip, initial, choices, validate, result) is called as enquirer
+// calls it: `this` holds the answers given before it in the same step.
+const promptThis = (one, answers) => ({ name: one.name, options: one, answers, enquirer: { answers }, state: { answers } });
+const valueOfKey = (one, key, answers) => (typeof one[key] === 'function' ? one[key].call(promptThis(one, answers), promptThis(one, answers)) : one[key]);
+const choiceName = (choice) => (typeof choice === 'string' ? choice : String(choice?.name ?? choice?.value ?? choice?.message));
+
+// One question as fields of a form: what it asks, and how the content becomes its answer.
+// `asker` says who asks, in the words of a question that cannot be asked.
+const fieldsOf = (one, answers, asker) => {
+  const type = one.type || 'input';
+  const text = typeof one.message === 'string' ? one.message : one.name;
+  if (['password', 'invisible', 'basicauth'].includes(type)) {
+    throw questionError(`The question "${text}" asks for a secret (${type}); ${asker.secret}`, 'PROMPT_NOT_ASKED');
+  }
+  const choices = Array.isArray(valueOfKey(one, 'choices', answers)) ? valueOfKey(one, 'choices', answers) : [];
+  const names = choices.map(choiceName);
+  let initial = valueOfKey(one, 'initial', answers);
+  // A number as the initial of a choice is its index, as in enquirer.
+  if (['select', 'autocomplete'].includes(type) && typeof initial === 'number') initial = names[initial];
+  if (type === 'multiselect' && initial !== undefined) initial = (Array.isArray(initial) ? initial : [initial]).map((item) => (typeof item === 'number' ? names[item] : choiceName(item)));
+  if (['input', 'text', 'list'].includes(type) && initial !== undefined && typeof initial !== 'string') initial = Array.isArray(initial) ? initial.join(', ') : String(initial);
+  const field = (schema) => ({ title: text, ...schema, ...(initial !== undefined ? { default: initial } : {}) });
+
+  if (type === 'form') {
+    // Several fields of one answer: one field of the form each, given back as one object.
+    const parts = choices.map((choice) => (typeof choice === 'string' ? { name: choice } : choice));
+    return {
+      properties: Object.fromEntries(parts.map((part) => [`${one.name}.${part.name}`, { type: 'string', title: part.message ?? part.name, ...(part.initial !== undefined ? { default: String(part.initial) } : {}) }])),
+      required: parts.filter((part) => part.initial === undefined).map((part) => `${one.name}.${part.name}`),
+      valueOf: (content) => Object.fromEntries(parts.map((part) => [part.name, content[`${one.name}.${part.name}`] ?? (part.initial !== undefined ? String(part.initial) : '')]))
+    };
+  }
+  let schema;
+  if (['input', 'text', 'list'].includes(type)) schema = { type: 'string' };
+  else if (['numeral', 'number'].includes(type)) schema = { type: one.float === false ? 'integer' : 'number', ...(one.min !== undefined ? { minimum: one.min } : {}), ...(one.max !== undefined ? { maximum: one.max } : {}) };
+  else if (['confirm', 'toggle'].includes(type)) schema = { type: 'boolean' };
+  else if (['select', 'autocomplete'].includes(type)) schema = { type: 'string', enum: names };
+  else if (type === 'multiselect') schema = { type: 'array', items: { type: 'string', enum: names } };
+  else throw questionError(`The question "${text}" is a ${type}, ${asker.flat} (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form).`, 'PROMPT_NOT_ASKED');
+  return {
+    properties: { [one.name]: field(schema) },
+    required: initial === undefined ? [one.name] : [],
+    valueOf: (content) => {
+      const value = content[one.name] ?? initial;
+      return type === 'list' ? String(value ?? '').split(',').map((item) => item.trim()).filter(Boolean) : value;
+    }
+  };
+};
+
+// The answer to one question: its result function, then its validate function (true, or
+// what is wrong).
+const finishAnswer = (one, value, answers) => {
+  const final = typeof one.result === 'function' ? one.result.call(promptThis(one, answers), value) : value;
+  if (typeof one.validate === 'function') {
+    const verdict = one.validate.call(promptThis(one, answers), final, promptThis(one, answers));
+    if (verdict !== true && verdict !== undefined) return { problem: typeof verdict === 'string' ? verdict : 'That answer is not valid.' };
+  }
+  return { value: final };
+};
+
+// A text as the value of a field: a number, yes or no, a choice by its name (in any case), a
+// list of choices by commas; else the text as it is (and the check says what is wrong).
+const valueOfText = (text, field) => {
+  const said = String(text).trim();
+  if (field?.type === 'number' || field?.type === 'integer') {
+    const number = Number(said);
+    return said !== '' && Number.isFinite(number) ? number : said;
+  }
+  if (field?.type === 'boolean') {
+    if (/^(y|yes|true|ok)$/i.test(said)) return true;
+    if (/^(n|no|false)$/i.test(said)) return false;
+    return said;
+  }
+  const byName = (names, item) => (Array.isArray(names) ? (names.find((name) => String(name).toLowerCase() === item.toLowerCase()) ?? item) : item);
+  if (field?.type === 'array') return said.split(',').map((item) => item.trim()).filter(Boolean).map((item) => byName(field.items?.enum, item));
+  if (Array.isArray(field?.enum)) return byName(field.enum, said);
+  return String(text);
+};
+
+// The content of a reply to a form: its data, and its text as the one field the data leaves
+// open (the one it leaves open of the required ones). A text beside data that fills every
+// field is only words. An empty text takes the initial of a question that has one, and is
+// the empty answer of the one text field left open that has none.
+const contentOfReply = (response, schema) => {
+  const content = { ...(response?.content || {}) };
+  const text = response?.text;
+  if (text === undefined || text === null) return { content };
+  const keys = Object.keys(schema?.properties || {});
+  if (String(text).trim() === '') {
+    const empty = (schema?.required || []).filter((key) => content[key] === undefined);
+    if (empty.length === 1 && schema.properties[empty[0]]?.type === 'string' && !Array.isArray(schema.properties[empty[0]]?.enum)) content[empty[0]] = '';
+    return { content };
+  }
+  let open = keys.filter((key) => content[key] === undefined);
+  if (open.length > 1) open = open.filter((key) => (schema.required || []).includes(key));
+  if (open.length === 0 && keys.every((key) => content[key] !== undefined)) return { content };
+  if (open.length !== 1) return { problem: `answer with data that holds ${keys.join(', ')}` };
+  content[open[0]] = valueOfText(text, schema.properties[open[0]]);
+  return { content };
+};
+
+// Whether a content fits the flat schema of a form (the schemas fieldsOf makes): what is wrong
+// with it, or null.
+const fitOfAnswer = (schema, content) => {
+  const problems = [];
+  for (const key of schema?.required || []) if (content?.[key] === undefined) problems.push(`${key} is missing`);
+  const fits = (field, value) => {
+    if (field.type === 'string') return typeof value === 'string' && (!Array.isArray(field.enum) || field.enum.includes(value));
+    if (field.type === 'number' || field.type === 'integer') {
+      return typeof value === 'number' && Number.isFinite(value) && (field.type !== 'integer' || Number.isInteger(value))
+        && (field.minimum === undefined || value >= field.minimum) && (field.maximum === undefined || value <= field.maximum);
+    }
+    if (field.type === 'boolean') return typeof value === 'boolean';
+    if (field.type === 'array') return Array.isArray(value) && value.every((item) => fits(field.items || {}, item));
+    return true;
+  };
+  const expected = (field) => {
+    if (Array.isArray(field.enum)) return `one of ${field.enum.join(', ')}`;
+    if (field.type === 'array') return Array.isArray(field.items?.enum) ? `a list of ${field.items.enum.join(', ')}` : 'a list';
+    const range = [field.minimum !== undefined ? `at least ${field.minimum}` : '', field.maximum !== undefined ? `at most ${field.maximum}` : ''].filter(Boolean).join(' and ');
+    return `${field.type === 'integer' ? 'a whole number' : (field.type === 'number' ? 'a number' : (field.type === 'boolean' ? 'yes or no' : 'a text'))}${range ? ` ${range}` : ''}`;
+  };
+  for (const [key, field] of Object.entries(schema?.properties || {})) {
+    const value = content?.[key];
+    if (value !== undefined && !fits(field, value)) problems.push(`${key} is ${expected(field)}, not ${JSON.stringify(value)}`);
+  }
+  return problems.length ? problems.join('; ') : null;
+};
+
+// The questions of one run of a flow. `known` holds the replies of the runs before (each
+// { message, action, content, text }); the run asks the next question, and is left there
+// (`waiting` gives the question: index, message, what is shown, the schema). A reply that does
+// not pass validate is asked again; one that does not fit the question fails the step
+// (misfit: 'throw') or is asked again (misfit: 'ask').
+const createAsking = ({ known, checkAnswer, misfit = 'throw', asker }) => {
+  let asked = 0;
+  let pending;
+  const waiting = new Promise((done) => { pending = done; });
+  const leave = (question) => { pending(question); return new Promise(() => {}); };
+
+  const elicit = async (message, requestedSchema, check) => {
+    const index = asked++;
+    if (index < known.length) {
+      const response = known[index];
+      if (response.message !== undefined && response.message !== message) {
+        throw questionError(`The flow asked "${message}" where it asked "${response.message}" when it ran before. ${asker.again}, so its questions have to be the same each time.`, 'PROMPT_CHANGED');
+      }
+      if (response.action !== 'accept') throw questionError('The question was cancelled.', 'PROMPT_CANCELLED');
+      const filled = contentOfReply(response, requestedSchema);
+      const wrong = filled.problem ?? checkAnswer(requestedSchema, filled.content);
+      if (wrong) {
+        if (misfit === 'throw') throw questionError(`The answer to "${message}" does not fit the question: ${wrong}`, 'PROMPT_INVALID');
+        known.length = index;
+        return leave({ index, message, shown: `That answer does not fit the question: ${wrong}.\n${message}`, requestedSchema });
+      }
+      // The reply as the content it became: the runs after this one read it so.
+      known[index] = { message: response.message ?? message, action: 'accept', content: filled.content };
+      const problem = check(filled.content);
+      if (!problem) return filled.content;
+      known.length = index;
+      return leave({ index, message, shown: `${problem}\n${message}`, requestedSchema });
+    }
+    return leave({ index, message, shown: message, requestedSchema });
+  };
+
+  const ask = async (question) => {
+    const questions = questionsOf(question);
+    const answers = {};
+    const dynamic = questions.some((one) => ['skip', 'initial', 'choices'].some((key) => typeof one[key] === 'function'));
+    // Questions that look at the answers before them are asked one by one; the others in one form.
+    const groups = dynamic ? questions.map((one) => [one]) : [questions];
+    for (const group of groups) {
+      const asking = [];
+      for (const one of group) {
+        if (valueOfKey(one, 'skip', answers) === true) {
+          // A skipped question keeps its key, with its initial or an empty text.
+          const initial = valueOfKey(one, 'initial', answers);
+          answers[one.name] = initial === undefined ? '' : initial;
+          continue;
+        }
+        asking.push({ one, fields: fieldsOf(one, answers, asker) });
+      }
+      if (asking.length === 0) continue;
+      const message = asking.map(({ one }) => (typeof one.message === 'string' ? one.message : one.name)).join('\n');
+      const requestedSchema = {
+        type: 'object',
+        properties: Object.assign({}, ...asking.map(({ fields }) => fields.properties)),
+        ...(asking.some(({ fields }) => fields.required.length) ? { required: asking.flatMap(({ fields }) => fields.required) } : {})
+      };
+      let finished;
+      await elicit(message, requestedSchema, (content) => {
+        finished = {};
+        for (const { one, fields } of asking) {
+          const outcome = finishAnswer(one, fields.valueOf(content), { ...answers, ...finished });
+          if (outcome.problem) return outcome.problem;
+          finished[one.name] = outcome.value;
+        }
+        return null;
+      });
+      Object.assign(answers, finished);
+    }
+    return answers;
+  };
+
+  return { ask, waiting };
+};
