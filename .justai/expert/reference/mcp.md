@@ -1,0 +1,245 @@
+---
+tags:
+  - flownet
+  - mcp
+  - tool
+  - agents
+  - flow
+  - node
+  - cli-mode
+  - reference
+
+summary: |
+  The reference for the MCP server of a Flownet project. The command line program of a node
+  or a flow project is an MCP server when its MCP mode is on (`fnet cli --cli-mode mcp`). A
+  project is one tool; in a flow project every flow that says `tool:` is a tool of its own,
+  with a name, a title, a description, an input schema (written, or built from the params of
+  the flow), an output schema (then the result is also structured content) and annotations.
+  This document covers switching the mode on, the one tool of a project, the tools of a flow
+  project, what a call gives, the transports, playing the server with `fnet play`, the BPMN
+  of a tool, and the limits.
+
+queries:
+  # Questions
+  - "How do I publish a Flownet flow as an MCP server?"
+  - "Can an MCP server of a Flownet project have more than one tool?"
+  - "How do I make each flow a tool of the MCP server?"
+  - "What is tool: on a flow?"
+  - "Where does the input schema of an MCP tool come from?"
+  - "How do I write the input schema of a tool by hand?"
+  - "How do I give an MCP tool an output schema and structured content?"
+  - "How do I mark an MCP tool as read only?"
+  - "How do I test the MCP server of a flow?"
+  - "What does an MCP client get when it calls a flow?"
+  - "How is a tool drawn in BPMN?"
+
+  # Noun/keyword phrases
+  - "tool: on a flow"
+  - "features.cli.mcp"
+  - "cli.mcp.tool.name"
+  - "fnet cli --cli-mode mcp"
+  - "--mcp-transport http"
+  - "inputSchema from params"
+  - "outputSchema structuredContent"
+  - "readOnlyHint idempotentHint destructiveHint openWorldHint"
+  - "entry: mcp"
+  - "message start event tool:"
+
+  # Imperative/task forms
+  - "Give an MCP server several tools"
+  - "Turn the flows of a project into MCP tools"
+  - "Name an MCP tool differently from its flow"
+  - "Play an MCP server without a client"
+  - "Give an assistant tools written as flows"
+
+  # Symptoms
+  - "Tool not found"
+  - "are both the tool"
+  - "must be a JSON schema of an object"
+  - "and its output is an object"
+  - "which is not read; a tool has name, title, description, input, output, annotations"
+  - "Unknown CLI mode: mcp"
+---
+
+# The MCP server of a project
+
+The command line program of a project can be an MCP server: an assistant, or any MCP client,
+starts it and calls its tools. In a flow project each flow can be a tool, and the flows file
+then reads as the list of what the server can do.
+
+## Switching it on
+
+```yaml
+# fnet.yml (or fnode.yml)
+features:
+  cli:
+    mcp:
+      enabled: true
+```
+
+In a flow project a flow that says `tool:` switches it on by itself (below); `cli.mcp:
+false` (or `enabled: false`) keeps it off. The build then adds `@modelcontextprotocol/sdk`
+and `express` to the workspace.
+
+A client starts the server with:
+
+```bash
+fnet cli --cli-mode mcp            # fnode cli --cli-mode mcp for a node
+```
+
+## One tool: the project
+
+When no flow says `tool:` (and always in a node project), the server has one tool, the
+project:
+
+| | From |
+| --- | --- |
+| name | `features.cli.mcp.tool.name`, else the name of the project |
+| description | `features.cli.mcp.tool.description`, else the description of the project |
+| input schema | `input:` of the project file, the schema the command line program checks its flags against |
+| runs | `main` of a flow project (`cli` when there is one), the function of a node, or `cli/index.js` when the project has its own |
+
+Reference: `mcp/01.yml` (the tool, its schema in `input:` and a call that fails).
+
+## A tool for each flow
+
+```yaml
+menu:
+  tool: Lists what the counter sells, with the price of each.
+  steps: [...]
+
+quote:
+  tool: Prices an order; a takeaway cup costs 0.25 more.
+  params:
+    - items
+    - takeaway: false
+    - tip: 0
+  steps: [...]
+```
+
+A flow that says `tool:` is a tool of the server, named after the flow; what follows `tool:`
+is what it does (`tool: true` says nothing more). A call runs the flow with the arguments of
+the call as its params, from an entry of its own. When any flow says `tool:`, the server
+lists those flows, in the order of the flows file, and not the project; `main` is a tool only
+when it says so. A tool is a flow like any other: it calls the other flows of the file
+(`quote` calls `menu`), and `main` stays what `fnet cli` runs. Reference: `mcp/02.yml`.
+
+### The input schema from the params
+
+| Param | Becomes |
+| --- | --- |
+| `- items` (no default) | `items: {}`, and `items` is in `required` |
+| `- takeaway: false` | `takeaway: { type: boolean, default: false }` |
+| `- tip: 0` | `tip: { type: number, default: 0 }` |
+| `- note: hi` | `{ type: string, default: hi }` |
+| `- tags: []`, `- point: { x: 0 }` | `{ type: array, ... }`, `{ type: object, ... }`, with the default |
+
+A flow without params takes `{ type: object, properties: {} }`.
+
+### All that a tool can say
+
+```yaml
+order:
+  tool:
+    name: place_order                 # the name of the flow when not given
+    title: Place an order             # a name for people
+    description: Takes an order for one drink and gives it a ticket.
+    input:                            # the JSON schema of the arguments, as written
+      type: object
+      properties:
+        drink: { type: string, enum: [latte, cappuccino, tea], description: The drink }
+        size: { type: string, enum: [small, medium, large], default: medium }
+      required: [drink]
+    output:                           # the JSON schema of what the flow returns
+      type: object
+      properties:
+        ticket: { type: string }
+    annotations:                      # hints for the client, under the names MCP gives them
+      readOnlyHint: false
+      idempotentHint: false
+  params:
+    - drink
+    - size: medium
+  steps: [...]
+```
+
+- **`name`**: letters, digits, `_`, `-` and `.`, at most 128; another name builds with a
+  warning, as some clients do not take it. Two tools of one name stop the build.
+- **`input`** is listed as it is written: the place for what params cannot say, such as a
+  description for each argument and the values it can take. The params of the flow still
+  give the defaults when it runs. Reference: `mcp/03.yml`.
+- **`output`** makes the result structured content too (below). Reference: `mcp/04.yml`.
+- **`annotations`**: `readOnlyHint` (it changes nothing), `destructiveHint`,
+  `idempotentHint` (twice does no more than once), `openWorldHint` (it reaches outside).
+  They are hints; nothing checks them.
+- `input` and `output` are schemas of an object (`type: object`), as MCP takes them; another
+  shape stops the build. A key that is not one of these six is not read, and the build warns
+  and names the one it meant (`descripton`: did you mean `description`?).
+
+## What a call gives
+
+| The flow | The client gets |
+| --- | --- |
+| returns a value | one text, the JSON of the value (`null` when the flow returns nothing) |
+| returns a value, and its tool has `output` | the same text, and the value as structured content |
+| returns something else than an object, and its tool has `output` | an error: ``Error: the flow of split returned "nobody to split for", and its output is an object`` |
+| fails (`raise`, an error of a step) | an error: `Error: <message>` |
+| a tool the server does not have | the call is refused: `Tool not found: <name>` (`Tool not found` for the one tool of a project) |
+
+A client that reads only text reads the same value either way.
+
+## Transports
+
+- **stdio** (when nothing is said): one JSON-RPC message per line on standard input and output.
+- **http**: `fnet cli --cli-mode mcp --mcp-transport http --cli-port 3000` serves the
+  streamable HTTP transport at `/mcp` (`features.cli.mcp.path`), a server for each session.
+
+## Playing the server
+
+`fnet play` plays a list with `entry: mcp` as a client would: it starts the program with
+`--cli-mode mcp` and talks to it, without a page or a DOM.
+
+```yaml
+$play:
+  entry: mcp
+  steps:
+    - tools: [menu, quote]
+    - input: { type: object, properties: {} }
+      of: menu
+    - call: quote
+      with: { items: [tea, cookie], tip: 1 }
+    - returns: { items: [tea, cookie], takeaway: false, total: 5.5 }
+```
+
+`reference/play.md` lists every step. Each flow of the `mcp` category of `fnet-reference`
+is played so: `frun mcp`.
+
+## BPMN
+
+A flow that is a tool starts when a client calls it, so its start event is a message start
+event named `tool: <name>`, and the diagram has one message element for each tool
+(`message_<name>`). `fnet build --bpmn` draws it; a flow that is not a tool keeps its plain
+start event.
+
+## Limits
+
+- **No page.** A tool runs in the program, so a form step in a tool flow has nowhere to show;
+  a flow that asks a person is not a tool yet.
+- **A run for each call.** Each call runs the flow anew; variables do not last from one call
+  to the next.
+- **Tools only.** The server lists tools; prompts and resources are not written in a flow yet.
+- **A node is one tool.** `tool:` is a key of a flow.
+
+## Before
+
+Up to 1.29.0 the server had only the one tool of the project, whatever the flows file said;
+`tool:` on a flow was not read, and `fnet play` played only a page or a library. A project
+whose flows do not say `tool:` builds the same server as before.
+
+## Related
+
+- `give-a-flow-project-more-than-one-mcp-tool.md`
+- `expose-a-node-as-an-mcp-tool.md`
+- `reference/play.md`
+- `reference/flows.md`
+- `what-one-function-becomes-after-a-build.md`

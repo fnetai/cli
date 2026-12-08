@@ -240,9 +240,10 @@ Expressions) are compiled into the program and work when it runs.
 
 ### What is in it
 
-Every top-level key is a flow, except six: `$meta`, `$project`, `$features`, `$input`,
-`$output` and `$commands`. The compiler skips these. `$meta` describes the file (subject, tags,
-queries), and the Flownet expert reads it.
+Every top-level key is a flow, except seven: `$meta`, `$play`, `$project`, `$features`,
+`$input`, `$output` and `$commands`. The compiler skips these. `$meta` describes the file
+(subject, tags, queries), and the Flownet expert reads it; `$play` holds the play lists
+(`reference/play.md`).
 
 | Flow | Role |
 | --- | --- |
@@ -264,7 +265,8 @@ required (cli and app are optional).` Before 1.28.0 the bundler failed instead, 
 `ModuleNotFound resolving "./src/default/index.js"`.
 
 A flow has `params` (its inputs) and `steps`. With `enabled: false` the flow is left out of the
-build.
+build. With `tool:` it is a tool of the MCP server of the project, named after
+the flow, its params the input schema of the tool (`reference/mcp.md`, `mcp/02.yml`).
 
 ## Params
 
