@@ -252,8 +252,14 @@ for a moment after the flow has moved on (a function of it jumped with `next:`, 
 the form calls `actionAnswer` or `actionClick`). That late call does nothing: the step that
 waits by then waits for its own form, also when it is the same step, shown again. Until the
 CLI 1.28.0 the late call released whichever step was waiting, so the form after was passed
-over. A `signal:` step is different and unchanged: it releases the step that waits,
-whichever it is. Reference: `form/14.yml` (another step waits), `form/16.yml` (the same
+over. A `signal:` step in the same flow moves a waiting form on, as before (a time limit: a
+branch that sleeps, then signals). A signal from another flow (a flow the form's flow
+called, or one that called it) does not (`reference/flows.md`, `wait`).
+
+A piece of flow shown inside a form (mount) whose steps are written inline under `m::`
+runs in the form's own flow: a `signal:` among them moves that form on, before it has its
+answer. A piece that signals is better written as a flow of its own, called from the piece
+(`call:`): its signal then reaches the steps that wait with `wait: next`, and not the form. Reference: `form/14.yml` (another step waits), `form/16.yml` (the same
 step, shown again).
 
 A step that waits and is left in another way than by its signal or its answer (a function

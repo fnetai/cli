@@ -28,8 +28,8 @@ $meta:
       the name of its pane, and that is the result of the form step.
     - |
       Each pane calls a flow of this file (table, drink). A called flow
-      has a waiting place and variables of its own, which is why two of
-      them can wait for an answer at the same time.
+      has variables of its own, and each form waits for its own answer,
+      which is why two of them can wait at the same time.
     - |
       An m:: function can be written inside a list of props, as it is
       for the buttons of @fnet/form-dialog (controls).

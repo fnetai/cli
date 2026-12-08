@@ -673,6 +673,33 @@ Reference: `return/`.
   signal that comes while its steps still run counts, and the step goes on when they are
   done (`wait/04.yml`).
 - A step inside that returns, or jumps to a step outside, leaves without waiting.
+- A signal is given to every step with `wait: next` that waits at that moment, as a signal
+  is in BPMN: two steps that wait both go on (`wait/06.yml`).
+- It reaches one line of flows: the flow that gives it, the flows that called it, and the
+  flows it called, also a flow called from a piece shown inside a form. A signal in `main`
+  releases a step that waits in a flow it called, and the other way round (`wait/07.yml`).
+  A flow called twice at the same time is two lines: the signal of one does not reach the
+  other (`wait/09.yml`). So are two requests of a server whose waiting steps are in a flow
+  the handler calls; steps written inline in the handler are in the server's own flow, and
+  a signal there reaches every request that waits in it.
+- A form that waits is moved on by a signal given in its own flow, as before (a time limit:
+  a branch that sleeps, then signals); a signal from another flow of the line does not move
+  it on. A step is not released by its own `signal:`; its `wait` comes after it.
+- A step that waits keeps its flow, and what the flow holds, while a flow that could signal
+  it still runs. A step left waiting for ever in a long-running program (a server) keeps
+  that memory.
+- A step that contains steps and waits counts a signal that comes while its steps run, also
+  one that releases a step inside it that waits: one signal lets both go on.
+- A step waits when its work is done. A signal that comes while the work still runs (a
+  `call`, a `for`) is kept, and the step goes on when the work and its own modifiers are
+  done (`wait/08.yml`).
+- A signal with nobody waiting is not kept, as in BPMN: a step that begins to wait after it
+  waits for the next one.
+- Up to 1.28.0 a flow had one waiting place: a second step that waited took it from the
+  first, which then never went on; each flow had its own place, so a signal did not cross a
+  flow call; a signal that came while the work of a step ran let the flow go on at once; a
+  step was released by its own signal; and a step
+  that contained a waiting step needed a second signal (fnetai/cli#38, #39).
 - Before 1.28.0 (fnetai/cli#34) a step that contains steps did not wait: next to `steps` the
   step was built as `wait` alone and its steps were not run; on `if`, `switch` and `try` the
   flow went on without waiting when a branch had run. Only an `if` or `switch` without
@@ -836,25 +863,12 @@ without the key.
   can fail inside, and `retry` on it.
 - `modules` next to `steps`, `parallel`, `pipeline` or `raise` are not defined.
 
-**`wait` and `signal`.** All but the last make a flow hang: a step waits for a signal that
-does not come, and the program does not end.
+**`wait` and `signal`.**
 
-- One step waits at a time. When a second step starts to wait while the first still does,
-  the signal releases only the second, and the first never goes on; a second signal does
-  not release it either (fnetai/cli#38).
-- A step that contains steps takes the waiting place when it starts and again when its
-  steps are done, so it takes it from a step that began to wait before either moment. It
-  holds the place while its steps run also when a step inside then returns or jumps out:
-  a signal that came in that time is used up, although the step did not wait
-  (fnetai/cli#38).
-- A signal is not kept for later. Given before the waiting step is reached, it is lost
-  (fnetai/cli#38).
-- A signal reaches only the flow it is given in: a step that waits in a called flow is not
-  released by a signal of the caller, and the other way round (fnetai/cli#38).
-- On a step whose action takes time, such as `call` or `for`, a signal that comes while the
-  action still runs lets the flow go on at once; the action finishes behind it
-  (fnetai/cli#39). A step that contains steps does not do this: it goes on when its steps
-  are done (`wait/04.yml`).
+- A signal is not kept for later. Given before the waiting step begins to wait, it is
+  lost, and the step waits for a signal that does not come: the program does not end.
+- `wait:` and `signal:` read the value `next` only. Any other value builds and does
+  nothing.
 
 **The command line.**
 

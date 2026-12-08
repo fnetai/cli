@@ -1,0 +1,72 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - call
+    - two calls at once
+    - server
+  queries:
+    - "Does the signal of one call release a step that waits in another call of the same flow?"
+    - "Two requests of a server: do their signals mix?"
+    - "Which steps does a signal reach?"
+  notes:
+    - |
+      A signal reaches the steps that wait in one line of flows: the flow that
+      gives it, the flows that called it, and the flows it called. The flow job
+      is called twice at the same time; each call has its own waiter and its own
+      releaser. A's signal at 50 ms releases A's waiter only; B's waiter goes on
+      with B's own signal at 300 ms. Two requests of a server are two such lines
+      when their waiting steps are in a flow the handler calls.
+    - |
+      Neither branch of main waits, so nothing in main is released.
+
+main:
+  steps:
+    - both:
+        parallel:
+          - a:
+              steps:
+                - run-a:
+                    call: job
+                    args:
+                      name: A
+                      delay: 50
+                    result: ra
+          - b:
+              steps:
+                - run-b:
+                    call: job
+                    args:
+                      name: B
+                      delay: 300
+                    result: rb
+    - finish:
+        return: e::[v::ra.value, v::rb.value]  # ["A after its own signal", "B after its own signal"]
+
+job:
+  params:
+    - name
+    - delay
+  steps:
+    - start:
+        assign:
+          - log: e::[]
+    - inside:
+        parallel:
+          - waiter:
+              steps:
+                - hold:
+                    wait: next
+                - after:
+                    assign:
+                      - log: e::[...v::log, 'after']
+          - releaser:
+              steps:
+                - work:
+                    sleep: v::delay
+                    assign:
+                      - log: e::[...v::log, 'signal']
+                    signal: next
+    - end:
+        return: "e::`${v::name} ${v::log[0] === 'signal' ? 'after its own signal' : 'before its own signal'}`"

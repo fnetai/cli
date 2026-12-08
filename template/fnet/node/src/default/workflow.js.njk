@@ -9,14 +9,25 @@ import Object from "../core/object.js";
   {% endif %}
 {% endif %}
 
+{# Shared by the flows of every file: the steps that wait, and the flow that called a flow. #}
+const WAITS = Symbol.for('fnet.waits');
+const CALLED_BY = Symbol.for('fnet.calledBy');
+const RUNNING = Symbol.for('fnet.running');
+
 export default class Workflow extends Object {
 
-  #waitContext;
 
   constructor(context) {
     super(context);
 
     this.engine=context.engine;
+    {# The flow that called this one, if one did: a signal reaches along this line. #}
+    this[CALLED_BY]=context?.flow;
+    {# The steps of this flow that wait, and the flows it called that still run. Kept on the
+       flow and nowhere else: what is no longer reachable from a flow that runs goes, also a
+       step that waits for ever. #}
+    this[WAITS]=new Set();
+    this[RUNNING]=new Set();
 
     {% if definition.features and definition.features.back === true %}
     {# Called by a step that ran before: the screens this flow showed then (see calledScreens). #}
@@ -64,29 +75,65 @@ export default class Workflow extends Object {
     {% endif %}
   }
 
+  {# THE STEPS THAT WAIT. A step with wait: next waits for a signal. A signal is given to
+     every step that waits for one at that moment, as a signal is in BPMN, within one line of
+     flows: the flow that gives it, the flows that called it, and the flows it called that
+     still run. A flow called twice at the same time is two lines: the signal of one does not
+     reach the other. A step is not released by its own signal. A form that waits is moved on
+     by a signal of its own flow only, as before. A signal with nobody waiting is not kept.
+     Each waiting step keeps the process running until it goes on or is left. #}
+  #lineOf(flow){
+    const line=[];
+    for (let f=flow; f && !line.includes(f); f=f[CALLED_BY]) line.push(f);
+    return line;
+  }
+
+  #calledOf(flow){
+    const all=[];
+    const next=[...(flow[RUNNING] || [])];
+    while (next.length) {
+      const f=next.shift();
+      if (all.includes(f)) continue;
+      all.push(f);
+      next.push(...(f[RUNNING] || []));
+    }
+    return all;
+  }
+
   waitForNext(context){
-    this.#waitContext=context;
-    this.#waitContext?.timeoutId && clearTimeout(this.#waitContext.timeoutId) && (this.#waitContext.timeoutId=undefined);
-    this.#waitContext.timeoutId = setInterval(() => {}, 0x7FFFFFFF);
+    context.flow=this;
+    if (!context.timeoutId) context.timeoutId = setInterval(() => {}, 0x7FFFFFFF);
+    this[WAITS].add(context);
   }
 
   async continueForNext(context){
     {# A form says that its own showing is done: it names the wait it started (wait). When
-       that is no longer the one that waits (the flow went on, or the same step is shown
-       again, and a form that is still on the screen answers late), nothing is released by
-       it. A signal names no wait and releases whoever waits, as before. #}
-    if(context?.wait && this.#waitContext!==context.wait) return;
-    const next=this.#waitContext?.next;
-    this.#waitContext?.timeoutId && clearTimeout(this.#waitContext.timeoutId) && (this.#waitContext.timeoutId=undefined);
-    this.#waitContext=undefined;
-    next && await next();
+       that no longer waits (the flow went on, or the same step is shown again, and a form
+       that is still on the screen answers late), nothing is released by it. #}
+    if (context?.wait) {
+      if (!context.wait.flow?.[WAITS]?.has(context.wait)) return;
+      this.stopWaiting(context.wait);
+      await context.wait.next?.();
+      return;
+    }
+    {# A signal: the steps that wait for one now, in this line of flows. Taken out first, so
+       that a step that begins to wait while these go on waits for the next one. #}
+    const now=[];
+    for (const flow of [...this.#lineOf(this), ...this.#calledOf(this)]) {
+      for (const wait of flow[WAITS] || []) {
+        if (wait.flow===this && wait.key===context?.key) continue;
+        if (wait.forSignal || wait.flow===this) now.push(wait);
+      }
+    }
+    for (const wait of now) this.stopWaiting(wait);
+    await Promise.all(now.map(wait => wait.next?.()));
   }
 
   {# A step that is left before its signal came takes its wait back: nothing then keeps the
      process running for it. The context is the one the step gave to waitForNext. #}
   stopWaiting(context){
-    if(context.timeoutId) { clearTimeout(context.timeoutId); context.timeoutId=undefined; }
-    if(this.#waitContext===context) this.#waitContext=undefined;
+    if(context.timeoutId) { clearInterval(context.timeoutId); context.timeoutId=undefined; }
+    (context.flow || this)[WAITS]?.delete(context);
   }
 
   {% if definition.features and definition.features.back === true %}
@@ -378,7 +425,18 @@ export default class Workflow extends Object {
   }
   {% endif %}
 
+  {# While it runs, a called flow is in the line of the flow that called it. #}
   async run(context) {
+    this[CALLED_BY]?.[RUNNING]?.add(this);
+    try {
+      return await this.#run(context);
+    }
+    finally {
+      this[CALLED_BY]?.[RUNNING]?.delete(this);
+    }
+  }
+
+  async #run(context) {
 
     {% if workflow.parent.context.atom.doc.features.print_steps %}
       console.log(new Date().toLocaleString(),{{indexKey | dump | safe}});

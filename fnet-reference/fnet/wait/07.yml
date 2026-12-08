@@ -1,0 +1,43 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - call
+    - called flow
+  queries:
+    - "Does a signal reach a step that waits in a called flow?"
+    - "wait: next in a flow that is called"
+    - "signal from the caller to a called flow"
+  notes:
+    - |
+      A signal reaches one line of flows: the flow that gives it, the flows that
+      called it and the flows it called. A signal given in main lets a step that
+      waits in the called flow go on, and the other way round. Two calls at the
+      same time are two lines (wait/09.yml).
+    - |
+      Up to 1.28.0 each flow had its own waiting place, and this flow hung
+      (fnetai/cli#38).
+
+main:
+  steps:
+    - both:
+        parallel:
+          - caller:
+              steps:
+                - run-sub:
+                    call: held
+                    result: answer
+          - releaser:
+              steps:
+                - work:
+                    sleep: 150
+                    signal: next  # reaches the step that waits in held
+    - finish:
+        return: e::v::answer?.value  # "released"
+
+held:
+  steps:
+    - hold:
+        wait: next
+        return: released

@@ -43,7 +43,7 @@
 
               {% if waitsAtEnd %}
               {# The wait starts with the step, so a signal that comes while its steps run counts. #}
-              const wait={ key:'{{indexKey}}', next: () => { wait.signalled=true; wait.release?.(); } };
+              const wait={ key:'{{indexKey}}', forSignal:true, next: () => { wait.signalled=true; wait.release?.(); } };
               flow.waitForNext(wait);
 
               {# A way out that does not pass the end of this step (a return or a jump in its
@@ -61,9 +61,14 @@
               let result;
               let answered=false;
               {% endif %}
-              const wait={
-                key:'{{indexKey}}',
-                next: async () => {
+              {# What the step does when it goes on: once its work is done and its signal (or
+                 its answer) has come, in whichever order the two happen. A signal that comes
+                 while the work still runs (a call, a for) is kept, and the step goes on when
+                 the work and the step's own modifiers are done. #}
+              const proceed = async () => {
+                  {# A step that was left another way (a function of it jumped, it failed) does
+                     nothing more. #}
+                  if (wait.left) return;
                   {# What is worked out when the signal comes (a result, a return, an output)
                      can fail. It fails the step, as it would have before the wait, so that a
                      try around the step catches it and the flow does not hang. #}
@@ -89,6 +94,14 @@
                   catch(error){
                     reject(error);
                   }
+              };
+              const wait={
+                key:'{{indexKey}}',
+                forSignal: {{ 'true' if context.transform.wait==='next' else 'false' }},
+                next: async () => {
+                  if (wait.signalled) return;
+                  wait.signalled=true;
+                  if (wait.done) await proceed();
                 }
               };
               flow.waitForNext(wait);
@@ -98,8 +111,8 @@
                  what comes later is not taken for it, and nothing keeps the process running
                  for it. #}
               const handOn=resolve, fail=reject;
-              resolve=(value) => { flow.stopWaiting(wait); handOn(value); };
-              reject=(reason) => { flow.stopWaiting(wait); fail(reason); };
+              resolve=(value) => { wait.left=true; flow.stopWaiting(wait); handOn(value); };
+              reject=(reason) => { wait.left=true; flow.stopWaiting(wait); fail(reason); };
               {% endif %}
 
               {{ caller() }}
@@ -123,9 +136,17 @@
                 {% include "src/default/macros/block-run-footer.js.njk" %}
               {% endif %}
 
+              {# The work of a step that waits is done: it goes on now if its signal came while
+                 the work ran, or when it comes. #}
+              {% if waits %}
+                wait.done=true;
+                if (wait.signalled) await proceed();
+              {% endif %}
+
               {# The wait of a step that contains steps holds what the step hands on, as the wait
-                 of any step does: with nothing after it and no return, the step does not wait. A
-                 step inside that waited took the place of this wait, so it is asked for again. #}
+                 of any step does: with nothing after it and no return, the step does not wait. Its
+                 wait began with the step: a signal that came while its steps ran (one that also
+                 released a step inside that waited) counts. #}
               {% set holdForSignal %}
                 {% if waitsAtEnd %}
                 if(!wait.signalled) {
