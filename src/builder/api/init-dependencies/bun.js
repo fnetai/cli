@@ -70,10 +70,10 @@ export default async function initDependenciesBun(apiContext) {
   // The player of the play lists goes through the forms in a DOM.
   if (atom.doc.features.play?.enabled === true) {
     packageDevDependencies.push({ package: "jsdom", version: "^31" });
-    // ... and plays an MCP server with the SDK's own client: as a 2026-07-28 client (SDK v2),
-    // and over HTTP.
+    // ... and plays an MCP server also with the SDK's own client: as a 2026-07-28 client, and
+    // over HTTP.
     const lists = Object.values(apiContext.playLists || {});
-    if (lists.some(list => list?.entry === 'mcp' && (atom.doc.features.cli?.mcp?.sdk === 2 || list.transport === 'http'))) {
+    if (lists.some(list => list?.entry === 'mcp')) {
       packageDevDependencies.push({ package: "@modelcontextprotocol/client", version: "^2.4" });
     }
   }

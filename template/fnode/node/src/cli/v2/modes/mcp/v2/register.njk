@@ -1,0 +1,9 @@
+{# MCP MODE (SDK v2) - registering the tool on a server the factory made #}
+server.registerTool(mcpToolName, mcpToolConfig, async (args) => {
+  try {
+    const result = await Node(args);
+    return { content: [{ type: "text", text: JSON.stringify(result ?? null) }] };
+  } catch (error) {
+    return { content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true };
+  }
+});

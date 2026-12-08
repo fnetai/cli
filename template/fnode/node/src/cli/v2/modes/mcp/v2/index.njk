@@ -12,13 +12,15 @@
    ============================================================================ #}
 
 if (cliMode === 'mcp') {
+  {% include "./tools.njk" %}
+
   const createMcpServer = () => {
     const server = new McpServer({
       name: {{ (atom.doc.features.cli.mcp.name or atom.doc.name) | dump | safe }},
       version: {{ (atom.doc.version or '0.0.1') | dump | safe }}
     });
 
-    {% include "./tools.njk" %}
+    {% include "./register.njk" %}
 
     return server;
   };
@@ -41,12 +43,15 @@ if (cliMode === 'mcp') {
     const verbose = !!(args['cli-verbose'] || args.cli_verbose);
     const log = (...values) => { if (verbose) console.log('[MCP]', new Date().toISOString(), ...values); };
 
-    // Who may reach the endpoint. A server on a loopback address answers only local hosts
-    // and pages (against DNS rebinding); the project file can name them (cli.mcp.hosts,
-    // cli.mcp.origins). A server on every address answers every host unless it names them.
+    // Who may reach the server. On a loopback address: local hosts and pages (against DNS
+    // rebinding), and those the project file names (cli.mcp.hosts, cli.mcp.origins), such as
+    // the name a reverse proxy in front of it keeps. On any other address: those it names, or
+    // every one when it names none.
     const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
-    const allowedHosts = {{ (atom.doc.features.cli.mcp.hosts or null) | dump | safe }} || (loopback ? localhostAllowedHostnames() : null);
-    const allowedOrigins = {{ (atom.doc.features.cli.mcp.origins or null) | dump | safe }} || (loopback ? localhostAllowedOrigins() : null);
+    const namedHosts = {{ (atom.doc.features.cli.mcp.hosts or null) | dump | safe }};
+    const namedOrigins = {{ (atom.doc.features.cli.mcp.origins or null) | dump | safe }};
+    const allowedHosts = loopback ? [...localhostAllowedHostnames(), ...(namedHosts || [])] : namedHosts;
+    const allowedOrigins = loopback ? [...localhostAllowedOrigins(), ...(namedOrigins || [])] : namedOrigins;
 
     const handler = createMcpHandler(createMcpServer);
 

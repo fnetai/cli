@@ -247,7 +247,13 @@ A client that reads only text reads the same value either way.
           origins: [https://app.example.com]
     ```
 
-    On every address with none named, every host is served, as before.
+    On a loopback address the named ones are served besides the local ones: name the host a
+    reverse proxy in front of the server keeps (a proxy that sends `Host: api.example.com`
+    to `--cli-host 127.0.0.1` is refused until it is named). On every address with none
+    named, every host is served, as before.
+  - A schema of a tool that the SDK v2 cannot compile (a dialect it does not take, such as
+    `$schema: draft-04`, a `$ref` that leads nowhere, or the tuple form of `items`) stops the
+    build with the name of its tool; the server would refuse every request.
   - `cli.mcp.http: true` adds `POST /<path>/input` (a JSON body in, the result as JSON out)
     and `cli.mcp.ws: true` `/<path>/ws` (a JSON message in, the result out), both running the
     project as the command line program does, behind the same guards. Reference: `mcp/06.yml`.
@@ -308,7 +314,6 @@ only and passed the arguments of a call as they came. A project under the bun ru
 wants that server keeps it with `cli.mcp.sdk: 1`. What changes for the others:
 - a call whose arguments do not fit the schema (`input:` of the project, or of the tool) is
   answered with `Input validation error` instead of running;
-- the one tool of a project without a description says nothing (it said `undefined`);
 - HTTP is stateless (no `Mcp-Session-Id`; `GET` and `DELETE` get `405`), and a server on a
   loopback address refuses other hosts and pages;
 - an unknown tool is refused with `Tool <name> not found`;
