@@ -1245,6 +1245,8 @@ class Builder {
     }
     if (runtime !== 'bun') {
       warn(`${skills.map(skill => `'${skill.flow}'`).join(', ')} ${skills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent, which needs the bun runtime; this project runs on ${runtime || 'node'}, so no agent is built.`);
+      // Not even when the project file switches it on: the agent is served by Bun.serve.
+      if (a2a !== null && typeof a2a === 'object') a2a.enabled = false;
       return;
     }
     features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };

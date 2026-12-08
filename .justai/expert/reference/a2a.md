@@ -51,6 +51,9 @@ queries:
   - "The agent has no skill"
   - "is a skill of an A2A agent, which needs the bun runtime"
   - "Unknown CLI mode: a2a"
+  - "VersionNotSupportedError"
+  - "How do I cancel a task of a Flownet agent?"
+  - "How does a Flownet agent receive files?"
 ---
 
 # The A2A agent of a project
@@ -100,9 +103,11 @@ Reference: `a2a/01.yml`.
 `GET /.well-known/agent-card.json`. Its name is `cli.a2a.name` (else the title or the name of
 the project), its description `cli.a2a.description` (else the project's), its version the
 project's; `cli.a2a.provider` (`{ organization, url }`) names who offers it. One interface:
-JSON-RPC at `/a2a` (`cli.a2a.path`), protocol version 1.0; its address is the one the agent
-is served on, or `cli.a2a.url` when it is served behind another (a proxy, a domain). The
-card says it streams; push notifications are not offered.
+JSON-RPC at `/a2a` (`cli.a2a.path`), protocol version 1.0. Its address is `cli.a2a.url` when
+the agent is served behind another (a proxy, a domain); else the address it is bound to; on
+every address (`0.0.0.0`, the default), the host the client asked for the card by, so that an
+agent on another machine reaches it. The card says it streams; push notifications are not
+offered.
 
 ## Which skill a message is for
 
@@ -118,10 +123,13 @@ Reference: `a2a/02.yml`.
 
 | The message | The flow gets |
 | --- | --- |
-| text parts | `text`: the texts, joined with new lines |
 | a data part holding an object | its keys, as params (`{ items: [...] }` → `items`) |
+| text parts | `text`: the texts, joined with new lines |
+| file parts | `files`: `{ name, mediaType, url }`, or `{ name, mediaType, bytes }` (base64) for a file sent in the message |
 | a data part holding something else | `data`: a list of such values |
-| file parts | `files`: `{ name, mediaType, url }`, or `bytes` (base64) for a file sent in the message |
+
+`text`, `files` and `data` are the parts of the message: they take the place of a data key of
+the same name. Reference: `a2a/03.yml`.
 
 | The flow | The task |
 | --- | --- |
@@ -130,8 +138,18 @@ Reference: `a2a/02.yml`.
 | returns nothing | `completed`, without an artifact |
 | fails | `failed`; the agent says `Error: <message>` in its status |
 
-The task is kept by the agent while it runs (in memory): `GetTask`, `ListTasks` and
-`SendStreamingMessage` (SSE) are answered by the SDK.
+The task is kept by the agent while it runs (in memory): `GetTask`, `ListTasks`,
+`SendStreamingMessage` and `SubscribeToTask` (SSE, open however long the task is quiet) are
+answered by the SDK. A message to a task that is over is refused
+(`UnsupportedOperationError`), as A2A says.
+
+**Cancel.** `CancelTask` on a running task stops its flow (no step starts after it; the step
+that runs ends as it would) and the task is canceled at once. A message sent with
+`returnImmediately` is answered at once while its task runs on. Reference: `a2a/03.yml`.
+
+**The version.** The agent serves A2A 1.0. A request says its version with the `A2A-Version`
+header; one that says none is a 0.3 request, as A2A says, and gets `VersionNotSupportedError`
+(-32009) with the versions the agent serves. A body that is not JSON gets `-32700`.
 
 ## The server and its guards
 
@@ -180,7 +198,6 @@ that a step of another flow calls has a plain start event too.
 
 - **No questions yet.** A `prompt:` step of a skill does not ask the other agent yet
   (`input-required` is the next step); keep the questions out of skills for now.
-- **No stop.** `CancelTask` does not stop the flow of a task yet.
 - **Steps are not streamed.** A stream gives the task, its states and its artifact, not each
   step.
 - **JSON-RPC only**, protocol 1.0: the HTTP+JSON and gRPC bindings and the v0.3 clients are not

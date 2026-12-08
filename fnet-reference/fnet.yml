@@ -224,6 +224,7 @@ t::mcp-09::flows: g::file://./fnet/mcp/09.yml
 # plays the agent as another agent asks it (entry: a2a): `frun a2a`.
 t::a2a-01::flows: g::file://./fnet/a2a/01.yml
 t::a2a-02::flows: g::file://./fnet/a2a/02.yml
+t::a2a-03::flows: g::file://./fnet/a2a/03.yml
 
 # Probes: flows that try to break one capability, each with the play list that says what must
 # happen. They are not examples (the expert does not read them); they are kept so that a
@@ -756,6 +757,7 @@ commands:
     steps:
       - frun a2a-01
       - frun a2a-02
+      - frun a2a-03
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -956,3 +958,4 @@ commands:
   mcp-09: frun play --category mcp --index 09
   a2a-01: frun play --category a2a --index 01
   a2a-02: frun play --category a2a --index 02
+  a2a-03: frun play --category a2a --index 03

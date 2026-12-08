@@ -39,8 +39,10 @@
 //     - card: { name: Café counter }           # what the agent card says (the keys written)
 //     - skills: [order]                        # the ids of its skills, in order
 //     - skill: { id: order, tags: [coffee] }   # what the card says of a skill
-//     - send: "A latte, please"                # a message: a text, or { text, data, skill };
-//       continue: true                         # ... to the last task
+//     - send: "A latte, please"                # a message: a text, or { text, data, skill, files,
+//       continue: true                         # background }; ... to the last task
+//     - cancel: true                           # cancel the last task
+//     - pause: 300                             # wait so many milliseconds
 //     - state: completed                       # the state of the last task (input-required ...)
 //     - says: "Which size?"                    # the message of the agent in its status
 //     - artifact: { cup: latte }               # the artifact of the task: its data, or its text
@@ -491,6 +493,10 @@ if (play.entry === 'a2a') {
       const parts = [];
       if (said.text !== undefined) parts.push({ text: String(said.text) });
       if (said.data !== undefined) parts.push({ data: said.data });
+      // Files: by their address (url), or sent in the message (text, as its bytes).
+      for (const file of Array.isArray(said.files) ? said.files : []) {
+        parts.push({ ...(file.url !== undefined ? { url: file.url } : { raw: Buffer.from(String(file.text ?? '')).toString('base64') }), ...(file.name ? { filename: file.name } : {}), ...(file.mediaType ? { mediaType: file.mediaType } : {}) });
+      }
       const message = {
         messageId: `play-${lastId + 1}`,
         role: 'ROLE_USER',
@@ -498,10 +504,19 @@ if (play.entry === 'a2a') {
         ...(said.skill !== undefined ? { metadata: { skill: said.skill } } : {}),
         ...(step.continue && task ? { taskId: task.id, contextId: task.contextId } : {})
       };
-      const answer = await rpc('SendMessage', { message });
+      // background: true asks the agent to answer at once, while the task runs on.
+      const answer = await rpc('SendMessage', { message, ...(said.background ? { configuration: { returnImmediately: true } } : {}) });
       task = answer.result?.task ?? null;
       refusal = answer.error ?? null;
       report(!!task, `send: ${JSON.stringify(step.send)}${step.continue ? ' (to the last task)' : ''}`, refusal ? `the agent refused it: ${refusal.message}` : `the agent gave: ${JSON.stringify(answer.result ?? answer)}`);
+    } else if ('cancel' in step) {
+      // CancelTask on the last task.
+      const answer = task ? await rpc('CancelTask', { id: task.id }) : null;
+      if (answer?.result) task = answer.result;
+      report(!!answer?.result, 'cancel', !task ? 'no task' : `the agent refused it: ${answer?.error?.message}`);
+    } else if ('pause' in step) {
+      await sleep(Number(step.pause) || 0);
+      console.log(`ok      pause: ${Number(step.pause) || 0} ms`);
     } else if ('state' in step) {
       report(!!task && stateOf(task) === step.state, `state: ${step.state}`, task ? `the task is ${stateOf(task)}` : 'no task');
     } else if ('says' in step) {
@@ -517,7 +532,7 @@ if (play.entry === 'a2a') {
       const code = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'GetTask', params: { id: 'none' } }) }).then((response) => response.status, (error) => error.message);
       report(code === 403, `refuses: ${JSON.stringify(said)}`, `the agent answered ${code}`);
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, state, says, artifact or refuses');
+      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, cancel, pause, state, says, artifact or refuses');
     }
   }
 

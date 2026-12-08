@@ -97,6 +97,9 @@ if (cliMode === 'mcp') {
     Bun.serve({
       port,
       hostname: host,
+      // A stream (the progress of a long tool call, a session's own stream) stays open however
+      // long it is quiet.
+      idleTimeout: 0,
       async fetch(request, server) {
         const url = new URL(request.url);
         log(request.method, url.pathname);

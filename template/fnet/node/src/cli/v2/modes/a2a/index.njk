@@ -4,7 +4,9 @@
    The project as an A2A agent: its flows that say skill: are its skills.
    - The agent card at /.well-known/agent-card.json, the JSON-RPC endpoint at
      /<path> (a2a), on Bun.serve; SendMessage, SendStreamingMessage (SSE),
-     GetTask, ListTasks, CancelTask through the SDK.
+     GetTask, ListTasks, CancelTask (it stops the flow) through the SDK.
+     A2A 1.0: a request that says no A2A-Version is a 0.3 request, which
+     the agent does not serve (VersionNotSupportedError).
    - A message goes to its skill (metadata.skill, or the only skill); its parts
      are the params of the flow: the texts as text, the data parts as params,
      the files as files. What the flow returns is the artifact of the task,
@@ -30,8 +32,14 @@ if (cliMode === 'a2a') {
 
   // Where clients reach the agent: the address it is served on, or the one the project file
   // names (cli.a2a.url) when it is served behind another (a proxy, a domain).
-  const publicHost = ['0.0.0.0', '::', '[::]'].includes(host) ? 'localhost' : host;
-  const url = {{ (atom.doc.features.cli.a2a.url or null) | dump | safe }} || `http://${publicHost}:${port}${endpoint}`;
+  // Where clients reach the agent: the address the project file names (cli.a2a.url) when it is
+  // served behind another (a proxy, a domain); else the address it is bound to; on every address
+  // (0.0.0.0), the host the client asked for the card by.
+  const namedUrl = {{ (atom.doc.features.cli.a2a.url or null) | dump | safe }};
+  const bracketed = (name) => (name.includes(':') && !name.startsWith('[') ? `[${name}]` : name);
+  const everyAddress = ['0.0.0.0', '::', '[::]'].includes(host);
+  const url = namedUrl || `http://${everyAddress ? 'localhost' : bracketed(host)}:${port}${endpoint}`;
+  const urlFor = (request) => namedUrl || (everyAddress && request.headers.get('host') ? `http://${request.headers.get('host')}${endpoint}` : url);
   const card = {
     name: {{ (atom.doc.features.cli.a2a.name or atom.doc.title or atom.doc.name) | dump | safe }},
     description: {{ (atom.doc.features.cli.a2a.description or atom.doc.description or '') | dump | safe }},
@@ -53,31 +61,38 @@ if (cliMode === 'a2a') {
   const agentMessage = (ctx, parts) => ({ messageId: crypto.randomUUID(), contextId: ctx.contextId, taskId: ctx.taskId, role: Role.ROLE_AGENT, parts, metadata: undefined, extensions: [], referenceTaskIds: [] });
   const status = (state, message) => ({ state, message, timestamp: new Date().toISOString() });
 
-  // A message as the params of a flow: its texts (text), its data parts (each object's keys
-  // as params), its files (files: name, mediaType, and url or the bytes in base64).
+  // A message as the params of a flow: the keys of its data parts holding objects, then its
+  // texts (text), its files (files: name, mediaType, and url or the bytes in base64) and its
+  // other data (data: a list); these three are the parts of the message, and they take the
+  // place of a data key of the same name.
   const paramsOf = (message) => {
     const params = {};
     const texts = [];
     const files = [];
+    const values = [];
     for (const part of message?.parts || []) {
       const content = part?.content;
       if (!content) continue;
       if (content.$case === 'text') texts.push(content.value);
       else if (content.$case === 'data') {
         if (content.value !== null && typeof content.value === 'object' && !Array.isArray(content.value)) Object.assign(params, content.value);
-        else (params.data ||= []).push(content.value);
+        else values.push(content.value);
       }
       else if (content.$case === 'url') files.push({ name: part.filename || undefined, mediaType: part.mediaType || undefined, url: content.value });
       else if (content.$case === 'raw') files.push({ name: part.filename || undefined, mediaType: part.mediaType || undefined, bytes: Buffer.from(content.value).toString('base64') });
     }
-    if (texts.length) params.text ??= texts.join('\n');
-    if (files.length) params.files ??= files;
+    if (texts.length) params.text = texts.join('\n');
+    if (files.length) params.files = files;
+    if (values.length) params.data = values;
     return params;
   };
 
   // What a flow returned, as the parts of the artifact: a text as a text part, anything else as
   // a data part; nothing for nothing.
   const partsOf = (value) => (value === undefined || value === null ? [] : [typeof value === 'string' ? textPart(value) : dataPart(value)]);
+
+  // The runs of the tasks, by task: a cancel stops the flow (no step starts after it).
+  const running = new Map();
 
   const executor = {
     async execute(ctx, bus) {
@@ -93,26 +108,42 @@ if (cliMode === 'a2a') {
         return;
       }
       bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_WORKING), metadata: undefined }));
+      const controller = new AbortController();
+      running.set(ctx.taskId, { controller, contextId: ctx.contextId });
       try {
         const params = paramsOf(ctx.userMessage);
         log('skill', skill.card.id, JSON.stringify(params));
+        // The engine of the flow, with the signal that stops it.
+        const Engine = class extends skill.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal }); } };
         {% if atom.doc.features.cli.extend === true %}
-        const value = skill.extended ? await runExtended(params, { Engine: skill.Engine }) : await new skill.Engine().run(params);
+        const value = skill.extended ? await runExtended(params, { Engine }) : await new Engine().run(params);
         {% else %}
-        const value = await new skill.Engine().run(params);
+        const value = await new Engine().run(params);
         {% endif %}
+        if (controller.signal.aborted) return;
         const parts = partsOf(value);
         if (parts.length) {
           bus.publish(AgentEvent.artifactUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, artifact: { artifactId: 'result', name: 'result', description: '', parts, metadata: undefined, extensions: [] }, append: false, lastChunk: true, metadata: undefined }));
         }
         bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_COMPLETED), metadata: undefined }));
       } catch (error) {
+        // A cancelled task is over already (cancelTask said so).
+        if (controller.signal.aborted) return;
         bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)])), metadata: undefined }));
+      } finally {
+        running.delete(ctx.taskId);
       }
       bus.finished();
     },
+    // CancelTask: the flow of the task is stopped (no step starts after it; the step that runs
+    // ends as it would), and the task is canceled at once.
     async cancelTask(taskId, bus) {
-      // A run of a skill is not stopped yet: the task goes on to its end.
+      const run = running.get(taskId);
+      if (!run) return;
+      running.delete(taskId);
+      run.controller.abort();
+      bus.publish(AgentEvent.statusUpdate({ taskId, contextId: run.contextId, status: status(TaskState.TASK_STATE_CANCELED), metadata: undefined }));
+      bus.finished();
     }
   };
 
@@ -142,26 +173,56 @@ if (cliMode === 'a2a') {
     return null;
   };
 
+  const rpcError = (id, error) => ({ jsonrpc: '2.0', id, error: JsonRpcTransportHandler.mapToJSONRPCError(error) });
+
   Bun.serve({
     port,
     hostname: host,
+    // A stream stays open while a task runs, however long it is quiet.
+    idleTimeout: 0,
     async fetch(request) {
-      const url = new URL(request.url);
-      log(request.method, url.pathname);
+      let address;
+      try { address = new URL(request.url); } catch { return new Response('Bad Request', { status: 400 }); }
+      log(request.method, address.pathname);
       const blocked = refused(request);
       if (blocked) return blocked;
-      if (url.pathname === '/.well-known/agent-card.json' && request.method === 'GET') return Response.json(card);
-      if (url.pathname === endpoint && request.method === 'POST') {
-        const context = new ServerCallContext({ user: new UnauthenticatedUser(), requestedVersion: request.headers.get('a2a-version') || '1.0' });
-        const answer = await rpc.handle(await request.text(), context);
+      if (address.pathname === '/.well-known/agent-card.json' && request.method === 'GET') {
+        return Response.json({ ...card, supportedInterfaces: card.supportedInterfaces.map((one) => ({ ...one, url: urlFor(request) })) });
+      }
+      if (address.pathname === endpoint && request.method === 'POST') {
+        let body;
+        try { body = JSON.parse(await request.text()); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+        const id = body?.id ?? null;
+        // The protocol version of the request: A2A-Version, and 0.3 when it is not said (the
+        // agent serves the versions its card says: 1.0).
+        const version = request.headers.get('a2a-version') || '0.3';
+        try { validateVersion(version, card, 'JSONRPC'); } catch (error) { return Response.json(rpcError(id, error)); }
+        const context = new ServerCallContext({ user: new UnauthenticatedUser(), requestedVersion: version });
+        let answer;
+        try { answer = await rpc.handle(body, context); } catch (error) { return Response.json(rpcError(id, error)); }
         if (answer && typeof answer[Symbol.asyncIterator] === 'function') {
-          // A stream (SendStreamingMessage): each event as an event of SSE.
+          // A stream (SendStreamingMessage, SubscribeToTask): each event as an event of SSE. An
+          // error before the first event is the answer (JSON-RPC), one later the last event.
+          const iterator = answer[Symbol.asyncIterator]();
+          let first;
+          try { first = await iterator.next(); } catch (error) { return Response.json(rpcError(id, error)); }
           const encoder = new TextEncoder();
+          const send = (controller, value) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+          let heartbeat;
           return new Response(new ReadableStream({
             async start(controller) {
-              try { for await (const event of answer) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); }
-              finally { controller.close(); }
-            }
+              heartbeat = setInterval(() => { try { controller.enqueue(encoder.encode(': keep-alive\n\n')); } catch {} }, 15000);
+              try {
+                if (!first.done) send(controller, first.value);
+                for (let next = await iterator.next(); !next.done; next = await iterator.next()) send(controller, next.value);
+              } catch (error) {
+                send(controller, rpcError(id, error));
+              } finally {
+                clearInterval(heartbeat);
+                controller.close();
+              }
+            },
+            cancel() { clearInterval(heartbeat); iterator.return?.(); }
           }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
         }
         return Response.json(answer);

@@ -25,7 +25,8 @@ $meta:
       the artifact of the task, and the task is completed. A flow that fails
       fails the task, and the agent says why.
     - |
-      With one skill every message goes to it.
+      With one skill every message goes to it. On a loopback address the agent
+      answers only local hosts and pages (403 for another Host or Origin).
 
 $play:
   entry: a2a
@@ -42,6 +43,8 @@ $play:
         data: { items: [latte, matcha] }
     - state: failed
     - says: "Error: The counter has no matcha"
+    - refuses: { origin: "https://evil.example" }
+    - refuses: { host: "evil.example" }
 
 main:
   steps:

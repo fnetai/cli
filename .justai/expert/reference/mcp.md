@@ -339,7 +339,8 @@ hears the progress of a call also after it is cancelled).
     client is served in a session it opens with `initialize`, as the SDK v1 served it: an
     `Mcp-Session-Id`, its own stream with `GET`, `DELETE` to end it, and `404` for a session
     the server does not know. In a session the server can send it requests, such as the
-    questions of a tool. A session nobody asks for 30 minutes is closed
+    questions of a tool. A stream stays open however long it is quiet (a long tool call
+    with its progress). A session nobody asks for 30 minutes is closed
     (`cli.mcp.session_idle`, in seconds). With the SDK v1 it is express, a server for each
     session.
   - **Who may reach it** (SDK v2): on a loopback address (`127.0.0.1`, `localhost`, `::1`)
