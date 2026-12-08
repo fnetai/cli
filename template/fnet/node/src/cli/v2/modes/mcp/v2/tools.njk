@@ -1,0 +1,67 @@
+{# ============================================================================
+   MCP MODE (SDK v2) - TOOLS
+   ============================================================================
+   The flows that say tool: are the tools, each run by an entry of its own;
+   when no flow says it, the project is one tool. The SDK checks the arguments
+   against the input schema before the flow runs ("Input validation error"),
+   and structured content against the output schema ("Output validation error").
+   ============================================================================ #}
+
+// What a run gives the client: the JSON of the value, and with an output schema the value
+// as structured content too. A failure is a result marked as an error, with its message.
+const answerOf = (result, structured, name) => {
+  if (structured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
+    return { content: [{ type: "text", text: `Error: the flow of ${name} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
+  }
+  return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], ...(structured ? { structuredContent: result } : {}) };
+};
+const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true });
+
+{% if atom.doc.features.mcp_tools and atom.doc.features.mcp_tools.length > 0 %}
+// The tools: the flows of the project that say tool:, in the order of the flows file.
+const tools = [
+{% for tool in atom.doc.features.mcp_tools %}
+  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+{% endfor %}
+];
+
+for (const tool of tools) {
+  const { name, inputSchema, outputSchema, ...config } = tool.definition;
+  server.registerTool(name, {
+    ...config,
+    inputSchema: fromJsonSchema(inputSchema),
+    ...(outputSchema ? { outputSchema: fromJsonSchema(outputSchema) } : {})
+  }, async (args) => {
+    try {
+      {% if atom.doc.features.cli.extend === true %}
+      // The flow the program runs goes through cli/index.js of the project, as its own runs do.
+      const result = tool.extended
+        ? await runExtended(args || {}, { Engine: tool.Engine })
+        : await new tool.Engine().run(args || {});
+      {% else %}
+      const result = await new tool.Engine().run(args || {});
+      {% endif %}
+      return answerOf(result, tool.structured, name);
+    } catch (error) {
+      return failureOf(error);
+    }
+  });
+}
+{% else %}
+// The one tool of the project: its main (or cli) flow, with the input: of the project file.
+server.registerTool({{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | dump | safe }}, {
+  description: {{ (atom.doc.features.cli.mcp.tool.description or atom.doc.description or '') | dump | safe }},
+  inputSchema: fromJsonSchema(inputSchema)
+}, async (args) => {
+  try {
+    {% if atom.doc.features.cli.extend===true %}
+    const result = await runExtended(args, { Engine });
+    {% else %}
+    const result = await new Engine().run(args);
+    {% endif %}
+    return answerOf(result, false);
+  } catch (error) {
+    return failureOf(error);
+  }
+});
+{% endif %}

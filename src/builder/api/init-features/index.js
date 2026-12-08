@@ -154,6 +154,19 @@ export default async function initFeatures(apiContext) {
   features.cli.folder = features.cli.folder || features.cli.folder || "esm";
   features.cli.node_options = features.cli.node?.options || features.cli.node_options || '';
 
+  // MCP: which SDK serves it. Under the bun runtime the SDK v2 (@modelcontextprotocol/server):
+  // both protocol eras (2025 and 2026-07-28) from one server, arguments and structured content
+  // checked against their schemas, and HTTP on Bun.serve. `cli.mcp.sdk: 1` keeps the SDK v1, as
+  // the node runtime always does (Node.js gets no new features).
+  if (features.cli.mcp?.enabled === true) {
+    const asked = features.cli.mcp.sdk === undefined ? undefined : String(features.cli.mcp.sdk);
+    if (context.project?.runtime?.type === 'bun') features.cli.mcp.sdk = asked === '1' ? 1 : 2;
+    else {
+      if (asked === '2') console.warn(`Warning: cli.mcp.sdk: 2 needs the bun runtime; this project runs on ${context.project?.runtime?.type || 'node'}, so its MCP server is built with the SDK v1.`);
+      features.cli.mcp.sdk = 1;
+    }
+  }
+
   // CLI binary configuration
   features.cli.bin = features.cli.bin || atom.doc.name;
   features.cli.installable = features.cli.installable === true;

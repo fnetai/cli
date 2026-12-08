@@ -1,6 +1,7 @@
 import fnetListNpmVersions from '@fnet/npm-list-versions';
 
-export default async function initDependenciesBun({ atom, packageDependencies, packageDevDependencies, setProgress }) {
+export default async function initDependenciesBun(apiContext) {
+  const { atom, packageDependencies, packageDevDependencies, setProgress } = apiContext;
 
   setProgress('Initializing dependencies for Bun');
 
@@ -45,8 +46,13 @@ export default async function initDependenciesBun({ atom, packageDependencies, p
 
     // Add MCP dependencies if MCP mode is enabled
     if (atom.doc.features.cli.mcp && atom.doc.features.cli.mcp.enabled === true) {
-      packageDependencies.push({ package: "@modelcontextprotocol/sdk", version: "^1.10" });
-      packageDependencies.push({ package: "express", version: "^4.18" });
+      if (atom.doc.features.cli.mcp.sdk === 2) {
+        // The SDK v2 serves stdio itself and HTTP on Bun.serve: no web framework.
+        packageDependencies.push({ package: "@modelcontextprotocol/server", version: "^2.4" });
+      } else {
+        packageDependencies.push({ package: "@modelcontextprotocol/sdk", version: "^1.10" });
+        packageDependencies.push({ package: "express", version: "^4.18" });
+      }
     }
 
     // HTTP mode uses Node.js built-in http module, no additional dependencies needed
@@ -64,5 +70,11 @@ export default async function initDependenciesBun({ atom, packageDependencies, p
   // The player of the play lists goes through the forms in a DOM.
   if (atom.doc.features.play?.enabled === true) {
     packageDevDependencies.push({ package: "jsdom", version: "^31" });
+    // ... and plays an MCP server with the SDK's own client: as a 2026-07-28 client (SDK v2),
+    // and over HTTP.
+    const lists = Object.values(apiContext.playLists || {});
+    if (lists.some(list => list?.entry === 'mcp' && (atom.doc.features.cli?.mcp?.sdk === 2 || list.transport === 'http'))) {
+      packageDevDependencies.push({ package: "@modelcontextprotocol/client", version: "^2.4" });
+    }
   }
 }
