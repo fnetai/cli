@@ -62,4 +62,5 @@ Everything else: `reference/a2a.md`. Reference: `fnet-reference/fnet/a2a/01.yml`
 ## Related
 
 - `reference/a2a.md`
+- `route-messages-at-an-a2a-agent.md`
 - `give-a-flow-project-more-than-one-mcp-tool.md`

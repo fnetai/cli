@@ -227,6 +227,7 @@ t::a2a-02::flows: g::file://./fnet/a2a/02.yml
 t::a2a-03::flows: g::file://./fnet/a2a/03.yml
 t::a2a-04::flows: g::file://./fnet/a2a/04.yml
 t::a2a-05::flows: g::file://./fnet/a2a/05.yml
+t::a2a-06::flows: g::file://./fnet/a2a/06.yml
 
 # Probes: flows that try to break one capability, each with the play list that says what must
 # happen. They are not examples (the expert does not read them); they are kept so that a
@@ -762,6 +763,7 @@ commands:
       - frun a2a-03
       - frun a2a-04
       - frun a2a-05
+      - frun a2a-06
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -965,3 +967,4 @@ commands:
   a2a-03: frun play --category a2a --index 03
   a2a-04: frun play --category a2a --index 04
   a2a-05: frun play --category a2a --index 05
+  a2a-06: frun play --category a2a --index 06

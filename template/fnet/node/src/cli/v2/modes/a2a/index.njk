@@ -7,7 +7,8 @@
      GetTask, ListTasks, CancelTask (it stops the flow) through the SDK.
      A2A 1.0: a request that says no A2A-Version is a 0.3 request, which
      the agent does not serve (VersionNotSupportedError).
-   - A message goes to its skill (metadata.skill, or the only skill); its parts
+   - A message goes to its skill (metadata.skill); one that names none goes to
+     the front desk (the flow that says agent:), else to the only skill; its parts
      are the params of the flow: the texts as text, the data parts as params,
      the files as files. What the flow returns is the artifact of the task,
      and the task is completed; a flow that fails, the task failed.
@@ -39,9 +40,14 @@ if (cliMode === 'a2a') {
     { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and atom.doc.features.cli.extend === true) else 'false' }}, steps: {{ 'false' if skill.steps === false else 'true' }} },
 {% endfor %}
   ];
+  // The front desk: the flow that says agent:. Every message that names no skill goes to it; it
+  // routes it (a step that calls a skill), answers it, or asks.
+{% if atom.doc.features.a2a_agent %}
+  const desk = { flow: {{ atom.doc.features.a2a_agent.flow | dump | safe }}, Engine: {{ atom.doc.features.a2a_agent.module }}, extended: {{ 'true' if (atom.doc.features.a2a_agent.entry and atom.doc.features.cli.extend === true) else 'false' }}, steps: {{ 'false' if atom.doc.features.a2a_agent.steps === false else 'true' }} };
+{% else %}
+  const desk = null;
+{% endif %}
 
-  // Where clients reach the agent: the address it is served on, or the one the project file
-  // names (cli.a2a.url) when it is served behind another (a proxy, a domain).
   // Where clients reach the agent: the address the project file names (cli.a2a.url) when it is
   // served behind another (a proxy, a domain); else the address it is bound to; on every address
   // (0.0.0.0), the host the client asked for the card by.
@@ -52,7 +58,7 @@ if (cliMode === 'a2a') {
   const urlFor = (request) => namedUrl || (everyAddress && request.headers.get('host') ? `http://${request.headers.get('host')}${endpoint}` : url);
   const card = {
     name: {{ (atom.doc.features.cli.a2a.name or atom.doc.title or atom.doc.name) | dump | safe }},
-    description: {{ (atom.doc.features.cli.a2a.description or atom.doc.description or '') | dump | safe }},
+    description: {{ (atom.doc.features.cli.a2a.description or (atom.doc.features.a2a_agent.description if atom.doc.features.a2a_agent else null) or atom.doc.description or '') | dump | safe }},
     version: {{ (atom.doc.version or '0.0.1') | dump | safe }},
     supportedInterfaces: [{ url, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
     provider: {{ (atom.doc.features.cli.a2a.provider or null) | dump | safe }} || undefined,
@@ -176,16 +182,20 @@ if (cliMode === 'a2a') {
       const busy = running.get(ctx.taskId);
       if (busy) { await busy.done; return; }
 
-      // The skill of the task, once it has one; else the one the message names.
-      const said = ctx.task ? (ctx.task.metadata?.skill ?? ctx.userMessage?.metadata?.skill) : ctx.userMessage?.metadata?.skill;
-      const skill = said !== undefined ? skills.find((one) => one.card.id === said) : (skills.length === 1 ? skills[0] : undefined);
+      // The flow of the task, once it has one (the front desk, or a skill); else the skill the
+      // message names; else the front desk; else the only skill.
+      const atDesk = !!ctx.task && ctx.task.metadata?.agent === true && !!desk;
+      const said = atDesk ? undefined : (ctx.task ? (ctx.task.metadata?.skill ?? ctx.userMessage?.metadata?.skill) : ctx.userMessage?.metadata?.skill);
+      const skill = atDesk ? undefined : (said !== undefined ? skills.find((one) => one.card.id === said) : (desk ? undefined : (skills.length === 1 ? skills[0] : undefined)));
+      // What runs: the skill, or the front desk.
+      const target = skill ? { name: skill.card.id, Engine: skill.Engine, extended: skill.extended, steps: skill.steps } : (said === undefined && desk ? { name: desk.flow, Engine: desk.Engine, extended: desk.extended, steps: desk.steps } : undefined);
       // The task first, as a stream of its events starts: a new one, or the task the message
       // answers, at work again (not the question it answers: an answer given back at once, or
       // the first event of a stream, would show it still asked).
-      bus.publish(AgentEvent.task(ctx.task ? { ...ctx.task, status: status(TaskState.TASK_STATE_WORKING) } : { id: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_SUBMITTED), artifacts: [], history: [ctx.userMessage], metadata: { skill: skill?.card.id } }));
-      if (!skill) {
+      bus.publish(AgentEvent.task(ctx.task ? { ...ctx.task, status: status(TaskState.TASK_STATE_WORKING) } : { id: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_SUBMITTED), artifacts: [], history: [ctx.userMessage], metadata: skill || !target ? { skill: skill?.card.id } : { agent: true } }));
+      if (!target) {
         const why = said !== undefined
-          ? `The agent has no skill ${JSON.stringify(said)}; its skills: ${skills.map((one) => one.card.id).join(', ')}.`
+          ? (skills.length ? `The agent has no skill ${JSON.stringify(said)}; its skills: ${skills.map((one) => one.card.id).join(', ')}.` : `The agent has no skill ${JSON.stringify(said)}; it has no skills: send the message without one (its front desk takes it).`)
           : `The agent has several skills; say which one in the metadata of the message (skill: ${skills.map((one) => one.card.id).join(' | ')}).`;
         bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_REJECTED, agentMessage(ctx, [textPart(why)])), metadata: undefined }));
         bus.finished();
@@ -212,20 +222,20 @@ if (cliMode === 'a2a') {
       let ended = false;
       try {
         const params = paramsOf(started);
-        log('skill', skill.card.id, JSON.stringify(params), known.length ? `(${known.length} answer(s))` : '');
+        log(skill ? 'skill' : 'agent', target.name, JSON.stringify(params), known.length ? `(${known.length} answer(s))` : '');
         const { ask, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker });
         // Each step the flow starts: the task is working, at that step. (A stopped flow starts
         // no step; the flow left at a question is stopped before the question is published.)
         // (A skill that says steps: false shows none.)
-        const step = !skill.steps ? undefined : (path) => {
+        const step = !target.steps ? undefined : (path) => {
           if (ended || controller.signal.aborted) return;
           bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_WORKING, stepMessage(ctx, path)), metadata: undefined }));
         };
         // The engine of the flow, with the signal that stops it, the asker of its questions and
         // the hearer of its steps.
-        const Engine = class extends skill.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal, ask, step }); } };
+        const Engine = class extends target.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal, ask, step }); } };
         {% if atom.doc.features.cli.extend === true %}
-        const run = skill.extended ? runExtended(params, { Engine }) : new Engine().run(params);
+        const run = target.extended ? runExtended(params, { Engine }) : new Engine().run(params);
         {% else %}
         const run = new Engine().run(params);
         {% endif %}

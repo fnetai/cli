@@ -246,15 +246,23 @@ function startOf(node) {
   if ((node.type === 'workflow' || node.type === 'subworkflow') && node.skill) {
     return { name: `skill: ${node.skill.id}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `skill:${node.skill.id}` }] };
   }
+  // The front desk of the A2A agent (agent: on the flow) starts when another agent sends a
+  // message that names no skill: a message start event named agent: <flow>.
+  if ((node.type === 'workflow' || node.type === 'subworkflow') && node.agentDesk) return agentStartOf(node);
   return {};
 }
 
+function agentStartOf(node) {
+  return { name: `agent: ${node.name}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `agent:${node.name}` }] };
+}
+
 // The other ways a flow starts, beside the one startOf draws: a flow that is a tool and a skill
-// starts by the message of each; a tool or skill that a step of another flow calls also by
+// (or the front desk) starts by the message of each; a tool or skill that a step of another flow calls also by
 // that call (a plain start event, the one a call activity needs).
 function moreStartsOf(node, nodes) {
   const more = [];
   if (node.tool && node.skill) more.push({ name: `skill: ${node.skill.id}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `skill:${node.skill.id}` }] });
+  if ((node.tool || node.skill) && node.agentDesk) more.push(agentStartOf(node));
   if (isCalledFlow(node, nodes)) more.push({});
   return more;
 }
@@ -263,7 +271,7 @@ function moreStartsOf(node, nodes) {
 // by the message of a client, and by the call activity of that step, which in BPMN needs a
 // plain start event. It gets both.
 function isCalledFlow(node, nodes) {
-  if (!node.tool && !node.skill) return false;
+  if (!node.tool && !node.skill && !node.agentDesk) return false;
   return (nodes || []).some(other => other.type === 'call'
     && (other.context?.lib?.type === 'subworkflow' || other.context?.lib?.type === 'workflow')
     && other.context?.lib?.name === node.name);

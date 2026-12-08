@@ -1170,8 +1170,20 @@ class Builder {
    *     steps: false                    its task shows no step as it works (each step the
    *                                     flow starts is its status, working, when not said)
    *
-   * A flow that is a skill gets the entry of a flow that is offered (the one a tool gets, the
-   * same file when it is both). When any flow is a skill, the A2A mode of the command line
+   * A flow that says `agent:` is the front desk of the agent: every message that names no skill
+   * goes to it, and it routes it (a step that calls a skill, or any flow), answers it itself, or
+   * asks. At most one flow says it; it is not a skill (it is not on the card), unless it says
+   * skill: too.
+   *
+   *   agent: true                       the flow is the front desk
+   *   agent: Takes orders and brews.    ... and this is what the agent does (the description
+   *                                     of the card, when the project file gives none)
+   *   agent:
+   *     description: Takes orders ...   the same
+   *     steps: false                    its task shows no step as it works
+   *
+   * A flow that is a skill (or the front desk) gets the entry of a flow that is offered (the one
+   * a tool gets, the same file when it is both). When any flow is a skill, the A2A mode of the command line
    * program is switched on (`cli.a2a: false` keeps it off); it needs the bun runtime.
    * @param {Object} root - The tree of the flows.
    * @param {Object} features - The features of the project file.
@@ -1238,21 +1250,63 @@ class Builder {
       skills.push(flow.skill);
     }
 
+    // The front desk of the agent: the flow that says agent:.
+    const AGENT_KEYS = ['description', 'steps'];
+    let desk = null;
+    for (const flow of root.childs) {
+      const said = flow.definition?.agent;
+      if (said === undefined || said === null || said === false) continue;
+      let agent;
+      if (said === true) agent = {};
+      else if (typeof said === 'string') agent = { description: said };
+      else if (typeof said === 'object' && !Array.isArray(said)) agent = { ...said };
+      else {
+        warn(`flow '${flow.name}' has agent: ${JSON.stringify(said)}, which is not read. agent: is true, what the agent does, or a map of ${AGENT_KEYS.join(', ')}.`);
+        continue;
+      }
+      if (desk) throw new Error(`Flows '${desk.flow}' and '${flow.name}' both say agent:; an agent has one front desk (the flow every message that names no skill goes to).`);
+      const unknown = Object.keys(agent).filter(key => !AGENT_KEYS.includes(key));
+      if (unknown.length) {
+        const near = unknown.map(key => closestName(key, AGENT_KEYS)).filter(Boolean);
+        warn(`the agent: of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; agent: has ${AGENT_KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
+      }
+      if (agent.steps !== undefined && typeof agent.steps !== 'boolean') {
+        throw new Error(`The steps of the agent: of flow '${flow.name}' is true or false (false: its task shows no step as it works), not ${JSON.stringify(agent.steps)}.`);
+      }
+      desk = {
+        flow: flow.name,
+        // The entry of a flow that is offered: the one its tool or skill has, when it is one.
+        entryFile: flow.tool?.entryFile || flow.skill?.entryFile || `tool_${flow.codeKey}.js`,
+        module: flow.tool?.module || flow.skill?.module || 'Agent_0',
+        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
+        steps: agent.steps !== false,
+        description: agent.description === undefined ? undefined : String(agent.description),
+      };
+      flow.agentDesk = desk;
+    }
+
     features.a2a_skills = skills;
-    // The entries the command line program imports: each offered flow once, a tool or a skill.
-    const offered = [...(features.mcp_tools || []), ...skills];
+    features.a2a_agent = desk;
+    // The entries the command line program imports: each offered flow once, a tool, a skill or
+    // the front desk.
+    const offered = [...(features.mcp_tools || []), ...skills, ...(desk ? [desk] : [])];
     features.offered_entries = offered.filter((one, index) => offered.findIndex(other => other.module === one.module) === index).map(one => ({ module: one.module, entryFile: one.entryFile }));
-    if (skills.length === 0) return;
+    if (skills.length === 0 && !desk) return;
+    // Who the warnings below name: the skills, and the front desk.
+    const named = [...skills, ...(desk && !skills.some(skill => skill.flow === desk.flow) ? [desk] : [])];
+    const who = named.length === skills.length
+      ? `${skills.map(skill => `'${skill.flow}'`).join(', ')} ${skills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent`
+      : `${named.map(one => `'${one.flow}'`).join(', ')} ${named.length > 1 ? 'are flows' : 'is a flow'} of an A2A agent (skill:, agent:)`;
 
     const cli = features.cli;
     const a2a = cli?.a2a;
     if (a2a === false || a2a?.enabled === false) return;
     if (cli === false || cli?.enabled === false) {
-      warn(`${skills.map(skill => `'${skill.flow}'`).join(', ')} ${skills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent, and the project has no command line program (features: cli is off), which is the agent; nothing serves ${skills.length > 1 ? 'them' : 'it'}.`);
+      warn(`${who}, and the project has no command line program (features: cli is off), which is the agent; nothing serves ${named.length > 1 ? 'them' : 'it'}.`);
       return;
     }
     if (runtime !== 'bun') {
-      warn(`${skills.map(skill => `'${skill.flow}'`).join(', ')} ${skills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent, which needs the bun runtime; this project runs on ${runtime || 'node'}, so no agent is built.`);
+      warn(`${who}, which needs the bun runtime; this project runs on ${runtime || 'node'}, so no agent is built.`);
       // Not even when the project file switches it on: the agent is served by Bun.serve.
       if (a2a !== null && typeof a2a === 'object') a2a.enabled = false;
       return;
@@ -1620,7 +1674,7 @@ class Builder {
       // A flow that is a tool of the MCP server: an entry that runs it, without a page.
       // A flow that is a tool of the MCP server or a skill of the A2A agent: one entry that runs
       // it for a client, without a page.
-      const offered = flow.tool || flow.skill;
+      const offered = flow.tool || flow.skill || flow.agentDesk;
       if (offered) {
         const toolRender = template.render({ flow, ui: { package: "@fnet/react-app" }, tool: true });
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
