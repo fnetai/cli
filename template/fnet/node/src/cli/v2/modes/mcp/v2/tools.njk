@@ -104,8 +104,9 @@ const finishAnswer = (one, value, answers) => {
   return { value: final };
 };
 
-// Runs a flow that may ask: gives `run` the asker, and gives back what the flow returned, or
-// the input the tool needs (input_required).
+// Runs the flow of a tool: gives `run` what the engine takes from the one who runs it (the
+// asker of its questions, the signal that stops it, the hearer of its steps), and gives back
+// what the flow returned, or the input the tool needs (input_required).
 const runAsking = async (run, ctx) => {
   let state = { answers: [], asking: undefined };
   try {
@@ -182,8 +183,25 @@ const runAsking = async (run, ctx) => {
     return answers;
   };
 
-  const outcome = await Promise.race([run(ask).then((value) => ({ value })), waiting.then((question) => ({ question }))]);
+  // The run can be stopped: when the client cancels the call, and when it is left at a question
+  // (no step of it starts again; a step that runs ends as it would).
+  const controller = new AbortController();
+  const cancelled = ctx?.mcpReq?.signal;
+  if (cancelled?.aborted) controller.abort();
+  else cancelled?.addEventListener?.('abort', () => controller.abort(), { once: true });
+  // Each step the run starts is progress for the client, when it asked for it (a progress token).
+  const token = ctx?.mcpReq?._meta?.progressToken;
+  let progressed = 0;
+  const step = token === undefined ? undefined : (path) => {
+    ctx.mcpReq.notify({ method: 'notifications/progress', params: { progressToken: token, progress: ++progressed, message: path } }).catch(() => {});
+  };
+
+  const running = run({ ask, signal: controller.signal, step }).then((value) => ({ value }));
+  // A run that is left, and stopped later, ends with an error nobody waits for.
+  running.catch(() => {});
+  const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);
   if (!outcome.question) return outcome;
+  controller.abort();
   const { index, message, shown, requestedSchema } = outcome.question;
   return {
     asking: inputRequired({

@@ -17,6 +17,8 @@ export default class Engine extends Object {
 
     #main;
     #ask;
+    #signal;
+    #step;
     {% if form_enabled %}
     #app;
     #appOwner;
@@ -30,6 +32,10 @@ export default class Engine extends Object {
         // Who answers the questions of the flow (prompt:): given by the one who runs it, such
         // as a tool of an MCP server, which asks its client. Without it, the terminal.
         this.#ask = typeof context?.ask === 'function' ? context.ask : undefined;
+        // ... who can stop it (an AbortSignal: no step starts once it is aborted), and who hears
+        // each step it starts (such as the progress of a tool).
+        this.#signal = context?.signal;
+        this.#step = typeof context?.step === 'function' ? context.step : undefined;
 
         {% if form_enabled %}   
         this.#app =context?.app || new App();
@@ -81,6 +87,14 @@ export default class Engine extends Object {
     
     get ask() {
         return this.#ask;
+    }
+
+    get signal() {
+        return this.#signal;
+    }
+
+    get step() {
+        return this.#step;
     }
 
     // Main entry function to run workflow

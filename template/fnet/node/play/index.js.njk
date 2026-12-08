@@ -53,6 +53,10 @@
 //       answers: [{ size: large }, decline]    # ... and answer its questions, in order: an
 //                                              # object is the answer; decline, cancel
 //     - asked: ["Which size?", "Pay now?"]     # what the tool asked during the last call
+//     - call: brew                             # call, and cancel the call after 300 ms
+//       cancel_after: 300
+//     - pause: 2000                            # wait (to see that no step starts after a cancel)
+//     - reported: [/brew/grind, /brew/brew]    # the steps the tool reported as progress
 //     - returns: { total: 4.5 }                # what the last call gave: its text, read as JSON
 //     - structured: { total: 4.5 }             # what the last call gave as structured content
 //     - fails: "Error: no such item"           # the last call ended with an error, and said this
@@ -162,7 +166,7 @@ if (play.entry === 'mcp') {
   // call step, in order (an object is accepted as the answer; decline and cancel are what a
   // person who declines or closes the question does), and keeps what it was asked (asked:).
   // A question with no answer left is cancelled.
-  const answering = { answers: [], asked: [] };
+  const answering = { answers: [], asked: [], reported: [] };
   const answerQuestion = (params) => {
     answering.asked.push(params?.message);
     const next = answering.answers.shift();
@@ -191,6 +195,9 @@ if (play.entry === 'mcp') {
         if (!line) continue;
         let message;
         try { message = JSON.parse(line); } catch { stray.push(line); continue; }
+        // The progress of a call: the steps the tool reports (heard also after a cancel, so that
+        // a list can see that no step started after it).
+        if (message.method === 'notifications/progress') { answering.reported.push(message.params?.message); continue; }
         // A request of the server: a question of a tool (elicitation/create).
         if (message.method && message.id !== undefined) {
           const result = message.method === 'elicitation/create' ? answerQuestion(message.params) : undefined;
@@ -206,19 +213,29 @@ if (play.entry === 'mcp') {
       for (const done of waiting.values()) done({ error: { message: ended } });
       waiting.clear();
     });
-    const ask = (method, params, seconds = listTimeout) => new Promise((done) => {
+    const ask = (method, params, seconds = listTimeout, cancelAfter) => new Promise((done) => {
       if (ended) return done({ error: { message: ended } });
       const id = ++lastId;
       const timer = setTimeout(() => { waiting.delete(id); done({ error: { message: `no answer to ${method} in ${seconds} seconds` } }); }, seconds * 1000);
       waiting.set(id, (message) => { clearTimeout(timer); done(message); });
-      mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: method === 'tools/call' ? { ...params, _meta: { progressToken: `call-${id}` } } : params }) + '\n');
+      // A cancel, as a client sends it: the server answers it no more.
+      if (cancelAfter !== undefined) {
+        setTimeout(() => {
+          if (!waiting.has(id)) return;
+          waiting.delete(id);
+          clearTimeout(timer);
+          mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'cancelled by the play list' } }) + '\n');
+          done({ cancelled: true });
+        }, cancelAfter);
+      }
     });
     const hello = await ask('initialize', { protocolVersion: version, capabilities: { elicitation: { form: {} } }, clientInfo: { name: 'fnet-play', version: '1' } });
     if (hello.error) return { error: hello.error.message, close: () => mcp.kill() };
     mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     return {
       list: async () => { const answer = await ask('tools/list', {}); return answer.error ? { error: answer.error.message } : { tools: answer.result.tools || [] }; },
-      call: (name, args, seconds) => ask('tools/call', { name, arguments: args }, seconds),
+      call: (name, args, seconds, cancelAfter) => ask('tools/call', { name, arguments: args }, seconds, cancelAfter),
       stray,
       close: () => mcp.kill(),
     };
@@ -239,9 +256,13 @@ if (play.entry === 'mcp') {
     }
     return {
       list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
-      call: async (name, args, seconds) => {
-        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000 }) }; }
-        catch (error) { return { error: { message: error.message } }; }
+      call: async (name, args, seconds, cancelAfter) => {
+        const stop = new AbortController();
+        let cancelled = false;
+        const timer = cancelAfter === undefined ? null : setTimeout(() => { cancelled = true; stop.abort(new Error('cancelled by the play list')); }, cancelAfter);
+        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000, signal: stop.signal, onprogress: (progress) => answering.reported.push(progress?.message) }) }; }
+        catch (error) { return cancelled ? { cancelled: true } : { error: { message: error.message } }; }
+        finally { if (timer) clearTimeout(timer); }
       },
       stray: null,
       close: () => client.close().catch(() => {}),
@@ -267,9 +288,13 @@ if (play.entry === 'mcp') {
     }
     return {
       list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
-      call: async (name, args, seconds) => {
-        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000 }) }; }
-        catch (error) { return { error: { message: error.message } }; }
+      call: async (name, args, seconds, cancelAfter) => {
+        const stop = new AbortController();
+        let cancelled = false;
+        const timer = cancelAfter === undefined ? null : setTimeout(() => { cancelled = true; stop.abort(new Error('cancelled by the play list')); }, cancelAfter);
+        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000, signal: stop.signal, onprogress: (progress) => answering.reported.push(progress?.message) }) }; }
+        catch (error) { return cancelled ? { cancelled: true } : { error: { message: error.message } }; }
+        finally { if (timer) clearTimeout(timer); }
       },
       stray: null,
       close: async () => { await client.close().catch(() => {}); await stop(); },
@@ -329,10 +354,13 @@ if (play.entry === 'mcp') {
       } else if ('call' in step) {
         answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
         answering.asked = [];
-        const answer = await session.call(step.call, step.with || {}, Number(step.timeout) > 0 ? Number(step.timeout) : listTimeout);
+        answering.reported = [];
+        const cancelAfter = Number(step.cancel_after) >= 0 && step.cancel_after !== undefined ? Number(step.cancel_after) : undefined;
+        const answer = await session.call(step.call, step.with || {}, Number(step.timeout) > 0 ? Number(step.timeout) : listTimeout, cancelAfter);
         last = answer;
-        report(!answer.error, `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}`,
-          `the server refused it: ${answer.error?.message}`);
+        const line = `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}${cancelAfter !== undefined ? `, cancelled after ${cancelAfter} ms` : ''}`;
+        if (cancelAfter !== undefined) report(answer.cancelled === true, line, answer.error ? `the server refused it: ${answer.error.message}` : 'the call ended before it was cancelled');
+        else report(!answer.error, line, `the server refused it: ${answer.error?.message}`);
       } else if ('returns' in step) {
         const result = last?.result;
         const value = result && !result.isError ? valueOf(textOf(result)) : undefined;
@@ -342,6 +370,14 @@ if (play.entry === 'mcp') {
         const result = last?.result;
         report(!!result && !result.isError && isDeepStrictEqual(result.structuredContent, step.structured), `structured: ${JSON.stringify(step.structured)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the structured content: ${JSON.stringify(result.structuredContent) ?? 'none'}`)));
+      } else if ('reported' in step) {
+        // The steps the tool reported as progress during the last call, in order.
+        const want = Array.isArray(step.reported) ? step.reported : [step.reported];
+        report(isDeepStrictEqual(answering.reported, want), `reported: ${JSON.stringify(want)}`, `the tool reported: ${JSON.stringify(answering.reported)}`);
+      } else if ('pause' in step) {
+        // Time for the server: to show that it starts no step after a cancel.
+        await sleep(Number(step.pause) || 0);
+        console.log(`ok      pause: ${Number(step.pause) || 0} ms`);
       } else if ('asked' in step) {
         // What the tool asked during the last call, in order.
         const want = Array.isArray(step.asked) ? step.asked : [step.asked];
@@ -361,7 +397,7 @@ if (play.entry === 'mcp') {
         report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
       } else {
-        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, returns, structured, fails or refuses');
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails or refuses');
       }
     }
 

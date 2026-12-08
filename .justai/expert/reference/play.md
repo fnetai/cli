@@ -208,6 +208,9 @@ $play:
 | `call: <tool>` with `with: { ... }` | calls the tool with these arguments; differs when the server refuses the call |
 | `answers: [...]` on a `call` step | answers the questions the tool asks during the call, in order: an object is the answer (`{ size: large }`), `decline` and `cancel` are what a person who declines or closes the question does; a question with no answer left is cancelled |
 | `asked: [...]` | the messages of the questions the tool asked during the last call, in order |
+| `cancel_after: 300` on a `call` step | cancels the call after so many milliseconds, as a client does; differs when the call ended before |
+| `reported: [...]` | the steps the tool reported as progress during the last call, in order (with a 2025 client also the ones after a cancel) |
+| `pause: 2000` | waits so many milliseconds: time for the server, to see that no step starts after a cancel |
 | `returns: <value>` | what the last call gave: its text, read as JSON |
 | `structured: <value>` | what the last call gave as structured content |
 | `fails: "Error: ..."` | the last call ended with an error, and its text is this |
@@ -281,4 +284,4 @@ project: it deletes its `play` folder and its command, and runs `fnet play`.
 Every form flow of `fnet-reference` in `fnetai/cli` has a list (`fnet/form/01.yml` to
 `38.yml`, `fnet/flow/05.yml` and `06.yml`), played with `fnet play --ftag form-01`. A
 project with four named lists and a server is `fnetai/damage-report`. The MCP servers of the `mcp`
-category (`fnet/mcp/01.yml` to `08.yml`) are played with `frun mcp`.
+category (`fnet/mcp/01.yml` to `09.yml`) are played with `frun mcp`.

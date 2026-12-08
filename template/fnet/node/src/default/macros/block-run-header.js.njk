@@ -30,9 +30,16 @@ const c={
   }
 };
 
+{# The one who runs the flow can stop it, and hear where it is: a tool of an MCP server stops
+   it when its client cancels the call, and tells the client each step as progress. A stopped
+   run starts no step. #}
+if (engine?.signal?.aborted) throw Object.assign(new Error('The run was stopped.'), { code: 'RUN_STOPPED' });
+
 {% if workflow.parent.context.atom.doc.features.print_steps %}
 console.log(new Date().toLocaleString(),{{indexKey | dump | safe}});
 {% endif %}
+
+engine?.step?.({{indexKey | dump | safe}});
 
 {% if context.transform.debugger %}
 debugger;

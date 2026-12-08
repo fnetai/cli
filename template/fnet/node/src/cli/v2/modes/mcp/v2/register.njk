@@ -3,9 +3,10 @@
 for (const tool of mcpTools) {
   server.registerTool(tool.name, tool.config, async (args, ctx) => {
     try {
-      const outcome = await runAsking(async (ask) => {
-        // The engine of the flow, with the asker: its prompt: steps ask the client.
-        const Engine = class extends tool.Engine { constructor(context) { super({ ...(context || {}), ask }); } };
+      const outcome = await runAsking(async (given) => {
+        // The engine of the flow, with what the tool gives it: its prompt: steps ask the client,
+        // a cancelled call stops it, and each step it starts is progress.
+        const Engine = class extends tool.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
         {% if atom.doc.features.cli.extend === true %}
         // The flow the program runs goes through cli/index.js of the project, as its own runs do.
         return tool.extended ? await runExtended(args || {}, { Engine }) : await new Engine().run(args || {});
@@ -23,8 +24,8 @@ for (const tool of mcpTools) {
 {% else %}
 server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
   try {
-    const outcome = await runAsking(async (ask) => {
-      const AskingEngine = class extends Engine { constructor(context) { super({ ...(context || {}), ask }); } };
+    const outcome = await runAsking(async (given) => {
+      const AskingEngine = class extends Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
       {% if atom.doc.features.cli.extend===true %}
       return await runExtended(args, { Engine: AskingEngine });
       {% else %}
