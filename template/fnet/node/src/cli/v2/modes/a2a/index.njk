@@ -133,11 +133,13 @@ if (cliMode === 'a2a') {
       const busy = running.get(ctx.taskId);
       if (busy) { await busy.done; return; }
 
-      const said = ctx.userMessage?.metadata?.skill ?? ctx.task?.metadata?.skill;
+      // The skill of the task, once it has one; else the one the message names.
+      const said = ctx.task ? (ctx.task.metadata?.skill ?? ctx.userMessage?.metadata?.skill) : ctx.userMessage?.metadata?.skill;
       const skill = said !== undefined ? skills.find((one) => one.card.id === said) : (skills.length === 1 ? skills[0] : undefined);
-      // The task first, as a stream of its events starts: a new one, or the task as the message
-      // finds it (an answer to its question).
-      bus.publish(AgentEvent.task(ctx.task ?? { id: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_SUBMITTED), artifacts: [], history: [ctx.userMessage], metadata: { skill: skill?.card.id } }));
+      // The task first, as a stream of its events starts: a new one, or the task the message
+      // answers, at work again (not the question it answers: an answer given back at once, or
+      // the first event of a stream, would show it still asked).
+      bus.publish(AgentEvent.task(ctx.task ? { ...ctx.task, status: status(TaskState.TASK_STATE_WORKING) } : { id: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_SUBMITTED), artifacts: [], history: [ctx.userMessage], metadata: { skill: skill?.card.id } }));
       if (!skill) {
         const why = said !== undefined
           ? `The agent has no skill ${JSON.stringify(said)}; its skills: ${skills.map((one) => one.card.id).join(', ')}.`

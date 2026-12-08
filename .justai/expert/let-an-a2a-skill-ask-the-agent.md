@@ -61,7 +61,7 @@ A message without `drink` leaves the task `input-required`. The status message s
 (`application/schema+json`):
 
 ```json
-{ "type": "object", "properties": { "drink": { "type": "string", "enum": ["latte", "cappuccino", "tea"] } }, "required": ["drink"] }
+{ "type": "object", "properties": { "drink": { "title": "Which drink?", "type": "string", "enum": ["latte", "cappuccino", "tea"] } }, "required": ["drink"] }
 ```
 
 The other agent answers with a message to the same task (its `taskId`). The message is a data
@@ -69,7 +69,8 @@ part such as `{ "drink": "tea" }`, or the plain text `tea`. The flow then runs a
 start with the answer, and the task is completed with `{ drink: "tea" }`.
 
 - **A text answer fills one field:** the one the data leaves open. It works for a single
-  question: `tea`, `2`, `yes`, `oat milk, honey`.
+  question: `tea`, `2`, `yes`, `oat milk, honey`. An empty text takes the question's
+  `initial`, or is the empty answer of a text question.
 - **A wrong answer is asked again:** one that does not fit the question, or that the step's
   `validate` refuses, gets the question again with the reason.
 - **The answers are kept on the task.** They are in its metadata (`answers`: `{ question,

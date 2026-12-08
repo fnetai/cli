@@ -27,7 +27,9 @@ $meta:
       part with the fields of the schema ({ size: large }), or for a question
       of one field a plain text ("large", "2", "yes", "oat milk, honey"). The
       flow runs again from the start with the answers it has, until it asks
-      no more; the answers are kept in the metadata of the task. Ask first,
+      no more; the answers are kept in the metadata of the task. An empty
+      text takes the initial of a question that has one, and is the empty
+      answer of a text question. Ask first,
       then do what changes something: the steps before a question run again
       for each answer.
     - |
@@ -66,9 +68,13 @@ $play:
     - says: Order 2 large tea with oat milk, honey?
     - send: "yes"
       continue: true
+    - says: A note for the barista?
+    # An empty text is the empty answer of a text question.
+    - send: ""
+      continue: true
     - state: completed
-    - artifact: { ordered: true, drink: tea, size: large, cups: 2, extras: [oat milk, honey] }
-    - answers: [{ drink: tea }, { size: large }, { cups: 2 }, { extras: [oat milk, honey] }, { ok: true }]
+    - artifact: { ordered: true, drink: tea, size: large, cups: 2, extras: [oat milk, honey], note: "" }
+    - answers: [{ drink: tea }, { size: large }, { cups: 2 }, { extras: [oat milk, honey] }, { ok: true }, { note: "" }]
     # What the message says is not asked; an answer that does not fit is asked again.
     - send: { data: { drink: latte } }
     - says: Which size?
@@ -88,11 +94,21 @@ $play:
     - says: Order 1 small latte?
     - send: "no"
       continue: true
+    - send: extra hot
+      continue: true
     - state: completed
-    - artifact: { ordered: false, drink: latte, size: small, cups: 1, extras: [] }
-    # A task that waits for an answer is cancelled.
+    - artifact: { ordered: false, drink: latte, size: small, cups: 1, extras: [], note: extra hot }
+    # An answer given back at once: the task is at work again, not at the question it answers.
     - send: { data: { drink: cappuccino } }
-    - state: input-required
+    - says: Which size?
+    - send: { text: medium, background: true }
+      continue: true
+    - state: working
+    - pause: 300
+    # A task that waits for an answer is cancelled.
+    - send: "1"
+      continue: true
+    - says: Anything extra?
     - cancel: true
     - state: canceled
 
@@ -153,6 +169,12 @@ order:
           message: "e::'Order ' + v.counted.cups + ' ' + v.sized.size + ' ' + (v.drink || v.picked.drink) + (v.extra.extras.length ? ' with ' + v.extra.extras.join(', ') : '') + '?'"
         result: sure
 
+    - note:
+        prompt:
+          name: note
+          message: A note for the barista?
+        result: noted
+
     - place:
         return:
           ordered: e::v.sure.ok
@@ -160,3 +182,4 @@ order:
           size: e::v.sized.size
           cups: e::v.counted.cups
           extras: e::v.extra.extras
+          note: e::v.noted.note

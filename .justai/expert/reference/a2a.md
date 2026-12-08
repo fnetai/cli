@@ -177,6 +177,8 @@ The answer is the next message to the same task (`taskId`, and its `contextId`):
 
 - **a data part** with the fields of the schema: `{ size: large }`; an empty one takes the
   `initial` of a question that has one;
+- **an empty text** takes the `initial` of a question that has one, and is the empty answer
+  (`""`) of a text question that has none;
 - **a text** for the one field the data leaves open: `large` (a choice, in any case), `2` (a
   number), `yes` / `no`, `oat milk, honey` (a list of choices). A text beside data that fills
   every field is only words.
@@ -198,8 +200,10 @@ ends a task at a question). A secret (`password`, `invisible`) is not asked (`PR
 the question types are those of MCP: `input`, `text`, `numeral`, `number`, `confirm`, `toggle`,
 `select`, `autocomplete`, `multiselect`, `list`, `form`.
 
-A stream (`SendStreamingMessage`) of an answer starts with the task as the answer finds it,
-then `working`, then the next question or the artifact. Reference: `a2a/04.yml`.
+The answer goes to the skill of the task (a `skill` in its metadata is not read). An answer
+sent with `returnImmediately` is given back with the task at work (`working`), not at the
+question it answers; a stream (`SendStreamingMessage`) of an answer starts so too, then gives
+the next question or the artifact. Reference: `a2a/04.yml`.
 
 ## The server and its guards
 
@@ -253,7 +257,8 @@ that a step of another flow calls has a plain start event too.
 - **JSON-RPC only**, protocol 1.0: the HTTP+JSON and gRPC bindings and the v0.3 clients are not
   served.
 - **Tasks in memory.** A restart forgets them; no push notifications, no authentication
-  schemes.
+  schemes. The SDK keeps the events of a task that waits at a question open until it is
+  answered (also when it is cancelled there): a few objects for each such task.
 - **The bun runtime only**, and flow projects only (a node is not a skill).
 
 ## Related

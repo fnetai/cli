@@ -100,12 +100,18 @@ const valueOfText = (text, field) => {
 
 // The content of a reply to a form: its data, and its text as the one field the data leaves
 // open (the one it leaves open of the required ones). A text beside data that fills every
-// field is only words.
+// field is only words. An empty text takes the initial of a question that has one, and is
+// the empty answer of the one text field left open that has none.
 const contentOfReply = (response, schema) => {
   const content = { ...(response?.content || {}) };
   const text = response?.text;
-  if (text === undefined || text === null || String(text).trim() === '') return { content };
+  if (text === undefined || text === null) return { content };
   const keys = Object.keys(schema?.properties || {});
+  if (String(text).trim() === '') {
+    const empty = (schema?.required || []).filter((key) => content[key] === undefined);
+    if (empty.length === 1 && schema.properties[empty[0]]?.type === 'string' && !Array.isArray(schema.properties[empty[0]]?.enum)) content[empty[0]] = '';
+    return { content };
+  }
   let open = keys.filter((key) => content[key] === undefined);
   if (open.length > 1) open = open.filter((key) => (schema.required || []).includes(key));
   if (open.length === 0 && keys.every((key) => content[key] !== undefined)) return { content };
