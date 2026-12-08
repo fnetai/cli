@@ -9,7 +9,7 @@ $meta:
     - Does an MCP tool of a flow report its progress?
     - What happens when the client cancels a call of a tool?
     - Can a long flow that is an MCP tool be stopped?
-    - What is RUN_STOPPED?
+    - Does a cancelled tool call still run its except or retry steps?
   notes:
     - |
       A client that asks for progress (a progress token on the call) hears
@@ -17,10 +17,14 @@ $meta:
       step is the message (/brew/grind, /brew/brew ...). Nothing is written in
       the flow for it.
     - |
-      A client that cancels the call stops the flow: no step starts after it.
-      A step that runs ends as it would (here the brewing goes on to its end),
-      and the one after it does not start (serve is not reported). A try /
-      except in the flow sees the stop as an error, RUN_STOPPED.
+      A client that cancels the call stops the flow: no step starts after it,
+      not even the steps of an except or a retry. A step that runs ends as it
+      would (here the brewing goes on to its end), and the one after it does
+      not start (serve is not reported). The 2025 client of the play hears the
+      progress also after the cancel, so it sees that serve never starts.
+    - |
+      With the SDK v2 (the bun runtime); a server built with the SDK v1 sends
+      no progress and runs a cancelled call to its end.
     - |
       The same stop ends a run that a question left (mcp/07): the steps beside
       the question do not go on.

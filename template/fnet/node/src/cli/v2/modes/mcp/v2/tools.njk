@@ -108,7 +108,7 @@ const finishAnswer = (one, value, answers) => {
 // asker of its questions, the signal that stops it, the hearer of its steps), and gives back
 // what the flow returned, or the input the tool needs (input_required).
 const runAsking = async (run, ctx) => {
-  let state = { answers: [], asking: undefined };
+  let state = { answers: [], asking: undefined, progressed: 0 };
   try {
     const raw = ctx?.mcpReq?.requestState?.();
     if (typeof raw === 'string' && raw) state = { ...state, ...JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) };
@@ -191,7 +191,9 @@ const runAsking = async (run, ctx) => {
   else cancelled?.addEventListener?.('abort', () => controller.abort(), { once: true });
   // Each step the run starts is progress for the client, when it asked for it (a progress token).
   const token = ctx?.mcpReq?._meta?.progressToken;
-  let progressed = 0;
+  // The count goes on from the round before (a call that asks runs its flow again): progress
+  // only goes up for one call.
+  let progressed = Number.isInteger(state.progressed) && state.progressed > 0 ? state.progressed : 0;
   const step = token === undefined ? undefined : (path) => {
     ctx.mcpReq.notify({ method: 'notifications/progress', params: { progressToken: token, progress: ++progressed, message: path } }).catch(() => {});
   };
@@ -206,7 +208,7 @@ const runAsking = async (run, ctx) => {
   return {
     asking: inputRequired({
       inputRequests: { [`q${index}`]: inputRequired.elicit({ message: shown, requestedSchema }) },
-      requestState: Buffer.from(JSON.stringify({ answers: known, asking: message })).toString('base64url')
+      requestState: Buffer.from(JSON.stringify({ answers: known, asking: message, progressed })).toString('base64url')
     })
   };
 };
