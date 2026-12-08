@@ -22,6 +22,8 @@ queries:
   - "Where does the build write the declaration file of a node?"
   - "Why does TypeScript not find the types of an @fnet package?"
   - "How do I give the object my node returns a type?"
+  - "Does dts: true work with the bun runtime?"
+  - "Why are the types of my bun node in several files?"
 
   # Noun/keyword phrases
   - "features dts true"
@@ -76,6 +78,40 @@ The source stays JavaScript. The build makes the declarations from it.
    ```
 
 Without `dts: true` none of this is written and `exports["."].import` is the path alone.
+
+### With the bun runtime
+
+Step 1 is the same. Step 2 has no bundler: the build takes the declaration of the entry as
+`dist/default/types/index.d.ts` and puts every declaration it reaches beside it, in the
+folder it is in.
+
+```
+dist/default/types/
+  index.d.ts          export * from "./src/index.js"; export { default } from "./src/index.js";
+  src/index.d.ts      the declarations of the Core
+  src/store.d.ts      ... and of what it imports
+```
+
+- Whoever imports the package gets the same types; they are in several files instead of
+  one. Each declaration names the others with the file said in full (`./store.js`,
+  `./helpers/index.js`), also where the source wrote `./store` or `./helpers`, so that a
+  reader that wants the extension finds them.
+- A declaration that the entry does not reach is not in the package.
+- In a flow project that calls functions of its own `src/`, the declarations of the
+  generated code are under `engine/`.
+- Step 3: package.json names the types file as above; a bun build has no `require` entry
+  (`which-runtimes-does-flownet-support.md`).
+- If the declaration of the entry was not written, the build stops: the package would name
+  types that are not there.
+
+Up to 1.28.0 the bun build wrote no types at all, and the package still named the file
+(fnetai/cli#48).
+
+### On the first build of a project
+
+`tsc` runs before the packages of the project are installed. A type taken from an npm
+package (`@returns {import('yaml').Document}`) is `any` in the declarations of that first
+build and right from the second build on. Both runtimes.
 
 ## JSDoc is the type
 

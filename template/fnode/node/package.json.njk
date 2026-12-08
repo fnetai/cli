@@ -50,11 +50,14 @@
         "import":{
           "types":"./dist/default/types/index.d.ts",
           "default":"./dist/default/esm/index.js"
-        },
+        }
         {% else %}
-        "import":"./dist/default/esm/index.js",
+        "import":"./dist/default/esm/index.js"
         {% endif %}
-        "require":"./dist/default/cjs/index.cjs"
+        {# The bun build writes ES modules only; the package names what was written. #}
+        {% if atom.doc.features.runtime.type !== 'bun' %}
+        ,"require":"./dist/default/cjs/index.cjs"
+        {% endif %}
       }
   },
   {% endif %}
