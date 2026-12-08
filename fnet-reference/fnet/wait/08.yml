@@ -1,0 +1,52 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - call
+    - slow action
+  queries:
+    - "Does wait: next wait for the call of the step to finish?"
+    - "A signal comes while the step still works"
+    - "The flow goes on before my call is done"
+  notes:
+    - |
+      wait: next holds a step when its work is done. A signal that comes while
+      the work still runs (here a call that takes 300 ms, signalled at 100 ms) is
+      kept, and the step goes on once the call and its assign are done.
+    - |
+      Up to 1.28.0 such a signal let the flow go on at once: "after" ran before
+      "call done" (fnetai/cli#39).
+
+main:
+  steps:
+    - init:
+        assign:
+          - log: e::[]
+    - both:
+        parallel:
+          - waiter:
+              steps:
+                - slow:
+                    call: slow-work
+                    assign:
+                      - log: e::[...v::log, 'call done']
+                    wait: next
+                - after:
+                    assign:
+                      - log: e::[...v::log, 'after']
+          - releaser:
+              steps:
+                - work:
+                    sleep: 100
+                    assign:
+                      - log: e::[...v::log, 'signal']
+                    signal: next  # comes while the call runs
+          - watcher:
+              steps:
+                - late:
+                    sleep: 500
+                    assign:
+                      - log: e::[...v::log, 'late']
+    - finish:
+        return: v::log  # ["signal", "call done", "after", "late"]

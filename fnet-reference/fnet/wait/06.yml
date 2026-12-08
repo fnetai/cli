@@ -1,0 +1,51 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - parallel
+    - several steps wait
+  queries:
+    - "Two steps wait, one signal: do both go on?"
+    - "Does a signal release every step that waits?"
+    - "wait: next in two branches of a parallel"
+    - "My flow hangs when two steps wait for one signal"
+  notes:
+    - |
+      A signal is given to every step that waits at that moment, as a signal is in
+      BPMN. Here two branches wait; one signal from the third lets both go on.
+    - |
+      Up to 1.28.0 a flow had one waiting place: the second step that waited took
+      it from the first, the signal released only the second, and the flow hung
+      (fnetai/cli#38).
+
+main:
+  steps:
+    - both:
+        parallel:
+          - waiter-a:
+              steps:
+                - hold:
+                    assign:
+                      - a: holds
+                    wait: next  # waits first
+                - after:
+                    assign:
+                      - a: done
+          - waiter-b:
+              steps:
+                - hold:
+                    sleep: 50
+                    assign:
+                      - b: holds
+                    wait: next  # waits too
+                - after:
+                    assign:
+                      - b: done
+          - releaser:
+              steps:
+                - work:
+                    sleep: 200
+                    signal: next  # both go on
+    - finish:
+        return: e::[v::a, v::b]  # ["done", "done"]
