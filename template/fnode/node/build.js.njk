@@ -169,9 +169,33 @@ async function buildOutput(name, config) {
   {% endif %}
 
   // Build with Bun.build
-  const result = await Bun.build(buildConfig);
+  let result;
+  try {
+    result = await Bun.build(buildConfig);
+  } catch (error) {
+    if (!config.optional) throw error;
+    result = { success: false, logs: error?.errors ?? [error] };
+  }
 
   if (!result.success) {
+    // An output nobody asked for, which cannot be built because the code reaches for what
+    // only Node.js has (a flow that runs in a terminal): left out, and said. Any other
+    // failure stops the build as it always did: the page is the one output that takes the
+    // packages in, so it is also where an import that cannot be found is noticed.
+    const messages = (result.logs ?? []).map(log => String(log?.message ?? log));
+    const onlyForATerminal = messages.length > 0 && messages.every(message => /Node\.js builtin/.test(message));
+    if (config.optional && onlyForATerminal) {
+      const why = messages[0].split('\n')[0];
+      console.warn(
+        `Warning: ${config.optional} was not built: ${why} ` +
+        `Nothing in the project asks for it. Say app: false to leave it out without this line, or app: true to have the build stop here.`
+      );
+      fs.rmSync(outdir, { recursive: true, force: true });
+      // and the folder around it, when nothing else is in it
+      const around = dirname(outdir);
+      if (fs.existsSync(around) && fs.readdirSync(around).length === 0) fs.rmSync(around, { recursive: true, force: true });
+      return null;
+    }
     console.error(`${name} build failed:`, result.logs);
     process.exit(1);
   }
@@ -381,7 +405,8 @@ async function main() {
           sourcemap: "external",
           entrypoints: ["./src/app/index.js"],
           outdir: "{{ atom.doc.features.app.dir | default('./dist/app/esm') }}",
-          packages: "bundle"
+          packages: "bundle"{% if atom.doc.features.app.asked !== true %},
+          optional: "the page of this project (dist/app)"{% endif %}
         });
       } else {
         console.log('App not found, skipping App build');

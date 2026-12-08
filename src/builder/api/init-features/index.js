@@ -104,6 +104,8 @@ export default async function initFeatures(apiContext) {
   features.multiple_enabled = features.multiple_enabled || features.multiple === true || features.multiple?.enabled === true;
 
   // APP PROPS
+  // Whether the project asks for a page in so many words; see app.asked below.
+  const pageSaid = features.app === true || features.app?.enabled === true;
   if (features.app === false) {
     features.app = {
       enabled: false,
@@ -119,6 +121,12 @@ export default async function initFeatures(apiContext) {
 
 
   features.app.enabled = features.app.enabled === true && (atom.doc.features.form_enabled === true || features.app.extend === true || features.app.enabled === true);
+  // A page is built for every project that does not turn it off. It is asked for when the
+  // project says app: true, has a page of its own (app/index.js) or shows forms. The bun
+  // build reads this: where nobody asked, a page that cannot be built (a flow that runs in
+  // a terminal reaches for what a browser does not have) is left out with a warning; where
+  // it was asked for, the build stops.
+  features.app.asked = features.app.enabled === true && (pageSaid || features.app.extend === true || atom.doc.features.form_enabled === true);
   features.app.format = features.app.format || "esm";
   features.app.folder = features.app.folder || features.app.format || "default";
 
