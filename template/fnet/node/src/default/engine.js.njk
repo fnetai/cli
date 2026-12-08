@@ -16,6 +16,7 @@ import { App } from "{{ui.package}}";
 export default class Engine extends Object {
 
     #main;
+    #ask;
     {% if form_enabled %}
     #app;
     #appOwner;
@@ -25,6 +26,10 @@ export default class Engine extends Object {
         super(context);
 
         this.#main = new Workflow({ engine: this });
+
+        // Who answers the questions of the flow (prompt:): given by the one who runs it, such
+        // as a tool of an MCP server, which asks its client. Without it, the terminal.
+        this.#ask = typeof context?.ask === 'function' ? context.ask : undefined;
 
         {% if form_enabled %}   
         this.#app =context?.app || new App();
@@ -74,6 +79,10 @@ export default class Engine extends Object {
 
     {% endif %}
     
+    get ask() {
+        return this.#ask;
+    }
+
     // Main entry function to run workflow
     async run(params) {
 

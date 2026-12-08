@@ -50,6 +50,9 @@
 //       of: quote
 //     - call: quote                            # call a tool ...
 //       with: { items: [latte] }               # ... with these arguments
+//       answers: [{ size: large }, decline]    # ... and answer its questions, in order: an
+//                                              # object is the answer; decline, cancel
+//     - asked: ["Which size?", "Pay now?"]     # what the tool asked during the last call
 //     - returns: { total: 4.5 }                # what the last call gave: its text, read as JSON
 //     - structured: { total: 4.5 }             # what the last call gave as structured content
 //     - fails: "Error: no such item"           # the last call ended with an error, and said this
@@ -155,6 +158,19 @@ if (play.entry === 'mcp') {
     process.exit(2);
   }
 
+  // The questions of a tool (elicitation): the client answers them with the answers: of the
+  // call step, in order (an object is accepted as the answer; decline and cancel are what a
+  // person who declines or closes the question does), and keeps what it was asked (asked:).
+  // A question with no answer left is cancelled.
+  const answering = { answers: [], asked: [] };
+  const answerQuestion = (params) => {
+    answering.asked.push(params?.message);
+    const next = answering.answers.shift();
+    if (next === undefined || next === 'cancel') return { action: 'cancel' };
+    if (next === 'decline') return { action: 'decline' };
+    return { action: 'accept', content: next };
+  };
+
   // A 2025 client of its own, one JSON-RPC message per line each way. It sees every line the
   // server writes on standard output, so it can say when one is not an MCP message.
   const legacySession = async (version) => {
@@ -175,6 +191,12 @@ if (play.entry === 'mcp') {
         if (!line) continue;
         let message;
         try { message = JSON.parse(line); } catch { stray.push(line); continue; }
+        // A request of the server: a question of a tool (elicitation/create).
+        if (message.method && message.id !== undefined) {
+          const result = message.method === 'elicitation/create' ? answerQuestion(message.params) : undefined;
+          mcp.stdin.write(JSON.stringify(result ? { jsonrpc: '2.0', id: message.id, result } : { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `The player does not answer ${message.method}` } }) + '\n');
+          continue;
+        }
         const done = waiting.get(message.id);
         if (done) { waiting.delete(message.id); done(message); }
       }
@@ -191,7 +213,7 @@ if (play.entry === 'mcp') {
       waiting.set(id, (message) => { clearTimeout(timer); done(message); });
       mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
-    const hello = await ask('initialize', { protocolVersion: version, capabilities: {}, clientInfo: { name: 'fnet-play', version: '1' } });
+    const hello = await ask('initialize', { protocolVersion: version, capabilities: { elicitation: { form: {} } }, clientInfo: { name: 'fnet-play', version: '1' } });
     if (hello.error) return { error: hello.error.message, close: () => mcp.kill() };
     mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     return {
@@ -209,7 +231,8 @@ if (play.entry === 'mcp') {
     try {
       const { Client } = await import('@modelcontextprotocol/client');
       const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
-      client = new Client({ name: 'fnet-play', version: '1' }, { versionNegotiation: { mode: { pin: version } } });
+      client = new Client({ name: 'fnet-play', version: '1' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: version } } });
+      client.setRequestHandler('elicitation/create', async (request) => answerQuestion(request.params));
       await client.connect(new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], stderr: 'inherit' }));
     } catch (error) {
       return { error: error.message, close: () => client?.close().catch(() => {}) };
@@ -236,7 +259,8 @@ if (play.entry === 'mcp') {
     let client;
     try {
       const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
-      client = new Client({ name: 'fnet-play', version: '1' }, { versionNegotiation: { mode: version === MODERN ? { pin: version } : 'legacy' } });
+      client = new Client({ name: 'fnet-play', version: '1' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: version === MODERN ? { pin: version } : 'legacy' } });
+      client.setRequestHandler('elicitation/create', async (request) => answerQuestion(request.params));
       await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
     } catch (error) {
       return { error: error.message, close: stop };
@@ -303,6 +327,8 @@ if (play.entry === 'mcp') {
         report(!error && isDeepStrictEqual(tool[field], step[key]), `${key} of ${step.of}: ${JSON.stringify(step[key])}`,
           error || `it says: ${JSON.stringify(tool[field]) ?? 'nothing'}`);
       } else if ('call' in step) {
+        answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
+        answering.asked = [];
         const answer = await session.call(step.call, step.with || {}, Number(step.timeout) > 0 ? Number(step.timeout) : listTimeout);
         last = answer;
         report(!answer.error, `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}`,
@@ -316,6 +342,10 @@ if (play.entry === 'mcp') {
         const result = last?.result;
         report(!!result && !result.isError && isDeepStrictEqual(result.structuredContent, step.structured), `structured: ${JSON.stringify(step.structured)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the structured content: ${JSON.stringify(result.structuredContent) ?? 'none'}`)));
+      } else if ('asked' in step) {
+        // What the tool asked during the last call, in order.
+        const want = Array.isArray(step.asked) ? step.asked : [step.asked];
+        report(isDeepStrictEqual(answering.asked, want), `asked: ${JSON.stringify(want)}`, `the tool asked: ${JSON.stringify(answering.asked)}`);
       } else if ('refuses' in step) {
         // An HTTP endpoint refuses a request from a host or a page it does not serve.
         const said = step.refuses && typeof step.refuses === 'object' ? step.refuses : {};
@@ -331,7 +361,7 @@ if (play.entry === 'mcp') {
         report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
       } else {
-        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, returns, structured, fails or refuses');
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, returns, structured, fails or refuses');
       }
     }
 

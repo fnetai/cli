@@ -17,7 +17,8 @@ summary: |
   the flow), an output schema (then the result is also structured content) and annotations.
   This document covers switching the mode on, the SDK and the protocol revisions (v2 under
   bun: 2025 and 2026-07-28 from one server, arguments checked), the one tool of a project, the
-  tools of a flow project, what a call gives, the transports and their guards, playing the server with `fnet play`, the BPMN
+  tools of a flow project, what a call gives, a tool that asks (prompt: through elicitation),
+  the transports and their guards, playing the server with `fnet play`, the BPMN
   of a tool, and the limits.
 
 queries:
@@ -64,6 +65,14 @@ queries:
   - "and its output is an object"
   - "which is not read; a tool has name, title, description, input, output, annotations"
   - "Unknown CLI mode: mcp"
+  - "Can a tool ask the user a question?"
+  - "prompt step in an MCP tool"
+  - "elicitation input_required"
+  - "Cannot request input (elicitation/create): the client did not declare the required capability"
+  - "PROMPT_CANCELLED in a tool"
+  - "PROMPT_CHANGED"
+  - "is a tool and asks inside parallel"
+  - "cli.mcp.session_idle"
   - "Input validation error: Invalid arguments for tool"
   - "Output validation error: Invalid structured content for tool"
   - "Invalid Origin"
@@ -223,6 +232,76 @@ order:
 
 A client that reads only text reads the same value either way.
 
+## Questions: a tool that asks
+
+A `prompt:` step asks the terminal when the flow runs in one, and the client when the flow
+runs as a tool (SDK v2): the same flow asks a person at a terminal, or an assistant and the
+person behind it.
+
+```yaml
+order:
+  tool: Takes an order for a drink; asks for what it was not told.
+  params:
+    - drink: ""
+  steps:
+    - which:
+        if::e::!v.drink:
+          prompt:
+            type: select
+            name: drink
+            message: Which drink?
+            choices: [latte, cappuccino, tea]
+          result: picked
+    - sure:
+        prompt: { type: confirm, name: ok, message: Shall I order it? }
+        result: sure
+    - place:
+        return: { ordered: e::v.sure.ok, drink: e::v.drink || v.picked.drink }
+```
+
+- **How.** When the flow comes to a question, the tool answers that it needs input
+  (`input_required`, with an elicitation form). The client asks (or answers itself) and calls
+  again with the answer, and the flow runs again from the start with the answers it has, until
+  it asks no more. A 2025 client gets the same questions as `elicitation/create` requests; it
+  has to say it can answer them (the `elicitation` capability), else the call fails. The
+  answers of the earlier rounds travel back and forth with the call (`requestState`), and each
+  is checked against its question again when the flow comes to it.
+- **The answer** is what `@fnet/prompt` gives in a terminal: `{ drink: "tea" }`, `{ ok: true }`.
+- **Ask first.** The steps before a question run again for each answer: ask, then do what
+  changes something.
+- **Declined or closed**, a question fails its step as in a terminal: `PROMPT_CANCELLED`,
+  `The question was cancelled.`; `try` / `except` catches it.
+
+| `prompt` type | Asked as |
+| --- | --- |
+| `input`, `text` | a text |
+| `numeral`, `number` | a number (`float: false`: a whole number; `min`, `max`) |
+| `confirm`, `toggle` | yes or no |
+| `select`, `autocomplete` | one of the choices |
+| `multiselect` | some of the choices; the answer is a list |
+| `list` | a text, split at commas into a list |
+| `form` | a field for each of its fields; the answer is one object |
+| a list of questions | one form, a field for each; the answer is one object |
+| `password`, `invisible`, `basicauth` | not asked: the step fails, as MCP keeps secrets out of its forms |
+| `sort`, `scale`, `survey`, `snippet`, `quiz` | not asked: the step fails (`PROMPT_NOT_ASKED`) |
+
+A question is asked as `@fnet/prompt` asks it in a terminal:
+- **Names.** An unnamed question is `input`; in a list, `input_0`, `input_1` ...
+- **`initial`** is the default of a field, and a field with one is not required. A number as the
+  `initial` of a `select` is the index of its choice, as in a terminal.
+- **`skip: true`** is not asked; its key holds its `initial`, or an empty text.
+- **Functions.** `skip`, `initial` and `choices` written as functions (`e::function() { ... }`)
+  see the answers given before them in the step (`this.enquirer.answers`). A list with such a
+  question is asked one question at a time instead of as one form.
+- **`validate`.** An answer that does not pass is asked again, with what `validate` said above
+  the question; `result` is applied to the answer.
+- **The same each time.** A tool runs its flow again with each answer, so its questions have
+  to be the same each time: one that is not (its text changed) fails with `PROMPT_CHANGED`,
+  and an answer that no longer fits (choices made from the time) with `PROMPT_INVALID`.
+
+Reference: `mcp/07.yml` (a question only for what was not given, multiselect, confirm,
+decline), `mcp/08.yml` (several questions in one form, `validate`, unnamed questions).
+
 ## Transports
 
 - **stdio** (when nothing is said): one JSON-RPC message per line on standard input and output.
@@ -231,10 +310,14 @@ A client that reads only text reads the same value either way.
 - **http**: `fnet cli --cli-mode mcp --mcp-transport http --cli-port 3000 [--cli-host
   127.0.0.1]` serves the streamable HTTP transport at `/mcp` (`features.cli.mcp.path` names
   another path), on every address (`0.0.0.0`) unless `--cli-host` says one.
-  - With the SDK v2 it is `Bun.serve` with the handler of the SDK, no web framework, and
-    **stateless**: each request is served by a server of its own, for a 2025 client and a
-    2026-07-28 one alike; there is no `Mcp-Session-Id`, and a 2025 client's `GET` (a stream of
-    its own) and `DELETE` get `405`. With the SDK v1 it is express, a server for each session.
+  - With the SDK v2 it is `Bun.serve` with the handlers of the SDK, no web framework. A
+    2026-07-28 request is served by a server of its own (that revision has no session). A 2025
+    client is served in a session it opens with `initialize`, as the SDK v1 served it: an
+    `Mcp-Session-Id`, its own stream with `GET`, `DELETE` to end it, and `404` for a session
+    the server does not know. In a session the server can send it requests, such as the
+    questions of a tool. A session nobody asks for 30 minutes is closed
+    (`cli.mcp.session_idle`, in seconds). With the SDK v1 it is express, a server for each
+    session.
   - **Who may reach it** (SDK v2): on a loopback address (`127.0.0.1`, `localhost`, `::1`)
     only local hosts and pages; a request with another `Host` or `Origin` header gets `403`,
     against DNS rebinding. The project file names them for any address:
@@ -298,8 +381,10 @@ has a plain start event too, the one a call activity needs (`menu` in `mcp/02.ym
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
 - **Tools only.** The server lists tools; prompts and resources are not written in a flow yet.
-- **No progress or questions yet.** A tool does not report its progress, is not cancelled
-  mid-run, and does not ask the client (elicitation, `input_required`) yet.
+- **No progress yet.** A tool does not report its progress and is not cancelled mid-run yet.
+- **Questions run the flow again.** The steps before a question run again for each answer
+  (below), and so do the branches of a `parallel` beside a question; the build warns about a
+  question inside `parallel`.
 - **A node is one tool.** `tool:` is a key of a flow.
 
 ## Before
@@ -314,15 +399,18 @@ only and passed the arguments of a call as they came. A project under the bun ru
 wants that server keeps it with `cli.mcp.sdk: 1`. What changes for the others:
 - a call whose arguments do not fit the schema (`input:` of the project, or of the tool) is
   answered with `Input validation error` instead of running;
-- HTTP is stateless (no `Mcp-Session-Id`; `GET` and `DELETE` get `405`), and a server on a
-  loopback address refuses other hosts and pages;
+- a server on a loopback address refuses other hosts and pages;
 - an unknown tool is refused with `Tool <name> not found`;
-- `cli.mcp.ws: true` works (it needed `express-ws`, which the build did not add). A project
-whose flows do not say `tool:` builds the same server as before.
+- `cli.mcp.ws: true` works (it needed `express-ws`, which the build did not add);
+- a `prompt:` step of a tool asks the client; it read the standard input before, which is the
+  MCP channel of a stdio server.
+
+A project whose flows do not say `tool:` builds the same tools as before.
 
 ## Related
 
 - `give-a-flow-project-more-than-one-mcp-tool.md`
+- `let-an-mcp-tool-ask-the-user.md`
 - `expose-a-node-as-an-mcp-tool.md`
 - `reference/play.md`
 - `reference/flows.md`

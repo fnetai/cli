@@ -1054,6 +1054,20 @@ class Builder {
       const forms = [];
       const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(child.name); findForms(child); } };
       findForms(flow);
+      // A question inside parallel: the tool runs the flow again for each answer, and the other
+      // branches go on each time.
+      const parallelQuestions = [];
+      const findParallelQuestions = (node, inParallel) => {
+        for (const child of node.childs || []) {
+          const asks = child.type === 'call' && typeof child.definition?.call === 'string' && /^npm:@fnet\/prompt(@[^/]+)?$/.test(child.definition.call);
+          if (asks && inParallel) parallelQuestions.push(child.name);
+          findParallelQuestions(child, inParallel || child.type === 'parallel');
+        }
+      };
+      findParallelQuestions(flow, false);
+      if (parallelQuestions.length) {
+        warn(`flow '${flow.name}' is a tool and asks inside parallel (${parallelQuestions.map(name => `'${name}'`).join(', ')}). A tool runs its flow again with each answer, and the other branches of the parallel run again each time.`);
+      }
       if (forms.length) {
         warn(`flow '${flow.name}' is a tool and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A tool runs in the program, without a page, so a call fails when it reaches the form.`);
       }

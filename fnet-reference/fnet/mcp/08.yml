@@ -1,0 +1,80 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - prompt
+    - elicitation
+    - validate
+  queries:
+    - How does a tool ask several questions at once?
+    - What happens when the answer to a question of a tool does not pass validate?
+    - Does a tool ask a prompt step with skip, initial and validate as the terminal does?
+    - How are unnamed questions of a tool named?
+  notes:
+    - |
+      A table at the café counter. One prompt: step with a list of questions is
+      one form for the client, a field for each, and one answer: the object the
+      terminal gives too.
+    - |
+      validate is checked as in a terminal: an answer that does not pass is
+      asked again, with what validate said above the question (here: more than
+      six seats). initial is the default of a field (and a field with one is
+      not required); a number as the initial of a select is the index of its
+      choice. skip, initial and choices written as functions see the answers
+      before them: such questions are asked one by one.
+    - |
+      Unnamed questions are named as @fnet/prompt names them: input alone,
+      input_0, input_1 in a list (the note).
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [reserve]
+    - call: reserve
+      answers:
+        - { guest: Ada, seats: 9, outside: true }
+        - { guest: Ada, seats: 4, outside: true }
+        - { input_0: by the window }
+    - asked:
+        - "Your name?\nHow many seats?\nOutside?"
+        - "At most 6 seats at a table\nYour name?\nHow many seats?\nOutside?"
+        - Anything we should know?
+    - returns: { table: Ada, seats: 4, place: terrace, note: by the window }
+    - call: reserve
+      answers:
+        - { guest: Grace, seats: 2 }
+        - { input_0: "" }
+    - returns: { table: Grace, seats: 2, place: inside, note: "" }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask it through its MCP server (fnet cli --cli-mode mcp).
+
+reserve:
+  tool: Reserves a table; asks who, for how many and where.
+  steps:
+    - who:
+        prompt:
+          - - { name: guest, message: Your name? }
+            - type: numeral
+              name: seats
+              message: How many seats?
+              min: 1
+              float: false
+              validate: "e::(value) => value <= 6 || 'At most 6 seats at a table'"
+            - { type: confirm, name: outside, message: Outside?, initial: false }
+        result: party
+
+    - note:
+        prompt:
+          - - { message: Anything we should know?, initial: "" }
+        result: wish
+
+    - done:
+        return:
+          table: e::v.party.guest
+          seats: e::v.party.seats
+          place: "e::v.party.outside ? 'terrace' : 'inside'"
+          note: e::v.wish.input_0
