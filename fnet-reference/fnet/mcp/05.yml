@@ -1,0 +1,67 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - input-schema
+    - validation
+    - protocol
+  queries:
+    - Does the MCP server of a flow check the arguments of a call?
+    - What happens when an assistant calls a tool with wrong arguments?
+    - What is "Input validation error" from a Flownet MCP server?
+    - Which MCP protocol revisions does the server of a flow answer?
+    - Does a Flownet MCP server speak the 2026-07-28 protocol?
+  notes:
+    - |
+      Under the bun runtime the server is built with the SDK v2. It checks the
+      arguments of every call against the input schema of the tool before the
+      flow runs: a call that does not fit gets a result marked as an error,
+      "Input validation error: ...", which says what is wrong, so the model can
+      call again with better arguments. The flow never sees such a call.
+    - |
+      It also answers both protocol revisions from one server: a 2025 client
+      opens with initialize, a 2026-07-28 client with server/discover. fnet
+      play plays every list of an MCP server in both.
+    - |
+      A server built with the SDK v1 (the node runtime, or cli.mcp.sdk: 1)
+      answers 2025 clients only, and passes the arguments to the flow as they
+      come.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [brew]
+    - call: brew
+      with: { drink: latte, shots: 2 }
+    - returns: { cup: latte with 2 shots }
+    - call: brew
+      with: { drink: matcha, shots: 1 }
+    - fails: "Input validation error: Invalid arguments for tool brew: data/drink must be equal to one of the allowed values"
+    - call: brew
+      with: { drink: latte, shots: 7 }
+    - fails: "Input validation error: Invalid arguments for tool brew: data/shots must be <= 3"
+    - call: brew
+      with: { shots: 1 }
+    - fails: "Input validation error: Invalid arguments for tool brew: data must have required property 'drink'"
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask it through its MCP server (fnet cli --cli-mode mcp).
+
+brew:
+  tool:
+    description: Brews a drink.
+    input:
+      type: object
+      properties:
+        drink: { type: string, enum: [latte, cappuccino, tea] }
+        shots: { type: integer, minimum: 1, maximum: 3, default: 1 }
+      required: [drink]
+  params:
+    - drink
+    - shots: 1
+  steps:
+    - cup:
+        return: "e::({ cup: `${v.drink} with ${v.shots} shots` })"

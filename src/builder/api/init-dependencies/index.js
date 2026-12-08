@@ -1,6 +1,7 @@
 import fnetListNpmVersions from '@fnet/npm-list-versions';
 
-export default async function initDependencies({ atom, packageDependencies, packageDevDependencies, setProgress }) {
+export default async function initDependencies(apiContext) {
+  const { atom, packageDependencies, packageDevDependencies, setProgress } = apiContext;
 
   setProgress('Initializing dependencies');
 
@@ -59,6 +60,11 @@ export default async function initDependencies({ atom, packageDependencies, pack
   // The player of the play lists goes through the forms in a DOM.
   if (atom.doc.features.play?.enabled === true) {
     packageDevDependencies.push({ package: "jsdom", version: "^31" });
+    // ... and plays an MCP server also with the SDK's own client: as a 2026-07-28 client, and
+    // over HTTP.
+    if (Object.values(apiContext.playLists || {}).some(list => list?.entry === 'mcp')) {
+      packageDevDependencies.push({ package: "@modelcontextprotocol/client", version: "^2.4" });
+    }
   }
 
   // DEV DEPENDENCIES

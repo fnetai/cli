@@ -4,6 +4,9 @@
    MCP SDK dependencies for Model Context Protocol support
    Supports both ESM and CJS formats
    ============================================================================ #}
+{% if atom.doc.features.cli.mcp.sdk === 2 %}
+{% include "./v2/imports.njk" %}
+{% else %}
 
 {% if atom.doc.features.project.format==='esm' %}
 {# ESM Format #}
@@ -30,4 +33,4 @@ const expressWs = require("express-ws");
 {# crypto imported in shared section #}
 
 {% endif %}
-
+{% endif %}

@@ -1,0 +1,57 @@
+{# ============================================================================
+   MCP MODE (SDK v2) - TOOLS
+   ============================================================================
+   The flows that say tool: are the tools, each run by an entry of its own;
+   when no flow says it, the project is one tool. The SDK checks the arguments
+   against the input schema before the flow runs ("Input validation error"),
+   and structured content against the output schema ("Output validation error").
+   ============================================================================ #}
+
+// What a run gives the client: the JSON of the value, and with an output schema the value
+// as structured content too. A failure is a result marked as an error, with its message.
+const answerOf = (result, structured, name) => {
+  if (structured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
+    return { content: [{ type: "text", text: `Error: the flow of ${name} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
+  }
+  return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], ...(structured ? { structuredContent: result } : {}) };
+};
+const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true });
+
+// The schemas are compiled once, when the server starts, and every server the factory makes
+// shares them (createMcpHandler makes one for each HTTP request). A schema that cannot be
+// compiled stops the program with its name, instead of failing every request.
+const compileSchema = (schema, what) => {
+  try {
+    return fromJsonSchema(schema);
+  } catch (error) {
+    console.error(`The ${what} cannot be compiled: ${error?.message ?? error}`);
+    process.exit(1);
+  }
+};
+
+{% if atom.doc.features.mcp_tools and atom.doc.features.mcp_tools.length > 0 %}
+// The tools: the flows of the project that say tool:, in the order of the flows file.
+const mcpTools = [
+{% for tool in atom.doc.features.mcp_tools %}
+  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+{% endfor %}
+].map((tool) => {
+  const { name, inputSchema, outputSchema, ...config } = tool.definition;
+  return {
+    ...tool,
+    name,
+    config: {
+      ...config,
+      inputSchema: compileSchema(inputSchema, `input schema of the tool ${name}`),
+      ...(outputSchema ? { outputSchema: compileSchema(outputSchema, `output schema of the tool ${name}`) } : {})
+    }
+  };
+});
+{% else %}
+// The one tool of the project: its main (or cli) flow, with the input: of the project file.
+const mcpToolName = {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | dump | safe }};
+const mcpToolConfig = {
+  description: {{ (atom.doc.features.cli.mcp.tool.description or atom.doc.description or '') | dump | safe }},
+  inputSchema: compileSchema(inputSchema, `input schema of the project (input:)`)
+};
+{% endif %}

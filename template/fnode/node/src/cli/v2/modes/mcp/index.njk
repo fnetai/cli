@@ -4,6 +4,9 @@
    Model Context Protocol mode orchestrator
    Supports multiple transports: STDIO, HTTP (future: WebSocket, SSE, gRPC)
    ============================================================================ #}
+{% if atom.doc.features.cli.mcp.sdk === 2 %}
+{% include "./v2/index.njk" %}
+{% else %}
 
 if (cliMode === 'mcp') {
   // MCP mode code
@@ -22,4 +25,4 @@ if (cliMode === 'mcp') {
     process.exit(1);
   }
 }
-
+{% endif %}

@@ -15,8 +15,9 @@ summary: |
   project is one tool; in a flow project every flow that says `tool:` is a tool of its own,
   with a name, a title, a description, an input schema (written, or built from the params of
   the flow), an output schema (then the result is also structured content) and annotations.
-  This document covers switching the mode on, the one tool of a project, the tools of a flow
-  project, what a call gives, the transports, playing the server with `fnet play`, the BPMN
+  This document covers switching the mode on, the SDK and the protocol revisions (v2 under
+  bun: 2025 and 2026-07-28 from one server, arguments checked), the one tool of a project, the
+  tools of a flow project, what a call gives, the transports and their guards, playing the server with `fnet play`, the BPMN
   of a tool, and the limits.
 
 queries:
@@ -32,6 +33,10 @@ queries:
   - "How do I test the MCP server of a flow?"
   - "What does an MCP client get when it calls a flow?"
   - "How is a tool drawn in BPMN?"
+  - "Which MCP SDK does a Flownet project use?"
+  - "Does the MCP server of a flow speak the 2026-07-28 protocol?"
+  - "Does the MCP server check the arguments of a call?"
+  - "How do I protect the HTTP MCP server of a flow?"
 
   # Noun/keyword phrases
   - "tool: on a flow"
@@ -59,6 +64,12 @@ queries:
   - "and its output is an object"
   - "which is not read; a tool has name, title, description, input, output, annotations"
   - "Unknown CLI mode: mcp"
+  - "Input validation error: Invalid arguments for tool"
+  - "Output validation error: Invalid structured content for tool"
+  - "Invalid Origin"
+  - "@modelcontextprotocol/server"
+  - "cli.mcp.sdk"
+  - "2026-07-28"
   - "is a tool and has a form step"
   - "the project file names the one tool of the project"
   - "an MCP client fails on lines printed by print_steps"
@@ -81,14 +92,28 @@ features:
 ```
 
 In a flow project a flow that says `tool:` switches it on by itself (below); `cli.mcp:
-false` (or `enabled: false`) keeps it off. The build then adds `@modelcontextprotocol/sdk`
-and `express` to the workspace.
+false` (or `enabled: false`) keeps it off.
 
 A client starts the server with:
 
 ```bash
 fnet cli --cli-mode mcp            # fnode cli --cli-mode mcp for a node
 ```
+
+## The SDK and the protocol revisions
+
+| Runtime | SDK | Answers | In the workspace |
+| --- | --- | --- | --- |
+| `bun` (the default) | v2 (`@modelcontextprotocol/server`) | 2025 clients (`initialize`) and 2026-07-28 clients (`server/discover`), from one server | `@modelcontextprotocol/server` |
+| `bun` with `cli.mcp.sdk: 1` | v1 (`@modelcontextprotocol/sdk`) | 2025 clients | `@modelcontextprotocol/sdk`, `express` |
+| `node` | v1, always (Node.js gets no new features; `sdk: 2` there warns) | 2025 clients | `@modelcontextprotocol/sdk`, `express` |
+
+With the SDK v2 the server checks the arguments of every call against the input schema of
+the tool before the flow (or the function of a node) runs, and the structured content
+against the output schema before it leaves; a call that does not fit gets a result marked as
+an error that says what is wrong (below), so the model can call again. The 2026-07-28 revision
+has no `initialize` and no session: each request carries what it needs. Reference:
+`mcp/05.yml`.
 
 ## One tool: the project
 
@@ -192,7 +217,9 @@ order:
 | returns a value, and its tool has `output` | the same text, and the value as structured content |
 | returns something else than an object, and its tool has `output` | an error: ``Error: the flow of split returned "nobody to split for", and its output is an object`` |
 | fails (`raise`, an error of a step) | an error: `Error: <message>` |
-| a tool the server does not have | the call is refused: `Tool not found: <name>` (`Tool not found` for the one tool of a project) |
+| is called with arguments that do not fit the input schema (SDK v2) | an error, and the flow does not run: `Input validation error: Invalid arguments for tool brew: data/shots must be <= 3` |
+| returns structured content that does not fit `output` (SDK v2) | an error: `Output validation error: Invalid structured content for tool receipt: ...` |
+| a tool the server does not have | the call is refused (a protocol error): `Tool <name> not found` with the SDK v2; `Tool not found: <name>` (`Tool not found` for the one tool of a project) with the SDK v1 |
 
 A client that reads only text reads the same value either way.
 
@@ -201,8 +228,35 @@ A client that reads only text reads the same value either way.
 - **stdio** (when nothing is said): one JSON-RPC message per line on standard input and output.
   Standard output carries only those messages: what the program would print there
   (`print_steps`, a `console.log` of a step) goes to standard error.
-- **http**: `fnet cli --cli-mode mcp --mcp-transport http --cli-port 3000` serves the
-  streamable HTTP transport at `/mcp` (`features.cli.mcp.path`), a server for each session.
+- **http**: `fnet cli --cli-mode mcp --mcp-transport http --cli-port 3000 [--cli-host
+  127.0.0.1]` serves the streamable HTTP transport at `/mcp` (`features.cli.mcp.path` names
+  another path), on every address (`0.0.0.0`) unless `--cli-host` says one.
+  - With the SDK v2 it is `Bun.serve` with the handler of the SDK, no web framework, and
+    **stateless**: each request is served by a server of its own, for a 2025 client and a
+    2026-07-28 one alike; there is no `Mcp-Session-Id`, and a 2025 client's `GET` (a stream of
+    its own) and `DELETE` get `405`. With the SDK v1 it is express, a server for each session.
+  - **Who may reach it** (SDK v2): on a loopback address (`127.0.0.1`, `localhost`, `::1`)
+    only local hosts and pages; a request with another `Host` or `Origin` header gets `403`,
+    against DNS rebinding. The project file names them for any address:
+
+    ```yaml
+    features:
+      cli:
+        mcp:
+          hosts: [tools.example.com]
+          origins: [https://app.example.com]
+    ```
+
+    On a loopback address the named ones are served besides the local ones: name the host a
+    reverse proxy in front of the server keeps (a proxy that sends `Host: api.example.com`
+    to `--cli-host 127.0.0.1` is refused until it is named). On every address with none
+    named, every host is served, as before.
+  - A schema of a tool that the SDK v2 cannot compile (a dialect it does not take, such as
+    `$schema: draft-04`, a `$ref` that leads nowhere, or the tuple form of `items`) stops the
+    build with the name of its tool; the server would refuse every request.
+  - `cli.mcp.http: true` adds `POST /<path>/input` (a JSON body in, the result as JSON out)
+    and `cli.mcp.ws: true` `/<path>/ws` (a JSON message in, the result out), both running the
+    project as the command line program does, behind the same guards. Reference: `mcp/06.yml`.
 
 ## Playing the server
 
@@ -221,8 +275,10 @@ $play:
     - returns: { items: [tea, cookie], takeaway: false, total: 5.5 }
 ```
 
-`reference/play.md` lists every step. Each flow of the `mcp` category of `fnet-reference`
-is played so: `frun mcp`.
+Without `protocol:` a list of a server built with the SDK v2 is played twice, as a 2025
+client and as a 2026-07-28 client, each with a server of its own; `transport: http` (with
+`port:`) plays it over HTTP, and `refuses:` checks the guards. `reference/play.md` lists every
+step. Each flow of the `mcp` category of `fnet-reference` is played so: `frun mcp`.
 
 ## BPMN
 
@@ -242,6 +298,8 @@ has a plain start event too, the one a call activity needs (`menu` in `mcp/02.ym
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
 - **Tools only.** The server lists tools; prompts and resources are not written in a flow yet.
+- **No progress or questions yet.** A tool does not report its progress, is not cancelled
+  mid-run, and does not ask the client (elicitation, `input_required`) yet.
 - **A node is one tool.** `tool:` is a key of a flow.
 
 ## Before
@@ -249,7 +307,17 @@ has a plain start event too, the one a call activity needs (`menu` in `mcp/02.ym
 Up to 1.29.0 the server had only the one tool of the project, whatever the flows file said;
 `tool:` on a flow was not read, and `fnet play` played only a page or a library. And the
 stdio server printed `print_steps` and the `console.log` of steps on standard output, among
-its messages, where a client cannot read them. A project
+its messages, where a client cannot read them.
+
+Up to 1.29.0 every MCP server was built with the SDK v1 and express, answered 2025 clients
+only and passed the arguments of a call as they came. A project under the bun runtime that
+wants that server keeps it with `cli.mcp.sdk: 1`. What changes for the others:
+- a call whose arguments do not fit the schema (`input:` of the project, or of the tool) is
+  answered with `Input validation error` instead of running;
+- HTTP is stateless (no `Mcp-Session-Id`; `GET` and `DELETE` get `405`), and a server on a
+  loopback address refuses other hosts and pages;
+- an unknown tool is refused with `Tool <name> not found`;
+- `cli.mcp.ws: true` works (it needed `express-ws`, which the build did not add). A project
 whose flows do not say `tool:` builds the same server as before.
 
 ## Related

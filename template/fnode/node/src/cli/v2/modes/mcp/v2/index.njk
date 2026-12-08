@@ -1,0 +1,129 @@
+{# ============================================================================
+   MCP MODE (SDK v2) - MAIN
+   ============================================================================
+   The MCP server of the project with @modelcontextprotocol/server.
+   - One factory builds the server: serveStdio calls it for the connection,
+     createMcpHandler for each HTTP request.
+   - Both protocol eras are answered from it: a 2025 client opens with
+     initialize, a 2026-07-28 client with server/discover.
+   - stdio: standard output carries only MCP messages.
+   - http: Bun.serve, the MCP endpoint at /<path> (mcp), with the Host and
+     Origin guards of a local server; optional /<path>/input and /<path>/ws.
+   ============================================================================ #}
+
+if (cliMode === 'mcp') {
+  {% include "./tools.njk" %}
+
+  const createMcpServer = () => {
+    const server = new McpServer({
+      name: {{ (atom.doc.features.cli.mcp.name or atom.doc.name) | dump | safe }},
+      version: {{ (atom.doc.version or '0.0.1') | dump | safe }}
+    });
+
+    {% include "./register.njk" %}
+
+    return server;
+  };
+
+  const transportType = args['mcp-transport'] || args.mcp_transport || 'stdio';
+
+  if (transportType === 'stdio') {
+    // Standard output carries only MCP messages: what the program would print there
+    // (print_steps, a console.log of a step) goes to standard error instead.
+    for (const method of ['log', 'info', 'debug']) console[method] = (...values) => console.error(...values);
+    serveStdio(createMcpServer);
+    return;
+  }
+
+  if (transportType === 'http') {
+    const port = Number(args['cli-port'] || args.cli_port || 3000);
+    const host = String(args['cli-host'] || args.cli_host || '0.0.0.0');
+    const basePath = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
+    const mcpEndpoint = `/${basePath}`;
+    const verbose = !!(args['cli-verbose'] || args.cli_verbose);
+    const log = (...values) => { if (verbose) console.log('[MCP]', new Date().toISOString(), ...values); };
+
+    // Who may reach the server. On a loopback address: local hosts and pages (against DNS
+    // rebinding), and those the project file names (cli.mcp.hosts, cli.mcp.origins), such as
+    // the name a reverse proxy in front of it keeps. On any other address: those it names, or
+    // every one when it names none.
+    const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+    const namedHosts = {{ (atom.doc.features.cli.mcp.hosts or null) | dump | safe }};
+    const namedOrigins = {{ (atom.doc.features.cli.mcp.origins or null) | dump | safe }};
+    const allowedHosts = loopback ? [...localhostAllowedHostnames(), ...(namedHosts || [])] : namedHosts;
+    const allowedOrigins = loopback ? [...localhostAllowedOrigins(), ...(namedOrigins || [])] : namedOrigins;
+
+    const handler = createMcpHandler(createMcpServer);
+
+    {% if atom.doc.features.cli.mcp.http === true %}
+    const httpEndpoint = `/${basePath}/input`;
+    {% endif %}
+    {% if atom.doc.features.cli.mcp.ws === true %}
+    const wsEndpoint = `/${basePath}/ws`;
+    {% endif %}
+
+    Bun.serve({
+      port,
+      hostname: host,
+      async fetch(request, server) {
+        const url = new URL(request.url);
+        log(request.method, url.pathname);
+
+        // Every endpoint of the server runs the project: the same guards for each.
+        const refused = (allowedHosts && hostHeaderValidationResponse(request, allowedHosts))
+          || (allowedOrigins && originValidationResponse(request, allowedOrigins));
+        if (refused) return refused;
+
+        if (url.pathname === mcpEndpoint) return handler.fetch(request);
+
+        {% if atom.doc.features.cli.mcp.http === true %}
+        // The flow for a plain POST of JSON (cli.mcp.http: true).
+        if (url.pathname === httpEndpoint && request.method === 'POST') {
+          try {
+            const input = await request.json();
+                        const result = await Node(input);
+            return Response.json(result ?? null);
+          } catch (error) {
+            return Response.json({ error: error.message, stack: verbose ? error.stack : undefined }, { status: 500 });
+          }
+        }
+        {% endif %}
+
+        {% if atom.doc.features.cli.mcp.ws === true %}
+        // The flow for each JSON message of a WebSocket (cli.mcp.ws: true).
+        if (url.pathname === wsEndpoint && server.upgrade(request)) return;
+        {% endif %}
+
+        return new Response('Not found', { status: 404 });
+      },
+      {% if atom.doc.features.cli.mcp.ws === true %}
+      websocket: {
+        async message(ws, message) {
+          try {
+            const input = JSON.parse(typeof message === 'string' ? message : new TextDecoder().decode(message));
+                        const result = await Node(input);
+            ws.send(JSON.stringify(result ?? null));
+          } catch (error) {
+            ws.send(JSON.stringify({ error: error.message, stack: verbose ? error.stack : undefined }));
+          }
+        }
+      },
+      {% endif %}
+    });
+
+    console.log(`MCP server started with Streamable HTTP transport`);
+    console.log(`MCP endpoint: http://${host}:${port}${mcpEndpoint}`);
+    {% if atom.doc.features.cli.mcp.http === true %}
+    console.log(`HTTP endpoint: http://${host}:${port}${httpEndpoint}`);
+    {% endif %}
+    {% if atom.doc.features.cli.mcp.ws === true %}
+    console.log(`WebSocket endpoint: ws://${host}:${port}${wsEndpoint}`);
+    {% endif %}
+    console.log(`Listening on ${host}:${port}`);
+    return;
+  }
+
+  console.error(`Unknown MCP transport type: ${transportType}`);
+  console.error(`Supported types: stdio, http`);
+  process.exit(1);
+}

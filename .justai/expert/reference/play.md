@@ -209,6 +209,14 @@ $play:
 | `returns: <value>` | what the last call gave: its text, read as JSON |
 | `structured: <value>` | what the last call gave as structured content |
 | `fails: "Error: ..."` | the last call ended with an error, and its text is this |
+| `refuses: { origin: ... }` or `{ host: ... }` | with `transport: http`: the endpoint refuses (403) a request from this page or host |
+
+A list of a server built with the SDK v2 is played twice, each time with a server of its own:
+as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinned to the
+revision, so a server that does not offer it differs instead of falling back). `protocol:
+2026-07-28` (or a 2025 revision) on the list plays one. `transport: http` with `port:`
+(8791 when not given) starts the program with `--mcp-transport http` on `127.0.0.1` and talks
+to its endpoint, in both revisions.
 
 A call may take ten seconds; `timeout:` on the list, or on a `call` step, gives it more
 (in seconds). At the end the list checks that the server wrote only MCP messages on its
@@ -271,4 +279,4 @@ project: it deletes its `play` folder and its command, and runs `fnet play`.
 Every form flow of `fnet-reference` in `fnetai/cli` has a list (`fnet/form/01.yml` to
 `38.yml`, `fnet/flow/05.yml` and `06.yml`), played with `fnet play --ftag form-01`. A
 project with four named lists and a server is `fnetai/damage-report`. The MCP servers of the `mcp`
-category (`fnet/mcp/01.yml` to `04.yml`) are played with `frun mcp`.
+category (`fnet/mcp/01.yml` to `06.yml`) are played with `frun mcp`.

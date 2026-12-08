@@ -35,6 +35,11 @@
 //
 //   entry: mcp
 //   timeout: 10                                # seconds a call may take (also on a call step)
+//   transport: http                            # stdio (when nothing is said) or http ...
+//   port: 8791                                 # ... on 127.0.0.1 and this port
+//   protocol: 2026-07-28                       # one revision; without it the list is played as a
+//                                              # 2025 client, and as a 2026-07-28 one when the
+//                                              # server is built with the SDK v2
 //   steps:
 //     - tools: [quote]                         # the names of the tools the server lists, in order
 //     - description: "Prices an order."        # what a tool says it does ...
@@ -48,12 +53,17 @@
 //     - returns: { total: 4.5 }                # what the last call gave: its text, read as JSON
 //     - structured: { total: 4.5 }             # what the last call gave as structured content
 //     - fails: "Error: no such item"           # the last call ended with an error, and said this
+//     - refuses: { origin: "https://x.example" }   # transport: http: the endpoint refuses (403) a
+//                                              # request from this page (origin) or host
 //
 // Without a name every list is played, each in a process of its own; with names, those.
 
 const LIBRARY = './dist/default/esm/index.js';
 const APP = {% if atom.doc.features.app.enabled %}{{ atom.doc.features.app.output.file | dump | safe }}{% else %}null{% endif %};
 {# The same file the cli script of package.json starts. #}
+{# Which SDK builds the MCP server: 2 answers the 2025 and 2026-07-28 revisions. #}
+const MCP_PATH = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
+const MCP_SDK = {{ (atom.doc.features.cli.mcp.sdk or 0) if atom.doc.features.cli.mcp.enabled === true else 0 }};
 const PROGRAM = {% if atom.doc.features.cli.enabled %}{% if atom.doc.features.project.format === 'cjs' %}{{ (atom.doc.features.cli.dir + '/index.cjs') | dump | safe }}{% else %}{{ atom.doc.features.cli.output.file | dump | safe }}{% endif %}{% else %}null{% endif %};
 {% raw %}
 import { readFileSync, mkdtempSync, readdirSync } from 'node:fs';
@@ -103,136 +113,6 @@ if (!play) {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-// ── An MCP server: the program of the project, asked as an assistant asks it ──────────────
-if (play.entry === 'mcp') {
-  if (!PROGRAM) {
-    console.error('This list plays the MCP server of the project, and the project has no command line program (features: cli).');
-    process.exit(2);
-  }
-  const mcp = spawn(process.execPath, [PROGRAM, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'] });
-  process.on('exit', () => { try { mcp.kill(); } catch {} });
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
-
-  // One JSON-RPC message per line, each way (the stdio transport of MCP).
-  const waiting = new Map();
-  const stray = [];
-  // How long a call may take: timeout: on the list or on the step, in seconds (10).
-  const listTimeout = Number(play.timeout) > 0 ? Number(play.timeout) : 10;
-  let buffer = '';
-  let lastId = 0;
-  mcp.stdout.setEncoding('utf8');
-  mcp.stdout.on('data', (chunk) => {
-    buffer += chunk;
-    let end;
-    while ((end = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, end).trim();
-      buffer = buffer.slice(end + 1);
-      if (!line) continue;
-      let message;
-      // Standard output of a stdio server carries only MCP messages; a client cannot read
-      // anything else, so the list says it.
-      try { message = JSON.parse(line); } catch { stray.push(line); continue; }
-      const done = waiting.get(message.id);
-      if (done) { waiting.delete(message.id); done(message); }
-    }
-  });
-  let ended = null;
-  mcp.on('exit', (code) => {
-    ended = `the server ended (exit code ${code})`;
-    for (const done of waiting.values()) done({ error: { message: ended } });
-    waiting.clear();
-  });
-  const ask = (method, params, seconds = listTimeout) => new Promise((done) => {
-    if (ended) return done({ error: { message: ended } });
-    const id = ++lastId;
-    const timer = setTimeout(() => { waiting.delete(id); done({ error: { message: `no answer to ${method} in ${seconds} seconds` } }); }, seconds * 1000);
-    waiting.set(id, (message) => { clearTimeout(timer); done(message); });
-    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-  });
-  const tell = (method, params) => mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
-
-  const hello = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fnet-play', version: '1' } });
-  if (hello.error) {
-    console.error(`The MCP server did not start: ${hello.error.message}`);
-    process.exit(2);
-  }
-  tell('notifications/initialized', {});
-
-  let failed = 0;
-  const report = (ok, line, detail) => {
-    console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
-    if (!ok) {
-      failed += 1;
-      console.log(`        ${detail}`);
-    }
-  };
-  const listed = async () => {
-    const answer = await ask('tools/list', {});
-    return answer.error ? { error: answer.error.message } : { tools: answer.result.tools || [] };
-  };
-  const toolOf = async (name) => {
-    const { tools, error } = await listed();
-    if (error) return { error: `tools/list failed: ${error}` };
-    const tool = tools.find((one) => one.name === name);
-    return tool ? { tool } : { error: `the server lists no tool named ${name}; it lists: ${tools.map((one) => one.name).join(', ') || 'none'}` };
-  };
-
-  // The last call: what it gave, read as JSON when its text is JSON.
-  let last = null;
-  const textOf = (result) => (result?.content || []).filter((part) => part.type === 'text').map((part) => part.text).join('');
-  const valueOf = (text) => { try { return JSON.parse(text); } catch { return text; } };
-
-  for (const step of play.steps) {
-    if (step === null || typeof step !== 'object') {
-      report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "tools: [quote]"');
-    } else if ('tools' in step) {
-      const { tools, error } = await listed();
-      const names = tools ? tools.map((one) => one.name) : null;
-      report(!error && isDeepStrictEqual(names, step.tools), `tools: ${JSON.stringify(step.tools)}`,
-        error ? `tools/list failed: ${error}` : `the server lists: ${JSON.stringify(names)}`);
-    } else if ('description' in step) {
-      const { tool, error } = await toolOf(step.of);
-      report(!error && tool.description === step.description, `description of ${step.of}: ${JSON.stringify(step.description)}`,
-        error || `the tool says: ${JSON.stringify(tool.description)}`);
-    } else if (['input', 'output', 'title', 'annotations'].some((key) => key in step)) {
-      // What tools/list says of a tool, under the name MCP gives it.
-      const key = ['input', 'output', 'title', 'annotations'].find((one) => one in step);
-      const field = { input: 'inputSchema', output: 'outputSchema', title: 'title', annotations: 'annotations' }[key];
-      const { tool, error } = await toolOf(step.of);
-      report(!error && isDeepStrictEqual(tool[field], step[key]), `${key} of ${step.of}: ${JSON.stringify(step[key])}`,
-        error || `it says: ${JSON.stringify(tool[field]) ?? 'nothing'}`);
-    } else if ('call' in step) {
-      const answer = await ask('tools/call', { name: step.call, arguments: step.with || {} }, Number(step.timeout) > 0 ? Number(step.timeout) : listTimeout);
-      last = answer;
-      report(!answer.error, `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}`,
-        `the server refused it: ${answer.error?.message}`);
-    } else if ('returns' in step) {
-      const result = last?.result;
-      const value = result && !result.isError ? valueOf(textOf(result)) : undefined;
-      report(!!result && !result.isError && isDeepStrictEqual(value, step.returns), `returns: ${JSON.stringify(step.returns)}`,
-        !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the call gave: ${JSON.stringify(value)}`)));
-    } else if ('structured' in step) {
-      const result = last?.result;
-      report(!!result && !result.isError && isDeepStrictEqual(result.structuredContent, step.structured), `structured: ${JSON.stringify(step.structured)}`,
-        !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the structured content: ${JSON.stringify(result.structuredContent) ?? 'none'}`)));
-    } else if ('fails' in step) {
-      const result = last?.result;
-      report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
-        !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
-    } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, returns, structured or fails');
-    }
-  }
-
-  report(stray.length === 0, 'standard output: MCP messages only',
-    `the server wrote ${stray.length} line(s) that are not MCP messages, which a client cannot read; the first: ${JSON.stringify(stray[0])}`);
-  mcp.kill();
-  console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
-  process.exit(failed ? 1 : 0);
-}
-
-const { JSDOM } = await import('jsdom');
-
 // Tries until check() gives something, for at most `ms`.
 const until = async (check, ms = 5000) => {
   const end = Date.now() + ms;
@@ -242,6 +122,234 @@ const until = async (check, ms = 5000) => {
     await sleep(50);
   }
 };
+
+// ── An MCP server: the program of the project, asked as an assistant asks it ──────────────
+if (play.entry === 'mcp') {
+  if (!PROGRAM) {
+    console.error('This list plays the MCP server of the project, and the project has no command line program (features: cli).');
+    process.exit(2);
+  }
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
+
+  // How long a call may take: timeout: on the list or on the step, in seconds (10).
+  const listTimeout = Number(play.timeout) > 0 ? Number(play.timeout) : 10;
+
+  // stdio (when nothing is said), or http: the program is started with --mcp-transport http
+  // on 127.0.0.1 and the port of the list, and the client talks to its MCP endpoint.
+  const transport = play.transport === undefined ? 'stdio' : String(play.transport);
+  if (!['stdio', 'http'].includes(transport)) {
+    console.error(`transport: ${transport} is not one the player speaks: stdio or http.`);
+    process.exit(2);
+  }
+  const port = Number(play.port) || 8791;
+  const endpoint = `http://127.0.0.1:${port}/${MCP_PATH}`;
+
+  // The protocol revisions the list is played in, each with a client and a server of its own:
+  // a 2025 client (initialize), and a 2026-07-28 client (server/discover) when the server is
+  // built with the SDK v2, which answers both. protocol: on the list names one.
+  const MODERN = '2026-07-28';
+  const eras = play.protocol !== undefined ? [String(play.protocol)] : (MCP_SDK === 2 ? ['2025-06-18', MODERN] : ['2025-06-18']);
+  const unknownEra = eras.find((era) => era !== MODERN && !/^2025-\d\d-\d\d$/.test(era));
+  if (unknownEra) {
+    console.error(`protocol: ${unknownEra} is not a revision the player speaks: a 2025 one (2025-06-18) or ${MODERN}.`);
+    process.exit(2);
+  }
+
+  // A 2025 client of its own, one JSON-RPC message per line each way. It sees every line the
+  // server writes on standard output, so it can say when one is not an MCP message.
+  const legacySession = async (version) => {
+    const mcp = spawn(process.execPath, [PROGRAM, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    process.on('exit', () => { try { mcp.kill(); } catch {} });
+    const waiting = new Map();
+    const stray = [];
+    let buffer = '';
+    let lastId = 0;
+    let ended = null;
+    mcp.stdout.setEncoding('utf8');
+    mcp.stdout.on('data', (chunk) => {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end).trim();
+        buffer = buffer.slice(end + 1);
+        if (!line) continue;
+        let message;
+        try { message = JSON.parse(line); } catch { stray.push(line); continue; }
+        const done = waiting.get(message.id);
+        if (done) { waiting.delete(message.id); done(message); }
+      }
+    });
+    mcp.on('exit', (code) => {
+      ended = `the server ended (exit code ${code})`;
+      for (const done of waiting.values()) done({ error: { message: ended } });
+      waiting.clear();
+    });
+    const ask = (method, params, seconds = listTimeout) => new Promise((done) => {
+      if (ended) return done({ error: { message: ended } });
+      const id = ++lastId;
+      const timer = setTimeout(() => { waiting.delete(id); done({ error: { message: `no answer to ${method} in ${seconds} seconds` } }); }, seconds * 1000);
+      waiting.set(id, (message) => { clearTimeout(timer); done(message); });
+      mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+    const hello = await ask('initialize', { protocolVersion: version, capabilities: {}, clientInfo: { name: 'fnet-play', version: '1' } });
+    if (hello.error) return { error: hello.error.message, close: () => mcp.kill() };
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    return {
+      list: async () => { const answer = await ask('tools/list', {}); return answer.error ? { error: answer.error.message } : { tools: answer.result.tools || [] }; },
+      call: (name, args, seconds) => ask('tools/call', { name, arguments: args }, seconds),
+      stray,
+      close: () => mcp.kill(),
+    };
+  };
+
+  // A 2026-07-28 client: the SDK's own, pinned to the revision, so a server that does not
+  // offer it fails here instead of falling back.
+  const modernSession = async (version) => {
+    let client;
+    try {
+      const { Client } = await import('@modelcontextprotocol/client');
+      const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
+      client = new Client({ name: 'fnet-play', version: '1' }, { versionNegotiation: { mode: { pin: version } } });
+      await client.connect(new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], stderr: 'inherit' }));
+    } catch (error) {
+      return { error: error.message, close: () => client?.close().catch(() => {}) };
+    }
+    return {
+      list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
+      call: async (name, args, seconds) => {
+        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000 }) }; }
+        catch (error) { return { error: { message: error.message } }; }
+      },
+      stray: null,
+      close: () => client.close().catch(() => {}),
+    };
+  };
+
+  // An HTTP server, and the SDK's client at its endpoint: as a 2025 client (no negotiation) or
+  // pinned to 2026-07-28.
+  const httpSession = async (version) => {
+    const server = spawn(process.execPath, [PROGRAM, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'] });
+    process.on('exit', () => { try { server.kill(); } catch {} });
+    const stop = async () => { server.kill(); await new Promise((done) => (server.exitCode !== null ? done() : server.once('exit', done))); };
+    const up = await until(() => fetch(endpoint, { method: 'GET' }).then(() => true, () => false), 10000);
+    if (!up) return { error: `the server did not answer at ${endpoint}`, close: stop };
+    let client;
+    try {
+      const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
+      client = new Client({ name: 'fnet-play', version: '1' }, { versionNegotiation: { mode: version === MODERN ? { pin: version } : 'legacy' } });
+      await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
+    } catch (error) {
+      return { error: error.message, close: stop };
+    }
+    return {
+      list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
+      call: async (name, args, seconds) => {
+        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000 }) }; }
+        catch (error) { return { error: { message: error.message } }; }
+      },
+      stray: null,
+      close: async () => { await client.close().catch(() => {}); await stop(); },
+    };
+  };
+
+  const textOf = (result) => (result?.content || []).filter((part) => part.type === 'text').map((part) => part.text).join('');
+  const valueOf = (text) => { try { return JSON.parse(text); } catch { return text; } };
+
+  let failed = 0;
+  let unplayed = false;
+  for (const era of eras) {
+    if (eras.length > 1) console.log(`── protocol ${era} ──`);
+    const report = (ok, line, detail) => {
+      console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
+      if (!ok) {
+        failed += 1;
+        console.log(`        ${detail}`);
+      }
+    };
+
+    const session = await (transport === 'http' ? httpSession(era) : (era === MODERN ? modernSession(era) : legacySession(era)));
+    if (session.error) {
+      console.error(`The MCP server did not answer a ${era} client: ${session.error}`);
+      session.close();
+      unplayed = true;
+      continue;
+    }
+    const toolOf = async (name) => {
+      const { tools, error } = await session.list();
+      if (error) return { error: `tools/list failed: ${error}` };
+      const tool = tools.find((one) => one.name === name);
+      return tool ? { tool } : { error: `the server lists no tool named ${name}; it lists: ${tools.map((one) => one.name).join(', ') || 'none'}` };
+    };
+
+    // The last call: what it gave, read as JSON when its text is JSON.
+    let last = null;
+    for (const step of play.steps) {
+      if (step === null || typeof step !== 'object') {
+        report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "tools: [quote]"');
+      } else if ('tools' in step) {
+        const { tools, error } = await session.list();
+        const names = tools ? tools.map((one) => one.name) : null;
+        report(!error && isDeepStrictEqual(names, step.tools), `tools: ${JSON.stringify(step.tools)}`,
+          error ? `tools/list failed: ${error}` : `the server lists: ${JSON.stringify(names)}`);
+      } else if ('description' in step) {
+        const { tool, error } = await toolOf(step.of);
+        report(!error && tool.description === step.description, `description of ${step.of}: ${JSON.stringify(step.description)}`,
+          error || `the tool says: ${JSON.stringify(tool.description)}`);
+      } else if (['input', 'output', 'title', 'annotations'].some((key) => key in step)) {
+        // What tools/list says of a tool, under the name MCP gives it.
+        const key = ['input', 'output', 'title', 'annotations'].find((one) => one in step);
+        const field = { input: 'inputSchema', output: 'outputSchema', title: 'title', annotations: 'annotations' }[key];
+        const { tool, error } = await toolOf(step.of);
+        report(!error && isDeepStrictEqual(tool[field], step[key]), `${key} of ${step.of}: ${JSON.stringify(step[key])}`,
+          error || `it says: ${JSON.stringify(tool[field]) ?? 'nothing'}`);
+      } else if ('call' in step) {
+        const answer = await session.call(step.call, step.with || {}, Number(step.timeout) > 0 ? Number(step.timeout) : listTimeout);
+        last = answer;
+        report(!answer.error, `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}`,
+          `the server refused it: ${answer.error?.message}`);
+      } else if ('returns' in step) {
+        const result = last?.result;
+        const value = result && !result.isError ? valueOf(textOf(result)) : undefined;
+        report(!!result && !result.isError && isDeepStrictEqual(value, step.returns), `returns: ${JSON.stringify(step.returns)}`,
+          !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the call gave: ${JSON.stringify(value)}`)));
+      } else if ('structured' in step) {
+        const result = last?.result;
+        report(!!result && !result.isError && isDeepStrictEqual(result.structuredContent, step.structured), `structured: ${JSON.stringify(step.structured)}`,
+          !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the structured content: ${JSON.stringify(result.structuredContent) ?? 'none'}`)));
+      } else if ('refuses' in step) {
+        // An HTTP endpoint refuses a request from a host or a page it does not serve.
+        const said = step.refuses && typeof step.refuses === 'object' ? step.refuses : {};
+        if (transport !== 'http') {
+          report(false, `refuses: ${JSON.stringify(said)}`, 'refuses is a step of transport: http');
+        } else {
+          const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(said.origin ? { origin: said.origin } : {}), ...(said.host ? { host: said.host } : {}) };
+          const status = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) }).then((response) => response.status, (error) => error.message);
+          report(status === 403, `refuses: ${JSON.stringify(said)}`, `the endpoint answered ${status}`);
+        }
+      } else if ('fails' in step) {
+        const result = last?.result;
+        report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
+          !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
+      } else {
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, returns, structured, fails or refuses');
+      }
+    }
+
+    // Standard output of a stdio server carries only MCP messages; a client cannot read
+    // anything else. (The 2025 client sees every line; the SDK's client skips such lines.)
+    if (session.stray) {
+      report(session.stray.length === 0, 'standard output: MCP messages only',
+        `the server wrote ${session.stray.length} line(s) that are not MCP messages, which a client cannot read; the first: ${JSON.stringify(session.stray[0])}`);
+    }
+    await session.close();
+  }
+
+  console.log(failed ? `${failed} step(s) differ` : (unplayed ? 'Not every protocol could be played' : 'All steps as written'));
+  process.exit(unplayed ? 2 : (failed ? 1 : 0));
+}
+
+const { JSDOM } = await import('jsdom');
+
 
 // The command line program of the project, when the page needs its server.
 let server;

@@ -68,6 +68,10 @@ import httpBlock from './block/http/index.js';
 import which from './which.js';
 import fnetParseNpmPath from '@flownet/lib-parse-npm-path';
 import os from 'node:os';
+import Ajv from 'ajv';
+import Ajv2019 from 'ajv/dist/2019.js';
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
 // The top-level keys of a flows file that describe the file; every other key is a flow.
 const RESERVED_FLOW_KEYS = ['$meta', '$play', '$project', '$features', '$input', '$output', '$commands'];
 
@@ -328,6 +332,7 @@ class Builder {
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
       await initFeatures(this.#apiContext);
+      this.checkToolSchemas({ features: this.#atom.doc.features });
 
       if (project.runtime.type === 'bun')
         await initDependenciesBun(this.#apiContext);
@@ -1097,6 +1102,41 @@ class Builder {
 
     features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
     features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
+  }
+
+  /**
+   * Compiles the input and output schemas of the tools as the SDK v2 compiles them when the
+   * server starts, so that a schema it cannot compile stops the build with the name of its
+   * tool, instead of every request of the server failing (the SDK v1 listed any schema as it
+   * was written, and it is not checked for it). The engine is the one the SDK chooses: no
+   * $schema or 2020-12, Ajv2020; 2019-09, Ajv2019; draft-07 or draft-06, Ajv; any other
+   * dialect is refused.
+   * @param {Object} features - The features of the project, after initFeatures.
+   */
+  checkToolSchemas({ features }) {
+    if (features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk !== 2) return;
+    const engines = {};
+    const engineOf = (schema) => {
+      const dialect = typeof schema.$schema === 'string' ? schema.$schema.replace(/#$/, '') : undefined;
+      if (!dialect || /2020-12/.test(dialect)) return engines.v2020 ||= new Ajv2020({ strict: false, validateSchema: false, allErrors: true });
+      if (/2019-09/.test(dialect)) return engines.v2019 ||= new Ajv2019({ strict: false, validateSchema: false, allErrors: true });
+      if (/draft-0[67]/.test(dialect)) {
+        if (!engines.v7) { engines.v7 = new Ajv({ strict: false, validateFormats: true, validateSchema: false, allErrors: true, logger: false }); addFormats(engines.v7); }
+        return engines.v7;
+      }
+      throw new Error(`its $schema is ${schema.$schema}, a dialect the MCP SDK does not take (2020-12, 2019-09, draft-07 or draft-06)`);
+    };
+    for (const tool of features.mcp_tools || []) {
+      for (const [key, schema] of [['input', tool.input], ['output', tool.output]]) {
+        if (!schema) continue;
+        try {
+          engineOf(schema).compile(schema);
+        }
+        catch (error) {
+          throw new Error(`The ${key} schema of the tool '${tool.name}' (flow '${tool.flow}') cannot be compiled, so its MCP server could not start: ${error.message}`);
+        }
+      }
+    }
   }
 
   async findNodeFormTarget({ refNode, curNode }) {

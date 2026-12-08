@@ -1,0 +1,19 @@
+{# ============================================================================
+   MCP MODE (SDK v2) - TOOLS
+   ============================================================================
+   The one tool of the node: its function, with the input: of the project
+   file. The SDK checks the arguments against the input schema before the
+   function runs ("Input validation error"). The schema is compiled once.
+   ============================================================================ #}
+
+const mcpToolName = {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | dump | safe }};
+let mcpToolConfig;
+try {
+  mcpToolConfig = {
+    description: {{ (atom.doc.features.cli.mcp.tool.description or atom.doc.description or '') | dump | safe }},
+    inputSchema: fromJsonSchema(inputSchema)
+  };
+} catch (error) {
+  console.error(`The input schema of the project (input:) cannot be compiled: ${error?.message ?? error}`);
+  process.exit(1);
+}
