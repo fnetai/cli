@@ -99,6 +99,7 @@ examples were run with the Flownet CLI 1.28.0, in projects made with `fnode crea
 | `what-is-in-the-readme-of-a-published-package.md` | the parts of the package readme, and why its file is `README.md` |
 | `ship-files-that-are-not-code-with-the-build.md` | `features.copy`: SQL files, templates and data in `dist/` and in the package, and how the code finds them |
 | `bring-a-style-sheet-with-a-node.md` | `css: true`: the styles inside the code and into the page on load, under both runtimes |
+| `why-is-react-a-peer-dependency-of-a-node.md` | React in a node is a peer: one React on a page; emotion only beside MUI; `peer:` in the project file |
 
 ## The first node
 

@@ -126,6 +126,14 @@
       "{{dep.package}}":"{{dep.version}}" {% if not loop.last%},{%endif%}
     {% endfor%}
   }
+
+  {% if packagePeerDependencies and packagePeerDependencies.length > 0 %}
+  ,"peerDependencies": {
+    {% for dep in packagePeerDependencies %}
+      "{{dep.package}}":"{{dep.version}}" {% if not loop.last%},{%endif%}
+    {% endfor%}
+  }
+  {% endif %}
   
   {% if atom.doc.features.cli.enabled and atom.doc['npm::bin'] %}
     ,"bin":{
