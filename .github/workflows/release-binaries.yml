@@ -241,8 +241,20 @@ jobs:
           echo "@fnet/cli@${VERSION} is not on npm after 20 minutes"
           exit 1
 
+      # The registry is served from many caches: one that has the version can answer the wait
+      # above, and another that has not yet the install (ETARGET, v1.30.0). The install is tried
+      # again until a cache that has it answers.
       - name: Install
-        run: npm install -g @fnet/cli@${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          for i in $(seq 1 10); do
+            if npm install -g "@fnet/cli@${VERSION}"; then exit 0; fi
+            echo "npm could not install @fnet/cli@${VERSION} yet ($i/10)"
+            npm cache clean --force >/dev/null 2>&1 || true
+            sleep 30
+          done
+          exit 1
 
       - name: Verify install
         shell: bash
@@ -314,9 +326,17 @@ jobs:
           echo "@fnet/cli@${VERSION} is not on npm after 20 minutes"
           exit 1
 
+      # As for npm: the install is tried again until a cache that has the version answers.
       - name: Install
         shell: bash
-        run: bun install -g @fnet/cli@${{ steps.version.outputs.version }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          for i in $(seq 1 10); do
+            if bun install -g "@fnet/cli@${VERSION}"; then exit 0; fi
+            echo "bun could not install @fnet/cli@${VERSION} yet ($i/10)"
+            sleep 30
+          done
+          exit 1
 
       - name: Add bun bin to PATH
         shell: bash
