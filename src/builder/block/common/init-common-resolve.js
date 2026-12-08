@@ -3,6 +3,18 @@ import { warn, warnExtraKeys } from '../../report.js';
 export default async function initCommonResolve({ node, transformExpression }) {
   const transform = node.context.transform;
 
+  // wait: and signal: take a name. next is the name of a signal that names none, as before;
+  // wait: order-ready waits for signal: order-ready. A value that is not a name is not read.
+  for (const key of ['wait', 'signal']) {
+    if (!Reflect.has(transform, key)) continue;
+    const value = transform[key];
+    // A name is written as it is: v::x or e::... would be read as the text, so they are not names
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(value) || value.includes('::')) {
+      warn(`step ${node.indexKey} has ${key}: ${JSON.stringify(value)}, which is not the name of a signal, so it is not read. A name is written as it is (no v::, e:: ...). Write ${key}: next, or a name such as ${key}: order-ready.`);
+      delete transform[key];
+    }
+  }
+
   if (Reflect.has(transform, 'export'))
     transform.export = await transformExpression(transform.export);
 

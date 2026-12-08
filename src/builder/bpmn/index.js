@@ -444,6 +444,48 @@ function createVirtualNodes(context) {
   });
 }
 
+// SIGNALS: signal: <name> and wait: <name> of a step are BPMN signal events of that name.
+// After the step: an intermediate throw event for its signal, then an intermediate catch
+// event for its wait (a step signals, then waits). What went out of the step goes out of
+// the last of them. A step that has nothing to hand on does not wait, and gets no catch.
+function createSignalEvents(context) {
+  const { nodes } = context;
+  const steps = nodes.filter(node => !node.virtual && node.parent && node.context?.transform);
+  for (const node of steps) {
+    const { signal, wait } = node.context.transform;
+    // As the engine decides: a step waits when it hands something on (a next, a return, the
+    // end of a step that contains steps that the way on passes)
+    const handsOn = !!(node.context.next || node.context.transform.return || node.endIsPassed);
+    const events = [];
+    // raise sends no signal: nothing is drawn for one
+    if (typeof signal === 'string' && node.type !== 'raise') events.push({ bpmnType: 'bpmn:IntermediateThrowEvent', type: 'signal-throw', name: signal });
+    if (typeof wait === 'string' && handsOn) events.push({ bpmnType: 'bpmn:IntermediateCatchEvent', type: 'signal-catch', name: wait });
+    if (events.length === 0) continue;
+
+    let from = node;
+    const goesOut = { edges: node.bpmn.edges || [], outside: node.bpmn.outside || [] };
+    node.bpmn.edges = [];
+    node.bpmn.outside = [];
+    for (const event of events) {
+      const at = node.parent.childs.indexOf(from) + 1;
+      const v = createVirtualNode({
+        ...context,
+        parent: node.parent,
+        bpmnType: event.bpmnType,
+        type: event.type,
+        name: event.name,
+        location: at,
+        definitions: [{ type: 'bpmn:SignalEventDefinition', signal: event.name }]
+      });
+      from.bpmn.edges.push({ from: from.indexKey, to: v.indexKey, type: 'bpmn:SequenceFlow' });
+      from = v;
+    }
+    from.bpmn.edges = goesOut.edges.map(edge => ({ ...edge, from: from.indexKey }));
+    from.bpmn.outside = goesOut.outside.map(edge => ({ ...edge, from: from.indexKey }));
+    if (isLogEnabled('bpmn')) bpmnLogger.info(`[SIGNAL] ${node.indexKey}: ${events.map(e => `${e.type}(${e.name})`).join(' -> ')}`);
+  }
+}
+
 function createVirtualNode(context) {
   const { parent, nodes, nodeIndex, bpmnType, type, name, outside, location, definitions, attrs } = context;
 
@@ -528,6 +570,19 @@ function createFlowNodes(context) {
     if (child.bpmn.definitions) {
       const definitons = child.bpmn.definitions.map(m => {
         const temp = moddle.create(m.type);
+        // A signal of a name is one element of the definitions, found by every event of it
+        if (m.signal) {
+          const root = Object.values(elementIndex).find(w => w?.$type === 'bpmn:Definitions');
+          // One id for each name, and no two names on one id (order:ready, order_ready)
+          const id = `signal_${String(m.signal).replace(/[^A-Za-z0-9.-]/g, ch => `_x${ch.charCodeAt(0).toString(16)}_`)}`;
+          let signal = elementIndex[id];
+          if (!signal && root) {
+            signal = moddle.create('bpmn:Signal', { id, name: m.signal });
+            root.get('rootElements').push(signal);
+            elementIndex[id] = signal;
+          }
+          if (signal) temp.signalRef = signal;
+        }
         const attrKeys = Object.keys(m.attrs || {});
         attrKeys.forEach(attrKey => {
           temp.set(attrKey, m.attrs[attrKey]);
@@ -697,6 +752,7 @@ async function modelA(context) {
   initNodes({ nodes, nodeIndex, root });
 
   createVirtualNodes({ nodes, nodeIndex, root });
+  createSignalEvents({ nodes, nodeIndex, root });
 
   // const defaultDiagram = await loadBpmnFile('default');
   const defaultDiagram = undefined;
@@ -785,6 +841,7 @@ async function generateBpmnModelForSingleFlow(context) {
 
   initNodes({ nodes, nodeIndex, root: singleFlowRoot });
   createVirtualNodes({ nodes, nodeIndex, root: singleFlowRoot });
+  createSignalEvents({ nodes, nodeIndex, root: singleFlowRoot });
 
   const moddle = new BpmnModdle({
     atom: atomJson

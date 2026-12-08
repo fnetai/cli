@@ -54,6 +54,8 @@ queries:
   - "build warnings"
   - "one action per step"
   - "wait: next and signal: next"
+  - "wait: order-ready and signal: order-ready"
+  - "How do I give a signal a name?"
 
   # Imperative/task forms
   - "Write a flow"
@@ -673,8 +675,13 @@ Reference: `return/`.
   signal that comes while its steps still run counts, and the step goes on when they are
   done (`wait/04.yml`).
 - A step inside that returns, or jumps to a step outside, leaves without waiting.
-- A signal is given to every step with `wait: next` that waits at that moment, as a signal
-  is in BPMN: two steps that wait both go on (`wait/06.yml`).
+- `wait:` and `signal:` take a name: a step with `wait: food` waits for `signal: food` and
+  no other. `next` is the name of a signal that names none (`wait/10.yml`). In BPMN they are
+  signal events of that name. A name is letters, digits, `_`, `.`, `:` and `-`, written as
+  it is: a value with `::` (`v::name`, `e::...`) is not a name. Any other value is not read,
+  and the build says so.
+- A signal is given to every step that waits for its name at that moment, as a signal is in
+  BPMN: two steps that wait both go on (`wait/06.yml`).
 - It reaches one line of flows: the flow that gives it, the flows that called it, and the
   flows it called, also a flow called from a piece shown inside a form. A signal in `main`
   releases a step that waits in a flow it called, and the other way round (`wait/07.yml`).
@@ -682,7 +689,7 @@ Reference: `return/`.
   other (`wait/09.yml`). So are two requests of a server whose waiting steps are in a flow
   the handler calls; steps written inline in the handler are in the server's own flow, and
   a signal there reaches every request that waits in it.
-- A form that waits is moved on by a signal given in its own flow, as before (a time limit:
+- A form that waits is moved on by `signal: next` given in its own flow, as before (a time limit:
   a branch that sleeps, then signals); a signal from another flow of the line does not move
   it on. A step is not released by its own `signal:`; its `wait` comes after it.
 - A step that waits keeps its flow, and what the flow holds, while a flow that could signal
@@ -699,7 +706,8 @@ Reference: `return/`.
   first, which then never went on; each flow had its own place, so a signal did not cross a
   flow call; a signal that came while the work of a step ran let the flow go on at once; a
   step was released by its own signal; and a step
-  that contained a waiting step needed a second signal (fnetai/cli#38, #39).
+  that contained a waiting step needed a second signal; and only `next` was read, so a
+  name built and did nothing (fnetai/cli#38, #39).
 - Before 1.28.0 (fnetai/cli#34) a step that contains steps did not wait: next to `steps` the
   step was built as `wait` alone and its steps were not run; on `if`, `switch` and `try` the
   flow went on without waiting when a branch had run. Only an `if` or `switch` without
@@ -867,8 +875,6 @@ without the key.
 
 - A signal is not kept for later. Given before the waiting step begins to wait, it is
   lost, and the step waits for a signal that does not come: the program does not end.
-- `wait:` and `signal:` read the value `next` only. Any other value builds and does
-  nothing.
 
 **The command line.**
 

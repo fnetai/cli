@@ -1,0 +1,71 @@
+$meta:
+  subject: wait
+  tags:
+    - wait
+    - signal
+    - named signal
+    - BPMN signal
+  queries:
+    - "How do I give a signal a name?"
+    - "wait: order-ready and signal: order-ready"
+    - "Two kinds of signal in one flow"
+    - "Which steps does a named signal release?"
+  notes:
+    - |
+      wait: and signal: take a name. A step with wait: food waits for
+      signal: food, and no other; next is the name of a signal that names none.
+      In BPMN they are signal events with that name.
+    - |
+      Here the bar signals drinks at 100 ms and the kitchen signals food at
+      200 ms. Each waiter goes on with its own signal, so drinks are served
+      first though the food waiter waits first; the step that waits for next
+      goes on only with the last signal, which names none.
+    - |
+      Up to 1.28.0 only next was read: wait: food built and did nothing
+      (fnetai/cli#38).
+
+main:
+  steps:
+    - init:
+        assign:
+          - log: e::[]
+    - service:
+        parallel:
+          - food-waiter:
+              steps:
+                - hold:
+                    wait: food
+                - serve:
+                    assign:
+                      - log: e::[...v::log, 'food served']
+          - drinks-waiter:
+              steps:
+                - hold:
+                    wait: drinks
+                - serve:
+                    assign:
+                      - log: e::[...v::log, 'drinks served']
+          - host:
+              steps:
+                - hold:
+                    wait: next
+                - close:
+                    assign:
+                      - log: e::[...v::log, 'table closed']
+          - kitchen:
+              steps:
+                - cook:
+                    sleep: 200
+                    signal: food
+          - bar:
+              steps:
+                - pour:
+                    sleep: 100
+                    signal: drinks
+          - manager:
+              steps:
+                - done:
+                    sleep: 300
+                    signal: next
+    - finish:
+        return: v::log  # ["drinks served", "food served", "table closed"]

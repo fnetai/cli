@@ -75,7 +75,8 @@ export default class Workflow extends Object {
     {% endif %}
   }
 
-  {# THE STEPS THAT WAIT. A step with wait: next waits for a signal. A signal is given to
+  {# THE STEPS THAT WAIT. A step with wait: <name> waits for a signal of that name; next is
+     the name of a signal that names none. A signal is given to
      every step that waits for one at that moment, as a signal is in BPMN, within one line of
      flows: the flow that gives it, the flows that called it, and the flows it called that
      still run. A flow called twice at the same time is two lines: the signal of one does not
@@ -118,11 +119,14 @@ export default class Workflow extends Object {
     }
     {# A signal: the steps that wait for one now, in this line of flows. Taken out first, so
        that a step that begins to wait while these go on waits for the next one. #}
+    const name=context?.name ?? 'next';
     const now=[];
     for (const flow of [...this.#lineOf(this), ...this.#calledOf(this)]) {
       for (const wait of flow[WAITS] || []) {
         if (wait.flow===this && wait.key===context?.key) continue;
-        if (wait.forSignal || wait.flow===this) now.push(wait);
+        {# A step that waits for a signal of this name; a form of this flow, for the signal
+           that names none (next), as before. #}
+        if (wait.forSignal ? wait.name===name : (wait.flow===this && name==='next')) now.push(wait);
       }
     }
     for (const wait of now) this.stopWaiting(wait);
