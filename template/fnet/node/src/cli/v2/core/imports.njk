@@ -17,6 +17,10 @@ import { default as Engine } from '../default/{{atom.doc.features.cli_default_en
 {% if atom.doc.features.cli.extend===true %}
 import { default as runExtended } from '../../../cli/index.js';
 {% endif %}
+{# The flows that are tools of the MCP server: each runs from an entry of its own. #}
+{% if atom.doc.features.cli.mcp.enabled === true %}{% for tool in atom.doc.features.mcp_tools %}
+import { default as {{ tool.module }} } from '../default/{{ tool.entryFile }}';
+{% endfor %}{% endif %}
 
 {% elif atom.doc.features.project.format==='cjs' %}
 {# CJS Format #}
@@ -26,6 +30,9 @@ const { default: Engine } = require('../default/{{atom.doc.features.cli_default_
 {% if atom.doc.features.cli.extend===true %}
 const { default: runExtended } = require('../../../cli/index.js');
 {% endif %}
+{% if atom.doc.features.cli.mcp.enabled === true %}{% for tool in atom.doc.features.mcp_tools %}
+const { default: {{ tool.module }} } = require('../default/{{ tool.entryFile }}');
+{% endfor %}{% endif %}
 
 {% endif %}
 

@@ -1,0 +1,95 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - tools
+    - input-schema
+    - annotations
+  queries:
+    - How do I write the input schema of a flow that is an MCP tool?
+    - How do I name an MCP tool differently from its flow?
+    - How do I give an MCP tool a title?
+    - How do I tell an MCP client that a tool only reads?
+    - How do I give the arguments of a tool a description and a list of choices?
+  notes:
+    - |
+      tool: can be a map: name (the name of the flow when not given), title (a
+      name for people), description, input, output (mcp/04) and annotations.
+    - |
+      input is the JSON schema of the arguments, written by hand: the place
+      for what params cannot say, such as the description of each argument and
+      the values it can take (enum). It is listed as it is written; the params
+      of the flow still give the defaults when the flow runs.
+    - |
+      annotations are hints for the client, under the names MCP gives them:
+      readOnlyHint (it changes nothing), destructiveHint, idempotentHint (the
+      same call twice does no more than once), openWorldHint (it reaches
+      outside). They are listed as they are written.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [place_order, wait_time]
+    - title: Place an order
+      of: place_order
+    - input:
+        type: object
+        properties:
+          drink: { type: string, enum: [latte, cappuccino, tea], description: The drink }
+          size: { type: string, enum: [small, medium, large], default: medium }
+          name: { type: string, description: The name called out when the drink is ready }
+        required: [drink, name]
+      of: place_order
+    - annotations: { readOnlyHint: false, idempotentHint: false }
+      of: place_order
+    - annotations: { readOnlyHint: true }
+      of: wait_time
+    - call: place_order
+      with: { drink: latte, name: Ada }
+    - returns: { ticket: LATTE-M-ADA, drink: latte, size: medium, name: Ada }
+    - call: wait_time
+      with: { drink: tea, size: large }
+    - returns: { minutes: 4 }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask it through its MCP server (fnet cli --cli-mode mcp).
+
+order:
+  tool:
+    name: place_order
+    title: Place an order
+    description: Takes an order for one drink and gives it a ticket.
+    input:
+      type: object
+      properties:
+        drink: { type: string, enum: [latte, cappuccino, tea], description: The drink }
+        size: { type: string, enum: [small, medium, large], default: medium }
+        name: { type: string, description: The name called out when the drink is ready }
+      required: [drink, name]
+    annotations:
+      readOnlyHint: false
+      idempotentHint: false
+  params:
+    - drink
+    - size: medium
+    - name
+  steps:
+    - ticket:
+        return: "e::({ ticket: [v.drink, v.size[0], v.name].join('-').toUpperCase(), drink: v.drink, size: v.size, name: v.name })"
+
+timing:
+  tool:
+    name: wait_time
+    title: How long it takes
+    description: Says how many minutes a drink takes.
+    annotations:
+      readOnlyHint: true
+  params:
+    - drink: latte
+    - size: medium
+  steps:
+    - minutes:
+        return: "e::({ minutes: { latte: 3, cappuccino: 3, tea: 2 }[v.drink] + { small: 0, medium: 1, large: 2 }[v.size] })"
