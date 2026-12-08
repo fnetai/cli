@@ -167,9 +167,13 @@ const initPlugins = async (options) => {
   {% endif %}
 
   {# EXTERNAL #}
-  plugins.push(external({
-    includeDependencies: !options.browser
-  }));
+  {# An output for a browser takes everything in, peers included: a page has no package
+     manager to find React with. (The plugin leaves peers out whatever it is told.) #}
+  if (!options.browser) {
+    plugins.push(external({
+      includeDependencies: true
+    }));
+  }
 
   {# RESOLVE #}
   plugins.push(resolve({

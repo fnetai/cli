@@ -18,7 +18,6 @@ export default async function createPackageJson({ atom, context, packageDependen
     packageDependencies.splice(index, 1);
   });
 
-  // TODO: PEER DEPENDENCIES
   // REACT CHECK
   const reactDep = packageDependencies.find(w => w.package === "react");
   const reactDomDep = packageDependencies.find(w => w.package === "react-dom");
@@ -29,7 +28,10 @@ export default async function createPackageJson({ atom, context, packageDependen
     reactDomDep.version = reactDep.version;
 
   // EMOTION CHECK
-  if (reactDep && atom.doc.features.react_version >= 17) {
+  // What MUI asks for beside it. A project that uses emotion itself imports it, and it is
+  // found from its imports like any other package; one that styles with plain CSS gets none.
+  const usesMui = packageDependencies.some(w => w.package.startsWith('@mui/'));
+  if (reactDep && usesMui && atom.doc.features.react_version >= 17) {
     if (!packageDependencies.find(w => w.package === '@emotion/react'))
       packageDependencies.push({ package: "@emotion/react", version: "^11" });
     if (!packageDependencies.find(w => w.package === '@emotion/styled'))
@@ -101,10 +103,41 @@ export default async function createPackageJson({ atom, context, packageDependen
     dep.version = npmVersions.minorRange;
   }
 
+  // PEER DEPENDENCIES
+  // A node is used inside something else: React is the one of the page it lands on, not a
+  // copy of its own (two Reacts on one page break hooks). So in a node react and react-dom
+  // are peers, and stay in devDependencies for the node's own page and tests. A flow is the
+  // end of the chain and keeps them as dependencies. A dependency of the project file can
+  // say peer: true or peer: false; react-dom goes with react.
+  //
+  // The lists the rest of the build reads (packageDependencies: a deploy stores it, a flow
+  // that uses this node as a lib takes React from it) are left as they are; only what is
+  // written into package.json is sorted.
+  const isFlow = atom.type === 'workflow';
+  const saysOf = (name) => packageDependencies.filter(w => w.package === name).map(w => w.peer).find(peer => peer !== undefined);
+  const isPeer = (dep) => {
+    const name = dep.package === 'react-dom' ? 'react' : dep.package;
+    const said = saysOf(name) ?? (dep.package === 'react-dom' ? saysOf('react-dom') : undefined);
+    if (said !== undefined) return said === true;
+    return !isFlow && (dep.package === 'react' || dep.package === 'react-dom');
+  };
+
+  // One entry for each package: the first, which is the project file's when it names it
+  const written = [];
+  for (const dep of packageDependencies) if (!written.find(w => w.package === dep.package)) written.push(dep);
+
+  const dependenciesWritten = written.filter(dep => !isPeer(dep));
+  const packagePeerDependencies = written.filter(dep => isPeer(dep));
+  const devDependenciesWritten = [...packageDevDependencies];
+  for (const dep of packagePeerDependencies) {
+    if (!devDependenciesWritten.find(w => w.package === dep.package)) devDependenciesWritten.push({ ...dep });
+  }
+
   const templateContext = {
     atom: atom,
-    packageDependencies: packageDependencies,
-    packageDevDependencies: packageDevDependencies
+    packageDependencies: dependenciesWritten,
+    packageDevDependencies: devDependenciesWritten,
+    packagePeerDependencies: packagePeerDependencies
   }
 
   const templateDir = context.templateDir;
