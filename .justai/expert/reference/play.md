@@ -210,9 +210,12 @@ $play:
 | `structured: <value>` | what the last call gave as structured content |
 | `fails: "Error: ..."` | the last call ended with an error, and its text is this |
 
-A step that differs says what the server gave instead (`the server lists: ["quote"]`,
-`the call gave: ...`, `the call failed: ...`). `reference/mcp.md` covers the tools of a
-project.
+A call may take ten seconds; `timeout:` on the list, or on a `call` step, gives it more
+(in seconds). At the end the list checks that the server wrote only MCP messages on its
+standard output (`standard output: MCP messages only`): a line of anything else is what a
+client cannot read. A step that differs says what the server gave instead (`the server
+lists: ["quote"]`, `the call gave: ...`, `the call failed: ...`, `the server ended (exit code
+3)`). `reference/mcp.md` covers the tools of a project.
 
 ## A project whose page asks its own server
 

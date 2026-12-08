@@ -59,6 +59,9 @@ queries:
   - "and its output is an object"
   - "which is not read; a tool has name, title, description, input, output, annotations"
   - "Unknown CLI mode: mcp"
+  - "is a tool and has a form step"
+  - "the project file names the one tool of the project"
+  - "an MCP client fails on lines printed by print_steps"
 ---
 
 # The MCP server of a project
@@ -123,6 +126,11 @@ the call as its params, from an entry of its own. When any flow says `tool:`, th
 lists those flows, in the order of the flows file, and not the project; `main` is a tool only
 when it says so. A tool is a flow like any other: it calls the other flows of the file
 (`quote` calls `menu`), and `main` stays what `fnet cli` runs. Reference: `mcp/02.yml`.
+
+The flow the command line program runs (`cli`, else `main`) goes through `cli/index.js` when
+the project has one, in a call of its tool as in a run of the program. A project file that
+names the one tool of the project (`cli.mcp.tool`) while flows say `tool:` builds with a
+warning: the server lists the flows, not that tool.
 
 ### The input schema from the params
 
@@ -191,6 +199,8 @@ A client that reads only text reads the same value either way.
 ## Transports
 
 - **stdio** (when nothing is said): one JSON-RPC message per line on standard input and output.
+  Standard output carries only those messages: what the program would print there
+  (`print_steps`, a `console.log` of a step) goes to standard error.
 - **http**: `fnet cli --cli-mode mcp --mcp-transport http --cli-port 3000` serves the
   streamable HTTP transport at `/mcp` (`features.cli.mcp.path`), a server for each session.
 
@@ -218,13 +228,17 @@ is played so: `frun mcp`.
 
 A flow that is a tool starts when a client calls it, so its start event is a message start
 event named `tool: <name>`, and the diagram has one message element for each tool
-(`message_<name>`). `fnet build --bpmn` draws it; a flow that is not a tool keeps its plain
-start event.
+(`message_<name>`). A tool flow that a step of another flow calls is started both ways, so it
+has a plain start event too, the one a call activity needs (`menu` in `mcp/02.yml`).
+`fnet build --bpmn` draws it; a flow that is not a tool keeps its plain start event.
 
 ## Limits
 
-- **No page.** A tool runs in the program, so a form step in a tool flow has nowhere to show;
-  a flow that asks a person is not a tool yet.
+- **No page.** A tool runs in the program, so a form step in a tool flow has nowhere to show:
+  the build warns (`flow 'main' is a tool and has a form step`), and a call fails when it
+  reaches the form. A flow that asks a person is not a tool yet.
+- **A flow in a file of its own** (`src/<name>.yml`) is read when a step calls it; one that
+  says `tool:` and is called by none is not a tool.
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
 - **Tools only.** The server lists tools; prompts and resources are not written in a flow yet.
@@ -233,7 +247,9 @@ start event.
 ## Before
 
 Up to 1.29.0 the server had only the one tool of the project, whatever the flows file said;
-`tool:` on a flow was not read, and `fnet play` played only a page or a library. A project
+`tool:` on a flow was not read, and `fnet play` played only a page or a library. And the
+stdio server printed `print_steps` and the `console.log` of steps on standard output, among
+its messages, where a client cannot read them. A project
 whose flows do not say `tool:` builds the same server as before.
 
 ## Related

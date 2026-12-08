@@ -11,7 +11,7 @@
 // The tools: the flows of the project that say tool:, in the order of the flows file.
 const tools = [
 {% for tool in atom.doc.features.mcp_tools %}
-  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }} },
+  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and atom.doc.features.cli.extend === true) else 'false' }} },
 {% endfor %}
 ];
 
@@ -25,8 +25,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const tool = tools.find((one) => one.definition.name === request.params.name);
   if (!tool) throw new Error(`Tool not found: ${request.params.name}`);
   try {
-    const engine = new tool.Engine();
-    const result = await engine.run(request.params.arguments || {});
+    {% if atom.doc.features.cli.extend === true %}
+    // The flow the program runs goes through cli/index.js of the project, as its own runs do.
+    const result = tool.extended
+      ? await runExtended(request.params.arguments || {}, { Engine: tool.Engine })
+      : await new tool.Engine().run(request.params.arguments || {});
+    {% else %}
+    const result = await new tool.Engine().run(request.params.arguments || {});
+    {% endif %}
     if (tool.structured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
       return {
         content: [{ type: "text", text: `Error: the flow of ${tool.definition.name} returned ${JSON.stringify(result ?? null)}, and its output is an object` }],

@@ -244,6 +244,16 @@ function startOf(node) {
   return {};
 }
 
+// A tool flow that a step of another flow calls (call: <flow>) is started both ways: by the
+// call of a client, and by the call activity of that step, which in BPMN needs a plain start
+// event. It gets both.
+function isCalledFlow(node, nodes) {
+  if (!node.tool) return false;
+  return (nodes || []).some(other => other.type === 'call'
+    && (other.context?.lib?.type === 'subworkflow' || other.context?.lib?.type === 'workflow')
+    && other.context?.lib?.name === node.name);
+}
+
 function createVirtualNodes(context) {
   const { nodes, nodeIndex, root } = context;
 
@@ -397,6 +407,10 @@ function createVirtualNodes(context) {
           const vStartNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start", ...startOf(node) });
           const vSwitchNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:ExclusiveGateway", type: "switch" });
           vStartNode.bpmn.edges = [{ from: vStartNode.indexKey, to: vSwitchNode.indexKey, type: "bpmn:SequenceFlow" }];
+          if (isCalledFlow(node, nodes)) {
+            const vCalledStart = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start" });
+            vCalledStart.bpmn.edges = [{ from: vCalledStart.indexKey, to: vSwitchNode.indexKey, type: "bpmn:SequenceFlow" }];
+          }
           vSwitchNode.bpmn.edges = node.bpmn.starts.map(m => { return { ...m, from: vSwitchNode.indexKey } });
 
           const nextNode = vSwitchNode.bpmn.edges.find(w => w.next === true);
@@ -409,6 +423,10 @@ function createVirtualNodes(context) {
         else {
           const vStartNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start", ...startOf(node) });
           vStartNode.bpmn.edges.push({ from: vStartNode.indexKey, to: firstNode.indexKey, type: "bpmn:SequenceFlow" });
+          if (isCalledFlow(node, nodes)) {
+            const vCalledStart = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:StartEvent", type: "start" });
+            vCalledStart.bpmn.edges.push({ from: vCalledStart.indexKey, to: firstNode.indexKey, type: "bpmn:SequenceFlow" });
+          }
         }
       }
       else {

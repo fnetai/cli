@@ -34,6 +34,7 @@
 // talks to it over its standard input and output, as an MCP client such as an assistant does:
 //
 //   entry: mcp
+//   timeout: 10                                # seconds a call may take (also on a call step)
 //   steps:
 //     - tools: [quote]                         # the names of the tools the server lists, in order
 //     - description: "Prices an order."        # what a tool says it does ...
@@ -114,6 +115,9 @@ if (play.entry === 'mcp') {
 
   // One JSON-RPC message per line, each way (the stdio transport of MCP).
   const waiting = new Map();
+  const stray = [];
+  // How long a call may take: timeout: on the list or on the step, in seconds (10).
+  const listTimeout = Number(play.timeout) > 0 ? Number(play.timeout) : 10;
   let buffer = '';
   let lastId = 0;
   mcp.stdout.setEncoding('utf8');
@@ -125,7 +129,9 @@ if (play.entry === 'mcp') {
       buffer = buffer.slice(end + 1);
       if (!line) continue;
       let message;
-      try { message = JSON.parse(line); } catch { continue; }
+      // Standard output of a stdio server carries only MCP messages; a client cannot read
+      // anything else, so the list says it.
+      try { message = JSON.parse(line); } catch { stray.push(line); continue; }
       const done = waiting.get(message.id);
       if (done) { waiting.delete(message.id); done(message); }
     }
@@ -136,10 +142,10 @@ if (play.entry === 'mcp') {
     for (const done of waiting.values()) done({ error: { message: ended } });
     waiting.clear();
   });
-  const ask = (method, params) => new Promise((done) => {
+  const ask = (method, params, seconds = listTimeout) => new Promise((done) => {
     if (ended) return done({ error: { message: ended } });
     const id = ++lastId;
-    const timer = setTimeout(() => { waiting.delete(id); done({ error: { message: `no answer to ${method} in 10 seconds` } }); }, 10000);
+    const timer = setTimeout(() => { waiting.delete(id); done({ error: { message: `no answer to ${method} in ${seconds} seconds` } }); }, seconds * 1000);
     waiting.set(id, (message) => { clearTimeout(timer); done(message); });
     mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   });
@@ -196,7 +202,7 @@ if (play.entry === 'mcp') {
       report(!error && isDeepStrictEqual(tool[field], step[key]), `${key} of ${step.of}: ${JSON.stringify(step[key])}`,
         error || `it says: ${JSON.stringify(tool[field]) ?? 'nothing'}`);
     } else if ('call' in step) {
-      const answer = await ask('tools/call', { name: step.call, arguments: step.with || {} });
+      const answer = await ask('tools/call', { name: step.call, arguments: step.with || {} }, Number(step.timeout) > 0 ? Number(step.timeout) : listTimeout);
       last = answer;
       report(!answer.error, `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}`,
         `the server refused it: ${answer.error?.message}`);
@@ -218,6 +224,8 @@ if (play.entry === 'mcp') {
     }
   }
 
+  report(stray.length === 0, 'standard output: MCP messages only',
+    `the server wrote ${stray.length} line(s) that are not MCP messages, which a client cannot read; the first: ${JSON.stringify(stray[0])}`);
   mcp.kill();
   console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
   process.exit(failed ? 1 : 0);

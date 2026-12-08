@@ -1045,8 +1045,19 @@ class Builder {
         throw new Error(`The annotations of the tool of flow '${flow.name}' must be a map, such as readOnlyHint: true.`);
       }
 
+      // A tool runs in the program, without a page: a form step has nowhere to show.
+      const forms = [];
+      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(child.name); findForms(child); } };
+      findForms(flow);
+      if (forms.length) {
+        warn(`flow '${flow.name}' is a tool and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A tool runs in the program, without a page, so a call fails when it reaches the form.`);
+      }
+
       flow.tool = {
         flow: flow.name,
+        // The flow the command line program runs: with cli/index.js of the project, its
+        // calls go through it, as the program's own runs do.
+        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
         name,
         title: tool.title === undefined ? undefined : String(tool.title),
         description: tool.description === undefined ? '' : String(tool.description),
@@ -1070,6 +1081,11 @@ class Builder {
 
     features.mcp_tools = tools;
     if (tools.length === 0) return;
+
+    const project = features.cli?.mcp?.tool;
+    if (project !== undefined && project !== null) {
+      warn(`the project file names the one tool of the project (cli.mcp.tool), and ${tools.length > 1 ? 'flows say' : 'a flow says'} tool:, so the server lists the flows (${tools.map(tool => tool.name).join(', ')}) and not that tool. Say tool: on the flow it runs instead.`);
+    }
 
     const cli = features.cli;
     if (cli === false || cli?.enabled === false) {
