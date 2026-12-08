@@ -40,12 +40,15 @@
 //     - skills: [order]                        # the ids of its skills, in order
 //     - skill: { id: order, tags: [coffee] }   # what the card says of a skill
 //     - send: "A latte, please"                # a message: a text, or { text, data, skill, files,
-//       continue: true                         # background }; ... to the last task
+//       continue: true                         # background, stream }; ... to the last task
 //       refused: "The task ... is working ..." # ... and the agent refuses it, and says this
+//     - reported: [/order/size, /order/place]  # the steps a stream: true send showed, in order
 //     - cancel: true                           # cancel the last task
 //     - pause: 300                             # wait so many milliseconds
+//     - get: true                              # the last task as the agent has it now (GetTask)
 //     - state: completed                       # the state of the last task (input-required ...)
 //     - says: "Which size?"                    # the message of the agent in its status
+//     - history: ["A latte", "Which size?"]    # the texts of the history of the task, in order
 //     - schema: { required: [size] }           # the schema of the answer its question wants
 //     - answers: [{ size: large }]             # the answers the task was given, in order
 //     - artifact: { cup: latte }               # the artifact of the task: its data, or its text
@@ -468,6 +471,13 @@ if (play.entry === 'a2a') {
     const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', 'a2a-version': '1.0' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++lastId, method, params }) });
     return response.json();
   };
+  // A request whose answer is a stream (SSE): its events, until the agent ends it.
+  const streamed = async (method, params) => {
+    const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'a2a-version': '1.0' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++lastId, method, params }) });
+    const body = await response.text();
+    if (!(response.headers.get('content-type') || '').includes('text/event-stream')) return [JSON.parse(body)];
+    return body.split('\n\n').map((block) => block.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('')).filter(Boolean).map((data) => JSON.parse(data));
+  };
   const stateOf = (task) => String(task?.status?.state ?? '').replace(/^TASK_STATE_/, '').toLowerCase().replace(/_/g, '-');
   const textOf = (message) => (message?.parts || []).filter((part) => typeof part.text === 'string').map((part) => part.text).join('\n');
   const valueOfParts = (parts) => {
@@ -478,6 +488,8 @@ if (play.entry === 'a2a') {
   // The last task: what the last message made of it, or the error the agent answered with.
   let task = null;
   let refusal = null;
+  // The steps the last send showed (stream: true): the paths of its working statuses.
+  let reported = [];
   for (const step of play.steps) {
     if (step === null || typeof step !== 'object') {
       report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "send: hello"');
@@ -507,8 +519,25 @@ if (play.entry === 'a2a') {
         ...(said.skill !== undefined ? { metadata: { skill: said.skill } } : {}),
         ...(step.continue && task ? { taskId: task.id, contextId: task.contextId } : {})
       };
-      // background: true asks the agent to answer at once, while the task runs on.
-      const answer = await rpc('SendMessage', { message, ...(said.background ? { configuration: { returnImmediately: true } } : {}) });
+      // background: true asks the agent to answer at once, while the task runs on; stream: true
+      // takes its events as they come (SendStreamingMessage), and the task as the stream ends.
+      reported = [];
+      let answer;
+      if (said.stream) {
+        const events = await streamed('SendStreamingMessage', { message });
+        const failure = events.find((event) => event.error);
+        let id = null;
+        for (const event of events) {
+          const result = event.result || {};
+          const update = result.statusUpdate ?? result.status_update;
+          id = id ?? result.task?.id ?? update?.taskId ?? update?.task_id ?? null;
+          const path = update?.status?.message?.metadata?.step;
+          if (typeof path === 'string') reported.push(path);
+        }
+        answer = failure ? { error: failure.error } : (id ? { result: { task: (await rpc('GetTask', { id })).result } } : { error: { message: `the stream had no task: ${JSON.stringify(events)}` } });
+      } else {
+        answer = await rpc('SendMessage', { message, ...(said.background ? { configuration: { returnImmediately: true } } : {}) });
+      }
       refusal = answer.error ?? null;
       const line = `send: ${JSON.stringify(step.send)}${step.continue ? ' (to the last task)' : ''}`;
       if ('refused' in step) {
@@ -526,6 +555,18 @@ if (play.entry === 'a2a') {
     } else if ('pause' in step) {
       await sleep(Number(step.pause) || 0);
       console.log(`ok      pause: ${Number(step.pause) || 0} ms`);
+    } else if ('reported' in step) {
+      const want = Array.isArray(step.reported) ? step.reported : [step.reported];
+      report(isDeepStrictEqual(reported, want), `reported: ${JSON.stringify(want)}`, `the stream showed: ${JSON.stringify(reported)}`);
+    } else if ('get' in step) {
+      // GetTask: the last task as the agent has it now.
+      const answer = task ? await rpc('GetTask', { id: task.id }) : null;
+      if (answer?.result) task = answer.result;
+      report(!!answer?.result, 'get', !task ? 'no task' : `the agent refused it: ${answer?.error?.message}`);
+    } else if ('history' in step) {
+      // The history of the task: the text of each of its messages, in order.
+      const texts = (task?.history || []).map(textOf);
+      report(!!task && isDeepStrictEqual(texts, step.history), `history: ${JSON.stringify(step.history)}`, task ? `the history: ${JSON.stringify(texts)}` : 'no task');
     } else if ('state' in step) {
       report(!!task && stateOf(task) === step.state, `state: ${step.state}`, task ? `the task is ${stateOf(task)}` : 'no task');
     } else if ('says' in step) {
@@ -549,7 +590,7 @@ if (play.entry === 'a2a') {
       const code = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'GetTask', params: { id: 'none' } }) }).then((response) => response.status, (error) => error.message);
       report(code === 403, `refuses: ${JSON.stringify(said)}`, `the agent answered ${code}`);
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, cancel, pause, state, says, schema, answers, artifact or refuses');
+      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, reported, cancel, pause, get, state, says, history, schema, answers, artifact or refuses');
     }
   }
 

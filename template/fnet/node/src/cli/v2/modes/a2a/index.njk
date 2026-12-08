@@ -16,6 +16,10 @@
      schema of the answer as a data part). The answer is the next message to
      the task; the flow runs again from the start with the answers it has
      (kept in the metadata of the task), until it asks no more.
+   - Each step the flow starts is the status of its task: working, and the
+     step as its message (its path, such as /order/size; metadata.step). A
+     stream shows each one, GetTask the one the flow is at; the history of
+     the task keeps the messages of the conversation, not the steps.
    - The same guards as the MCP server: on a loopback address only local hosts
      and pages, and those the project file names (cli.a2a.hosts, origins).
    ============================================================================ #}
@@ -66,6 +70,19 @@ if (cliMode === 'a2a') {
   const schemaPart = (value) => ({ content: { $case: 'data', value }, metadata: undefined, filename: '', mediaType: 'application/schema+json' });
   const agentMessage = (ctx, parts) => ({ messageId: crypto.randomUUID(), contextId: ctx.contextId, taskId: ctx.taskId, role: Role.ROLE_AGENT, parts, metadata: undefined, extensions: [], referenceTaskIds: [] });
   const status = (state, message) => ({ state, message, timestamp: new Date().toISOString() });
+  // A step of a flow as the message of its status: the path of the step, as text and as
+  // metadata.step.
+  const stepMessage = (ctx, path) => ({ ...agentMessage(ctx, [textPart(path)]), metadata: { step: path } });
+  const isStep = (message) => message?.role === Role.ROLE_AGENT && typeof message?.metadata?.step === 'string';
+
+  // The tasks, kept in memory. The steps of a flow are the status of its task while it runs: the
+  // history of the task keeps the messages of the conversation (the SDK would add each status
+  // message to it).
+  class TaskStore extends InMemoryTaskStore {
+    async save(task, context) {
+      return super.save(task?.history?.some(isStep) ? { ...task, history: task.history.filter((message) => !isStep(message)) } : task, context);
+    }
+  }
 
   // A message as the params of a flow: the keys of its data parts holding objects, then its
   // texts (text), its files (files: name, mediaType, and url or the bytes in base64) and its
@@ -168,8 +185,15 @@ if (cliMode === 'a2a') {
         const params = paramsOf(started);
         log('skill', skill.card.id, JSON.stringify(params), known.length ? `(${known.length} answer(s))` : '');
         const { ask, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker });
-        // The engine of the flow, with the signal that stops it and the asker of its questions.
-        const Engine = class extends skill.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal, ask }); } };
+        // Each step the flow starts: the task is working, at that step. (A stopped flow starts
+        // no step; the flow left at a question is stopped before the question is published.)
+        const step = (path) => {
+          if (controller.signal.aborted) return;
+          bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_WORKING, stepMessage(ctx, path)), metadata: undefined }));
+        };
+        // The engine of the flow, with the signal that stops it, the asker of its questions and
+        // the hearer of its steps.
+        const Engine = class extends skill.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal, ask, step }); } };
         {% if atom.doc.features.cli.extend === true %}
         const run = skill.extended ? runExtended(params, { Engine }) : new Engine().run(params);
         {% else %}
@@ -221,7 +245,7 @@ if (cliMode === 'a2a') {
     }
   };
 
-  const requestHandler = new DefaultRequestHandler(card, new InMemoryTaskStore(), executor);
+  const requestHandler = new DefaultRequestHandler(card, new TaskStore(), executor);
   const rpc = new JsonRpcTransportHandler(requestHandler);
 
   // Who may reach the agent: on a loopback address local hosts and pages (against DNS

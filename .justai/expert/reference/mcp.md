@@ -329,6 +329,9 @@ Reference: `mcp/09.yml` (each step as progress, and a cancel in the middle of a 
 that no step starts after the cancel is seen by the 2025 stdio client of `fnet play`, which
 hears the progress of a call also after it is cancelled).
 
+A skill of the A2A agent of the project shows the same steps as the status of its task
+(`working`, the step as its message): `reference/a2a.md`.
+
 ## Transports
 
 - **stdio** (when nothing is said): one JSON-RPC message per line on standard input and output.
