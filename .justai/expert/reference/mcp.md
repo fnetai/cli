@@ -70,6 +70,9 @@ queries:
   - "elicitation input_required"
   - "Cannot request input (elicitation/create): the client did not declare the required capability"
   - "PROMPT_CANCELLED in a tool"
+  - "PROMPT_CHANGED"
+  - "is a tool and asks inside parallel"
+  - "cli.mcp.session_idle"
   - "Input validation error: Invalid arguments for tool"
   - "Output validation error: Invalid structured content for tool"
   - "Invalid Origin"
@@ -282,8 +285,22 @@ order:
 | `password`, `invisible`, `basicauth` | not asked: the step fails, as MCP keeps secrets out of its forms |
 | `sort`, `scale`, `survey`, `snippet`, `quiz` | not asked: the step fails (`PROMPT_NOT_ASKED`) |
 
-`initial` is the default of a field, and a field with one is not required. A question whose
-`initial` or `skip` is a function is asked without it. Reference: `mcp/07.yml`.
+A question is asked as `@fnet/prompt` asks it in a terminal:
+- **Names.** An unnamed question is `input`; in a list, `input_0`, `input_1` ...
+- **`initial`** is the default of a field, and a field with one is not required. A number as the
+  `initial` of a `select` is the index of its choice, as in a terminal.
+- **`skip: true`** is not asked; its key holds its `initial`, or an empty text.
+- **Functions.** `skip`, `initial` and `choices` written as functions (`e::function() { ... }`)
+  see the answers given before them in the step (`this.enquirer.answers`). A list with such a
+  question is asked one question at a time instead of as one form.
+- **`validate`.** An answer that does not pass is asked again, with what `validate` said above
+  the question; `result` is applied to the answer.
+- **The same each time.** A tool runs its flow again with each answer, so its questions have
+  to be the same each time: one that is not (its text changed) fails with `PROMPT_CHANGED`,
+  and an answer that no longer fits (choices made from the time) with `PROMPT_INVALID`.
+
+Reference: `mcp/07.yml` (a question only for what was not given, multiselect, confirm,
+decline), `mcp/08.yml` (several questions in one form, `validate`, unnamed questions).
 
 ## Transports
 
@@ -298,7 +315,9 @@ order:
     client is served in a session it opens with `initialize`, as the SDK v1 served it: an
     `Mcp-Session-Id`, its own stream with `GET`, `DELETE` to end it, and `404` for a session
     the server does not know. In a session the server can send it requests, such as the
-    questions of a tool. With the SDK v1 it is express, a server for each session.
+    questions of a tool. A session nobody asks for 30 minutes is closed
+    (`cli.mcp.session_idle`, in seconds). With the SDK v1 it is express, a server for each
+    session.
   - **Who may reach it** (SDK v2): on a loopback address (`127.0.0.1`, `localhost`, `::1`)
     only local hosts and pages; a request with another `Host` or `Origin` header gets `403`,
     against DNS rebinding. The project file names them for any address:
@@ -364,7 +383,8 @@ has a plain start event too, the one a call activity needs (`menu` in `mcp/02.ym
 - **Tools only.** The server lists tools; prompts and resources are not written in a flow yet.
 - **No progress yet.** A tool does not report its progress and is not cancelled mid-run yet.
 - **Questions run the flow again.** The steps before a question run again for each answer
-  (below); `parallel` branches that go on beside a question are left with the run.
+  (below), and so do the branches of a `parallel` beside a question; the build warns about a
+  question inside `parallel`.
 - **A node is one tool.** `tool:` is a key of a flow.
 
 ## Before

@@ -60,17 +60,27 @@ if (cliMode === 'mcp') {
     // such as the questions of a tool (elicitation/create).
     const handler = createMcpHandler(createMcpServer, { legacy: 'reject' });
     const legacySessions = new Map();
+    // A session nobody has asked for a while is closed (cli.mcp.session_idle, in seconds; 1800):
+    // a client that never ends its session does not keep it for the life of the server.
+    const sessionIdle = Number({{ (atom.doc.features.cli.mcp.session_idle or 1800) | dump | safe }}) * 1000;
+    const lastSeen = new Map();
+    setInterval(() => {
+      const now = Date.now();
+      for (const [id, transport] of legacySessions) {
+        if (now - (lastSeen.get(id) || 0) > sessionIdle) { legacySessions.delete(id); lastSeen.delete(id); transport.close().catch(() => {}); log('session idle, closed', id); }
+      }
+    }, Math.min(sessionIdle, 60000)).unref?.();
     const serveLegacy = async (request) => {
       const sessionId = request.headers.get('mcp-session-id');
       if (sessionId) {
         const session = legacySessions.get(sessionId);
-        if (session) return session.handleRequest(request);
+        if (session) { lastSeen.set(sessionId, Date.now()); return session.handleRequest(request); }
         return Response.json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null }, { status: 404 });
       }
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: () => crypto.randomUUID(),
-        onsessioninitialized: (id) => { legacySessions.set(id, transport); log('session', id); },
-        onsessionclosed: (id) => { legacySessions.delete(id); log('session closed', id); }
+        onsessioninitialized: (id) => { legacySessions.set(id, transport); lastSeen.set(id, Date.now()); log('session', id); },
+        onsessionclosed: (id) => { legacySessions.delete(id); lastSeen.delete(id); log('session closed', id); }
       });
       transport.onclose = () => { if (transport.sessionId) legacySessions.delete(transport.sessionId); };
       await createMcpServer().connect(transport);

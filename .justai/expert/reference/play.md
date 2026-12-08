@@ -281,4 +281,4 @@ project: it deletes its `play` folder and its command, and runs `fnet play`.
 Every form flow of `fnet-reference` in `fnetai/cli` has a list (`fnet/form/01.yml` to
 `38.yml`, `fnet/flow/05.yml` and `06.yml`), played with `fnet play --ftag form-01`. A
 project with four named lists and a server is `fnetai/damage-report`. The MCP servers of the `mcp`
-category (`fnet/mcp/01.yml` to `07.yml`) are played with `frun mcp`.
+category (`fnet/mcp/01.yml` to `08.yml`) are played with `frun mcp`.
