@@ -182,6 +182,8 @@ To see what a deploy would publish without publishing, set `dryRun: true` on the
 
 ## Related
 
+- `import-a-file-from-the-dist-of-a-package.md`: a node for a page that imports the CSS of
+  another package
 - `where-are-the-deploy-targets-of-a-project.md`
 - `what-is-the-project-file-fnode-yml-or-fnet-yml.md`
 - `update-the-files-of-an-existing-project.md`

@@ -73,9 +73,14 @@ The source stays JavaScript. The build makes the declarations from it.
      ".": {
        "import": { "types": "./dist/default/types/index.d.ts", "default": "./dist/default/esm/index.js" },
        "require": "./dist/default/cjs/index.cjs"
-     }
+     },
+     "./dist/*": "./dist/*",
+     "./package.json": "./package.json"
    }
    ```
+
+   The last two keys keep every file under `dist/` reachable by path (since 1.31.0; see
+   `import-a-file-from-the-dist-of-a-package.md`).
 
 Without `dts: true` none of this is written and `exports["."].import` is the path alone.
 

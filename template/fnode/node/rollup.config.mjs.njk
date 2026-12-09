@@ -363,6 +363,16 @@ const createConfigs = async () => {
             case 'MODULE_LEVEL_DIRECTIVE':
             case 'CIRCULAR_DEPENDENCY':
                 return;
+            {% if value.browser===true and (value.format==='iife' or value.format==='umd') and key!=='app' %}
+            {# A script for a page has nothing to give an import that was not found: Rollup
+               would leave it out and guess a global for it (a CSS file became index_css), and
+               the script would stop on load. The build stops instead. The page of app (a look
+               at the project during development) and an ES module output, whose host may still
+               resolve the import, only warn; so does an import that globals names. #}
+            case 'UNRESOLVED_IMPORT':
+                if ([{% for global in (value.globals or []) %}{{ global.key | dump | safe }},{% endfor %}].includes(warning.exporter)) return warn(warning);
+                throw new Error(`{{key}}: "${warning.exporter}" (imported by ${warning.id}) could not be found. A script for a page takes every import in: check the path, and the exports of the package it names. An import the page gives itself is named under external (with external_enabled: true) and globals of this output.`);
+            {% endif %}
             default:
                 warn(warning);
             }
