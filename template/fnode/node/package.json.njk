@@ -36,7 +36,11 @@
         "import":"./dist/default/esm/index.js",
         {% endif %}
         "require":"./dist/default/cjs/index.cjs"
-      }
+      },
+      {# What the package writes stays reachable: a CSS file or an IIFE under dist/ is
+         imported by path (pkg/dist/default/esm/index.css), as before there were exports. #}
+      "./dist/*":"./dist/*",
+      "./package.json":"./package.json"
   },
   {% else %}
     "main": "dist/default/esm/index.js",
@@ -58,7 +62,11 @@
         {% if atom.doc.features.runtime.type !== 'bun' %}
         ,"require":"./dist/default/cjs/index.cjs"
         {% endif %}
-      }
+      },
+      {# What the package writes stays reachable: a CSS file or an IIFE under dist/ is
+         imported by path (pkg/dist/default/esm/index.css), as before there were exports. #}
+      "./dist/*":"./dist/*",
+      "./package.json":"./package.json"
   },
   {% endif %}
   "flownet": {
