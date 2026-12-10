@@ -49,8 +49,8 @@ $play:
     - artifact: { drink: latte, size: large }
     # menu says steps: false: the stream shows the steps of the desk, none of the menu.
     - send: { text: What does it cost?, stream: true }
-    # (The step of a true if:: is named by its condition: fnetai/cli#113.)
-    - reported: [/desk/read, /desk/ask, /desk/menu, "/desk/menu/e::(v.wants || v.picked.wants) === 'menu'"]
+    # The branch of a true if:: is named then (fnetai/cli#113).
+    - reported: [/desk/read, /desk/ask, /desk/menu, /desk/menu/then]
     - state: completed
     - artifact: { latte: 4.5, cappuccino: 4, tea: 3 }
     # Words that do not: the desk asks, then the skill asks.

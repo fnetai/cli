@@ -70,14 +70,19 @@ const runAsking = async (run, ctx) => {
   // The count goes on from the round before (a call that asks runs its flow again): progress
   // only goes up for one call.
   let progressed = Number.isInteger(state.progressed) && state.progressed > 0 ? state.progressed : 0;
+  // The notifications go out in order, and all of them before the result: a client drops the
+  // progress of a call that has ended, so the last step would be lost.
+  let sent = Promise.resolve();
   const step = token === undefined ? undefined : (path) => {
-    ctx.mcpReq.notify({ method: 'notifications/progress', params: { progressToken: token, progress: ++progressed, message: path } }).catch(() => {});
+    const params = { progressToken: token, progress: ++progressed, message: path };
+    sent = sent.then(() => ctx.mcpReq.notify({ method: 'notifications/progress', params })).catch(() => {});
   };
 
   const running = run({ ask, signal: controller.signal, step }).then((value) => ({ value }));
   // A run that is left, and stopped later, ends with an error nobody waits for.
   running.catch(() => {});
   const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);
+  await sent;
   if (!outcome.question) return outcome;
   controller.abort();
   const { index, message, shown, requestedSchema } = outcome.question;

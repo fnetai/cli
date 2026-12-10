@@ -188,6 +188,18 @@ if (play.entry === 'mcp') {
   // person who declines or closes the question does), and keeps what it was asked (asked:).
   // A question with no answer left is cancelled.
   const answering = { answers: [], asked: [], reported: [] };
+  // The progress of a call is read where the server sends it, from the messages of the
+  // transport, not from onprogress: the SDK's client runs onprogress later and forgets the call
+  // when its result comes, so the last steps could be missing although the server sent them, in
+  // order, before the result. (onprogress is still given: it is what puts a progress token on
+  // the call.)
+  const hearProgress = (transport) => {
+    const handle = transport.onmessage;
+    transport.onmessage = (message, extra) => {
+      if (message?.method === 'notifications/progress') answering.reported.push(message.params?.message);
+      return handle?.(message, extra);
+    };
+  };
   const answerQuestion = (params) => {
     answering.asked.push(params?.message);
     const next = answering.answers.shift();
@@ -271,7 +283,9 @@ if (play.entry === 'mcp') {
       const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
       client = new Client({ name: 'fnet-play', version: '1' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: version } } });
       client.setRequestHandler('elicitation/create', async (request) => answerQuestion(request.params));
-      await client.connect(new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], stderr: 'inherit' }));
+      const transport = new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], stderr: 'inherit' });
+      await client.connect(transport);
+      hearProgress(transport);
     } catch (error) {
       return { error: error.message, close: () => client?.close().catch(() => {}) };
     }
@@ -281,7 +295,7 @@ if (play.entry === 'mcp') {
         const stop = new AbortController();
         let cancelled = false;
         const timer = cancelAfter === undefined ? null : setTimeout(() => { cancelled = true; stop.abort(new Error('cancelled by the play list')); }, cancelAfter);
-        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000, signal: stop.signal, onprogress: (progress) => answering.reported.push(progress?.message) }) }; }
+        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000, signal: stop.signal, onprogress: () => {} }) }; }
         catch (error) { return cancelled ? { cancelled: true } : { error: { message: error.message } }; }
         finally { if (timer) clearTimeout(timer); }
       },
@@ -303,7 +317,9 @@ if (play.entry === 'mcp') {
       const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
       client = new Client({ name: 'fnet-play', version: '1' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: version === MODERN ? { pin: version } : 'legacy' } });
       client.setRequestHandler('elicitation/create', async (request) => answerQuestion(request.params));
-      await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
+      const transport = new StreamableHTTPClientTransport(new URL(endpoint));
+      await client.connect(transport);
+      hearProgress(transport);
     } catch (error) {
       return { error: error.message, close: stop };
     }
@@ -313,7 +329,7 @@ if (play.entry === 'mcp') {
         const stop = new AbortController();
         let cancelled = false;
         const timer = cancelAfter === undefined ? null : setTimeout(() => { cancelled = true; stop.abort(new Error('cancelled by the play list')); }, cancelAfter);
-        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000, signal: stop.signal, onprogress: (progress) => answering.reported.push(progress?.message) }) }; }
+        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000, signal: stop.signal, onprogress: () => {} }) }; }
         catch (error) { return cancelled ? { cancelled: true } : { error: { message: error.message } }; }
         finally { if (timer) clearTimeout(timer); }
       },

@@ -105,6 +105,10 @@ async function init(api) {
   // Transform to switch structure
   node.definition.switch = [];
 
+  // The names of the branches in the path of a step: then, elseif-1, elseif-2, ... The else
+  // branch keeps the name of a default branch (default).
+  node.branchNames = blocks.map((block, index) => index === 0 && block.name.endsWith('_if') ? 'then' : `elseif-${index}`);
+
   for (const block of blocks) {
     node.definition.switch.push({
       condition: block.processor.statement,

@@ -18,7 +18,7 @@ async function init({ node, initNode }) {
   const loopAs = node.definition.for?.as;
   if (typeof loopAs !== 'string' || !/^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u.test(loopAs)) {
     const hint = node.definition.for && 'value' in node.definition.for ? ' (`value` is not a key of for)' : '';
-    throw new Error(`For step '${node.name}' requires 'as' with a name for the loop variable, such as 'as: item'${hint}`);
+    throw new Error(`For step ${stepPath(node)} requires 'as' with a name for the loop variable, such as 'as: item'${hint}`);
   }
 
   await initModules({ node, initNode, extra: false });

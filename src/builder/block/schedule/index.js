@@ -1,5 +1,6 @@
 import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
+import { stepPath } from '../../report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('schedule');
@@ -28,12 +29,12 @@ async function init({ node, initNode }) {
       enabled: scheduleConfig.enabled !== false  // Default to true
     };
   } else {
-    throw new Error(`Schedule step '${node.name}' requires a cron expression string or object`);
+    throw new Error(`Schedule step ${stepPath(node)} requires a cron expression string or object`);
   }
 
   // Validate cron expression
   if (!scheduleSettings.cron || typeof scheduleSettings.cron !== 'string') {
-    throw new Error(`Schedule step '${node.name}' requires a valid cron expression`);
+    throw new Error(`Schedule step ${stepPath(node)} requires a valid cron expression`);
   }
 
   // Store schedule configuration back to definition (normalized)
