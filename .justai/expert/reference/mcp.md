@@ -33,6 +33,8 @@ queries:
   - "How do I make an MCP resource template?"
   - "Can a flow be an MCP prompt?"
   - "What is prompt-template: on a flow?"
+  - "What is cli.mcp.resources?"
+  - "Can an agent read the flows or the BPMN of a project through MCP?"
   - "Where does the input schema of an MCP tool come from?"
   - "How do I write the input schema of a tool by hand?"
   - "How do I give an MCP tool an output schema and structured content?"
@@ -402,6 +404,42 @@ order:
 
 Reference: `mcp/10.yml` (two resources, a template, one that asks, one that is also a tool),
 played with `frun mcp-10`.
+
+## The resources of the project itself
+
+The MCP server of a flow project can also describe the project: what it is, what it takes, its
+flows and their diagram. An agent that meets the server then sees more than its tools
+(fnetai/cli#121). One line in the project file turns it on:
+
+```yaml
+features:
+  cli:
+    mcp:
+      resources: true            # or some of them: [readme, flows]
+```
+
+| Name | URI | Content |
+| --- | --- | --- |
+| `readme` | `flownet://<project>/readme` | the readme the build puts together (`readme.md`, `fnet/how-to.md`, the schemas), `text/markdown` |
+| `input` | `flownet://<project>/input` | the input schema of the project, the one the program checks its arguments against, `application/schema+json` |
+| `flows` | `flownet://<project>/flows` | the flows that are built, as they are written (an `if::` stays an `if::`; a flow with `enabled: false` is left out, and so is every key that starts with `$`, such as `$play`), with the flows a step calls from `src/`, `application/yaml` |
+| `bpmn` | `flownet://<project>/bpmn` | the BPMN diagram of the flows, as `fnet build --bpmn` draws it, `application/xml` |
+
+- **`<project>`** is the name of the project as a host name can be: in lower case, and with
+  any other character than a letter, a digit, `.` or `-` made `-` (`Café Probe_v2` is
+  `caf-probe-v2`).
+- **Written into the program.** The content is put into the program when it is built, so the
+  program reads no file to serve it, and a published package needs nothing more.
+- **Off unless it is asked for.** The flows and the diagram show how the project works, so the
+  server lists none of these until the project file says so.
+- **No readme, no `readme`.** A project without `readme.md` builds without that resource, and
+  the build says so.
+- **Its URIs are its own.** A `resource:` of a flow at one of the URIs the project serves
+  (or with its name, `project-readme` and so on) stops the build.
+- **What it needs.** It switches the MCP mode on, and needs the SDK v2 (the bun runtime). A node
+  project does not have it yet.
+
+Reference: `mcp/12.yml`, played with `frun mcp-12`.
 
 ## Prompts: a flow that writes a request
 
