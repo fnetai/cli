@@ -66,6 +66,8 @@ The client lists `cafe://menu`, and `cafe://orders/{id}` as a template. When it 
   are a blob; anything else is its JSON.
 - **It is a flow.** It can read files, call a node or another flow, and ask (`prompt:`): the
   client is asked, then reads again with the answer.
+- **Values for a variable.** `complete: { id: order-ids }` names a flow (or a list) that
+  gives the values of a variable while a client fills it in (`reference/mcp.md`, "Completion").
 - **One flow, both.** A flow can say `tool:` and `resource:`.
 - **Nothing else to write.** A resource switches the MCP mode on. It needs the bun runtime,
   which builds the server with the SDK v2.

@@ -94,3 +94,19 @@ for (const resource of projectResources) {
   }));
 }
 {% endif %}
+
+{% if atom.doc.features.mcp_completions and (atom.doc.features.mcp_completions.prompts.length > 0 or atom.doc.features.mcp_completions.resources.length > 0) %}
+// completion/complete, answered here for prompts and resource templates alike: the SDK reads
+// completion only from zod schemas, and the schemas of the prompts are JSON schemas.
+server.server.registerCapabilities({ completions: {} });
+server.server.setRequestHandler('completion/complete', async (request, ctx) => {
+  const { ref, argument, context } = request.params || {};
+  // A prompt or a resource the server does not have is an invalid reference, as MCP says.
+  if (ref?.type === 'ref/prompt' && !completablePrompts.has(ref.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Prompt ${ref.name} not found`);
+  if (ref?.type === 'ref/resource' && !completableResources.has(ref.uri)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Resource template ${ref.uri} not found`);
+  const table = ref?.type === 'ref/prompt' ? mcpCompletions.prompts[ref.name] : mcpCompletions.resources[ref?.uri];
+  const spec = table?.[argument?.name];
+  if (!spec) return { completion: { values: [], total: 0, hasMore: false } };
+  return completionOf(spec, argument.value, context?.arguments, ctx?.mcpReq?.signal);
+});
+{% endif %}

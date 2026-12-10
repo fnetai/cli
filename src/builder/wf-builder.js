@@ -105,6 +105,28 @@ const inputOfParams = (params) => {
   return { type: 'object', properties, ...(required.length ? { required } : {}) };
 };
 
+// What completes the arguments of a prompt or the variables of a resource template (fnetai/cli#121):
+// for each name, a list of values, or the name of a flow that gives them. Unknown names are
+// warned about and left out.
+const readComplete = ({ said, names, what, of }) => {
+  if (said === undefined || said === null) return {};
+  if (typeof said !== 'object' || Array.isArray(said)) {
+    warn(`${what} has complete: ${JSON.stringify(said)}, which is not read; complete is a map of a ${of} to its values (a list) or to the flow that gives them.`);
+    return {};
+  }
+  const complete = {};
+  for (const [name, value] of Object.entries(said)) {
+    if (!names.includes(name)) {
+      warn(`${what} completes '${name}', which is not one of its ${of}s (${names.join(', ') || 'none'}).`);
+      continue;
+    }
+    if (Array.isArray(value)) complete[name] = { values: value.map(String) };
+    else if (typeof value === 'string' && value) complete[name] = { flow: value };
+    else warn(`${what} completes '${name}' with ${JSON.stringify(value)}, which is not read; it is a list of values or the name of a flow.`);
+  }
+  return complete;
+};
+
 // What the build writes for `call: <name>` when nothing has that name: src/<name>.js.
 const EMPTY_FUNCTION = 'export default async (input)=>{\n}';
 
@@ -340,6 +362,7 @@ class Builder {
       this.initResources({ root, features: this.#atom.doc.features });
       readProjectResources({ features: this.#atom.doc.features, name: this.#atom.doc.name, kind: 'flow', taken: this.#atom.doc.features.mcp_resources || [] });
       this.initPromptTemplates({ root, features: this.#atom.doc.features });
+      this.initCompleters({ root, features: this.#atom.doc.features });
       this.initSkills({ root, features: this.#atom.doc.features, runtime: project.runtime.type });
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
@@ -1151,7 +1174,7 @@ class Builder {
    * @param {Object} features - The features of the project file.
    */
   initResources({ root, features }) {
-    const KEYS = ['uri', 'name', 'title', 'description', 'mimeType', 'annotations'];
+    const KEYS = ['uri', 'name', 'title', 'description', 'mimeType', 'annotations', 'complete'];
     const resources = [];
 
     for (const flow of root.childs) {
@@ -1219,12 +1242,16 @@ class Builder {
         warn(`flow '${flow.name}' is a resource and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A resource is read in the program, without a page, so a read fails when it reaches the form.`);
       }
 
+      // What completes the variables of the template (complete: { id: [..] | <flow> }).
+      const complete = readComplete({ said: resource.complete, names: variables, what: `the resource of flow '${flow.name}'`, of: 'variable' });
+
       flow.resource = {
         flow: flow.name,
         uri,
         template: variables.length > 0,
         variables,
         name,
+        complete,
         // The flow the command line program runs: with cli/index.js of the project, its reads
         // go through it, as the program's own runs (and the calls of its tool) do.
         entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
@@ -1255,6 +1282,55 @@ class Builder {
 
     features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
     features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
+  }
+
+  /**
+   * The completions of the MCP server (completion/complete, fnetai/cli#121): for each argument of
+   * a prompt and variable of a resource template that says complete:, its values, or the flow that
+   * gives them. A flow that gives values gets the entry of a flow that is offered.
+   * @param {Object} root - The tree of the flows.
+   * @param {Object} features - The features of the project file.
+   */
+  initCompleters({ root, features }) {
+    const completions = { prompts: [], resources: [] };
+    let completers = 0;
+    const resolve = (spec, where) => {
+      if (spec.values) return { values: spec.values };
+      const flow = root.childs.find(one => one.name === spec.flow);
+      if (!flow) throw new Error(`${where} is completed by the flow '${spec.flow}', and the flows file has no flow of that name.`);
+      if (!flow.completer) {
+        const shared = flow.tool || flow.resource || flow.promptTemplate;
+        flow.completer = {
+          flow: flow.name,
+          entryFile: shared?.entryFile || `tool_${flow.codeKey}.js`,
+          module: shared?.module || `Completer_${completers++}`,
+        };
+      }
+      return { module: flow.completer.module };
+    };
+    for (const prompt of features.mcp_prompts || []) {
+      for (const [argument, spec] of Object.entries(prompt.complete || {})) {
+        completions.prompts.push({ name: prompt.name, argument, ...resolve(spec, `The argument '${argument}' of the prompt '${prompt.name}'`) });
+      }
+    }
+    for (const resource of features.mcp_resources || []) {
+      if (!resource.template) continue;
+      for (const [variable, spec] of Object.entries(resource.complete || {})) {
+        completions.resources.push({ uri: resource.uri, variable, ...resolve(spec, `The variable '${variable}' of the resource ${resource.uri}`) });
+      }
+    }
+    // What a completion may name: every prompt, and every resource (a static one gives none).
+    completions.knownPrompts = (features.mcp_prompts || []).map(prompt => prompt.name);
+    completions.knownResources = (features.mcp_resources || []).map(resource => resource.uri);
+    features.mcp_completions = completions;
+    features.mcp_completers = root.childs.filter(flow => flow.completer).map(flow => flow.completer);
+    // A completing flow has nobody to answer a question or to show a form to.
+    for (const flow of root.childs.filter(one => one.completer)) {
+      const asking = [];
+      const find = (node) => { for (const child of node.childs || []) { if (child.type === 'form' || (child.type === 'call' && typeof child.definition?.call === 'string' && /^npm:@fnet\/prompt(@[^/]+)?$/.test(child.definition.call))) asking.push(stepPath(child)); find(child); } };
+      find(flow);
+      if (asking.length) warn(`flow '${flow.name}' completes values (complete:) and asks or shows a form (${asking.map(one => `'${one}'`).join(', ')}). A completion has nobody to answer: the step fails, and the client gets an error.`);
+    }
   }
 
   /**
@@ -1307,13 +1383,25 @@ class Builder {
         throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the prompt '${name}'; give one of them another name (prompt-template: name: ...).`);
       }
 
-      const described = prompt.arguments;
-      if (described !== undefined && (described === null || typeof described !== 'object' || Array.isArray(described))) {
+      const args = prompt.arguments;
+      if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
         throw new Error(`The arguments of the prompt-template of flow '${flow.name}' must be a map of a param to what it is, such as code: The code to review.`);
+      }
+      // An argument is what it is (a text), or { description, complete }.
+      const described = {};
+      const completing = {};
+      for (const [key, value] of Object.entries(args || {})) {
+        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+          if (value.description !== undefined) described[key] = value.description;
+          if (value.complete !== undefined) completing[key] = value.complete;
+          const other = Object.keys(value).filter(one => one !== 'description' && one !== 'complete');
+          if (other.length) warn(`the argument '${key}' of the prompt-template of flow '${flow.name}' has ${other.map(one => `'${one}'`).join(', ')}, which is not read; an argument has description and complete.`);
+        }
+        else described[key] = value;
       }
       // The arguments: the params of the flow, as texts.
       const params = inputOfParams(flow.definition.params);
-      const extra = Object.keys(described || {}).filter(key => !(key in params.properties));
+      const extra = Object.keys(args || {}).filter(key => !(key in params.properties));
       if (extra.length) {
         warn(`the prompt-template of flow '${flow.name}' describes ${extra.map(key => `'${key}'`).join(', ')}, which ${extra.length > 1 ? 'are not params' : 'is not a param'} of the flow; a prompt has the params of its flow as its arguments.`);
       }
@@ -1337,10 +1425,13 @@ class Builder {
         warn(`flow '${flow.name}' is a prompt-template and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A prompt is got in the program, without a page, so getting it fails when it reaches the form.`);
       }
 
+      const complete = readComplete({ said: Object.keys(completing).length ? completing : undefined, names: Object.keys(params.properties), what: `the prompt-template of flow '${flow.name}'`, of: 'argument' });
+
       const shared = flow.tool || flow.resource;
       flow.promptTemplate = {
         flow: flow.name,
         name,
+        complete,
         title: prompt.title === undefined ? undefined : String(prompt.title),
         description: prompt.description === undefined ? undefined : String(prompt.description),
         arguments: argumentsSchema,
@@ -1560,7 +1651,7 @@ class Builder {
     features.a2a_quiet_flows = [...skills.filter(skill => !skill.steps).map(skill => skill.flow), ...(desk && !desk.steps ? [desk.flow] : [])];
     // The entries the command line program imports: each offered flow once, a tool, a skill or
     // the front desk.
-    const offered = [...(features.mcp_tools || []), ...(features.mcp_resources || []), ...(features.mcp_prompts || []), ...skills, ...(desk ? [desk] : [])];
+    const offered = [...(features.mcp_tools || []), ...(features.mcp_resources || []), ...(features.mcp_prompts || []), ...(features.mcp_completers || []), ...skills, ...(desk ? [desk] : [])];
     features.offered_entries = offered.filter((one, index) => offered.findIndex(other => other.module === one.module) === index).map(one => ({ module: one.module, entryFile: one.entryFile }));
     if (skills.length === 0 && !desk) return;
     // Who the warnings below name: the skills, and the front desk.
@@ -1945,7 +2036,7 @@ class Builder {
       // A flow that is a tool of the MCP server: an entry that runs it, without a page.
       // A flow that is a tool of the MCP server or a skill of the A2A agent: one entry that runs
       // it for a client, without a page.
-      const offered = flow.tool || flow.resource || flow.promptTemplate || flow.skill || flow.agentDesk;
+      const offered = flow.tool || flow.resource || flow.promptTemplate || flow.completer || flow.skill || flow.agentDesk;
       if (offered) {
         const toolRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" }, tool: true }, "src/default/engine.js.njk");
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');

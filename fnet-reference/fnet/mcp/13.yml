@@ -1,0 +1,105 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - completion
+    - prompt-template
+    - resource
+    - agent
+  queries:
+    - Can the MCP server of a Flownet flow suggest values for an argument?
+    - How do I complete the arguments of an MCP prompt written as a flow?
+    - How do I complete the variable of an MCP resource template?
+    - What is complete on a prompt-template or a resource?
+  notes:
+    - |
+      complete: says what fills in an argument of a prompt (under arguments:,
+      as { description, complete }) or a variable of a resource template
+      (complete: under resource:). A client asks while a person or a model
+      types (completion/complete), and gets the values: it matters most
+      when a small model chooses.
+    - |
+      A list gives the values that start with what was typed, case ignored
+      (language). A text names a flow of the project: it runs with { value,
+      arguments } (arguments: what else was given already) and returns a list,
+      or { values, total, hasMore } (sizes, order-ids). At most 100 go out.
+    - |
+      With the SDK v2 (the bun runtime); the server declares completions.
+
+$play:
+  entry: mcp
+  steps:
+    - complete: { prompt: review, argument: language, value: py }
+    - values: [python]
+    - complete: { prompt: review, argument: language, value: "" }
+    - values: [javascript, python, rust]
+    - complete: { prompt: order, argument: size, value: "", arguments: { drink: tea } }
+    - values: [small]
+    - complete: { prompt: order, argument: size, value: l, arguments: { drink: latte } }
+    - values: [large]
+    - complete: { resource: "cafe://orders/{id}", argument: id, value: "4" }
+    - values: ["41", "42", "43"]
+    - complete: { prompt: review, argument: code, value: x }
+    - values: []
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its MCP server (fnet cli --cli-mode mcp).
+
+review:
+  prompt-template:
+    description: Reviews a piece of code in a language.
+    arguments:
+      code: The code to review
+      language:
+        description: The language of the code
+        complete: [javascript, python, rust]
+  params:
+    - code
+    - language: javascript
+  steps:
+    - write:
+        return: e::`Review this ${v.language} code:\n\n${v.code}`
+
+order:
+  prompt-template:
+    description: An order, in words.
+    arguments:
+      drink: The drink
+      size:
+        description: The size; tea comes in one.
+        complete: sizes
+  params:
+    - drink
+    - size: small
+  steps:
+    - say:
+        return: e::`I would like a ${v.size} ${v.drink}, please.`
+
+sizes:
+  params:
+    - value: ""
+    - arguments: {}
+  steps:
+    - pick:
+        return: "e::(v.arguments.drink === 'tea' ? ['small'] : ['small', 'large']).filter((one) => one.startsWith(v.value))"
+
+order-status:
+  resource:
+    uri: cafe://orders/{id}
+    description: The state of an order, by its number.
+    complete:
+      id: order-ids
+  params:
+    - id: ""
+  steps:
+    - find:
+        return: { id: e::v.id, state: ready }
+
+order-ids:
+  params:
+    - value: ""
+  steps:
+    - list:
+        return: "e::['41', '42', '43', '51'].filter((one) => one.startsWith(v.value))"

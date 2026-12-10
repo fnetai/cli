@@ -227,6 +227,8 @@ $play:
 | `arguments: [...]` with `of: <prompt>` | the arguments of the prompt: `{ name, required, description }` (description when it has one) |
 | `get: <prompt>` with `with: { ... }` | gets the prompt with these arguments; `answers:` on it answers its questions, and `asked:` after it says what it asked |
 | `messages: [...]` | the messages of the prompt got last: `{ role, text }` for a text, `{ role, content }` for other content |
+| `complete: { prompt, argument, value }` or `{ resource, argument, value }` | asks for completions of an argument of a prompt or a variable of a resource template (`arguments:` in it: the others given) |
+| `values: [...]` | the values of the completion asked last |
 
 A list of a server built with the SDK v2 is played twice, each time with a server of its own:
 as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinned to the
