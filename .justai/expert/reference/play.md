@@ -217,6 +217,12 @@ $play:
 | `structured: <value>` | what the last call gave as structured content |
 | `fails: "Error: ..."` | the last call ended with an error, and its text is this |
 | `refuses: { origin: ... }` or `{ host: ... }` | with `transport: http`: the endpoint refuses (403) a request from this page or host |
+| `resources: [...]` | the URIs `resources/list` gives, in order |
+| `templates: [...]` | the URI templates `resources/templates/list` gives, in order (quote one with braces: `["cafe://orders/{id}"]`) |
+| `read: <uri>` | reads the resource; `answers:` on it answers its questions, and `asked:` after it says what it asked |
+| `returns: <value>` after a `read` | the content of the resource: its text, read as JSON |
+| `mimeType: <type>` | the mimeType of the content of the resource read last |
+| `missing: true` | no resource has the URI read last (`Resource not found`) |
 
 A list of a server built with the SDK v2 is played twice, each time with a server of its own:
 as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinned to the

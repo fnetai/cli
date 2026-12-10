@@ -83,6 +83,12 @@
 //     - fails: "Error: no such item"           # the last call ended with an error, and said this
 //     - refuses: { origin: "https://x.example" }   # transport: http: the endpoint refuses (403) a
 //                                              # request from this page (origin) or host
+//     - resources: [cafe://menu]               # the URIs resources/list gives, in order
+//     - templates: ["cafe://orders/{id}"]      # the URI templates resources/templates/list gives
+//     - read: cafe://orders/42                 # read a resource; then:
+//     - returns: { id: "42" }                  #   its content: the text, read as JSON
+//     - mimeType: application/json             #   the mimeType of its content
+//     - missing: true                          #   no resource has that URI (not found)
 //
 // Without a name every list is played, each in a process of its own; with names, those.
 
@@ -269,6 +275,7 @@ if (play.entry === 'mcp') {
     return {
       list: async () => { const answer = await ask('tools/list', {}); return answer.error ? { error: answer.error.message } : { tools: answer.result.tools || [] }; },
       call: (name, args, seconds, cancelAfter) => ask('tools/call', { name, arguments: args }, seconds, cancelAfter),
+      request: (method, params) => ask(method, params),
       stray,
       close: () => mcp.kill(),
     };
@@ -291,6 +298,11 @@ if (play.entry === 'mcp') {
     }
     return {
       list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
+      // The other requests a list plays (resources), through the SDK's own client.
+      request: async (method, params) => {
+        const send = { 'resources/list': () => client.listResources(params), 'resources/templates/list': () => client.listResourceTemplates(params), 'resources/read': () => client.readResource(params) }[method];
+        try { return { result: await send() }; } catch (error) { return { error: { code: error.code, message: error.message } }; }
+      },
       call: async (name, args, seconds, cancelAfter) => {
         const stop = new AbortController();
         let cancelled = false;
@@ -325,6 +337,11 @@ if (play.entry === 'mcp') {
     }
     return {
       list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
+      // The other requests a list plays (resources), through the SDK's own client.
+      request: async (method, params) => {
+        const send = { 'resources/list': () => client.listResources(params), 'resources/templates/list': () => client.listResourceTemplates(params), 'resources/read': () => client.readResource(params) }[method];
+        try { return { result: await send() }; } catch (error) { return { error: { code: error.code, message: error.message } }; }
+      },
       call: async (name, args, seconds, cancelAfter) => {
         const stop = new AbortController();
         let cancelled = false;
@@ -388,6 +405,29 @@ if (play.entry === 'mcp') {
         const { tool, error } = await toolOf(step.of);
         report(!error && isDeepStrictEqual(tool[field], step[key]), `${key} of ${step.of}: ${JSON.stringify(step[key])}`,
           error || `it says: ${JSON.stringify(tool[field]) ?? 'nothing'}`);
+      } else if ('resources' in step || 'templates' in step) {
+        // What resources/list (the URIs) or resources/templates/list (the URI templates) says.
+        const key = 'resources' in step ? 'resources' : 'templates';
+        const answer = await session.request(key === 'resources' ? 'resources/list' : 'resources/templates/list', {});
+        const got = answer.error ? null : (key === 'resources' ? (answer.result.resources || []).map((one) => one.uri) : (answer.result.resourceTemplates || []).map((one) => one.uriTemplate));
+        report(!answer.error && isDeepStrictEqual(got, step[key]), `${key}: ${JSON.stringify(step[key])}`,
+          answer.error ? `the server refused it: ${answer.error.message}` : `the server lists: ${JSON.stringify(got)}`);
+      } else if ('read' in step) {
+        // A read of a resource: returns, mimeType or missing look at it.
+        answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
+        answering.asked = [];
+        const answer = await session.request('resources/read', { uri: step.read });
+        last = { read: step.read, ...answer };
+        console.log(`ok      read: ${step.read}`);
+      } else if ('mimeType' in step) {
+        const content = last?.read ? last.result?.contents?.[0] : undefined;
+        report(!!content && content.mimeType === step.mimeType, `mimeType: ${step.mimeType}`,
+          !last?.read ? 'no resource was read' : (last.error ? `the read was refused: ${last.error.message}` : `the content is ${content?.mimeType ?? 'without one'}`));
+      } else if ('missing' in step) {
+        // A URI that matches no resource: the server says the resource is not found.
+        const missing = !!last?.read && !!last.error && /not found/i.test(last.error.message || '');
+        report(missing === (step.missing !== false), `missing: ${step.missing !== false}`,
+          !last?.read ? 'no resource was read' : (last.error ? `the read was refused: ${last.error.message}` : 'the resource was read'));
       } else if ('call' in step) {
         answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
         answering.asked = [];
@@ -398,6 +438,12 @@ if (play.entry === 'mcp') {
         const line = `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}${cancelAfter !== undefined ? `, cancelled after ${cancelAfter} ms` : ''}`;
         if (cancelAfter !== undefined) report(answer.cancelled === true, line, answer.error ? `the server refused it: ${answer.error.message}` : 'the call ended before it was cancelled');
         else report(!answer.error, line, `the server refused it: ${answer.error?.message}`);
+      } else if ('returns' in step && last?.read) {
+        // The content of the resource read last: a text, read as JSON when it is JSON.
+        const content = last.result?.contents?.[0];
+        const value = content ? (content.text !== undefined ? valueOf(content.text) : content.blob) : undefined;
+        report(!last.error && isDeepStrictEqual(value, step.returns), `returns: ${JSON.stringify(step.returns)}`,
+          last.error ? `the read was refused: ${last.error.message}` : `the resource gave: ${JSON.stringify(value)}`);
       } else if ('returns' in step) {
         const result = last?.result;
         const value = result && !result.isError ? valueOf(textOf(result)) : undefined;
@@ -434,7 +480,7 @@ if (play.entry === 'mcp') {
         report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
       } else {
-        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails or refuses');
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, refuses, resources, templates, read, mimeType or missing');
       }
     }
 

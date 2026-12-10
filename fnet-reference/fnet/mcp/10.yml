@@ -1,0 +1,110 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - resource
+    - resource-template
+    - agent
+  queries:
+    - Can a Flownet flow be an MCP resource?
+    - How do I give an MCP client something to read, written as a flow?
+    - What is resource on a flow?
+    - How do I make an MCP resource template with a variable in its URI?
+    - What does an MCP client get when it reads a resource of a flow?
+  notes:
+    - |
+      A flow that says resource: is a resource of the MCP server of the
+      project, addressed by its URI. A client that reads it runs the flow, and
+      what the flow returns is the content: a text as it is (text/plain), bytes
+      as a blob, anything else as its JSON (application/json). mimeType says
+      what it is when that is something else (here text/markdown).
+    - |
+      A URI with variables is a template (cafe://orders/{id}): it is listed
+      apart (resources/templates/list), and each variable is a param of the
+      flow. A URI that matches no resource gives "resource not found".
+    - |
+      A prompt: step in a resource asks the client, as in a tool (mcp/07):
+      the read answers that it needs input, the client asks and reads again
+      with the answer (a 2025 client gets elicitation/create). greeting asks
+      for a name.
+    - |
+      A flow can be a resource and a tool at once (menu). A resource switches
+      the MCP mode on, as a tool does; the server is built with the SDK v2
+      (the bun runtime).
+
+$play:
+  entry: mcp
+  steps:
+    - resources: [cafe://menu, cafe://about, cafe://greeting]
+    - templates: ["cafe://orders/{id}"]
+    - read: cafe://menu
+    - mimeType: application/json
+    - returns: { latte: 4.5, cappuccino: 4, tea: 3 }
+    - read: cafe://about
+    - mimeType: text/markdown
+    - returns: "# The café counter\n\nOpen every day from eight."
+    - read: cafe://orders/42
+    - returns: { id: "42", drink: latte, state: ready }
+    - read: cafe://orders/7
+    - returns: { id: "7", drink: tea, state: brewing }
+    - read: cafe://greeting
+      answers: [{ name: Ada }]
+    - asked: [What is your name?]
+    - returns: Hello, Ada!
+    - read: cafe://nothing
+    - missing: true
+    - tools: [menu]
+    - call: menu
+    - returns: { latte: 4.5, cappuccino: 4, tea: 3 }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; read it through its MCP server (fnet cli --cli-mode mcp).
+
+menu:
+  tool: The menu, with prices.
+  resource:
+    uri: cafe://menu
+    title: The menu
+    description: The drinks of the counter, with prices.
+  steps:
+    - list:
+        return: { latte: 4.5, cappuccino: 4, tea: 3 }
+
+about:
+  resource:
+    uri: cafe://about
+    description: What the counter is, and when it is open.
+    mimeType: text/markdown
+  steps:
+    - write:
+        return: "# The café counter\n\nOpen every day from eight."
+
+order:
+  resource:
+    uri: cafe://orders/{id}
+    title: An order
+    description: The state of an order, by its number.
+  params:
+    - id: ""
+  steps:
+    - find:
+        return:
+          id: e::v.id
+          drink: "e::v.id === '42' ? 'latte' : 'tea'"
+          state: "e::v.id === '42' ? 'ready' : 'brewing'"
+
+greeting:
+  resource:
+    uri: cafe://greeting
+    description: A greeting for the one who reads it; asks for a name.
+  steps:
+    - ask:
+        prompt:
+          type: input
+          name: name
+          message: What is your name?
+        result: said
+    - greet:
+        return: e::'Hello, ' + v.said.name + '!'
