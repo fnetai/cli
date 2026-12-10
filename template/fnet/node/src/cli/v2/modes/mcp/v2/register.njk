@@ -58,7 +58,13 @@ for (const resource of mcpResources) {
     return { contents: contentsOf(uri.href, outcome.value, resource.metadata.mimeType) };
   };
   if (resource.template) {
-    server.registerResource(resource.name, new ResourceTemplate(resource.uri, { list: undefined }), resource.metadata, (uri, variables, ctx) => read(uri, variables, ctx));
+    // The variables come as they stand in the URI: they are decoded, so that the flow gets the
+    // value a list or a completion gave ("a b", not "a%20b").
+    const decoded = (variables) => Object.fromEntries(Object.entries(variables || {}).map(([key, value]) => {
+      const decode = (one) => { try { return decodeURIComponent(one); } catch { return one; } };
+      return [key, Array.isArray(value) ? value.map(decode) : decode(value)];
+    }));
+    server.registerResource(resource.name, new ResourceTemplate(resource.uri, { list: resource.List ? (ctx) => listOf(resource, ctx?.mcpReq?.signal) : undefined }), resource.metadata, (uri, variables, ctx) => read(uri, decoded(variables), ctx));
   } else {
     server.registerResource(resource.name, resource.uri, resource.metadata, (uri, ctx) => read(uri, {}, ctx));
   }
