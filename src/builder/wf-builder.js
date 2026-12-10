@@ -1175,7 +1175,7 @@ class Builder {
    * @param {Object} features - The features of the project file.
    */
   initResources({ root, features }) {
-    const KEYS = ['uri', 'name', 'title', 'description', 'mimeType', 'annotations', 'complete', 'list'];
+    const KEYS = ['uri', 'name', 'title', 'description', 'mimeType', 'annotations', 'complete', 'list', 'updates'];
     const resources = [];
 
     for (const flow of root.childs) {
@@ -1254,6 +1254,28 @@ class Builder {
         else list = resource.list;
       }
 
+      // When the resource changes, for those who subscribe (updates: { every, watch }).
+      let updates;
+      if (resource.updates !== undefined && resource.updates !== null) {
+        const said = resource.updates;
+        if (typeof said !== 'object' || Array.isArray(said)) {
+          warn(`the resource of flow '${flow.name}' has updates: ${JSON.stringify(said)}, which is not read; updates is a map of every (seconds) and watch (a file or a folder).`);
+        } else {
+          const other = Object.keys(said).filter(key => key !== 'every' && key !== 'watch');
+          if (other.length) warn(`the updates of the resource of flow '${flow.name}' have ${other.map(key => `'${key}'`).join(', ')}, which is not read; updates has every and watch.`);
+          // A number of seconds, from a tenth of a second to the longest a timer takes (about 24 days).
+          const every = said.every === undefined ? undefined : (typeof said.every === 'number' || (typeof said.every === 'string' && said.every.trim() !== '') ? Number(said.every) : NaN);
+          const fits = every >= 0.1 && every <= 2147483;
+          if (said.every !== undefined && !fits) warn(`the updates of the resource of flow '${flow.name}' have every: ${JSON.stringify(said.every)}; every is a number of seconds from 0.1 to 2147483, so it is not read.`);
+          let watch = said.watch === undefined ? [] : (Array.isArray(said.watch) ? said.watch : [said.watch]).filter(one => typeof one === 'string' && one);
+          if (watch.length && variables.length) {
+            warn(`the resource of flow '${flow.name}' watches ${watch.join(', ')}, and ${uri} is a template: a change of a file cannot say which of its resources changed, so watch is not read here (every is).`);
+            watch = [];
+          }
+          if (fits || watch.length) updates = { ...(fits ? { every } : {}), ...(watch.length ? { watch } : {}) };
+        }
+      }
+
       flow.resource = {
         flow: flow.name,
         uri,
@@ -1262,6 +1284,7 @@ class Builder {
         name,
         complete,
         list,
+        updates,
         // The flow the command line program runs: with cli/index.js of the project, its reads
         // go through it, as the program's own runs (and the calls of its tool) do.
         entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
@@ -1396,8 +1419,10 @@ class Builder {
         any = true;
       }
     }
-    // The server declares that it takes subscriptions only when something tells of changes.
-    features.mcp_subscriptions = any;
+    // The server declares that it takes subscriptions only when something tells of changes: a
+    // tool that says changes:, or a resource that says updates:.
+    features.mcp_updates = resources.some(resource => resource.updates);
+    features.mcp_subscriptions = any || features.mcp_updates;
   }
 
   /**

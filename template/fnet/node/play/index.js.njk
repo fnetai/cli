@@ -100,6 +100,7 @@
 //     - subscribe: cafe://orders/42            # subscribe to a resource (2026: a listen stream)
 //     - updated: [cafe://orders/42]            # what the server said changed since the last call
 //     - listChanged: true                      # the server said the list of resources changed
+//     - write: { file: ../notes/today.md, text: "..." }   # write a file (a resource may watch it)
 //
 // Without a name every list is played, each in a process of its own; with names, those.
 
@@ -111,10 +112,10 @@ const MCP_PATH = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
 const MCP_SDK = {{ (atom.doc.features.cli.mcp.sdk or 0) if atom.doc.features.cli.mcp.enabled === true else 0 }};
 const PROGRAM = {% if atom.doc.features.cli.enabled %}{{ atom.doc.features.cli.output.file | dump | safe }}{% else %}null{% endif %};
 {% raw %}
-import { readFileSync, mkdtempSync, readdirSync } from 'node:fs';
+import { readFileSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { resolve, join, relative } from 'node:path';
+import { resolve, join, relative, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -474,13 +475,25 @@ if (play.entry === 'mcp') {
       } else if ('subscribe' in step) {
         // A subscription to a resource: what changes it is told by updated (and listChanged).
         const answer = await session.subscribe(step.subscribe);
+        answering.updated = [];
+        answering.listChanged = 0;
         report(!answer.error, `subscribe: ${step.subscribe}`, `the server refused it: ${answer.error?.message}`);
+      } else if ('write' in step) {
+        // A file written (a resource that watches it is told): the path from where the program runs.
+        const { file, text } = step.write || {};
+        if (typeof file !== 'string' || !file) { report(false, `write: ${JSON.stringify(step.write)}`, 'write needs a file'); continue; }
+        try {
+          mkdirSync(dirname(resolve(String(file))), { recursive: true });
+          writeFileSync(resolve(String(file)), String(text ?? ''));
+          console.log(`ok      write: ${file}`);
+        } catch (error) { report(false, `write: ${file}`, error.message); }
       } else if ('updated' in step) {
-        // The resources the server said changed since the last call, in any order (they may come
-        // over more than one stream, and take a moment).
-        const want = Array.isArray(step.updated) ? step.updated : [step.updated];
-        await until(() => answering.updated.length >= want.length, 3000);
-        report(isDeepStrictEqual([...answering.updated].sort(), [...want].sort()), `updated: ${JSON.stringify(want)}`, `the server said: ${JSON.stringify(answering.updated)}`);
+        // The resources the server said changed since the last call or subscription, each once, in
+        // any order (they may come over more than one stream, more than once, and take a moment).
+        const want = [...new Set(Array.isArray(step.updated) ? step.updated : [step.updated])].sort();
+        const heard = () => [...new Set(answering.updated)].sort();
+        await until(() => want.every((uri) => heard().includes(uri)), Number(step.within) > 0 ? Number(step.within) : 3000);
+        report(isDeepStrictEqual(heard(), want), `updated: ${JSON.stringify(want)}`, `the server said: ${JSON.stringify(heard())}`);
       } else if ('listChanged' in step) {
         const want = step.listChanged !== false;
         if (want) await until(() => answering.listChanged > 0, 3000);
@@ -567,7 +580,7 @@ if (play.entry === 'mcp') {
         report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
       } else {
-        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete, values, subscribe, updated or listChanged');
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete, values, subscribe, updated, listChanged or write');
       }
     }
 

@@ -1,0 +1,67 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - subscription
+    - resource
+    - updates
+    - watch
+    - agent
+  queries:
+    - How does a Flownet resource tell subscribers that it changed by itself?
+    - What is updates on a resource?
+    - How do I make an MCP resource that is read again at a pace?
+    - How do I tell MCP clients when a file a resource is made of changes?
+  notes:
+    - |
+      updates: on a resource says when it changes, for those who subscribe.
+      every: <seconds> reads it again at that pace and tells when what it
+      gives differs (clock). For a template, the server reads the resources
+      it can name: the items of its list:, and the URIs a 2025 client
+      subscribed to; a list that changed is told too.
+    - |
+      watch: <file or folder> (a resource with a URI without variables)
+      tells when the file changes (notes). A path is read from where the
+      program runs: in .workspace, the project is ../. A file that is not
+      there yet is waited for in its folder.
+    - |
+      A resource read again does not ask. The server declares subscriptions
+      when a resource says updates: (or a tool says changes:). With the SDK
+      v2 (the bun runtime).
+
+$play:
+  entry: mcp
+  steps:
+    - subscribe: notes://today
+    - write: { file: play-notes/today.md, text: "Buy beans." }
+    - updated: [notes://today]
+    - read: notes://today
+    - returns: Notes are kept in play-notes/today.md.
+    - subscribe: clock://now
+    - updated: [clock://now]
+      within: 4000
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its MCP server (fnet cli --cli-mode mcp).
+
+clock:
+  resource:
+    uri: clock://now
+    description: The time, to the second.
+    updates:
+      every: 1
+  steps:
+    - now:
+        return: e::new Date().toISOString().slice(0, 19)
+
+notes:
+  resource:
+    uri: notes://today
+    description: Today's notes.
+    updates:
+      watch: play-notes/today.md
+  steps:
+    - say:
+        return: Notes are kept in play-notes/today.md.

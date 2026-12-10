@@ -37,6 +37,7 @@ queries:
   - "How do I complete the arguments of an MCP prompt?"
   - "Can a client subscribe to a resource of a Flownet flow?"
   - "What is changes: on a tool flow?"
+  - "What is updates: on a resource?"
   - "What is complete on a prompt-template or a resource?"
   - "Can an agent read the flows or the BPMN of a project through MCP?"
   - "Where does the input schema of an MCP tool come from?"
@@ -386,6 +387,7 @@ order:
 | `annotations` | as MCP names them: `audience: [user]`, `priority: 0.8` |
 | `complete` | what completes each variable of a template: a list, or a flow ("Completion" below) |
 | `list` | the flow that gives the resources a template holds, so that `resources/list` shows them (below) |
+| `updates` | when it changes for those who subscribe: `every` (seconds), `watch` (a file or folder) ("Subscriptions" below) |
 
 - **Listed.** `resources/list` gives the resources whose URI has no variable;
   `resources/templates/list` gives the templates. A client reads `cafe://orders/42`, and the
@@ -501,7 +503,7 @@ place-order:
   2026 streams that asked for it. A 2025 HTTP session that subscribes is not closed as idle
   (`cli.mcp.session_idle`) while it holds subscriptions.
 - **Declared only when used.** The server says it takes subscriptions (`resources.subscribe`)
-  only when a tool says `changes:`.
+  only when a tool says `changes:` or a resource says `updates:`.
 - **Checks.** `changes:` on a flow that is not a tool is warned about, and so is a URI no flow
   serves as a resource, a template variable the tool has no input for, or braces that do not
   close (that item is not read).
@@ -512,6 +514,41 @@ place-order:
   SDK v1 takes no subscriptions.
 
 Reference: `mcp/14.yml`, played with `frun mcp-14`.
+
+A resource can also tell of its own changes, with `updates:`:
+
+```yaml
+clock:
+  resource:
+    uri: clock://now
+    updates:
+      every: 1                       # seconds: read again at that pace
+notes:
+  resource:
+    uri: notes://today
+    updates:
+      watch: ../notes/today.md       # a file (or a folder) it is made of
+```
+
+- **`every: <seconds>`** (from 0.1 to 2147483). The server reads again the resources it can name, at that pace: a URI
+  without variables, the items of a template's `list:`, and the URIs a 2025 client subscribed
+  to (a 2026 listen stream is not seen by the server, so a template without `list:` is read
+  again only for those). When what one gives differs from the read before, its subscribers are
+  told; a `list:` whose items differ is told as a changed list (a list flow that fails tells
+  nothing). It runs while the server runs, from its start, also when nobody listens (the server
+  cannot see a 2026 listen stream), so keep a flow that costs at a slow pace. A read that takes
+  longer than ten seconds (or than `every`) is stopped. It reads without `cli/index.js`.
+- **`watch: <file or folder>`** (a resource whose URI has no variable). A change of the file, or
+  of a file in the folder, is a change of the resource. A file is watched from its folder, so a
+  save that replaces it (as many editors do) is seen too. The path is read from where the program
+  runs: in `.workspace`, the project is `../`. A file or folder that is not there yet is waited
+  for in the nearest folder that is (not the root of the disk); a folder watched so holds many
+  folders, so keep it near.
+- **A resource read again does not ask**; one that fails is said on standard error and keeps its
+  last content.
+- **BPMN.** The `resource:` start event says it: `resource: clock://now (updates: every 1 s)`.
+
+Reference: `mcp/15.yml`, played with `frun mcp-15`.
 
 ## The resources of the project itself
 
@@ -689,9 +726,8 @@ it: `prompt-template: <name>`. A flow that is more than one has a start for each
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
 - **Tools, resources and prompts, no more.** A resource is what its flow returns when it is
-  read, a prompt what its flow returns when it is got. A subscriber hears of a change only
-  through the `changes:` of a tool (reading again at a pace, or watching a file, is not there
-  yet).
+  read, a prompt what its flow returns when it is got. A subscriber hears of a change through
+  the `changes:` of a tool or the `updates:` of the resource.
 - **Questions run the flow again.** The steps before a question run again for each answer
   (below). The run that asked is stopped, so the branches of a `parallel` beside a question
   start no new step; the ones already running end as they would, and run again with the next
