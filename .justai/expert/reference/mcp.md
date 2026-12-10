@@ -35,6 +35,8 @@ queries:
   - "What is prompt-template: on a flow?"
   - "What is cli.mcp.resources?"
   - "How do I complete the arguments of an MCP prompt?"
+  - "Can a client subscribe to a resource of a Flownet flow?"
+  - "What is changes: on a tool flow?"
   - "What is complete on a prompt-template or a resource?"
   - "Can an agent read the flows or the BPMN of a project through MCP?"
   - "Where does the input schema of an MCP tool come from?"
@@ -468,6 +470,49 @@ order-ids:
 
 Reference: `mcp/13.yml`, played with `frun mcp-13`.
 
+## Subscriptions: telling of changes
+
+A client can subscribe to a resource (2025: `resources/subscribe`; 2026-07-28: a
+`subscriptions/listen` stream with `resourceSubscriptions`) to hear when it changes, and read it
+again. A resource of a flow is worked out when it is read, so the server has to be told *when*
+it changes. The first way is the tool that changes it (fnetai/cli#121):
+
+```yaml
+place-order:
+  tool: Places an order.
+  changes: ["cafe://orders/{id}", cafe://menu]     # quote a URI with braces in a list
+  params:
+    - id: ""
+  steps: [...]
+```
+
+- **After a call that succeeds** (not one that fails, not one that asks), the server tells the
+  clients that subscribed to each URI (`notifications/resources/updated`). It sends that before
+  the answer of the call; over stdio it also arrives first, over HTTP it goes on another stream
+  (a 2025 session's own stream, which the client must have open; a 2026 listen stream), so it
+  may arrive after. A telling that fails (a value a URI cannot hold) is said on standard error,
+  and the call still succeeds: what it did is done.
+- **A template** is filled from the arguments of the call (`{id}` from `id`); one it cannot fill
+  is left out. A template that has a `list:` also makes the server say the list of resources
+  changed (`notifications/resources/list_changed`).
+- **Each client hears only the resources it subscribed to.** Over stdio and HTTP, in both
+  revisions: a 2025 session keeps its URIs, and a 2026 listen stream is filtered by the SDK.
+  `list_changed` goes to every 2025 connection (there is no subscription for it), and to the
+  2026 streams that asked for it. A 2025 HTTP session that subscribes is not closed as idle
+  (`cli.mcp.session_idle`) while it holds subscriptions.
+- **Declared only when used.** The server says it takes subscriptions (`resources.subscribe`)
+  only when a tool says `changes:`.
+- **Checks.** `changes:` on a flow that is not a tool is warned about, and so is a URI no flow
+  serves as a resource, a template variable the tool has no input for, or braces that do not
+  close (that item is not read).
+- **BPMN.** The ends of the tool flow (at its own level, and a `return` at any depth) are message
+  end events: `changed: <uri> <uri>`, the URIs apart by a space.
+- **Tools only.** The A2A agent (a skill, also one that is a tool) tells of no changes.
+- **What it needs:** the SDK v2 (the bun runtime); the build warns that a server built with the
+  SDK v1 takes no subscriptions.
+
+Reference: `mcp/14.yml`, played with `frun mcp-14`.
+
 ## The resources of the project itself
 
 The MCP server of a project can also describe the project: what it is, what it takes and, in a
@@ -619,7 +664,8 @@ client and as a 2026-07-28 client, each with a server of its own; `transport: ht
 step. A list reads resources with `resources:`, `templates:`, `read:` and then `returns:`,
 `mimeType:` or `missing: true`, and gets prompts with `prompts:`, `arguments:` (with `of:`),
 `get:` (with `with:` and `answers:`) and `messages:`, and asks for completions with
-`complete:` and `values:`. Each flow of the `mcp` category of `fnet-reference` is played
+`complete:` and `values:`, and subscribes with `subscribe:`, then `updated:` and
+`listChanged:`. Each flow of the `mcp` category of `fnet-reference` is played
 so: `frun mcp`.
 
 ## BPMN
@@ -642,8 +688,10 @@ it: `prompt-template: <name>`. A flow that is more than one has a start for each
   says `tool:` and is called by none is not a tool.
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
-- **Tools, resources and prompts, no more.** A resource has no subscription: a resource is
-  what its flow returns when it is read, a prompt what its flow returns when it is got.
+- **Tools, resources and prompts, no more.** A resource is what its flow returns when it is
+  read, a prompt what its flow returns when it is got. A subscriber hears of a change only
+  through the `changes:` of a tool (reading again at a pace, or watching a file, is not there
+  yet).
 - **Questions run the flow again.** The steps before a question run again for each answer
   (below). The run that asked is stopped, so the branches of a `parallel` beside a question
   start no new step; the ones already running end as they would, and run again with the next

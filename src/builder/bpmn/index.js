@@ -548,6 +548,30 @@ function createPathEnds(context) {
   }
 }
 
+// CHANGES: a tool that says changes: tells, when it ends well, that those resources changed
+// (fnetai/cli#121). Its ends at the level of the flow (not an error or a terminate end) are message
+// end events: changed: <uri>, ..., the message the subscribers of those resources get.
+function createChangeEnds(context) {
+  const { nodes } = context;
+  for (const flow of nodes.filter(node => (node.type === 'workflow' || node.type === 'subworkflow') && node.tool?.changes?.length)) {
+    // The URIs, apart by a space (a URI has none; a template may hold a comma).
+    const uris = flow.tool.changes.map(change => change.uri).join(' ');
+    // The ends of the flow: those at its own level, and a return at any depth (it ends the flow).
+    const ends = [];
+    const find = (node, top) => {
+      for (const child of node.childs || []) {
+        if (child.bpmn?.type === 'bpmn:EndEvent' && !child.bpmn.definitions && (top || child.type === 'return' || child.indexKey?.endsWith('/_inline_end'))) ends.push(child);
+        find(child, false);
+      }
+    };
+    find(flow, true);
+    for (const end of ends) {
+      end.bpmn.definitions = [{ type: 'bpmn:MessageEventDefinition', message: `changed:${uris}` }];
+      end.name = end.name ? `${end.name} (changed: ${uris})` : `changed: ${uris}`;
+    }
+  }
+}
+
 // SIGNALS: signal: <name> and wait: <name> of a step are BPMN signal events of that name.
 // After the step: an intermediate throw event for its signal, then an intermediate catch
 // event for its wait (a step signals, then waits). What went out of the step goes out of
@@ -870,6 +894,7 @@ async function modelA(context) {
   createVirtualNodes({ nodes, nodeIndex, root });
   createPathEnds({ nodes, nodeIndex, root });
   createSignalEvents({ nodes, nodeIndex, root });
+  createChangeEnds({ nodes });
 
   // const defaultDiagram = await loadBpmnFile('default');
   const defaultDiagram = undefined;
@@ -960,6 +985,7 @@ async function generateBpmnModelForSingleFlow(context) {
   createVirtualNodes({ nodes, nodeIndex, root: singleFlowRoot });
   createPathEnds({ nodes, nodeIndex, root: singleFlowRoot });
   createSignalEvents({ nodes, nodeIndex, root: singleFlowRoot });
+  createChangeEnds({ nodes });
 
   const moddle = new BpmnModdle({
     atom: atomJson

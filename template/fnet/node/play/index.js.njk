@@ -97,6 +97,9 @@
 //     - messages: [{ role: user, text: "..." }]   #   its messages
 //     - complete: { prompt: review, argument: language, value: py }   # a completion (or resource:)
 //     - values: [python]                       #   the values it gave
+//     - subscribe: cafe://orders/42            # subscribe to a resource (2026: a listen stream)
+//     - updated: [cafe://orders/42]            # what the server said changed since the last call
+//     - listChanged: true                      # the server said the list of resources changed
 //
 // Without a name every list is played, each in a process of its own; with names, those.
 
@@ -201,7 +204,8 @@ if (play.entry === 'mcp') {
   // call step, in order (an object is accepted as the answer; decline and cancel are what a
   // person who declines or closes the question does), and keeps what it was asked (asked:).
   // A question with no answer left is cancelled.
-  const answering = { answers: [], asked: [], reported: [] };
+  // updated and listChanged: what the server told of resources since the last call.
+  const answering = { answers: [], asked: [], reported: [], updated: [], listChanged: 0 };
   // The progress of a call is read where the server sends it, from the messages of the
   // transport, not from onprogress: the SDK's client runs onprogress later and forgets the call
   // when its result comes, so the last steps could be missing although the server sent them, in
@@ -213,6 +217,20 @@ if (play.entry === 'mcp') {
       if (message?.method === 'notifications/progress') answering.reported.push(message.params?.message);
       return handle?.(message, extra);
     };
+  };
+  // What the server tells of resources, through the SDK's client (a 2025 subscription or a
+  // 2026 listen stream reach the same handlers).
+  const hearResources = (client) => {
+    client.setNotificationHandler('notifications/resources/updated', (notification) => { answering.updated.push(notification.params?.uri); });
+    client.setNotificationHandler('notifications/resources/list_changed', () => { answering.listChanged += 1; });
+  };
+  // A subscription: in the 2025 revision resources/subscribe, in 2026-07-28 a listen stream.
+  const subscribeWith = (client, modern) => async (uri) => {
+    try {
+      if (modern) await client.listen({ resourceSubscriptions: [uri], resourcesListChanged: true });
+      else await client.subscribeResource({ uri });
+      return { result: {} };
+    } catch (error) { return { error: { message: error.message } }; }
   };
   const answerQuestion = (params) => {
     answering.asked.push(params?.message);
@@ -245,6 +263,9 @@ if (play.entry === 'mcp') {
         // The progress of a call: the steps the tool reports (heard also after a cancel, so that
         // a list can see that no step started after it).
         if (message.method === 'notifications/progress') { answering.reported.push(message.params?.message); continue; }
+        // What the server tells of resources (a subscription).
+        if (message.method === 'notifications/resources/updated') { answering.updated.push(message.params?.uri); continue; }
+        if (message.method === 'notifications/resources/list_changed') { answering.listChanged += 1; continue; }
         // A request of the server: a question of a tool (elicitation/create).
         if (message.method && message.id !== undefined) {
           const result = message.method === 'elicitation/create' ? answerQuestion(message.params) : undefined;
@@ -284,6 +305,7 @@ if (play.entry === 'mcp') {
       list: async () => { const answer = await ask('tools/list', {}); return answer.error ? { error: answer.error.message } : { tools: answer.result.tools || [] }; },
       call: (name, args, seconds, cancelAfter) => ask('tools/call', { name, arguments: args }, seconds, cancelAfter),
       request: (method, params) => ask(method, params),
+      subscribe: async (uri) => { const answer = await ask('resources/subscribe', { uri }); return answer.error ? { error: answer.error } : { result: {} }; },
       stray,
       close: () => mcp.kill(),
     };
@@ -301,6 +323,7 @@ if (play.entry === 'mcp') {
       const transport = new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], stderr: 'inherit' });
       await client.connect(transport);
       hearProgress(transport);
+      hearResources(client);
     } catch (error) {
       return { error: error.message, close: () => client?.close().catch(() => {}) };
     }
@@ -319,6 +342,7 @@ if (play.entry === 'mcp') {
         catch (error) { return cancelled ? { cancelled: true } : { error: { message: error.message } }; }
         finally { if (timer) clearTimeout(timer); }
       },
+      subscribe: subscribeWith(client, true),
       stray: null,
       close: () => client.close().catch(() => {}),
     };
@@ -340,6 +364,7 @@ if (play.entry === 'mcp') {
       const transport = new StreamableHTTPClientTransport(new URL(endpoint));
       await client.connect(transport);
       hearProgress(transport);
+      hearResources(client);
     } catch (error) {
       return { error: error.message, close: stop };
     }
@@ -358,6 +383,7 @@ if (play.entry === 'mcp') {
         catch (error) { return cancelled ? { cancelled: true } : { error: { message: error.message } }; }
         finally { if (timer) clearTimeout(timer); }
       },
+      subscribe: subscribeWith(client, version === MODERN),
       stray: null,
       close: async () => { await client.close().catch(() => {}); await stop(); },
     };
@@ -445,6 +471,20 @@ if (play.entry === 'mcp') {
         const got = last?.got && !last.error ? (last.result?.messages || []).map((one) => (one.content?.type === 'text' ? { role: one.role, text: one.content.text } : { role: one.role, content: one.content })) : undefined;
         report(isDeepStrictEqual(got, step.messages), `messages: ${JSON.stringify(step.messages)}`,
           !last?.got ? 'no prompt was got' : (last.error ? `the get was refused: ${last.error.message}` : `the prompt gave: ${JSON.stringify(got)}`));
+      } else if ('subscribe' in step) {
+        // A subscription to a resource: what changes it is told by updated (and listChanged).
+        const answer = await session.subscribe(step.subscribe);
+        report(!answer.error, `subscribe: ${step.subscribe}`, `the server refused it: ${answer.error?.message}`);
+      } else if ('updated' in step) {
+        // The resources the server said changed since the last call, in any order (they may come
+        // over more than one stream, and take a moment).
+        const want = Array.isArray(step.updated) ? step.updated : [step.updated];
+        await until(() => answering.updated.length >= want.length, 3000);
+        report(isDeepStrictEqual([...answering.updated].sort(), [...want].sort()), `updated: ${JSON.stringify(want)}`, `the server said: ${JSON.stringify(answering.updated)}`);
+      } else if ('listChanged' in step) {
+        const want = step.listChanged !== false;
+        if (want) await until(() => answering.listChanged > 0, 3000);
+        report((answering.listChanged > 0) === want, `listChanged: ${want}`, `the server said the list changed ${answering.listChanged} time(s)`);
       } else if ('complete' in step) {
         // A completion: of an argument of a prompt ({ prompt, argument, value }) or of a variable
         // of a resource template ({ resource, argument, value }); values looks at it.
@@ -477,6 +517,8 @@ if (play.entry === 'mcp') {
         answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
         answering.asked = [];
         answering.reported = [];
+        answering.updated = [];
+        answering.listChanged = 0;
         const cancelAfter = Number(step.cancel_after) >= 0 && step.cancel_after !== undefined ? Number(step.cancel_after) : undefined;
         const answer = await session.call(step.call, step.with || {}, Number(step.timeout) > 0 ? Number(step.timeout) : listTimeout, cancelAfter);
         last = answer;
@@ -525,7 +567,7 @@ if (play.entry === 'mcp') {
         report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
       } else {
-        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete or values');
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete, values, subscribe, updated or listChanged');
       }
     }
 

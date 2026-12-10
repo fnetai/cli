@@ -363,6 +363,7 @@ class Builder {
       readProjectResources({ features: this.#atom.doc.features, name: this.#atom.doc.name, kind: 'flow', taken: this.#atom.doc.features.mcp_resources || [] });
       this.initPromptTemplates({ root, features: this.#atom.doc.features });
       this.initCompleters({ root, features: this.#atom.doc.features });
+      this.initChanges({ root, features: this.#atom.doc.features });
       this.initSkills({ root, features: this.#atom.doc.features, runtime: project.runtime.type });
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
@@ -1345,6 +1346,61 @@ class Builder {
   }
 
   /**
+   * What a tool changes (fnetai/cli#121): `changes:` on a flow that is a tool, the resources a
+   * call of it changes. After a call that succeeds, the server tells those who subscribe to them
+   * (resources/subscribe, subscriptions/listen). A template is filled from the arguments of the
+   * call ({id} from id); one whose list: may have changed also says the list changed.
+   *
+   *   place-order:
+   *     tool: Places an order.
+   *     changes: [cafe://orders/{id}, cafe://menu]
+   * @param {Object} root - The tree of the flows.
+   * @param {Object} features - The features of the project file.
+   */
+  initChanges({ root, features }) {
+    const resources = features.mcp_resources || [];
+    let any = false;
+    for (const flow of root.childs) {
+      const said = flow.definition?.changes;
+      if (said === undefined || said === null) continue;
+      if (!flow.tool) {
+        warn(`flow '${flow.name}' has changes:, and it is not a tool; changes: says what a call of a tool changes, so it is not read here.`);
+        continue;
+      }
+      const list = Array.isArray(said) ? said : [said];
+      const changes = [];
+      for (const item of list) {
+        if (typeof item !== 'string' || !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(item.trim())) {
+          warn(`the tool of flow '${flow.name}' has ${JSON.stringify(item)} in changes:, which is not read; an item is the URI of a resource (or of a template).`);
+          continue;
+        }
+        const uri = item.trim();
+        // Braces that do not close (or open inside one) are no URI template a call can fill.
+        if (!/^[^{}]*(\{[^{}]*\}[^{}]*)*$/.test(uri)) {
+          warn(`the tool of flow '${flow.name}' has ${uri} in changes:, whose braces do not close; it is not read.`);
+          continue;
+        }
+        const variables = [...uri.matchAll(/\{([^}]*)\}/g)]
+          .flatMap(match => match[1].replace(/^[+#./?&]/, '').split(','))
+          .map(name => name.replace(/[*]$/, '').trim())
+          .filter(Boolean);
+        const resource = resources.find(one => one.uri === uri);
+        if (!resource) warn(`the tool of flow '${flow.name}' changes ${uri}, which no flow serves as a resource (resource:); subscribers of it are told all the same.`);
+        const params = (flow.tool.input && flow.tool.input.properties) || inputOfParams(flow.definition.params).properties;
+        const unknown = variables.filter(name => !(name in params));
+        if (unknown.length) warn(`the tool of flow '${flow.name}' changes ${uri}, and ${unknown.map(name => `{${name}}`).join(', ')} ${unknown.length > 1 ? 'are not params' : 'is not a param'} of the tool, so a call cannot fill ${unknown.length > 1 ? 'them' : 'it'}.`);
+        changes.push({ uri, variables, lists: !!resource?.list });
+      }
+      if (changes.length) {
+        flow.tool.changes = changes;
+        any = true;
+      }
+    }
+    // The server declares that it takes subscriptions only when something tells of changes.
+    features.mcp_subscriptions = any;
+  }
+
+  /**
    * The flows that are prompts of the MCP server: `prompt-template:` on a flow (fnetai/cli#119).
    * The key is not `prompt:`, which is the step that asks a question.
    *
@@ -1484,6 +1540,10 @@ class Builder {
       warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of the MCP server, which is built with the SDK v1 (${why}); it lists no resources. The bun runtime builds it with the SDK v2.`);
     }
     warnProjectResourcesOnSdk1({ features, runtime });
+    const changing = (features.mcp_tools || []).filter(tool => tool.changes?.length);
+    if (changing.length) {
+      warn(`${changing.map(one => `'${one.flow}'`).join(', ')} ${changing.length > 1 ? 'say' : 'says'} changes:, and the MCP server is built with the SDK v1 (${why}); it takes no subscriptions and tells of no changes. The bun runtime builds it with the SDK v2.`);
+    }
     const prompts = features.mcp_prompts || [];
     if (prompts.length) {
       warn(`${prompts.map(one => `'${one.flow}'`).join(', ')} ${prompts.length > 1 ? 'are prompts' : 'is a prompt'} of the MCP server, which is built with the SDK v1 (${why}); it lists no prompts. The bun runtime builds it with the SDK v2.`);
