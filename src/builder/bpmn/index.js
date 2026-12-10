@@ -252,7 +252,14 @@ function startOf(node) {
   // A flow that is a resource of the MCP server (resource: on the flow) starts when a client
   // reads it: a message start event named by its URI.
   if ((node.type === 'workflow' || node.type === 'subworkflow') && node.resource) return resourceStartOf(node);
+  // A flow that is a prompt of the MCP server (prompt-template: on the flow) starts when a client
+  // gets the prompt: a message start event named by the prompt.
+  if ((node.type === 'workflow' || node.type === 'subworkflow') && node.promptTemplate) return promptStartOf(node);
   return {};
+}
+
+function promptStartOf(node) {
+  return { name: `prompt-template: ${node.promptTemplate.name}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `prompt-template:${node.promptTemplate.name}` }] };
 }
 
 function resourceStartOf(node) {
@@ -271,6 +278,7 @@ function moreStartsOf(node, nodes) {
   if (node.tool && node.skill) more.push({ name: `skill: ${node.skill.id}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `skill:${node.skill.id}` }] });
   if ((node.tool || node.skill) && node.agentDesk) more.push(agentStartOf(node));
   if ((node.tool || node.skill || node.agentDesk) && node.resource) more.push(resourceStartOf(node));
+  if ((node.tool || node.skill || node.agentDesk || node.resource) && node.promptTemplate) more.push(promptStartOf(node));
   if (isCalledFlow(node, nodes)) more.push({});
   return more;
 }
@@ -279,7 +287,7 @@ function moreStartsOf(node, nodes) {
 // by the message of a client, and by the call activity of that step, which in BPMN needs a
 // plain start event. It gets both.
 function isCalledFlow(node, nodes) {
-  if (!node.tool && !node.skill && !node.agentDesk && !node.resource) return false;
+  if (!node.tool && !node.skill && !node.agentDesk && !node.resource && !node.promptTemplate) return false;
   return (nodes || []).some(other => other.type === 'call'
     && (other.context?.lib?.type === 'subworkflow' || other.context?.lib?.type === 'workflow')
     && other.context?.lib?.name === node.name);

@@ -1,0 +1,109 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - prompt-template
+    - prompts
+    - agent
+  queries:
+    - Can a Flownet flow be an MCP prompt?
+    - What is prompt-template on a flow?
+    - How do I give an MCP client a ready-made request written as a flow?
+    - Where do the arguments of an MCP prompt come from?
+    - What does a client get when it gets a prompt of a flow?
+    - Why is it prompt-template and not prompt?
+  notes:
+    - |
+      A flow that says prompt-template: is a prompt of the MCP server of the
+      project: a ready-made request that a person picks in the client (often
+      as a slash command). Getting it runs the flow, and what the flow returns
+      is the messages: a text is one message of the user; a list is the
+      messages, each a text or { role, text }; { description, messages } is
+      given as it is.
+    - |
+      The arguments of the prompt are the params of the flow, as texts (MCP
+      gives a prompt texts): a param without a default is required.
+      arguments: says what each one is. A text given for a param whose
+      default is a number or a boolean is read as one (brew: "3" cups is 3,
+      "true" is true).
+    - |
+      The key is not prompt:, which is the step that asks a question. A
+      prompt: step in a prompt-template asks the client, as in a tool (order
+      asks which drink).
+    - |
+      The server is built with the SDK v2 (the bun runtime); a prompt-template
+      switches the MCP mode on, as a tool does.
+
+$play:
+  entry: mcp
+  steps:
+    - prompts: [review, menu-talk, order, brew]
+    - arguments: [{ name: code, required: true, description: The code to review }, { name: language, required: false }]
+      of: review
+    - get: review
+      with: { code: "let x = 1" }
+    - messages: [{ role: user, text: "Review this javascript code:\n\nlet x = 1" }]
+    - get: review
+      with: { code: "x = 1", language: python }
+    - messages: [{ role: user, text: "Review this python code:\n\nx = 1" }]
+    - get: menu-talk
+    - messages: [{ role: user, text: What is on the menu today? }, { role: assistant, text: "Latte 4.5, cappuccino 4, tea 3." }, { role: user, text: Which one would you take? }]
+    - get: order
+      answers: [{ drink: tea }]
+    - asked: [Which drink?]
+    - messages: [{ role: user, text: "I would like a tea, please." }]
+    - get: brew
+      with: { cups: "3", decaf: "true" }
+    - messages: [{ role: user, text: "Brew 6 shots for 3 cups, decaf." }]
+    - get: brew
+    - messages: [{ role: user, text: "Brew 2 shots for 1 cup." }]
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; get its prompts through its MCP server (fnet cli --cli-mode mcp).
+
+review:
+  prompt-template:
+    title: Code review
+    description: Reviews a piece of code in a language.
+    arguments:
+      code: The code to review
+  params:
+    - code
+    - language: javascript
+  steps:
+    - write:
+        return: e::`Review this ${v.language} code:\n\n${v.code}`
+
+menu-talk:
+  prompt-template: A short talk about the menu, to start a conversation with it.
+  steps:
+    - talk:
+        return:
+          - What is on the menu today?
+          - role: assistant
+            text: Latte 4.5, cappuccino 4, tea 3.
+          - Which one would you take?
+
+order:
+  prompt-template: An order, in words; asks which drink.
+  steps:
+    - which:
+        prompt:
+          type: select
+          name: drink
+          message: Which drink?
+          choices: [latte, cappuccino, tea]
+        result: picked
+    - say:
+        return: e::`I would like a ${v.picked.drink}, please.`
+
+brew:
+  prompt-template: Asks for a brew, by cups; a decaf if asked.
+  params:
+    - cups: 1
+    - decaf: false
+  steps:
+    - say:
+        return: "e::`Brew ${v.cups * 2} shots for ${v.cups} cup${v.cups === 1 ? '' : 's'}${v.decaf === true ? ', decaf' : ''}.`"

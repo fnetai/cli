@@ -18,7 +18,8 @@ summary: |
   This document covers switching the mode on, the SDK and the protocol revisions (v2 under
   bun: 2025 and 2026-07-28 from one server, arguments checked), the one tool of a project, the
   tools of a flow project, what a call gives, a tool that asks (prompt: through elicitation),
-  progress and cancel, the resources of a flow project (resource: on a flow, URI templates), the transports and their guards, playing the server with `fnet play`, the BPMN
+  progress and cancel, the resources of a flow project (resource: on a flow, URI templates),
+  the prompts of a flow project (prompt-template: on a flow), the transports and their guards, playing the server with `fnet play`, the BPMN
   of a tool, and the limits.
 
 queries:
@@ -30,6 +31,8 @@ queries:
   - "Can a flow be an MCP resource?"
   - "What is resource: on a flow?"
   - "How do I make an MCP resource template?"
+  - "Can a flow be an MCP prompt?"
+  - "What is prompt-template: on a flow?"
   - "Where does the input schema of an MCP tool come from?"
   - "How do I write the input schema of a tool by hand?"
   - "How do I give an MCP tool an output schema and structured content?"
@@ -400,6 +403,57 @@ order:
 Reference: `mcp/10.yml` (two resources, a template, one that asks, one that is also a tool),
 played with `frun mcp-10`.
 
+## Prompts: a flow that writes a request
+
+A flow that says `prompt-template:` is a prompt of the MCP server: a ready-made request that a
+person picks in the client, often as a slash command (fnetai/cli#119). Getting it runs the flow,
+and what the flow returns is the messages that start the conversation.
+
+```yaml
+review:
+  prompt-template:
+    title: Code review
+    description: Reviews a piece of code in a language.
+    arguments:
+      code: The code to review
+  params:
+    - code                     # no default: a required argument
+    - language: javascript
+  steps:
+    - write:
+        return: e::`Review this ${v.language} code:\n\n${v.code}`
+```
+
+| Key | Is |
+| --- | --- |
+| `name` | its name in the list (the name of the flow when not given) |
+| `title`, `description` | for the client and the person who picks it; a text after `prompt-template:` is the description |
+| `arguments` | what each argument is: a map of a param to its description |
+
+- **The key is not `prompt:`.** `prompt:` is the step that asks a question; a prompt of MCP is
+  the template of a request, and the key says so. A `prompt:` step inside a prompt-template
+  asks the client, as in a tool (above).
+- **Arguments.** The params of the flow are the arguments of the prompt, as texts (MCP gives a
+  prompt texts): a param without a default is required, and one with a default is not and has
+  it when it is not given. A text given for a param whose default is a number, a boolean, a
+  list or an object is read as that kind (`"5"` is 5, `"false"` is false, `"[1,2]"` a list);
+  one that is not stays the text. A get that leaves a required argument out is refused with
+  `Invalid arguments for prompt`.
+- **Messages.** A text is one message of the user. A list is the messages, each a text (of the
+  user), `{ role, text }`, or `{ role, content }` with a content block of MCP (`text`, `image`,
+  `audio`, `resource`, `resource_link`; other content is its JSON, as a text). An object with
+  `messages` gives those messages, read the same way, and keeps its `description`. Any other
+  value is its JSON, from the user. `role` is `user` or `assistant`; any other role is `user`.
+- **One flow, several roles.** A flow can be a tool, a resource and a prompt-template; it gets
+  one entry for all.
+- **Switching it on.** A prompt-template switches the MCP mode on, as a tool does; a project
+  without `tool:` on a flow keeps its one tool, the project.
+- **SDK v2.** Prompts are served by a server built with the SDK v2 (the bun runtime); the build
+  warns that a server built with the SDK v1 lists none.
+
+Reference: `mcp/11.yml` (a prompt with arguments, one that gives a conversation, one that
+asks), played with `frun mcp-11`.
+
 ## Transports
 
 - **stdio** (when nothing is said): one JSON-RPC message per line on standard input and output.
@@ -461,7 +515,8 @@ Without `protocol:` a list of a server built with the SDK v2 is played twice, as
 client and as a 2026-07-28 client, each with a server of its own; `transport: http` (with
 `port:`) plays it over HTTP, and `refuses:` checks the guards. `reference/play.md` lists every
 step. A list reads resources with `resources:`, `templates:`, `read:` and then `returns:`,
-`mimeType:` or `missing: true`. Each flow of the `mcp` category of `fnet-reference` is played
+`mimeType:` or `missing: true`, and gets prompts with `prompts:`, `arguments:` (with `of:`),
+`get:` (with `with:` and `answers:`) and `messages:`. Each flow of the `mcp` category of `fnet-reference` is played
 so: `frun mcp`.
 
 ## BPMN
@@ -472,7 +527,8 @@ event named `tool: <name>`, and the diagram has one message element for each too
 has a plain start event too, the one a call activity needs (`menu` in `mcp/02.yml`).
 `fnet build --bpmn` draws it; a flow that is not a tool keeps its plain start event. A flow
 that is a resource starts when a client reads it: a message start event named
-`resource: <uri>` (message `resource:<uri>`). A flow that is a tool and a resource has both.
+`resource: <uri>` (message `resource:<uri>`), and a flow that is a prompt when a client gets
+it: `prompt-template: <name>`. A flow that is more than one has a start for each.
 
 ## Limits
 
@@ -483,9 +539,10 @@ that is a resource starts when a client reads it: a message start event named
   says `tool:` and is called by none is not a tool.
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
-- **Tools and resources.** The prompts of MCP are not written in a flow yet (fnetai/cli#119).
-  A resource has no subscription or list of its own items: its content is what its flow
-  returns when it is read.
+- **Tools, resources and prompts, no more.** A resource has no subscription or list of its
+  own items, and the arguments of a prompt and the variables of a template are not completed
+  (`completion/complete`) yet: a resource is what its flow returns when it is read, a prompt
+  what its flow returns when it is got.
 - **Questions run the flow again.** The steps before a question run again for each answer
   (below). The run that asked is stopped, so the branches of a `parallel` beside a question
   start no new step; the ones already running end as they would, and run again with the next

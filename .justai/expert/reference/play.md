@@ -223,6 +223,10 @@ $play:
 | `returns: <value>` after a `read` | the content of the resource: its text, read as JSON |
 | `mimeType: <type>` | the mimeType of the content of the resource read last |
 | `missing: true` | no resource has the URI read last (`Resource not found`) |
+| `prompts: [...]` | the names `prompts/list` gives, in order |
+| `arguments: [...]` with `of: <prompt>` | the arguments of the prompt: `{ name, required, description }` (description when it has one) |
+| `get: <prompt>` with `with: { ... }` | gets the prompt with these arguments; `answers:` on it answers its questions, and `asked:` after it says what it asked |
+| `messages: [...]` | the messages of the prompt got last: `{ role, text }` for a text, `{ role, content }` for other content |
 
 A list of a server built with the SDK v2 is played twice, each time with a server of its own:
 as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinned to the

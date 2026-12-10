@@ -64,3 +64,24 @@ for (const resource of mcpResources) {
   }
 }
 {% endif %}
+
+{% if atom.doc.features.mcp_prompts and atom.doc.features.mcp_prompts.length > 0 %}
+// The prompts: getting one runs its flow, with the arguments as the params, and what the flow
+// returns is the messages. Its prompt: steps ask the client, as those of a tool.
+for (const prompt of mcpPrompts) {
+  const get = async (args, ctx) => {
+    const outcome = await runAsking(async (given) => {
+      const Engine = class extends prompt.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
+      {% if atom.doc.features.cli.extend === true %}
+      return prompt.extended ? await runExtended({ ...(args || {}) }, { Engine }) : await new Engine().run({ ...(args || {}) });
+      {% else %}
+      return await new Engine().run({ ...(args || {}) });
+      {% endif %}
+    }, ctx);
+    if (outcome.asking) return outcome.asking;
+    return promptOf(outcome.value);
+  };
+  if (prompt.config.argsSchema) server.registerPrompt(prompt.name, prompt.config, (args, ctx) => get(argumentsOf(args, prompt.kinds), ctx));
+  else server.registerPrompt(prompt.name, prompt.config, (ctx) => get({}, ctx));
+}
+{% endif %}

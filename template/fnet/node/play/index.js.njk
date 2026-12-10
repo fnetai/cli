@@ -89,6 +89,12 @@
 //     - returns: { id: "42" }                  #   its content: the text, read as JSON
 //     - mimeType: application/json             #   the mimeType of its content
 //     - missing: true                          #   no resource has that URI (not found)
+//     - prompts: [review]                      # the names prompts/list gives, in order
+//     - arguments: [{ name: code, required: true }]   # the arguments of a prompt (of: review)
+//       of: review
+//     - get: review                            # get a prompt, with its arguments; then:
+//       with: { code: "x = 1" }
+//     - messages: [{ role: user, text: "..." }]   #   its messages
 //
 // Without a name every list is played, each in a process of its own; with names, those.
 
@@ -300,7 +306,7 @@ if (play.entry === 'mcp') {
       list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
       // The other requests a list plays (resources), through the SDK's own client.
       request: async (method, params) => {
-        const send = { 'resources/list': () => client.listResources(params), 'resources/templates/list': () => client.listResourceTemplates(params), 'resources/read': () => client.readResource(params) }[method];
+        const send = { 'resources/list': () => client.listResources(params), 'resources/templates/list': () => client.listResourceTemplates(params), 'resources/read': () => client.readResource(params), 'prompts/list': () => client.listPrompts(params), 'prompts/get': () => client.getPrompt(params) }[method];
         try { return { result: await send() }; } catch (error) { return { error: { code: error.code, message: error.message } }; }
       },
       call: async (name, args, seconds, cancelAfter) => {
@@ -339,7 +345,7 @@ if (play.entry === 'mcp') {
       list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
       // The other requests a list plays (resources), through the SDK's own client.
       request: async (method, params) => {
-        const send = { 'resources/list': () => client.listResources(params), 'resources/templates/list': () => client.listResourceTemplates(params), 'resources/read': () => client.readResource(params) }[method];
+        const send = { 'resources/list': () => client.listResources(params), 'resources/templates/list': () => client.listResourceTemplates(params), 'resources/read': () => client.readResource(params), 'prompts/list': () => client.listPrompts(params), 'prompts/get': () => client.getPrompt(params) }[method];
         try { return { result: await send() }; } catch (error) { return { error: { code: error.code, message: error.message } }; }
       },
       call: async (name, args, seconds, cancelAfter) => {
@@ -412,6 +418,31 @@ if (play.entry === 'mcp') {
         const got = answer.error ? null : (key === 'resources' ? (answer.result.resources || []).map((one) => one.uri) : (answer.result.resourceTemplates || []).map((one) => one.uriTemplate));
         report(!answer.error && isDeepStrictEqual(got, step[key]), `${key}: ${JSON.stringify(step[key])}`,
           answer.error ? `the server refused it: ${answer.error.message}` : `the server lists: ${JSON.stringify(got)}`);
+      } else if ('prompts' in step) {
+        // The names prompts/list gives, in order.
+        const answer = await session.request('prompts/list', {});
+        const got = answer.error ? null : (answer.result.prompts || []).map((one) => one.name);
+        report(!answer.error && isDeepStrictEqual(got, step.prompts), `prompts: ${JSON.stringify(step.prompts)}`,
+          answer.error ? `the server refused it: ${answer.error.message}` : `the server lists: ${JSON.stringify(got)}`);
+      } else if ('arguments' in step) {
+        // The arguments of a prompt (of:), as prompts/list gives them: { name, required, description }.
+        const answer = await session.request('prompts/list', {});
+        const prompt = answer.error ? null : (answer.result.prompts || []).find((one) => one.name === step.of);
+        const got = prompt ? (prompt.arguments || []).map((one) => Object.fromEntries(Object.entries({ name: one.name, required: one.required === true, description: one.description }).filter(([, value]) => value !== undefined))) : null;
+        report(!!prompt && isDeepStrictEqual(got, step.arguments), `arguments of ${step.of}: ${JSON.stringify(step.arguments)}`,
+          answer.error ? `the server refused it: ${answer.error.message}` : (prompt ? `it says: ${JSON.stringify(got)}` : `the server lists no prompt named ${step.of}`));
+      } else if ('get' in step) {
+        // A get of a prompt, with: its arguments; messages looks at it.
+        answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
+        answering.asked = [];
+        const answer = await session.request('prompts/get', { name: step.get, arguments: step.with || {} });
+        last = { got: step.get, ...answer };
+        console.log(`ok      get: ${step.get}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}`);
+      } else if ('messages' in step) {
+        // The messages of the prompt got last, as { role, text } (other content as it is).
+        const got = last?.got && !last.error ? (last.result?.messages || []).map((one) => (one.content?.type === 'text' ? { role: one.role, text: one.content.text } : { role: one.role, content: one.content })) : undefined;
+        report(isDeepStrictEqual(got, step.messages), `messages: ${JSON.stringify(step.messages)}`,
+          !last?.got ? 'no prompt was got' : (last.error ? `the get was refused: ${last.error.message}` : `the prompt gave: ${JSON.stringify(got)}`));
       } else if ('read' in step) {
         // A read of a resource: returns, mimeType or missing look at it.
         answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
@@ -480,7 +511,7 @@ if (play.entry === 'mcp') {
         report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
       } else {
-        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, refuses, resources, templates, read, mimeType or missing');
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get or messages');
       }
     }
 

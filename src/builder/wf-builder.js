@@ -330,6 +330,7 @@ class Builder {
       await this.initEntryFiles({ root, features: this.#atom.doc.features });
       this.initTools({ root, features: this.#atom.doc.features });
       this.initResources({ root, features: this.#atom.doc.features });
+      this.initPromptTemplates({ root, features: this.#atom.doc.features });
       this.initSkills({ root, features: this.#atom.doc.features, runtime: project.runtime.type });
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
@@ -1247,13 +1248,133 @@ class Builder {
   }
 
   /**
+   * The flows that are prompts of the MCP server: `prompt-template:` on a flow (fnetai/cli#119).
+   * The key is not `prompt:`, which is the step that asks a question.
+   *
+   *   prompt-template: Reviews a piece of code.      what the prompt is for (its description)
+   *   prompt-template:
+   *     name: review                                 its name (default: the name of the flow)
+   *     title: Code review
+   *     description: Reviews a piece of code.
+   *     arguments: { code: The code to review }      what each argument is
+   *
+   * The arguments are the params of the flow, as texts (MCP gives a prompt texts); a param
+   * without a default is required. Getting the prompt runs the flow, and what it returns is the
+   * messages: a text is one message of the user, a list is the messages ({ role, text }), and
+   * { description, messages } is given as it is. A prompt-template switches the MCP mode on.
+   * @param {Object} root - The tree of the flows.
+   * @param {Object} features - The features of the project file.
+   */
+  initPromptTemplates({ root, features }) {
+    const KEYS = ['name', 'title', 'description', 'arguments'];
+    const prompts = [];
+
+    for (const flow of root.childs) {
+      const said = flow.definition?.['prompt-template'];
+      if (said === undefined || said === null || said === false) continue;
+
+      let prompt;
+      if (said === true) prompt = {};
+      else if (typeof said === 'string') prompt = { description: said };
+      else if (typeof said === 'object' && !Array.isArray(said)) prompt = { ...said };
+      else {
+        warn(`flow '${flow.name}' has prompt-template: ${JSON.stringify(said)}, which is not read. prompt-template: is true, what the prompt is for, or a map of ${KEYS.join(', ')}.`);
+        continue;
+      }
+
+      const unknown = Object.keys(prompt).filter(key => !KEYS.includes(key));
+      if (unknown.length) {
+        const near = unknown.map(key => closestName(key, KEYS)).filter(Boolean);
+        warn(`the prompt-template of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a prompt-template has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
+      }
+
+      const name = prompt.name === undefined ? flow.name : String(prompt.name);
+      if (!/^[A-Za-z0-9_.-]{1,128}$/.test(name)) {
+        warn(`the prompt-template of flow '${flow.name}' is named '${name}'. A prompt name of MCP is letters, digits, '_', '-' and '.', at most 128; some clients do not take other names.`);
+      }
+      const same = prompts.find(other => other.name === name);
+      if (same) {
+        throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the prompt '${name}'; give one of them another name (prompt-template: name: ...).`);
+      }
+
+      const described = prompt.arguments;
+      if (described !== undefined && (described === null || typeof described !== 'object' || Array.isArray(described))) {
+        throw new Error(`The arguments of the prompt-template of flow '${flow.name}' must be a map of a param to what it is, such as code: The code to review.`);
+      }
+      // The arguments: the params of the flow, as texts.
+      const params = inputOfParams(flow.definition.params);
+      const extra = Object.keys(described || {}).filter(key => !(key in params.properties));
+      if (extra.length) {
+        warn(`the prompt-template of flow '${flow.name}' describes ${extra.map(key => `'${key}'`).join(', ')}, which ${extra.length > 1 ? 'are not params' : 'is not a param'} of the flow; a prompt has the params of its flow as its arguments.`);
+      }
+      const properties = Object.fromEntries(Object.keys(params.properties).map(key => [key, {
+        type: 'string',
+        ...(described?.[key] !== undefined ? { description: String(described[key]) } : {}),
+      }]));
+      const argumentsSchema = Object.keys(properties).length
+        ? { type: 'object', properties, ...(params.required ? { required: params.required } : {}) }
+        : undefined;
+      // The kind of value a param with a default is: an argument (a text) given for it is read
+      // as that kind ("5" for a number, "false" for a boolean), as the flow expects it.
+      const kinds = Object.fromEntries(Object.entries(params.properties)
+        .filter(([, property]) => ['number', 'boolean', 'array', 'object'].includes(property.type))
+        .map(([key, property]) => [key, property.type]));
+
+      const forms = [];
+      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(stepPath(child)); findForms(child); } };
+      findForms(flow);
+      if (forms.length) {
+        warn(`flow '${flow.name}' is a prompt-template and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A prompt is got in the program, without a page, so getting it fails when it reaches the form.`);
+      }
+
+      const shared = flow.tool || flow.resource;
+      flow.promptTemplate = {
+        flow: flow.name,
+        name,
+        title: prompt.title === undefined ? undefined : String(prompt.title),
+        description: prompt.description === undefined ? undefined : String(prompt.description),
+        arguments: argumentsSchema,
+        kinds,
+        // The flow the command line program runs: with cli/index.js of the project, it goes
+        // through it, as the program's own runs do.
+        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
+        // The entry of a flow that is offered: the one its tool or resource has, when it is one.
+        entryFile: shared?.entryFile || `tool_${flow.codeKey}.js`,
+        module: shared?.module || `Prompt_${prompts.length}`,
+      };
+      prompts.push(flow.promptTemplate);
+    }
+
+    features.mcp_prompts = prompts;
+    if (prompts.length === 0) return;
+
+    const cli = features.cli;
+    if (cli === false || cli?.enabled === false) {
+      warn(`${prompts.map(one => `'${one.flow}'`).join(', ')} ${prompts.length > 1 ? 'are prompts' : 'is a prompt'} of an MCP server, and the project has no command line program (features: cli is off), which is the server; nothing serves ${prompts.length > 1 ? 'them' : 'it'}.`);
+      return;
+    }
+    const mcp = cli?.mcp;
+    if (mcp === false || mcp?.enabled === false) return;
+
+    features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
+    features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
+  }
+
+  /**
    * The resources need the SDK v2 (the bun runtime); a server built with the SDK v1 lists none.
    * @param {Object} features - The features of the project, after initFeatures.
    */
   checkResourceRuntime({ features, runtime }) {
+    if (features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk === 2) return;
+    const why = runtime === 'bun' ? 'cli.mcp.sdk: 1' : 'the node runtime';
     const resources = features.mcp_resources || [];
-    if (resources.length === 0 || features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk === 2) return;
-    warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of the MCP server, which is built with the SDK v1 (${runtime === 'bun' ? 'cli.mcp.sdk: 1' : 'the node runtime'}); it lists no resources. The bun runtime builds it with the SDK v2.`);
+    if (resources.length) {
+      warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of the MCP server, which is built with the SDK v1 (${why}); it lists no resources. The bun runtime builds it with the SDK v2.`);
+    }
+    const prompts = features.mcp_prompts || [];
+    if (prompts.length) {
+      warn(`${prompts.map(one => `'${one.flow}'`).join(', ')} ${prompts.length > 1 ? 'are prompts' : 'is a prompt'} of the MCP server, which is built with the SDK v1 (${why}); it lists no prompts. The bun runtime builds it with the SDK v2.`);
+    }
   }
 
   /**
@@ -1428,7 +1549,7 @@ class Builder {
     features.a2a_quiet_flows = [...skills.filter(skill => !skill.steps).map(skill => skill.flow), ...(desk && !desk.steps ? [desk.flow] : [])];
     // The entries the command line program imports: each offered flow once, a tool, a skill or
     // the front desk.
-    const offered = [...(features.mcp_tools || []), ...(features.mcp_resources || []), ...skills, ...(desk ? [desk] : [])];
+    const offered = [...(features.mcp_tools || []), ...(features.mcp_resources || []), ...(features.mcp_prompts || []), ...skills, ...(desk ? [desk] : [])];
     features.offered_entries = offered.filter((one, index) => offered.findIndex(other => other.module === one.module) === index).map(one => ({ module: one.module, entryFile: one.entryFile }));
     if (skills.length === 0 && !desk) return;
     // Who the warnings below name: the skills, and the front desk.
@@ -1813,7 +1934,7 @@ class Builder {
       // A flow that is a tool of the MCP server: an entry that runs it, without a page.
       // A flow that is a tool of the MCP server or a skill of the A2A agent: one entry that runs
       // it for a client, without a page.
-      const offered = flow.tool || flow.resource || flow.skill || flow.agentDesk;
+      const offered = flow.tool || flow.resource || flow.promptTemplate || flow.skill || flow.agentDesk;
       if (offered) {
         const toolRender = template.render({ flow, ui: { package: "@fnet/react-app" }, tool: true });
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
