@@ -44,7 +44,7 @@
     "@fnet/prompt": "^0.2.17",
     "@fnet/rollup-plugin-delete": "^0.1.10",
     "@fnet/service": "^0.1.9",
-    "@fnet/shell-flow": "^0.4.2",
+    "@fnet/shell-flow": "^0.4.3",
     "@fnet/shelljs": "^0.2.4",
     "@fnet/up-list-files": "^0.1.14",
     "@fnet/xcode-cert-inspector": "^0.1.10",
