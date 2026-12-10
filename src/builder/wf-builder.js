@@ -1174,7 +1174,7 @@ class Builder {
    * @param {Object} features - The features of the project file.
    */
   initResources({ root, features }) {
-    const KEYS = ['uri', 'name', 'title', 'description', 'mimeType', 'annotations', 'complete'];
+    const KEYS = ['uri', 'name', 'title', 'description', 'mimeType', 'annotations', 'complete', 'list'];
     const resources = [];
 
     for (const flow of root.childs) {
@@ -1245,6 +1245,14 @@ class Builder {
       // What completes the variables of the template (complete: { id: [..] | <flow> }).
       const complete = readComplete({ said: resource.complete, names: variables, what: `the resource of flow '${flow.name}'`, of: 'variable' });
 
+      // The flow that gives the resources a template holds (list: <flow>), for resources/list.
+      let list;
+      if (resource.list !== undefined) {
+        if (typeof resource.list !== 'string' || !resource.list) warn(`the resource of flow '${flow.name}' has list: ${JSON.stringify(resource.list)}, which is not read; list is the name of a flow that gives the resources of the template.`);
+        else if (variables.length === 0) warn(`the resource of flow '${flow.name}' has list:, and ${uri} has no variable: it is one resource, listed as it is; list is for a template.`);
+        else list = resource.list;
+      }
+
       flow.resource = {
         flow: flow.name,
         uri,
@@ -1252,6 +1260,7 @@ class Builder {
         variables,
         name,
         complete,
+        list,
         // The flow the command line program runs: with cli/index.js of the project, its reads
         // go through it, as the program's own runs (and the calls of its tool) do.
         entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
@@ -1294,10 +1303,10 @@ class Builder {
   initCompleters({ root, features }) {
     const completions = { prompts: [], resources: [] };
     let completers = 0;
-    const resolve = (spec, where) => {
+    const resolve = (spec, where, verb = 'is completed by') => {
       if (spec.values) return { values: spec.values };
       const flow = root.childs.find(one => one.name === spec.flow);
-      if (!flow) throw new Error(`${where} is completed by the flow '${spec.flow}', and the flows file has no flow of that name.`);
+      if (!flow) throw new Error(`${where} ${verb} the flow '${spec.flow}', and the flows file has no flow of that name.`);
       if (!flow.completer) {
         const shared = flow.tool || flow.resource || flow.promptTemplate;
         flow.completer = {
@@ -1318,6 +1327,8 @@ class Builder {
       for (const [variable, spec] of Object.entries(resource.complete || {})) {
         completions.resources.push({ uri: resource.uri, variable, ...resolve(spec, `The variable '${variable}' of the resource ${resource.uri}`) });
       }
+      // The flow that lists the resources of the template: an entry of its own, as a completer.
+      if (resource.list) resource.listModule = resolve({ flow: resource.list }, `The resource template ${resource.uri}`, 'is listed by').module;
     }
     // What a completion may name: every prompt, and every resource (a static one gives none).
     completions.knownPrompts = (features.mcp_prompts || []).map(prompt => prompt.name);
@@ -1329,7 +1340,7 @@ class Builder {
       const asking = [];
       const find = (node) => { for (const child of node.childs || []) { if (child.type === 'form' || (child.type === 'call' && typeof child.definition?.call === 'string' && /^npm:@fnet\/prompt(@[^/]+)?$/.test(child.definition.call))) asking.push(stepPath(child)); find(child); } };
       find(flow);
-      if (asking.length) warn(`flow '${flow.name}' completes values (complete:) and asks or shows a form (${asking.map(one => `'${one}'`).join(', ')}). A completion has nobody to answer: the step fails, and the client gets an error.`);
+      if (asking.length) warn(`flow '${flow.name}' completes values (complete:) or lists resources (list:) and asks or shows a form (${asking.map(one => `'${one}'`).join(', ')}). A completion or a list has nobody to answer: the step fails (a completion gives the client an error, a list lists nothing).`);
     }
   }
 

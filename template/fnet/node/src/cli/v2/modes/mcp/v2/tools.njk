@@ -138,9 +138,45 @@ const mcpToolConfig = {
 // A URI with variables is a template: its variables are the params of the flow.
 const mcpResources = [
 {% for resource in atom.doc.features.mcp_resources %}
-  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, template: {{ 'true' if resource.template else 'false' }}, metadata: {{ resource.metadata | dump | safe }}, Engine: {{ resource.module }}, extended: {{ 'true' if (resource.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, template: {{ 'true' if resource.template else 'false' }}, metadata: {{ resource.metadata | dump | safe }}, Engine: {{ resource.module }}, List: {{ resource.listModule or 'null' }}, variables: {{ resource.variables | dump | safe }}, extended: {{ 'true' if (resource.entry and atom.doc.features.cli.extend === true) else 'false' }} },
 {% endfor %}
 ];
+
+// The resources a template holds (list: <flow>): what the flow returns, each item a text (the
+// value of the one variable of the template) or a map of all its variables, with name, title,
+// description and mimeType if it has them. Each is the template with its variables put in
+// (encoded as a URI needs; a read decodes them). The flow does not ask, and stops when the
+// client cancels; a flow that fails lists nothing, and says why on standard error.
+const listOf = async (resource, signal) => {
+  const ask = async () => { throw new Error('A flow that lists resources does not ask: it has nobody to answer.'); };
+  let out;
+  try {
+    out = await new resource.List({ ask, signal }).run({});
+  } catch (error) {
+    // One list that fails leaves out its own resources, not those of the others.
+    console.error(`The resources of ${resource.uri} cannot be listed: ${error?.message ?? error}`);
+    return { resources: [] };
+  }
+  const items = Array.isArray(out) ? out : (out && Array.isArray(out.resources) ? out.resources : []);
+  const template = new UriTemplate(resource.uri);
+  const listed = [];
+  for (const item of items) {
+    const values = typeof item === 'string' || typeof item === 'number'
+      ? (resource.variables.length === 1 ? { [resource.variables[0]]: String(item) } : null)
+      : (item && typeof item === 'object' ? Object.fromEntries(resource.variables.filter((name) => item[name] !== undefined && item[name] !== null).map((name) => [name, Array.isArray(item[name]) ? item[name].map(String) : String(item[name])])) : null);
+    // An item that does not give every variable would be a URI no read can match: it is left out.
+    if (!values || resource.variables.some((name) => values[name] === undefined)) continue;
+    const label = Object.values(values).flat().join(', ');
+    listed.push({
+      uri: template.expand(values),
+      name: item?.name !== undefined ? String(item.name) : `${resource.name} ${label}`,
+      ...(item?.title !== undefined ? { title: String(item.title) } : {}),
+      ...(item?.description !== undefined ? { description: String(item.description) } : {}),
+      ...((item?.mimeType ?? resource.metadata.mimeType) !== undefined ? { mimeType: String(item?.mimeType ?? resource.metadata.mimeType) } : {}),
+    });
+  }
+  return { resources: listed };
+};
 
 // What the flow of a resource returns, as the contents of the resource: a text as it is, bytes
 // as a blob, anything else as its JSON.

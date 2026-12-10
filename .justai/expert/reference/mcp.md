@@ -383,17 +383,29 @@ order:
 | `mimeType` | what the content is, when it is not what the value says (below) |
 | `annotations` | as MCP names them: `audience: [user]`, `priority: 0.8` |
 | `complete` | what completes each variable of a template: a list, or a flow ("Completion" below) |
+| `list` | the flow that gives the resources a template holds, so that `resources/list` shows them (below) |
 
 - **Listed.** `resources/list` gives the resources whose URI has no variable;
   `resources/templates/list` gives the templates. A client reads `cafe://orders/42`, and the
-  flow of `cafe://orders/{id}` runs with the param `id: "42"`. A variable is a text as it
-  stands in the URI (not percent-decoded: `a%20b`), and an exploded one (`{ids*}`) a list. A
+  flow of `cafe://orders/{id}` runs with the param `id: "42"`. A variable is a text, decoded
+  (`a%20b` gives `a b`), and an exploded one (`{ids*}`) a list. Up to 1.33.0 it was given as
+  it stood in the URI (`a%20b`). A
   variable reaches the flow only as a param of it: the build warns about one the flow does not
   declare. The variables of a query (`{?q,lang}`) are all needed, in the order of the
   template: `?q=x&lang=en` matches, `?q=x` and `?lang=en&q=x` do not.
 - **The content.** A text is the content as it is (`text/plain` unless `mimeType` says
   otherwise); bytes (a `Uint8Array` or `Buffer`) are a blob (`application/octet-stream`);
   any other value is its JSON (`application/json`).
+- **What a template holds.** `list: <flow>` names a flow that gives the resources of the
+  template, as a list (or `{ resources: [...] }`): each item is a text (the value of its one
+  variable), or a map of all its variables with a `name`, `title`, `description` or `mimeType`.
+  `resources/list` then shows each, the template with its variables put in and encoded as a URI
+  needs (`cafe://orders/42`, `cafe://notes/a%20b`; a read decodes them back), named
+  `<name> <values>` unless the item names it; a title or description it does not give is the
+  template's. An item that does not give every variable is left out. The flow does not ask,
+  runs without `cli/index.js` (as a completing flow), stops when the client cancels, and runs
+  on every `resources/list`; one that fails lists nothing for its template, says why on
+  standard error, and leaves the rest of the list as it is.
 - **Not found.** A URI that matches no resource is answered with `Resource not found`.
 - **It can ask.** A `prompt:` step in a resource asks the client, as in a tool (above): the
   read answers that it needs input, and the client reads again with the answer; a 2025 client
@@ -405,7 +417,7 @@ order:
 - **SDK v2.** Resources are served by a server built with the SDK v2 (the bun runtime); the
   build warns that a server built with the SDK v1 lists none.
 
-Reference: `mcp/10.yml` (two resources, a template, one that asks, one that is also a tool),
+Reference: `mcp/10.yml` (two resources, a template and what it holds, one that asks, one that is also a tool),
 played with `frun mcp-10`.
 
 ## Completion: values for what is typed
@@ -630,9 +642,8 @@ it: `prompt-template: <name>`. A flow that is more than one has a start for each
   says `tool:` and is called by none is not a tool.
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
-- **Tools, resources and prompts, no more.** A resource has no subscription or list of its
-  own items: a resource is what its flow returns when it is read, a prompt what its flow
-  returns when it is got.
+- **Tools, resources and prompts, no more.** A resource has no subscription: a resource is
+  what its flow returns when it is read, a prompt what its flow returns when it is got.
 - **Questions run the flow again.** The steps before a question run again for each answer
   (below). The run that asked is stopped, so the branches of a `parallel` beside a question
   start no new step; the ones already running end as they would, and run again with the next

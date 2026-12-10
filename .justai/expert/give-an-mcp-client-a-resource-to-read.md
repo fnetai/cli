@@ -68,6 +68,8 @@ The client lists `cafe://menu`, and `cafe://orders/{id}` as a template. When it 
   client is asked, then reads again with the answer.
 - **Values for a variable.** `complete: { id: order-ids }` names a flow (or a list) that
   gives the values of a variable while a client fills it in (`reference/mcp.md`, "Completion").
+- **What a template holds.** `list: open-orders` names a flow that gives its resources
+  (`cafe://orders/42`, ...), so that a client sees them in `resources/list`.
 - **One flow, both.** A flow can say `tool:` and `resource:`.
 - **Nothing else to write.** A resource switches the MCP mode on. It needs the bun runtime,
   which builds the server with the SDK v2.

@@ -22,6 +22,10 @@ $meta:
       A URI with variables is a template (cafe://orders/{id}): it is listed
       apart (resources/templates/list), and each variable is a param of the
       flow. A URI that matches no resource gives "resource not found".
+      list: names a flow that gives the resources the template holds, so
+      resources/list shows them too (cafe://orders/42 and 7): each item is
+      the value of the one variable, or a map of the variables with a name,
+      title or description.
     - |
       A prompt: step in a resource asks the client, as in a tool (mcp/07):
       the read answers that it needs input, the client asks and reads again
@@ -35,7 +39,7 @@ $meta:
 $play:
   entry: mcp
   steps:
-    - resources: [cafe://menu, cafe://about, cafe://greeting]
+    - resources: [cafe://menu, cafe://about, cafe://greeting, cafe://orders/42, cafe://orders/7]
     - templates: ["cafe://orders/{id}"]
     - read: cafe://menu
     - mimeType: application/json
@@ -86,6 +90,7 @@ order:
     uri: cafe://orders/{id}
     title: An order
     description: The state of an order, by its number.
+    list: open-orders
   params:
     - id: ""
   steps:
@@ -108,3 +113,10 @@ greeting:
         result: said
     - greet:
         return: e::'Hello, ' + v.said.name + '!'
+
+open-orders:
+  steps:
+    - find:
+        return:
+          - { id: "42", title: A latte }
+          - "7"
