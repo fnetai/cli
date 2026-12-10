@@ -39,3 +39,28 @@ server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
   }
 });
 {% endif %}
+
+{% if atom.doc.features.mcp_resources and atom.doc.features.mcp_resources.length > 0 %}
+// The resources: reading one runs its flow, with the variables of its URI as the params, and
+// what the flow returns is the content. Its prompt: steps ask the client, as those of a tool.
+for (const resource of mcpResources) {
+  const read = async (uri, variables, ctx) => {
+    const outcome = await runAsking(async (given) => {
+      const Engine = class extends resource.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
+      {% if atom.doc.features.cli.extend === true %}
+      // The flow the program runs goes through cli/index.js of the project, as its own runs do.
+      return resource.extended ? await runExtended({ ...(variables || {}) }, { Engine }) : await new Engine().run({ ...(variables || {}) });
+      {% else %}
+      return await new Engine().run({ ...(variables || {}) });
+      {% endif %}
+    }, ctx);
+    if (outcome.asking) return outcome.asking;
+    return { contents: contentsOf(uri.href, outcome.value, resource.metadata.mimeType) };
+  };
+  if (resource.template) {
+    server.registerResource(resource.name, new ResourceTemplate(resource.uri, { list: undefined }), resource.metadata, (uri, variables, ctx) => read(uri, variables, ctx));
+  } else {
+    server.registerResource(resource.name, resource.uri, resource.metadata, (uri, ctx) => read(uri, {}, ctx));
+  }
+}
+{% endif %}

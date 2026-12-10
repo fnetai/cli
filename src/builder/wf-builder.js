@@ -329,11 +329,13 @@ class Builder {
 
       await this.initEntryFiles({ root, features: this.#atom.doc.features });
       this.initTools({ root, features: this.#atom.doc.features });
+      this.initResources({ root, features: this.#atom.doc.features });
       this.initSkills({ root, features: this.#atom.doc.features, runtime: project.runtime.type });
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
       await initFeatures(this.#apiContext);
       this.checkToolSchemas({ features: this.#atom.doc.features });
+      this.checkResourceRuntime({ features: this.#atom.doc.features, runtime: project.runtime.type });
 
       if (project.runtime.type === 'bun')
         await initDependenciesBun(this.#apiContext);
@@ -1120,6 +1122,141 @@ class Builder {
   }
 
   /**
+   * The flows that are resources of the MCP server: `resource:` on a flow (fnetai/cli#119).
+   *
+   *   resource: cafe://menu                  the URI
+   *   resource:
+   *     uri: cafe://orders/{id}              a URI template: each variable is a param of the flow
+   *     name: order                          the name in the list (default: the name of the flow)
+   *     title: An order
+   *     description: The state of an order.
+   *     mimeType: application/json           of what the flow returns, when it is not JSON or text
+   *     annotations: { audience: [user] }    as MCP names them
+   *
+   * A client that reads the resource runs the flow, with the variables of the URI as its params,
+   * and what the flow returns is the content. A flow that is a resource gets the entry a tool
+   * gets (the same file when it is both). A resource switches the MCP mode on, as a tool does.
+   * @param {Object} root - The tree of the flows.
+   * @param {Object} features - The features of the project file.
+   */
+  initResources({ root, features }) {
+    const KEYS = ['uri', 'name', 'title', 'description', 'mimeType', 'annotations'];
+    const resources = [];
+
+    for (const flow of root.childs) {
+      const said = flow.definition?.resource;
+      if (said === undefined || said === null || said === false) continue;
+
+      let resource;
+      if (typeof said === 'string') resource = { uri: said };
+      else if (typeof said === 'object' && !Array.isArray(said)) resource = { ...said };
+      else {
+        warn(`flow '${flow.name}' has resource: ${JSON.stringify(said)}, which is not read. resource: is the URI of the resource, or a map of ${KEYS.join(', ')}.`);
+        continue;
+      }
+
+      const unknown = Object.keys(resource).filter(key => !KEYS.includes(key));
+      if (unknown.length) {
+        const near = unknown.map(key => closestName(key, KEYS)).filter(Boolean);
+        warn(`the resource of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a resource has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
+      }
+
+      let uri = typeof resource.uri === 'string' ? resource.uri.trim() : '';
+      if (!/^[A-Za-z][A-Za-z0-9+.-]*:/.test(uri)) {
+        throw new Error(`The resource of flow '${flow.name}' needs a URI with a scheme, such as resource: cafe://menu or resource: { uri: file:///report.md }.`);
+      }
+      // The variables of a URI template (RFC 6570), as the SDK reads them: {id}, {+path},
+      // {?q,lang}, {ids*} (a list).
+      const variables = [...uri.matchAll(/\{([^}]*)\}/g)]
+        .flatMap(match => match[1].replace(/^[+#./?&]/, '').split(','))
+        .map(name => name.replace(/[*]$/, '').trim())
+        .filter(Boolean);
+      // A URI without variables is read by its form as a URL (the SDK looks a read up so): it is
+      // listed in that form, or a client could never read it.
+      if (variables.length === 0) {
+        let canonical;
+        try { canonical = new URL(uri).href; } catch { canonical = undefined; }
+        if (canonical === undefined) {
+          throw new Error(`The resource of flow '${flow.name}' has the URI ${uri}, which is not a URL a client can read.`);
+        }
+        if (canonical !== uri) {
+          warn(`the resource of flow '${flow.name}' has the URI ${uri}; it is listed and read as ${canonical}, the form a URL has.`);
+          uri = canonical;
+        }
+      }
+      const same = resources.find(other => other.uri === uri);
+      if (same) {
+        throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the resource ${uri}; give one of them another URI.`);
+      }
+      const name = resource.name === undefined ? flow.name : String(resource.name);
+      if (resources.some(other => other.name === name)) {
+        throw new Error(`Two resources are named '${name}' (flows '${resources.find(other => other.name === name).flow}' and '${flow.name}'); give one of them another name (resource: name: ...).`);
+      }
+      if (resource.annotations !== undefined && (resource.annotations === null || typeof resource.annotations !== 'object' || Array.isArray(resource.annotations))) {
+        throw new Error(`The annotations of the resource of flow '${flow.name}' must be a map, such as audience: [user].`);
+      }
+      const params = inputOfParams(flow.definition.params).properties;
+      const unknownVariables = variables.filter(variable => !(variable in params));
+      if (unknownVariables.length) {
+        warn(`the resource of flow '${flow.name}' has ${unknownVariables.map(variable => `{${variable}}`).join(', ')} in its URI, and the flow has no param of ${unknownVariables.length > 1 ? 'these names' : 'that name'}, so it does not get ${unknownVariables.length > 1 ? 'them' : 'it'}; add ${unknownVariables.length > 1 ? 'them' : 'it'} to its params (- ${unknownVariables[0]}: "").`);
+      }
+
+      const forms = [];
+      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(stepPath(child)); findForms(child); } };
+      findForms(flow);
+      if (forms.length) {
+        warn(`flow '${flow.name}' is a resource and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A resource is read in the program, without a page, so a read fails when it reaches the form.`);
+      }
+
+      flow.resource = {
+        flow: flow.name,
+        uri,
+        template: variables.length > 0,
+        variables,
+        name,
+        // The flow the command line program runs: with cli/index.js of the project, its reads
+        // go through it, as the program's own runs (and the calls of its tool) do.
+        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
+        // The entry of a flow that is offered: the one its tool has, when it is a tool too.
+        entryFile: flow.tool?.entryFile || `tool_${flow.codeKey}.js`,
+        module: flow.tool?.module || `Resource_${resources.length}`,
+      };
+      // What resources/list (or resources/templates/list) gives for it, besides its URI and name.
+      flow.resource.metadata = Object.fromEntries(Object.entries({
+        title: resource.title === undefined ? undefined : String(resource.title),
+        description: resource.description === undefined ? undefined : String(resource.description),
+        mimeType: resource.mimeType === undefined ? undefined : String(resource.mimeType),
+        annotations: resource.annotations,
+      }).filter(([, value]) => value !== undefined));
+      resources.push(flow.resource);
+    }
+
+    features.mcp_resources = resources;
+    if (resources.length === 0) return;
+
+    const cli = features.cli;
+    if (cli === false || cli?.enabled === false) {
+      warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of an MCP server, and the project has no command line program (features: cli is off), which is the server; nothing serves ${resources.length > 1 ? 'them' : 'it'}.`);
+      return;
+    }
+    const mcp = cli?.mcp;
+    if (mcp === false || mcp?.enabled === false) return;
+
+    features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
+    features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
+  }
+
+  /**
+   * The resources need the SDK v2 (the bun runtime); a server built with the SDK v1 lists none.
+   * @param {Object} features - The features of the project, after initFeatures.
+   */
+  checkResourceRuntime({ features, runtime }) {
+    const resources = features.mcp_resources || [];
+    if (resources.length === 0 || features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk === 2) return;
+    warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of the MCP server, which is built with the SDK v1 (${runtime === 'bun' ? 'cli.mcp.sdk: 1' : 'the node runtime'}); it lists no resources. The bun runtime builds it with the SDK v2.`);
+  }
+
+  /**
    * Compiles the input and output schemas of the tools as the SDK v2 compiles them when the
    * server starts, so that a schema it cannot compile stops the build with the name of its
    * tool, instead of every request of the server failing (the SDK v1 listed any schema as it
@@ -1291,7 +1428,7 @@ class Builder {
     features.a2a_quiet_flows = [...skills.filter(skill => !skill.steps).map(skill => skill.flow), ...(desk && !desk.steps ? [desk.flow] : [])];
     // The entries the command line program imports: each offered flow once, a tool, a skill or
     // the front desk.
-    const offered = [...(features.mcp_tools || []), ...skills, ...(desk ? [desk] : [])];
+    const offered = [...(features.mcp_tools || []), ...(features.mcp_resources || []), ...skills, ...(desk ? [desk] : [])];
     features.offered_entries = offered.filter((one, index) => offered.findIndex(other => other.module === one.module) === index).map(one => ({ module: one.module, entryFile: one.entryFile }));
     if (skills.length === 0 && !desk) return;
     // Who the warnings below name: the skills, and the front desk.
@@ -1676,7 +1813,7 @@ class Builder {
       // A flow that is a tool of the MCP server: an entry that runs it, without a page.
       // A flow that is a tool of the MCP server or a skill of the A2A agent: one entry that runs
       // it for a client, without a page.
-      const offered = flow.tool || flow.skill || flow.agentDesk;
+      const offered = flow.tool || flow.resource || flow.skill || flow.agentDesk;
       if (offered) {
         const toolRender = template.render({ flow, ui: { package: "@fnet/react-app" }, tool: true });
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');

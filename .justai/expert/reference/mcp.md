@@ -18,7 +18,7 @@ summary: |
   This document covers switching the mode on, the SDK and the protocol revisions (v2 under
   bun: 2025 and 2026-07-28 from one server, arguments checked), the one tool of a project, the
   tools of a flow project, what a call gives, a tool that asks (prompt: through elicitation),
-  progress and cancel, the transports and their guards, playing the server with `fnet play`, the BPMN
+  progress and cancel, the resources of a flow project (resource: on a flow, URI templates), the transports and their guards, playing the server with `fnet play`, the BPMN
   of a tool, and the limits.
 
 queries:
@@ -27,6 +27,9 @@ queries:
   - "Can an MCP server of a Flownet project have more than one tool?"
   - "How do I make each flow a tool of the MCP server?"
   - "What is tool: on a flow?"
+  - "Can a flow be an MCP resource?"
+  - "What is resource: on a flow?"
+  - "How do I make an MCP resource template?"
   - "Where does the input schema of an MCP tool come from?"
   - "How do I write the input schema of a tool by hand?"
   - "How do I give an MCP tool an output schema and structured content?"
@@ -339,6 +342,64 @@ so it can miss the last steps of a short tool.
 A skill of the A2A agent of the project shows the same steps as the status of its task
 (`working`, the step as its message): `reference/a2a.md`.
 
+## Resources: a flow to read
+
+A flow that says `resource:` is a resource of the MCP server: something a client reads, by
+its URI, to have it in front of the model (fnetai/cli#119). Reading it runs the flow, and what
+the flow returns is the content.
+
+```yaml
+about:
+  resource: cafe://about                # the short form: the URI
+  steps:
+    - write:
+        return: "# The café counter\n\nOpen every day from eight."
+
+order:
+  resource:
+    uri: cafe://orders/{id}             # a URI template: {id} is a param of the flow
+    title: An order
+    description: The state of an order, by its number.
+    mimeType: application/json
+  params:
+    - id: ""
+  steps:
+    - find:
+        return: { id: e::v.id, state: ready }
+```
+
+| Key | Is |
+| --- | --- |
+| `uri` | the address of the resource, with a scheme (`cafe://menu`, `file:///report.md`). Variables in braces (`{id}`, `{+path}`, `{?q}`, RFC 6570) make it a template. A URI without variables is listed in the form a URL has (`https://Example.com` becomes `https://example.com/`, and the build says so) |
+| `name` | its name in the list (the name of the flow when not given) |
+| `title`, `description` | for the client and the person behind it |
+| `mimeType` | what the content is, when it is not what the value says (below) |
+| `annotations` | as MCP names them: `audience: [user]`, `priority: 0.8` |
+
+- **Listed.** `resources/list` gives the resources whose URI has no variable;
+  `resources/templates/list` gives the templates. A client reads `cafe://orders/42`, and the
+  flow of `cafe://orders/{id}` runs with the param `id: "42"`. A variable is a text as it
+  stands in the URI (not percent-decoded: `a%20b`), and an exploded one (`{ids*}`) a list. A
+  variable reaches the flow only as a param of it: the build warns about one the flow does not
+  declare. The variables of a query (`{?q,lang}`) are all needed, in the order of the
+  template: `?q=x&lang=en` matches, `?q=x` and `?lang=en&q=x` do not.
+- **The content.** A text is the content as it is (`text/plain` unless `mimeType` says
+  otherwise); bytes (a `Uint8Array` or `Buffer`) are a blob (`application/octet-stream`);
+  any other value is its JSON (`application/json`).
+- **Not found.** A URI that matches no resource is answered with `Resource not found`.
+- **It can ask.** A `prompt:` step in a resource asks the client, as in a tool (above): the
+  read answers that it needs input, and the client reads again with the answer; a 2025 client
+  gets `elicitation/create`.
+- **A tool too.** One flow can be a tool and a resource (`menu` in `mcp/10.yml`); it gets one
+  entry for both.
+- **Switching it on.** A resource switches the MCP mode on, as a tool does. A project without
+  `tool:` on a flow keeps its one tool, the project, beside its resources.
+- **SDK v2.** Resources are served by a server built with the SDK v2 (the bun runtime); the
+  build warns that a server built with the SDK v1 lists none.
+
+Reference: `mcp/10.yml` (two resources, a template, one that asks, one that is also a tool),
+played with `frun mcp-10`.
+
 ## Transports
 
 - **stdio** (when nothing is said): one JSON-RPC message per line on standard input and output.
@@ -399,7 +460,9 @@ $play:
 Without `protocol:` a list of a server built with the SDK v2 is played twice, as a 2025
 client and as a 2026-07-28 client, each with a server of its own; `transport: http` (with
 `port:`) plays it over HTTP, and `refuses:` checks the guards. `reference/play.md` lists every
-step. Each flow of the `mcp` category of `fnet-reference` is played so: `frun mcp`.
+step. A list reads resources with `resources:`, `templates:`, `read:` and then `returns:`,
+`mimeType:` or `missing: true`. Each flow of the `mcp` category of `fnet-reference` is played
+so: `frun mcp`.
 
 ## BPMN
 
@@ -407,7 +470,9 @@ A flow that is a tool starts when a client calls it, so its start event is a mes
 event named `tool: <name>`, and the diagram has one message element for each tool
 (`message_<name>`). A tool flow that a step of another flow calls is started both ways, so it
 has a plain start event too, the one a call activity needs (`menu` in `mcp/02.yml`).
-`fnet build --bpmn` draws it; a flow that is not a tool keeps its plain start event.
+`fnet build --bpmn` draws it; a flow that is not a tool keeps its plain start event. A flow
+that is a resource starts when a client reads it: a message start event named
+`resource: <uri>` (message `resource:<uri>`). A flow that is a tool and a resource has both.
 
 ## Limits
 
@@ -418,7 +483,9 @@ has a plain start event too, the one a call activity needs (`menu` in `mcp/02.ym
   says `tool:` and is called by none is not a tool.
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
-- **Tools only.** The server lists tools; prompts and resources are not written in a flow yet.
+- **Tools and resources.** The prompts of MCP are not written in a flow yet (fnetai/cli#119).
+  A resource has no subscription or list of its own items: its content is what its flow
+  returns when it is read.
 - **Questions run the flow again.** The steps before a question run again for each answer
   (below). The run that asked is stopped, so the branches of a `parallel` beside a question
   start no new step; the ones already running end as they would, and run again with the next

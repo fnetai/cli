@@ -132,3 +132,21 @@ const mcpToolConfig = {
   inputSchema: compileSchema(inputSchema, `input schema of the project (input:)`)
 };
 {% endif %}
+
+{% if atom.doc.features.mcp_resources and atom.doc.features.mcp_resources.length > 0 %}
+// The resources: the flows of the project that say resource:, in the order of the flows file.
+// A URI with variables is a template: its variables are the params of the flow.
+const mcpResources = [
+{% for resource in atom.doc.features.mcp_resources %}
+  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, template: {{ 'true' if resource.template else 'false' }}, metadata: {{ resource.metadata | dump | safe }}, Engine: {{ resource.module }}, extended: {{ 'true' if (resource.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+{% endfor %}
+];
+
+// What the flow of a resource returns, as the contents of the resource: a text as it is, bytes
+// as a blob, anything else as its JSON.
+const contentsOf = (uri, value, mimeType) => {
+  if (value instanceof Uint8Array) return [{ uri, mimeType: mimeType || 'application/octet-stream', blob: Buffer.from(value).toString('base64') }];
+  if (typeof value === 'string') return [{ uri, mimeType: mimeType || 'text/plain', text: value }];
+  return [{ uri, mimeType: mimeType || 'application/json', text: JSON.stringify(value ?? null) }];
+};
+{% endif %}
