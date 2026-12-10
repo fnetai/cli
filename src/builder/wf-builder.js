@@ -1053,7 +1053,7 @@ class Builder {
 
       // A tool runs in the program, without a page: a form step has nowhere to show.
       const forms = [];
-      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(child.name); findForms(child); } };
+      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(stepPath(child)); findForms(child); } };
       findForms(flow);
       // A question inside parallel: the tool runs the flow again for each answer, and the other
       // branches go on each time.
@@ -1061,7 +1061,7 @@ class Builder {
       const findParallelQuestions = (node, inParallel) => {
         for (const child of node.childs || []) {
           const asks = child.type === 'call' && typeof child.definition?.call === 'string' && /^npm:@fnet\/prompt(@[^/]+)?$/.test(child.definition.call);
-          if (asks && inParallel) parallelQuestions.push(child.name);
+          if (asks && inParallel) parallelQuestions.push(stepPath(child));
           findParallelQuestions(child, inParallel || child.type === 'parallel');
         }
       };

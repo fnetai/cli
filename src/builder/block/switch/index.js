@@ -48,8 +48,14 @@ async function init({ node, initNode }) {
         throw new Error(`The default (or else) branch of step ${stepPath(node)} has no keys under it; write what it does there, or leave the branch out.`);
     }
 
+    // A branch is named, in the path of a step (/flow/step/then), by where it stands: then and
+    // elseif-1 under if::, case-1 under switch, default for the last one. Its condition is the
+    // label of its task in BPMN. A branch is not a step that next: can name.
+    const named = key !== 'default';
     const childNode = {
-      name: temp.condition || key,
+      name: named ? (node.branchNames?.[i] || `case-${i + 1}`) : key,
+      label: temp.condition || key,
+      branch: true,
       childs: [],
       parent: node,
       definition: temp,

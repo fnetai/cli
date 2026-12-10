@@ -631,7 +631,7 @@ function createFlowNodes(context) {
   // create flow nodes
   targetNode.childs.forEach(child => {
 
-    const flowElement = moddle.create(child.bpmn.type, { id: `node.${child.pathKey}`, name: child.definition?.title || child.name });
+    const flowElement = moddle.create(child.bpmn.type, { id: `node.${child.pathKey}`, name: child.definition?.title || child.label || child.name });
     elementIndex[flowElement.id] = flowElement;
     flowElement.$isNode = true;
     flowElement.$node = child;

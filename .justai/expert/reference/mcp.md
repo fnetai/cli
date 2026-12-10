@@ -318,7 +318,11 @@ a cancelled call to its end.
   the flow starts, as `notifications/progress`: the path of the step is its message
   (`/brew/grind`, `/brew/brew`, `/brew/serve`), and the count goes up by one. A tool that asks
   runs its flow again with each answer: the steps before the question are heard again, and the
-  count goes on from where it was. Nothing is written in the flow for it.
+  count goes on from where it was. The notifications go out in order, and all of them before
+  the result (up to 1.31.0 the last one could come after it, and a client drops the progress
+  of a call that has ended). A step inside a branch of `if::` or `switch` has the branch in
+  its path: `/grade/band/elseif-1`, `/grade/kind/case-2` (`reference/flows.md`, "Seeing the
+  path"). Nothing is written in the flow for it.
 - **Cancel.** A client that cancels the call stops the flow: no step starts after it, not even
   the steps of an `except` or of a `retry` (a stopped run is not tried again). A step that runs
   ends as it would, and the one after it does not start. The client gets no answer to a
@@ -327,7 +331,10 @@ a cancelled call to its end.
 
 Reference: `mcp/09.yml` (each step as progress, and a cancel in the middle of a long step;
 that no step starts after the cancel is seen by the 2025 stdio client of `fnet play`, which
-hears the progress of a call also after it is cancelled).
+hears the progress of a call also after it is cancelled), and `if/08.yml` (the paths of the
+branches as progress). `fnet play` reads the progress from the messages the server sends:
+the SDK's own client runs `onprogress` after the result can arrive and then forgets the call,
+so it can miss the last steps of a short tool.
 
 A skill of the A2A agent of the project shows the same steps as the status of its task
 (`working`, the step as its message): `reference/a2a.md`.

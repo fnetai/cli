@@ -60,6 +60,7 @@ t::if-04::flows: g::file://./fnet/if/04.yml
 t::if-05::flows: g::file://./fnet/if/05.yml
 t::if-06::flows: g::file://./fnet/if/06.yml
 t::if-07::flows: g::file://./fnet/if/07.yml
+t::if-08::flows: g::file://./fnet/if/08.yml
 
 t::output-01::flows: g::file://./fnet/output/01.yml
 t::output-02::flows: g::file://./fnet/output/02.yml
@@ -368,6 +369,7 @@ commands:
       - frun if-05
       - frun if-06
       - frun if-07
+      - frun if-08
       - frun output-01
       - frun output-02
       - frun output-03
@@ -554,6 +556,7 @@ commands:
       - frun if-05
       - frun if-06
       - frun if-07
+      - frun if-08
 
   output:
     usage: frun output
@@ -813,6 +816,7 @@ commands:
   if-05: frun base --category if --index 05
   if-06: frun base --category if --index 06
   if-07: frun base --category if --index 07
+  if-08: frun play --category if --index 08
 
   output-01: frun base --category output --index 01
   output-02: frun base --category output --index 02

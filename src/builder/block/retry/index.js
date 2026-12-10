@@ -1,5 +1,6 @@
 import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
+import { stepPath } from '../../report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('retry');
@@ -32,18 +33,18 @@ async function init({ node, initNode }) {
       onRetry: retryConfig.onRetry
     };
   } else {
-    throw new Error(`Retry step '${node.name}' requires a number or object configuration`);
+    throw new Error(`Retry step ${stepPath(node)} requires a number or object configuration`);
   }
 
   // Validate attempts
   if (!retrySettings.attempts || retrySettings.attempts < 1) {
-    throw new Error(`Retry step '${node.name}' requires attempts >= 1`);
+    throw new Error(`Retry step ${stepPath(node)} requires attempts >= 1`);
   }
 
   // Validate backoff strategy
   const validBackoffs = ['exponential', 'linear', 'fixed'];
   if (!validBackoffs.includes(retrySettings.backoff)) {
-    throw new Error(`Retry step '${node.name}' has invalid backoff strategy '${retrySettings.backoff}'. Valid options: ${validBackoffs.join(', ')}`);
+    throw new Error(`Retry step ${stepPath(node)} has invalid backoff strategy '${retrySettings.backoff}'. Valid options: ${validBackoffs.join(', ')}`);
   }
 
   // Store retry configuration back to definition (normalized)

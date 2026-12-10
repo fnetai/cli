@@ -783,12 +783,22 @@ fnet-reference
 /main/apply-discount
 /discount
 /discount/check
-/discount/check/e::v::total > 30
+/discount/check/then
 /main/finish
 ```
 
-An `if` branch is named after its condition. Before 1.28.0 the path was printed HTML-escaped:
-`&gt;` for `>` (fnetai/cli#14).
+A branch is named by where it stands, not by its condition: under `if::` the branch that ran
+is `then`, `elseif-1`, `elseif-2` and so on, and `default` for `else` (the same with the object
+form, `if: { condition }`); under `switch` it is
+`case-1`, `case-2` and so on, and `default`. The same path goes out in the progress of an MCP
+tool and in the steps of an A2A task. A branch is not a step: `next: then` goes to a step named
+`then`, never to a branch (up to 1.31.0, `next: default` from inside a branch could land on the
+`default` branch and stop the run with `Unknown situation`). In the BPMN diagram the task of a
+branch still shows its condition. Reference: `if/08.yml`, played with `frun if-08`.
+
+Up to 1.31.0 a branch with a condition was named after it (`/discount/check/e::v::total > 30`,
+fnetai/cli#113), and before 1.28.0 that path was printed HTML-escaped: `&gt;` for `>`
+(fnetai/cli#14).
 
 ## Build, run and use
 

@@ -1,0 +1,90 @@
+$meta:
+  subject: if
+  tags:
+    - if
+    - elseif
+    - switch
+    - step-path
+    - progress
+  queries:
+    - What is the path of a step inside an if branch?
+    - How are the branches of if and switch named in print_steps and in MCP progress?
+    - Can next jump to a branch of an if?
+  notes:
+    - |
+      A branch is named by where it stands, not by its condition. Under if::
+      the branch that ran is then, elseif-1, elseif-2 ..., and default for
+      else (also with the object form, if: { condition }). Under switch it is
+      case-1, case-2 ..., and default. So a step of a branch has a path such as
+      /grade/band/elseif-1, and that path is what print_steps prints, an MCP
+      client hears as progress, and an A2A task shows as its step.
+    - |
+      A branch is not a step: next: then goes to the step named then, never
+      to the branch. In the BPMN diagram the task of a branch shows its
+      condition.
+    - |
+      Up to 1.31.0 a branch with a condition was named after it
+      (/grade/band/e::v.score >= 80), fnetai/cli#113.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [grade]
+    - call: grade
+      with: { score: 85 }
+    - reported: [/grade/band, /grade/band/elseif-1, /grade/kind, /grade/kind/case-2, /grade/check, /grade/check/then, /grade/check/then/jump, /grade/then]
+    - returns: { band: B, kind: pass, note: reached the step named then }
+    - call: grade
+      with: { score: 40 }
+    - reported: [/grade/band, /grade/band/default, /grade/kind, /grade/kind/default, /grade/check, /grade/check/then, /grade/check/then/jump, /grade/then]
+    - returns: { band: F, kind: fail, note: reached the step named then }
+
+main:
+  steps:
+    - hello:
+        return: Ask the grade tool through the MCP server of the project (fnet cli --cli-mode mcp).
+
+grade:
+  tool: Grades a score; each step it takes is reported with its path.
+  params:
+    - score: 0
+  steps:
+    - band:
+        if::e::v.score >= 90:
+          assign:
+            - band: A
+        elseif::e::v.score >= 80:
+          assign:
+            - band: B
+        elseif::e::v.score >= 70:
+          assign:
+            - band: C
+        else:
+          assign:
+            - band: F
+    - kind:
+        switch:
+          - condition: e::v.score === 100
+            assign:
+              - kind: perfect
+          - condition: e::v.score >= 50
+            assign:
+              - kind: pass
+          - default:
+              assign:
+                - kind: fail
+    - check:
+        if::e::true:
+          steps:
+            - jump:
+                assign:
+                  - jumped: true
+                next: then
+    - skipped:
+        assign:
+          - note: not reached
+    - then:
+        return:
+          band: e::v.band
+          kind: e::v.kind
+          note: reached the step named then

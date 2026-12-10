@@ -1,6 +1,7 @@
 import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
+import { stepPath } from '../../report.js';
 
 /**
  * HTTP Block Handler
@@ -43,23 +44,23 @@ async function init({ node, initNode }) {
 
     // Validate URL is provided
     if (!httpSettings.url) {
-      throw new Error(`HTTP step '${node.name}' requires a url property`);
+      throw new Error(`HTTP step ${stepPath(node)} requires a url property`);
     }
   } else {
-    throw new Error(`HTTP step '${node.name}' requires a string URL or object configuration`);
+    throw new Error(`HTTP step ${stepPath(node)} requires a string URL or object configuration`);
   }
 
   // Validate method
   const validMethods = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'];
   const method = httpSettings.method.toUpperCase();
   if (!validMethods.includes(method)) {
-    throw new Error(`HTTP step '${node.name}' has invalid method '${httpSettings.method}'. Valid options: ${validMethods.join(', ')}`);
+    throw new Error(`HTTP step ${stepPath(node)} has invalid method '${httpSettings.method}'. Valid options: ${validMethods.join(', ')}`);
   }
   httpSettings.method = method;
 
   // Validate timeout
   if (httpSettings.timeout && (typeof httpSettings.timeout !== 'number' || httpSettings.timeout <= 0)) {
-    throw new Error(`HTTP step '${node.name}' timeout must be a positive number`);
+    throw new Error(`HTTP step ${stepPath(node)} timeout must be a positive number`);
   }
 
   // Store HTTP configuration back to definition (normalized)

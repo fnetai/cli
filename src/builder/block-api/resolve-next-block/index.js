@@ -9,7 +9,9 @@ const ENDS = ['end', 'stop', 'none'];
 function findByName(from, name) {
   let current = from;
   while (current.parent) {
-    const found = current.childs.find(w => w.name === name);
+    // A branch of if:: or switch is not a step next: can name (its name, then or case-1, comes
+    // from where it stands).
+    const found = current.childs.find(w => w.name === name && !w.branch);
     if (found) return found;
     current = current.parent;
   }
