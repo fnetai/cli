@@ -229,6 +229,9 @@ $play:
 | `messages: [...]` | the messages of the prompt got last: `{ role, text }` for a text, `{ role, content }` for other content |
 | `complete: { prompt, argument, value }` or `{ resource, argument, value }` | asks for completions of an argument of a prompt or a variable of a resource template (`arguments:` in it: the others given) |
 | `values: [...]` | the values of the completion asked last |
+| `subscribe: <uri>` | subscribes to a resource (2025: `resources/subscribe`; 2026-07-28: a listen stream) |
+| `updated: [...]` | the resources the server said changed since the last call, in any order (waits up to 3 s) |
+| `listChanged: true` | the server said the list of resources changed since the last call |
 
 A list of a server built with the SDK v2 is played twice, each time with a server of its own:
 as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinned to the

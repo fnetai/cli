@@ -1,0 +1,79 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - subscription
+    - resource
+    - tool
+    - changes
+    - agent
+  queries:
+    - Can an MCP client subscribe to a resource of a Flownet flow?
+    - How does a Flownet MCP server tell a client that a resource changed?
+    - What is changes on a tool flow?
+    - How do I notify subscribers after a tool changes data?
+  notes:
+    - |
+      changes: on a flow that is a tool lists the resources a call of it
+      changes. After a call that succeeds, the server tells the clients that
+      subscribe to them (notifications/resources/updated), before the answer
+      of the call. A template is filled from the arguments of the call
+      (cafe://orders/{id} from id); a template that has a list: also makes
+      the server say the list of resources changed.
+    - |
+      A client subscribes with resources/subscribe (2025) or listens with
+      subscriptions/listen (2026-07-28); each is told only of the resources
+      it subscribed to: the second order (7) tells only of the menu.
+    - |
+      The server declares subscriptions (resources.subscribe) only when a
+      tool says changes:. With the SDK v2 (the bun runtime).
+
+$play:
+  entry: mcp
+  steps:
+    - subscribe: cafe://orders/42
+    - subscribe: cafe://menu
+    - call: place-order
+      with: { id: "42", drink: latte }
+    - returns: { id: "42", drink: latte, state: placed }
+    - updated: [cafe://orders/42, cafe://menu]
+    - listChanged: true
+    - call: place-order
+      with: { id: "7", drink: tea }
+    - updated: [cafe://menu]
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its MCP server (fnet cli --cli-mode mcp).
+
+place-order:
+  tool: Places an order.
+  changes: ["cafe://orders/{id}", cafe://menu]
+  params:
+    - id: ""
+    - drink: ""
+  steps:
+    - place:
+        return: { id: e::v.id, drink: e::v.drink, state: placed }
+
+menu:
+  resource: cafe://menu
+  steps:
+    - list:
+        return: { latte: 4.5, tea: 3 }
+
+order:
+  resource:
+    uri: cafe://orders/{id}
+    list: orders
+  params:
+    - id: ""
+  steps:
+    - find:
+        return: { id: e::v.id, state: placed }
+
+orders:
+  steps:
+    - all:
+        return: ["42", "7"]

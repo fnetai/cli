@@ -70,6 +70,9 @@ The client lists `cafe://menu`, and `cafe://orders/{id}` as a template. When it 
   gives the values of a variable while a client fills it in (`reference/mcp.md`, "Completion").
 - **What a template holds.** `list: open-orders` names a flow that gives its resources
   (`cafe://orders/42`, ...), so that a client sees them in `resources/list`.
+- **Told when it changes.** A tool that changes it says so: `changes: ["cafe://orders/{id}"]`
+  on the tool flow, and the clients that subscribed are told after a call
+  (`reference/mcp.md`, "Subscriptions").
 - **One flow, both.** A flow can say `tool:` and `resource:`.
 - **Nothing else to write.** A resource switches the MCP mode on. It needs the bun runtime,
   which builds the server with the SDK v2.

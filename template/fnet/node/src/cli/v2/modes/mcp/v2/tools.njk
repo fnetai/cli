@@ -110,7 +110,7 @@ const compileSchema = (schema, what) => {
 // The tools: the flows of the project that say tool:, in the order of the flows file.
 const mcpTools = [
 {% for tool in atom.doc.features.mcp_tools %}
-  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and atom.doc.features.cli.extend === true) else 'false' }}{% if atom.doc.features.mcp_subscriptions %}, changes: {{ (tool.changes or []) | dump | safe }}{% endif %} },
 {% endfor %}
 ].map((tool) => {
   const { name, inputSchema, outputSchema, ...config } = tool.definition;

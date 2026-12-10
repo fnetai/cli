@@ -15,14 +15,52 @@
 if (cliMode === 'mcp') {
   {% include "./tools.njk" %}
 
-  const createMcpServer = () => {
+  {% if atom.doc.features.mcp_subscriptions %}
+  // Who is told of which resource when it changes (changes: of a tool). Over stdio: the live
+  // server, and in the 2025 revision the URIs it subscribed to (the SDK sends there to whoever
+  // is connected; the 2026 listen router filters by itself). Over HTTP: 2026 listeners through
+  // the handler, 2025 sessions each through its own server, with their URIs.
+  const listeners = { stdio: { live: null, era: undefined, uris: new Set() }, sessions: new Map(), notify: null };
+  const subscribedBy = (sessionId) => (sessionId ? listeners.sessions.get(sessionId)?.uris : listeners.stdio.uris);
+  const resourceChanged = async (uri) => {
+    listeners.notify?.resourceUpdated(uri);
+    for (const one of listeners.sessions.values()) {
+      if (one.uris.has(uri)) await one.mcp.server.sendResourceUpdated({ uri }).catch(() => {});
+    }
+    const stdio = listeners.stdio;
+    if (stdio.live && (stdio.era === 'modern' || stdio.uris.has(uri))) await stdio.live.server.sendResourceUpdated({ uri }).catch(() => {});
+  };
+  const resourcesListChanged = () => {
+    listeners.notify?.resourcesChanged();
+    for (const one of listeners.sessions.values()) one.mcp.sendResourceListChanged();
+    listeners.stdio.live?.sendResourceListChanged();
+  };
+  // After a call of a tool that succeeds: each resource it changes, a template filled from the
+  // arguments of the call (one it cannot fill is left out), and a list that may have changed.
+  const announceChanges = async (changes, args) => {
+    let lists = false;
+    for (const change of changes) {
+      if (change.lists) lists = true;
+      if (change.variables.length === 0) { await resourceChanged(change.uri); continue; }
+      const values = Object.fromEntries(change.variables.filter((name) => args?.[name] !== undefined && args?.[name] !== null).map((name) => [name, Array.isArray(args[name]) ? args[name].map(String) : String(args[name])]));
+      if (change.variables.every((name) => values[name] !== undefined)) await resourceChanged(new UriTemplate(change.uri).expand(values));
+    }
+    if (lists) resourcesListChanged();
+  };
+  {% endif %}
+
+  const createMcpServer = ({% if atom.doc.features.mcp_subscriptions %}context{% endif %}) => {
     const server = new McpServer({
       name: {{ (atom.doc.features.cli.mcp.name or atom.doc.name) | dump | safe }},
       version: {{ (atom.doc.version or '0.0.1') | dump | safe }}
-    });
+    }{% if atom.doc.features.mcp_subscriptions %}, { capabilities: { resources: { subscribe: true, listChanged: true } } }{% endif %});
 
     {% include "./register.njk" %}
 
+    {% if atom.doc.features.mcp_subscriptions %}
+    // The server stdio serves now (a probe of the 2026 revision may be followed by a 2025 one).
+    if (transportType === 'stdio') { listeners.stdio.live = server; listeners.stdio.era = context?.era; }
+    {% endif %}
     return server;
   };
 
@@ -59,6 +97,9 @@ if (cliMode === 'mcp') {
     // its own stream with GET, DELETE to end it): in a session the server can send it requests,
     // such as the questions of a tool (elicitation/create).
     const handler = createMcpHandler(createMcpServer, { legacy: 'reject' });
+    {% if atom.doc.features.mcp_subscriptions %}
+    listeners.notify = handler.notify;
+    {% endif %}
     const legacySessions = new Map();
     // A session nobody has asked for a while is closed (cli.mcp.session_idle, in seconds; 1800):
     // a client that never ends its session does not keep it for the life of the server.
@@ -67,7 +108,13 @@ if (cliMode === 'mcp') {
     setInterval(() => {
       const now = Date.now();
       for (const [id, transport] of legacySessions) {
+        {% if atom.doc.features.mcp_subscriptions %}
+        // A session that subscribes listens without asking: it is not idle while it holds them.
+        if (listeners.sessions.get(id)?.uris.size) continue;
+        if (now - (lastSeen.get(id) || 0) > sessionIdle) { legacySessions.delete(id); lastSeen.delete(id); listeners.sessions.delete(id); transport.close().catch(() => {}); log('session idle, closed', id); }
+        {% else %}
         if (now - (lastSeen.get(id) || 0) > sessionIdle) { legacySessions.delete(id); lastSeen.delete(id); transport.close().catch(() => {}); log('session idle, closed', id); }
+        {% endif %}
       }
     }, Math.min(sessionIdle, 60000)).unref?.();
     const serveLegacy = async (request) => {
@@ -77,6 +124,17 @@ if (cliMode === 'mcp') {
         if (session) { lastSeen.set(sessionId, Date.now()); return session.handleRequest(request); }
         return Response.json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null }, { status: 404 });
       }
+      {% if atom.doc.features.mcp_subscriptions %}
+      // The server of the session is made first: the session keeps it, to tell its subscribers.
+      const mcp = createMcpServer();
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: () => crypto.randomUUID(),
+        onsessioninitialized: (id) => { legacySessions.set(id, transport); lastSeen.set(id, Date.now()); listeners.sessions.set(id, { mcp, uris: new Set() }); log('session', id); },
+        onsessionclosed: (id) => { legacySessions.delete(id); lastSeen.delete(id); listeners.sessions.delete(id); log('session closed', id); }
+      });
+      transport.onclose = () => { if (transport.sessionId) { legacySessions.delete(transport.sessionId); listeners.sessions.delete(transport.sessionId); } };
+      await mcp.connect(transport);
+      {% else %}
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: () => crypto.randomUUID(),
         onsessioninitialized: (id) => { legacySessions.set(id, transport); lastSeen.set(id, Date.now()); log('session', id); },
@@ -84,6 +142,7 @@ if (cliMode === 'mcp') {
       });
       transport.onclose = () => { if (transport.sessionId) legacySessions.delete(transport.sessionId); };
       await createMcpServer().connect(transport);
+      {% endif %}
       return transport.handleRequest(request);
     };
 

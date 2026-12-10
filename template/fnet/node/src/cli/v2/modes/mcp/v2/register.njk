@@ -15,6 +15,14 @@ for (const tool of mcpTools) {
         {% endif %}
       }, ctx);
       if (outcome.asking) return outcome.asking;
+      {% if atom.doc.features.mcp_subscriptions %}
+      // The call succeeded: those who subscribe to what it changes are told, before its answer.
+      // A telling that fails does not make the call fail: what the call did is done.
+      if (tool.changes.length) {
+        try { await announceChanges(tool.changes, args || {}); }
+        catch (error) { console.error(`The changes of ${tool.name} could not be told: ${error?.message ?? error}`); }
+      }
+      {% endif %}
       return answerOf(outcome.value, tool.structured, tool.name);
     } catch (error) {
       return failureOf(error);
@@ -115,4 +123,12 @@ server.server.setRequestHandler('completion/complete', async (request, ctx) => {
   if (!spec) return { completion: { values: [], total: 0, hasMore: false } };
   return completionOf(spec, argument.value, context?.arguments, ctx?.mcpReq?.signal);
 });
+{% endif %}
+
+{% if atom.doc.features.mcp_subscriptions %}
+// 2025: a client subscribes to a resource and unsubscribes; the URIs are kept for its connection
+// (stdio) or its session (HTTP). The 2026 revision listens instead (subscriptions/listen), which
+// the SDK's entries answer.
+server.server.setRequestHandler('resources/subscribe', async (request, ctx) => { subscribedBy(ctx?.sessionId)?.add(request.params.uri); return {}; });
+server.server.setRequestHandler('resources/unsubscribe', async (request, ctx) => { subscribedBy(ctx?.sessionId)?.delete(request.params.uri); return {}; });
 {% endif %}
