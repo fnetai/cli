@@ -214,3 +214,42 @@ const projectResources = [
 {% endfor %}
 ];
 {% endif %}
+
+{% if atom.doc.features.mcp_completions and (atom.doc.features.mcp_completions.prompts.length > 0 or atom.doc.features.mcp_completions.resources.length > 0) %}
+// What completes the arguments of the prompts and the variables of the resource templates
+// (complete:): a list of values, or a flow that gives them.
+const mcpCompletions = { prompts: {}, resources: {} };
+{% for one in atom.doc.features.mcp_completions.prompts %}
+(mcpCompletions.prompts[{{ one.name | dump | safe }}] ||= {})[{{ one.argument | dump | safe }}] = {% if one.values %}{ values: {{ one.values | dump | safe }} }{% else %}{ Engine: {{ one.module }} }{% endif %};
+{% endfor %}
+{% for one in atom.doc.features.mcp_completions.resources %}
+(mcpCompletions.resources[{{ one.uri | dump | safe }}] ||= {})[{{ one.variable | dump | safe }}] = {% if one.values %}{ values: {{ one.values | dump | safe }} }{% else %}{ Engine: {{ one.module }} }{% endif %};
+{% endfor %}
+// The prompts and resources of the server: a completion for another is refused.
+const completablePrompts = new Set({{ atom.doc.features.mcp_completions.knownPrompts | dump | safe }});
+const completableResources = new Set({{ atom.doc.features.mcp_completions.knownResources | dump | safe }});
+
+// The values for what has been typed: those of a list that start with it (case ignored), or what
+// the flow returns for { value, arguments }: a list (a text is one value), or { values, total,
+// hasMore }. Values that are not texts, numbers or booleans are left out. At most 100 go out,
+// as MCP says. A completing flow does not ask (prompt:): a completion has nobody to answer,
+// and on stdio the question would go where the messages go. It stops when the client cancels.
+const completionOf = async (spec, value, given, signal) => {
+  let values = [];
+  let total;
+  let hasMore;
+  if (spec.values) {
+    const typed = String(value ?? '').toLowerCase();
+    values = spec.values.filter((one) => one.toLowerCase().startsWith(typed));
+  }
+  else {
+    const ask = async () => { throw new Error('A flow that completes does not ask: it has nobody to answer.'); };
+    const out = await new spec.Engine({ ask, signal }).run({ value: String(value ?? ''), arguments: given || {} });
+    const list = typeof out === 'string' ? [out] : Array.isArray(out) ? out : (out && Array.isArray(out.values) ? out.values : []);
+    values = list.filter((one) => ['string', 'number', 'boolean'].includes(typeof one)).map(String);
+    if (out && !Array.isArray(out) && typeof out === 'object') { total = out.total; hasMore = out.hasMore; }
+  }
+  const more = values.length > 100;
+  return { completion: { values: values.slice(0, 100), total: Number.isInteger(total) ? total : values.length, hasMore: more || hasMore === true } };
+};
+{% endif %}

@@ -66,6 +66,8 @@ with `code: "let x = 1"` gives one message of the user: `Review this javascript 
 - **Arguments are texts.** A param without a default is required. A get without it is refused
   (`Invalid arguments for prompt`). A param whose default is a number or a boolean gets the
   text read as one (`"5"` is 5, `"false"` is false).
+- **Values to choose from.** An argument written as `{ description, complete }` gets
+  completions: a list, or a flow that gives them (`reference/mcp.md`, "Completion").
 - **It is a flow.** It can read a file, call a node, look something up, and ask (`prompt:`):
   the client asks the person, then gets the prompt again with the answer.
 - **Why not `prompt:`.** `prompt:` is the step that asks a question. `prompt-template:` is a

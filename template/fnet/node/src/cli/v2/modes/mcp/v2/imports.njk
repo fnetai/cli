@@ -5,5 +5,5 @@
    createMcpHandler for HTTP (served by Bun.serve), and the guards of an HTTP
    endpoint. One server answers both protocol eras: 2025 and 2026-07-28.
    ============================================================================ #}
-import { McpServer, ResourceTemplate, fromJsonSchema, inputRequired, createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport, hostHeaderValidationResponse, originValidationResponse, localhostAllowedHostnames, localhostAllowedOrigins } from "@modelcontextprotocol/server";
+import { McpServer, ResourceTemplate, ProtocolError, ProtocolErrorCode, fromJsonSchema, inputRequired, createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport, hostHeaderValidationResponse, originValidationResponse, localhostAllowedHostnames, localhostAllowedOrigins } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";

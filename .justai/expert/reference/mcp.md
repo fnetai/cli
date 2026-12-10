@@ -34,6 +34,8 @@ queries:
   - "Can a flow be an MCP prompt?"
   - "What is prompt-template: on a flow?"
   - "What is cli.mcp.resources?"
+  - "How do I complete the arguments of an MCP prompt?"
+  - "What is complete on a prompt-template or a resource?"
   - "Can an agent read the flows or the BPMN of a project through MCP?"
   - "Where does the input schema of an MCP tool come from?"
   - "How do I write the input schema of a tool by hand?"
@@ -380,6 +382,7 @@ order:
 | `title`, `description` | for the client and the person behind it |
 | `mimeType` | what the content is, when it is not what the value says (below) |
 | `annotations` | as MCP names them: `audience: [user]`, `priority: 0.8` |
+| `complete` | what completes each variable of a template: a list, or a flow ("Completion" below) |
 
 - **Listed.** `resources/list` gives the resources whose URI has no variable;
   `resources/templates/list` gives the templates. A client reads `cafe://orders/42`, and the
@@ -404,6 +407,54 @@ order:
 
 Reference: `mcp/10.yml` (two resources, a template, one that asks, one that is also a tool),
 played with `frun mcp-10`.
+
+## Completion: values for what is typed
+
+While a person (or a model) fills in an argument of a prompt or a variable of a resource
+template, a client can ask the server for values (`completion/complete`). `complete:` says
+where they come from (fnetai/cli#121):
+
+```yaml
+review:
+  prompt-template:
+    arguments:
+      code: The code to review                    # a text: what it is
+      language:
+        description: The language of the code
+        complete: [javascript, python, rust]     # a list
+
+order-status:
+  resource:
+    uri: cafe://orders/{id}
+    complete:
+      id: order-ids                              # a flow
+
+order-ids:
+  params:
+    - value: ""
+  steps:
+    - list:
+        return: "e::['41', '42', '43'].filter((one) => one.startsWith(v.value))"
+```
+
+- **A list** gives the values that start with what was typed, case ignored.
+- **A text** names a flow of the flows file. It runs with `value` (what was typed) and
+  `arguments` (the other arguments or variables given already), and returns a list, or
+  `{ values, total, hasMore }`. It can look anywhere: a file, a database, a node.
+- **What a flow returns.** A list (texts, numbers and booleans; other values are left out), a
+  single text (one value), or `{ values, total, hasMore }`.
+- **At most 100** values go out, with `total` and `hasMore`. An argument or variable with no
+  `complete:` gets none; a prompt or resource the server does not have is refused (-32602).
+- **A completing flow does not ask.** It has nobody to answer: a `prompt:` step in it fails, and
+  the client gets an error (the build warns). It stops when the client cancels.
+- **One handler.** The server answers `completion/complete` itself and declares
+  `completions` (the SDK reads completion from zod schemas only, and the schemas of the prompts
+  are JSON schemas).
+- **Checks.** A `complete:` for a name that is not an argument or variable is warned about; a
+  flow name that is not a flow stops the build.
+- **What it needs:** the SDK v2 (the bun runtime).
+
+Reference: `mcp/13.yml`, played with `frun mcp-13`.
 
 ## The resources of the project itself
 
@@ -467,7 +518,7 @@ review:
 | --- | --- |
 | `name` | its name in the list (the name of the flow when not given) |
 | `title`, `description` | for the client and the person who picks it; a text after `prompt-template:` is the description |
-| `arguments` | what each argument is: a map of a param to its description |
+| `arguments` | what each argument is: a map of a param to its description, or to `{ description, complete }` ("Completion" above) |
 
 - **The key is not `prompt:`.** `prompt:` is the step that asks a question; a prompt of MCP is
   the template of a request, and the key says so. A `prompt:` step inside a prompt-template
@@ -555,7 +606,8 @@ client and as a 2026-07-28 client, each with a server of its own; `transport: ht
 `port:`) plays it over HTTP, and `refuses:` checks the guards. `reference/play.md` lists every
 step. A list reads resources with `resources:`, `templates:`, `read:` and then `returns:`,
 `mimeType:` or `missing: true`, and gets prompts with `prompts:`, `arguments:` (with `of:`),
-`get:` (with `with:` and `answers:`) and `messages:`. Each flow of the `mcp` category of `fnet-reference` is played
+`get:` (with `with:` and `answers:`) and `messages:`, and asks for completions with
+`complete:` and `values:`. Each flow of the `mcp` category of `fnet-reference` is played
 so: `frun mcp`.
 
 ## BPMN
@@ -579,9 +631,8 @@ it: `prompt-template: <name>`. A flow that is more than one has a start for each
 - **A run for each call.** Each call runs the flow anew; variables do not last from one call
   to the next.
 - **Tools, resources and prompts, no more.** A resource has no subscription or list of its
-  own items, and the arguments of a prompt and the variables of a template are not completed
-  (`completion/complete`) yet: a resource is what its flow returns when it is read, a prompt
-  what its flow returns when it is got.
+  own items: a resource is what its flow returns when it is read, a prompt what its flow
+  returns when it is got.
 - **Questions run the flow again.** The steps before a question run again for each answer
   (below). The run that asked is stopped, so the branches of a `parallel` beside a question
   start no new step; the ones already running end as they would, and run again with the next
