@@ -7,3 +7,12 @@ server.registerTool(mcpToolName, mcpToolConfig, async (args) => {
     return { content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true };
   }
 });
+
+{% if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+// The resources of the project itself: what it is, what it takes, its flows and their diagram.
+for (const resource of projectResources) {
+  server.registerResource(resource.name, resource.uri, resource.metadata, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: resource.metadata.mimeType, text: resource.input ? JSON.stringify(inputSchema ?? {}, null, 2) : resource.text }]
+  }));
+}
+{% endif %}

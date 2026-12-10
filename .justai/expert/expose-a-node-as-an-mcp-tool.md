@@ -72,6 +72,13 @@ A flow project is an MCP server the same way, and each of its flows can be a too
 (`tool:` on the flow): `give-a-flow-project-more-than-one-mcp-tool.md`. Every key of the
 server, the transports and how to play it without a client: `reference/mcp.md`.
 
+## What the server says about the node
+
+`cli.mcp.resources: true` under `features` adds the node's own readme and input schema as
+resources of its server (`flownet://<name>/readme`, `flownet://<name>/input`), so an assistant
+can read what the tool is for before it calls it (`reference/mcp.md`, "The resources of the
+project itself").
+
 ## Related
 
 - `reference/mcp.md`

@@ -17,3 +17,13 @@ try {
   console.error(`The input schema of the project (input:) cannot be compiled: ${error?.message ?? error}`);
   process.exit(1);
 }
+
+{% if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+// The resources of the project itself (cli.mcp.resources): written into the program when it was
+// built, and the input schema it checks its arguments against.
+const projectResources = [
+{% for resource in atom.doc.features.mcp_project_resources %}
+  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, metadata: {{ resource.metadata | dump | safe }}, {% if resource.kind === 'input' %}input: true{% else %}text: {{ resource.text | dump | safe }}{% endif %} },
+{% endfor %}
+];
+{% endif %}

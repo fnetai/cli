@@ -18,6 +18,7 @@ import createInputArgs from "./api/create-input-args/index.js";
 import createGitIgnore from "./api/create-git-ignore/index.js";
 import createTsConfig from "./api/create-ts-config/index.js";
 import createProjectReadme from "./api/create-project-readme/index.js";
+import { readProjectResources, fillProjectResources, warnProjectResourcesOnSdk1 } from "./api/project-resources/index.js";
 import formatFiles from './api/format-files/index.js';
 import createDts from './api/create-dts/index.js';
 import installNpmPackages from './api/install-npm-packages/index.js';
@@ -34,9 +35,13 @@ class NodeBuilder extends BuilderBase {
    * @returns {Promise<void>}
    */
   async initRuntime() {
+    // The resources of the project itself (cli.mcp.resources): read before the features are
+    // worked out, as they switch the MCP mode on.
+    readProjectResources({ features: this.atom.doc.features || {}, name: this.atom.doc.name, kind: 'node' });
     await initFeatures(this.apiContext);
     
     const project=this.apiContext.context.project;
+    warnProjectResourcesOnSdk1({ features: this.atom.doc.features || {}, runtime: project.runtime.type });
     if(project.runtime.type === 'bun') await initDependenciesBun(this.apiContext);
     else await initDependencies(this.apiContext);
 
@@ -243,6 +248,7 @@ class NodeBuilder extends BuilderBase {
         await this.createProjectYaml();
 
         await createProjectReadme(this.apiContext);
+        await fillProjectResources({ features: this.atom.doc.features || {}, projectDir: this.apiContext.context.projectDir });
         await createTsConfig(this.apiContext);
         await createGitIgnore(this.apiContext);
         await createInputArgs(this.apiContext);

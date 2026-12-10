@@ -407,8 +407,8 @@ played with `frun mcp-10`.
 
 ## The resources of the project itself
 
-The MCP server of a flow project can also describe the project: what it is, what it takes, its
-flows and their diagram. An agent that meets the server then sees more than its tools
+The MCP server of a project can also describe the project: what it is, what it takes and, in a
+flow project, its flows and their diagram. An agent that meets the server then sees more than its tools
 (fnetai/cli#121). One line in the project file turns it on:
 
 ```yaml
@@ -422,8 +422,8 @@ features:
 | --- | --- | --- |
 | `readme` | `flownet://<project>/readme` | the readme the build puts together (`readme.md`, `fnet/how-to.md`, the schemas), `text/markdown` |
 | `input` | `flownet://<project>/input` | the input schema of the project, the one the program checks its arguments against, `application/schema+json` |
-| `flows` | `flownet://<project>/flows` | the flows that are built, as they are written (an `if::` stays an `if::`; a flow with `enabled: false` is left out, and so is every key that starts with `$`, such as `$play`), with the flows a step calls from `src/`, `application/yaml` |
-| `bpmn` | `flownet://<project>/bpmn` | the BPMN diagram of the flows, as `fnet build --bpmn` draws it, `application/xml` |
+| `flows` | `flownet://<project>/flows` | (a flow project) the flows that are built, as they are written (an `if::` stays an `if::`; a flow with `enabled: false` is left out, and so is every key that starts with `$`, such as `$play`), with the flows a step calls from `src/`, `application/yaml` |
+| `bpmn` | `flownet://<project>/bpmn` | (a flow project) the BPMN diagram of the flows, as `fnet build --bpmn` draws it, `application/xml` |
 
 - **`<project>`** is the name of the project as a host name can be: in lower case, and with
   any other character than a letter, a digit, `.` or `-` made `-` (`Café Probe_v2` is
@@ -436,8 +436,9 @@ features:
   the build says so.
 - **Its URIs are its own.** A `resource:` of a flow at one of the URIs the project serves
   (or with its name, `project-readme` and so on) stops the build.
-- **What it needs.** It switches the MCP mode on, and needs the SDK v2 (the bun runtime). A node
-  project does not have it yet.
+- **A node project** has `readme` and `input` (it has no flows): `resources: true` gives those
+  two, and `flows` or `bpmn` in its list is warned about.
+- **What it needs.** It switches the MCP mode on, and needs the SDK v2 (the bun runtime).
 
 Reference: `mcp/12.yml`, played with `frun mcp-12`.
 
