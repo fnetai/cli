@@ -269,7 +269,9 @@ build. With `tool:` it is a tool of the MCP server of the project, named after
 the flow, its params the input schema of the tool (`reference/mcp.md`, `mcp/02.yml`). With
 `skill:` it is a skill of the A2A agent of the project (`reference/a2a.md`, `a2a/01.yml`); with
 `agent:`, the front desk of that agent, which takes the messages that name no skill
-(`a2a/06.yml`).
+(`a2a/06.yml`). With `resource:` it is a resource of the MCP server, read by its URI
+(`mcp/10.yml`), and with `prompt-template:` a prompt of it, a ready-made request whose
+arguments are the params (`mcp/11.yml`).
 
 ## Params
 

@@ -150,3 +150,57 @@ const contentsOf = (uri, value, mimeType) => {
   return [{ uri, mimeType: mimeType || 'application/json', text: JSON.stringify(value ?? null) }];
 };
 {% endif %}
+
+{% if atom.doc.features.mcp_prompts and atom.doc.features.mcp_prompts.length > 0 %}
+// The prompts: the flows of the project that say prompt-template:, in the order of the flows
+// file. Their arguments are the params of the flow, as texts.
+const mcpPrompts = [
+{% for prompt in atom.doc.features.mcp_prompts %}
+  { name: {{ prompt.name | dump | safe }}, title: {{ (prompt.title or null) | dump | safe }}, description: {{ (prompt.description or null) | dump | safe }}, arguments: {{ (prompt.arguments or null) | dump | safe }}, kinds: {{ prompt.kinds | dump | safe }}, Engine: {{ prompt.module }}, extended: {{ 'true' if (prompt.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+{% endfor %}
+].map((prompt) => ({
+  ...prompt,
+  config: Object.fromEntries(Object.entries({
+    title: prompt.title ?? undefined,
+    description: prompt.description ?? undefined,
+    argsSchema: prompt.arguments ? compileSchema(prompt.arguments, `arguments of the prompt ${prompt.name}`) : undefined
+  }).filter(([, value]) => value !== undefined))
+}));
+
+// What the flow of a prompt returns, as its messages: a text is one message of the user; a list
+// is the messages, each a text (of the user), { role, text } or { role, content }; and
+// { description, messages } is given as it is. Anything else is the JSON of it, from the user.
+// The kinds of content MCP gives a message; any other content is its JSON, as a text.
+const CONTENT_TYPES = ['text', 'image', 'audio', 'resource', 'resource_link'];
+const messageOf = (item) => {
+  if (typeof item === 'string') return { role: 'user', content: { type: 'text', text: item } };
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    const role = item.role === 'assistant' ? 'assistant' : 'user';
+    if (typeof item.text === 'string') return { role, content: { type: 'text', text: item.text } };
+    if (typeof item.content === 'string') return { role, content: { type: 'text', text: item.content } };
+    if (item.content && typeof item.content === 'object' && CONTENT_TYPES.includes(item.content.type)) return { role, content: item.content };
+    if (item.content !== undefined) return { role, content: { type: 'text', text: JSON.stringify(item.content) } };
+  }
+  return { role: 'user', content: { type: 'text', text: JSON.stringify(item ?? null) } };
+};
+
+// An argument (a text) for a param whose default is a number, a boolean, a list or an object,
+// read as that kind; a text that is not one stays the text.
+const argumentsOf = (args, kinds) => {
+  const read = { ...(args || {}) };
+  for (const [key, kind] of Object.entries(kinds || {})) {
+    const text = read[key];
+    if (typeof text !== 'string') continue;
+    if (kind === 'number') { const number = Number(text); if (text.trim() !== '' && Number.isFinite(number)) read[key] = number; }
+    else if (kind === 'boolean') { if (/^(true|false)$/i.test(text.trim())) read[key] = text.trim().toLowerCase() === 'true'; }
+    else { try { const value = JSON.parse(text); if (kind === 'array' ? Array.isArray(value) : (value && typeof value === 'object' && !Array.isArray(value))) read[key] = value; } catch {} }
+  }
+  return read;
+};
+const promptOf = (value) => {
+  if (value && typeof value === 'object' && !Array.isArray(value) && Array.isArray(value.messages)) {
+    return { ...(typeof value.description === 'string' ? { description: value.description } : {}), messages: value.messages.map(messageOf) };
+  }
+  return { messages: (Array.isArray(value) ? value : [value]).map(messageOf) };
+};
+{% endif %}
