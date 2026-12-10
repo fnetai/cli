@@ -138,7 +138,7 @@ const mcpToolConfig = {
 // A URI with variables is a template: its variables are the params of the flow.
 const mcpResources = [
 {% for resource in atom.doc.features.mcp_resources %}
-  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, template: {{ 'true' if resource.template else 'false' }}, metadata: {{ resource.metadata | dump | safe }}, Engine: {{ resource.module }}, List: {{ resource.listModule or 'null' }}, variables: {{ resource.variables | dump | safe }}, extended: {{ 'true' if (resource.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, template: {{ 'true' if resource.template else 'false' }}, metadata: {{ resource.metadata | dump | safe }}, Engine: {{ resource.module }}, List: {{ resource.listModule or 'null' }}, variables: {{ resource.variables | dump | safe }}{% if atom.doc.features.mcp_updates %}, updates: {{ (resource.updates or null) | dump | safe }}{% endif %}, extended: {{ 'true' if (resource.entry and atom.doc.features.cli.extend === true) else 'false' }} },
 {% endfor %}
 ];
 
@@ -155,7 +155,7 @@ const listOf = async (resource, signal) => {
   } catch (error) {
     // One list that fails leaves out its own resources, not those of the others.
     console.error(`The resources of ${resource.uri} cannot be listed: ${error?.message ?? error}`);
-    return { resources: [] };
+    return { resources: [], failed: true };
   }
   const items = Array.isArray(out) ? out : (out && Array.isArray(out.resources) ? out.resources : []);
   const template = new UriTemplate(resource.uri);

@@ -47,6 +47,99 @@ if (cliMode === 'mcp') {
     }
     if (lists) resourcesListChanged();
   };
+  {% if atom.doc.features.mcp_updates %}
+  // updates: of a resource. every: the resources the server can name (a URI without variables,
+  // the items of a template's list:, the URIs a 2025 client subscribed to) are read again at
+  // that pace, and a change of what one gives is told; a list that changed is told too. watch:
+  // a change of the file (or of a file in the folder) is a change of the resource. A resource
+  // read again does not ask; one that fails is said on standard error and left as it was.
+  const subscribedUris = () => new Set([...listeners.stdio.uris, ...[...listeners.sessions.values()].flatMap((one) => [...one.uris])]);
+  const decodedVariables = (variables) => Object.fromEntries(Object.entries(variables || {}).map(([key, value]) => {
+    const decode = (one) => { try { return decodeURIComponent(one); } catch { return one; } };
+    return [key, Array.isArray(value) ? value.map(decode) : decode(value)];
+  }));
+  const keyOf = (value) => { try { return JSON.stringify(value instanceof Uint8Array ? Buffer.from(value).toString('base64') : value) ?? String(value); } catch { return String(value); } };
+  const readAgain = async (resource, variables, ms) => {
+    const ask = async () => { throw new Error('A resource read again to see a change does not ask.'); };
+    // A flow that does not end in time is stopped, so that its resource is read again next time.
+    return keyOf(await new resource.Engine({ ask, signal: AbortSignal.timeout(ms) }).run({ ...variables }));
+  };
+  const startUpdates = async () => {
+    const { watch, existsSync, statSync } = await import('node:fs');
+    const { dirname, resolve, join, basename, sep } = await import('node:path');
+    for (const resource of mcpResources) {
+      const updates = resource.updates;
+      if (!updates) continue;
+      if (updates.every) {
+        const template = resource.template ? new UriTemplate(resource.uri) : null;
+        const last = new Map();
+        let lastList;
+        let busy = false;
+        const tick = async () => {
+          if (busy) return;
+          busy = true;
+          try {
+            const targets = new Map();
+            if (!template) targets.set(resource.uri, {});
+            else {
+              if (resource.List) {
+                const answer = await listOf(resource);
+                const listed = answer.resources.map((one) => one.uri);
+                // A list that failed says nothing of a change: the one before stays.
+                if (!answer.failed) {
+                  const key = JSON.stringify(listed);
+                  if (lastList !== undefined && key !== lastList) resourcesListChanged();
+                  lastList = key;
+                }
+                for (const uri of listed) { const variables = template.match(uri); if (variables) targets.set(uri, decodedVariables(variables)); }
+              }
+              for (const uri of subscribedUris()) { const variables = template.match(uri); if (variables) targets.set(uri, decodedVariables(variables)); }
+            }
+            // What is no longer read again is forgotten (it starts anew if it comes back).
+            for (const uri of [...last.keys()]) if (!targets.has(uri)) last.delete(uri);
+            for (const [uri, variables] of targets) {
+              let key;
+              try { key = await readAgain(resource, variables, Math.max(10000, updates.every * 1000)); }
+              catch (error) { console.error(`${uri} cannot be read again: ${error?.message ?? error}`); continue; }
+              if (last.has(uri) && last.get(uri) !== key) await resourceChanged(uri);
+              last.set(uri, key);
+            }
+          } finally { busy = false; }
+        };
+        tick();
+        setInterval(tick, updates.every * 1000).unref?.();
+      }
+      for (const path of updates.watch || []) {
+        let timer;
+        // Many events come for one save: one telling, a moment after the last.
+        const told = () => { clearTimeout(timer); timer = setTimeout(() => { resourceChanged(resource.uri); }, 100); };
+        try {
+          const target = resolve(path);
+          const isFolder = existsSync(target) && statSync(target).isDirectory();
+          if (isFolder) watch(target, { recursive: true }, told).unref?.();
+          else if (existsSync(target)) {
+            // A file is watched from its folder, by its name: a save that replaces the file (a
+            // rename, as many editors do) would end a watch on the file itself.
+            watch(dirname(target), (event, name) => { if (name && String(name) === basename(target)) told(); }).unref?.();
+          }
+          else {
+            // Not there yet: the nearest folder that is, for that path (a file, or anything in a
+            // folder of that path). The root of the disk is not watched for it.
+            let folder = dirname(target);
+            while (!existsSync(folder) && dirname(folder) !== folder) folder = dirname(folder);
+            if (!existsSync(folder) || dirname(folder) === folder) { console.error(`${resource.uri} cannot watch ${path}: none of its folders is there.`); continue; }
+            watch(folder, { recursive: true }, (event, name) => {
+              const changed = name ? resolve(join(folder, String(name))) : '';
+              if (changed === target || changed.startsWith(target + sep)) told();
+            }).unref?.();
+          }
+        } catch (error) {
+          console.error(`${resource.uri} cannot watch ${path}: ${error?.message ?? error}`);
+        }
+      }
+    }
+  };
+  {% endif %}
   {% endif %}
 
   const createMcpServer = ({% if atom.doc.features.mcp_subscriptions %}context{% endif %}) => {
@@ -70,6 +163,9 @@ if (cliMode === 'mcp') {
     // Standard output carries only MCP messages: what the program would print there
     // (print_steps, a console.log of a step) goes to standard error instead.
     for (const method of ['log', 'info', 'debug']) console[method] = (...values) => console.error(...values);
+    {% if atom.doc.features.mcp_updates %}
+    await startUpdates();
+    {% endif %}
     serveStdio(createMcpServer);
     return;
   }
@@ -99,6 +195,9 @@ if (cliMode === 'mcp') {
     const handler = createMcpHandler(createMcpServer, { legacy: 'reject' });
     {% if atom.doc.features.mcp_subscriptions %}
     listeners.notify = handler.notify;
+    {% endif %}
+    {% if atom.doc.features.mcp_updates %}
+    await startUpdates();
     {% endif %}
     const legacySessions = new Map();
     // A session nobody has asked for a while is closed (cli.mcp.session_idle, in seconds; 1800):

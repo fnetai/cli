@@ -263,7 +263,10 @@ function promptStartOf(node) {
 }
 
 function resourceStartOf(node) {
-  return { name: `resource: ${node.resource.uri}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `resource:${node.resource.uri}` }] };
+  // When it tells of changes (updates:): read again at a pace, a file it is made of.
+  const updates = node.resource.updates;
+  const told = updates ? [updates.every ? `every ${updates.every} s` : null, ...(updates.watch || []).map(one => `watch ${one}`)].filter(Boolean).join(', ') : '';
+  return { name: `resource: ${node.resource.uri}${told ? ` (updates: ${told})` : ''}`, definitions: [{ type: 'bpmn:MessageEventDefinition', message: `resource:${node.resource.uri}` }] };
 }
 
 function agentStartOf(node) {

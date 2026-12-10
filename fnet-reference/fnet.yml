@@ -228,6 +228,7 @@ t::mcp-11::flows: g::file://./fnet/mcp/11.yml
 t::mcp-12::flows: g::file://./fnet/mcp/12.yml
 t::mcp-13::flows: g::file://./fnet/mcp/13.yml
 t::mcp-14::flows: g::file://./fnet/mcp/14.yml
+t::mcp-15::flows: g::file://./fnet/mcp/15.yml
 
 # A2A: a flow project as an A2A agent; its flows that say skill: are its skills. Each list
 # plays the agent as another agent asks it (entry: a2a): `frun a2a`.
@@ -770,6 +771,7 @@ commands:
       - frun mcp-12
       - frun mcp-13
       - frun mcp-14
+      - frun mcp-15
 
   a2a:
     usage: frun a2a
@@ -984,6 +986,7 @@ commands:
   mcp-12: frun play --category mcp --index 12
   mcp-13: frun play --category mcp --index 13
   mcp-14: frun play --category mcp --index 14
+  mcp-15: frun play --category mcp --index 15
   a2a-01: frun play --category a2a --index 01
   a2a-02: frun play --category a2a --index 02
   a2a-03: frun play --category a2a --index 03
