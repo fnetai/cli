@@ -85,3 +85,12 @@ for (const prompt of mcpPrompts) {
   else server.registerPrompt(prompt.name, prompt.config, (ctx) => get({}, ctx));
 }
 {% endif %}
+
+{% if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+// The resources of the project itself: what it is, what it takes, its flows and their diagram.
+for (const resource of projectResources) {
+  server.registerResource(resource.name, resource.uri, resource.metadata, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: resource.metadata.mimeType, text: resource.input ? JSON.stringify(inputSchema ?? {}, null, 2) : resource.text }]
+  }));
+}
+{% endif %}

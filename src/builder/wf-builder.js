@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { treeLogger, bpmnLogger, isLogEnabled } from './logger.js';
 import Auth from './auth.js';
 import { getProjectFileName } from '../utils/project-file.js';
+import { PACKAGE_README } from '../utils/readme-file.js';
 import initFeatures from "./api/init-features/index.js";
 import initDependencies from "./api/init-dependencies/index.js";
 import initDependenciesBun from "./api/init-dependencies/bun.js";
@@ -163,6 +164,9 @@ class Builder {
   #context;
   #atom;
   #workflow;
+  // The flows as they are written, before the build turns them into its own shape (if:: into
+  // switch, retry: 3 into its map): what cli.mcp.resources serves as flows.
+  #flowsAsWritten = {};
   #njEnv;
   #packageDependencies;
   #packageDevDependencies;
@@ -315,6 +319,9 @@ class Builder {
       // await initDependencies(this.#apiContext);
 
       this.checkMainFlow({ workflow: this.#workflow });
+      this.#flowsAsWritten = Object.fromEntries(Object.entries(this.#workflow || {})
+        .filter(([key, flow]) => !key.startsWith('$') && !(flow && typeof flow === 'object' && flow.enabled === false))
+        .map(([key, flow]) => [key, cloneDeep(flow)]));
       this.transformWorkflow({ workflow: this.#workflow });
 
       const root = await this.initNodeTree({ workflow: this.#workflow });
@@ -330,6 +337,7 @@ class Builder {
       await this.initEntryFiles({ root, features: this.#atom.doc.features });
       this.initTools({ root, features: this.#atom.doc.features });
       this.initResources({ root, features: this.#atom.doc.features });
+      this.initProjectResources({ features: this.#atom.doc.features });
       this.initPromptTemplates({ root, features: this.#atom.doc.features });
       this.initSkills({ root, features: this.#atom.doc.features, runtime: project.runtime.type });
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
@@ -598,6 +606,7 @@ class Builder {
       }
 
       workflow[name] = flow;
+      this.#flowsAsWritten[name] = cloneDeep(flow);
       this.transformWorkflow({ workflow: { [name]: flow } });
 
       const flowNode = {
@@ -1248,6 +1257,108 @@ class Builder {
   }
 
   /**
+   * The resources every project can offer by itself (fnetai/cli#121): what describes it, served
+   * by its MCP server when the project file says so.
+   *
+   *   cli: { mcp: { resources: true } }                 all of them
+   *   cli: { mcp: { resources: [readme, input] } }      these
+   *
+   * readme  flownet://<project>/readme   the readme the build puts together
+   * input   flownet://<project>/input    the input schema of the project
+   * flows   flownet://<project>/flows    the flows as the build read them (YAML)
+   * bpmn    flownet://<project>/bpmn     the BPMN diagram of the flows
+   *
+   * The content is written into the program when it is built (fillProjectResources); the
+   * input schema is the one the program checks its arguments against.
+   * @param {Object} features - The features of the project file.
+   */
+  initProjectResources({ features }) {
+    const ALL = ['readme', 'input', 'flows', 'bpmn'];
+    features.mcp_project_resources = [];
+    const said = features.cli?.mcp?.resources;
+    if (said === undefined || said === null || said === false) return;
+
+    let names;
+    if (said === true) names = ALL;
+    else if (Array.isArray(said)) names = said.map(String);
+    else {
+      warn(`cli.mcp.resources is ${JSON.stringify(said)}, which is not read. It is true (all of them) or a list of ${ALL.join(', ')}.`);
+      return;
+    }
+    const unknown = names.filter(name => !ALL.includes(name));
+    if (unknown.length) {
+      const near = unknown.map(name => closestName(name, ALL)).filter(Boolean);
+      warn(`cli.mcp.resources names ${unknown.map(name => `'${name}'`).join(', ')}, which ${unknown.length > 1 ? 'are' : 'is'} not a resource of a project; it has ${ALL.join(', ')}.${near.length ? ` Did you mean ${near.map(name => `'${name}'`).join(', ')}?` : ''}`);
+    }
+
+    // The project in the URI: its name, as a host name can be (a client with several Flownet
+    // servers tells them apart by it).
+    const project = String(this.#atom.doc.name || 'project').toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
+    const prefix = `flownet://${project}/`;
+    const KINDS = {
+      readme: { title: 'Readme', description: `What ${this.#atom.doc.name || 'the project'} is and how it is used.`, mimeType: 'text/markdown' },
+      input: { title: 'Input schema', description: 'The arguments the project takes, as a JSON schema.', mimeType: 'application/schema+json' },
+      flows: { title: 'Flows', description: 'The flows of the project, as they are written (those that are built).', mimeType: 'application/yaml' },
+      bpmn: { title: 'BPMN diagram', description: 'The flows of the project as a BPMN 2.0 diagram.', mimeType: 'application/xml' },
+    };
+
+    const wanted = ALL.filter(name => names.includes(name));
+    features.mcp_project_resources = wanted.map(kind => ({ kind, name: `project-${kind}`, uri: `${prefix}${kind}`, metadata: KINDS[kind] }));
+    if (wanted.length === 0) return;
+
+    for (const own of features.mcp_project_resources) {
+      const taken = (features.mcp_resources || []).find(resource => resource.uri === own.uri || resource.name === own.name);
+      if (taken) {
+        throw new Error(`The resource of flow '${taken.flow}' is ${taken.uri === own.uri ? `at ${own.uri}` : `named '${own.name}'`}, which the project serves itself (cli.mcp.resources: ${own.kind}); give it another ${taken.uri === own.uri ? 'URI' : 'name'}.`);
+      }
+    }
+
+    const cli = features.cli;
+    if (cli === false || cli?.enabled === false) return;
+    const mcp = cli?.mcp;
+    if (mcp === false || mcp?.enabled === false) return;
+    features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
+  }
+
+  /**
+   * Writes the content of the resources of the project (initProjectResources) into the features
+   * the program is built from: the readme the build has just put together, the flows as the
+   * build read them, and the diagram of the flows. A readme that is not there leaves its
+   * resource out, and the build says so.
+   */
+  async fillProjectResources({ network }) {
+    const features = this.#atom.doc.features;
+    const resources = features.mcp_project_resources || [];
+    if (resources.length === 0) return;
+    // Only a server built with the SDK v2 serves them (checkResourceRuntime warns for the SDK v1).
+    if (features.cli?.enabled !== true || features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk !== 2) {
+      features.mcp_project_resources = [];
+      return;
+    }
+    const kept = [];
+    for (const resource of resources) {
+      if (resource.kind === 'readme') {
+        const file = path.resolve(this.#context.projectDir, PACKAGE_README);
+        if (!fs.existsSync(file)) {
+          warn(`cli.mcp.resources names readme, and the project has no readme.md, so its MCP server has no flownet readme resource.`);
+          continue;
+        }
+        resource.text = fs.readFileSync(file, 'utf8');
+      }
+      else if (resource.kind === 'flows') {
+        // The flows that are built, as they are written (the keys that start with $, such as
+        // $play and $meta, are not flows), and those a step calls from src/.
+        resource.text = yaml.stringify(this.#flowsAsWritten);
+      }
+      else if (resource.kind === 'bpmn') {
+        resource.text = (network || await fnetBpmnFromFlow({ root: this.#root })).diagramXML;
+      }
+      kept.push(resource);
+    }
+    features.mcp_project_resources = kept;
+  }
+
+  /**
    * The flows that are prompts of the MCP server: `prompt-template:` on a flow (fnetai/cli#119).
    * The key is not `prompt:`, which is the step that asks a question.
    *
@@ -1370,6 +1481,9 @@ class Builder {
     const resources = features.mcp_resources || [];
     if (resources.length) {
       warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of the MCP server, which is built with the SDK v1 (${why}); it lists no resources. The bun runtime builds it with the SDK v2.`);
+    }
+    if ((features.mcp_project_resources || []).length) {
+      warn(`cli.mcp.resources asks for the resources of the project, and the MCP server is built with the SDK v1 (${why}); it lists no resources. The bun runtime builds it with the SDK v2.`);
     }
     const prompts = features.mcp_prompts || [];
     if (prompts.length) {
@@ -2338,6 +2452,7 @@ class Builder {
         // await this.createProjectMainYaml();
 
         await createProjectReadme(this.#apiContext);
+        await this.fillProjectResources({ network });
         await createTsConfig(this.#apiContext);
         await createGitIgnore(this.#apiContext);
         await createInputArgs(this.#apiContext);

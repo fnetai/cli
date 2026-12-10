@@ -122,7 +122,7 @@ examples were run with the Flownet CLI 1.32.1, in projects made with `fnode crea
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
 | `give-a-flow-project-more-than-one-mcp-tool.md` | `tool:` on a flow: a tool of the MCP server for each flow |
 | `let-an-mcp-tool-ask-the-user.md` | a `prompt:` step in a tool asks the client (elicitation) |
-| `give-an-mcp-client-a-resource-to-read.md` | `resource:` on a flow: a resource of the MCP server, read by its URI (a template's variables are params) |
+| `give-an-mcp-client-a-resource-to-read.md` | `resource:` on a flow: a resource of the MCP server, read by its URI (a template's variables are params); `cli.mcp.resources`: the project's own readme, input, flows and BPMN |
 | `give-an-mcp-client-a-prompt-template.md` | `prompt-template:` on a flow: a prompt of the MCP server, a ready-made request (its arguments are the params) |
 | `publish-a-flow-as-an-a2a-agent.md` | `skill:` on a flow: the project as an A2A agent |
 | `let-an-a2a-skill-ask-the-agent.md` | a `prompt:` step in a skill asks the agent that sent the task (input-required) |

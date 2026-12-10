@@ -1,0 +1,68 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - resource
+    - project
+    - readme
+    - bpmn
+    - agent
+  queries:
+    - Can the MCP server of a Flownet project describe the project itself?
+    - How does an agent read the flows or the BPMN diagram of a Flownet project?
+    - What is cli.mcp.resources?
+    - Which resources does a Flownet project offer by itself?
+  notes:
+    - |
+      cli.mcp.resources: true in the project file (here under the tag of
+      this example) gives the MCP server the resources of the project itself:
+      its readme, its input schema, its flows as written and their BPMN
+      diagram, at flownet://<project>/readme, input, flows and bpmn. An agent
+      that meets the server sees what the project is, not only its tools. A
+      list names some: [readme, flows].
+    - |
+      Nothing is written in the flows for it. The content is put into the
+      program when it is built: the readme the build puts together, the flows
+      as they are written (main keeps its if::; draft, enabled: false, is not
+      built and not served), and the diagram fnet build --bpmn would draw.
+      The input schema is the one the program checks its arguments against.
+    - |
+      Off unless the project file says so: the flows and the diagram show how
+      the project works. With the SDK v2 (the bun runtime).
+
+$play:
+  entry: mcp
+  steps:
+    - resources: [flownet://fnet-reference/readme, flownet://fnet-reference/input, flownet://fnet-reference/flows, flownet://fnet-reference/bpmn]
+    - read: flownet://fnet-reference/flows
+    - mimeType: application/yaml
+    - returns: "main:\n  params:\n    - open: true\n  steps:\n    - hello:\n        if::e::v.open:\n          return: Ask the counter through its MCP server (fnet cli --cli-mode mcp).\n    - closed:\n        return: The counter is closed.\nmenu:\n  tool: The menu, with prices.\n  steps:\n    - list:\n        return:\n          latte: 4.5\n          tea: 3\n"
+    - read: flownet://fnet-reference/bpmn
+    - mimeType: application/xml
+    - read: flownet://fnet-reference/readme
+    - mimeType: text/markdown
+    - read: flownet://fnet-reference/input
+    - mimeType: application/schema+json
+    - tools: [menu]
+
+main:
+  params:
+    - open: true
+  steps:
+    - hello:
+        if::e::v.open:
+          return: Ask the counter through its MCP server (fnet cli --cli-mode mcp).
+    - closed:
+        return: The counter is closed.
+
+menu:
+  tool: The menu, with prices.
+  steps:
+    - list:
+        return: { latte: 4.5, tea: 3 }
+
+draft:
+  enabled: false
+  steps:
+    - idea:
+        return: A flow that is not built is not served.

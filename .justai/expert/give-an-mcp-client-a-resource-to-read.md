@@ -73,6 +73,12 @@ The client lists `cafe://menu`, and `cafe://orders/{id}` as a template. When it 
 Try it: `fnet-reference/fnet/mcp/10.yml`, played with `frun mcp-10`. All the keys:
 `reference/mcp.md`, "Resources: a flow to read".
 
+## The project itself
+
+A project can also serve what describes it, with no flow written for it: `cli.mcp.resources:
+true` gives its readme, input schema, flows and BPMN diagram at `flownet://<project>/...`
+(`reference/mcp.md`, "The resources of the project itself"; `mcp/12.yml`).
+
 ## Related
 
 - `reference/mcp.md`
