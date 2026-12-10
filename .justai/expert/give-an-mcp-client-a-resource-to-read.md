@@ -76,7 +76,8 @@ Try it: `fnet-reference/fnet/mcp/10.yml`, played with `frun mcp-10`. All the key
 ## The project itself
 
 A project can also serve what describes it, with no flow written for it: `cli.mcp.resources:
-true` gives its readme, input schema, flows and BPMN diagram at `flownet://<project>/...`
+true` gives its readme and input schema, and in a flow project its flows and BPMN diagram, at
+`flownet://<project>/...`
 (`reference/mcp.md`, "The resources of the project itself"; `mcp/12.yml`).
 
 ## Related
