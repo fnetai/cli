@@ -74,7 +74,10 @@ export default async function initDependenciesBun(apiContext) {
 
   // The player of the play lists goes through the forms in a DOM.
   if (atom.doc.features.play?.enabled === true) {
-    packageDevDependencies.push({ package: "jsdom", version: "^31" });
+    // ~31.0: jsdom 31.1.0 (2026-12-10) calls undici's interceptors.decompress, which the undici
+    // that Bun gives (redirect, retry, dump) does not have, so a play under bun stopped at the
+    // first page.
+    packageDevDependencies.push({ package: "jsdom", version: "~31.0" });
     // ... and plays an MCP server also with the SDK's own client: as a 2026-07-28 client, and
     // over HTTP.
     const lists = Object.values(apiContext.playLists || {});
