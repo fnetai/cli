@@ -35,20 +35,12 @@
    -------------------------------------------------------------------------- #}
 {% if atom.doc.features.cli.http.enabled===true or atom.doc.features.cli.webhook.enabled===true %}
 // Shared: http module (used by HTTP and Webhook modes)
-{% if atom.doc.features.project.format==='esm' %}
 import http from 'http';
-{% elif atom.doc.features.project.format==='cjs' %}
-const http = require('http');
-{% endif %}
 {% endif %}
 
 {% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.webhook.enabled===true %}
 // Shared: crypto module (used by MCP and Webhook modes)
-{% if atom.doc.features.project.format==='esm' %}
 import crypto from 'crypto';
-{% elif atom.doc.features.project.format==='cjs' %}
-const crypto = require('crypto');
-{% endif %}
 {% endif %}
 
 {# --------------------------------------------------------------------------

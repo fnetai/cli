@@ -104,7 +104,7 @@ const APP = {% if atom.doc.features.app.enabled %}{{ atom.doc.features.app.outpu
 {# Which SDK builds the MCP server: 2 answers the 2025 and 2026-07-28 revisions. #}
 const MCP_PATH = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
 const MCP_SDK = {{ (atom.doc.features.cli.mcp.sdk or 0) if atom.doc.features.cli.mcp.enabled === true else 0 }};
-const PROGRAM = {% if atom.doc.features.cli.enabled %}{% if atom.doc.features.project.format === 'cjs' %}{{ (atom.doc.features.cli.dir + '/index.cjs') | dump | safe }}{% else %}{{ atom.doc.features.cli.output.file | dump | safe }}{% endif %}{% else %}null{% endif %};
+const PROGRAM = {% if atom.doc.features.cli.enabled %}{{ atom.doc.features.cli.output.file | dump | safe }}{% else %}null{% endif %};
 {% raw %}
 import { readFileSync, mkdtempSync, readdirSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';

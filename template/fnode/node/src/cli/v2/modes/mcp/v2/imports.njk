@@ -5,10 +5,5 @@
    createMcpHandler for HTTP (served by Bun.serve), and the guards of an HTTP
    endpoint. One server answers both protocol eras: 2025 and 2026-07-28.
    ============================================================================ #}
-{% if atom.doc.features.project.format==='esm' %}
 import { McpServer, fromJsonSchema, createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport, hostHeaderValidationResponse, originValidationResponse, localhostAllowedHostnames, localhostAllowedOrigins } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-{% elif atom.doc.features.project.format==='cjs' %}
-const { McpServer, fromJsonSchema, createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport, hostHeaderValidationResponse, originValidationResponse, localhostAllowedHostnames, localhostAllowedOrigins } = require("@modelcontextprotocol/server");
-const { serveStdio } = require("@modelcontextprotocol/server/stdio");
-{% endif %}

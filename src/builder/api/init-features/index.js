@@ -150,7 +150,13 @@ export default async function initFeatures(apiContext) {
   };
 
   features.cli.enabled = features.cli.enabled === true && (atom.doc.features.form_enabled === false || features.cli.extend === true || features.cli.enabled === true);
-  features.cli.format = features.cli.format || "esm";
+  // The program is built in the format of the project unless the project file says another:
+  // a CommonJS project gets a CommonJS program (dist/cli/esm/index.cjs, where its script
+  // always looked for it). Up to 1.32.0 it was built as an ES module of CommonJS source, and
+  // did not run (fnetai/cli#106).
+  // Under the bun runtime the program is always an ES module (bun builds it so).
+  const bunRuntime = context.project?.runtime?.type === 'bun';
+  features.cli.format = bunRuntime ? 'esm' : (features.cli.format || (features.project.format === 'cjs' ? 'cjs' : 'esm'));
   features.cli.folder = features.cli.folder || features.cli.folder || "esm";
   features.cli.node_options = features.cli.node?.options || features.cli.node_options || '';
 
@@ -337,7 +343,8 @@ export default async function initFeatures(apiContext) {
   if (features.cli.enabled === true) {
     features.cli.dir = `./dist/cli/${features.cli.folder}`;
     features.cli.output = {
-      file: `./dist/cli/${features.cli.folder}/index.js`,
+      // Rollup names a CommonJS output .cjs.
+      file: `./dist/cli/${features.cli.folder}/index.${features.cli.format === 'cjs' ? 'cjs' : 'js'}`,
       dir: `./dist/cli/${features.cli.folder}/`,
       ...(features.cli.output || {})
     };
