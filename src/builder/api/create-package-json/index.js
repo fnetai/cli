@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import fnetParseImports from '@flownet/lib-parse-imports-js';
 import pickNpmVersions from '../common/pick-npm-versions.js';
+import { renderTemplate } from '../common/render-template.js';
 
 export default async function createPackageJson({ atom, context, packageDependencies, packageDevDependencies, setProgress }) {
 
@@ -146,7 +147,7 @@ export default async function createPackageJson({ atom, context, packageDependen
     nunjucks.configure(templateDir)
   );
 
-  const templateRender = template.render(templateContext);
+  const templateRender = await renderTemplate(template, templateContext, "package.json.njk");
 
   const projectDir = context.projectDir;
   const filePath = path.resolve(projectDir, `package.json`);

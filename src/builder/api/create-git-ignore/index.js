@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import nunjucks from "nunjucks";
+import { renderTemplate } from '../common/render-template.js';
 
 export default async function createGitIgnore({ atom, setProgress, context, packageDependencies }) {
     await setProgress({ message: "Creating .gitignore" });
@@ -17,7 +18,7 @@ export default async function createGitIgnore({ atom, setProgress, context, pack
         nunjucks.configure(templateDir)
     );
 
-    const templateRender = template.render(templateContext);
+    const templateRender = await renderTemplate(template, templateContext, ".gitignore.njk");
 
     const projectDir = context.projectDir;
     const filePath = path.resolve(projectDir, `.gitignore`);

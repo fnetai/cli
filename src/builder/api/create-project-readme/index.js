@@ -4,6 +4,7 @@ import path from 'node:path';
 import fnetYaml from "@fnet/yaml";
 
 import { PACKAGE_README } from '../../../utils/readme-file.js';
+import { renderTemplate } from '../common/render-template.js';
 
 // The template keeps its name; the file it becomes is README.md (see utils/readme-file.js).
 const TEMPLATE = 'readme.md.njk';
@@ -58,5 +59,5 @@ async function writeReadme({ context, setProgress, templateContext }) {
     nunjucks.configure(templateDir)
   );
 
-  fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), template.render(templateContext), 'utf8');
+  fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), await renderTemplate(template, templateContext, TEMPLATE), 'utf8');
 }

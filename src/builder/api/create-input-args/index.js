@@ -4,6 +4,7 @@ import nunjucks from "nunjucks";
 import Ajv from 'ajv/dist/2020.js';
 import standaloneCode from 'ajv/dist/standalone/index.js';
 import addFormats from 'ajv-formats';
+import { renderTemplate } from '../common/render-template.js';
 
 export default async function createInputArgs({ atom, setProgress, context, njEnv }) {
 
@@ -49,7 +50,7 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
     njEnv
   );
 
-  const templateRender = template.render(templateContext);
+  const templateRender = await renderTemplate(template, templateContext, "src/default/input.args.js.njk");
 
   const projectDir = context.projectDir;
   const filePath = path.resolve(projectDir, `src/default/input.args.js`);

@@ -58,6 +58,7 @@ import signalBlock from './block/signal/index.js';
 import waitBlock from './block/wait/index.js';
 import nextBlock from './block/next/index.js';
 import modulesBlock from './block/modules/index.js';
+import { renderTemplate } from './api/common/render-template.js';
 import resolveNextBlock from './block-api/resolve-next-block/index.js';
 import npmBlock from './block/npm-block/index.js';
 import newBlock from './block/new/index.js';
@@ -1946,12 +1947,12 @@ class Builder {
       // it for a client, without a page.
       const offered = flow.tool || flow.resource || flow.promptTemplate || flow.skill || flow.agentDesk;
       if (offered) {
-        const toolRender = template.render({ flow, ui: { package: "@fnet/react-app" }, tool: true });
+        const toolRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" }, tool: true }, "src/default/engine.js.njk");
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
       }
 
       if (!flow.entryFile) continue;
-      const templateRender = template.render({ flow, ui: { package: "@fnet/react-app" } });
+      const templateRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
 
       const filePath = path.resolve(projectDir, `src/default/${flow.entryFile}`);
       fs.writeFileSync(filePath, templateRender, 'utf8');
@@ -1973,7 +1974,7 @@ class Builder {
       this.#njEnv
     );
 
-    const flowTemplateRender = template.render(node);
+    const flowTemplateRender = await renderTemplate(template, node, "src/default/workflow.js.njk");
 
     const projectDir = this.#context.projectDir;
     const flowFilePath = path.resolve(projectDir, `src/default/${node.codeKey}.js`);
@@ -2007,7 +2008,7 @@ class Builder {
       case "retry":
       case "schedule":
       case "http":
-        this.createBlockFromTemplate({ node });
+        await this.createBlockFromTemplate({ node });
         break;
       default:
         break;
@@ -2018,9 +2019,9 @@ class Builder {
     }
   }
 
-  createBlockFromTemplate({ node }) {
+  async createBlockFromTemplate({ node }) {
     const template = this.getBlockTemplate({ node });
-    node.context.render = template.render(node);
+    node.context.render = await renderTemplate(template, node, `of step ${node.indexKey} (${node.type})`);
     this.createStepFile({ node });
   }
 
@@ -2181,7 +2182,7 @@ class Builder {
       this.#njEnv
     );
 
-    const templateRender = template.render(templateContext);
+    const templateRender = await renderTemplate(template, templateContext, `${fileBase}.njk`);
 
     const projectDir = this.#context.projectDir;
     const filePath = path.resolve(projectDir, `${fileBase}`);

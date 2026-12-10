@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import nunjucks from "nunjucks";
 import fnetParseImports from '@flownet/lib-parse-imports-js';
+import { renderTemplate } from '../common/render-template.js';
 
 export default async function createRollup({ atom, setProgress, context, packageDependencies }) {
 
@@ -58,7 +59,7 @@ export default async function createRollup({ atom, setProgress, context, package
     nunjucks.configure(templateDir)
   );
 
-  let templateRender = template.render(templateContext);
+  let templateRender = await renderTemplate(template, templateContext, "rollup.config.mjs.njk");
 
   const projectDir = context.projectDir;
   let filePath = path.resolve(projectDir, `rollup.config.mjs`);
