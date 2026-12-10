@@ -24,6 +24,7 @@ import createDts from './api/create-dts/index.js';
 import installNpmPackages from './api/install-npm-packages/index.js';
 import runNpmBuild from './api/run-npm-build/index.js';
 import pickNpmVersions from './api/common/pick-npm-versions.js';
+import { renderTemplate } from './api/common/render-template.js';
 
 /**
  * Node.js-specific builder class
@@ -227,7 +228,7 @@ class NodeBuilder extends BuilderBase {
       this.apiContext.njEnv
     );
 
-    const templateRender = template.render(templateContext);
+    const templateRender = await renderTemplate(template, templateContext, "src/default/engine.js.njk");
 
     const projectDir = this.context.projectDir;
     const filePath = path.resolve(projectDir, path.join('src', 'default', 'index.js'));
