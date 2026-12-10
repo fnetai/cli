@@ -24,7 +24,7 @@
         "@fnet/prompt": "^0.2.17",
         "@fnet/rollup-plugin-delete": "^0.1.10",
         "@fnet/service": "^0.1.9",
-        "@fnet/shell-flow": "^0.4.2",
+        "@fnet/shell-flow": "^0.4.3",
         "@fnet/shelljs": "^0.2.4",
         "@fnet/up-list-files": "^0.1.14",
         "@fnet/xcode-cert-inspector": "^0.1.10",
@@ -217,7 +217,7 @@
 
     "@fnet/service": ["@fnet/service@0.1.9", "", {}, "sha512-ULYNne8mi5nxtPaiXbIuH5gLgU3WlzBPwx8xD5PkbqF07IwGatJY7d6osLGIuyiyNKsy/sax/C6zqsohCh4xuA=="],
 
-    "@fnet/shell-flow": ["@fnet/shell-flow@0.4.2", "", { "dependencies": { "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^5.1", "tree-kill": "^1.2" } }, "sha512-PhyWEXqI2qtygtIT/nsN/u0CCDuTmwbjDTOIIZVmTd35+CvZCnvEB2YWQLQFEkhrSkiUJO3DN2u+OFcZJc/oQQ=="],
+    "@fnet/shell-flow": ["@fnet/shell-flow@0.4.3", "", { "dependencies": { "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^5.1", "tree-kill": "^1.2" } }, "sha512-TSx/EmLxa9aRkrzuDzOIuolJdXTPQNF734gKCl87LMTwEDTzoubLpqk2VTM6fhCdQXL8R5Io3hmEGaDDRjzS0A=="],
 
     "@fnet/shelljs": ["@fnet/shelljs@0.2.4", "", {}, "sha512-mAthkkKbvdDsLIOIbp5hl9l3ODAkSgwdS1OQnmRpGIFhWPSNKhqSXaHKm+aYSjyxgkpMBto2EyNWbAH2DLdtUA=="],
 
@@ -1042,8 +1042,6 @@
     "@fnet/dir-zipper/nanoid": ["nanoid@5.1.5", "", { "bin": { "nanoid": "bin/nanoid.js" } }, "sha512-Ir/+ZpE9fDsNH0hQ3C68uyThDXzYcim2EqcZ8zn8Chtt1iylPT9xXJB0kPCnqzgcEGikO9RxSrh63MsmVCU7Fw=="],
 
     "@fnet/npm-list-versions/semver": ["semver@7.7.1", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-hlq8tAfn0m/61p4BVRcPzIGr6LKiMwo4VM6dGi6pt4qcRkmNzTcWq6eCEjEh+qXjkMDvPlOFFSGwQjoEa6gyMA=="],
-
-    "@fnet/shell-flow/nanoid": ["nanoid@5.1.11", "", { "bin": { "nanoid": "bin/nanoid.js" } }, "sha512-v+KEsUv2ps74PaSKv0gHTxTCgMXOIfBEbaqa6w6ISIGC7ZsvHN4N9oJ8d4cmf0n5oTzQz2SLmThbQWhjd/8eKg=="],
 
     "@fnet/yaml/get-value": ["get-value@4.0.1", "", {}, "sha512-QTDzwunK3V+VlJJlL0BlCzebAaE8OSlUC+UVd80PiekTw1gpzQSb3cfEQB2LYFWr1lbWfbdqL4pjAoJDPCLxhQ=="],
 
