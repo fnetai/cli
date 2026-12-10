@@ -5,7 +5,6 @@
    Supports both ESM and CJS formats, standard and extend modes
    ============================================================================ #}
 
-{% if atom.doc.features.project.format==='esm' %}
 {# ESM Format #}
 import argv,{argsParser} from '../default/input.args.js';
 import { schema as inputSchema } from '../default/validate_input.js';
@@ -15,15 +14,4 @@ import Node from '../../../cli/index.js';
 import Node from '../../../src/index.js';
 {% endif %}
 
-{% elif atom.doc.features.project.format==='cjs' %}
-{# CJS Format #}
-const { default:argv,argsParser} = require('../default/input.args.js');
-const { schema: inputSchema } = require('../default/validate_input.js');
-{% if atom.doc.features.cli.extend===true %}
-const Node = require('../../../cli/index.js');
-{% else %}
-const Node = require('../../../src/index.js');
-{% endif %}
-
-{% endif %}
 

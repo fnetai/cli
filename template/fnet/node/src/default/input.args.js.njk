@@ -1,11 +1,9 @@
-{% if atom.doc.features.project.format === 'esm' %}
+{# ES module syntax in either format: the file is bundled with the program, and in CommonJS a
+   require of @fnet/args is read as its default export, so argsParser was lost (fnetai/cli#106). #}
   import fnetArgs,{argsParser} from '@fnet/args';
   import validate,{schema as inputSchema} from "./validate_input.js";
 
-{% elif atom.doc.features.project.format === 'cjs' %}
-  const {default:fnetArgs,argsParser} = require('@fnet/args');
-  const {default:validate, schema: inputSchema} = require("./validate_input.js");
-{% endif %}
+
 
 {% if atom.doc.features.cli.fargs and atom.doc.features.cli.fargs?.enabled !== false %}
 
@@ -35,7 +33,8 @@
 
 {% endif %}
 
-{% if atom.doc.features.project.format === 'esm' %}
+{# ES module syntax in either format: the file is bundled with the program, and in CommonJS a
+   require of @fnet/args is read as its default export, so argsParser was lost (fnetai/cli#106). #}
 
   export default async () => {
 
@@ -76,52 +75,3 @@
   };
 
   export { argsParser };
-{% elif atom.doc.features.project.format === 'cjs' %}
-
-  const defaultExport = async () => {
-
-    let schema = inputSchema;
-    let initial;
-
-    {% if atom.doc.features.cli.fargs and atom.doc.features.cli.fargs?.enabled !== false %}
-    const fargs = get_fargs(process.argv.slice(2));
-    const ftags = get_ftags(process.argv.slice(2));
-
-    if (fargs) {
-      const { default: fnetConfig } = await import("@fnet/config");
-      const config = await fnetConfig({ name: fargs, tags: ftags });
-      if (config?.data) {
-        initial=config.data;
-      }
-    }
-    {% endif %}
-
-    const packageCallback = async () => {
-      const path = require("node:path");
-      const fs = require("node:fs");
-
-      let currentDir = __dirname;
-      let firstPackageJson = path.join(currentDir, "package.json");
-
-      while (currentDir !== path.parse(currentDir).root && !fs.existsSync(firstPackageJson)) {
-        currentDir = path.dirname(currentDir);
-        firstPackageJson = path.join(currentDir, "package.json");
-      }
-
-      if (!fs.existsSync(firstPackageJson)) {
-        return {
-          name: "Unknown",
-          version: "Unknown"
-        };
-      } else {
-        return JSON.parse(fs.readFileSync(firstPackageJson, "utf8"));
-      }
-    };
-
-    return await fnetArgs({schema,initial,validate,packageCallback});
-  };
-
-  module.exports = defaultExport;
-  module.exports.default = defaultExport;
-  module.exports.argsParser = argsParser;
-{% endif %}

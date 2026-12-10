@@ -9,30 +9,19 @@
    - Extend mode: Imports runExtended and passes { Engine } as context
    ============================================================================ #}
 
-{% if atom.doc.features.project.format==='esm' %}
 {# ESM Format #}
 import argv,{argsParser} from '../default/input.args.js';
 import { schema as inputSchema } from '../default/validate_input.js';
 import { default as Engine } from '../default/{{atom.doc.features.cli_default_entry_file or atom.doc.features.main_default_entry_file}}';
 {% if atom.doc.features.cli.extend===true %}
-import { default as runExtended } from '../../../cli/index.js';
+import * as extendedModule from '../../../cli/index.js';
+// The function of the project's cli/index.js, however it gives it: export default,
+// module.exports = fn, or exports.default = fn (a CommonJS file, transpiled or not).
+const runExtended = [extendedModule.default?.default, extendedModule.default, extendedModule].find((one) => typeof one === 'function');
 {% endif %}
 {# The flows that are tools of the MCP server or skills of the A2A agent: each from an entry of its own. #}
 {% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.a2a.enabled === true %}{% for offered in atom.doc.features.offered_entries %}
 import { default as {{ offered.module }} } from '../default/{{ offered.entryFile }}';
 {% endfor %}{% endif %}
 
-{% elif atom.doc.features.project.format==='cjs' %}
-{# CJS Format #}
-const { default:argv,argsParser } = require('../default/input.args.js');
-const { schema: inputSchema } = require('../default/validate_input.js');
-const { default: Engine } = require('../default/{{atom.doc.features.cli_default_entry_file or atom.doc.features.main_default_entry_file}}');
-{% if atom.doc.features.cli.extend===true %}
-const { default: runExtended } = require('../../../cli/index.js');
-{% endif %}
-{% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.a2a.enabled === true %}{% for offered in atom.doc.features.offered_entries %}
-const { default: {{ offered.module }} } = require('../default/{{ offered.entryFile }}');
-{% endfor %}{% endif %}
-
-{% endif %}
 

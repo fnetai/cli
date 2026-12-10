@@ -146,7 +146,8 @@ async function buildOutput(name, config) {
     {% endif %}
     minify: config.minify !== undefined ? config.minify : false,
     sourcemap: config.sourcemap || 'external',
-    splitting: true,
+    // Bun splits only an ES module output.
+    splitting: (config.format || 'esm') === 'esm',
     // Add environment variables to help with module resolution
     define: {
       'process.env.NODE_PATH': JSON.stringify('./node_modules')
@@ -161,6 +162,7 @@ async function buildOutput(name, config) {
   if(config.packages) buildConfig.packages = config.packages;
   if(config.banner) buildConfig.banner = config.banner;
   if(config.footer) buildConfig.footer = config.footer;
+  if(config.naming) buildConfig.naming = config.naming;
 
   // Built for production unless the build is asked for development (fnode build --dev),
   // as the node runtime does: process.env.NODE_ENV written with a dot is that word in
@@ -355,11 +357,15 @@ async function writeTypes() {
 
 async function main() {
   try {
-    {% if atom.doc.features.project.format === 'esm' or atom.doc.features.project.format === undefined %}
+    {# A CommonJS project gets the ES module library too, unless the project file turns it off:
+       its package.json names that one as main and the CommonJS one as require (fnetai/cli#106). #}
+    {% if atom.doc.features.project.format === 'esm' or atom.doc.features.project.format === undefined or atom.doc.features.rollup_output.esm.enabled === true %}
       // Build default ESM
       await buildOutput('default', {
         format: "esm",
-        target: "browser",
+        {# A CommonJS project: its source may require, which an ES module run by Node can do only
+           through createRequire, as bun writes it for the node target. #}
+        target: {% if atom.doc.features.project.format === 'cjs' %}"node"{% else %}"browser"{% endif %},
         minify: false,
         sourcemap: "external",
         entrypoints: ["./src/default/index.js"],
@@ -377,7 +383,9 @@ async function main() {
         sourcemap: "external",
         entrypoints: ["./src/default/index.js"],
         outdir: "./dist/default/cjs",
-        packages: "external"
+        packages: "external",
+        // index.cjs: the file package.json names, which Node reads as CommonJS whatever "type" says.
+        naming: "[dir]/[name].cjs"
       });
     {% endif %}
 
