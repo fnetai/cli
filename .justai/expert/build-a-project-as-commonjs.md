@@ -71,6 +71,12 @@ What a consumer gets:
 
 A node written as CommonJS (`module.exports = fn`) gives its function under `default`.
 
+## The CLI of a CommonJS project
+
+A project with `format: cjs`, a node or a flow, has its command line program (its CLI) as any
+other project: `fnode cli` and `fnet cli` run it, and it has the same modes (command line,
+HTTP, MCP). Only the format of the built file differs:
+
 - **The program.** Under the node runtime the program has the format of the project.
   `cli.format: esm` builds it as an ES module (`index.js`), and `cli.folder` names its
   folder: `cli: { format: cjs, folder: cjs }` gives `dist/cli/cjs/index.cjs`. Under the bun
