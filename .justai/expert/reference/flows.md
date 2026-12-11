@@ -271,7 +271,10 @@ the flow, its params the input schema of the tool (`reference/mcp.md`, `mcp/02.y
 `agent:`, the front desk of that agent, which takes the messages that name no skill
 (`a2a/06.yml`). With `resource:` it is a resource of the MCP server, read by its URI
 (`mcp/10.yml`), and with `prompt-template:` a prompt of it, a ready-made request whose
-arguments are the params (`mcp/11.yml`).
+arguments are the params (`mcp/11.yml`). A tool can say which resources a call of it changes
+(`changes:`, `mcp/14.yml`), and a resource that it changes by itself (`updates:` with `every:`
+or `watch:`, `mcp/15.yml`): the server then tells the clients that subscribed
+(`tell-mcp-clients-when-a-resource-changes.md`).
 
 ## Params
 
