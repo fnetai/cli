@@ -716,6 +716,12 @@ that is a resource starts when a client reads it: a message start event named
 `resource: <uri>` (message `resource:<uri>`), and a flow that is a prompt when a client gets
 it: `prompt-template: <name>`. A flow that is more than one has a start for each.
 
+Subscriptions are drawn too. A tool that says `changes:` ends in message end events named
+`changed: <uri> <uri>`: it tells of those resources when it ends. A resource that says
+`updates:` carries it in the name of its start event:
+`resource: clock://now (updates: every 1 s)`, `resource: notes://today (updates: watch
+../notes/today.md)`.
+
 ## Limits
 
 - **No page.** A tool runs in the program, so a form step in a tool flow has nowhere to show:

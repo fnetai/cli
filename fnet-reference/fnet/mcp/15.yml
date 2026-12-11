@@ -22,8 +22,10 @@ $meta:
     - |
       watch: <file or folder> (a resource with a URI without variables)
       tells when the file changes (notes). A path is read from where the
-      program runs: in .workspace, the project is ../. A file that is not
-      there yet is waited for in its folder.
+      program runs: in .workspace, the project is ../. A file is watched
+      from its folder, so a save that replaces it is seen; one that is not
+      there yet is waited for in the nearest folder that is. every: runs
+      while the server runs, also when nobody listens.
     - |
       A resource read again does not ask. The server declares subscriptions
       when a resource says updates: (or a tool says changes:). With the SDK

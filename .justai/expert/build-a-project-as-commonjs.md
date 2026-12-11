@@ -21,6 +21,8 @@ queries:
   - "Can a Flownet node be required from CommonJS code?"
   - "Which file is the program of a CommonJS project?"
   - "Does the bun runtime build CommonJS?"
+  - "Can a project with format cjs have a CLI program?"
+  - "Does a CommonJS node project still get its command line, HTTP and MCP modes?"
 
   # Noun/keyword phrases
   - "project.format: cjs"

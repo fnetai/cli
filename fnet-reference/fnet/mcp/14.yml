@@ -26,7 +26,8 @@ $meta:
       it subscribed to: the second order (7) tells only of the menu.
     - |
       The server declares subscriptions (resources.subscribe) only when a
-      tool says changes:. With the SDK v2 (the bun runtime).
+      tool says changes: or a resource says updates: (mcp/15.yml). With the
+      SDK v2 (the bun runtime).
 
 $play:
   entry: mcp
