@@ -55,10 +55,10 @@ A client that showed it once does not know when to read it again, unless it subs
 server tells it. The server cannot guess when the content changes, so the flows say it. There
 are two ways, and a project can use both.
 
-## A tool changes it: `changes:`
+## `changes:` on a tool flow: the resources a call of it changes
 
-When the change is made through a tool of the same server, write on the tool the resources a
-call of it changes:
+`changes:` on a flow that is a tool lists the resources a call of that tool changes. Use it
+when the change is made through a tool of the same server:
 
 ```yaml
 place-order:
@@ -80,10 +80,11 @@ stops to ask, tells nothing.
 
 This is the cheap and exact way: nothing runs between calls.
 
-## It changes by itself: `updates:`
+## `updates:` on a resource: it changes by itself (`every:`, `watch:`)
 
-When the content changes outside the tools (time passes, a file is edited, a database is
-written by another program), write on the resource how the server can notice:
+`updates:` on a flow that is a resource says how the server notices that its content changed.
+Use it when the content changes outside the tools (time passes, a file is edited, a database
+is written by another program):
 
 ```yaml
 clock:
@@ -111,12 +112,15 @@ notes:
   or of a file in the folder, is a change of the resource. The path is read from where the
   program runs: in `.workspace`, the project is `../`.
 
-`every:` runs for as long as the server runs, also when nobody listens: the server cannot see a
-2026 listen stream, so it cannot know. Keep a flow that costs (a query, a request) at a slow
-pace, or use `watch:` or `changes:` where they fit. A flow read again this way does not ask: a
-`prompt:` step in it fails.
+## `every:` runs also when nobody is subscribed
 
-## Which one
+The polling of `updates: { every: ... }` runs for as long as the server runs, also when no
+client is subscribed or listens. The server cannot see a 2026 listen stream, so it cannot know
+whether anybody listens. Keep a flow that costs (a query, a request) at a slow pace, or use
+`watch:` or `changes:` where they fit. A flow read again this way does not ask: a `prompt:`
+step in it fails.
+
+## Which one to use: `changes:` or `updates:`
 
 | The content changes when | Write |
 | --- | --- |
