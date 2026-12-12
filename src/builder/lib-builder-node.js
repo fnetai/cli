@@ -122,15 +122,7 @@ class NodeBuilder extends BuilderBase {
     if (!parsedUrl.protocol) parsedUrl.protocol = this.context.protocol;
 
     if (parsedUrl.protocol === 'ac:') {
-      const parts = parsedUrl.pathname.split('/');
-      if (parts.length === 1) {
-        return await this.apiContext.Atom.first({ where: { name: url, parent_id: this.atomConfig.env.ATOM_LIBRARIES_ID, type: "workflow.lib" } });
-      }
-
-      if (parts.length === 2) {
-        const folder = await this.apiContext.Atom.first({ where: { name: parts[0], parent_id: this.atomConfig.env.ATOM_LIBRARIES_ID, type: "folder" } });
-        return await this.apiContext.Atom.first({ where: { name: parts[1], parent_id: folder.id, type: "workflow.lib" } });
-      }
+      throw new Error(`'${url}' names a library kept in the earlier Atom (ac:), which the Flownet CLI no longer reads (since 1.36.0).`);
     }
     else if (parsedUrl.protocol === 'src:') {
       const atom = this.atom;

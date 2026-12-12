@@ -6,13 +6,10 @@ import yaml from "yaml";
 import nunjucks from "nunjucks";
 import chalk from 'chalk';
 
-import { Atom } from "@flownet/lib-atom-api-js";
-import fnetConfig from '@fnet/config';
 import fnetListFiles from '@fnet/list-files';
 
 // import createRedisClient from '../redisClient.js';
-import Auth from './auth.js';
-import deployTo from './deploy/deploy-to/index.js';
+import deployTo, { assertTargetsCanRun } from './deploy/deploy-to/index.js';
 import { getProjectFileName } from '../utils/project-file.js';
 
 /**
@@ -20,18 +17,15 @@ import { getProjectFileName } from '../utils/project-file.js';
  * This class should be extended by runtime-specific builder classes
  */
 class BuilderBase {
-  #auth;
   #context;
   #atom;
   #njEnv;
   #libs;
   #packageDependencies;
   #packageDevDependencies;
-  #atomAccessToken;
   #buildId;
   #buildKey;
   #protocol;
-  #atomConfig;
 
   #mode;
   #fileMode;
@@ -40,7 +34,6 @@ class BuilderBase {
   #apiContext;
 
   constructor(context) {
-    this.#auth = new Auth();
     this.#context = context;
     this.#packageDependencies = [];
     this.#packageDevDependencies = [];
@@ -52,9 +45,7 @@ class BuilderBase {
       packageDependencies: this.#packageDependencies,
       packageDevDependencies: this.#packageDevDependencies,
       setProgress: this.setProgress.bind(this),
-      context: this.#context,
-      Atom,
-      registerToPackageManager: this.registerToPackageManager.bind(this)
+      context: this.#context
     }
   }
 
@@ -141,22 +132,13 @@ class BuilderBase {
   }
 
   /**
-   * Initialize authentication
-   * @returns {Promise<void>}
-   */
-  async initAuth() {
-    if (!this.#context.id) return;
-    this.#atomAccessToken = await this.#auth.init({ config: this.#atomConfig });
-    this.#apiContext.atomAccessToken = this.#atomAccessToken;
-  }
-
-  /**
    * Initialize the library
    * @returns {Promise<void>}
    */
   async initLibrary() {
-    const libraryId = this.#context.id;
-    this.#atom = this.#context.project?.libraryAtom || await Atom.get({ id: libraryId });
+    // The project as the builders and the templates read it (atom.doc), made from the project file.
+    this.#atom = this.#context.project?.libraryAtom;
+    if (!this.#atom) throw new Error(this.#context.projectError || `No project here: ${getProjectFileName('fnode')} file not found in current directory.`);
     let bundleName = this.#atom.doc.bundleName;
     bundleName = bundleName || (this.#atom.doc.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "_");
     this.#atom.doc.bundleName = bundleName;
@@ -255,17 +237,6 @@ class BuilderBase {
         }
       }
     }
-    else if (this.#atom.id) {
-      const devopsProjects = await Atom.list({ type: "library.deploy", parent_id: this.#atom.id });
-      for (let i = 0; i < devopsProjects.length; i++) {
-        let deploymentProject = devopsProjects[i];
-        await this.deployProject({ deploymentProject });
-
-        if (deploymentProject.isDirty === true) {
-          deploymentProject = await Atom.update(deploymentProject, { id: deploymentProject.id });
-        }
-      }
-    }
   }
 
   /**
@@ -282,43 +253,13 @@ class BuilderBase {
 
     const targetKeys = Object.keys(deploymentProject.doc || {});
     const yamlTargets = yamlDocument || {};
+    // Before any target runs: one that cannot run stops the deploy with nothing published.
+    assertTargetsCanRun(deploymentProject.doc);
     for (let i = 0; i < targetKeys.length; i++) {
       const deploymentProjectTarget = deploymentProject.doc[targetKeys[i]];
       deploymentProjectTarget.name = targetKeys[i];
       const yamlTarget = yamlTargets.get(targetKeys[i]);
       await deployTo({ ...this.#apiContext, deploymentProject, deploymentProjectTarget, yamlTarget });
-    }
-  }
-
-  /**
-   * Register to package manager
-   * @param {Object} context - Registration context
-   * @returns {Promise<void>}
-   */
-  async registerToPackageManager(context) {
-    const { target, packageJSON } = context;
-
-    if (!this.#context.id) return;
-
-    // update
-    let packageAtom = await Atom.first({ name: target.params.name, parent_id: this.#atomConfig.env.ATOM_PACKAGES_ID });
-
-    if (!packageAtom) {
-      // create new
-      packageAtom = await Atom.create({
-        parent_id: this.#atomConfig.env.ATOM_PACKAGES_ID,
-        doc: {
-          name: target.params.name,
-          type: "pm",
-          versions: [{ v: packageJSON.version }]
-        }
-      });
-    }
-    else {
-      // update existing
-      packageAtom.doc.versions.splice(0, 0, { v: packageJSON.version });
-
-      await Atom.update(packageAtom, { id: packageAtom.id });
     }
   }
 
@@ -354,12 +295,9 @@ class BuilderBase {
     this.#protocol = this.#context.protocol;
     this.#buildKey = "BUILD:" + this.#buildId;
 
-    this.#atomConfig = (await fnetConfig({ optional: true, name: this.#context.atomConfig || "atom", dir: this.#context.projectDir, tags: this.#context.tags }))?.data;
-
     try {
       await this.setProgress({ message: "Initialization started." });
 
-      await this.initAuth();
       await this.initLibrary();
 
       // Call the runtime-specific initialization method

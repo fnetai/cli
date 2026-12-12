@@ -4,7 +4,7 @@ import semver from 'semver';
 import fnetShellJs from '@fnet/shelljs';
 import fnetConfig from '@fnet/config';
 
-export default async function deployToGcs({ setProgress, context, deploymentProject, deploymentProjectTarget: target, registerToPackageManager, yamlTarget }) {
+export default async function deployToGcs({ setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget }) {
 
   await setProgress({ message: "Deploying it as gcs package." });
 
@@ -58,6 +58,4 @@ export default async function deployToGcs({ setProgress, context, deploymentProj
   deploymentProject.isDirty = true;
   target.version = packageJSON.version;
   yamlTarget.set('version', packageJSON.version);
-
-  await registerToPackageManager({ target, packageJSON });
 }
