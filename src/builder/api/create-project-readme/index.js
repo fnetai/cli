@@ -9,7 +9,7 @@ import { renderTemplate } from '../common/render-template.js';
 // The template keeps its name; the file it becomes is README.md (see utils/readme-file.js).
 const TEMPLATE = 'readme.md.njk';
 
-export default async function createProjectReadme({ atom, context, setProgress, Atom }) {
+export default async function createProjectReadme({ context, setProgress }) {
 
   if (context.project?.readme) {
 
@@ -36,15 +36,6 @@ export default async function createProjectReadme({ atom, context, setProgress, 
     }
 
     await writeReadme({ context, setProgress, templateContext });
-  }
-  else if (atom.id) {
-    const wiki = await Atom.first({ type: "wiki", parent_id: atom.id });
-
-    if (!wiki || wiki.doc?.["content-type"] !== 'markdown') return;
-
-    const { content: main, ...content } = wiki.doc;
-
-    await writeReadme({ context, setProgress, templateContext: { content: main } });
   }
 }
 

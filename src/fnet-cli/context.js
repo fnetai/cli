@@ -34,19 +34,6 @@ const DEFAULT_FLOWS_FILES = [
  * @returns {Promise<Object>} Context object
  */
 export async function createContext(argv, { build = false } = {}) {
-  // if (argv.id) {
-  //   return {
-  //     id: argv.id,
-  //     buildId: argv.buildId,
-  //     mode: argv.mode,
-  //     protocol: argv.protocol || 'ac:',
-  //     templateDir: resolveTemplatePath('./template/fnet/node'),
-  //     coreDir: resolveTemplatePath('./template/fnet/core'),
-  //     projectDir: path.resolve(process.cwd(), `./.output/${argv.id}`),
-  //     tags: argv.ftag,
-  //     dev: argv.dev
-  //   };
-  // } else {
   const tags = withSystemTags(argv.ftag);
   try {
     const project = await loadProject({ tags, flowsPath: argv.flows, report: build });

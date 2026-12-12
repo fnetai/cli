@@ -58,6 +58,10 @@ queries:
   # Symptoms
   - "fnode deploy builds but publishes nothing"
   - "No deployer found for type"
+  - "which published to the earlier Atom and is no longer in the Flownet CLI"
+  - "type: fnet-package"
+  - "type: fnet-node"
+  - "type: fnet-flow"
   - "Couldnt publish to npm"
   - "fnode deploy waits for input"
   - "the package was published under another name than the project"
@@ -187,12 +191,33 @@ off and name the one to deploy: `t::npm::enabled: true`, then `fnode deploy --ft
 ## The other types
 
 The CLI has a deployer for these types: `npm`, `pypi`, `rust`, `docker`, `gcs`, `gitlab`,
-`nextjs`, `electron`, `webos`, `ios`, `macos`, `red`, `lib`, and for the Flownet platform
-`fnet-package`, `fnet-node`, `fnet-flow` and `fnet-form`. Only `npm` was run for this
-document; the others are named from the source (`src/builder/deploy/`).
+`nextjs`, `electron`, `webos`, `ios`, `macos` and `red`. Only `npm` was run for this
+document; the others are named from the source (`src/builder/deploy/`). `red` (a Node-RED
+flow) cannot run as it is: the templates it reads are not in the CLI (fnetai/cli#141).
 
 A type the CLI does not know is passed over, and the deploy goes on:
 `No deployer found for type: nowhere`.
+
+## The types that published to the earlier Atom
+
+Up to 1.35.0 the CLI had five more types: `lib`, `fnet-package`, `fnet-node`, `fnet-flow` and
+`fnet-form`. They published to the earlier Atom, the platform Flownet ran on before. That Atom
+is not run any more, so since 1.36.0 these types are gone, and with them what else spoke to
+it: the `--id` option (a project kept in Atom), a call of `ac:<name>` (a library kept in Atom)
+and the `atom` config file.
+
+A deploy with one of these types turned on stops before any target runs, so nothing is
+published and no version is raised:
+
+```text
+The target 'old' has type: fnet-package, which published to the earlier Atom and is no longer
+in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to
+publish a package, use type: npm.
+```
+
+A target of such a type that is off (`enabled: false`, or on only with a tag that is not
+given) changes nothing. The new Atom (`fnetai/atom`) gets a target type of its own when its
+registry is there; it is not one of these.
 
 ## Symptoms
 
@@ -200,6 +225,7 @@ A type the CLI does not know is passed over, and the deploy goes on:
 | --- | --- | --- |
 | the deploy builds, says `Deploying.` and publishes nothing | no target has `enabled: true` | turn one on |
 | `No deployer found for type: <type>` | the type is not one of the list above | correct `type:` |
+| `The target '<name>' has type: fnet-package, which published to the earlier Atom ...` | the type was removed in 1.36.0 (`lib`, `fnet-package`, `fnet-node`, `fnet-flow`, `fnet-form`) | remove the target or turn it off; publish with `type: npm` |
 | the deploy stops and waits | it found no config file and asks for the token | answer, or write `.fnet/npm.fnet` |
 | the package has another name than the project | the name is `params.name` of the target | change it there |
 | `package.json` shows a version that was not published | a deploy with `dryRun: true` left it | build again |

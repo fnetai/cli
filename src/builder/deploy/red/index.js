@@ -133,7 +133,8 @@ export default async function deployToNodeRed({ atom, setProgress, context, depl
     
     const headers = {};
     if (target.deploy.auth !== false) {
-        headers["Authorization"] = "Bearer " + atomAccessToken;
+        // The token was that of the earlier Atom, which the CLI no longer signs in to (1.36.0).
+        throw new Error(`The target '${target.name}' (red) signed in with a token of the earlier Atom, which the Flownet CLI no longer has. For a service that asks no sign-in, write deploy.auth: false.`);
     }
 
     if (!target.deploy.id) {

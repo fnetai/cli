@@ -1,3 +1,21 @@
+// Target types that published to the earlier Atom. They are gone since 1.36.0: that Atom is not
+// run any more, and the new one (fnetai/atom) gets a target of its own.
+const REMOVED_TYPES = ['lib', 'fnet-package', 'fnet-form', 'fnet-node', 'fnet-flow'];
+
+/**
+ * Stops a deploy before any of its targets runs when an enabled one cannot run: nothing is
+ * published and no version is raised.
+ * @param {Object} targets - The targets of a project, by name.
+ */
+export function assertTargetsCanRun(targets) {
+  for (const [name, target] of Object.entries(targets || {})) {
+    if (target?.enabled !== true) continue;
+    if (REMOVED_TYPES.includes(target.type)) {
+      throw new Error(`The target '${name}' has type: ${target.type}, which published to the earlier Atom and is no longer in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to publish a package, use type: npm.`);
+    }
+  }
+}
+
 export default async (apiContext) => {
 
   // Destructure the apiContext to get needed variables
@@ -18,9 +36,7 @@ export default async (apiContext) => {
 
   try {
     // Handle the first set of deployment types
-    if (type === "lib") {
-      await (await import('../atom/index.js')).default({ ...apiContext });
-    } else if (type === "red") {
+    if (type === "red") {
       await (await import('../red/index.js')).default({ ...apiContext });
     } else if (type === "npm") {
       await (await import('../npm/index.js')).default({ ...apiContext });
@@ -28,14 +44,6 @@ export default async (apiContext) => {
       await (await import('../gcs/index.js')).default({ ...apiContext });
     } else if (type === "gitlab") {
       await (await import('../gitlab/index.js')).default({ ...apiContext });
-    } else if (type === "fnet-package") {
-      await (await import('../fnet-package/index.js')).default({ ...apiContext });
-    } else if (type === "fnet-form") {
-      await (await import('../fnet-form/index.js')).default({ ...apiContext });
-    } else if (type === "fnet-node") {
-      await (await import('../fnet-node/index.js')).default({ ...apiContext });
-    } else if (type === "fnet-flow") {
-      await (await import('../fnet-flow/index.js')).default({ ...apiContext });
     }
     // Handle the second set of deployment types
     else if (type === 'nextjs') {

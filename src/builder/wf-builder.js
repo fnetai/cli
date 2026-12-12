@@ -9,7 +9,6 @@ import isObject from 'isobject';
 // import createRedisClient from '../redisClient.js';
 import { randomUUID } from 'node:crypto';
 import { treeLogger, bpmnLogger, isLogEnabled } from './logger.js';
-import Auth from './auth.js';
 import { getProjectFileName } from '../utils/project-file.js';
 import { readProjectResources, fillProjectResources, warnProjectResourcesOnSdk1 } from './api/project-resources/index.js';
 import initFeatures from "./api/init-features/index.js";
@@ -30,11 +29,9 @@ import createDts from './api/create-dts/index.js';
 import installNpmPackages from './api/install-npm-packages/index.js';
 import runNpmBuild from './api/run-npm-build/index.js';
 import pickNpmVersions from './api/common/pick-npm-versions.js';
-import deployTo from './deploy/deploy-to/index.js';
-import { Atom } from "@flownet/lib-atom-api-js";
+import deployTo, { assertTargetsCanRun } from './deploy/deploy-to/index.js';
 import fnetParseNodeUrl from '@flownet/lib-parse-node-url';
 import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from './bpmn/index.js';
-import fnetConfig from '@fnet/config';
 import fnetParseImports from '@flownet/lib-parse-imports-js';
 import rewriteOnError from './block/common/onerror.js';
 import { warn, stepPath, checkStepItem, warnExtraKeys, closestName } from './report.js';
@@ -183,7 +180,6 @@ export default function Form({ actionClick, form, ...props }) {
 
 class Builder {
 
-  #auth;
   #context;
   #atom;
   #workflow;
@@ -194,12 +190,10 @@ class Builder {
   #packageDependencies;
   #packageDevDependencies;
   #stepTemplateCache;
-  #atomAccessToken;
   #root;
   #buildId;
   #buildKey;
   #protocol;
-  #atomConfig;
 
   #mode;
   #fileMode;
@@ -215,7 +209,6 @@ class Builder {
 
   constructor(context) {
 
-    this.#auth = new Auth();
     this.#context = context;
     this.#packageDependencies = [];
     this.#packageDevDependencies = [];
@@ -280,9 +273,7 @@ class Builder {
       packageDependencies: this.#packageDependencies,
       packageDevDependencies: this.#packageDevDependencies,
       setProgress: this.setProgress.bind(this),
-      context: this.#context,
-      Atom,
-      registerToPackageManager: this.registerToPackageManager.bind(this)
+      context: this.#context
     }
 
     this.#blockBuilderContext = {
@@ -321,14 +312,11 @@ class Builder {
     this.#protocol = this.#context.protocol;
     this.#buildKey = "BUILD:" + this.#buildId;
 
-    this.#atomConfig = (await fnetConfig({ optional: true, name: "atom", dir: this.#context.projectDir, tags: this.#context.tags }))?.data;
-
     try {
       await this.setProgress({ message: "Initialization started." });
 
       const project = this.#apiContext.context.project;
 
-      await this.initAuth();
       await this.initWorkflow();
 
       // The play lists of the flows file ($play): with any, the build writes the player.
@@ -388,15 +376,10 @@ class Builder {
     }
   }
 
-  async initAuth() {
-    if (!this.#context.id) return;
-    this.#atomAccessToken = await this.#auth.init({ config: this.#atomConfig });
-    this.#apiContext.atomAccessToken = this.#atomAccessToken;
-  }
-
   async initWorkflow() {
-    const workflowId = this.#context.id;
-    this.#atom = this.#context.project?.workflowAtom || await Atom.get({ id: workflowId });
+    // The project as the builders and the templates read it (atom.doc), made from the project file.
+    this.#atom = this.#context.project?.workflowAtom;
+    if (!this.#atom) throw new Error(this.#context.projectError || 'No project here: fnet.yml file not found in current directory.');
     this.#workflow = typeof this.#atom.doc.content === 'string' ? (await fnetYaml({ content: this.#atom.doc.content, tags: this.#context.tags })).parsed : this.#atom.doc.content;
     let bundleName = this.#atom.doc.bundleName;
     bundleName = bundleName || (this.#atom.doc.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "_");
@@ -1919,15 +1902,7 @@ class Builder {
       return atom;
     }
     else if (parsedUrl.protocol === 'ac:') {
-      const parts = parsedUrl.pathname.split('/');
-      if (parts.length === 1) {
-        return await Atom.first({ where: { name: url, parent_id: this.#atomConfig.env.ATOM_LIBRARIES_ID, type: "workflow.lib" } });
-      }
-
-      if (parts.length === 2) {
-        const folder = await Atom.first({ where: { name: parts[0], parent_id: this.#atomConfig.env.ATOM_LIBRARIES_ID, type: "folder" } });
-        return await Atom.first({ where: { name: parts[1], parent_id: folder.id, type: "workflow.lib" } });
-      }
+      throw new Error(`'${url}' names a library kept in the earlier Atom (ac:), which the Flownet CLI no longer reads (since 1.36.0). Call a file of src/, or a package (npm:<name>).`);
     }
   }
 
@@ -2404,16 +2379,6 @@ class Builder {
         }
       }
 
-    } else if (this.#atom.id) {
-      const deploymentProjects = await Atom.list({ type: "workflow.deploy", parent_id: this.#atom.id });
-      for (let i = 0; i < deploymentProjects.length; i++) {
-        let deploymentProject = deploymentProjects[i];
-        await this.deployProject({ deploymentProject });
-
-        if (deploymentProject.isDirty === true) {
-          deploymentProject = await Atom.update(deploymentProject, { id: deploymentProject.id });
-        }
-      }
     }
   }
 
@@ -2426,38 +2391,13 @@ class Builder {
 
     const targetKeys = Object.keys(deploymentProject.doc || {});
     const yamlTargets = yamlDocument || {};
+    // Before any target runs: one that cannot run stops the deploy with nothing published.
+    assertTargetsCanRun(deploymentProject.doc);
     for (let i = 0; i < targetKeys.length; i++) {
       const deploymentProjectTarget = deploymentProject.doc[targetKeys[i]];
       deploymentProjectTarget.name = targetKeys[i];
       const yamlTarget = yamlTargets.get(targetKeys[i]);
       await deployTo({ ...this.#apiContext, deploymentProject, deploymentProjectTarget, yamlTarget });
-    }
-  }
-
-  async registerToPackageManager(context) {
-    const { target, packageJSON } = context;
-
-    if (!this.#context.id) return;
-
-    // update
-    let packageAtom = await Atom.first({ name: target.params.name, parent_id: this.#atomConfig.env.ATOM_PACKAGES_ID });
-
-    if (!packageAtom) {
-      // create new
-      packageAtom = await Atom.create({
-        parent_id: this.#atomConfig.env.ATOM_PACKAGES_ID,
-        doc: {
-          name: target.params.name,
-          type: "pm",
-          versions: [{ v: packageJSON.version }]
-        }
-      });
-    }
-    else {
-      // update existing
-      packageAtom.doc.versions.splice(0, 0, { v: packageJSON.version });
-
-      await Atom.update(packageAtom, { id: packageAtom.id });
     }
   }
 
