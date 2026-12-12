@@ -240,10 +240,10 @@ Four questions, before something is added or changed:
 | The Flownet CLI: nodes, flows, forms, play, deploy, all local | exists |
 | A diagram from a flow (`fnet build --bpmn`) | exists; not every construct is drawn yet |
 | A flow from a diagram | not yet |
-| Atom CMS | a new one is written in the open (`fnetai/atom`): its contract, its kernel, its HTTP API with sign-in and its types exist; its registry is designed. The earlier one is not run any more, and the CLI no longer speaks to it (since 1.36.0) |
+| Atom CMS | a new one is written in the open (`fnetai/atom`): its contract, its kernel, its HTTP API with sign-in, its types and its registry exist. The earlier one is not run any more, and the CLI no longer speaks to it (since 1.36.0) |
 | Atom CMS serving and running what Flownet builds | planned |
 | Atom CMS installed on a desktop | planned |
-| Flownet publishing into an Atom CMS | planned with the registry of the new Atom: a deploy target of its own |
+| Flownet publishing into an Atom CMS | exists: `type: atom`, a deploy target (since 1.37.0; `reference/deploy.md`), and `@fnet/atom-registry`, the client it uses |
 | Flownet reading and writing its projects in an Atom CMS | the CLI is shaped for it (`atom.doc`); not connected |
 | A public library of nodes and flows | planned; it will keep its records in an Atom CMS |
 

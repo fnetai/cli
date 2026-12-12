@@ -63,6 +63,15 @@ queries:
   - "type: fnet-node"
   - "type: fnet-flow"
   - "type: red"
+  - "type: atom"
+  - "How do I publish a flow or a node into an Atom?"
+  - "What does the atom deploy target send?"
+  - "ATOM_URL ATOM_TOKEN"
+  - ".fnet/atom.fnet"
+  - "does not know which Atom to publish into, or as whom"
+  - "is there already, published"
+  - "and a version never changes"
+  - "needs params.name: the name it is published under in the registry"
   - "Node-RED deploy target"
   - "Couldnt publish to npm"
   - "fnode deploy waits for input"
@@ -190,11 +199,98 @@ npm-second:
 `t::<tag>::enabled` holds for a run with that tag. Projects use this to keep every target
 off and name the one to deploy: `t::npm::enabled: true`, then `fnode deploy --ftag npm`.
 
+## The atom target
+
+`type: atom` publishes one version of the project into the registry of an Atom
+(`fnetai/atom`), under a name and a kind, with what the version says of itself and the
+archive of the build (since 1.37.0):
+
+```yaml
+# fnet/targets.yaml (or targets: in the project file)
+atom:
+  type: atom
+  enabled: true
+  version: "0.1.0"
+  params:
+    name: "@acme/hello"       # the name in the registry, @scope/name
+    # kind: fnet.form         # what it is; when not said: fnet.node for a node, fnet.flow for a flow
+```
+
+What a deploy does with it, in order:
+
+1. **Which Atom, and as whom.** The address and the token, both from the config file
+   (`.fnet/atom.fnet`, or the one `config:` names) or both from the environment
+   (`ATOM_URL`, `ATOM_TOKEN`). They are never taken one from each: a token is not sent to an
+   address that came from somewhere else.
+
+   ```yaml
+   # .fnet/atom.fnet (not in git)
+   env:
+     ATOM_URL: http://127.0.0.1:4280
+     ATOM_TOKEN: atom_...
+   ```
+
+2. **May it?** It asks the Atom whether this token could publish the name, before anything is
+   packed or sent.
+3. **The archive.** The build is packed as it would go to npm (`bun pm pack`, or `npm pack`
+   without bun): one `.tgz` with `package/` in it, under the name and the next version (the
+   patch raised, as the npm target does).
+4. **What the version says of itself** (`doc`), made from the project:
+
+   | Field | Holds |
+   | --- | --- |
+   | `flownet.cli` | the version of the CLI that built it |
+   | `runtime` | `bun` or `node` |
+   | `entries` | where things are in the archive, those that were built: `library` (`esm`, `cjs`, `types`), `cli`, `app` |
+   | `description`, `repository` | from the project file (`npm::description`, `repo.url`), when it has them |
+   | `input`, `output` | a node project: its schemas, the ones the build uses (`input:` and `output:` of the project file, else `fnet/input.yaml` and `fnet/output.yaml`) |
+   | `flows` | a flow project: its flows by name, and what each is offered as (`tool`, `resource`, `prompt-template`, `skill`, `agent`) |
+
+   Which of the last two is sent follows from the project (a node or a flow), whatever `kind`
+   the target says.
+
+5. **Publish.** The archive is sent under its SHA-256, then the version is published naming
+   it. The scope and the entry are made when they are missing and the token may. Then the new
+   version is written back beside the target, as for npm:
+
+   ```text
+   Published @acme/hello 0.1.1 (fnet.node) into http://127.0.0.1:4280: 9 files, 3671 bytes, sha256-80e0...
+   ```
+
+A version is published once and never changes. So:
+
+- **A number that is taken** stops the deploy. The message says when that version was
+  published and whether by the user of this token, and names the highest version there:
+
+  ```text
+  @acme/hello 0.1.1 is there already, published 2026-12-12T20:07:20.427Z by the user of this
+  token, and a version never changes. If that was this deploy and its answer was lost, it is
+  published; if not, it is another content. Either way: set version: of the target 'atom' to
+  0.1.1, the highest there, and the next deploy publishes the one after.
+  ```
+
+  The deploy cannot tell the two cases apart by itself: it builds again each time, and a build
+  is not the same bytes twice (a flow build never is, fnetai/cli#150), so a second try is
+  another archive to Atom.
+- **`dryRun: true`** does steps 1 to 4 and sends nothing: `Dry run: @acme/hello 0.1.1
+  (fnet.node) would be published into ..., with an archive of 3671 bytes. Nothing was sent.`
+- **A python node** is not published yet: the archive is the JavaScript build, as it goes to
+  npm, and the target says so.
+
+With other targets in the project: a target that fails stops the deploy, and what the targets
+before it published is still written down beside them (since 1.37.0; before, a failure after
+an npm publish lost the new version). A target of type `atom` without a `params.name` of the
+form `@scope/name` stops the deploy before any target runs.
+
+The requests are made by `@fnet/atom-registry` (`fnetai/atom-registry`), a flow project whose
+`publish` flow the target runs by its name. The same package gives an agent the registry as
+MCP tools.
+
 ## The other types
 
-The CLI has a deployer for these types: `npm`, `pypi`, `rust`, `docker`, `gcs`, `gitlab`,
-`nextjs`, `electron`, `webos`, `ios` and `macos`. Only `npm` was run for this document; the
-others are named from the source (`src/builder/deploy/`).
+The CLI has a deployer for these types: `npm`, `atom`, `pypi`, `rust`, `docker`, `gcs`,
+`gitlab`, `nextjs`, `electron`, `webos`, `ios` and `macos`. `npm` and `atom` were run for this
+document; the others are named from the source (`src/builder/deploy/`).
 
 A type the CLI does not know is passed over, and the deploy goes on:
 `No deployer found for type: nowhere`.
@@ -213,12 +309,12 @@ published and no version is raised:
 ```text
 The target 'old' has type: fnet-package, which published to the earlier Atom and is no longer
 in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to
-publish a package, use type: npm.
+publish a package, use type: npm, and to publish into an Atom, type: atom.
 ```
 
 A target of such a type that is off (`enabled: false`, or on only with a tag that is not
-given) changes nothing. The new Atom (`fnetai/atom`) gets a target type of its own when its
-registry is there; it is not one of these.
+given) changes nothing. The new Atom (`fnetai/atom`) has a target type of its own,
+`type: atom` (above); it is not one of these.
 
 `red` (a Node-RED flow) is gone too, since 1.37.0. It could not run: the templates it read
 were never in the CLI (fnetai/cli#141). A deploy with it turned on stops the same way:
@@ -234,9 +330,15 @@ deployed a Node-RED flow and could not run. Remove the target or turn it off (en
 | --- | --- | --- |
 | the deploy builds, says `Deploying.` and publishes nothing | no target has `enabled: true` | turn one on |
 | `No deployer found for type: <type>` | the type is not one of the list above | correct `type:` |
-| `The target '<name>' has type: fnet-package, which published to the earlier Atom ...` | the type was removed in 1.36.0 (`lib`, `fnet-package`, `fnet-node`, `fnet-flow`, `fnet-form`) | remove the target or turn it off; publish with `type: npm` |
+| `The target '<name>' has type: fnet-package, which published to the earlier Atom ...` | the type was removed in 1.36.0 (`lib`, `fnet-package`, `fnet-node`, `fnet-flow`, `fnet-form`) | remove the target or turn it off; publish with `type: npm`, or into an Atom with `type: atom` |
 | `The target '<name>' has type: red, which is no longer in the Flownet CLI ...` | the type was removed in 1.37.0; it could not run | remove the target or turn it off |
 | the deploy stops and waits | it found no config file and asks for the token | answer, or write `.fnet/npm.fnet` |
+| `The target '<name>' (atom) does not know which Atom to publish into, or as whom` | no `.fnet/atom.fnet` with both `ATOM_URL` and `ATOM_TOKEN`, and not both in the environment | write the file, or set both variables |
+| `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |
+| `... is there already, published ..., and a version never changes` | the version beside the target is behind what the Atom holds: another deploy, or this one's earlier try whose answer was lost | set it to the highest version the message names |
+| `The target '<name>' (atom) needs params.name` | no name, or one that is not `@scope/name` | write `params.name` |
+| `... cannot publish a python node yet` | the archive is the JavaScript build | publish the node with its own target (`pypi`) |
+| `Could not pack the build (bun pm pack): ...` | the packer failed; its last lines follow | read them |
 | the package has another name than the project | the name is `params.name` of the target | change it there |
 | `package.json` shows a version that was not published | a deploy with `dryRun: true` left it | build again |
 | `Couldnt publish to npm` | the registry refused: the token, the name or a version that exists | read the lines above the message |
@@ -250,6 +352,13 @@ project made with `fnet create` (its target under `targets:` in `fnet.yml`). Eve
 turned on by a tag and an unknown type were seen; the publishing itself (steps 3 and 4) is
 described from the source. The order in which `.fnet/` folders are searched is that of
 `@fnet/config`.
+
+The atom target: the Flownet CLI on `main` after 1.36.0 with `@fnet/atom-registry` 0.1.1,
+against an Atom run on the same machine (`fnetai/atom` at `7ef09d6`, `bun try/local.ts`). A
+node project (`fnode deploy`) and a flow project (`fnet deploy`) were published, and each
+version read back with its doc and its archive; a dry run, a deploy without an address, the
+next version, and a version behind what the Atom holds were seen. The address and the token
+came from the environment; the config file is read with `@fnet/config`, as for npm.
 
 ## Related
 
