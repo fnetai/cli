@@ -35,6 +35,9 @@ queries:
 
 - One capability with a clear input and output: a **node**.
 - Several capabilities that run in an order: a **flow**.
+- Several capabilities that others use one at a time (a client that publishes, reads and
+  downloads): a **flow project**, one flow for each. An agent gets them as tools, a program as
+  functions (`run-a-flow-of-a-package-from-a-program.md`).
 - Not sure: a node. A flow can call it later.
 
 | | Node | Flow |

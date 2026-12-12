@@ -1000,7 +1000,10 @@ class Builder {
       else if (flow.name === 'api') fileName = `api.js`;
       else continue;
 
-      features[`${flow.name}_default_entry_file`] = fileName;
+      // main has two entries: index.js is the library of the package, which also gives the
+      // other flows by name (engine.flow(name), fnetai/cli#146); main.js is main alone, and is
+      // what the page and the command line program import.
+      features[`${flow.name}_default_entry_file`] = flow.name === 'main' ? 'main.js' : fileName;
 
       flow.entryFile = fileName;
     }
@@ -2117,7 +2120,13 @@ class Builder {
       const templateRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
 
       const filePath = path.resolve(projectDir, `src/default/${flow.entryFile}`);
-      fs.writeFileSync(filePath, templateRender, 'utf8');
+      if (flow.name === 'main') {
+        // main alone (for the page and the program), and the library: main and the flows by name.
+        fs.writeFileSync(path.resolve(projectDir, `src/default/main.js`), templateRender, 'utf8');
+        const libraryRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" }, library: true }, "src/default/engine.js.njk");
+        fs.writeFileSync(filePath, libraryRender, 'utf8');
+      }
+      else fs.writeFileSync(filePath, templateRender, 'utf8');
     }
   }
 

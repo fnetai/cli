@@ -163,6 +163,8 @@ either.
 | `browser: back` | the back of the browser (or `forward`), as a person presses it |
 | `kept: [C-0001/report.json]` | what the server of the project wrote into the folder it was given (see below): the files, by their path in it |
 | `returns: { name: Ada }` | with `entry: library`: what the flow returned (with `entry: mcp`: what the last call gave) |
+| `call: quote` with `with: { items: [tea] }` | with `entry: library`: runs a flow of the file by its name, as a program that imports the package does (`engine.flow("quote").run(...)`); `returns:` then says what it gave |
+| `fails: The counter does not sell soup.` | with `entry: library`: the message the flow failed with (the flow of the last `call:`, or `main` when the list has none) |
 
 A step waits up to five seconds for what it expects, so a list needs no pauses. A step that
 differs says what was there instead:
@@ -177,7 +179,7 @@ DIFFERS screen: Hello, Ada | Done
 | `entry:` | Plays | For |
 | --- | --- | --- |
 | `app` (when nothing is said) | the page of the project, as its `index.html` starts it | a project with an `app` flow, or whose `main` is its page |
-| `library` | the flow as a library: its `main`, run with an element to draw in | seeing what the flow **returns** (`returns:`) |
+| `library` | the flow as a library: its `main`, run with an element to draw in; with `call:` steps, the flows the list names, each run by its name (the list then does not start `main` by itself) | seeing what a flow **returns** (`returns:`) or fails with (`fails:`) |
 | `mcp` | the MCP server of the project: its command line program, started with `--cli-mode mcp` | the tools of a project as a client sees and calls them (below) |
 | `a2a` | the A2A agent of the project: its command line program, started with `--cli-mode a2a` | the skills of a project as another agent sees and asks them (below) |
 

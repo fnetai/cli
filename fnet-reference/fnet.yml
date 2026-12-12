@@ -151,6 +151,7 @@ t::flow-03::flows: g::file://./fnet/flow/03.yml
 t::flow-04::flows: g::file://./fnet/flow/04.yml
 t::flow-05::flows: g::file://./fnet/flow/05.yml
 t::flow-06::flows: g::file://./fnet/flow/06.yml
+t::flow-07::flows: g::file://./fnet/flow/07.yml
 
 t::modules-01::flows: g::file://./fnet/modules/01.yml
 t::modules-02::flows: g::file://./fnet/modules/02.yml
@@ -453,6 +454,7 @@ commands:
       - frun flow-04
       - frun flow-05
       - frun flow-06
+      - frun flow-07
       - frun modules-01
       - frun modules-02
       - frun modules-03
@@ -692,6 +694,7 @@ commands:
       - frun flow-04
       - frun flow-05
       - frun flow-06
+      - frun flow-07
 
   modules:
     usage: frun modules
@@ -919,6 +922,7 @@ commands:
   flow-04: frun base --category flow --index 04
   flow-05: frun play --category flow --index 05
   flow-06: frun play --category flow --index 06
+  flow-07: frun play --category flow --index 07
 
   modules-01: frun base --category modules --index 01
   modules-02: frun base --category modules --index 02

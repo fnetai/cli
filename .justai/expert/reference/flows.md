@@ -829,13 +829,26 @@ fnetai/cli#113), and before 1.28.0 that path was printed HTML-escaped: `&gt;` fo
   the folder named by `features.bpmn.dir`, else the `fnet/` folder of the project, else
   `.workspace/`. Before 1.28.0 a project without an `fnet/` folder got no diagram and no
   message.
-- **Library.** A built flow is a package. `run()` resolves to the value of `return`:
+- **Library.** A built flow is a package. `run()` runs `main` and resolves to the value of
+  `return`; `flow(name).run()` runs any other flow of the file by its name (since 1.37.0):
 
   ```js
   import Engine from "my-flow";
 
-  const value = await new Engine().run({ currency: "USD" });
+  const engine = new Engine();
+  const value = await engine.run({ currency: "USD" });                 // main
+  const quote = await engine.flow("quote").run({ items: ["tea"] });    // the flow named quote
+  Engine.flows;                                                          // ["main", "menu", "quote"]
   ```
+
+  A flow run by its name runs as a step of `main` that calls it would: with the same engine, so
+  with what the engine was given (`ask`, `signal`, `step`). A name that is no flow of the file
+  fails at once: `No flow named "order" in my-flow. Its flows: main, menu, quote.` An error a
+  step throws reaches the caller as it is, with its `name` and what else it carries. No key is
+  written for it: every flow of the build can be run this way, but a flow that shows forms
+  when `main` cannot (`features: server: true`): the engine is that of `main`. Running the
+  package loads what `main` needs, as before; each other flow is loaded when it is first asked
+  for (`run-a-flow-of-a-package-from-a-program.md`, `flow/07.yml`).
 
 - **Binary.** `fnet cli:compile` turns the command line program into one binary, as for a
   node.

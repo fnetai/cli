@@ -13,6 +13,19 @@ import { default as Workflow } from "./{{flow.codeKey}}.js";
 import { App } from "{{ui.package}}";
 {% endif %}
 
+{# The library of the project (src/default/index.js, rendered with library: true): main, and the
+   flows of the file by name, for a program that imports the package and runs one of them
+   (fnetai/cli#146). The page and the command line program import the entry without them
+   (main.js), so that neither grows by flows it does not run. #}
+{% if library %}
+// The flows of the build, by name. Each but main is loaded when it is first asked for, so that
+// importing the package loads what main needs and nothing more. The keys are written as
+// computed ones, so that a flow of any name (__proto__ too) is a key of its own.
+const FLOWS = {
+{% for one in flow.parent.childs %}    [{{ one.name | dump | safe }}]: {% if one.name === flow.name %}null{% else %}async () => (await import("./{{ one.codeKey }}.js")).default{% endif %},
+{% endfor %}};
+{% endif %}
+
 export default class Engine extends Object {
 
     #main;
@@ -96,6 +109,44 @@ export default class Engine extends Object {
     get step() {
         return this.#step;
     }
+
+    {% if library %}
+    /**
+     * The names of the flows of this package.
+     * @returns {string[]}
+     */
+    static get flows() {
+        return globalThis.Object.keys(FLOWS);
+    }
+
+    /**
+     * One flow of this package, to run with this engine:
+     * `await engine.flow("publish").run({ name, version })`.
+     * It runs as a step of main that calls it would, with what this engine was given
+     * (ask, signal, step). `run()` resolves to what the flow returns.
+     * @param {string} name - The name of a flow of the flows file.
+     * @returns {% raw %}{{ run: (params?: object) => Promise<any> }}{% endraw %}
+     */
+    flow(name) {
+        if (typeof name !== 'string' || !globalThis.Object.hasOwn(FLOWS, name))
+            throw new Error(`No flow named ${JSON.stringify(name)} in {{ flow.parent.context.atom.doc.name }}. Its flows: ${globalThis.Object.keys(FLOWS).join(', ')}.`);
+        const load = FLOWS[name];
+        const engine = this;
+        // main is what run() runs.
+        if (load === null) return { run: (params) => engine.run(params) };
+        return {
+            async run(params) {
+                const Flow = await load();
+                {% if flow.parent.context.atom.doc.features.print_steps %}
+                console.log(new Date().toLocaleString(),'{{ flow.parent.context.atom.doc.title or flow.parent.context.atom.doc.name }}');
+                {% endif %}
+                await engine.#init({ params });
+                const response = await new Flow({ engine }).run({ params });
+                return response?.value;
+            }
+        };
+    }
+    {% endif %}
 
     // Main entry function to run workflow
     async run(params) {
