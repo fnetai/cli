@@ -230,9 +230,12 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           for i in $(seq 1 60); do
+            # The document can name a version minutes before its archive is served (1.32.1
+            # and 1.35.0: the archive answered 404 for five minutes), so both are asked.
             if curl -sf -H 'Accept: application/vnd.npm.install-v1+json' \
-                https://registry.npmjs.org/@fnet%2fcli | grep -q "\"${VERSION}\""; then
-              echo "@fnet/cli@${VERSION} is on npm"
+                https://registry.npmjs.org/@fnet%2fcli | grep -q "\"${VERSION}\"" \
+              && curl -sfI "https://registry.npmjs.org/@fnet/cli/-/cli-${VERSION}.tgz" > /dev/null; then
+              echo "@fnet/cli@${VERSION} is on npm, with its archive"
               exit 0
             fi
             echo "Waiting for @fnet/cli@${VERSION} on npm ($i/60)"
@@ -315,9 +318,12 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           for i in $(seq 1 60); do
+            # The document can name a version minutes before its archive is served (1.32.1
+            # and 1.35.0: the archive answered 404 for five minutes), so both are asked.
             if curl -sf -H 'Accept: application/vnd.npm.install-v1+json' \
-                https://registry.npmjs.org/@fnet%2fcli | grep -q "\"${VERSION}\""; then
-              echo "@fnet/cli@${VERSION} is on npm"
+                https://registry.npmjs.org/@fnet%2fcli | grep -q "\"${VERSION}\"" \
+              && curl -sfI "https://registry.npmjs.org/@fnet/cli/-/cli-${VERSION}.tgz" > /dev/null; then
+              echo "@fnet/cli@${VERSION} is on npm, with its archive"
               exit 0
             fi
             echo "Waiting for @fnet/cli@${VERSION} on npm ($i/60)"
