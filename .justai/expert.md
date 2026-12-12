@@ -120,6 +120,7 @@ examples were run with the Flownet CLI 1.36.0, in projects made with `fnode crea
 | `call-a-function-from-a-flow.md` | `call`, `args`, `result`, `params` |
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
+| `run-a-flow-of-a-package-from-a-program.md` | `engine.flow(name).run(params)`: any flow of the file from a program that imports the package; `Engine.flows`; a project with several operations as flows |
 | `give-a-flow-project-more-than-one-mcp-tool.md` | `tool:` on a flow: a tool of the MCP server for each flow |
 | `let-an-mcp-tool-ask-the-user.md` | a `prompt:` step in a tool asks the client (elicitation) |
 | `give-an-mcp-client-a-resource-to-read.md` | `resource:` on a flow: a resource of the MCP server, read by its URI (a template's variables are params); `cli.mcp.resources`: the project's own readme, input, flows and BPMN |

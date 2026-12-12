@@ -17,7 +17,10 @@ export default async function createRollup({ atom, setProgress, context, package
   const entryFile = path.resolve(context.projectDir, "src", "default/index.js");
   if (!fs.existsSync(entryFile)) throw new Error(`Entry file not found: ${entryFile}`);
 
-  const packages = await fnetParseImports({ file: entryFile, recursive: true });
+  // A flow project: what is scanned for the browser outputs is main alone (main.js), as before
+  // the library entry also named the other flows (fnetai/cli#146). A node project has no main.js.
+  const mainFile = path.resolve(context.projectDir, "src", "default/main.js");
+  const packages = await fnetParseImports({ file: fs.existsSync(mainFile) ? mainFile : entryFile, recursive: true });
 
   // ADD NODE BUILTINS
   const nodeBuiltins = packages.all.filter(p => p.type === "node").map(p => p.path);

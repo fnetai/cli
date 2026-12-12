@@ -1,0 +1,81 @@
+$meta:
+  subject: flow
+  tags:
+    - flow
+    - library
+    - import
+    - engine
+    - package
+  queries:
+    - "How does a program that imports a flow package run one of its flows?"
+    - "Can I call a flow other than main from JavaScript?"
+    - "What is engine.flow(name)?"
+    - "Which flows does a flow package have?"
+    - "How do I use the flows of a project as functions of a library?"
+    - "One project whose flows are tools for an agent and functions for a program"
+  notes:
+    - |
+      A built flow project is a package. Its default export is Engine:
+      new Engine().run(params) runs main, and
+      engine.flow("quote").run(params) runs any other flow of the file by
+      its name. Engine.flows is the list of the names.
+    - |
+      A flow run by its name runs as a step of main that calls it would:
+      with the same engine, so with what the engine was given (ask,
+      signal, step), and run() resolves to what the flow returns. A name
+      that is no flow of the file fails at once and lists the flows.
+    - |
+      So one project gives its flows twice: to an agent as tools (tool:,
+      mcp/02) and to a program as functions. Nothing is written for it: a
+      flow needs no key to be run from the library.
+    - |
+      In a play list with entry: library, call: runs a flow by its name
+      and with: gives its params; returns: is what it gave, fails: the
+      message it failed with. A list with a call: does not start main by
+      itself. Since the Flownet CLI 1.37.0.
+
+$play:
+  entry: library
+  steps:
+    - call: menu
+    - returns: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+    - call: quote
+      with: { items: [tea, cookie], tip: 1 }
+    - returns: { items: [tea, cookie], total: 5.5 }
+    - call: main
+    - returns: The café counter is open.
+    - call: order
+    - fails: 'No flow named "order" in fnet-reference. Its flows: main, menu, quote.'
+    - call: quote
+      with: { items: [soup] }
+    - fails: "The counter does not sell soup."
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open.
+
+menu:
+  steps:
+    - prices:
+        return: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+
+quote:
+  params:
+    - items
+    - tip: 0
+  steps:
+    - prices:
+        call: menu
+        result: listed
+
+    - unknown:
+        assign:
+          - missing: e::v.items.find((item) => !(item in v.listed.value))
+
+    - check:
+        if::e::v.missing:
+          raise: e::`The counter does not sell ${v.missing}.`
+
+    - done:
+        return: "e::({ items: v.items, total: v.items.reduce((sum, item) => sum + v.listed.value[item], 0) + v.tip })"

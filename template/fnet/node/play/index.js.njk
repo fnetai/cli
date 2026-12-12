@@ -28,6 +28,11 @@
 //     - browser: back                          # the back of the browser (or forward), as a person presses it
 //     - kept: [C-0001/report.json]             # with a <tmp> folder: the files the server wrote into it
 //     - returns: { name: Ada }                 # entry: library only: what the flow returned
+//     - call: quote                            # entry: library only: run a flow of the file by its
+//       with: { items: [tea] }                 # name, as a program that imports the package does
+//                                              # (engine.flow(name).run(params)); returns: then says
+//     - fails: No flow named "x" ...           # what it gave, fails: the message it failed with.
+//                                              # A list with a call: does not start main by itself.
 //
 // entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
@@ -866,9 +871,15 @@ const find = (target) => {
 // Start the flow.
 let returned;
 let hasReturned = false;
+// With entry: library, a flow that failed: its error.
+let failure;
+let hasFailed = false;
+let Engine;
 if (play.entry === 'library') {
-  const { default: Engine } = await import(pathToFileURL(resolve(LIBRARY)).href);
-  new Engine().run({ container }).then((value) => { returned = value; hasReturned = true; });
+  ({ default: Engine } = await import(pathToFileURL(resolve(LIBRARY)).href));
+  // A list that calls flows by name (call:) starts each itself; any other runs main, as always.
+  const calls = play.steps.some((step) => step !== null && typeof step === 'object' && 'call' in step);
+  if (!calls) new Engine().run({ container }).then((value) => { returned = value; hasReturned = true; }, (error) => { failure = error; hasFailed = true; });
 } else {
   if (!APP) {
     console.error('This list plays the page of the project, and the project has none (features: app). Say entry: library to play the flow as a library.');
@@ -960,12 +971,34 @@ for (const step of play.steps) {
     const want = [...step.kept].sort();
     const has = await until(() => { const now = fresh ? filesIn(fresh).sort() : []; return isDeepStrictEqual(now, want) ? now : null; }, 3000);
     report(!!has, `kept: ${want.join(', ')}`, `the server kept: ${fresh ? filesIn(fresh).sort().join(', ') : 'nothing; it was given no folder'}`);
+  } else if ('call' in step) {
+    // A flow of the file, by its name, run as a program that imports the package runs it.
+    const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}`;
+    if (play.entry !== 'library') {
+      report(false, line, 'call: runs a flow from the library: say entry: library (entry: mcp calls a tool)');
+    } else if (step.with !== undefined && (step.with === null || typeof step.with !== 'object' || Array.isArray(step.with))) {
+      report(false, line, 'with: holds the params of the flow, by name: an object');
+    } else {
+      returned = undefined; hasReturned = false; failure = undefined; hasFailed = false;
+      try {
+        new Engine().flow(step.call).run({ container, ...(step.with || {}) })
+          .then((value) => { returned = value; hasReturned = true; }, (error) => { failure = error; hasFailed = true; });
+      } catch (error) { failure = error; hasFailed = true; }
+      report(true, line);
+    }
+  } else if ('fails' in step && play.entry !== 'library') {
+    report(false, `fails: ${JSON.stringify(step.fails)}`, 'fails: is what a flow run from the library failed with: say entry: library (with entry: mcp, what a call failed with)');
+  } else if ('fails' in step) {
+    await until(() => hasFailed || hasReturned);
+    const said = failure?.message ?? String(failure);
+    report(hasFailed && said === step.fails, `fails: ${JSON.stringify(step.fails)}`,
+      hasFailed ? `it failed with: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
   } else if ('returns' in step) {
-    await until(() => hasReturned);
+    await until(() => hasReturned || hasFailed);
     report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
-      hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not returned');
+      hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
   } else {
-    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser, kept or returns');
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser, kept, call, fails or returns');
   }
 }
 
