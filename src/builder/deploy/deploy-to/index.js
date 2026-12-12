@@ -1,6 +1,17 @@
-// Target types that published to the earlier Atom. They are gone since 1.36.0: that Atom is not
-// run any more, and the new one (fnetai/atom) gets a target of its own.
-const REMOVED_TYPES = ['lib', 'fnet-package', 'fnet-form', 'fnet-node', 'fnet-flow'];
+// Target types that are no longer in the CLI, and what each one's message says.
+// - The five that published to the earlier Atom (gone since 1.36.0): that Atom is not run any
+//   more, and the new one (fnetai/atom) gets a target of its own.
+// - red (a Node-RED flow, gone since 1.37.0): it could not run, the templates it read were
+//   never in the CLI (fnetai/cli#141).
+const EARLIER_ATOM = (type) => `which published to the earlier Atom and is no longer in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to publish a package, use type: npm.`;
+const REMOVED_TYPES = {
+  'lib': EARLIER_ATOM,
+  'fnet-package': EARLIER_ATOM,
+  'fnet-form': EARLIER_ATOM,
+  'fnet-node': EARLIER_ATOM,
+  'fnet-flow': EARLIER_ATOM,
+  'red': () => `which is no longer in the Flownet CLI (since 1.37.0): it deployed a Node-RED flow and could not run. Remove the target or turn it off (enabled: false).`,
+};
 
 /**
  * Stops a deploy before any of its targets runs when an enabled one cannot run: nothing is
@@ -10,8 +21,8 @@ const REMOVED_TYPES = ['lib', 'fnet-package', 'fnet-form', 'fnet-node', 'fnet-fl
 export function assertTargetsCanRun(targets) {
   for (const [name, target] of Object.entries(targets || {})) {
     if (target?.enabled !== true) continue;
-    if (REMOVED_TYPES.includes(target.type)) {
-      throw new Error(`The target '${name}' has type: ${target.type}, which published to the earlier Atom and is no longer in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to publish a package, use type: npm.`);
+    if (Object.hasOwn(REMOVED_TYPES, target.type)) {
+      throw new Error(`The target '${name}' has type: ${target.type}, ${REMOVED_TYPES[target.type](target.type)}`);
     }
   }
 }
@@ -36,9 +47,7 @@ export default async (apiContext) => {
 
   try {
     // Handle the first set of deployment types
-    if (type === "red") {
-      await (await import('../red/index.js')).default({ ...apiContext });
-    } else if (type === "npm") {
+    if (type === "npm") {
       await (await import('../npm/index.js')).default({ ...apiContext });
     } else if (type === "gcs") {
       await (await import('../gcs/index.js')).default({ ...apiContext });

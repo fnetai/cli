@@ -47,7 +47,6 @@
     "@fnet/up-list-files": "^0.1.14",
     "@fnet/xcode-cert-inspector": "^0.1.10",
     "@fnet/yaml": "^0.1.52",
-    "@node-red/util": "^4.1.11",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "bpmn-moddle": "^9.0.4",
