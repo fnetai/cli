@@ -2381,10 +2381,15 @@ class Builder {
       const devopsProjects = [this.#context.project?.devops];
       for (let i = 0; i < devopsProjects.length; i++) {
         let deploymentProject = devopsProjects[i];
-        await this.deployProject({ deploymentProject });
-
-        if (deploymentProject.isDirty === true) {
-          await deploymentProject.save();
+        // What a target published is written down also when a later target fails: the version
+        // it raised is taken, and the next deploy must begin after it.
+        try {
+          await this.deployProject({ deploymentProject });
+        }
+        finally {
+          if (deploymentProject.isDirty === true) {
+            await deploymentProject.save();
+          }
         }
       }
 

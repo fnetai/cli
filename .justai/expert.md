@@ -97,6 +97,7 @@ examples were run with the Flownet CLI 1.36.0, in projects made with `fnode crea
 | `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
 | `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
+| `publish-a-project-into-an-atom.md` | `type: atom`: one version of a node or a flow into the registry of an Atom, with what it says of itself and the archive of the build; `ATOM_URL`, `ATOM_TOKEN` |
 | `what-is-in-the-readme-of-a-published-package.md` | the parts of the package readme, and why its file is `README.md` |
 | `ship-files-that-are-not-code-with-the-build.md` | `features.copy`: SQL files, templates and data in `dist/` and in the package, and how the code finds them |
 | `bring-a-style-sheet-with-a-node.md` | `css: true`: the styles inside the code and into the page on load, under both runtimes |

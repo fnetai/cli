@@ -32,6 +32,7 @@
     "@flownet/lib-parse-imports-js": "0.4.6",
     "@flownet/lib-parse-node-url": "^0.1.18",
     "@flownet/lib-render-templates-dir": "^0.1.19",
+    "@fnet/atom-registry": "^0.1.1",
     "@fnet/auto-conda-env": "^0.2.4",
     "@fnet/config": "^0.2.33",
     "@fnet/files-to-gcs": "^0.3.12",

@@ -1,9 +1,9 @@
 // Target types that are no longer in the CLI, and what each one's message says.
 // - The five that published to the earlier Atom (gone since 1.36.0): that Atom is not run any
-//   more, and the new one (fnetai/atom) gets a target of its own.
+//   more. The new one (fnetai/atom) has a target of its own, type: atom (../atom).
 // - red (a Node-RED flow, gone since 1.37.0): it could not run, the templates it read were
 //   never in the CLI (fnetai/cli#141).
-const EARLIER_ATOM = (type) => `which published to the earlier Atom and is no longer in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to publish a package, use type: npm.`;
+const EARLIER_ATOM = (type) => `which published to the earlier Atom and is no longer in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to publish a package, use type: npm, and to publish into an Atom, type: atom.`;
 const REMOVED_TYPES = {
   'lib': EARLIER_ATOM,
   'fnet-package': EARLIER_ATOM,
@@ -23,6 +23,11 @@ export function assertTargetsCanRun(targets) {
     if (target?.enabled !== true) continue;
     if (Object.hasOwn(REMOVED_TYPES, target.type)) {
       throw new Error(`The target '${name}' has type: ${target.type}, ${REMOVED_TYPES[target.type](target.type)}`);
+    }
+    // What an atom target needs and can be seen here, so that it does not fail at its turn,
+    // after the targets before it have published.
+    if (target.type === 'atom' && (typeof target.params?.name !== 'string' || !/^@[^/]+\/[^/]+$/.test(target.params.name))) {
+      throw new Error(`The target '${name}' (atom) needs params.name: the name it is published under in the registry, @scope/name.`);
     }
   }
 }
@@ -47,7 +52,9 @@ export default async (apiContext) => {
 
   try {
     // Handle the first set of deployment types
-    if (type === "npm") {
+    if (type === "atom") {
+      await (await import('../atom/index.js')).default({ ...apiContext });
+    } else if (type === "npm") {
       await (await import('../npm/index.js')).default({ ...apiContext });
     } else if (type === "gcs") {
       await (await import('../gcs/index.js')).default({ ...apiContext });
