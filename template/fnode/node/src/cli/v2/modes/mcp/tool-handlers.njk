@@ -4,6 +4,8 @@
    Register MCP tool handlers for listing and executing tools
    ============================================================================ #}
 
+{% include "../error-facts.njk" %}
+
 // Define available tools
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
@@ -32,7 +34,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           type: "text",
           text: `Error: ${error.message}`
         }],
-        isError: true
+        isError: true,
+        ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {})
       };
     }
   }

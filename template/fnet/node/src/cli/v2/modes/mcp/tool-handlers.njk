@@ -7,6 +7,8 @@
    When no flow says it, the project is one tool, as it always was.
    ============================================================================ #}
 
+{% include "../error-facts.njk" %}
+
 {% if atom.doc.features.mcp_tools and atom.doc.features.mcp_tools.length > 0 %}
 // The tools: the flows of the project that say tool:, in the order of the flows file.
 const tools = [
@@ -46,7 +48,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   } catch (error) {
     return {
       content: [{ type: "text", text: `Error: ${error.message}` }],
-      isError: true
+      isError: true,
+      ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {})
     };
   }
 });
@@ -84,7 +87,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           type: "text",
           text: `Error: ${error.message}`
         }],
-        isError: true
+        isError: true,
+        ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {})
       };
     }
   }

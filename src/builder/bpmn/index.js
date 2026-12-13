@@ -228,6 +228,16 @@ function getBpmnType(node) {
   return bpmnType;
 }
 
+// The error a raise step names (raise: { name, code }), when the step says it as it is and not
+// as an expression: the error of BPMN that its error event refers to (name, errorCode).
+function errorOf(node) {
+  const raise = node?.definition?.raise;
+  if (raise === null || typeof raise !== 'object') return undefined;
+  const said = (value) => (typeof value === 'string' && value && !/^[a-z]+::/.test(value)) || typeof value === 'number';
+  if (typeof raise.name !== 'string' || !said(raise.name)) return undefined;
+  return { name: raise.name, ...(said(raise.code) ? { code: String(raise.code) } : {}) };
+}
+
 function removeDuplicates(array, criteria) {
   return array.filter((obj, pos, arr) => {
     return arr.map(mapObj => mapObj[criteria]).indexOf(obj[criteria]) === pos;
@@ -338,7 +348,7 @@ function createVirtualNodes(context) {
           bpmnType: "bpmn:IntermediateThrowEvent",
           type: "raise",
           attrs: {},
-          definitions: [{ type: "bpmn:ErrorEventDefinition" }]
+          definitions: [{ type: "bpmn:ErrorEventDefinition", error: errorOf(node) }]
         });
 
         if (isLogEnabled('bpmn')) bpmnLogger.info(`[VIRTUAL] IntermediateThrowEvent for single-step try block: ${node.indexKey}`);
@@ -376,7 +386,7 @@ function createVirtualNodes(context) {
       // raiseNode
       const raiseNode = node.childs.find(w => w.type === "raise");
       if (raiseNode) {
-        const vEndNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:EndEvent", type: "end", name: `ERROR`, definitions: [{ type: "bpmn:ErrorEventDefinition" }] });
+        const vEndNode = createVirtualNode({ ...context, parent: node, bpmnType: "bpmn:EndEvent", type: "end", name: `ERROR`, definitions: [{ type: "bpmn:ErrorEventDefinition", error: errorOf(raiseNode) }] });
         raiseNode.bpmn.edges = [{ from: raiseNode.indexKey, to: vEndNode.indexKey, type: "bpmn:SequenceFlow" }];
       }
 
@@ -725,6 +735,18 @@ function createFlowNodes(context) {
             elementIndex[id] = message;
           }
           if (message) temp.messageRef = message;
+        }
+        // The error a raise names: one error element for each name, found by its error events
+        if (m.error) {
+          const root = Object.values(elementIndex).find(w => w?.$type === 'bpmn:Definitions');
+          const id = `error_${String(m.error.name).replace(/[^A-Za-z0-9.-]/g, ch => `_x${ch.charCodeAt(0).toString(16)}_`)}`;
+          let error = elementIndex[id];
+          if (!error && root) {
+            error = moddle.create('bpmn:Error', { id, name: m.error.name, ...(m.error.code !== undefined ? { errorCode: m.error.code } : {}) });
+            root.get('rootElements').push(error);
+            elementIndex[id] = error;
+          }
+          if (error) temp.errorRef = error;
         }
         const attrKeys = Object.keys(m.attrs || {});
         attrKeys.forEach(attrKey => {

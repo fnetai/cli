@@ -32,6 +32,8 @@
 //       with: { items: [tea] }                 # name, as a program that imports the package does
 //                                              # (engine.flow(name).run(params)); returns: then says
 //     - fails: No flow named "x" ...           # what it gave, fails: the message it failed with.
+//     - error: { name: order.unknown }         # what that error says of itself besides the message:
+//                                              # its name (not the plain Error), code and status
 //                                              # A list with a call: does not start main by itself.
 //
 // entry: library with format: cjs plays the CommonJS library of the build
@@ -89,6 +91,8 @@
 //     - returns: { total: 4.5 }                # what the last call gave: its text, read as JSON
 //     - structured: { total: 4.5 }             # what the last call gave as structured content
 //     - fails: "Error: no such item"           # the last call ended with an error, and said this
+//     - error: { name: order.unknown }         # what that failure says of itself (its _meta): the
+//                                              # name of the error, its code, its status; null: nothing
 //     - refuses: { origin: "https://x.example" }   # transport: http: the endpoint refuses (403) a
 //                                              # request from this page (origin) or host
 //     - resources: [cafe://menu]               # the URIs resources/list gives, in order
@@ -595,8 +599,15 @@ if (play.entry === 'mcp') {
         const result = last?.result;
         report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
+      } else if ('error' in step) {
+        // What the failure of the last call says of itself besides its message: the name of the
+        // error, its code, its status (the _meta of the result). null: nothing.
+        const result = last?.result;
+        const facts = result?._meta?.['ai.flownet/error'] ?? null;
+        report(!!result && result.isError === true && isDeepStrictEqual(facts, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
+          !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the failure says of itself: ${JSON.stringify(facts)}` : `the call did not fail; it gave: ${textOf(result)}`)));
       } else {
-        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete, values, subscribe, updated, listChanged or write');
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, error, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete, values, subscribe, updated, listChanged or write');
       }
     }
 
@@ -750,6 +761,12 @@ if (play.entry === 'a2a') {
     } else if ('says' in step) {
       const text = textOf(task?.status?.message);
       report(!!task && text === step.says, `says: ${JSON.stringify(step.says)}`, task ? `the agent says: ${JSON.stringify(text)}` : 'no task');
+    } else if ('error' in step) {
+      // What the failure of the task says of itself besides its message: the name of the error,
+      // its code, its status (the metadata of the message of its status). null: nothing.
+      const facts = task?.status?.message?.metadata?.error ?? null;
+      report(!!task && stateOf(task) === 'failed' && isDeepStrictEqual(facts, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
+        task ? (stateOf(task) === 'failed' ? `the failure says of itself: ${JSON.stringify(facts)}` : `the task is ${stateOf(task)}`) : 'no task');
     } else if ('schema' in step) {
       // The schema of the answer the agent asks for: the data part of its message.
       const part = (task?.status?.message?.parts || []).find((one) => one.data !== undefined && one.mediaType === 'application/schema+json');
@@ -768,7 +785,7 @@ if (play.entry === 'a2a') {
       const code = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'GetTask', params: { id: 'none' } }) }).then((response) => response.status, (error) => error.message);
       report(code === 403, `refuses: ${JSON.stringify(said)}`, `the agent answered ${code}`);
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, reported, cancel, pause, get, state, says, history, schema, answers, artifact or refuses');
+      report(false, JSON.stringify(step), 'not a play step of entry: a2a: card, skills, skill, send, reported, cancel, pause, get, state, says, error, history, schema, answers, artifact or refuses');
     }
   }
 
@@ -1017,12 +1034,27 @@ for (const step of play.steps) {
     const said = failure?.message ?? String(failure);
     report(hasFailed && said === step.fails, `fails: ${JSON.stringify(step.fails)}`,
       hasFailed ? `it failed with: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
+  } else if ('error' in step && play.entry !== 'library') {
+    report(false, `error: ${JSON.stringify(step.error ?? null)}`, 'error: is what the error of a flow run from the library says of itself: say entry: library (with entry: mcp or a2a, what a failed call or task says)');
+  } else if ('error' in step) {
+    // What the error says of itself besides its message: the name it was given (not the plain
+    // "Error"), its code, its status. null: nothing.
+    await until(() => hasFailed || hasReturned);
+    const facts = {};
+    if (failure !== null && typeof failure === 'object') {
+      if (typeof failure.name === 'string' && failure.name && failure.name !== 'Error') facts.name = failure.name;
+      if (typeof failure.code === 'string' || typeof failure.code === 'number') facts.code = failure.code;
+      if (typeof failure.status === 'number') facts.status = failure.status;
+    }
+    const said = Object.keys(facts).length > 0 ? facts : null;
+    report(hasFailed && isDeepStrictEqual(said, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
+      hasFailed ? `the error says of itself: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
   } else if ('returns' in step) {
     await until(() => hasReturned || hasFailed);
     report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
       hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
   } else {
-    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser, kept, call, fails or returns');
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser, kept, call, fails, error or returns');
   }
 }
 

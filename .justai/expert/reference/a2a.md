@@ -210,7 +210,7 @@ the same name. Reference: `a2a/03.yml`.
 | returns a text | `completed`, with an artifact of one text part |
 | returns anything else (an object, a list, a number) | `completed`, with an artifact of one data part |
 | returns nothing | `completed`, without an artifact |
-| fails | `failed`; the agent says `Error: <message>` in its status |
+| fails | `failed`; the agent says `Error: <message>` in its status. What the error says of itself besides the message (its `name` when it has one of its own, its `code`, its `status`) is the `metadata.error` of that message, so the other agent acts on which failure it was and not on the wording (since 1.38.0, `a2a/07.yml`; a plain `Error` has none) |
 
 The task is kept by the agent while it runs (in memory): `GetTask`, `ListTasks`,
 `SendStreamingMessage` and `SubscribeToTask` (SSE, open however long the task is quiet) are

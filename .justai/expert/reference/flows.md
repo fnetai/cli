@@ -358,7 +358,7 @@ The action is the key that says what the step is. A step has one action.
 | `parallel` | runs its branches at the same time | `parallel/` |
 | `next` | jumps to another step | `next/` |
 | `try`, `except` | runs `except` when a step in `try` fails | `try/` |
-| `raise` | throws an error | `try/` |
+| `raise` | throws an error: a text is its message; an object gives `message` and what the error is called and carries (`name`, `code`, `status`) | `try/`, `try/11.yml` |
 | `retry` | runs the rest of the step again when it fails | `retry/` |
 | `schedule` | runs the rest of the step on a cron schedule | |
 | `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `wait/` |
@@ -759,6 +759,28 @@ Reference: `for/`.
 - An error in a step ends the flow with that error, unless a `try`/`except` or an `onerror`
   around the step catches it. The error can come from a call that fails, from `raise`, or from
   an `assert` that does not hold.
+- **An error with a name.** `raise` takes a text, the message of a plain `Error`, or an object:
+
+  ```yaml
+  - known:
+      raise:
+        name: drink.unknown                       # what the error is called
+        code: NOT_ON_MENU                         # what it carries besides
+        status: 404
+        message: e::'The counter has no ' + v.drink
+  ```
+
+  A caller tells failures apart by these and not by the wording: an `except` reads
+  `error.name` and `error.code`; a program that runs the flow catches an error with that
+  name; a client of the MCP server or the A2A agent of the project finds them beside the
+  message (`reference/mcp.md`, "What a call gives"; `reference/a2a.md`). `raise: e::error` in
+  an `except` raises the error that was caught again, with its name, code and status, and a
+  `retry` that gives up (`Retry failed after <N> attempts: <message>`) keeps those of the last
+  try. Only what is written under `raise:`, and an error, is read so: another value an
+  expression gives (a record with a `name`) is read for its message alone. `RUN_STOPPED`, the
+  code of a stopped run, is the engine's and is not taken from a `raise`.
+  Since 1.38.0; before, `raise` read only the message, and `name:`, `code:` and `status:` in
+  it were ignored, as was the name of an error raised again or given up on (`try/11.yml`).
 - After `except` the flow goes on with the step after the `try` step.
 - `onerror` is the short form for one step: the step is the `try`, and what stands under
   `onerror` is the `except` (`try/05.yml`). It works wherever a step can be written: in a

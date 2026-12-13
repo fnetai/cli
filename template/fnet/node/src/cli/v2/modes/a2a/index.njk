@@ -149,6 +149,7 @@ if (cliMode === 'a2a') {
   // QUESTIONS. A skill asks its prompt: steps of the agent that sent the task, as a tool asks
   // its client (the same questions, the same answers).
   {% include "../questions.njk" %}
+  {% include "../error-facts.njk" %}
 
   const skillAsker = {
     secret: 'a skill does not ask the agent that sent the task for one (A2A asks for credentials apart, not in a message).',
@@ -269,7 +270,7 @@ if (cliMode === 'a2a') {
         ended = true;
         // A cancelled task is over already (cancelTask said so).
         if (controller.signal.aborted) return;
-        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)])), metadata: known.length ? { answers: record(), asking: undefined } : undefined }));
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, { ...agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)]), metadata: errorFactsOf(error) ? { error: errorFactsOf(error) } : undefined }), metadata: known.length ? { answers: record(), asking: undefined } : undefined }));
       } finally {
         running.delete(ctx.taskId);
         over();

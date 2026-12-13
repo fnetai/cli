@@ -15,7 +15,10 @@ const answerOf = (result, structured, name) => {
   }
   return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], ...(structured ? { structuredContent: result } : {}) };
 };
-const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true });
+// The text is the message, as it always was; what else the error says of itself (its name, its
+// code, its status) goes beside it in _meta, for a client that acts on which failure it was.
+{% include "../../error-facts.njk" %}
+const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true, ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {}) });
 
 // QUESTIONS. A flow that runs as a tool asks its prompt: steps through the client, with
 // the elicitation of MCP: a form of flat fields. The tool answers that it needs input
