@@ -69,8 +69,8 @@ it is not part of what a flow takes or gives, and it is not kept between runs.
 Before 1.38.0 each id was a new random UUID on every build. So every file of a flow build
 differed from the build before it, and with the bun runtime the names of the chunks too
 (`chunk-<hash>.js` is named by its content). Now an id follows from the name of the project and
-the place of the step in the flows (`B_4_0_switch`: the first step of the fifth flow, a
-switch): the same flows give the same ids.
+the place of the step in the flows (`B_4_0_switch`: the first step of the flow numbered 4, a
+switch; the name of its file too): the same flows give the same ids.
 
 ## What a build still follows
 
@@ -82,8 +82,8 @@ The bytes are those of the same input. Another input gives another build:
 - for what is bundled (the page in `dist/app`): the versions of the packages that were
   installed.
 
-Moving a step changes the ids of the steps after it in its list, as it changes the names of
-their files.
+Moving a step, or turning one off (`enabled: false`), changes the ids of the steps after it
+in its list, as it changes the names of their files.
 
 ## Where it matters
 
