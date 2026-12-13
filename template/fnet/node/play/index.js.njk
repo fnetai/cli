@@ -34,6 +34,9 @@
 //     - fails: No flow named "x" ...           # what it gave, fails: the message it failed with.
 //                                              # A list with a call: does not start main by itself.
 //
+// entry: library with format: cjs plays the CommonJS library of the build
+// (dist/default/cjs/index.cjs, taken with require()), in place of the ES module one.
+//
 // entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
 // talks to it over its standard input and output, as an MCP client such as an assistant does:
@@ -110,6 +113,9 @@
 // Without a name every list is played, each in a process of its own; with names, those.
 
 const LIBRARY = './dist/default/esm/index.js';
+// format: cjs on a list of entry: library: the CommonJS library of the build, taken with
+// require() as a CommonJS program takes the package.
+const LIBRARY_CJS = './dist/default/cjs/index.cjs';
 const APP = {% if atom.doc.features.app.enabled %}{{ atom.doc.features.app.output.file | dump | safe }}{% else %}null{% endif %};
 {# The same file the cli script of package.json starts. #}
 {# Which SDK builds the MCP server: 2 answers the 2025 and 2026-07-28 revisions. #}
@@ -117,7 +123,8 @@ const MCP_PATH = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
 const MCP_SDK = {{ (atom.doc.features.cli.mcp.sdk or 0) if atom.doc.features.cli.mcp.enabled === true else 0 }};
 const PROGRAM = {% if atom.doc.features.cli.enabled %}{{ atom.doc.features.cli.output.file | dump | safe }}{% else %}null{% endif %};
 {% raw %}
-import { readFileSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve, join, relative, dirname } from 'node:path';
@@ -876,7 +883,20 @@ let failure;
 let hasFailed = false;
 let Engine;
 if (play.entry === 'library') {
-  ({ default: Engine } = await import(pathToFileURL(resolve(LIBRARY)).href));
+  if (play.format !== undefined && play.format !== 'esm' && play.format !== 'cjs') {
+    console.error(`format: ${JSON.stringify(play.format)} is not a library of a build: esm (the default) or cjs.`);
+    process.exit(2);
+  }
+  if (play.format === 'cjs') {
+    if (!existsSync(resolve(LIBRARY_CJS))) {
+      console.error(`This build has no CommonJS library (${LIBRARY_CJS}): a project builds one when its project file says features: project: format: cjs.`);
+      process.exit(2);
+    }
+    const required = createRequire(import.meta.url)(resolve(LIBRARY_CJS));
+    Engine = required?.default ?? required;
+  } else {
+    ({ default: Engine } = await import(pathToFileURL(resolve(LIBRARY)).href));
+  }
   // A list that calls flows by name (call:) starts each itself; any other runs main, as always.
   const calls = play.steps.some((step) => step !== null && typeof step === 'object' && 'call' in step);
   if (!calls) new Engine().run({ container }).then((value) => { returned = value; hasReturned = true; }, (error) => { failure = error; hasFailed = true; });

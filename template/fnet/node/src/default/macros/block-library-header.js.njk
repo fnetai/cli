@@ -1,3 +1,19 @@
+{# A CommonJS library built by bun reads the default of a package in Node's way: the whole of
+   what require() gives. For a package that is an ES module, or was built from one, that is
+   { default }, not what the package gives by default, and the call fails with "callLib is not
+   a function" (fnetai/cli#148). So such a build takes the default out itself, as an ES module
+   build does. Only there, and only where the package itself is what is called, made or shown
+   (what require() gives is then never it): every other build, and a step that reads a part of
+   the package (call: use:e::...), is written as before. #}
+{% set unwrapsDefault = context.lib.type==='atom' and context.lib.atom.protocol==='npm:' and not context.transform.libExp and workflow.parent.context.atom.doc.features.project.format==='cjs' and workflow.parent.context.atom.doc.features.runtime.type==='bun' %}
+{% macro defaultOf(path) %}
+  {% if unwrapsDefault %}
+        import { default as LIBRARY_GIVEN } from "{{ path }}";
+        const LIBRARY = LIBRARY_GIVEN !== null && typeof LIBRARY_GIVEN === 'object' && LIBRARY_GIVEN.__esModule === true && Object.hasOwn(LIBRARY_GIVEN, 'default') ? LIBRARY_GIVEN.default : LIBRARY_GIVEN;
+  {% else %}
+        import { default as LIBRARY } from "{{ path }}";
+  {% endif %}
+{% endmacro %}
 {% if context.lib.type==='atom'%}
   {# Check if this is a use: protocol (native JS) #}
   {% if context.lib.atom.protocol==='use:' %}
@@ -8,7 +24,11 @@
     {% if context.lib.atom.relativePath %}
       {% if context.transform.from and context.transform.import %}
         {# NEW: from + import pattern (e.g., from: npm:eventemitter3, import: EventEmitter) #}
-        import { {{ context.transform.import | safe }} as LIBRARY } from "{{context.lib.atom.relativePath}}";
+        {% if context.transform.import === 'default' %}
+          {{ defaultOf(context.lib.atom.relativePath) }}
+        {% else %}
+          import { {{ context.transform.import | safe }} as LIBRARY } from "{{context.lib.atom.relativePath}}";
+        {% endif %}
       {% elseif context.transform.import %}
         {# EXISTING: import pattern (e.g., import: npm:lodash, call: cloneDeep) #}
         {% if context.transform.libExp %}
@@ -18,7 +38,7 @@
         {% endif %}
       {% else %}
         {# EXISTING: default import #}
-        import { default as LIBRARY } from "{{context.lib.atom.relativePath}}";
+        {{ defaultOf(context.lib.atom.relativePath) }}
       {% endif %}
     {% else %}
       {% if context.transform.from and context.transform.import %}
