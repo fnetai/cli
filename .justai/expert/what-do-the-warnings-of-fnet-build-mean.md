@@ -43,6 +43,8 @@ queries:
   - "Warning: step has next: \"end\". That ends the path at this step"
   - "Warning: form shows src/x.js, which holds an empty function and not a form"
   - "Note: created src/x.js for form: x, as no form has that name"
+  - "Warning: sourcemap: is not read; it is true, false, none, linked, external or inline"
+  - "Warning: sourcemap: is read by the bun runtime"
   - "fnet build succeeded but my step did not run"
 ---
 
@@ -72,6 +74,8 @@ and 'steps' is ignored. A step does one thing: write the other as a step of its 
 | `the page of this project (dist/app) was not built: ...` | bun runtime: the page could not be built because the code needs what only Node.js has (`Browser build cannot require() Node.js builtin`, as a flow that asks in a terminal does) and nothing in the project asks for a page; the library and the program are built | nothing, or `app: false` to leave the page out without the line. With `app: true`, a page of the project's own or a form step, the build stops instead |
 | `no flows file found (looked at: ...)` | no flows where the CLI looks; an empty `main` is built | create the file, or point `flows:` at it |
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
+| `sourcemap: "x" is not read; it is true, false, none, linked, external or inline` | bun runtime: a word for `features.sourcemap` the build does not know; the maps are written as when nothing is said (since 1.42.0) | one of those words (`say-whether-a-build-writes-source-maps.md`) |
+| `sourcemap: "linked" is read by the bun runtime; the node runtime writes maps only for sourcemap: true` | node runtime: a word only the bun build reads; no maps are written (since 1.42.0) | `sourcemap: true` for maps under the node runtime, or nothing |
 | `form: x shows src/x.js, which holds an empty function and not a form` | a form step names a file that an earlier build created for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; when a `call:` names the same file, give the form or the function another name |
 
 One line starts with `Note:` instead. `Note: created src/x.js for call: x` says that the
@@ -113,3 +117,4 @@ other cases built without a word.
   behind each warning
 - `call-a-function-from-a-flow.md`
 - `create-your-first-flow.md`
+- `say-whether-a-build-writes-source-maps.md`

@@ -17,6 +17,7 @@ import wasmFeatures from './wasm.js';
 import copyFeatures from './copy.js';
 import cssFeatures from './css.js';
 import hostFeatures from './host.js';
+import sourcemapFeatures from './sourcemap.js';
 
 function findEntryFile({ dir, name = 'index' }) {
   let entryFile = path.resolve(dir, `./${name}.tsx`);
@@ -450,4 +451,5 @@ export default async function initFeatures(apiContext) {
   workboxFeatures(apiContext);
   gzipFeatures(apiContext);
   hostFeatures(apiContext);
+  sourcemapFeatures(apiContext);
 }

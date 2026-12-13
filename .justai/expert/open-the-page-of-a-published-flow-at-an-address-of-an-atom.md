@@ -100,7 +100,7 @@ What a build writes into `dist/app/esm`:
 | --- | --- | --- |
 | `index.html` | the page: one element, and three lines that import `./index.js` and start the flow | always |
 | `index.js` | everything else in one file: the flow, React, the forms, and their styles | always |
-| `index.js.map` | the source map of `index.js` | the bun runtime |
+| `index.js.map` | the source map of `index.js` | the bun runtime, unless the project says `sourcemap: none` or `false` (since 1.42.0) |
 | `chunk-<hash>.js` | code the project loads later with `import()` | when the project does so (bun runtime) |
 | `<name>-<hash>.png`, `.svg`, ... | a picture a form of the project imports | when the project does so (bun runtime) |
 | `index.css` | a style sheet a form of the project imports; no page links it | a bun project that does not say `css: true` (with it the sheet is inside `index.js`: `bring-a-style-sheet-with-a-node.md`) |
@@ -115,7 +115,10 @@ The way back of a flow (`features: back`) uses the history of the browser withou
 the address, so a reload asks the same path again: no fallback page is needed.
 
 The script does not name its source map (a bun build ends it with `//# debugId=`, not with
-`sourceMappingURL`), so a browser never asks for `index.js.map`.
+`sourceMappingURL`), so a browser never asks for `index.js.map`. Since 1.42.0 a project that
+says `sourcemap: linked` gets a script that ends with `//# sourceMappingURL=index.js.map`, a
+relative address like the others; one that says `sourcemap: none` has no map in the archive
+(`say-whether-a-build-writes-source-maps.md`).
 
 ## The next deploy
 
@@ -170,4 +173,4 @@ Not tried: Firefox and Safari, a browser with a window, an Atom behind TLS and a
 own, an address that is not public, and a project built with `features.app.format: iife`.
 
 Related: `publish-a-project-into-an-atom.md`, `reference/deploy.md` ("The atom target"),
-`reference/forms.md`.
+`reference/forms.md`, `say-whether-a-build-writes-source-maps.md`.

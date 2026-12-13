@@ -23,6 +23,7 @@ queries:
   - "What is Workflow.TypeId?"
   - "Why does the digest of my package change on every build?"
   - "Can I publish the same version of a flow again after a lost answer?"
+  - "Are the source maps the same in two builds?"
 
   # Noun/keyword phrases
   - "Reproducible build"
@@ -101,8 +102,15 @@ ids: all files of `dist/`, of the generated `src/` and the packed archive the sa
 twice), and a flow project with the node runtime (rollup: `esm` and `cjs`, the same). Not
 checked: two machines, or two operating systems.
 
+With the CLI 1.42.0, which lets a bun build say whether it writes source maps
+(`say-whether-a-build-writes-source-maps.md`), two builds gave the same `dist/` again with each
+value: a node of one function with nothing said, `true`, `false`, `none`, `linked`, `external`
+and `inline`, and a flow with three form steps with `none` and `linked`. A `linked` output ends
+with the same `//# sourceMappingURL=index.js.map` line each time.
+
 ## Related
 
 - `what-is-the-workspace-folder.md`
 - `publish-a-project-into-an-atom.md`
+- `say-whether-a-build-writes-source-maps.md`
 - `reference/flows.md`, "Build, run and use"
