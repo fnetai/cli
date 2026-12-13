@@ -29,6 +29,7 @@ queries:
   - "Does the next fnet deploy change what the address shows?"
   - "Why does my page get 405 when it sends to its API on an Atom address?"
   - "Does the page of a flow ask for a source map?"
+  - "How do I stop the page of a flow asking /favicon.ico on an Atom?"
 
   # Noun/keyword phrases
   - "package/dist/app/esm"
@@ -98,15 +99,17 @@ What a build writes into `dist/app/esm`:
 
 | File | Is | When |
 | --- | --- | --- |
-| `index.html` | the page: one element, and three lines that import `./index.js` and start the flow | always |
+| `index.html` | the page: one element, three lines that import `./index.js` and start the flow, and since 1.42.0 the icon, written into the page (`give-the-page-of-a-project-an-icon.md`) | always |
 | `index.js` | everything else in one file: the flow, React, the forms, and their styles | always |
-| `index.js.map` | the source map of `index.js` | the bun runtime |
+| `index.js.map` | the source map of `index.js` | the bun runtime, unless the project says `sourcemap: none` or `false` (since 1.42.0) |
 | `chunk-<hash>.js` | code the project loads later with `import()` | when the project does so (bun runtime) |
 | `<name>-<hash>.png`, `.svg`, ... | a picture a form of the project imports | when the project does so (bun runtime) |
 | `index.css` | a style sheet a form of the project imports; no page links it | a bun project that does not say `css: true` (with it the sheet is inside `index.js`: `bring-a-style-sheet-with-a-node.md`) |
+| `icon.svg`, `icon.png`, ... | the icon the page names, under the name of its file | when `features.app.icon` names a file of the project (since 1.42.0) |
 
 Every one is named by a relative path (`./index.js`, `./chunk-<hash>.js`, `./logo-<hash>.png`).
-The page names no host, no absolute path and no base, keeps no cookie and nothing in the
+The page names no host, no absolute path and no base (unless the project names its icon by
+an address: `icon: /favicon.ico`, `icon: https://...`), keeps no cookie and nothing in the
 browser's storage, has no service worker, and loads no font: the published forms use the
 fonts of the system. So it runs under any host and at any path that ends with `/`; the
 gateway sends `/report` on to `/report/`, which is what makes the files beside the page found.
@@ -115,7 +118,10 @@ The way back of a flow (`features: back`) uses the history of the browser withou
 the address, so a reload asks the same path again: no fallback page is needed.
 
 The script does not name its source map (a bun build ends it with `//# debugId=`, not with
-`sourceMappingURL`), so a browser never asks for `index.js.map`.
+`sourceMappingURL`), so a browser never asks for `index.js.map`. Since 1.42.0 a project that
+says `sourcemap: linked` gets a script that ends with `//# sourceMappingURL=index.js.map`, a
+relative address like the others; one that says `sourcemap: none` has no map in the archive
+(`say-whether-a-build-writes-source-maps.md`).
 
 ## The next deploy
 
@@ -145,9 +151,13 @@ file's bytes (a photo) has no flow to go to yet.
 A page written to reach its API by a path that begins with `/` reaches the root of the
 host, also when the page lies below an address.
 
-**The icon.** A browser asks `/favicon.ico` at the root of the host by itself, since the page
-names no icon; the gateway answers `404`, and the console of the browser shows one error for
-each visit. Nothing else comes of it.
+**The icon.** Up to 1.41.0 the page named no icon: a browser asked `/favicon.ico` at the root
+of the host by itself, the gateway answered `404`, and the console of the browser showed one
+error for each visit. Since 1.42.0 the page has Flownet's mark, written into the page itself,
+and asks nothing. `features.app.icon` names another: a file of the project is copied beside
+the page and named by a relative address, so it is found under any host and path; `false`
+writes `<link rel="icon" href="data:,">`
+(`give-the-page-of-a-project-an-icon.md`; tried from a static server, not from an Atom).
 
 ## What was tried
 
@@ -170,4 +180,5 @@ Not tried: Firefox and Safari, a browser with a window, an Atom behind TLS and a
 own, an address that is not public, and a project built with `features.app.format: iife`.
 
 Related: `publish-a-project-into-an-atom.md`, `reference/deploy.md` ("The atom target"),
-`reference/forms.md`.
+`reference/forms.md`, `give-the-page-of-a-project-an-icon.md`,
+`say-whether-a-build-writes-source-maps.md`.

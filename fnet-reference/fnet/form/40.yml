@@ -1,0 +1,59 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - app
+    - icon
+    - favicon
+    - page
+    - features
+  queries:
+    - "How do I give the page of a flow an icon?"
+    - "Why does my page ask for /favicon.ico and get 404?"
+    - "How do I stop the browser asking /favicon.ico?"
+    - "features: app: icon"
+    - "app.icon: ./src/assets/icon.svg"
+    - "favicon.ico 404 on the page of a flow"
+  notes:
+    - |
+      Since 1.42.0 the page of a build has an icon: Flownet's own mark,
+      written into the page itself, until the project names another with
+      app.icon under features. This example names its own in fnet.yml for
+      its tag (t::form-40::s::app.icon: ./src/assets/icon.svg). Up to 1.41.0
+      a page named no icon, and a browser asked /favicon.ico at the root of
+      the host.
+    - |
+      A file of the project is copied beside the page (dist/app/esm/icon.svg)
+      and the page names it with a relative address, so it is found under
+      any host and path:
+      <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+      An address (https://..., /favicon.ico, data:...) is named as written.
+      false or none writes href="data:,": the page has no icon, and the
+      browser asks for none. Without the key the page has Flownet's mark.
+    - |
+      The play below cannot see a tab of a browser, so it plays the form
+      only. What the example shows is in the build: index.html with the
+      link and icon.svg beside it in .workspace/dist/app/esm. Open the
+      page with fnet app to see the icon in the tab.
+
+$play:
+  steps:
+    - screen: "A page with an icon | The tab shows the icon of the project. | Next"
+    - click: Next
+    - screen: "Done | No button here: the flow waits."
+
+main:
+  steps:
+    - first:
+        form: npm:@fnet/form-dialog
+        props:
+          title: A page with an icon
+          description: The tab shows the icon of the project.
+          controls:
+            - title: Next
+
+    - last:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Done
+          description: "No button here: the flow waits."

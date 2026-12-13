@@ -25,6 +25,7 @@ queries:
   - "Does a bun build write CommonJS?"
   - "Cannot require a package built with the bun runtime"
   - "exports has no require entry"
+  - "Does a bun build write source maps?"
   - "--runtime python"
   - "s::runtime.type"
 
@@ -71,6 +72,7 @@ and a page that looks the same. What differs in the package:
 | `exports` in package.json | `import` and `require` | `import` only |
 | Types (`dts: true`) | one file | the entry and the declarations it reaches, in their folders |
 | Styles (`css: true`) | in the code, as written; `.scss` compiled | in the code, as written; `.css` only (`bring-a-style-sheet-with-a-node.md`) |
+| Source maps | only with `sourcemap: true`: beside each output, named by it | beside each output, not named by it; since 1.42.0 `sourcemap: none` writes none and `linked` names them (`say-whether-a-build-writes-source-maps.md`) |
 
 A package built with the bun runtime is loaded with `import`. Its package.json names only
 what the build wrote; up to 1.28.0 it also named a CommonJS file and a types file that were
@@ -110,6 +112,7 @@ to build at all (fnetai/cli#50).
 - `how-does-a-node-give-its-types-to-typescript.md`
 - `ship-files-that-are-not-code-with-the-build.md`
 - `bring-a-style-sheet-with-a-node.md`
+- `say-whether-a-build-writes-source-maps.md`
 - `keep-a-javascript-and-a-python-core-in-one-node.md`
 - `what-is-a-reference-core.md`
 - `what-is-the-project-file-fnode-yml-or-fnet-yml.md`

@@ -126,6 +126,10 @@ async function buildOutput(name, config) {
       if (fs.existsSync(htmlPath)) {
         const htmlContent = await Bun.file(htmlPath).text();
         await writeFile(join(outdir, 'index.html'), htmlContent);
+        {%- if atom.doc.features.app_icon.from %}
+        // app.icon: the file the page names as its icon goes beside it, under its own name.
+        fs.copyFileSync({{ atom.doc.features.app_icon.from | dump | safe }}, join(outdir, {{ atom.doc.features.app_icon.name | dump | safe }}));
+        {%- endif %}
       }
     } catch (err) {
       if (err.code !== 'ENOENT') {
@@ -145,6 +149,9 @@ async function buildOutput(name, config) {
       target: config.target || "browser",
     {% endif %}
     minify: config.minify !== undefined ? config.minify : false,
+    {#- Each output below names its source map word: features.sourcemap_bun, worked out once
+        in init-features/sourcemap.js (external when the project says nothing, none, linked or
+        inline). The one file an Atom runs writes no map whatever the project says. #}
     sourcemap: config.sourcemap || 'external',
     // Bun splits only an ES module output.
     splitting: (config.format || 'esm') === 'esm',
@@ -460,7 +467,7 @@ async function main() {
            through createRequire, as bun writes it for the node target. #}
         target: {% if atom.doc.features.project.format === 'cjs' %}"node"{% else %}"browser"{% endif %},
         minify: false,
-        sourcemap: "external",
+        sourcemap: "{{ atom.doc.features.sourcemap_bun | default('external') }}",
         entrypoints: ["./src/default/index.js"],
         outdir: "./dist/default/esm",
         packages: "external"
@@ -473,7 +480,7 @@ async function main() {
         format: "cjs",
         target: "browser",
         minify: false,
-        sourcemap: "external",
+        sourcemap: "{{ atom.doc.features.sourcemap_bun | default('external') }}",
         entrypoints: ["./src/default/index.js"],
         outdir: "./dist/default/cjs",
         packages: "external",
@@ -489,7 +496,7 @@ async function main() {
           format: "esm",
           target: "browser",
           minify: false,
-          sourcemap: "external",
+          sourcemap: "{{ atom.doc.features.sourcemap_bun | default('external') }}",
           entrypoints: ["./src/cli/index.js"],
           outdir: "{{ atom.doc.features.cli.dir | default('./dist/cli/esm') }}",
           packages: "external",
@@ -507,7 +514,7 @@ async function main() {
           format: "esm",
           target: "browser",
           minify: false,
-          sourcemap: "external",
+          sourcemap: "{{ atom.doc.features.sourcemap_bun | default('external') }}",
           entrypoints: ["./src/app/index.js"],
           outdir: "{{ atom.doc.features.app.dir | default('./dist/app/esm') }}",
           packages: "bundle"{% if atom.doc.features.app.asked !== true %},

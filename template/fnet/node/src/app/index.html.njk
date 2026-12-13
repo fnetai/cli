@@ -4,7 +4,9 @@
     <meta charset="UTF-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>{{atom.doc.title or atom.doc.name}}</title>
+    <title>{{atom.doc.title or atom.doc.name}}</title>{% if atom.doc.features.app_icon %}{# app.icon (init-features/app-icon.js): Flownet's mark as a data address unless the project
+       names another; icon: /favicon.ico names what a server of the project's own answers. #}
+    <link rel="icon" href="{{ atom.doc.features.app_icon.href }}"{% if atom.doc.features.app_icon.type %} type="{{ atom.doc.features.app_icon.type }}"{% endif %} />{% endif %}
 
     {% if atom.doc.features.css.options.extract===true %}
       <link rel="stylesheet" href="./index.css" />    
