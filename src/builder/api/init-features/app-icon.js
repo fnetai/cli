@@ -49,6 +49,8 @@ const TAKEN = /^(index\.(html|js|css)(\.map)?|sw\.js(\.map)?|workbox-.*\.js(\.ma
 
 /** An SVG as the address a page can name: the text itself, with what an address may not hold written out. */
 export function addressOf(svg) {
+  // The space between two tags goes: right for a drawing, which the mark is (it would join the
+  // words of two <text> elements that stand side by side).
   const text = svg.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
   return `data:image/svg+xml,${encodeURIComponent(text).replace(/%20/g, ' ').replace(/%3D/g, '=').replace(/%3A/g, ':').replace(/%2F/g, '/').replace(/%2C/g, ',')}`;
 }
@@ -94,6 +96,11 @@ export default function initAppIconFeature({ atom, context }) {
 
   // An address at the host of the page (/favicon.ico), or one without a scheme (//cdn...): as written.
   if (said.startsWith('/')) {
+    // ... which a path of this machine is not: a file of the project is named from its folder.
+    if (!said.startsWith('//') && fs.existsSync(said) && fs.statSync(said).isFile()) {
+      console.warn(`Warning: icon: app.icon is ${said}, which is a file of this machine named from its root; in a page that is an address at its host. Name a file of the project from the folder of the project file (./src/icon.svg). The page has Flownet's icon.`);
+      return;
+    }
     const type = typeOf(said.split(/[?#]/)[0]);
     features.app_icon = { href: said, ...(type ? { type } : {}) };
     return;

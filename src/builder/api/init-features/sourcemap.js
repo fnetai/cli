@@ -23,7 +23,8 @@ export default function initSourcemapFeature({ atom, context }) {
 
   if (runtime !== 'bun') {
     if (said === false || said === 'none') return;
-    console.warn(`Warning: sourcemap: ${JSON.stringify(said)} is read by the bun runtime; the node runtime writes maps only for sourcemap: true, so this build writes none.`);
+    if (BUN_WORDS.includes(said)) console.warn(`Warning: sourcemap: ${JSON.stringify(said)} is read by the bun runtime; the node runtime writes maps only for sourcemap: true, so this build writes none.`);
+    else console.warn(`Warning: sourcemap: ${JSON.stringify(said)} is not read; the node runtime writes maps for sourcemap: true and none otherwise, so this build writes none.`);
     return;
   }
 

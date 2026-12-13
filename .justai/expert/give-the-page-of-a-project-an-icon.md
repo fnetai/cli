@@ -77,7 +77,7 @@ features:
 | an address (`https://...`, `//cdn...`) or a `data:` URL | named as written; nothing is copied |
 | an address at the host of the page (`/favicon.ico`, `/static/icon.png`) | named as written: what the server of the page answers there. `/favicon.ico` is what a browser asked by itself up to 1.41.0 |
 | `false`, `none` | `<link rel="icon" href="data:," />`: the page has no icon, and the browser does not ask `/favicon.ico` |
-| a file that is not there, a file named as an output of the build (`index.js`), or anything else | `Warning: icon: ...`, and the page has Flownet's mark |
+| a file that is not there, a file named as an output of the build (`index.js`), a path of this machine from its root (`/Users/me/icon.svg`, where a file is), or anything else | `Warning: icon: ...`, and the page has Flownet's mark |
 
 The path is read from the folder of the project file (where `fnet.yml` or `fnode.yml` is), so
 `./src/assets/icon.svg` is the file of the project and not a file of `.workspace/`. The file
@@ -111,6 +111,14 @@ features:
 ```
 
 and to have none, without the request: `icon: false`.
+
+**Under a Content-Security-Policy.** A host that sends a policy whose `img-src` does not
+allow `data:` (`img-src 'self'`) refuses an icon that is a data address: Flownet's mark, and
+the empty one of `icon: false` too. The page works as before, the tab has no icon, and the
+browser writes one error to the console for each visit (seen in Chrome 159 with
+`img-src 'self'`), and sends one report where the policy names a place for reports. Under
+such a policy name a file of the project (`icon: ./src/icon.svg`, asked of the host itself)
+or `icon: /favicon.ico`. An Atom's gateway sends no such policy today.
 
 **One file.** The mark is `template/icon.svg` of the CLI, Flownet's one face. The address in a
 page is worked out from that file at each build and written nowhere by hand, so a mark drawn

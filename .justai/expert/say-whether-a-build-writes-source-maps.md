@@ -95,6 +95,7 @@ each output and names it (`//# sourceMappingURL=index.js.map`, what bun calls `l
 it no maps are written. `false` and `none` are what nothing says there. The other words are
 the bun runtime's: the node build writes no maps for them and says
 `Warning: sourcemap: "linked" is read by the bun runtime; the node runtime writes maps only for sourcemap: true`.
+A word that is none of them (`sourcemap: yes`) is said so there too: `Warning: sourcemap: "yes" is not read; the node runtime writes maps for sourcemap: true and none otherwise`.
 
 ## What each one gives
 
@@ -139,7 +140,9 @@ sources, with or without `linked`; `none` leaves them out.
 ## Up to 1.41.0
 
 The bun build wrote `external` maps for every output and could not be told otherwise;
-`features.sourcemap` was read only by the node runtime.
+`features.sourcemap` was read only by the node runtime. So a bun project that already said
+`sourcemap: false` got maps all the same up to 1.41.0, and gets none since 1.42.0: the one
+case where a project that says the key builds to other files than before.
 
 ## Related
 

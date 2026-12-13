@@ -74,7 +74,10 @@ export default function initCopyFeature(apiContext) {
     options.targets.push({ src: "./src/app/index.html", dest: features.app.dir });
     // app.icon names a file of the project: it goes beside the page, as the page does
     // (init-features/app-icon.js). Under the bun runtime build.js copies it with the page.
-    if (features.app_icon?.from) options.targets.push({ src: features.app_icon.from, dest: features.app.dir });
+    // The copy of the node runtime reads src as a pattern: the signs of one in the name of the
+    // file (icon (2).svg, as a download is named) are written as themselves, or the pattern
+    // would name no file and the page would ask for an icon that is not there.
+    if (features.app_icon?.from) options.targets.push({ src: features.app_icon.from.replace(/[()[\]{}*?!+@|]/g, '\\$&'), dest: features.app.dir });
     if (!Reflect.has(features.app, "copy")) {
       if (!Reflect.has(features, "copy")) {
         features.copy = true;

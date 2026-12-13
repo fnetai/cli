@@ -106,7 +106,9 @@ With the node runtime the build adds `rollup-plugin-copy` and gives it these opt
 the bun runtime the build copies the targets itself, after the outputs are built.
 
 A project with an app page has one target of the build's own: `index.html` into the app
-folder. The targets of the project are added after it.
+folder; and, since 1.42.0 under the node runtime, a second when `features.app.icon` names a
+file of the project: that file, into the same folder
+(`give-the-page-of-a-project-an-icon.md`). The targets of the project are added after them.
 
 ## Find the files from the code
 

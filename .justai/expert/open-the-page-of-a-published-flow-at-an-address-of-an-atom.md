@@ -99,7 +99,7 @@ What a build writes into `dist/app/esm`:
 
 | File | Is | When |
 | --- | --- | --- |
-| `index.html` | the page: one element, and three lines that import `./index.js` and start the flow | always |
+| `index.html` | the page: one element, three lines that import `./index.js` and start the flow, and since 1.42.0 the icon, written into the page (`give-the-page-of-a-project-an-icon.md`) | always |
 | `index.js` | everything else in one file: the flow, React, the forms, and their styles | always |
 | `index.js.map` | the source map of `index.js` | the bun runtime, unless the project says `sourcemap: none` or `false` (since 1.42.0) |
 | `chunk-<hash>.js` | code the project loads later with `import()` | when the project does so (bun runtime) |
@@ -108,7 +108,8 @@ What a build writes into `dist/app/esm`:
 | `icon.svg`, `icon.png`, ... | the icon the page names, under the name of its file | when `features.app.icon` names a file of the project (since 1.42.0) |
 
 Every one is named by a relative path (`./index.js`, `./chunk-<hash>.js`, `./logo-<hash>.png`).
-The page names no host, no absolute path and no base, keeps no cookie and nothing in the
+The page names no host, no absolute path and no base (unless the project names its icon by
+an address: `icon: /favicon.ico`, `icon: https://...`), keeps no cookie and nothing in the
 browser's storage, has no service worker, and loads no font: the published forms use the
 fonts of the system. So it runs under any host and at any path that ends with `/`; the
 gateway sends `/report` on to `/report/`, which is what makes the files beside the page found.
