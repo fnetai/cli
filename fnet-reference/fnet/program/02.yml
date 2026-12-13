@@ -1,0 +1,77 @@
+$meta:
+  subject: program
+  tags:
+    - cli
+    - cli-mode
+    - pipeline
+    - stdin
+    - stdout
+    - unix
+  queries:
+    - "How do I use a flow in a Unix pipeline?"
+    - "What is --cli-mode pipeline?"
+    - "Can a flow read lines from standard input?"
+    - "How do I run a flow once for every line of a file?"
+    - "features.cli.pipeline.enabled"
+    - "--pipeline-mode full"
+    - "--pipeline-format"
+  notes:
+    - |
+      The pipeline mode: the program reads its standard input and writes
+      its results on its standard output, so a flow stands between two
+      programs of a shell (cat orders.jsonl | fnet cli --cli-mode pipeline
+      | jq ...). The project file switches it on: features: cli: pipeline:
+      enabled: true.
+    - |
+      By default every line is one run: the line is JSON, the params of
+      the flow, and the result is printed as one line of JSON. A line that
+      is not JSON, or whose run fails, is said on the standard error and
+      the others go on. --pipeline-mode full reads the whole input as one
+      JSON value and runs once. --pipeline-format text takes a line as it
+      is, as the param data.
+    - |
+      The runs of the lines go side by side, and the program ends when the
+      last of them is done. Up to the Flownet CLI 1.37.0 it ended as soon
+      as the input ended: a flow that takes time (this one waits) printed
+      nothing for a file or a short pipe.
+
+$play:
+  entry: program
+  steps:
+    - run: [--cli-mode, pipeline]
+      input: |
+        {"drink":"latte","count":2}
+        {"drink":"tea"}
+    - lines:
+        - { drink: latte, price: 9 }
+        - { drink: tea, price: 2.5 }
+    - exit: 0
+    - run: [--cli-mode, pipeline]
+      input: |
+        {"drink":"tea"}
+        not json
+    - lines:
+        - { drink: tea, price: 2.5 }
+    - run: [--cli-mode, pipeline, --pipeline-mode, full]
+      input: |
+        {
+          "drink": "latte"
+        }
+    - prints: { drink: latte, price: 4.5 }
+
+main:
+  params:
+    - drink: tea
+    - count: 1
+  steps:
+    - look-up:
+        call: use:e::(ms => new Promise(done => setTimeout(done, ms)))
+        args:
+          - e::v.drink === 'latte' ? 50 : 300   # the second line takes longer than the first
+    - price:
+        assign:
+          - prices: { latte: 4.5, tea: 2.5 }
+    - done:
+        return:
+          drink: v::drink
+          price: e::v.prices[v.drink] * v.count

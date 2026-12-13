@@ -111,6 +111,9 @@ examples were run with the Flownet CLI 1.37.0, in projects made with `fnode crea
 | `create-your-first-node.md` | `fnode create`, the function, `fnode cli:dev` |
 | `build-a-node-and-run-the-built-program.md` | `fnode build`, `fnode cli`, the output folders |
 | `serve-a-node-over-http.md` | the HTTP mode |
+| `use-a-flow-in-a-unix-pipeline.md` | `--cli-mode pipeline`: a run for every line of the standard input |
+| `receive-a-webhook-with-a-flow.md` | `--cli-mode webhook`: a signed body runs the flow |
+| `run-a-step-on-a-schedule.md` | `schedule:` on a step: a task by a cron |
 | `expose-a-node-as-an-mcp-tool.md` | the MCP mode |
 | `compile-a-project-to-a-single-binary.md` | `fnode cli:compile` |
 
@@ -162,6 +165,7 @@ questions the short documents do not answer yet.
 | `reference/play.md` | `fnet play`: checking a flow with forms by playing it; the lists in the flows file (`$play`), every step of a list, the page or the library, a project with its server; why the player is a layer and not a file of the project |
 | `reference/mcp.md` | the MCP server of a project: the one tool of a project, a tool for each flow (`tool:`: name, title, description, input from params or written, output and structured content, annotations), what a call gives, the transports, questions of a tool (`prompt:` steps), progress and cancel, resources (`resource:`, templates, `list:`), prompts (`prompt-template:`), completion (`complete:`), subscriptions (`changes:`, `updates:`), the resources of the project itself (`cli.mcp.resources`), playing it (`entry: mcp`), the BPMN, the limits |
 | `reference/a2a.md` | the A2A agent of a project (Agent2Agent 1.0): `skill:` on a flow, the agent card, which skill a message goes to, what a message becomes and what a task gives, the front desk (`agent:`), the questions of a skill (input-required), the steps of a skill (working), the server and its guards, a tool and a skill, playing it (`entry: a2a`), the BPMN of a skill, the limits |
+| `reference/program.md` | the command line program of a project and its modes: with arguments (exit codes, `--stdout-format`), `pipeline`, `http`, `webhook`, `websocket`, `--cli-port` and `--cli-host`, what these servers are not, playing them (`entry: program`) |
 | `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
 
 ## Writing knowledge for Flownet

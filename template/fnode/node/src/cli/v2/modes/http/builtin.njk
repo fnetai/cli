@@ -54,7 +54,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 const port = args['cli-port'] || args.cli_port || 3000;
-server.listen(port, () => {
+// --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
+const host = args['cli-host'] || args.cli_host;
+server.listen(port, ...(host ? [host] : []), () => {
   console.log(`HTTP server started on port ${port} (native http)`);
 });
 return;

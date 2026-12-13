@@ -1,0 +1,225 @@
+---
+tags:
+  - flownet
+  - cli
+  - program
+  - cli-mode
+  - http
+  - webhook
+  - websocket
+  - pipeline
+  - reference
+
+summary: |
+  The command line program of a project (`fnet cli`, `fnode cli`, the `bin` of its package)
+  and the ways it can be reached: run with arguments (the default), in a Unix pipeline
+  (`--cli-mode pipeline`), as an HTTP endpoint (`http`), as a webhook with a signed body
+  (`webhook`), over a WebSocket (`websocket`), and as an MCP server or an A2A agent, which
+  have references of their own. Each mode but the default is switched on in the project
+  file. Each line, request or message is one run of the flow (or of the function of a node).
+
+queries:
+  # Questions
+  - "Which modes does the command line program of a Flownet project have?"
+  - "What is --cli-mode?"
+  - "How do I serve a flow over HTTP?"
+  - "How do I receive a webhook with a flow?"
+  - "How do I use a flow in a Unix pipeline?"
+  - "How do I serve a flow over WebSocket?"
+  - "How do I make the server of a flow listen on localhost only?"
+  - "Which exit code does the program of a flow end with?"
+  - "Does the http mode check the input schema?"
+
+  # Noun/keyword phrases
+  - "--cli-mode http"
+  - "--cli-mode webhook"
+  - "--cli-mode websocket"
+  - "--cli-mode pipeline"
+  - "--cli-port --cli-host"
+  - "--stdout-format json"
+  - "--pipeline-mode full, --pipeline-format text"
+  - "--webhook-secret, WEBHOOK_SECRET, x-hub-signature-256"
+  - "features.cli.http.enabled, cli.webhook.enabled, cli.websocket.enabled, cli.pipeline.enabled"
+  - "Modes of fnet cli"
+
+  # Imperative/task forms
+  - "Turn a flow into an API"
+  - "Run a flow for every line of a file"
+  - "Verify the signature of a webhook"
+  - "Start the program of a project as a server"
+
+  # Symptoms
+  - "Unknown CLI mode: http"
+  - "Unknown CLI mode: pipeline"
+  - "The pipeline mode prints nothing"
+  - "The pipeline prints nothing for a file"
+  - "Invalid signature"
+  - "Missing signature header: x-hub-signature-256"
+---
+
+# The command line program of a project
+
+A build gives a project a command line program, `dist/cli/esm/index.js` in the workspace.
+`fnet cli` (a flow project) and `fnode cli` (a node project) run it from the project folder,
+and a published package has it as its `bin`. It runs the flow named `cli`, or `main` when
+there is none (`reference/forms.md`, "The flows a project is entered through"); in a node
+project it runs the function.
+
+How it is reached is its **mode**: `--cli-mode <mode>`.
+
+| Mode | Switched on by | The program |
+| --- | --- | --- |
+| none (the default) | nothing | runs once with its arguments as the params, prints the result, ends |
+| `pipeline` | `features: cli: pipeline: enabled: true` | reads its standard input, writes results on its standard output |
+| `http` | `cli: http: enabled: true` | answers `POST /<name>` with JSON |
+| `webhook` | `cli: webhook: enabled: true` | answers `POST /webhook`, checking the signature of the body |
+| `websocket` | `cli: websocket: enabled: true` | answers the messages of a WebSocket |
+| `mcp` | a flow with `tool:`, or `cli: mcp: enabled: true` | is an MCP server: `reference/mcp.md` |
+| `a2a` | a flow with `skill:` (flow projects) | is an A2A agent: `reference/a2a.md` |
+
+A mode that is not switched on is not in the program, which says so and ends with 1:
+
+```text
+Unknown CLI mode: http
+Available modes: default, pipeline
+```
+
+In every mode one **run** is one call of the flow (or of the function) with one object as its
+params, by an engine of its own: runs share nothing.
+
+## With arguments (the default)
+
+```bash
+fnet cli --name Ada                       # a param is --<name> <value>
+fnet cli --name Ada --stdout-format json  # the result as JSON, for a program that reads it
+```
+
+- The result is printed on the standard output; a flow that returns nothing prints nothing.
+- A run that fails writes the message of its error on the standard error and ends with `1`;
+  a run that succeeds ends with `0`.
+- The arguments are checked against the input schema of the project (`input:`) before the
+  run.
+
+Reference: `program/01.yml`.
+
+## In a pipeline: `--cli-mode pipeline`
+
+```bash
+cat orders.jsonl | fnet cli --cli-mode pipeline | jq .price
+```
+
+| Flag | Does |
+| --- | --- |
+| `--pipeline-mode lines` (when nothing is said) | every line is one run; its result is printed as one line of JSON |
+| `--pipeline-mode full` | the whole input is one JSON value and one run; the result is printed as JSON over several lines; a failure ends with `1` |
+| `--pipeline-format json` (when nothing is said) | a line (or the input) is JSON: the params |
+| `--pipeline-format text` | a line is taken as it is, as the param `data`; the result is printed as the default mode prints it |
+
+- In `lines`, a line that is not JSON, or whose run fails, is said on the standard error
+  (`Error processing line: <message>`); the other lines go on, and the program ends with `0`.
+- The runs of the lines go side by side: a result is printed when its run is done, so results
+  can come in another order than their lines when runs take different times.
+- The program ends when the input has ended and the last run is done. Up to 1.37.0 it ended
+  as soon as the input ended, so a run that took time printed nothing when the input was a
+  file or a short pipe (fnetai/cli#153).
+- `print_steps` writes the steps on the standard output, among the results: leave it off in a
+  project that is used in a pipeline.
+
+Reference: `program/02.yml`.
+
+## Over HTTP: `--cli-mode http`
+
+```bash
+fnet cli --cli-mode http --cli-port 3000 --cli-host 127.0.0.1
+curl -s -X POST localhost:3000/my-flow -H 'content-type: application/json' -d '{"drink":"tea"}'
+```
+
+| | |
+| --- | --- |
+| The address | `POST /<name of the project>`; `cli: http: path: <path>` in the project file names another |
+| The body | JSON: the params |
+| The answer | `200` and what the run returned, as JSON |
+| A run that fails, or a body that is not JSON | `500` and `{ "error": "<message>" }` |
+| Another method | `405`; `OPTIONS` is answered for a page (CORS) |
+| Another path | `404` |
+| `--cli-port` | the port (3000) |
+| `--cli-host` | the address to listen on; `127.0.0.1` for this machine alone. Without it: every address (since 1.38.0; before, always every address) |
+
+Reference: `program/03.yml`; for a node, `serve-a-node-over-http.md`.
+
+## As a webhook: `--cli-mode webhook`
+
+```bash
+WEBHOOK_SECRET=... fnet cli --cli-mode webhook --cli-port 3000
+```
+
+| | |
+| --- | --- |
+| The address | `POST /webhook`; `--webhook-path` names another |
+| The secret | `--webhook-secret`, or `WEBHOOK_SECRET` in the environment. With one, every body must be signed; without one nothing is checked, and the program says so when it starts |
+| The signature | the header `x-hub-signature-256` (`--webhook-signature-header` names another): `sha256=` and the HMAC-SHA256 of the body with the secret, in hex, as GitHub signs its webhooks. It is compared in constant time |
+| No header | `401` and `{ "error": "Missing signature header: x-hub-signature-256" }`; the flow does not run |
+| Another signature | `401` and `{ "error": "Invalid signature" }`; the flow does not run |
+| The answer | `200` and what the run returned; `400` for a body that is not JSON; `500` and `{ error, type: "processing_error" }` for a run that fails |
+| `--cli-port`, `--cli-host` | as for `http` |
+
+Reference: `program/04.yml`.
+
+## Over a WebSocket: `--cli-mode websocket`
+
+```bash
+fnet cli --cli-mode websocket --cli-port 3000
+```
+
+- Every message a client sends is one run. A message that is JSON is the params; any other
+  text is the param `data`.
+- The answer is one message: the JSON of what the run returned. A run that fails answers
+  `{ "error": "<message>", "type": "processing_error" }`.
+- The server pings its clients every `--ws-heartbeat` milliseconds (30000) and drops one that
+  does not answer.
+- `--cli-port`, `--cli-host` as for `http`. The build adds the package `ws` to the project.
+
+Reference: `program/05.yml`.
+
+## What these servers are not
+
+`http`, `webhook` and `websocket` are plain endpoints from the first period of the CLI. They
+are kept and now checked, and they are small on purpose:
+
+- **No sign-in.** `http` and `websocket` answer whoever reaches them, and `http` and `webhook`
+  answer pages of every origin. Put them behind something that guards them, or on
+  `--cli-host 127.0.0.1`. The MCP server and the A2A agent of a project guard their Host and
+  Origin and listen on this machine alone when nothing is said.
+- **They listen on every address when `--cli-host` is not said**, as they always did.
+- **The body is not checked against `input:`**: the run gets what was sent.
+- **One flow.** They run the flow of the program (`cli`, else `main`); the other flows of the
+  file are reached as tools (`tool:`), as skills (`skill:`) or from the library
+  (`engine.flow(name)`).
+- **A `prompt:` step** in a run asks the terminal of the server, where nobody answers: a flow
+  that asks belongs to the MCP server or the A2A agent, which ask their client.
+- **Nobody stops a run**: a client that leaves does not stop the flow it started.
+
+## Play it
+
+A play list of `entry: program` plays the program as a shell or a client uses it: `run:` with
+arguments and input, then what it printed and the code it ended with; or, with
+`mode: http`, `webhook` or `websocket`, the program started as that server and asked
+(`reference/play.md`, "The command line program").
+
+## What it was checked with
+
+The Flownet CLI 1.38.0 under the bun runtime: `frun program` in `fnet-reference` plays
+`program/01` to `05` (the default mode with arguments, exit codes, the three forms of the
+pipeline, `http` with a failing run and wrong methods and paths, `webhook` with a right, a
+wrong and a missing signature, `websocket` with a run that fails). A node project was tried by
+hand in `pipeline` (also `--pipeline-format text`) and `http` with `--cli-host 127.0.0.1`
+(it listened on that address alone). Not checked: the node runtime (the older build), these
+modes with `cli.extend: true`, and Windows.
+
+## Related
+
+- `reference/mcp.md`, `reference/a2a.md`
+- `reference/play.md`
+- `serve-a-node-over-http.md`
+- `build-a-node-and-run-the-built-program.md`
+- `program/01.yml` to `program/05.yml`

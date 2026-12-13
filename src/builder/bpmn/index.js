@@ -403,7 +403,8 @@ function createVirtualNodes(context) {
             definitions: [{
               type: "bpmn:TimerEventDefinition",
               timerType: "timeCycle",
-              expression: node.context?.cron || '* * * * *'
+              // The cron of the step, when it is written as it is (not an expression).
+              expression: typeof node.definition?.schedule?.cron === 'string' && !/^[a-z]+::/.test(node.definition.schedule.cron) ? node.definition.schedule.cron : undefined
             }]
           });
 
@@ -748,6 +749,8 @@ function createFlowNodes(context) {
           }
           if (error) temp.errorRef = error;
         }
+        // The timer of a schedule: when it runs, as the cron the step says
+        if (m.timerType && m.expression) temp.set(m.timerType, moddle.create('bpmn:FormalExpression', { body: m.expression }));
         const attrKeys = Object.keys(m.attrs || {});
         attrKeys.forEach(attrKey => {
           temp.set(attrKey, m.attrs[attrKey]);

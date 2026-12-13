@@ -1,0 +1,52 @@
+$meta:
+  subject: program
+  tags:
+    - cli
+    - cli-mode
+    - websocket
+    - realtime
+    - server
+  queries:
+    - "How do I serve a flow over WebSocket?"
+    - "What is --cli-mode websocket?"
+    - "Can a flow answer messages of a WebSocket?"
+    - "features.cli.websocket.enabled"
+    - "--ws-heartbeat"
+  notes:
+    - |
+      The websocket mode: fnet cli --cli-mode websocket --cli-port 3000
+      opens a WebSocket server. Every message a client sends is one run of
+      main: a message that is JSON is the params; any other text is the
+      param data. The answer is one message, the JSON of what the flow
+      returned; a run that fails answers { error, type:
+      processing_error }.
+    - |
+      The server pings its clients (--ws-heartbeat, 30000 ms) and drops
+      one that does not answer. It has no sign-in and takes every origin;
+      --cli-host 127.0.0.1 makes it listen on this machine alone.
+
+$play:
+  entry: program
+  mode: websocket
+  port: 8791
+  steps:
+    - send: { drink: latte, count: 2 }
+    - returns: { drink: latte, price: 9 }
+    - send: { drink: matcha }
+    - returns: { error: The counter has no matcha, type: processing_error }
+
+main:
+  params:
+    - drink: tea
+    - count: 1
+  steps:
+    - price:
+        assign:
+          - prices: { latte: 4.5, tea: 2.5 }
+    - known:
+        if::e::!(v.drink in v.prices):
+          raise: e::'The counter has no ' + v.drink
+    - done:
+        return:
+          drink: v::drink
+          price: e::v.prices[v.drink] * v.count

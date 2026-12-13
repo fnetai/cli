@@ -45,6 +45,8 @@
   // Schedule the task with optional timezone
   const scheduleOptions = timezone ? { timezone } : {};
   const task = cron.schedule(cronExpression, async () => {
+    {# A run that was stopped starts nothing more, a task of a schedule neither. #}
+    if (engine?.signal?.aborted) { task.stop(); return; }
     try {
       {% if childs[0] %}
       await scheduledTask.run();
@@ -56,6 +58,7 @@
 
   // Start the scheduled task
   task.start();
+  engine?.signal?.addEventListener?.('abort', () => task.stop(), { once: true });
 
   // Store task reference for potential cleanup
   flow.set('{{indexKey}}_task', task);

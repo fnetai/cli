@@ -19,7 +19,10 @@ if (cliMode === 'pipeline') {
       terminal: false
     });
 
-    rl.on('line', async (line) => {
+    // The lines that are still running. The input can end before they do (a file, a pipe
+    // that closes): the program ends when the last of them has given its result, not before.
+    const running = new Set();
+    const onLine = async (line) => {
       try {
         // Parse input based on format
         let input;
@@ -49,9 +52,15 @@ if (cliMode === 'pipeline') {
       } catch (error) {
         console.error(`Error processing line: ${error.message}`);
       }
+    };
+    rl.on('line', (line) => {
+      const run = onLine(line);
+      running.add(run);
+      run.finally(() => running.delete(run));
     });
 
-    rl.on('close', () => {
+    rl.on('close', async () => {
+      while (running.size > 0) await Promise.allSettled([...running]);
       process.exit(0);
     });
 

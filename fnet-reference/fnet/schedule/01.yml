@@ -1,0 +1,69 @@
+$meta:
+  subject: schedule
+  tags:
+    - schedule
+    - cron
+    - timer
+    - recurring
+  queries:
+    - "How do I run a step on a schedule?"
+    - "What is the schedule step?"
+    - "Can a flow run something every minute?"
+    - "cron in a flow"
+    - "Does a flow wait for a scheduled step?"
+    - "How do I stop a scheduled step?"
+    - "schedule with timezone"
+  notes:
+    - |
+      schedule: on a step makes the rest of the step a task that runs by a
+      cron: five fields (minute hour day month weekday), or six with the
+      seconds first, as node-cron reads them. schedule: "*/5 * * * *" is
+      the short form of schedule: { cron, timezone, enabled }.
+    - |
+      The step is over as soon as the task is set: the flow goes on to its
+      next step at once and does not wait for a run of the task. The task
+      runs in the same flow, so it reads and sets its variables (here it
+      counts). A run that fails is written to the standard error, and the
+      next one runs.
+    - |
+      The task lives as long as its program: a command line program with a
+      schedule does not end by itself. A run that is stopped (the signal
+      the engine was given) stops its tasks (since the Flownet CLI 1.38.0).
+      print: and assert: of the step are the task's, said each time it
+      runs; up to 1.37.0 a print: on a schedule step failed the build.
+    - |
+      The play runs the flow as a library: it sets a task for every second,
+      waits a little more than three seconds and says how often it ran.
+
+$play:
+  entry: library
+  steps:
+    - returns:
+        set: true
+        ran: true
+
+main:
+  steps:
+    - setup:
+        assign:
+          - ticks: 0
+
+    - every-second:
+        schedule: "* * * * * *"     # six fields: every second
+        assign:
+          - ticks: e::v.ticks + 1
+        print: e::'tick ' + v.ticks
+
+    - at-once:
+        assign:
+          - set: e::v.ticks === 0   # the flow is here before the task ran once
+
+    - a-while:
+        call: use:e::(ms => new Promise(done => setTimeout(done, ms)))
+        args:
+          - 3200
+
+    - done:
+        return:
+          set: v::set
+          ran: e::v.ticks >= 2

@@ -1,0 +1,62 @@
+$meta:
+  subject: program
+  tags:
+    - cli
+    - cli-mode
+    - webhook
+    - hmac
+    - signature
+    - server
+  queries:
+    - "How do I receive a webhook with a flow?"
+    - "What is --cli-mode webhook?"
+    - "How does a flow check the signature of a webhook?"
+    - "x-hub-signature-256 in a Flownet webhook"
+    - "features.cli.webhook.enabled"
+    - "--webhook-secret"
+    - "WEBHOOK_SECRET"
+  notes:
+    - |
+      The webhook mode: fnet cli --cli-mode webhook --cli-port 3000 takes
+      POST /webhook (--webhook-path names another), runs main with the JSON
+      body as its params and answers with what the flow returned.
+    - |
+      With a secret (--webhook-secret, or WEBHOOK_SECRET in the
+      environment) every body must be signed as GitHub signs its
+      webhooks: the header x-hub-signature-256 is "sha256=" and the
+      HMAC-SHA256 of the body with the secret
+      (--webhook-signature-header names another header). A body without
+      the header, or with another signature, is refused with 401 and the
+      flow does not run. Without a secret nothing is checked.
+    - |
+      The play starts the program with the secret of the list and signs
+      each body with it; signature: on a step sends another one, none
+      sends none.
+
+$play:
+  entry: program
+  mode: webhook
+  port: 8791
+  secret: counter-secret
+  steps:
+    - post: { event: order.paid, order: 42 }
+    - status: 200
+    - returns: { handled: order.paid, order: 42 }
+    - post: { event: order.paid, order: 43 }
+      signature: sha256=00
+    - status: 401
+    - returns: { error: Invalid signature }
+    - post: { event: order.paid, order: 44 }
+      signature: none
+    - status: 401
+    - returns: { error: "Missing signature header: x-hub-signature-256" }
+
+main:
+  params:
+    - event: ""
+    - order: 0
+  steps:
+    - done:
+        return:
+          handled: v::event
+          order: v::order
