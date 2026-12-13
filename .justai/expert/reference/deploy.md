@@ -276,7 +276,8 @@ A version is published once and never changes. So:
   run again after its answer was lost sends the same content, and the Atom answers with the
   version that is there: the deploy says `(it was there already, with the same content)` and
   writes the version down. The message above is then left for a number that holds another
-  content: a deploy from elsewhere, or a build of other files, another tag or another CLI.
+  content: a deploy from elsewhere, or a build of other files, another tag, another CLI, or a
+  newer release of a package that is bundled into the page (`dist/app`).
   Before 1.38.0 a flow build was never the same bytes twice (fnetai/cli#150), so the second
   try of a flow project always ended here.
 - **`dryRun: true`** does steps 1 to 4 and sends nothing: `Dry run: @acme/hello 0.1.1
