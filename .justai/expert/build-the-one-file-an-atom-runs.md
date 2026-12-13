@@ -17,7 +17,8 @@ summary: |
   e::engine.request. The atom deploy target names the file and the flows to run in the
   version's doc (entries.host). Since the Flownet CLI 1.39.0. Tried against fnetai/atom on
   2026-12-13: an administrator lets the version run and writes an address, and a request there
-  runs the flow; one project gave a page and the flow its page asks, from one deploy.
+  runs the flow; one project gave a page and the flow its page asks, from one deploy; and a
+  trigger ran a flow each minute, which read it as engine.trigger (1.40.0).
 
 queries:
   # Questions
@@ -155,7 +156,7 @@ second argument.
 ## Run by a time: a trigger
 
 An Atom also runs a flow when a time is due, by a trigger (`contract/the-triggers.md` in
-`fnetai/atom`: designed, not built when this was written). Such a run has no request. The
+`fnetai/atom`). Such a run has no request. The
 engine is given the trigger in its place, `{ id, name, due }`, `due` being the time that was
 due, as text (`2026-12-13T03:00:00.000Z`), and a step reads it as `engine.trigger` (since
 1.40.0):
@@ -177,6 +178,25 @@ together (two triggers can be due at the same time), so a flow that must not do 
 twice keeps both for what it has done, and compares. A function of a node gets the
 trigger in its second argument, `{ request, trigger, signal }`. A file built by 1.39.0 is
 fired as well; its flows cannot read the trigger.
+
+A trigger is an atom an administrator writes under the root `triggers` of the Atom, with the
+token that names `flow.run`: what runs, as an address says it, its params, and every how
+many seconds (`how-do-i-start-atom.md` in `fnetai/atom`, "Trying a trigger"):
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TR" -H 'content-type: application/json' \
+  -d '{"parent_id":"<id of triggers>","doc":{"name":"nightly","type":"trigger","every":86400,"at":10800,
+       "runs":{"of":"@acme/counter","flow":"tidy","params":{"older_than_days":14}}}}' \
+  $O/api/v1/atoms                                    # each day at 03:00 UTC
+
+curl -s -H "Authorization: Bearer $T" $O/api/v1/triggers/<id>/firing
+# {"trigger":{"id":"…"},"off":false,"next":"…","last":{"due":"…","began":"…","took":6,"came":"returned"}}
+```
+
+What a firing returns is thrown away, so a flow run by a time does its work and keeps what
+it has to say somewhere of its own. What the Atom keeps of the last firing is how it came:
+`returned`; `refused`, with the status and the name, for a `raise:` with one of the statuses
+an address passes on; `failed` for any other failure.
 
 A flow an Atom runs by a time needs no `schedule:` step, and should have none: the task of
 a `schedule:` step lives in the process that runs the flow, which an Atom ends when nothing
@@ -457,7 +477,18 @@ first request of a file took 13 ms, the next ones about 1 ms. A flow asked to sl
 seconds was answered `504` after 30.0 seconds, and the requests after it were answered. A
 next version was published and ran only after `runs` was said of it.
 
-Not tried: a flow with a `schedule:` step inside an Atom; many runs at once; an Atom behind
+Triggers (`fnetai/atom` `8bd0b36`, CLI 1.40.0, the same day): a project whose flow keeps
+a line of what ran it was published, let run, and given five triggers of `every: 60`. At
+each whole minute the flow saw `engine.trigger` with the trigger's `id` and `name` and the
+`due` of that minute, no request, a signal, and the params the trigger says (its own default
+where the trigger says none). Two triggers of the same flow were due at the same second and
+gave it the same `due` and different ids. The Atom said of the firings: `returned` (6 and 7
+ms), `refused` with `status: 409` and `name: "not.yet"` for a flow that raises so, `failed`
+for a plain `raise:`; a trigger with `off: true` never fired; nothing ran when a trigger was
+written. Asked at an address, the same flow saw the request and no trigger.
+
+Not tried: `at` and an `every` other than 60; a node under a trigger; a flow with a
+`schedule:` step inside an Atom; many runs at once; an Atom behind
 TLS; a `require()` left outside the file (the build takes
 every package in, so none was made; the check for it was tried on text); a node with
 `features: project: format: cjs`; `css: true` together with the key; a form mounted in
