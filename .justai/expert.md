@@ -106,7 +106,7 @@ examples were run with the Flownet CLI 1.41.0, in projects made with `fnode crea
 | `ship-files-that-are-not-code-with-the-build.md` | `features.copy`: SQL files, templates and data in `dist/` and in the package, and how the code finds them |
 | `bring-a-style-sheet-with-a-node.md` | `css: true`: the styles inside the code and into the page on load, under both runtimes |
 | `say-whether-a-build-writes-source-maps.md` | `features.sourcemap` (1.42.0): the bun build's maps kept, left out (`none`) or named by each output (`linked`); sizes, stack traces, the node runtime |
-| `give-the-page-of-a-project-an-icon.md` | `features.app.icon` (1.42.0): a file copied beside the page and named by a relative address, an address, or `false` to stop the request for `/favicon.ico` |
+| `give-the-page-of-a-project-an-icon.md` | the icon of a page (1.42.0): Flownet's own mark by default, written into the page (`template/icon.svg`, one file); `features.app.icon`: a file copied beside the page and named by a relative address, an address (`/favicon.ico` for the server's own), or `false` for none |
 | `why-is-react-a-peer-dependency-of-a-node.md` | React in a node is a peer: one React on a page; emotion only beside MUI; `peer:` in the project file |
 
 ## The first node

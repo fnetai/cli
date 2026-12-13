@@ -16,19 +16,20 @@ $meta:
     - "favicon.ico 404 on the page of a flow"
   notes:
     - |
-      The page of a build names no icon unless the project says one, so a
-      browser asks /favicon.ico at the root of the host. Since 1.42.0 the
-      project file can name it: app.icon under features. This example says
-      it in fnet.yml for its tag (t::form-40::s::app.icon:
-      ./src/assets/icon.svg).
+      Since 1.42.0 the page of a build has an icon: Flownet's own mark,
+      written into the page itself, until the project names another with
+      app.icon under features. This example names its own in fnet.yml for
+      its tag (t::form-40::s::app.icon: ./src/assets/icon.svg). Up to 1.41.0
+      a page named no icon, and a browser asked /favicon.ico at the root of
+      the host.
     - |
       A file of the project is copied beside the page (dist/app/esm/icon.svg)
       and the page names it with a relative address, so it is found under
       any host and path:
       <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-      An address (https://..., data:...) is named as written. false or none
-      writes href="data:,": the page has no icon, and the browser stops
-      asking /favicon.ico. Without the key the page is as it was.
+      An address (https://..., /favicon.ico, data:...) is named as written.
+      false or none writes href="data:,": the page has no icon, and the
+      browser asks for none. Without the key the page has Flownet's mark.
     - |
       The play below cannot see a tab of a browser, so it plays the form
       only. What the example shows is in the build: index.html with the

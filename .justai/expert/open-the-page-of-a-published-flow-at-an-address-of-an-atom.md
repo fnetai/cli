@@ -150,11 +150,12 @@ file's bytes (a photo) has no flow to go to yet.
 A page written to reach its API by a path that begins with `/` reaches the root of the
 host, also when the page lies below an address.
 
-**The icon.** A browser asks `/favicon.ico` at the root of the host by itself, since the page
-names no icon; the gateway answers `404`, and the console of the browser shows one error for
-each visit. Nothing else comes of it. Since 1.42.0 the project can say `features.app.icon`: a
-file of the project is copied beside the page and asked at its relative address, under any
-host and path; `false` writes `<link rel="icon" href="data:,">`, and the browser stops asking
+**The icon.** Up to 1.41.0 the page named no icon: a browser asked `/favicon.ico` at the root
+of the host by itself, the gateway answered `404`, and the console of the browser showed one
+error for each visit. Since 1.42.0 the page has Flownet's mark, written into the page itself,
+and asks nothing. `features.app.icon` names another: a file of the project is copied beside
+the page and named by a relative address, so it is found under any host and path; `false`
+writes `<link rel="icon" href="data:,">`
 (`give-the-page-of-a-project-an-icon.md`; tried from a static server, not from an Atom).
 
 ## What was tried

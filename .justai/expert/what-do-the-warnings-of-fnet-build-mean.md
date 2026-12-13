@@ -47,6 +47,7 @@ queries:
   - "Warning: sourcemap: is read by the bun runtime"
   - "Warning: icon: app.icon is ..., and no file is there"
   - "Warning: icon: app.icon is ..., which is not read"
+  - "Warning: icon: ... a file of that name beside the page is the build's own"
   - "fnet build succeeded but my step did not run"
 ---
 
@@ -78,8 +79,9 @@ and 'steps' is ignored. A step does one thing: write the other as a step of its 
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
 | `sourcemap: "x" is not read; it is true, false, none, linked, external or inline` | bun runtime: a word for `features.sourcemap` the build does not know; the maps are written as when nothing is said (since 1.42.0) | one of those words (`say-whether-a-build-writes-source-maps.md`) |
 | `sourcemap: "linked" is read by the bun runtime; the node runtime writes maps only for sourcemap: true` | node runtime: a word only the bun build reads; no maps are written (since 1.42.0) | `sourcemap: true` for maps under the node runtime, or nothing |
-| `icon: app.icon is ./x.svg, and no file is there` | `features.app.icon` names a path where no file is, read from the folder of the project file; the page names no icon (since 1.42.0) | the path of the file from the folder of `fnet.yml` (`give-the-page-of-a-project-an-icon.md`) |
-| `icon: app.icon is true, which is not read` | `features.app.icon` is not a path, an address, `false` or `none`; the page names no icon (since 1.42.0) | a file, `https://...`, `data:...`, `false` or `none` |
+| `icon: app.icon is ./x.svg, and no file is there` | `features.app.icon` names a path where no file is, read from the folder of the project file; the page has Flownet's icon (since 1.42.0) | the path of the file from the folder of `fnet.yml` (`give-the-page-of-a-project-an-icon.md`) |
+| `icon: app.icon is 42, which is not read` | `features.app.icon` is not a path, an address, `false` or `none`; the page has Flownet's icon (since 1.42.0) | a file, `https://...`, `/favicon.ico`, `data:...`, `false` or `none` |
+| `icon: app.icon is ./src/index.js, and a file of that name beside the page is the build's own` | the icon would be copied over an output of the build (`index.html`, `index.js`, `index.css`, `sw.js`, their maps); the page has Flownet's icon (since 1.42.0) | another name for the file of the icon |
 | `form: x shows src/x.js, which holds an empty function and not a form` | a form step names a file that an earlier build created for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; when a `call:` names the same file, give the form or the function another name |
 
 One line starts with `Note:` instead. `Note: created src/x.js for call: x` says that the
