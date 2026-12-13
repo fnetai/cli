@@ -54,7 +54,9 @@ queries:
   - "Warning: icon: app.icon is ..., which is not read"
   - "a file of that name beside the page is the build's own"
   - "The page has Flownet's icon"
-  - "the tab shows a dark square with an f after I updated the CLI"
+  - "the tab shows a dark square with blue, amber and red bars after I updated the CLI"
+  - "What does the Flownet mark look like, and what does it mean?"
+  - "Is Flownet part of the justai family of marks?"
 ---
 
 # Give the page of a project an icon
@@ -97,7 +99,7 @@ host by itself, on every visit and also when the page lay below a path; `fnet ap
 of an Atom and most servers answered `404`, and the console showed one error for each visit.
 
 Since 1.42.0 a page that says nothing has Flownet's mark. It is written into the page as a
-data address (about a thousand bytes of `index.html`), not as a file: it is there under any
+data address (about three thousand bytes of `index.html`), not as a file: it is there under any
 host and path, nothing is asked for it, and the `404` is gone.
 
 **What a project that was built before sees.** A page whose own server answers
@@ -120,12 +122,21 @@ browser writes one error to the console for each visit (seen in Chrome 159 with
 such a policy name a file of the project (`icon: ./src/icon.svg`, asked of the host itself)
 or `icon: /favicon.ico`. An Atom's gateway sends no such policy today.
 
+**The mark.** Flownet's mark is one of the justai family of marks (app.zone, pin.games,
+justai, cityinmotion, and Flownet and Atom with it): drawn with the family's one part, a bar
+of one thickness with rounded ends, in its colours, around a cream core. Two lines at 30°
+meet on the axis at the tip. On each lies a long bar (blue) and, after a gap, an arm of the
+tip (red: pin.games' 60° vertex). On a parallel line nearer the axis lies a short bar
+(amber). The core sits between them: one step, and the way on. A page names it on the
+family's dark tile, without the carve the large mark has (at 16 to 32 px it is a fraction
+of a pixel).
+
 **One file.** The mark is `template/icon.svg` of the CLI, Flownet's one face. The address in a
 page is worked out from that file at each build and written nowhere by hand, so a mark drawn
 again reaches every page with its next build. (The rule that one drawing has one file, and
 that a copy written by hand goes stale without a word, is the justai family's:
-`how-an-app-zone-icon-is-lit.md` in `justai-pro/app-zone`. The mark is lit as that family
-lights one: a flat dark tile, one light from above.)
+`how-an-app-zone-icon-is-lit.md` in `justai-pro/app-zone`; the family's marks are described in
+`the-family-of-marks.md` there.)
 
 ## What is copied, and how
 

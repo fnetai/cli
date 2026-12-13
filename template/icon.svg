@@ -1,17 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- Flownet's mark: the letter f drawn as a way, with a step on its bar. One light from above. -->
-  <defs>
-    <linearGradient id="m" gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="0" y2="26">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#c3ccdb"/>
-    </linearGradient>
-    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="0" y2="26">
-      <stop offset="0" stop-color="#d2fb6a"/>
-      <stop offset="1" stop-color="#9bd11f"/>
-    </linearGradient>
-  </defs>
-  <rect width="32" height="32" rx="8.3" fill="#0a0d18"/>
-  <path d="M20.5 8.2c-4.6-1-7 1-7 5V25" fill="none" stroke="url(#m)" stroke-width="3" stroke-linecap="round"/>
-  <path d="M9.5 15.5h7" stroke="url(#m)" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="21.5" cy="15.5" r="3.2" fill="url(#a)"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-534.5 -512 1024 1024" fill="none">
+<!-- Flownet's mark, one of the justai family of marks (app.zone, pin.games, justai, cityinmotion,
+     Flownet, Atom): one bar of one thickness, four colours, a cream core. Two lines at 30 degrees
+     meet on the axis at the tip: on each, a long bar (blue) and the tip's arm (red, pin.games'
+     60 degree vertex); on a parallel line nearer the axis, a short bar (amber); the core between.
+     Drawn on the family's tile, without the carve, as a page's icon. Its construction and the
+     marks it was chosen among: the archive of the marks. -->
+<defs><linearGradient id="fg0" gradientUnits="userSpaceOnUse" x1="0" y1="-371.9" x2="0" y2="-131.7"><stop stop-color="#5285DC"/><stop offset="1" stop-color="#2E62C6"/></linearGradient><linearGradient id="fg1" gradientUnits="userSpaceOnUse" x1="0" y1="-261.5" x2="0" y2="-35"><stop stop-color="#F8C24A"/><stop offset="1" stop-color="#EFA229"/></linearGradient><linearGradient id="fg2" gradientUnits="userSpaceOnUse" x1="0" y1="131.7" x2="0" y2="371.9"><stop stop-color="#5285DC"/><stop offset="1" stop-color="#2E62C6"/></linearGradient><linearGradient id="fg3" gradientUnits="userSpaceOnUse" x1="0" y1="35" x2="0" y2="261.5"><stop stop-color="#F8C24A"/><stop offset="1" stop-color="#EFA229"/></linearGradient><linearGradient id="fg4" gradientUnits="userSpaceOnUse" x1="0" y1="-177" x2="0" y2="177"><stop stop-color="#F2694A"/><stop offset="1" stop-color="#E04A30"/></linearGradient></defs><rect x="-530.8" y="-508.3" width="1016.6" height="1016.6" rx="193.3" fill="#0A0A0A"/><g><path d="M-245.2 -303.5A17.9 17.9 0 0 0 -238.7 -279.1L1 -140.7A17.9 17.9 0 0 0 25.5 -147.2L56 -200.1A17.9 17.9 0 0 0 49.5 -224.6L-190.2 -363A17.9 17.9 0 0 0 -214.7 -356.4Z" fill="url(#fg0)"/><path d="M-371.2 -193.1A17.9 17.9 0 0 0 -364.6 -168.6L-148.8 -44A17.9 17.9 0 0 0 -124.3 -50.5L-93.8 -103.4A17.9 17.9 0 0 0 -100.3 -127.9L-316.2 -252.5A17.9 17.9 0 0 0 -340.6 -246Z" fill="url(#fg1)"/><path d="M-214.7 356.4A17.9 17.9 0 0 0 -190.2 363L49.5 224.6A17.9 17.9 0 0 0 56 200.1L25.5 147.2A17.9 17.9 0 0 0 1 140.7L-238.7 279.1A17.9 17.9 0 0 0 -245.2 303.5Z" fill="url(#fg2)"/><path d="M-340.6 246A17.9 17.9 0 0 0 -316.2 252.5L-100.3 127.9A17.9 17.9 0 0 0 -93.8 103.5L-124.3 50.5A17.9 17.9 0 0 0 -148.8 44L-364.6 168.6A17.9 17.9 0 0 0 -371.2 193.1Z" fill="url(#fg3)"/><path d="M92.5 -108.5A17.9 17.9 0 0 0 99 -84.1L235 -5.6A6.5 6.5 0 0 1 235 5.6L99 84.1A17.9 17.9 0 0 0 92.5 108.5L123 161.5A17.9 17.9 0 0 0 147.5 168L283.4 89.5A103.4 103.4 0 0 0 283.4 -89.5L147.5 -168A17.9 17.9 0 0 0 123 -161.5Z" fill="url(#fg4)"/></g><g><path d="M-89.1 0A89.2 89.2 0 1 1 89.2 0A89.2 89.2 0 1 1 -89.1 0Z" fill="#F5F1E8"/></g></svg>
