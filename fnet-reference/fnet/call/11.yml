@@ -1,0 +1,86 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - npm
+    - package
+    - use
+    - member
+    - commonjs
+    - esm
+  queries:
+    - "How do I call a function that is a part of an npm package?"
+    - "call: use:e:: with import: npm:"
+    - "How do I call a method of the default export of a package?"
+    - "Does call: use:e:: read a named export or the default of a package?"
+    - "does not provide an export named 'default' in a flow that calls a package"
+    - "Missing 'default' export in module"
+  notes:
+    - |
+      import: npm:<package> with call: use:e::<member> calls a part of the
+      package: a member of what the package gives by default (chalk gives
+      one object, and bold is a method of it), or one of its named exports
+      (dot-prop gives getProperty and has no default). The step looks for
+      the member in both.
+    - |
+      What follows use:e:: is read from the package: use:e::bold is its
+      bold, and a longer expression (use:e::red.bold) goes on from the
+      member it starts with. A named export can also be taken by its name
+      alone: import: npm:dot-prop with call: getProperty (call/09).
+    - |
+      Since the Flownet CLI 1.38.1 in every library of a build. Before,
+      the ES module library read the default of the package and failed for
+      a package without one ("does not provide an export named
+      'default'"), and the CommonJS library that bun builds read the whole
+      of what require() gives and failed for a member of the default. A
+      step that found its member finds the same one.
+    - |
+      The two lists play the same flows in the ES module library and in
+      the CommonJS one (format: cjs).
+
+$play:
+  esm:
+    entry: library
+    steps:
+      - call: named
+      - returns: large
+      - call: of-default
+      - returns: true
+  cjs:
+    entry: library
+    format: cjs
+    steps:
+      - call: named
+      - returns: large
+      - call: of-default
+      - returns: true
+
+main:
+  steps:
+    - say:
+        return: Two flows that call a part of a package; see the play lists.
+
+# a named export of a package that has no default
+named:
+  steps:
+    - read:
+        import: npm:dot-prop
+        call: use:e::getProperty
+        args:
+          - drink: { size: large }
+          - drink.size
+        result: size
+    - done:
+        return: v::size
+
+# a member of what a package gives by default
+of-default:
+  steps:
+    - mark:
+        import: npm:chalk
+        call: use:e::bold
+        args:
+          - latte
+        result: marked
+    - done:
+        return: e::v.marked.includes('latte')

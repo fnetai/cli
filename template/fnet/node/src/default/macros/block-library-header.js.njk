@@ -6,8 +6,25 @@
    (what require() gives is then never it): every other build, and a step that reads a part of
    the package (call: use:e::...), is written as before. #}
 {% set unwrapsDefault = context.lib.type==='atom' and context.lib.atom.protocol==='npm:' and not context.transform.libExp and workflow.parent.context.atom.doc.features.project.format==='cjs' and workflow.parent.context.atom.doc.features.runtime.type==='bun' %}
+{# A step that reads a part of a package (import: npm:<package> with call: use:e::<member>):
+   the member is a part of what the package gives by default, or one of its named exports.
+   Which of the two was read depended on the library: the ES module one read the default, the
+   CommonJS one of bun read the whole of what require() gives (fnetai/cli#157). The member is
+   looked for first where each library always found it, then where the other did: a step that
+   found its member finds the same one, and one that failed in one of the two now runs. #}
+{% set readsPart = context.lib.type==='atom' and context.lib.atom.protocol==='npm:' and context.transform.libExp and context.transform.libMember %}
 {% macro defaultOf(path) %}
-  {% if unwrapsDefault %}
+  {% if readsPart %}
+        import * as LIBRARY_ALL from "{{ path }}";
+        const LIBRARY = ((all, member) => {
+          const has = (part) => part !== null && part !== undefined && member in Object(part);
+          {# The ES module library: the default. The CommonJS library of bun: what require() gave. #}
+          const first = all.default ?? all;
+          if (has(first)) return first;
+          if (first?.__esModule === true && has(first.default)) return first.default;
+          return has(all) ? all : first;
+        })(LIBRARY_ALL, {{ context.transform.libMember | dump | safe }});
+  {% elif unwrapsDefault %}
         import { default as LIBRARY_GIVEN } from "{{ path }}";
         const LIBRARY = LIBRARY_GIVEN !== null && typeof LIBRARY_GIVEN === 'object' && LIBRARY_GIVEN.__esModule === true && Object.hasOwn(LIBRARY_GIVEN, 'default') ? LIBRARY_GIVEN.default : LIBRARY_GIVEN;
   {% else %}
@@ -32,7 +49,7 @@
       {% elseif context.transform.import %}
         {# EXISTING: import pattern (e.g., import: npm:lodash, call: cloneDeep) #}
         {% if context.transform.libExp %}
-          import { default as LIBRARY } from "{{context.lib.atom.relativePath}}";
+          {{ defaultOf(context.lib.atom.relativePath) }}
         {% elseif context.transform.new !== undefined %}
           {# import: <package or file> with new: the class is what it gives by default; a call:
              next to it is a method of the new object, not a name to import. (It was written as

@@ -118,12 +118,12 @@ function or the class. Only such a step is written differently, and only in a Co
 project under bun (in both of its libraries, which are built from the same code; the ES
 module one never got that object from an ES module package).
 
-One form is as it was, and differs between the two libraries: `call: use:e::<member>` next to
-`import: npm:<package>` reads the member from what the step got. In the ES module library
-that is the default of the package; in the CommonJS library it is the whole of what
-`require()` gives, so a named export is found there and a member of the default is not
-(fnetai/cli#157). Name the export instead (`import: npm:<package>` with `call: <name>`), which
-is the same in both.
+A step that reads a part of a package (`import: npm:<package>` with
+`call: use:e::<member>`) finds the member in both libraries, whether it is a member of what
+the package gives by default or one of its named exports (since 1.38.1, `call/11.yml`). Up to
+1.38.0 the two libraries read it differently: the ES module one from the default, the
+CommonJS one of bun from the whole of what `require()` gives, so each failed where the other
+ran (fnetai/cli#157).
 
 Check the CommonJS library of a project with a play list that says `format: cjs`
 (`reference/play.md`, `call/09.yml`).

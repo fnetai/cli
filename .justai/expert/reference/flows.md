@@ -441,6 +441,16 @@ Reference: `schedule/01.yml`.
 
 **`call: use:e::` and `new`.**
 
+- Next to `import: npm:<package>` (or `from:`), `call: use:e::<member>` calls a part of the
+  package: a member of what the package gives by default (`import: npm:chalk` with
+  `call: use:e::bold`), or one of its named exports (`import: npm:dot-prop` with
+  `call: use:e::getProperty`). The step looks in both, in every library of a build
+  (since 1.38.1, `call/11.yml`). Before, the ES module library read the default alone and
+  failed for a package without one (`does not provide an export named 'default'`), and the
+  CommonJS library of bun read what `require()` gives and failed for a member of the default
+  (fnetai/cli#157). A named export can also be taken by its name alone
+  (`import: npm:dot-prop` with `call: getProperty`).
+
 - What follows `use:e::` is a JavaScript expression that gives a function: a name
   (`use:e::Math.max`, `call/01.yml`) or a function written in place
   (`use:e::(ms => new Promise(done => setTimeout(done, ms)))`, `call/07.yml`).
