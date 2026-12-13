@@ -63,7 +63,8 @@ An Atom (`fnetai/atom`) keeps what Flownet builds and opens it at addresses: the
 flow as files (`open-the-page-of-a-published-flow-at-an-address-of-an-atom.md`), and a flow
 itself, run by the Atom when a request comes. To run a flow the Atom takes **one file** out
 of the published archive and loads it. It installs nothing, so that file has to hold
-everything. A build writes it when the project says so.
+everything. A build writes it, as `dist/host/esm/index.js`, when the project file says
+`features: host: true` and the project is built by the bun runtime.
 
 ## The key
 
@@ -186,17 +187,48 @@ Warning: host: a flow of this project shows forms and 'main' does not say featur
 ## When the file is not built
 
 The build checks the file it wrote. One that an Atom could not run is removed, the build says
-why in a warning, and everything else is built as before (the build does not fail):
+why in a warning that begins with `Warning: host:`, and everything else is built as before
+(the build does not fail). Each warning, why it comes, and what to do:
 
-| Warning | Why | What to do |
-| --- | --- | --- |
-| `host: the one file an Atom runs is built by the bun runtime (features: runtime: type: bun); it is not built.` | the project is built by the node (rollup) runtime | say `runtime: type: bun` |
-| `host: dist/host/esm/index.js would import "<name>", which is no module of Bun; ...` | an import the build could not take inside, such as an address (`import("https://...")`) | import a package, or a file of the project |
-| `host: dist/host/esm/index.js would need <file> beside it ...` | the code imports something the build writes as a file of its own: a picture, a native add-on (`.node`) | keep such files out of what the flows import |
-| `host: dist/host/esm/index.js would hold the path of this build (<folder>), ...` | code of the project or of a package reads `__dirname` or `__filename`: taken inside one file, it gets the folder it had on the machine that built it, would look for its files there, and the path would be published | read such a file when the project is built (import it, as JSON or as text), or leave the package out of the flows an Atom runs |
-| `host: dist/host/esm/index.js would require "<name>" when it runs, ...` | a `require()` of something that is not inside the file | install the package, so that the build takes it in |
-| `host: dist/host/esm/index.js would be <n> bytes, more than the 16 MiB an Atom takes, ...` | the file is too long | fewer or smaller packages |
-| `host: a flow of this project shows forms and 'main' does not say features: server: true, ...` | above | `features: server: true` on `main` |
+### `the one file an Atom runs is built by the bun runtime ...; it is not built`
+
+The project is built by the node (rollup) runtime. Say `features: runtime: type: bun`.
+
+### `dist/host/esm/index.js would import "<name>", which is no module of Bun`
+
+An import the build could not take inside the file, such as an address
+(`import("https://...")`), or a name Bun does not have (`node:ws`). Import a package, or a
+file of the project.
+
+### `dist/host/esm/index.js would need <file> beside it`
+
+The code imports something the build writes as a file of its own: a picture, a native add-on
+(`.node`). An Atom loads the one file and nothing beside it. Keep such files out of what the
+flows import.
+
+### `dist/host/esm/index.js would hold the path of this build (<folder>)`
+
+Code of the project or of a package reads `__dirname` or `__filename`. Taken inside one file,
+such code gets the folder it had on the machine that built it: it would look for its files
+there, on a machine where they are not, and the path of that folder would be published with
+the archive. Read such a file when the project is built (import it, as JSON or as text), or
+keep the package that does so out of the flows an Atom runs. A package that reads its own
+files by a path cannot be in the one file.
+
+### `dist/host/esm/index.js would require "<name>" when it runs`
+
+A `require()` of something that is not inside the file. Install the package, so that the
+build takes it in.
+
+### `dist/host/esm/index.js would be <n> bytes, more than the 16 MiB an Atom takes`
+
+The file is too long: fewer or smaller packages.
+
+### `a flow of this project shows forms and 'main' does not say features: server: true`
+
+Above, under "Which flows": give `main` the line `features: server: true`.
+
+### What the check sees
 
 A module of Bun is one Bun says is built in and has, written with or without `node:` (`fs`,
 `node:fs`, `bun`, `bun:sqlite`). The check reads the imports and the requires the file writes
