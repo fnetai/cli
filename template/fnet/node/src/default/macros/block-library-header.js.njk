@@ -33,6 +33,12 @@
         {# EXISTING: import pattern (e.g., import: npm:lodash, call: cloneDeep) #}
         {% if context.transform.libExp %}
           import { default as LIBRARY } from "{{context.lib.atom.relativePath}}";
+        {% elseif context.transform.new !== undefined %}
+          {# import: <package or file> with new: the class is what it gives by default; a call:
+             next to it is a method of the new object, not a name to import. (It was written as
+             an import of that method's name, or of no name at all, and could not run:
+             fnetai/cli#160.) #}
+          {{ defaultOf(context.lib.atom.relativePath) }}
         {% else %}
           import { {{ context.transform.call | safe  }} as LIBRARY } from "{{context.lib.atom.relativePath}}";
         {% endif %}

@@ -1,0 +1,83 @@
+$meta:
+  subject: modules
+  tags:
+    - modules
+    - try
+    - for
+    - switch
+    - scope
+  queries:
+    - "Can a try step have modules?"
+    - "Can I define a module on a for step?"
+    - "modules next to switch"
+    - "Where can modules be written?"
+    - "has already been declared in a generated block"
+  notes:
+    - |
+      modules: can stand next to try, for and switch, as it stands next to
+      a call or an assign: the modules are those of the step, and the
+      steps inside it call them with m::.
+    - |
+      Since the Flownet CLI 1.38.1. Before, a module next to one of the
+      three was taken for a part of the step itself (imported twice in a
+      try, taken for the body of a for, for a branch of a switch), and the
+      build ended without naming the step. Next to steps, parallel,
+      pipeline and raise modules are still not read, and the build warns.
+
+$play:
+  entry: library
+  steps:
+    - returns:
+        tried: 8
+        looped: [2, 4, 6]
+        chosen: 20
+
+main:
+  steps:
+    - setup:
+        assign:
+          - looped: e::[]
+
+    - guarded:
+        modules:
+          double:
+            return: e::input * 2
+        try:
+          assign:
+            - tried: e::await m::double(4)
+        except:
+          assign:
+            - tried: -1
+
+    - each:
+        modules:
+          double:
+            return: e::input * 2
+        for:
+          in: [1, 2, 3]
+          as: n
+          steps:
+            - add:
+                assign:
+                  - looped: e::[...v.looped, await m::double(for::n)]
+
+    - pick:
+        modules:
+          double:
+            return: e::input * 2
+        switch:
+          - condition: e::v.tried > 100
+            assign:
+              - chosen: 0
+          - condition: e::v.tried > 1
+            assign:
+              - chosen: e::await m::double(10)
+          - default:
+              assign:
+                - chosen: -1
+
+    - done:
+        return:
+          tried: v::tried
+          looped: v::looped
+          chosen: v::chosen

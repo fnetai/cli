@@ -126,6 +126,7 @@ t::call-06::flows: g::file://./fnet/call/06.yml
 t::call-07::flows: g::file://./fnet/call/07.yml
 t::call-08::flows: g::file://./fnet/call/08.yml
 t::call-09::flows: g::file://./fnet/call/09.yml
+t::call-10::flows: g::file://./fnet/call/10.yml
 
 t::params-01::flows: g::file://./fnet/params/01.yml
 t::params-02::flows: g::file://./fnet/params/02.yml
@@ -171,6 +172,7 @@ t::flow-07::flows: g::file://./fnet/flow/07.yml
 t::modules-01::flows: g::file://./fnet/modules/01.yml
 t::modules-02::flows: g::file://./fnet/modules/02.yml
 t::modules-03::flows: g::file://./fnet/modules/03.yml
+t::modules-04::flows: g::file://./fnet/modules/04.yml
 
 t::expression-01::flows: g::file://./fnet/expression/01.yml
 t::expression-02::flows: g::file://./fnet/expression/02.yml
@@ -450,6 +452,7 @@ commands:
       - frun call-07
       - frun call-08
       - frun call-09
+      - frun call-10
       - frun params-01
       - frun params-02
       - frun parallel-01
@@ -488,6 +491,7 @@ commands:
       - frun modules-01
       - frun modules-02
       - frun modules-03
+      - frun modules-04
       - frun expression-01
       - frun expression-02
       - frun expression-03
@@ -670,6 +674,7 @@ commands:
       - frun call-07
       - frun call-08
       - frun call-09
+      - frun call-10
 
   params:
     usage: frun params
@@ -736,6 +741,7 @@ commands:
       - frun modules-01
       - frun modules-02
       - frun modules-03
+      - frun modules-04
 
   expression:
     usage: frun expression
@@ -929,6 +935,7 @@ commands:
   call-07: frun base --category call --index 07
   call-08: frun base --category call --index 08
   call-09: frun play --category call --index 09
+  call-10: frun play --category call --index 10
 
   params-01: frun base --category params --index 01
   params-02: frun base --category params --index 02
@@ -974,6 +981,7 @@ commands:
   modules-01: frun base --category modules --index 01
   modules-02: frun base --category modules --index 02
   modules-03: frun base --category modules --index 03
+  modules-04: frun play --category modules --index 04
 
   expression-01: frun base --category expression --index 01
   expression-02: frun base --category expression --index 02

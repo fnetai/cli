@@ -1,6 +1,7 @@
 import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
+import { warn, stepPath } from '../../report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('call');
@@ -18,6 +19,19 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
 
   node.context.transform = node.context.transform || cloneDeep(node.definition);
   const transform = node.context.transform;
+
+  // new: next to call: makes an object from the class that import: names, and call: names a
+  // method of it. A call: that names a package or an expression there is no method: the step
+  // cannot run. With a package it could not even be written (fnetai/cli#160), so the build
+  // stops and says which form is meant; with use: it builds as before, and the build warns.
+  const called = node.definition.call;
+  if (Reflect.has(node.definition, 'new') && typeof called === 'string' && /^[a-z]+:/.test(called)
+    && !Reflect.has(node.definition, 'from') && !Reflect.has(node.definition, 'import')) {
+    const said = `tep ${stepPath(node)} has new: next to call: ${called}. With new:, import: names the class and call: names a method of the new object: `
+      + `write import: ${called} (a package gives its class by default; from: <package> with import: <name> takes a named one), and call: <method> to call a method of it.`;
+    if (called.startsWith('use:')) warn(`s${said} As it is, the step fails when it runs (Cannot instantiate: unsupported lib type).`);
+    else throw new Error(`S${said}`);
+  }
 
   let targetLib = transform.from || transform.import || transform.call;
 

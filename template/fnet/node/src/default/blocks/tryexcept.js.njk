@@ -4,8 +4,15 @@
 
 {% import "src/default/types/block.js.njk" as block with context %}
 
+{# The children that are the step's own (its try and except, its body, its branches): not its
+   modules, which block.header imports and block.definition sets up. A module among them was
+   imported a second time, or taken for the body or a branch, and the step could not be built
+   (fnetai/cli#160). #}
+{% set own = [] %}
+{% for child in childs %}{% if child.module !== true %}{% set _ = own.push(child) %}{% endif %}{% endfor %}
+
 {% call block.header() %}
-  {% for child in childs %}
+  {% for child in own %}
     {% if not child.definition.dynamic %}
       // CHILD: {{child.indexKey}}
       import {{child.codeKey}} from "./{{child.codeKey}}.js";

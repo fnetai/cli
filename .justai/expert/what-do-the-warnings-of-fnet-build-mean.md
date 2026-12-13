@@ -31,6 +31,8 @@ queries:
 
   # Symptoms
   - "Warning: step has more than one action"
+  - "Building workflow failed! undefined"
+  - "could not be written as JavaScript"
   - "Warning: a list item holds more than one step"
   - "Warning: no flows file found; building an empty main flow"
   - "Warning: flows: in fnet.yml is the text, which is not read as a file"
@@ -63,6 +65,7 @@ and 'steps' is ignored. A step does one thing: write the other as a step of its 
 | `step ... has an assign item with more than one key` | two variables under one `- ` | one variable per item |
 | `step ... has an assign that is not a list` | `assign:` written as a map | write `- name: value` items |
 | `step ... has modules next to 'steps'` | modules on a step that does not read them | define them in a step of their own |
+| `step ... has new: next to call: use:e::Map` | with `new:`, `call:` names a method of the new object; the step builds and fails when it runs | `import: use:e::Map` with `new:`; `call: <method>` for a method of it |
 | `step ... has next: "x", but no step with that name can be reached` | a `next` to a step outside its reach | name a step of the same list or of a containing one |
 | `step ... has next: "end". That ends the path at this step; it does not go to the step named "end"` | `next: end` (or `stop`, `none`) where a step within reach has that name: the word ends the path (the flow, a round of a loop, a branch) and does not go to that step | give the step another name and name it in `next` |
 | `step ... has wait: true, which is not the name of a signal` (or `signal:`) | a value that is not a name; it is not read, and the step does not wait (or signal) | `wait: next`, or a name such as `wait: order-ready` |
@@ -83,6 +86,11 @@ So a flow of forms can be walked through before any form is written.
 
 An error is different: the build stops, and nothing is built. `Step /main/x has no action`
 and `The flows file has no 'main' flow` are errors.
+
+One error names a step the build could not write: `Step /main/x (call) could not be written
+as JavaScript: <reason>, at line N of .workspace/src/default/blocks/<file>`, followed by the
+line. The step has a form the build does not read, or the build wrote it wrongly. Up to
+1.38.0 the build said `Building workflow failed! undefined` there (fnetai/cli#160).
 
 The warnings exist from 1.28.0 on. Before it, only the `next` warning was printed, and the
 other cases built without a word.
