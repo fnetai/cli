@@ -275,6 +275,10 @@ With the Flownet CLI on `main` after 1.38.1, bun 1.4.5, macOS, 2026-12-13:
 | a project with `main` (server), `app` (a form) and a flow that calls `app`; one whose `main` sets a schedule | built | `Flows to run: main` and `Flows to run: none` |
 | a CommonJS node whose function is `exports.default` | 2,332 bytes | the function ran and got the request |
 
+Atom's own look at a file (`fit.ts` of `fnetai/atom` at `c298795`, rule F3) was asked about five of
+these files and found each fit; asked about the library and the command line program of the
+same build, it named the import that is not Bun's.
+
 Not tried: an Atom running the file; a `require()` left outside the file (the build takes
 every package in, so none was made; the check for it was tried on text); a node with
 `features: project: format: cjs`; `css: true` together with the key; a form mounted in
