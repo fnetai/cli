@@ -55,7 +55,17 @@ queries:
 A flow with form steps builds a page (`dist/app/esm`, the `app` flow of the project, or `main`
 when there is none). Published into an Atom (`publish-a-project-into-an-atom.md`), that page
 is opened in a browser at an address of the Atom, with nothing installed and no server of
-the project's own. The Atom's gateway does it; the CLI has nothing to add to a deploy.
+the project's own. The Atom's gateway does it; a deploy has nothing to add to the archive.
+
+Since 1.41.0 the target can write the host with the deploy, in place of step 2 below:
+
+```yaml
+    params:
+      name: "@acme/hello"
+      address: { at: hello.localhost, page: true }
+```
+
+(`let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`).
 
 ## What to do
 

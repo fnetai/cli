@@ -1,3 +1,5 @@
+import { askedOf } from '../atom/asked.js';
+
 // Target types that are no longer in the CLI, and what each one's message says.
 // - The five that published to the earlier Atom (gone since 1.36.0): that Atom is not run any
 //   more. The new one (fnetai/atom) has a target of its own, type: atom (../atom).
@@ -29,6 +31,8 @@ export function assertTargetsCanRun(targets) {
     if (target.type === 'atom' && (typeof target.params?.name !== 'string' || !/^@[^/]+\/[^/]+$/.test(target.params.name))) {
       throw new Error(`The target '${name}' (atom) needs params.name: the name it is published under in the registry, @scope/name.`);
     }
+    // ... and what it asks beyond publishing (params.runs, params.address) has to read.
+    if (target.type === 'atom') askedOf({ ...target, name });
   }
 }
 
