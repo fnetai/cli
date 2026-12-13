@@ -813,6 +813,11 @@ fnetai/cli#113), and before 1.28.0 that path was printed HTML-escaped: `&gt;` fo
   - one file per step, under `blocks/`: `B_0_1_for.js` is the second step of the first flow;
   - `index.js`, the engine that runs `main`, and `cli.js` or `app.js` for the flows of those
     names.
+
+  The same files build to the same bytes (since 1.38.0): the id a build gives each step and
+  each flow (`Block.TypeId`, `Workflow.TypeId`) follows from the name of the project and the
+  place of the step, where it was a new random one on every build before
+  (`does-the-same-project-build-to-the-same-bytes.md`).
 - **Run.** `fnet cli` runs the built program. `fnet cli --stdout-format json` prints the result
   as JSON, which suits a program or an agent that reads it.
   - A param is given as `--<name> <value>` or `--<name>=<value>`. A value with a space is

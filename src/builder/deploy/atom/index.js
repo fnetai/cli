@@ -183,15 +183,16 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
     }
     catch (error) {
       if (error?.name !== 'version.exists') throw error;
-      // The number is taken, and not by these bytes. That is another deploy, or an earlier try of
-      // this one whose answer was lost: a build is not the same bytes twice (a flow build never
-      // is), so the two cannot be told apart by content. Say when it was published and by whom,
-      // and which number is the highest there.
+      // The number is taken, and not by these bytes. The same files build to the same bytes, so
+      // an earlier try of this deploy whose answer was lost is answered above as published
+      // again; what ends here is another content: a deploy from elsewhere, or a build of other
+      // files, another tag or another CLI. Say when it was published and by whom, and which
+      // number is the highest there.
       const there = await ask('read', { name, range: version }).then(read => read?.version, () => undefined);
       const me = await ask('whoami', {}).then(who => who?.user?.id, () => undefined);
       const highest = await ask('versions', { name, limit: 1 }).then(list => list?.versions?.[0]?.version, () => undefined);
       const when = there?.published_at ? `, published ${there.published_at}${me && there.published_by ? (there.published_by === me ? ' by the user of this token' : ' by another user') : ''}` : '';
-      throw new Error(`${name} ${version} is there already${when}, and a version never changes. If that was this deploy and its answer was lost, it is published; if not, it is another content.${highest ? ` Either way: set version: of the target '${target.name}' to ${highest}, the highest there, and the next deploy publishes the one after.` : ''}`, { cause: error });
+      throw new Error(`${name} ${version} is there already${when}, with another content than this build, and a version never changes.${highest ? ` Set version: of the target '${target.name}' to ${highest}, the highest there, and the next deploy publishes the one after.` : ` Raise version: of the target '${target.name}'.`}`, { cause: error });
     }
 
     const files = published.version?.files?.build;
