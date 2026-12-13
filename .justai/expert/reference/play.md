@@ -171,6 +171,7 @@ either.
 | `error: { name: drink.unknown, code: NOT_ON_MENU }` | with `entry: library`: what that error says of itself besides its message: its `name` (when not the plain `Error`), `code` and `status`, all of them; `error: null` when it says nothing (since 1.38.0, `try/11.yml`) |
 | `flows: [main, quote]` | with `entry: host`: the names `Engine.flows` of the file gives, in order |
 | `request: { method: GET, path: [quote], query: { currency: EUR } }` on a `call:` step | with `entry: host`: the request the run answers, which a step reads as `engine.request`; the same `call:`, `with:`, `returns:`, `fails:` and `error:` as with `entry: library`, each call with an engine of its own |
+| `trigger: { id: t1, name: nightly, due: "2026-12-13T03:00:00.000Z" }` on a `call:` step | with `entry: host`: the trigger that fired the run, which a step reads as `engine.trigger`; the engine is then given no request. A step that says both is refused (since 1.40.0, `host/02.yml`) |
 
 A step waits up to five seconds for what it expects, so a list needs no pauses. A step that
 differs says what was there instead:

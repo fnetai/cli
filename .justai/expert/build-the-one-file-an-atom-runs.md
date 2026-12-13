@@ -35,6 +35,9 @@ queries:
   - "How do I serve a page and its API from one Flownet project on an Atom?"
   - "What does an Atom answer when my flow returns nothing, fails or takes too long?"
   - "Does the next fnet deploy change the flow an address runs?"
+  - "How do I run a flow by a time in an Atom?"
+  - "What is engine.trigger?"
+  - "How does a flow know that a trigger fired it?"
 
   # Noun/keyword phrases
   - "features host true"
@@ -148,6 +151,36 @@ Run any other way (a program that imports the library, `fnet cli`, a tool of the
 there is no request and `engine.request` is `undefined`: write the read with `?.` and a
 default, and the same flow serves every way in. A function of a node gets the request in its
 second argument.
+
+## Run by a time: a trigger
+
+An Atom also runs a flow when a time is due, by a trigger (`contract/the-triggers.md` in
+`fnetai/atom`: designed, not built when this was written). Such a run has no request. The
+engine is given the trigger in its place, `{ id, name, due }`, `due` being the time that was
+due, as text (`2026-12-13T03:00:00.000Z`), and a step reads it as `engine.trigger` (since
+1.40.0):
+
+```yaml
+tidy:
+  params:
+    - older_than_days: 30
+  steps:
+    - done:
+        return:
+          by: "e::engine.trigger ? `the trigger ${engine.trigger.name}` : `a ${engine.request?.method} request`"
+          due: e::engine.trigger?.due ?? null
+          older_than_days: v::older_than_days
+```
+
+The params are the ones the trigger says. `due` names the firing, so a flow that must not do
+its work twice keeps the `due` it has done and compares. A function of a node gets the
+trigger in its second argument, `{ request, trigger, signal }`. A file built by 1.39.0 is
+fired as well; its flows cannot read the trigger.
+
+A flow an Atom runs by a time needs no `schedule:` step, and should have none: the task of
+a `schedule:` step lives in the process that runs the flow, which an Atom ends when nothing
+was asked of it for a while; a trigger is kept by the Atom. Working example:
+`fnet-reference/fnet/host/02.yml` (`frun host-02`).
 
 ## Refusing a request
 
@@ -365,7 +398,8 @@ object.
 ## Trying it without an Atom
 
 A play list with `entry: host` plays the file as an Atom runs it (`reference/play.md`): a new
-engine for each `call:`, with `request:` as the request it answers.
+engine for each `call:`, with `request:` as the request it answers, or `trigger:` as the
+trigger that fired it.
 
 ```yaml
 $play:
