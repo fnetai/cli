@@ -371,8 +371,8 @@ function createVirtualNodes(context) {
       });
 
       // tryNode
-      const tryNode = node.childs.find(w => w.name === "try" && node.type === 'tryexcept');
-      const exceptNodes = node.childs.filter(w => w.name === "except" && node.type === 'tryexcept');
+      const tryNode = node.childs.find(w => w.name === "try" && w.module !== true && node.type === 'tryexcept');
+      const exceptNodes = node.childs.filter(w => w.name === "except" && w.module !== true && node.type === 'tryexcept');
       if (tryNode && exceptNodes.length) {
         // Except nodes
         exceptNodes.forEach(exceptNode => {

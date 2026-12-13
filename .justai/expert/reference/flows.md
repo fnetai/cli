@@ -504,10 +504,12 @@ Reference: `schedule/01.yml`.
   - `signal`, `wait` and `next` work next to any action: a `steps` group or a shorthand key
     such as `fetch` does its work, then signals, waits or jumps (`steps/07.yml`,
     `wait/02.yml`, `next/07.yml`);
-  - `modules` can sit on a step with another action, also next to `try`, `for` and `switch`
-    (since 1.38.1, `modules/04.yml`; before, the build of such a step stopped without naming
-    it), but not next to `steps`, `parallel`, `pipeline` or `raise`: there the modules are
-    not read, and the build warns.
+  - `modules` can sit on a step with another action, also next to `try`, `for`, `switch`
+    and `if` (since 1.38.1, `modules/04.yml`; before, the build of such a step stopped
+    without naming it), but not next to `steps`, `parallel`, `pipeline` or `raise`: there
+    the modules are not read, and the build warns. A step inside calls the modules of the
+    steps around it as well as its own, its own first (since 1.38.1; before, a step with
+    modules of its own did not see those around it).
 - Before 1.28.0 (fnetai/cli#18):
   - the step without an action failed with `Undefined step type.`, which did not name it;
   - the second action was dropped without a warning;
@@ -955,7 +957,7 @@ it: `/main/load/read`.
 | `<file>: <YAML error> at line N, column M` | the file is not valid YAML. `Invalid escape sequence \d`: in a double-quoted value write `\\d`, or use single quotes or no quotes |
 | `Flows file not found: ...` | the `--flow` file does not exist |
 | `Step ... has new: next to call: npm:<package>` | with `new:`, `call:` names a method of the new object, and `import:` names the class. Write `import: npm:<package>` (the class it gives by default), or `from: npm:<package>` with `import: <name>` |
-| `Step /main/x (call) could not be written as JavaScript: <reason>, at line N of .workspace/src/default/blocks/<file>`, with the line | the step has a form the build does not read, or the build wrote it wrongly: the code it wrote for the step is not JavaScript. The message names the step, what the parser said and the line. Compare the step with the forms of its action in this reference; if it is one of them, report it (since 1.38.1; before, `Building workflow failed! undefined`, fnetai/cli#160) |
+| `Step /main/x (call) could not be written as JavaScript: <reason>` | the step has a form the build does not read, or the build wrote it wrongly: the code it wrote for the step is not JavaScript. The message names the step, what the parser said and the file under `.workspace/`; when the formatter found it, also the line and its text. Compare the step with the forms of its action in this reference; if it is one of them, report it (since 1.38.1; before, `Building workflow failed! undefined` or an error of the parser that named no step, fnetai/cli#160) |
 | `fnet.yml file not found in current directory.` | the build was started outside a flow project |
 
 Before 1.28.0 (fnetai/cli#18) none of the warnings existed except the one for `next`, and the

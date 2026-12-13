@@ -88,9 +88,10 @@ An error is different: the build stops, and nothing is built. `Step /main/x has 
 and `The flows file has no 'main' flow` are errors.
 
 One error names a step the build could not write: `Step /main/x (call) could not be written
-as JavaScript: <reason>, at line N of .workspace/src/default/blocks/<file>`, followed by the
-line. The step has a form the build does not read, or the build wrote it wrongly. Up to
-1.38.0 the build said `Building workflow failed! undefined` there (fnetai/cli#160).
+as JavaScript: <reason>`, with the file under `.workspace/` and, when the formatter found it,
+the line and its text. The step has a form the build does not read, or the build wrote it
+wrongly. Up to 1.38.0 the build said `Building workflow failed! undefined` there, or gave an
+error of the parser that named no step (fnetai/cli#160).
 
 The warnings exist from 1.28.0 on. Before it, only the `next` warning was printed, and the
 other cases built without a word.

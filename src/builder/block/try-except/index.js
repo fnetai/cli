@@ -54,8 +54,9 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
   node.context.transform = node.context.transform || cloneDeep(node.definition);
   const transform = node.context.transform;
 
-  node.context.try = node.childs.find(w => w.name === 'try');
-  node.context.except = node.childs.find(w => w.name === 'except');
+  // The step's own try and except: a module of the step may have one of the two names.
+  node.context.try = node.childs.find(w => w.name === 'try' && w.module !== true);
+  node.context.except = node.childs.find(w => w.name === 'except' && w.module !== true);
 
   if (node.context.except) {
     const child = node.context.except;

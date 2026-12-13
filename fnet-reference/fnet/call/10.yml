@@ -29,10 +29,11 @@ $meta:
       call: it is the object itself.
     - |
       Since the Flownet CLI 1.38.1. Before, import: with a package or a
-      file and new: was written as an import of no name (or of the name of
-      the method) and the build ended with "Building workflow failed!
-      undefined". call: npm:<package> next to new: cannot mean anything
-      (call: is a method there): the build says so and names this form.
+      file and new: was written as an import of no name (the build ended
+      with "Building workflow failed! undefined") or of the name of the
+      method (the bundler found no such export). call: npm:<package> next
+      to new: cannot mean anything (call: is a method there): the build
+      says so and names this form.
 
 $play:
   entry: library

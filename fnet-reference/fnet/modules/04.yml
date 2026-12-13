@@ -14,15 +14,19 @@ $meta:
     - "has already been declared in a generated block"
   notes:
     - |
-      modules: can stand next to try, for and switch, as it stands next to
-      a call or an assign: the modules are those of the step, and the
-      steps inside it call them with m::.
+      modules: can stand next to try, for, switch and if, as it stands next
+      to a call or an assign: the modules are those of the step, and the
+      steps inside it call them with m::. A step inside that has modules of
+      its own calls both, its own first (nested: a for with a module, in a
+      try with another).
     - |
-      Since the Flownet CLI 1.38.1. Before, a module next to one of the
-      three was taken for a part of the step itself (imported twice in a
-      try, taken for the body of a for, for a branch of a switch), and the
-      build ended without naming the step. Next to steps, parallel,
-      pipeline and raise modules are still not read, and the build warns.
+      Since the Flownet CLI 1.38.1. Before, a module next to one of them
+      was taken for a part of the step itself (imported twice in a try,
+      taken for the body of a for, for a branch of a switch or an if), and
+      the build ended without naming the step; and a step with modules of
+      its own did not see those of the steps around it. Next to steps,
+      parallel, pipeline and raise modules are still not read, and the
+      build warns.
 
 $play:
   entry: library
@@ -31,6 +35,7 @@ $play:
         tried: 8
         looped: [2, 4, 6]
         chosen: 20
+        nested: 4
 
 main:
   steps:
@@ -76,8 +81,28 @@ main:
               assign:
                 - chosen: -1
 
+    - around:
+        modules:
+          double:
+            return: e::input * 2
+        try:
+          steps:
+            - inside:
+                modules:
+                  increase:
+                    return: e::input + 1
+                for:
+                  in: [1]
+                  as: n
+                  assign:
+                    - nested: e::await m::double(await m::increase(for::n))   # its own, and the one around
+        except:
+          assign:
+            - nested: -1
+
     - done:
         return:
           tried: v::tried
           looped: v::looped
           chosen: v::chosen
+          nested: v::nested
