@@ -1,0 +1,104 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - npm
+    - package
+    - commonjs
+    - cjs
+    - require
+    - library
+  queries:
+    - "Does a flow that calls an npm package work in a project built as CommonJS?"
+    - "callLib is not a function"
+    - "LibClass is not a constructor"
+    - "require() a flow package whose flow calls an ES module package"
+    - "How do I play the CommonJS library of a project?"
+    - "What is format: cjs in a play list?"
+  notes:
+    - |
+      A project that says features: project: format: cjs builds a CommonJS
+      library too (dist/default/cjs/index.cjs), for a program that takes
+      the package with require(). Its flows call packages as in any other
+      project: the package itself (call: npm:@fnet/yaml, its default), a
+      part of it by name (import: npm:dot-prop with call: getProperty), or
+      a class to make (from: npm:yocto-queue with import: default and
+      new:).
+    - |
+      Under the bun runtime the first and the third failed in that library
+      up to the Flownet CLI 1.37.0, with "callLib is not a function" and
+      "LibClass is not a constructor": a CommonJS build reads the default
+      of a package in Node's way, as the whole of what require() gives,
+      which for a package that is an ES module is { default }. The build
+      now takes the default out. The ES module library and the command
+      line program of the same project always ran.
+    - |
+      The list says format: cjs, so the player takes the CommonJS library
+      with require(), as such a program does; without it a list of
+      entry: library plays the ES module one.
+
+$play:
+  entry: library
+  format: cjs
+  steps:
+    - call: parse
+      with:
+        text: "drink: tea"
+    - returns:
+        drink: tea
+    - call: pick
+      with:
+        order:
+          drink:
+            size: large
+    - returns: large
+    - call: line
+    - returns: 2
+
+main:
+  steps:
+    - say:
+        return: Three flows that call packages; see the play list.
+
+# the package itself: its default export, a function
+parse:
+  params:
+    - text: "a: 1"
+  steps:
+    - read:
+        call: npm:@fnet/yaml
+        args:
+          content: v::text
+        result: doc
+    - done:
+        return: v::doc.parsed
+
+# a part of a package, by its name
+pick:
+  params:
+    - order: {}
+  steps:
+    - read:
+        import: npm:dot-prop
+        call: getProperty
+        args:
+          - v::order
+          - drink.size
+        result: size
+    - done:
+        return: v::size
+
+# a class that is the default export of a package
+line:
+  steps:
+    - make:
+        from: npm:yocto-queue
+        import: default
+        new: []
+        result: queue
+    - fill:
+        assign:
+          - first: e::v.queue.enqueue('latte')
+          - second: e::v.queue.enqueue('tea')
+    - done:
+        return: e::v.queue.size

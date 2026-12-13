@@ -11,6 +11,8 @@ features:
     tool:
       name: quote
       description: Prices an order at the café counter.
+  # call/09: the project as a CommonJS package too (dist/default/cjs/index.cjs).
+  t::call-09::s::project.format: cjs
   # The resources of the project itself (mcp/12): readme, input, flows, bpmn.
   t::mcp-12::s::cli.mcp:
     resources: true
@@ -112,6 +114,7 @@ t::call-05::flows: g::file://./fnet/call/05.yml
 t::call-06::flows: g::file://./fnet/call/06.yml
 t::call-07::flows: g::file://./fnet/call/07.yml
 t::call-08::flows: g::file://./fnet/call/08.yml
+t::call-09::flows: g::file://./fnet/call/09.yml
 
 t::params-01::flows: g::file://./fnet/params/01.yml
 t::params-02::flows: g::file://./fnet/params/02.yml
@@ -421,6 +424,7 @@ commands:
       - frun call-06
       - frun call-07
       - frun call-08
+      - frun call-09
       - frun params-01
       - frun params-02
       - frun parallel-01
@@ -637,6 +641,7 @@ commands:
       - frun call-06
       - frun call-07
       - frun call-08
+      - frun call-09
 
   params:
     usage: frun params
@@ -883,6 +888,7 @@ commands:
   call-06: frun base --category call --index 06
   call-07: frun base --category call --index 07
   call-08: frun base --category call --index 08
+  call-09: frun play --category call --index 09
 
   params-01: frun base --category params --index 01
   params-02: frun base --category params --index 02

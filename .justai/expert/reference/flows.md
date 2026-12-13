@@ -418,6 +418,9 @@ flow of the file has a name close to it, the message asks: `Did you mean the flo
 - `new` makes an object from the class that `import` names; `import: use:e::Set` takes a
   class that JavaScript knows by name. The value of `new` goes to the constructor. With
   `call` in the same step, `call` names a method of the new object (`call/08.yml`).
+- A class of a package: `from: npm:<package>` with `import: <name>`, or `import: default` for
+  the class the package gives by default, and `new:` (`call/09.yml`, which also plays the
+  three ways of calling a package in the CommonJS library of a project).
 - The numbers of `retry` (`attempts`, `delay`, `maxDelay`) and of `sleep` can be `e::`
   expressions (`retry/03.yml`).
 - Before 1.28.0 (fnetai/cli#37) these expressions were written into the program as HTML:

@@ -42,6 +42,7 @@ queries:
   - "play list"
   - "screen type click choose field progress there gone transition browser kept returns"
   - "entry: library"
+  - "format: cjs in a play list"
   - "entry: mcp"
   - "entry: a2a"
   - "tools call returns structured fails"
@@ -180,6 +181,7 @@ DIFFERS screen: Hello, Ada | Done
 | --- | --- | --- |
 | `app` (when nothing is said) | the page of the project, as its `index.html` starts it | a project with an `app` flow, or whose `main` is its page |
 | `library` | the flow as a library: its `main`, run with an element to draw in; with `call:` steps, the flows the list names, each run by its name (the list then does not start `main` by itself) | seeing what a flow **returns** (`returns:`) or fails with (`fails:`) |
+| `library` with `format: cjs` | the same, from the CommonJS library of the build (`dist/default/cjs/index.cjs`), taken with `require()` as a CommonJS program takes the package (since 1.38.0). Without it, or with `format: esm`, the ES module library. A build without that file cannot be played so, and the player says that the project file must say `features: project: format: cjs` | a project with `format: cjs` (`build-a-project-as-commonjs.md`, `call/09.yml`) |
 | `mcp` | the MCP server of the project: its command line program, started with `--cli-mode mcp` | the tools of a project as a client sees and calls them (below) |
 | `a2a` | the A2A agent of the project: its command line program, started with `--cli-mode a2a` | the skills of a project as another agent sees and asks them (below) |
 
