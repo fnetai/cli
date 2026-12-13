@@ -7,7 +7,7 @@ import nunjucks from "nunjucks";
 import cloneDeep from 'lodash.clonedeep';
 import isObject from 'isobject';
 // import createRedisClient from '../redisClient.js';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { treeLogger, bpmnLogger, isLogEnabled } from './logger.js';
 import { getProjectFileName } from '../utils/project-file.js';
 import { readProjectResources, fillProjectResources, warnProjectResourcesOnSdk1 } from './api/project-resources/index.js';
@@ -192,6 +192,7 @@ class Builder {
   #stepTemplateCache;
   #root;
   #buildId;
+  #typeIdsMet = new Map();
   #buildKey;
   #protocol;
 
@@ -846,6 +847,7 @@ class Builder {
 
   async initNodeTreeIndex({ root }) {
     const index = {};
+    this.#typeIdsMet.clear();
 
     root.indexKey = "/";
     for await (const child of root.childs) {
@@ -873,11 +875,27 @@ class Builder {
 
     node.codeKey = `B_${levels.join('_')}_${node.type}`;
     node.pathKey = `${levels.join('.')}`;
-    node.typeId = randomUUID();
+    node.typeId = this.typeIdOf(node.codeKey);
 
     for await (const child of node.childs) {
       await this.initNodeIndex({ node: child, index });
     }
+  }
+
+  /**
+   * The id of a step or a flow in the code a build writes. A step asks with it whether the step
+   * to go on with is one of its own (ParentTypeId against TypeId), so it only has to be the same
+   * within a build and of one step alone. It follows from the project and from the place of the
+   * step in the flows (its code key, which is also the name of its file): the same flows give
+   * the same ids, and so the same bytes, on every build (fnetai/cli#150). Written as a UUID, as
+   * the ids were before.
+   */
+  typeIdOf(codeKey) {
+    // A place is one step's. Should two ever meet in one, they still get ids of their own.
+    const met = this.#typeIdsMet.get(codeKey) || 0;
+    this.#typeIdsMet.set(codeKey, met + 1);
+    const hex = createHash('sha256').update(`${this.#atom?.doc?.name ?? ''}\n${codeKey}${met ? `\n${met}` : ''}`).digest('hex');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
   }
 
   async initNodeCalls({ root }) {

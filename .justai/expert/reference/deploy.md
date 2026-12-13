@@ -264,14 +264,21 @@ A version is published once and never changes. So:
 
   ```text
   @acme/hello 0.1.1 is there already, published 2026-12-12T20:07:20.427Z by the user of this
-  token, and a version never changes. If that was this deploy and its answer was lost, it is
-  published; if not, it is another content. Either way: set version: of the target 'atom' to
-  0.1.1, the highest there, and the next deploy publishes the one after.
+  token, with another content than this build, and a version never changes. Set version: of
+  the target 'atom' to 0.1.1, the highest there, and the next deploy publishes the one after.
   ```
 
-  The deploy cannot tell the two cases apart by itself: it builds again each time, and a build
-  is not the same bytes twice (a flow build never is, fnetai/cli#150), so a second try is
-  another archive to Atom.
+  (Up to 1.37.0 the message said `If that was this deploy and its answer was lost, it is
+  published; if not, it is another content.`: it could not tell.)
+
+  A deploy builds again each time. Since 1.38.0 the same files build to the same bytes, also
+  in a flow project (`does-the-same-project-build-to-the-same-bytes.md`), so a deploy that is
+  run again after its answer was lost sends the same content, and the Atom answers with the
+  version that is there: the deploy says `(it was there already, with the same content)` and
+  writes the version down. The message above is then left for a number that holds another
+  content: a deploy from elsewhere, or a build of other files, another tag or another CLI.
+  Before 1.38.0 a flow build was never the same bytes twice (fnetai/cli#150), so the second
+  try of a flow project always ended here.
 - **`dryRun: true`** does steps 1 to 4 and sends nothing: `Dry run: @acme/hello 0.1.1
   (fnet.node) would be published into ..., with an archive of 3671 bytes. Nothing was sent.`
 - **A python node** is not published yet: the archive is the JavaScript build, as it goes to
@@ -335,7 +342,7 @@ deployed a Node-RED flow and could not run. Remove the target or turn it off (en
 | the deploy stops and waits | it found no config file and asks for the token | answer, or write `.fnet/npm.fnet` |
 | `The target '<name>' (atom) does not know which Atom to publish into, or as whom` | no `.fnet/atom.fnet` with both `ATOM_URL` and `ATOM_TOKEN`, and not both in the environment | write the file, or set both variables |
 | `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |
-| `... is there already, published ..., and a version never changes` | the version beside the target is behind what the Atom holds: another deploy, or this one's earlier try whose answer was lost | set it to the highest version the message names |
+| `... is there already, published ..., with another content than this build, and a version never changes` | the version beside the target is behind what the Atom holds, and what is there is not this build: a deploy from elsewhere, or a build of other files, another tag or another CLI (the same build sent again is accepted, since 1.38.0 also for a flow project) | set it to the highest version the message names |
 | `The target '<name>' (atom) needs params.name` | no name, or one that is not `@scope/name` | write `params.name` |
 | `... cannot publish a python node yet` | the archive is the JavaScript build | publish the node with its own target (`pypi`) |
 | `Could not pack the build (bun pm pack): ...` | the packer failed; its last lines follow | read them |
@@ -359,6 +366,12 @@ node project (`fnode deploy`) and a flow project (`fnet deploy`) were published,
 version read back with its doc and its archive; a dry run, a deploy without an address, the
 next version, and a version behind what the Atom holds were seen. The address and the token
 came from the environment; the config file is read with `@fnet/config`, as for npm.
+
+The same publish sent again (1.38.0, against the same Atom): a flow project was deployed, the
+version beside its target was put back by hand, as after a lost answer, and the deploy was
+run again: the same digest, `(it was there already, with the same content)`, and the version
+written down. With one word of the flow changed and the version put back again, the deploy
+stopped with the message of a number that is taken.
 
 ## Related
 

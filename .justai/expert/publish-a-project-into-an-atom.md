@@ -42,6 +42,7 @@ queries:
   - "does not know which Atom to publish into, or as whom"
   - "The token may not publish"
   - "is there already, and a version never changes"
+  - "is there already, with another content than this build"
 ---
 
 # Publish a project into an Atom
@@ -128,9 +129,13 @@ written down.
 ## A version never changes
 
 A number is published once. Deploying again publishes the next one. When the version beside
-the target is behind what the Atom holds (a deploy from another machine, or an earlier try
-whose answer was lost), the deploy stops, says when that version was published and by whom,
-and names the highest version there; set the target's version to it.
+the target is behind what the Atom holds (a deploy from another machine), the deploy stops,
+says when that version was published and by whom, and names the highest version there; set
+the target's version to it.
+
+A deploy whose answer was lost is run again as it is: the same files build to the same bytes
+(since 1.38.0 also in a flow project), the Atom sees the same content and answers with the
+version that is there, and the deploy writes it down.
 
 A python node is not published this way yet.
 

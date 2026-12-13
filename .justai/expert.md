@@ -94,6 +94,7 @@ examples were run with the Flownet CLI 1.37.0, in projects made with `fnode crea
 | `what-is-the-workspace-folder.md` | the generated folder and its contents |
 | `what-is-the-workspace-folder-for.md` | its two jobs, and why it is apart from your files |
 | `is-it-safe-to-delete-the-workspace-folder.md` | why a delete loses nothing, what a rebuild restores |
+| `does-the-same-project-build-to-the-same-bytes.md` | reproducible builds: the same files give the same `dist/` and the same archive; what the ids in the generated code are |
 | `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
 | `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
