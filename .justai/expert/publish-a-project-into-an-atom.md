@@ -139,4 +139,10 @@ version that is there, and the deploy writes it down.
 
 A python node is not published this way yet.
 
+## Opening what was published
+
+A flow with form steps that was published opens in a browser at an address of the Atom, with
+nothing more deployed: a host of the Atom's gateway serves the folder `package/dist/app/esm`
+of the entry (`open-the-page-of-a-published-flow-at-an-address-of-an-atom.md`).
+
 Everything about the target: `reference/deploy.md`, "The atom target".
