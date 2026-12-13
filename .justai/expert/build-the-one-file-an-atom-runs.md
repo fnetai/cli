@@ -264,7 +264,7 @@ Working example: `fnet-reference/fnet/host/01.yml` (`frun host-01`).
 
 ## What was tried
 
-With the Flownet CLI on `main` after 1.38.1, bun 1.4.5, macOS, 2026-12-13:
+With the Flownet CLI 1.39.0 as it was built before its release, bun 1.4.5, macOS, 2026-12-13:
 
 | Project | The file | Seen |
 | --- | --- | --- |
