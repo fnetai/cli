@@ -172,8 +172,9 @@ tidy:
           older_than_days: v::older_than_days
 ```
 
-The params are the ones the trigger says. `due` names the firing, so a flow that must not do
-its work twice keeps the `due` it has done and compares. A function of a node gets the
+The params are the ones the trigger says. The trigger's `id` and its `due` name the firing,
+together (two triggers can be due at the same time), so a flow that must not do its work
+twice keeps both for what it has done, and compares. A function of a node gets the
 trigger in its second argument, `{ request, trigger, signal }`. A file built by 1.39.0 is
 fired as well; its flows cannot read the trigger.
 
