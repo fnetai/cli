@@ -12,7 +12,7 @@
         "@flownet/lib-parse-imports-js": "0.4.6",
         "@flownet/lib-parse-node-url": "^0.1.18",
         "@flownet/lib-render-templates-dir": "^0.1.19",
-        "@fnet/atom-registry": "^0.1.2",
+        "@fnet/atom-registry": "^0.1.3",
         "@fnet/auto-conda-env": "^0.2.4",
         "@fnet/config": "^0.2.33",
         "@fnet/files-to-gcs": "^0.3.12",
@@ -180,7 +180,7 @@
 
     "@fnet/args": ["@fnet/args@0.1.27", "", { "dependencies": { "@fnet/args": "^0.1", "ajv": "^8.17", "merge": "^2.1", "minimist": "^1.2" } }, "sha512-zFWodMyY3LONgq1cYAJecnU/fQSCdngR70f+LDVkbGQmYOkiNgz+/YfcQps72sD0YlMBNjR4Mzaqy1ef5ieh8A=="],
 
-    "@fnet/atom-registry": ["@fnet/atom-registry@0.1.2", "", { "dependencies": { "@fnet/args": "^0.1", "@modelcontextprotocol/server": "^2.4", "dot-prop": "^10" }, "bin": { "atom-registry": "dist/cli/esm/index.js" } }, "sha512-UvWs6N7JpknAp6R7l+QPNbLBy8WbbmGQdlDwGxzacmJKwM/Id4j+6hL1rnjX12tqSode1DOGlMF54JVd6KZFLA=="],
+    "@fnet/atom-registry": ["@fnet/atom-registry@0.1.3", "", { "dependencies": { "@fnet/args": "^0.1", "@modelcontextprotocol/server": "^2.4", "dot-prop": "^10" }, "bin": { "atom-registry": "dist/cli/esm/index.js" } }, "sha512-b7JxZsTtjrs7AQk5dUherXcoCi2P8TVzTU76Sdhn9w56qNnQiwhzwaFui0NIrmv5SQaKRgNuLf50UUUaZQ8gVg=="],
 
     "@fnet/auto-conda-env": ["@fnet/auto-conda-env@0.2.4", "", { "dependencies": { "@fnet/args": "^0.1", "@fnet/shell-flow": "^0.2", "nanoid": "^5.1", "semver": "^7.7" }, "bin": { "auto-conda-env": "dist/cli/esm/index.js" } }, "sha512-0RbSCPF8clbcEoXGxvk4DOwNbnf3QxG0tX5lBFW8bhqQMl7JTtdSNiooHKJdv8UjZBHDUt/nA47SkPhwns0Kbg=="],
 

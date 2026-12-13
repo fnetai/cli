@@ -229,9 +229,19 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   if (can?.publish !== true) throw new Error(`The token may not publish ${name} into ${url}. A new scope is made by a person or by a token that may make scopes; a token bound to a scope publishes there alone.`);
   // ... and, when the target asks that the Atom runs what is published: does the token name
   // flow.run? Whether its user is an administrator the Atom says when it is asked.
+  // An Atom says whether this token could let a version of the name run (can: runs, since
+  // fnetai/atom 92742d0); an older one does not, and then the token's own words are asked.
   if (asksToRun(asked)) {
-    const me = await ask('whoami', {});
-    if (!me?.token?.permissions?.includes('flow.run')) throw new Error(`The target '${target.name}' (atom) asks that ${url} runs what it publishes (params.runs, or an address with flow:), and its token does not name flow.run. That takes a token of an administrator of the Atom that names flow.run: whoever holds it can have the Atom run what they publish, as the account the Atom runs as. Nothing was packed or sent.`);
+    const could = can.runs ?? (await ask('whoami', {}))?.token?.permissions?.includes('flow.run');
+    if (could !== true) throw new Error(`The target '${target.name}' (atom) asks that ${url} runs what it publishes (params.runs, or an address with flow:), and ${can.runs === false ? 'the Atom says this token could not let a version of it run' : 'its token does not name flow.run'}. That takes a token of an administrator of the Atom that names flow.run and reaches the entry: whoever holds it can have the Atom run what they publish, as the account the Atom runs as. Nothing was packed or sent.`);
+  }
+  // ... and whether its gateway answers the hosts of the addresses (since 92742d0): a host it does
+  // not answer is refused when it is written, after the version is published.
+  for (const host of [...new Set(asked.addresses.map(one => one.at.split('/')[0].toLowerCase()))]) {
+    let lets;
+    try { lets = (await ask('host-lets', { name: host }))?.lets; }
+    catch (error) { if (error?.name === 'path.unknown') break; throw error; }
+    if (lets === false) throw new Error(`The target '${target.name}' (atom) names the host ${host}, and the gateway of ${url} answers no host of that name: its start settings say which names it answers (an Atom that answers this machine alone takes *.localhost). Nothing was packed or sent.`);
   }
 
   const binName = target.params.bin?.name || target.params.bin;
