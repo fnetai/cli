@@ -1,0 +1,91 @@
+---
+tags:
+  - flownet
+  - flow
+  - node
+  - cli-mode
+  - pipeline
+  - unix
+
+summary: |
+  Switch `features.cli.pipeline.enabled` on, build, and put `fnet cli --cli-mode pipeline`
+  between two programs: every line of its standard input is JSON, the params of one run, and
+  every result is printed as one line of JSON. `--pipeline-mode full` reads the whole input as
+  one value. A node (`fnode cli`) does the same with its function.
+
+queries:
+  # Questions
+  - "How do I use a flow in a Unix pipeline?"
+  - "How do I run a flow for every line of a file?"
+  - "Can a Flownet program read from standard input?"
+  - "What is --cli-mode pipeline?"
+  - "How do I pipe JSON lines through a node?"
+  - "Why does the pipeline mode print nothing?"
+
+  # Noun/keyword phrases
+  - "--cli-mode pipeline"
+  - "--pipeline-mode full"
+  - "--pipeline-format text"
+  - "features.cli.pipeline.enabled"
+  - "stdin to stdout"
+  - "JSON lines, jsonl, ndjson"
+
+  # Imperative/task forms
+  - "Pipe a file through a flow"
+  - "Process JSON lines with a flow"
+  - "Put a flow between cat and jq"
+
+  # Symptoms
+  - "Unknown CLI mode: pipeline"
+  - "The pipeline prints nothing for a file"
+  - "Error processing line"
+  - "The step names are printed among the results"
+---
+
+# Use a flow in a Unix pipeline
+
+Switch the mode on in the project file:
+
+```yaml
+# fnet.yml (fnode.yml for a node)
+features:
+  cli:
+    pipeline:
+      enabled: true
+```
+
+Build, and put the program between two others:
+
+```bash
+fnet build
+cat orders.jsonl | fnet cli --cli-mode pipeline | jq .price
+```
+
+```text
+# orders.jsonl                      # what the flow prints
+{"drink":"latte","count":2}         {"drink":"latte","price":9}
+{"drink":"tea"}                     {"drink":"tea","price":2.5}
+```
+
+Every line is one run: the line is JSON, the params of the flow, and the result is one line
+of JSON.
+
+- A line that is not JSON, or whose run fails, is said on the standard error
+  (`Error processing line: ...`), and the other lines go on.
+- The runs go side by side, so a result is printed when its run is done: with runs that take
+  different times, results can come in another order than their lines.
+- `--pipeline-mode full` reads the whole input as one JSON value and runs once.
+- `--pipeline-format text` takes a line as it is, as the param `data`.
+- Leave `print_steps` off in such a project: the steps are printed on the standard output,
+  among the results.
+
+Up to the Flownet CLI 1.37.0 the program ended as soon as its input ended, and a run that
+was still going then printed nothing: always for a flow that takes time, now and then for one
+that does not, when the input was a file or a short pipe. It now ends when the last run is
+done.
+
+## Related
+
+- `reference/program.md`, "In a pipeline"
+- `program/02.yml`
+- `serve-a-node-over-http.md`

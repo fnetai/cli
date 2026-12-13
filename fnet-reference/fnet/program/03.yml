@@ -1,0 +1,64 @@
+$meta:
+  subject: program
+  tags:
+    - cli
+    - cli-mode
+    - http
+    - api
+    - server
+  queries:
+    - "How do I serve a flow over HTTP?"
+    - "How do I turn a flow into an API?"
+    - "What is --cli-mode http for a flow project?"
+    - "Which URL does a flow answer on?"
+    - "How do I make the HTTP server of a flow listen on localhost only?"
+    - "features.cli.http.enabled"
+    - "--cli-host"
+  notes:
+    - |
+      The http mode: fnet cli --cli-mode http --cli-port 3000 serves the
+      flow at POST /<name of the project> (features: cli: http: path:
+      names another). The body is JSON, the params of main; the answer is
+      what the flow returned, as JSON. A flow that fails answers 500 with
+      { error: <message> }. Any other method is 405, any other path 404.
+    - |
+      The server answers every origin and has no sign-in: it is a plain
+      endpoint, to stand behind something that guards it. --cli-host
+      127.0.0.1 makes it listen on this machine alone (since the Flownet
+      CLI 1.38.0); without it it listens on every address, as before.
+    - |
+      Each request is a run of main with an engine of its own. The play
+      starts the program in this mode and asks it as a client does.
+
+$play:
+  entry: program
+  mode: http
+  port: 8791
+  steps:
+    - post: { drink: latte, count: 2 }
+    - status: 200
+    - returns: { drink: latte, price: 9 }
+    - post: { drink: matcha }
+    - status: 500
+    - returns: { error: The counter has no matcha }
+    - request: { method: GET }
+    - status: 405
+    - post: { drink: tea }
+      path: /elsewhere
+    - status: 404
+
+main:
+  params:
+    - drink: tea
+    - count: 1
+  steps:
+    - price:
+        assign:
+          - prices: { latte: 4.5, tea: 2.5 }
+    - known:
+        if::e::!(v.drink in v.prices):
+          raise: e::'The counter has no ' + v.drink
+    - done:
+        return:
+          drink: v::drink
+          price: e::v.prices[v.drink] * v.count

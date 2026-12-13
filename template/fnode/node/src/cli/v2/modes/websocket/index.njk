@@ -10,7 +10,9 @@ if (cliMode === 'websocket') {
   const port = args['cli-port'] || args.cli_port || 3000;
   const heartbeat = args['ws-heartbeat'] || args.ws_heartbeat || 30000; // 30 seconds default
   
-  const wss = new WebSocketServer({ port });
+  // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
+  const host = args['cli-host'] || args.cli_host;
+  const wss = new WebSocketServer({ port, ...(host ? { host } : {}) });
   
   // Store active connections
   const clients = new Set();

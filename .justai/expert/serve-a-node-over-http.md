@@ -67,6 +67,14 @@ curl -s -X POST localhost:3000/hello -H 'Content-Type: application/json' -d '{"n
 The path is the name of the project. The request body is the input object of your function;
 the response is what it returns.
 
+The server listens on every address of the machine. `--cli-host 127.0.0.1` makes it listen on
+this machine alone (since 1.38.0). It has no sign-in and answers pages of every origin: it is
+a plain endpoint, to stand behind something that guards it.
+
+A flow project is served the same way (`fnet cli --cli-mode http`); so are the `webhook`,
+`websocket` and `pipeline` modes of a node. Everything about the modes:
+`reference/program.md`.
+
 A mode that is not switched on is refused:
 
 ```text

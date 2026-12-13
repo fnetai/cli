@@ -360,7 +360,7 @@ The action is the key that says what the step is. A step has one action.
 | `try`, `except` | runs `except` when a step in `try` fails | `try/` |
 | `raise` | throws an error: a text is its message; an object gives `message` and what the error is called and carries (`name`, `code`, `status`) | `try/`, `try/11.yml` |
 | `retry` | runs the rest of the step again when it fails | `retry/` |
-| `schedule` | runs the rest of the step on a cron schedule | |
+| `schedule` | makes the rest of the step a task that runs by a cron; the flow goes on at once | `schedule/01.yml` |
 | `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `wait/` |
 | `form` | shows a form in the app and waits for it; see `reference/forms.md` | `form/` |
 | `modules` | defines small functions written as steps; the other steps call one through `m::<name>` when it has `export` | `modules/` |
@@ -409,6 +409,35 @@ goes the same way, because `main` is not a callable flow. The build says what it
 `created src/discont.js for call: discont, as no flow and no function has that name.` When a
 flow of the file has a name close to it, the message asks: `Did you mean the flow
 'discount'?` Before 1.28.0 the file appeared without a word.
+
+**`schedule`.**
+
+- `schedule: "*/5 * * * *"` is a cron of five fields (minute, hour, day, month, weekday), or
+  of six with the seconds first; `schedule: { cron, timezone, enabled }` is the long form
+  (`enabled: false` sets nothing, and the flow goes on).
+- The rest of the step is the task. The step is over when the task is set, not when it has
+  run: the flow goes on to its next step at once. The task runs in the same flow and reads
+  and sets its variables. A run of the task that fails is written on the standard error, and
+  the next run comes.
+- `next:` of the step is followed when the task is set. `return:` on the step is given by the
+  flow when the task is set (the flow ends there and its task stays), and what a run of the
+  task returns goes nowhere. `sleep:` on the step waits twice, once when the task is set and
+  once in each run, as before.
+- `print:` and `assert:` are the task's, said each time it runs. Up to 1.37.0 they were also
+  written into the step itself as they stood, not read as expressions: with `e::` or `v::`
+  the build failed, a plain text (`print: hello`) failed the run when the task was set, and
+  only a value that is JavaScript as it stands (`print: 1`) ran, once more when the task was
+  set. That extra time is gone.
+- The task lives as long as the program that runs the flow: a command line program with a
+  schedule does not end by itself. A run that is stopped (the `signal` the engine was given: a
+  cancelled call of a tool, a cancelled task) stops its tasks (since 1.38.0; before, each run
+  of the task then failed with `RUN_STOPPED`). A flow has no step that stops a task it set.
+  In a tool of the MCP server, a call of a 2026-07-28 client ends its signal when it
+  returns, so a task set in the call stops then; a 2025 client's does not. A schedule belongs
+  to a program that stays, not to a call.
+- The build adds the package `node-cron` to the project.
+
+Reference: `schedule/01.yml`.
 
 **`call: use:e::` and `new`.**
 

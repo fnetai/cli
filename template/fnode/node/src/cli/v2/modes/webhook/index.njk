@@ -107,7 +107,9 @@ if (cliMode === 'webhook') {
     });
   });
   
-  server.listen(port, () => {
+  // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
+  const host = args['cli-host'] || args.cli_host;
+  server.listen(port, ...(host ? [host] : []), () => {
     console.log(`Webhook server started on port ${port}`);
     console.log(`Webhook endpoint: ${webhookPath}`);
     if (webhookSecret) {

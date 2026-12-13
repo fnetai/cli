@@ -45,6 +45,8 @@ queries:
   - "format: cjs in a play list"
   - "entry: mcp"
   - "entry: a2a"
+  - "entry: program"
+  - "run prints lines complains exit post status send"
   - "tools call returns structured fails"
   - "server port args <tmp>"
   - "fnet play --no-build"
@@ -185,6 +187,7 @@ DIFFERS screen: Hello, Ada | Done
 | `library` with `format: cjs` | the same, from the CommonJS library of the build (`dist/default/cjs/index.cjs`), taken with `require()` as a CommonJS program takes the package (since 1.38.0). Without it, or with `format: esm`, the ES module library. A build without that file cannot be played so, and the player says that the project file must say `features: project: format: cjs` | a project with `format: cjs` (`build-a-project-as-commonjs.md`, `call/09.yml`) |
 | `mcp` | the MCP server of the project: its command line program, started with `--cli-mode mcp` | the tools of a project as a client sees and calls them (below) |
 | `a2a` | the A2A agent of the project: its command line program, started with `--cli-mode a2a` | the skills of a project as another agent sees and asks them (below) |
+| `program` | the command line program of the project: run with arguments and input, or started as its `http`, `webhook` or `websocket` server | what the program prints and ends with, and what its servers answer (below) |
 
 ## An MCP server
 
@@ -278,6 +281,73 @@ card, and sends JSON-RPC messages to it (A2A 1.0).
 | `answers: [{ size: large }, ...]` | the answers the last task was given, in order (its metadata) |
 | `artifact: <value>` | the artifact of the last task: the data of its part, or its text |
 | `refuses: { origin }` or `{ host }` | the agent refuses (403) a request from this page or host |
+
+## The command line program
+
+With `entry: program` the player uses the command line program of the project as a shell or a
+client does. There is no page and no DOM. Since 1.38.0.
+
+**Run to its end** (a list without `mode:`):
+
+```yaml
+$play:
+  entry: program
+  steps:
+    - run: [--name, Ada, --stdout-format, json]
+    - prints: { hello: Ada }
+    - exit: 0
+    - run: [--cli-mode, pipeline]
+      input: |
+        {"drink":"latte","count":2}
+        {"drink":"tea"}
+    - lines:
+        - { drink: latte, price: 9 }
+        - { drink: tea, price: 2.5 }
+```
+
+| Step | Does |
+| --- | --- |
+| `run: [--name, Ada]` | runs the program with these arguments, to its end (a list, or one text that is split at its spaces, quotes not read: write a value with a space as an item of a list); differs when it has not ended after the `timeout:` of the list (10 seconds) |
+| `input: ...` on a `run` step | what the program reads on its standard input |
+| `prints: <value>` | what the last run printed on its standard output: read as JSON when it is JSON, else the text |
+| `lines: [...]` | what it printed, line by line, each read as JSON when it is JSON; empty lines are left out |
+| `complains: "..."` | what it wrote on its standard error |
+| `exit: 0` | the code it ended with |
+
+**As a server** (`mode: http`, `webhook` or `websocket`): the program is started once with
+`--cli-mode <mode>`, on `127.0.0.1` and the `port:` of the list (8791 when none is said), and
+stopped when the list is over. `args:` on the list adds arguments.
+
+```yaml
+$play:
+  entry: program
+  mode: webhook
+  port: 8791
+  secret: counter-secret
+  steps:
+    - post: { event: order.paid, order: 42 }
+    - status: 200
+    - returns: { handled: order.paid, order: 42 }
+    - post: { event: order.paid, order: 43 }
+      signature: sha256=00
+    - status: 401
+```
+
+| Step | Does |
+| --- | --- |
+| `post: <body>` | `http`, `webhook`: sends the body (an object as JSON, a text as it is) with `POST` to the address of the mode (`/<name of the project>`, `/webhook`); `path:` on the step names another, `headers:` adds headers |
+| `request: { method, path, body, headers }` | any other request |
+| `status: 200` | the status of the last answer |
+| `returns: <value>` | the body of the last answer (or the last message of the socket), read as JSON when it is JSON |
+| `secret: ...` on the list | `webhook`: the program is started with this secret, and every body is signed with it as a sender signs it |
+| `signature: ...` on a `post` step | `webhook`: sends this signature in place of the right one; `none` sends none |
+| `send: <message>` | `websocket`: sends one message and waits for the next one the server sends |
+
+A list with `mode:` has no `run:` steps, and one without has no requests: the player says so.
+The steps of a flow that are printed (`print_steps`) are on the standard output of the
+program, so a project that looks at what its program prints leaves them off.
+
+Reference: `program/01.yml` to `program/05.yml`; the modes themselves: `reference/program.md`.
 
 ## A project whose page asks its own server
 

@@ -114,6 +114,38 @@
 //     - listChanged: true                      # the server said the list of resources changed
 //     - write: { file: ../notes/today.md, text: "..." }   # write a file (a resource may watch it)
 //
+// entry: program plays the command line program of the project, as a shell or a client uses
+// it. Without mode: each run: step runs it to its end:
+//
+//   entry: program
+//   steps:
+//     - run: [--name, Ada, --stdout-format, json]   # the arguments (a list, or one text)
+//     - prints: { hello: Ada }                 # what it printed, read as JSON when it is JSON
+//     - exit: 0                                # the code it ended with
+//     - run: [--cli-mode, pipeline]            # ... with what it reads on its standard input
+//       input: |
+//         {"name":"a"}
+//         {"name":"b"}
+//     - lines: [{ hello: a }, { hello: b }]    # what it printed, line by line
+//     - complains: "Error processing line: ..."  # what it wrote on its standard error
+//
+// With mode: http, webhook or websocket the program is started once as that server, on
+// 127.0.0.1 and the port: of the list (args: adds arguments; secret: is the secret of a
+// webhook, with which each body is signed):
+//
+//   entry: program
+//   mode: http
+//   port: 8791
+//   steps:
+//     - post: { name: Ada }                    # POST to the address of the mode (path: another)
+//     - status: 200
+//     - returns: { hello: Ada }                # the body of the answer, read as JSON
+//     - request: { method: GET }               # any other request
+//     - status: 405
+//     - post: { name: Ada }                    # mode: webhook: signature: none sends none,
+//       signature: sha256=00                   # signature: <text> sends that one
+//     - send: { name: Ada }                    # mode: websocket: one message; returns: its answer
+//
 // Without a name every list is played, each in a process of its own; with names, those.
 
 const LIBRARY = './dist/default/esm/index.js';
@@ -124,6 +156,8 @@ const APP = {% if atom.doc.features.app.enabled %}{{ atom.doc.features.app.outpu
 {# The same file the cli script of package.json starts. #}
 {# Which SDK builds the MCP server: 2 answers the 2025 and 2026-07-28 revisions. #}
 const MCP_PATH = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
+{# Where the http mode of the program answers: POST /<path>. #}
+const HTTP_PATH = {{ ('/' + (atom.doc.features.cli.http.path or atom.doc.name)) | dump | safe }};
 const MCP_SDK = {{ (atom.doc.features.cli.mcp.sdk or 0) if atom.doc.features.cli.mcp.enabled === true else 0 }};
 const PROGRAM = {% if atom.doc.features.cli.enabled %}{{ atom.doc.features.cli.output.file | dump | safe }}{% else %}null{% endif %};
 {% raw %}
@@ -134,6 +168,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join, relative, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { createHmac } from 'node:crypto';
 
 const self = fileURLToPath(import.meta.url);
 const lists = JSON.parse(readFileSync(fileURLToPath(new URL('./lists.json', import.meta.url)), 'utf8'));
@@ -622,6 +657,151 @@ if (play.entry === 'mcp') {
 
   console.log(failed ? `${failed} step(s) differ` : (unplayed ? 'Not every protocol could be played' : 'All steps as written'));
   process.exit(unplayed ? 2 : (failed ? 1 : 0));
+}
+
+// ── The program: the command line program of the project, as a shell or a client uses it ──
+if (play.entry === 'program') {
+  if (!PROGRAM) {
+    console.error('This list plays the command line program of the project, and the project has none (features: cli).');
+    process.exit(2);
+  }
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
+  const listTimeout = Number(play.timeout) > 0 ? Number(play.timeout) : 10;
+  const mode = play.mode === undefined ? undefined : String(play.mode);
+  if (mode !== undefined && !['http', 'webhook', 'websocket'].includes(mode)) {
+    console.error(`mode: ${mode} is not a server the player starts: http, webhook or websocket. A mode that ends by itself (pipeline, or none) is run with a run: step.`);
+    process.exit(2);
+  }
+  const port = Number(play.port) || 8791;
+  const base = `http://127.0.0.1:${port}`;
+  const secret = play.secret === undefined ? undefined : String(play.secret);
+  const more = (Array.isArray(play.args) ? play.args : []).map(String);
+
+  let failed = 0;
+  const report = (ok, line, detail) => {
+    console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
+    if (!ok) { failed += 1; console.log(`        ${detail}`); }
+  };
+  const valueOf = (text) => { try { return JSON.parse(text); } catch { return text; } };
+  const listOf = (said) => (Array.isArray(said) ? said.map(String) : String(said ?? '').split(/\s+/).filter(Boolean));
+
+  // run: the program with these arguments, to its end; input: is what it reads.
+  const runProgram = (given, input) => new Promise((done) => {
+    const child = spawn(process.execPath, [PROGRAM, ...given], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (chunk) => { out += chunk; });
+    child.stderr.on('data', (chunk) => { err += chunk; });
+    const timer = setTimeout(() => { child.kill(); done({ out, err, code: null, late: true }); }, listTimeout * 1000);
+    child.on('close', (code) => { clearTimeout(timer); done({ out, err, code }); });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input === undefined ? '' : String(input));
+  });
+
+  // A server mode: the program is started once, on 127.0.0.1 and the port of the list.
+  let server = null;
+  let socket = null;
+  if (mode) {
+    // Does something answer at the port? (A request that is closed again: the next one is
+    // not sent on its connection.)
+    const answers = () => fetch(base, { headers: { connection: 'close' } }).then((response) => response.arrayBuffer().then(() => true, () => true), () => false);
+    // The port must be free: what already answers there would be asked in place of the
+    // program (a server left from another run), and the list would say nothing of this build.
+    if (await answers()) {
+      console.error(`Something already answers at ${base}: the list cannot be played there. Stop it, or give the list another port:.`);
+      process.exit(2);
+    }
+    const started = [PROGRAM, '--cli-mode', mode, '--cli-port', String(port), '--cli-host', '127.0.0.1', ...(mode === 'webhook' && secret !== undefined ? ['--webhook-secret', secret] : []), ...more];
+    server = spawn(process.execPath, started, { stdio: ['ignore', 'ignore', 'inherit'] });
+    process.on('exit', () => { try { server.kill(); } catch {} });
+    // A program that ends (the mode is not switched on, the port is taken) is not waited for.
+    let ended = null;
+    server.on('exit', (code) => { ended = code ?? 1; });
+    const up = mode === 'websocket'
+      ? await until(() => ended !== null || new Promise((opened) => {
+          const tried = new WebSocket(`ws://127.0.0.1:${port}`);
+          tried.onopen = () => { socket = tried; opened(true); };
+          tried.onerror = () => opened(false);
+        }), 10000)
+      : await until(() => ended !== null || answers(), 10000);
+    if (!up || ended !== null) {
+      console.error(ended !== null
+        ? `The program (--cli-mode ${mode}) ended with ${ended} before it answered: see what it said above (a mode is switched on in the project file: features: cli: ${mode}: enabled: true).`
+        : `The program (--cli-mode ${mode}) did not answer at ${base}`);
+      try { server.kill(); } catch {}
+      process.exit(2);
+    }
+  }
+  // What the socket said, in order, and who waits for the next.
+  const heard = [];
+  let waiting = null;
+  if (socket) socket.onmessage = (message) => { heard.push(String(message.data)); waiting?.(); };
+
+  // The last run (out, err, code), the last answer of the server (status, text), the last
+  // message of the socket.
+  let last = null;
+  let answer = null;
+  let said = null;
+  for (const step of play.steps) {
+    if (step === null || typeof step !== 'object') {
+      report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "run: [--name, Ada]"');
+    } else if ('run' in step) {
+      if (mode) { report(false, `run: ${JSON.stringify(step.run)}`, `this list plays the program as a server (mode: ${mode}): a run: step belongs to a list without mode:`); continue; }
+      const given = listOf(step.run);
+      last = await runProgram(given, step.input);
+      report(!last.late, `run: ${given.join(' ') || '(no arguments)'}${step.input !== undefined ? ', with input' : ''}`, `the program had not ended after ${listTimeout} s (timeout: on the list)`);
+    } else if ('prints' in step) {
+      const value = last ? valueOf(last.out.trim()) : undefined;
+      report(!!last && isDeepStrictEqual(value, step.prints), `prints: ${JSON.stringify(step.prints)}`, last ? `it printed: ${JSON.stringify(value)}` : 'the program was not run');
+    } else if ('lines' in step) {
+      const lines = last ? last.out.split('\n').filter((line) => line.trim() !== '').map((line) => valueOf(line)) : undefined;
+      report(!!last && isDeepStrictEqual(lines, step.lines), `lines: ${JSON.stringify(step.lines)}`, last ? `it printed the lines: ${JSON.stringify(lines)}` : 'the program was not run');
+    } else if ('complains' in step) {
+      const text = last ? last.err.trim() : undefined;
+      report(!!last && text === step.complains, `complains: ${JSON.stringify(step.complains)}`, last ? `its standard error: ${JSON.stringify(text)}` : 'the program was not run');
+    } else if ('exit' in step) {
+      report(!!last && last.code === step.exit, `exit: ${step.exit}`, last ? `it ended with ${last.code}` : 'the program was not run');
+    } else if ('post' in step || 'request' in step) {
+      if (mode !== 'http' && mode !== 'webhook') { report(false, JSON.stringify(step), 'a request needs a list that says mode: http or mode: webhook'); continue; }
+      // post: a body, sent to the address of the mode; request: { method, path, body, headers }.
+      const asked = 'request' in step && step.request !== null && typeof step.request === 'object' ? step.request : {};
+      const body = 'post' in step ? step.post : asked.body;
+      const text = body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body));
+      const path = step.path || asked.path || (mode === 'http' ? HTTP_PATH : '/webhook');
+      const headers = { 'content-type': 'application/json', ...(asked.headers || {}), ...(step.headers || {}) };
+      // A webhook with a secret: the body is signed as its sender signs it (HMAC-SHA256);
+      // signature: on the step gives another one, none leaves it out.
+      if (mode === 'webhook' && step.signature !== 'none') {
+        if (step.signature !== undefined) headers['x-hub-signature-256'] = String(step.signature);
+        else if (secret !== undefined) headers['x-hub-signature-256'] = `sha256=${createHmac('sha256', secret).update(text ?? '').digest('hex')}`;
+      }
+      const method = asked.method || 'POST';
+      answer = await fetch(`${base}${path}`, { method, headers, ...(text !== undefined && method !== 'GET' ? { body: text } : {}) })
+        .then(async (response) => ({ status: response.status, text: await response.text() }), (error) => ({ error: error.message }));
+      report(!answer.error, `${method.toLowerCase() === 'post' ? 'post' : `request: ${method}`}: ${text ?? ''}${path !== (mode === 'http' ? HTTP_PATH : '/webhook') ? ` to ${path}` : ''}`, `the program did not answer: ${answer.error}`);
+    } else if ('status' in step) {
+      report(!!answer && answer.status === step.status, `status: ${step.status}`, answer ? `it answered ${answer.status ?? answer.error}` : 'nothing was asked');
+    } else if ('send' in step) {
+      if (mode !== 'websocket') { report(false, JSON.stringify(step), 'send: needs a list that says mode: websocket'); continue; }
+      const before = heard.length;
+      socket.send(typeof step.send === 'string' ? step.send : JSON.stringify(step.send));
+      await until(() => heard.length > before, listTimeout * 1000);
+      said = heard.length > before ? heard[heard.length - 1] : null;
+      report(said !== null, `send: ${JSON.stringify(step.send)}`, `the program had said nothing after ${listTimeout} s`);
+    } else if ('returns' in step) {
+      // What the last request or message gave, read as JSON.
+      const text = mode === 'websocket' ? said : answer?.text;
+      const value = typeof text === 'string' ? valueOf(text) : undefined;
+      report(typeof text === 'string' && isDeepStrictEqual(value, step.returns), `returns: ${JSON.stringify(step.returns)}`, typeof text === 'string' ? `it gave: ${JSON.stringify(value)}` : 'nothing was asked');
+    } else {
+      report(false, JSON.stringify(step), 'not a play step of entry: program: run (with input), prints, lines, complains, exit; with mode: http or webhook: post, request, status, returns; with mode: websocket: send, returns');
+    }
+  }
+
+  try { socket?.close(); } catch {}
+  server?.kill();
+  console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
+  process.exit(failed ? 1 : 0);
 }
 
 // ── An A2A agent: the program of the project, asked as another agent asks it ─────────────

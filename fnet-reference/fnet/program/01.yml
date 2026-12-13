@@ -1,0 +1,48 @@
+$meta:
+  subject: program
+  tags:
+    - cli
+    - program
+    - play
+    - exit-code
+    - stdout
+  queries:
+    - "How do I check what the command line program of a flow prints?"
+    - "What is entry: program in a play list?"
+    - "How do I test fnet cli with arguments?"
+    - "Which exit code does a flow that fails end with?"
+    - "How do I get the result of a flow as JSON on the command line?"
+  notes:
+    - |
+      The command line program of a project, played as a shell uses it: a
+      run: step runs it with arguments to its end, and the steps after it
+      say what it printed (prints:, read as JSON when it is JSON), what it
+      wrote on its standard error (complains:) and the code it ended with
+      (exit:).
+    - |
+      --stdout-format json prints the result as JSON, for a program that
+      reads it. A flow that fails ends with 1 and says its message on the
+      standard error.
+
+$play:
+  entry: program
+  steps:
+    - run: [--name, Ada, --stdout-format, json]
+    - prints: { hello: Ada }
+    - exit: 0
+    - run: --stdout-format json
+    - prints: { hello: world }
+    - run: [--name, ""]
+    - complains: Say a name
+    - exit: 1
+
+main:
+  params:
+    - name: world
+  steps:
+    - asked:
+        if::e::!v.name:
+          raise: Say a name
+    - greet:
+        return:
+          hello: v::name

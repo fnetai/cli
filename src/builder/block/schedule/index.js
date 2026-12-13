@@ -43,6 +43,14 @@ async function init({ node, initNode }) {
   // Extract child definition (everything except 'schedule')
   const { schedule, ...childDef } = node.definition;
 
+  // print: and assert: of the step are the task's, as the rest of the step is: the child has
+  // them and says them each time the task runs. Left on the step too, they were written into
+  // it as they stand, not read as expressions: with e:: the build failed, a plain text failed
+  // the run when the task was set, and only a value that is JavaScript as it stands ran, once
+  // more than the task did (fnetai/cli#153).
+  delete node.definition.print;
+  delete node.definition.assert;
+
   // Create child node from remaining properties
   const childNode = {
     name: `${node.name}_scheduled`,
