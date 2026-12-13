@@ -65,7 +65,10 @@ and a published package has it as its `bin`. It runs the flow named `cli`, or `m
 there is none (`reference/forms.md`, "The flows a project is entered through"); in a node
 project it runs the function.
 
-How it is reached is its **mode**: `--cli-mode <mode>`.
+## The modes of the program: `--cli-mode`
+
+The command line program of a project has these modes. A mode is how the program is reached,
+and `--cli-mode <mode>` chooses it:
 
 | Mode | Switched on by | The program |
 | --- | --- | --- |
