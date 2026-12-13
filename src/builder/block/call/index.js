@@ -60,7 +60,7 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
         transform.libExp = await transformExpression(`e::LIBRARY.${substr}`);
         // The member that is read first (use:e::format.bind(...) reads format): the step looks
         // for it where the package has it, its default or its named exports.
-        transform.libMember = /^[A-Za-z_$][\w$]*/.exec(substr)?.[0];
+        transform.libMember = /^[\p{ID_Start}_$][\p{ID_Continue}$]*/u.exec(substr)?.[0];
       }
     };
   }
