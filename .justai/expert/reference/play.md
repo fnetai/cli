@@ -307,7 +307,7 @@ $play:
 
 | Step | Does |
 | --- | --- |
-| `run: [--name, Ada]` | runs the program with these arguments, to its end (a list, or one text that is split at its spaces); differs when it has not ended after the `timeout:` of the list (10 seconds) |
+| `run: [--name, Ada]` | runs the program with these arguments, to its end (a list, or one text that is split at its spaces, quotes not read: write a value with a space as an item of a list); differs when it has not ended after the `timeout:` of the list (10 seconds) |
 | `input: ...` on a `run` step | what the program reads on its standard input |
 | `prints: <value>` | what the last run printed on its standard output: read as JSON when it is JSON, else the text |
 | `lines: [...]` | what it printed, line by line, each read as JSON when it is JSON; empty lines are left out |

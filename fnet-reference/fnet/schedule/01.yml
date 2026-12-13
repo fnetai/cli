@@ -30,7 +30,8 @@ $meta:
       schedule does not end by itself. A run that is stopped (the signal
       the engine was given) stops its tasks (since the Flownet CLI 1.38.0).
       print: and assert: of the step are the task's, said each time it
-      runs; up to 1.37.0 a print: on a schedule step failed the build.
+      runs; up to 1.37.0 a print: with an expression on a schedule step
+      failed the build, and one with a plain text failed the run.
     - |
       The play runs the flow as a library: it sets a task for every second,
       waits a little more than three seconds and says how often it ran.

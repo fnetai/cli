@@ -702,19 +702,33 @@ if (play.entry === 'program') {
   let server = null;
   let socket = null;
   if (mode) {
+    // Does something answer at the port? (A request that is closed again: the next one is
+    // not sent on its connection.)
+    const answers = () => fetch(base, { headers: { connection: 'close' } }).then((response) => response.arrayBuffer().then(() => true, () => true), () => false);
+    // The port must be free: what already answers there would be asked in place of the
+    // program (a server left from another run), and the list would say nothing of this build.
+    if (await answers()) {
+      console.error(`Something already answers at ${base}: the list cannot be played there. Stop it, or give the list another port:.`);
+      process.exit(2);
+    }
     const started = [PROGRAM, '--cli-mode', mode, '--cli-port', String(port), '--cli-host', '127.0.0.1', ...(mode === 'webhook' && secret !== undefined ? ['--webhook-secret', secret] : []), ...more];
     server = spawn(process.execPath, started, { stdio: ['ignore', 'ignore', 'inherit'] });
     process.on('exit', () => { try { server.kill(); } catch {} });
+    // A program that ends (the mode is not switched on, the port is taken) is not waited for.
+    let ended = null;
+    server.on('exit', (code) => { ended = code ?? 1; });
     const up = mode === 'websocket'
-      ? await until(() => new Promise((opened) => {
+      ? await until(() => ended !== null || new Promise((opened) => {
           const tried = new WebSocket(`ws://127.0.0.1:${port}`);
           tried.onopen = () => { socket = tried; opened(true); };
           tried.onerror = () => opened(false);
         }), 10000)
-      : await until(() => fetch(base).then(() => true, () => false), 10000);
-    if (!up) {
-      console.error(`The program (--cli-mode ${mode}) did not answer at ${base}`);
-      server.kill();
+      : await until(() => ended !== null || answers(), 10000);
+    if (!up || ended !== null) {
+      console.error(ended !== null
+        ? `The program (--cli-mode ${mode}) ended with ${ended} before it answered: see what it said above (a mode is switched on in the project file: features: cli: ${mode}: enabled: true).`
+        : `The program (--cli-mode ${mode}) did not answer at ${base}`);
+      try { server.kill(); } catch {}
       process.exit(2);
     }
   }

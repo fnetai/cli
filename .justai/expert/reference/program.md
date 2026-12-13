@@ -120,7 +120,8 @@ cat orders.jsonl | fnet cli --cli-mode pipeline | jq .price
 - The runs of the lines go side by side: a result is printed when its run is done, so results
   can come in another order than their lines when runs take different times.
 - The program ends when the input has ended and the last run is done. Up to 1.37.0 it ended
-  as soon as the input ended, so a run that took time printed nothing when the input was a
+  as soon as the input ended, and a run that was still going then printed nothing: always
+  for a flow that takes time, and now and then for one that does not, when the input was a
   file or a short pipe (fnetai/cli#153).
 - `print_steps` writes the steps on the standard output, among the results: leave it off in a
   project that is used in a pipeline.
@@ -188,8 +189,9 @@ are kept and now checked, and they are small on purpose:
 
 - **No sign-in.** `http` and `websocket` answer whoever reaches them, and `http` and `webhook`
   answer pages of every origin. Put them behind something that guards them, or on
-  `--cli-host 127.0.0.1`. The MCP server and the A2A agent of a project guard their Host and
-  Origin and listen on this machine alone when nothing is said.
+  `--cli-host 127.0.0.1`. (The MCP server and the A2A agent listen on every address too when
+  `--cli-host` is not said; on a loopback address they refuse other hosts and pages, which
+  these three do not.)
 - **They listen on every address when `--cli-host` is not said**, as they always did.
 - **The body is not checked against `input:`**: the run gets what was sent.
 - **One flow.** They run the flow of the program (`cli`, else `main`); the other flows of the

@@ -79,8 +79,10 @@ of JSON.
 - Leave `print_steps` off in such a project: the steps are printed on the standard output,
   among the results.
 
-Up to the Flownet CLI 1.37.0 the program ended as soon as its input ended, so a flow that
-takes time printed nothing for a file or a short pipe. It now ends when the last run is done.
+Up to the Flownet CLI 1.37.0 the program ended as soon as its input ended, and a run that
+was still going then printed nothing: always for a flow that takes time, now and then for one
+that does not, when the input was a file or a short pipe. It now ends when the last run is
+done.
 
 ## Related
 

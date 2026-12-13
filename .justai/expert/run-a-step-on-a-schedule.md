@@ -63,15 +63,18 @@ main:
   the seconds first (`"* * * * * *"` is every second). The long form adds a time zone and a
   switch: `schedule: { cron: "0 9 * * *", timezone: Europe/Istanbul, enabled: true }`.
 - **The flow does not wait.** The step is over when the task is set; `go-on` runs at once.
-- **The task runs in the same flow**: it reads and sets the variables of the flow. What it
-  returns goes nowhere. A run that fails is written on the standard error, and the next run
-  comes.
+- **The task runs in the same flow**: it reads and sets the variables of the flow. What a run
+  of it returns goes nowhere (a `return:` on the step is given by the flow when the task is
+  set). A run that fails is written on the standard error, and the next run comes.
 - **It lives as long as the program.** `fnet cli` with a schedule does not end by itself. A
   run that is stopped (a cancelled call of a tool, a cancelled task of a skill) stops its
-  tasks, since the Flownet CLI 1.38.0. A flow has no step that stops a task it set.
+  tasks, since the Flownet CLI 1.38.0. A flow has no step that stops a task it set. A
+  schedule belongs to a program that stays: in a tool of the MCP server, a call of a
+  2026-07-28 client stops the tasks it set when it returns.
 
-Up to 1.37.0 a `print:` or an `assert:` with an expression on a schedule step failed the
-build; they are the task's now, said each time it runs.
+`print:` and `assert:` on the step are the task's, said each time it runs. Up to 1.37.0 they
+were also written into the step as they stood: with an expression (`e::`) the build failed,
+and a plain text failed the run when the task was set.
 
 In the BPMN diagram the step is a sub-process that starts with a timer, and the timer has the
 cron (`get-a-bpmn-diagram-of-a-flow.md`).

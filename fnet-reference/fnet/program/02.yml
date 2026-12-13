@@ -32,8 +32,8 @@ $meta:
     - |
       The runs of the lines go side by side, and the program ends when the
       last of them is done. Up to the Flownet CLI 1.37.0 it ended as soon
-      as the input ended: a flow that takes time (this one waits) printed
-      nothing for a file or a short pipe.
+      as the input ended, and a run that was still going then (here every
+      one: the flow waits) printed nothing for a file or a short pipe.
 
 $play:
   entry: program

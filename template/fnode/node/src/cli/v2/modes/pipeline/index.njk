@@ -56,7 +56,8 @@ if (cliMode === 'pipeline') {
 
     rl.on('close', async () => {
       while (running.size > 0) await Promise.allSettled([...running]);
-      process.exit(0);
+      // Ends when what was printed is written: a slow reader of a pipe gets every line.
+      process.stdout.write('', () => process.exit(0));
     });
 
   } else if (pipelineMode === 'full') {
