@@ -18,6 +18,7 @@ import copyFeatures from './copy.js';
 import cssFeatures from './css.js';
 import hostFeatures from './host.js';
 import sourcemapFeatures from './sourcemap.js';
+import appIconFeatures from './app-icon.js';
 
 function findEntryFile({ dir, name = 'index' }) {
   let entryFile = path.resolve(dir, `./${name}.tsx`);
@@ -438,6 +439,8 @@ export default async function initFeatures(apiContext) {
   features.bpmn.per_flow = features.bpmn.per_flow === true; // Default: false
 
   cssFeatures(apiContext);
+  // Before copy: under the node runtime the icon of the page is one of the targets it copies.
+  appIconFeatures(apiContext);
   copyFeatures(apiContext);
   wasmFeatures(apiContext);
   terserFeatures(apiContext);

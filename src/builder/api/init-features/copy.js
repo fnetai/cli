@@ -72,6 +72,9 @@ export default function initCopyFeature(apiContext) {
   if (features.app?.enabled === true) {
     options.targets = options.targets || [];
     options.targets.push({ src: "./src/app/index.html", dest: features.app.dir });
+    // app.icon names a file of the project: it goes beside the page, as the page does
+    // (init-features/app-icon.js). Under the bun runtime build.js copies it with the page.
+    if (features.app_icon?.from) options.targets.push({ src: features.app_icon.from, dest: features.app.dir });
     if (!Reflect.has(features.app, "copy")) {
       if (!Reflect.has(features, "copy")) {
         features.copy = true;

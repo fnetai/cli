@@ -126,6 +126,10 @@ async function buildOutput(name, config) {
       if (fs.existsSync(htmlPath)) {
         const htmlContent = await Bun.file(htmlPath).text();
         await writeFile(join(outdir, 'index.html'), htmlContent);
+        {%- if atom.doc.features.app_icon.from %}
+        // app.icon: the file the page names as its icon goes beside it, under its own name.
+        fs.copyFileSync({{ atom.doc.features.app_icon.from | dump | safe }}, join(outdir, {{ atom.doc.features.app_icon.name | dump | safe }}));
+        {%- endif %}
       }
     } catch (err) {
       if (err.code !== 'ENOENT') {

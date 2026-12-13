@@ -29,6 +29,7 @@ queries:
   - "Does the next fnet deploy change what the address shows?"
   - "Why does my page get 405 when it sends to its API on an Atom address?"
   - "Does the page of a flow ask for a source map?"
+  - "How do I stop the page of a flow asking /favicon.ico on an Atom?"
 
   # Noun/keyword phrases
   - "package/dist/app/esm"
@@ -104,6 +105,7 @@ What a build writes into `dist/app/esm`:
 | `chunk-<hash>.js` | code the project loads later with `import()` | when the project does so (bun runtime) |
 | `<name>-<hash>.png`, `.svg`, ... | a picture a form of the project imports | when the project does so (bun runtime) |
 | `index.css` | a style sheet a form of the project imports; no page links it | a bun project that does not say `css: true` (with it the sheet is inside `index.js`: `bring-a-style-sheet-with-a-node.md`) |
+| `icon.svg`, `icon.png`, ... | the icon the page names, under the name of its file | when `features.app.icon` names a file of the project (since 1.42.0) |
 
 Every one is named by a relative path (`./index.js`, `./chunk-<hash>.js`, `./logo-<hash>.png`).
 The page names no host, no absolute path and no base, keeps no cookie and nothing in the
@@ -150,7 +152,10 @@ host, also when the page lies below an address.
 
 **The icon.** A browser asks `/favicon.ico` at the root of the host by itself, since the page
 names no icon; the gateway answers `404`, and the console of the browser shows one error for
-each visit. Nothing else comes of it.
+each visit. Nothing else comes of it. Since 1.42.0 the project can say `features.app.icon`: a
+file of the project is copied beside the page and asked at its relative address, under any
+host and path; `false` writes `<link rel="icon" href="data:,">`, and the browser stops asking
+(`give-the-page-of-a-project-an-icon.md`; tried from a static server, not from an Atom).
 
 ## What was tried
 
@@ -173,4 +178,5 @@ Not tried: Firefox and Safari, a browser with a window, an Atom behind TLS and a
 own, an address that is not public, and a project built with `features.app.format: iife`.
 
 Related: `publish-a-project-into-an-atom.md`, `reference/deploy.md` ("The atom target"),
-`reference/forms.md`, `say-whether-a-build-writes-source-maps.md`.
+`reference/forms.md`, `give-the-page-of-a-project-an-icon.md`,
+`say-whether-a-build-writes-source-maps.md`.

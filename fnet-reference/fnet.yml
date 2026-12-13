@@ -32,6 +32,8 @@ features:
   t::host-01::host: true
   # host/02: the same file, run by a time (a trigger) and not by a request.
   t::host-02::host: true
+  # form/40: the icon the page names (dist/app/esm/icon.svg beside index.html).
+  t::form-40::s::app.icon: ./src/assets/icon.svg
 
 t::return-01::flows: g::file://./fnet/return/01.yml
 t::return-02::flows: g::file://./fnet/return/02.yml
@@ -227,6 +229,7 @@ t::form-36::flows: g::file://./fnet/form/36.yml
 t::form-37::flows: g::file://./fnet/form/37.yml
 t::form-38::flows: g::file://./fnet/form/38.yml
 t::form-39::flows: g::file://./fnet/form/39.yml
+t::form-40::flows: g::file://./fnet/form/40.yml
 
 # The command line program of a project, played as a shell or a client uses it
 # (entry: program): its arguments and what it prints, and its pipeline, http, webhook and
@@ -550,6 +553,7 @@ commands:
       - frun form-37
       - frun form-38
       - frun form-39
+      - frun form-40
       - frun mcp
       - frun a2a
       - frun program
@@ -810,6 +814,7 @@ commands:
       - frun form-37
       - frun form-38
       - frun form-39
+      - frun form-40
 
   mcp:
     usage: frun mcp
@@ -1051,6 +1056,7 @@ commands:
   form-37: frun play --category form --index 37
   form-38: frun play --category form --index 38
   form-39: frun play --category form --index 39
+  form-40: frun play --category form --index 40
 
   mcp-01: frun play --category mcp --index 01
   mcp-02: frun play --category mcp --index 02

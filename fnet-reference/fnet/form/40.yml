@@ -1,0 +1,58 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - app
+    - icon
+    - favicon
+    - page
+    - features
+  queries:
+    - "How do I give the page of a flow an icon?"
+    - "Why does my page ask for /favicon.ico and get 404?"
+    - "How do I stop the browser asking /favicon.ico?"
+    - "features: app: icon"
+    - "app.icon: ./src/assets/icon.svg"
+    - "favicon.ico 404 on the page of a flow"
+  notes:
+    - |
+      The page of a build names no icon unless the project says one, so a
+      browser asks /favicon.ico at the root of the host. Since 1.42.0 the
+      project file can name it: app.icon under features. This example says
+      it in fnet.yml for its tag (t::form-40::s::app.icon:
+      ./src/assets/icon.svg).
+    - |
+      A file of the project is copied beside the page (dist/app/esm/icon.svg)
+      and the page names it with a relative address, so it is found under
+      any host and path:
+      <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+      An address (https://..., data:...) is named as written. false or none
+      writes href="data:,": the page has no icon, and the browser stops
+      asking /favicon.ico. Without the key the page is as it was.
+    - |
+      The play below cannot see a tab of a browser, so it plays the form
+      only. What the example shows is in the build: index.html with the
+      link and icon.svg beside it in .workspace/dist/app/esm. Open the
+      page with fnet app to see the icon in the tab.
+
+$play:
+  steps:
+    - screen: "A page with an icon | The tab shows the icon of the project. | Next"
+    - click: Next
+    - screen: "Done | No button here: the flow waits."
+
+main:
+  steps:
+    - first:
+        form: npm:@fnet/form-dialog
+        props:
+          title: A page with an icon
+          description: The tab shows the icon of the project.
+          controls:
+            - title: Next
+
+    - last:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Done
+          description: "No button here: the flow waits."
