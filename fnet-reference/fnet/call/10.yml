@@ -1,0 +1,76 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - new
+    - class
+    - npm
+    - package
+    - import
+  queries:
+    - "How do I make an object from a class of an npm package in a flow?"
+    - "How do I use a class of my own in a flow?"
+    - "import with new in a flow"
+    - "How do I call a method of an object a flow made?"
+    - "new: next to call: npm:"
+    - "LibClass is not a constructor"
+    - "Cannot instantiate: unsupported lib type"
+  notes:
+    - |
+      new: makes an object from a class, and import: names the class: a
+      class JavaScript knows (import: use:e::Set, call/08), the class a
+      package gives by default (import: npm:yocto-queue), a class in a
+      file of src/ (import: tally, the default export of src/tally.js), or
+      a named class of a package (from: npm:<package> with import: <name>).
+      What follows new: goes to the constructor.
+    - |
+      call: next to new: names a method of the new object, and args: are
+      what the method gets. result: is then what the method gave; without
+      call: it is the object itself.
+    - |
+      Since the Flownet CLI 1.38.1. Before, import: with a package or a
+      file and new: was written as an import of no name (the build ended
+      with "Building workflow failed! undefined") or of the name of the
+      method (the bundler found no such export). call: npm:<package> next
+      to new: cannot mean anything (call: is a method there): the build
+      says so and names this form.
+
+$play:
+  entry: library
+  steps:
+    - returns:
+        waiting: 2
+        total: 7
+        kind: object
+
+main:
+  steps:
+    - line:
+        import: npm:yocto-queue   # the class the package gives by default
+        new: []
+        result: queue             # the object itself
+
+    - fill:
+        assign:
+          - first: e::v.queue.enqueue('latte')
+          - second: e::v.queue.enqueue('tea')
+
+    - count:
+        import: tally             # src/tally.js, its default export
+        new:
+          - 5                     # the constructor gets this
+        call: add                 # a method of the new object
+        args:
+          - 2
+        result: total             # what the method gave: 7
+
+    - when:
+        import: use:e::Date
+        new: []
+        result: now
+
+    - done:
+        return:
+          waiting: e::v.queue.size
+          total: v::total
+          kind: e::typeof v.now

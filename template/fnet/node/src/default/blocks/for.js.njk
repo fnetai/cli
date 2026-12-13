@@ -4,21 +4,28 @@
 
 {% import "src/default/types/block.js.njk" as block with context %}
 
+{# The children that are the step's own (its try and except, its body, its branches): not its
+   modules, which block.header imports and block.definition sets up. A module among them was
+   imported a second time, or taken for the body or a branch, and the step could not be built
+   (fnetai/cli#160). #}
+{% set own = [] %}
+{% for child in childs %}{% if child.module !== true %}{% set _ = own.push(child) %}{% endif %}{% endfor %}
+
 {% call block.header() %}
-  {% if childs.length %}
-    {% if not childs[0].definition.dynamic %}
-      // FIRST CHILD: {{childs[0].indexKey}}
-      import {{childs[0].codeKey}} from "./{{childs[0].codeKey}}.js";
+  {% if own.length %}
+    {% if not own[0].definition.dynamic %}
+      // FIRST CHILD: {{own[0].indexKey}}
+      import {{own[0].codeKey}} from "./{{own[0].codeKey}}.js";
     {% endif %}
   {% endif%}
 {% endcall %}
 
 {% call block.definition() %}
 
-  {% if childs.length %}
-    {% if childs[0].definition.dynamic %}
-      // FIRST CHILD: {{childs[0].indexKey}}
-      const { default: {{childs[0].codeKey}} } = await import("./{{childs[0].codeKey}}.js");
+  {% if own.length %}
+    {% if own[0].definition.dynamic %}
+      // FIRST CHILD: {{own[0].indexKey}}
+      const { default: {{own[0].codeKey}} } = await import("./{{own[0].codeKey}}.js");
     {% endif %}
   {% endif%}
 
@@ -38,12 +45,12 @@
     // Create new context with updated for
     const loopContext = { ...c, for: forProxy };
 
-    {% if childs.length %}
+    {% if own.length %}
       {% if workflow.definition.features and workflow.definition.features.back === true %}
       {# Each pass is a list of its own: the way back does not lead into an earlier pass. #}
       const run={};
       {% endif %}
-      let current= new {{childs[0].codeKey}}({ parent:_this, engine, flow, caller:loopContext{% if workflow.definition.features and workflow.definition.features.back === true %}, run{% endif %}  });
+      let current= new {{own[0].codeKey}}({ parent:_this, engine, flow, caller:loopContext{% if workflow.definition.features and workflow.definition.features.back === true %}, run{% endif %}  });
       let currentArgs=args;
 
       do {

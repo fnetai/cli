@@ -22,7 +22,14 @@ const c={
   reject,
   args,
   get form(){return form||caller?.form},
+  {% if hasModules %}
+  {# The modules of this step, and behind them those of the steps around it: a step inside
+     a step with modules (a try in a for, a module with modules of its own) calls both, its own
+     first. Before, its own hid the others (fnetai/cli#160). #}
+  get module(){ const around=caller?.module; return around ? Object.assign(Object.create(around), m) : m; },
+  {% else %}
   get module(){return m||caller?.module},
+  {% endif %}
   get for(){
     // Proxy pattern for nested loop variable resolution with closure semantics
     // Inner loops shadow outer loops, but parent scope is accessible via fallback

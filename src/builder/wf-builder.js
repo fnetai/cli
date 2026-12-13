@@ -2378,17 +2378,56 @@ class Builder {
     fs.writeFileSync(filePath, templateRender, 'utf8');
   }
 
-  async runPrettifier() {
+  /**
+   * The step whose code cannot be read as JavaScript, when a reader of the generated code
+   * failed without saying which file it was (a name declared twice is one such case, which
+   * the formatter lets pass): each file of a step is read alone. Undefined when all can be.
+   */
+  async unreadStepOf() {
     const projectDir = this.#context.projectDir;
+    for (const node of Object.values(this.#root?.context?.index || {})) {
+      const isFlow = node.type === 'workflow' || node.type === 'subworkflow';
+      const file = node.context?.filePath || (isFlow ? path.resolve(projectDir, `src/default/${node.codeKey}.js`) : undefined);
+      if (!file || !fs.existsSync(file)) continue;
+      let reason;
+      try {
+        // bun's own parser says what is wrong; under node the parser of the imports is asked.
+        if (typeof Bun !== 'undefined') new Bun.Transpiler({ loader: 'js' }).scan(fs.readFileSync(file, 'utf8'));
+        else await fnetParseImports({ file, recursive: false, verbose: false });
+      }
+      catch (error) {
+        reason = String(error?.message || error).split('\n')[0];
+        // The parser of the imports fails on its own way out and hides what it found.
+        if (/buildError/.test(reason)) reason = 'it cannot be parsed (often a name that is declared twice)';
+      }
+      if (reason === undefined) continue;
+      return `${isFlow ? 'The flow' : 'Step'} ${node.indexKey} (${node.type}) could not be written as JavaScript: ${reason} (.workspace/${path.relative(projectDir, file).split(path.sep).join('/')}).`
+        + `\nThe step has a form the build does not read, or the build wrote it wrongly. If the step looks right to you, report it with the step: https://github.com/fnetai/cli/issues`;
+    }
+    return undefined;
+  }
 
-    if (which('bun')) {
-      const result = await fnetShellJs(`bunx prettier --write .`, { cwd: path.resolve(projectDir, "src") });
-      if (result.code !== 0) throw new Error(result.stderr);
-    }
-    else {
-      const result = await fnetShellJs(`npx prettier --write .`, { cwd: path.resolve(projectDir, "src") });
-      if (result.code !== 0) throw new Error(result.stderr);
-    }
+  /**
+   * What to say when the formatter cannot read the code the build wrote: the step it was written
+   * for, what is wrong, and the line. The formatter is the first to parse the generated code, so
+   * it is where a form of a step the templates do not read shows (fnetai/cli#160). Before, the
+   * build ended with "Building workflow failed! undefined".
+   */
+  unwrittenStepOf(said) {
+    // [error] default/blocks/B_0_0_new.js: SyntaxError: Unexpected token, expected "," (39:24)
+    const first = said.split('\n').map(line => /^\[error\] (.+?): (\w*Error): (.+?)(?: \((\d+):(\d+)\))?$/.exec(line.trim())).find(Boolean);
+    if (!first) return undefined;
+    const [, file, , reason, line] = first;
+    // [error] > 39 |           import {  as LIBRARY } from "yocto-queue";
+    const marked = said.split('\n').map(one => /^\[error\]\s*>\s*\d+ \|(.*)$/.exec(one)).find(Boolean)?.[1]?.trim();
+    const base = path.basename(file);
+    const node = Object.values(this.#root?.context?.index || {}).find(one => `${one.codeKey}.js` === base);
+    const where = node
+      ? `${node.type === 'workflow' || node.type === 'subworkflow' ? 'The flow' : 'Step'} ${node.indexKey} (${node.type})`
+      : `The file ${file} of the build`;
+    return `${where} could not be written as JavaScript: ${reason}${line ? `, at line ${line} of .workspace/${file}` : ''}.`
+      + (marked ? `\n    ${marked}` : '')
+      + `\nThe step has a form the build does not read, or the build wrote it wrongly. If the step looks right to you, report it with the step: https://github.com/fnetai/cli/issues`;
   }
 
   async deploy() {
@@ -2529,9 +2568,18 @@ class Builder {
         else
           await createRollup(this.#apiContext);
 
-        await createPackageJson(this.#apiContext);
+        // The first to read the code the build wrote: a file that is not JavaScript fails here,
+        // with what the parser says and no word of which file. Say the step it was written for.
+        await createPackageJson(this.#apiContext).catch(async (error) => {
+          const step = await this.unreadStepOf();
+          throw step ? new Error(step, { cause: error }) : error;
+        });
 
-        await formatFiles(this.#apiContext);
+        // A file the formatter cannot read is a step the build could not write: say which.
+        await formatFiles(this.#apiContext).catch((error) => {
+          const step = typeof error?.formatter === 'string' ? this.unwrittenStepOf(error.formatter) : undefined;
+          throw step ? new Error(step, { cause: error }) : error;
+        });
 
         await createDts(this.#apiContext);
 

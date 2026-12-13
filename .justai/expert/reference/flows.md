@@ -444,9 +444,17 @@ Reference: `schedule/01.yml`.
 - What follows `use:e::` is a JavaScript expression that gives a function: a name
   (`use:e::Math.max`, `call/01.yml`) or a function written in place
   (`use:e::(ms => new Promise(done => setTimeout(done, ms)))`, `call/07.yml`).
-- `new` makes an object from the class that `import` names; `import: use:e::Set` takes a
-  class that JavaScript knows by name. The value of `new` goes to the constructor. With
-  `call` in the same step, `call` names a method of the new object (`call/08.yml`).
+- `new` makes an object from the class that `import` names. The value of `new` goes to the
+  constructor. With `call` in the same step, `call` names a method of the new object
+  (`call/08.yml`). `import` names:
+  - a class that JavaScript knows by name: `import: use:e::Set`;
+  - the class a package gives by default: `import: npm:yocto-queue`;
+  - the class a file of `src/` gives by default: `import: tally` (`src/tally.js`);
+  - a named class of a package: `from: npm:<package>` with `import: <name>`.
+
+  The second and the third since 1.38.1 (`call/10.yml`); before, the build wrote an import
+  of no name, or of the name of the method, and stopped. `call: npm:<package>` next to `new:`
+  is no form (`call:` is a method there): the build stops and names the form that is meant.
 - A class of a package: `from: npm:<package>` with `import: <name>`, or `import: default` for
   the class the package gives by default, and `new:` (`call/09.yml`, which also plays the
   three ways of calling a package in the CommonJS library of a project).
@@ -496,8 +504,12 @@ Reference: `schedule/01.yml`.
   - `signal`, `wait` and `next` work next to any action: a `steps` group or a shorthand key
     such as `fetch` does its work, then signals, waits or jumps (`steps/07.yml`,
     `wait/02.yml`, `next/07.yml`);
-  - `modules` can sit on a step with another action, but not next to `steps`, `parallel`,
-    `pipeline` or `raise`: there the modules are not read, and the build warns.
+  - `modules` can sit on a step with another action, also next to `try`, `for`, `switch`
+    and `if` (since 1.38.1, `modules/04.yml`; before, the build of such a step stopped
+    without naming it), but not next to `steps`, `parallel`, `pipeline` or `raise`: there
+    the modules are not read, and the build warns. A step inside calls the modules of the
+    steps around it as well as its own, its own first (since 1.38.1; before, a step with
+    modules of its own did not see those around it).
 - Before 1.28.0 (fnetai/cli#18):
   - the step without an action failed with `Undefined step type.`, which did not name it;
   - the second action was dropped without a warning;
@@ -928,6 +940,7 @@ it: `/main/load/read`.
 | `step ... has an assign item with more than one key` | two variables under one `- ` | one variable per item |
 | `step ... has an assign that is not a list` | `assign:` as a map | write `- name: value` items |
 | `step ... has modules next to 'steps'` | modules on a step that does not read them | define them in a step of their own |
+| `step ... has new: next to call: use:e::Map` | with `new:`, `call:` names a method of the new object, not the class; the step builds and fails when it runs | `import: use:e::Map` with `new:`, and `call: <method>` for a method of it |
 | `step ... has next: "x", but no step with that name can be reached` | a `next` to a name outside its reach | name a step of the same list or of a containing one, or use `next: end` |
 | `step ... has next: "end". That ends the path at this step; it does not go to the step named "end"` | `next: end` (or `stop`, `none`) where a step within reach has that name | give the step another name and name it in `next` (`next/08.yml`) |
 | `created src/x.js for call: x` | a call to a name that is no flow and no function | fill in the function, or correct the flow name |
@@ -943,6 +956,8 @@ it: `/main/load/read`.
 | `The flows file has no 'main' flow` | `main` is missing; `cli` and `app` do not replace it |
 | `<file>: <YAML error> at line N, column M` | the file is not valid YAML. `Invalid escape sequence \d`: in a double-quoted value write `\\d`, or use single quotes or no quotes |
 | `Flows file not found: ...` | the `--flow` file does not exist |
+| `Step ... has new: next to call: npm:<package>` | with `new:`, `call:` names a method of the new object, and `import:` names the class. Write `import: npm:<package>` (the class it gives by default), or `from: npm:<package>` with `import: <name>` |
+| `Step /main/x (call) could not be written as JavaScript: <reason>` | the step has a form the build does not read, or the build wrote it wrongly: the code it wrote for the step is not JavaScript. The message names the step, what the parser said and the file under `.workspace/`; when the formatter found it, also the line and its text. Compare the step with the forms of its action in this reference; if it is one of them, report it (since 1.38.1; before, `Building workflow failed! undefined` or an error of the parser that named no step, fnetai/cli#160) |
 | `fnet.yml file not found in current directory.` | the build was started outside a flow project |
 
 Before 1.28.0 (fnetai/cli#18) none of the warnings existed except the one for `next`, and the
