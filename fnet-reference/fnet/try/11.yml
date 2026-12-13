@@ -1,0 +1,107 @@
+$meta:
+  subject: try
+  tags:
+    - error-handling
+    - raise
+    - error-name
+    - error-code
+    - except
+  queries:
+    - "How do I give an error a name in a flow?"
+    - "Can raise set the name or the code of an error?"
+    - "raise with name, code and status"
+    - "How does except tell which error it caught?"
+    - "How do I raise the error I caught again?"
+    - "Does raise e::error keep the name of the error?"
+    - "error.name in except"
+  notes:
+    - |
+      raise takes a text, the message of the error, or an object: message,
+      and what the error is called and carries besides it: name, code,
+      status. A caller tells failures apart by these and not by the wording
+      of the message: an except reads error.name and error.code, a program
+      that runs the flow catches an error with that name, and a client of
+      the MCP server or the A2A agent of the project finds them beside the
+      message (mcp/16, a2a/07).
+    - |
+      raise: e::error in an except raises the error that was caught again,
+      with its name, code and status. Since the Flownet CLI 1.38.0; before,
+      raise read only the message, and an error raised again was a plain
+      Error.
+    - |
+      The play runs the flows as a program does (entry: library). fails: is
+      the message; error: is what the error says of itself besides it
+      (null: nothing, a plain Error).
+
+$play:
+  entry: library
+  steps:
+    - call: order
+      with: { drink: matcha }
+    - fails: The counter has no matcha
+    - error: { name: drink.unknown, code: NOT_ON_MENU, status: 404 }
+    - call: order
+    - fails: Say which drink
+    - error: null
+    - call: offer
+      with: { drink: matcha }
+    - returns: { caught: drink.unknown, code: NOT_ON_MENU, instead: tea }
+    - call: insist
+      with: { drink: matcha }
+    - fails: The counter has no matcha
+    - error: { name: drink.unknown, code: NOT_ON_MENU, status: 404 }
+
+main:
+  steps:
+    - say:
+        return: Three flows around one that fails by name; see the play list.
+
+order:
+  params:
+    - drink: ""
+  steps:
+    - asked:
+        if::e::!v.drink:
+          raise: Say which drink            # a text: the message of a plain Error
+
+    - known:
+        if::e::!['latte', 'tea'].includes(v.drink):
+          raise:
+            name: drink.unknown             # what the error is called
+            code: NOT_ON_MENU               # what it carries besides
+            status: 404
+            message: e::'The counter has no ' + v.drink
+
+    - done:
+        return: e::'One ' + v.drink
+
+# tells the failure by its name, not by its wording
+offer:
+  params:
+    - drink: ""
+  steps:
+    - try-it:
+        try:
+          call: order
+          args:
+            drink: v::drink
+          return: e::result?.value
+        except:
+          return:
+            caught: e::error.name
+            code: e::error.code
+            instead: tea
+
+# raises what it caught again, as it is
+insist:
+  params:
+    - drink: ""
+  steps:
+    - try-it:
+        try:
+          call: order
+          args:
+            drink: v::drink
+          return: e::result?.value
+        except:
+          raise: e::error

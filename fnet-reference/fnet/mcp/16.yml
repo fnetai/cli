@@ -1,0 +1,88 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - error
+    - error-name
+    - raise
+    - _meta
+  queries:
+    - "How does an MCP client tell which error a tool failed with?"
+    - "Does a failed MCP tool say the name of the error?"
+    - "What is ai.flownet/error in the _meta of a tool result?"
+    - "How do I give the error of an MCP tool a code?"
+    - "An agent has to act on which failure it was, not on the wording"
+  notes:
+    - |
+      A tool that fails answers with a result marked as an error, and its
+      text is "Error: " and the message, as always. What the error says of
+      itself besides the message goes with it in the _meta of the result,
+      under ai.flownet/error: its name (when it has one of its own, not the
+      plain Error), its code and its status. So a client that has to act on
+      which failure it was (try again, ask the person, raise a version) does
+      not read the wording.
+    - |
+      A flow names its error in raise (name:, code:, status:, try/11). An
+      error a function throws keeps the name it has: JSON.parse fails with a
+      SyntaxError. A plain Error says nothing of itself, and its result has
+      no _meta.
+    - |
+      Since the Flownet CLI 1.38.0. The text of a failure did not change.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [order, read]
+    - call: order
+      with: { drink: tea }
+    - returns: One tea
+    - call: order
+      with: { drink: matcha }
+    - fails: "Error: The counter has no matcha"
+    - error: { name: drink.unknown, code: NOT_ON_MENU, status: 404 }
+    - call: order
+      with: { drink: "" }
+    - fails: "Error: Say which drink"
+    - error: null
+    - call: read
+      with: { text: not json }
+    - error: { name: SyntaxError }
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its MCP server (fnet cli --cli-mode mcp).
+
+order:
+  tool: Takes an order for one drink.
+  params:
+    - drink: ""
+  steps:
+    - asked:
+        if::e::!v.drink:
+          raise: Say which drink
+
+    - known:
+        if::e::!['latte', 'tea'].includes(v.drink):
+          raise:
+            name: drink.unknown
+            code: NOT_ON_MENU
+            status: 404
+            message: e::'The counter has no ' + v.drink
+
+    - done:
+        return: e::'One ' + v.drink
+
+read:
+  tool: Reads an order written as JSON.
+  params:
+    - text: "{}"
+  steps:
+    - parse:
+        call: use:e::JSON.parse
+        args:
+          - v::text
+        result: parsed
+    - done:
+        return: v::parsed

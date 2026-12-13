@@ -147,6 +147,7 @@ t::try-07::flows: g::file://./fnet/try/07.yml
 t::try-08::flows: g::file://./fnet/try/08.yml
 t::try-09::flows: g::file://./fnet/try/09.yml
 t::try-10::flows: g::file://./fnet/try/10.yml
+t::try-11::flows: g::file://./fnet/try/11.yml
 
 t::flow-01::flows: g::file://./fnet/flow/01.yml
 t::flow-02::flows: g::file://./fnet/flow/02.yml
@@ -233,6 +234,7 @@ t::mcp-12::flows: g::file://./fnet/mcp/12.yml
 t::mcp-13::flows: g::file://./fnet/mcp/13.yml
 t::mcp-14::flows: g::file://./fnet/mcp/14.yml
 t::mcp-15::flows: g::file://./fnet/mcp/15.yml
+t::mcp-16::flows: g::file://./fnet/mcp/16.yml
 
 # A2A: a flow project as an A2A agent; its flows that say skill: are its skills. Each list
 # plays the agent as another agent asks it (entry: a2a): `frun a2a`.
@@ -242,6 +244,7 @@ t::a2a-03::flows: g::file://./fnet/a2a/03.yml
 t::a2a-04::flows: g::file://./fnet/a2a/04.yml
 t::a2a-05::flows: g::file://./fnet/a2a/05.yml
 t::a2a-06::flows: g::file://./fnet/a2a/06.yml
+t::a2a-07::flows: g::file://./fnet/a2a/07.yml
 
 # Probes: flows that try to break one capability, each with the play list that says what must
 # happen. They are not examples (the expert does not read them); they are kept so that a
@@ -452,6 +455,7 @@ commands:
       - frun try-08
       - frun try-09
       - frun try-10
+      - frun try-11
       - frun flow-01
       - frun flow-02
       - frun flow-03
@@ -689,6 +693,7 @@ commands:
       - frun try-08
       - frun try-09
       - frun try-10
+      - frun try-11
 
   flow:
     usage: frun flow
@@ -780,6 +785,7 @@ commands:
       - frun mcp-13
       - frun mcp-14
       - frun mcp-15
+      - frun mcp-16
 
   a2a:
     usage: frun a2a
@@ -790,6 +796,7 @@ commands:
       - frun a2a-04
       - frun a2a-05
       - frun a2a-06
+      - frun a2a-07
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -921,6 +928,7 @@ commands:
   try-08: frun base --category try --index 08
   try-09: frun base --category try --index 09
   try-10: frun base --category try --index 10
+  try-11: frun play --category try --index 11
 
   flow-01: frun base --category flow --index 01
   flow-02: frun base --category flow --index 02
@@ -997,9 +1005,11 @@ commands:
   mcp-13: frun play --category mcp --index 13
   mcp-14: frun play --category mcp --index 14
   mcp-15: frun play --category mcp --index 15
+  mcp-16: frun play --category mcp --index 16
   a2a-01: frun play --category a2a --index 01
   a2a-02: frun play --category a2a --index 02
   a2a-03: frun play --category a2a --index 03
   a2a-04: frun play --category a2a --index 04
   a2a-05: frun play --category a2a --index 05
   a2a-06: frun play --category a2a --index 06
+  a2a-07: frun play --category a2a --index 07

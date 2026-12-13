@@ -166,6 +166,7 @@ either.
 | `returns: { name: Ada }` | with `entry: library`: what the flow returned (with `entry: mcp`: what the last call gave) |
 | `call: quote` with `with: { items: [tea] }` | with `entry: library`: runs a flow of the file by its name, as a program that imports the package does (`engine.flow("quote").run(...)`); `returns:` then says what it gave |
 | `fails: The counter does not sell soup.` | with `entry: library`: the message the flow failed with (the flow of the last `call:`, or `main` when the list has none) |
+| `error: { name: drink.unknown, code: NOT_ON_MENU }` | with `entry: library`: what that error says of itself besides its message: its `name` (when not the plain `Error`), `code` and `status`, all of them; `error: null` when it says nothing (since 1.38.0, `try/11.yml`) |
 
 A step waits up to five seconds for what it expects, so a list needs no pauses. A step that
 differs says what was there instead:
@@ -220,6 +221,7 @@ $play:
 | `returns: <value>` | what the last call gave: its text, read as JSON |
 | `structured: <value>` | what the last call gave as structured content |
 | `fails: "Error: ..."` | the last call ended with an error, and its text is this |
+| `error: { name: ..., code: ..., status: ... }` | what the failure of the last call says of itself (`ai.flownet/error` in the `_meta` of the result), all of it; `error: null` when it says nothing (`mcp/16.yml`) |
 | `refuses: { origin: ... }` or `{ host: ... }` | with `transport: http`: the endpoint refuses (403) a request from this page or host |
 | `resources: [...]` | the URIs `resources/list` gives, in order |
 | `templates: [...]` | the URI templates `resources/templates/list` gives, in order (quote one with braces: `["cafe://orders/{id}"]`) |
@@ -270,6 +272,7 @@ card, and sends JSON-RPC messages to it (A2A 1.0).
 | `get: true` | the last task as the agent has it now (`GetTask`): the steps after it read it |
 | `state: completed` | the state of the last task: `submitted`, `working`, `input-required`, `completed`, `failed`, `canceled`, `rejected` |
 | `says: "..."` | the text of the message of the agent in the status of the last task (its question, when it is `input-required`) |
+| `error: { name: ..., code: ..., status: ... }` | what the failure of the last task says of itself (`metadata.error` of the message of its status), all of it; `error: null` when it says nothing (`a2a/07.yml`) |
 | `history: ["A latte", "Which size?"]` | the texts of the messages in the history of the last task, in order |
 | `schema: { ... }` | the schema of the answer the agent asks for (the `application/schema+json` data part of its message), as `card:` fits |
 | `answers: [{ size: large }, ...]` | the answers the last task was given, in order (its metadata) |

@@ -125,6 +125,7 @@ examples were run with the Flownet CLI 1.37.0, in projects made with `fnode crea
 | `run-a-flow-of-a-package-from-a-program.md` | `engine.flow(name).run(params)`: any flow of the file from a program that imports the package; `Engine.flows`; a project with several operations as flows |
 | `give-a-flow-project-more-than-one-mcp-tool.md` | `tool:` on a flow: a tool of the MCP server for each flow |
 | `let-an-mcp-tool-ask-the-user.md` | a `prompt:` step in a tool asks the client (elicitation) |
+| `tell-which-error-a-flow-failed-with.md` | an error with a name: `raise: { name, code, status }`, `error.name` in `except`, and what a failed tool or skill says of itself beside its message |
 | `give-an-mcp-client-a-resource-to-read.md` | `resource:` on a flow: a resource of the MCP server, read by its URI (a template's variables are params); `cli.mcp.resources`: the project's own readme, input, flows and BPMN |
 | `give-an-mcp-client-a-prompt-template.md` | `prompt-template:` on a flow: a prompt of the MCP server, a ready-made request (its arguments are the params) |
 | `tell-mcp-clients-when-a-resource-changes.md` | subscriptions: `changes:` on a tool (the resources a call changes) and `updates:` on a resource (`every:` reads it again at a pace, `watch:` follows a file or folder); which one to use |

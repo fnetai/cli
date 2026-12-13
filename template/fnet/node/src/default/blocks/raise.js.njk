@@ -7,7 +7,15 @@
 
   const raise = {{context.transform.raise | safe}};
 
-  reject(new Error(raise?.message||raise||"Unknown error"));
+  const raised = new Error(raise?.message||raise||"Unknown error");
+  {# What the error is called and carries besides its message: said in the step (name:,
+     code:, status:), or kept from an error that is raised again (raise: e::error). #}
+  if (raise !== null && typeof raise === 'object') {
+    if (typeof raise.name === 'string' && raise.name) raised.name = raise.name;
+    if (raise.code !== undefined && raise.code !== null) raised.code = raise.code;
+    if (raise.status !== undefined && raise.status !== null) raised.status = raise.status;
+  }
+  reject(raised);
 
 {% endcall %}
 

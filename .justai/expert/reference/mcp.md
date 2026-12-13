@@ -242,12 +242,35 @@ order:
 | returns a value | one text, the JSON of the value (`null` when the flow returns nothing) |
 | returns a value, and its tool has `output` | the same text, and the value as structured content |
 | returns something else than an object, and its tool has `output` | an error: ``Error: the flow of split returned "nobody to split for", and its output is an object`` |
-| fails (`raise`, an error of a step) | an error: `Error: <message>` |
+| fails (`raise`, an error of a step) | an error: `Error: <message>`. What the error says of itself besides the message is in the `_meta` of the result (below) |
 | is called with arguments that do not fit the input schema (SDK v2) | an error, and the flow does not run: `Input validation error: Invalid arguments for tool brew: data/shots must be <= 3` |
 | returns structured content that does not fit `output` (SDK v2) | an error: `Output validation error: Invalid structured content for tool receipt: ...` |
 | a tool the server does not have | the call is refused (a protocol error): `Tool <name> not found` with the SDK v2; `Tool not found: <name>` (`Tool not found` for the one tool of a project) with the SDK v1 |
 
 A client that reads only text reads the same value either way.
+
+**Which failure it was.** A client that has to act on a failure (try again, ask the person,
+raise a version) should not read the wording of a message. So a failed call carries what its
+error says of itself, when it says anything, in the `_meta` of the result:
+
+```json
+{
+  "content": [{ "type": "text", "text": "Error: The counter has no matcha" }],
+  "isError": true,
+  "_meta": { "ai.flownet/error": { "name": "drink.unknown", "code": "NOT_ON_MENU", "status": 404 } }
+}
+```
+
+| Key | Is |
+| --- | --- |
+| `name` | the name of the error, when it has one of its own (not the plain `Error`): the one a `raise` gave it (`raise: { name: ... }`), or the one a function threw it with (`SyntaxError`, `input.invalid`) |
+| `code` | its `code`, a text or a number (`PROMPT_CANCELLED`, `RUN_STOPPED`, `ENOENT`) |
+| `status` | its `status`, a number |
+
+A plain `Error` says nothing of itself: its result has no `_meta`. The text is the message
+with `Error: ` before it, as before, for every error. The tool of a node (`fnode`) does the
+same with what its function throws. Both SDKs. Since 1.38.0 (fnetai/cli#147). Reference:
+`mcp/16.yml`, played with `frun mcp-16`.
 
 ## Questions: a tool that asks
 

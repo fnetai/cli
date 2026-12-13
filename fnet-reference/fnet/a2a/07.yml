@@ -1,0 +1,74 @@
+$meta:
+  subject: a2a
+  tags:
+    - a2a
+    - skill
+    - error
+    - error-name
+    - raise
+    - failed
+  queries:
+    - "How does another agent tell which error an A2A skill failed with?"
+    - "Does a failed A2A task say the name of the error?"
+    - "What is metadata.error on the message of a failed task?"
+    - "How do I give the failure of a skill a code?"
+  notes:
+    - |
+      A skill that fails fails its task, and the agent says why: the message
+      of the status is "Error: " and the message of the error, as always.
+      What the error says of itself besides that goes with it as the
+      metadata of the same message, under error: its name (when it has one
+      of its own), its code and its status. The other agent acts on these,
+      not on the wording.
+    - |
+      The flow names its error in raise (try/11); mcp/16 is the same counter
+      as a tool. A plain Error says nothing of itself: its message has no
+      metadata. Since the Flownet CLI 1.38.0.
+
+$play:
+  entry: a2a
+  port: 8791
+  steps:
+    - skills: [order]
+    - send:
+        data: { drink: tea }
+    - state: completed
+    - artifact: One tea
+    - send:
+        data: { drink: matcha }
+    - state: failed
+    - says: "Error: The counter has no matcha"
+    - error: { name: drink.unknown, code: NOT_ON_MENU, status: 404 }
+    - send:
+        data: { drink: "" }
+    - state: failed
+    - says: "Error: Say which drink"
+    - error: null
+
+main:
+  steps:
+    - hello:
+        return: The café counter is open; ask its agent (fnet cli --cli-mode a2a).
+
+order:
+  skill:
+    name: Take an order
+    description: Takes an order for one drink.
+    tags: [coffee]
+  params:
+    - drink: ""
+  steps:
+    - asked:
+        if::e::!v.drink:
+          raise: Say which drink
+
+    - known:
+        if::e::!['latte', 'tea'].includes(v.drink):
+          raise:
+            name: drink.unknown
+            code: NOT_ON_MENU
+            status: 404
+            message: e::'The counter has no ' + v.drink
+
+    - done:
+        return: e::'One ' + v.drink
