@@ -47,6 +47,8 @@ queries:
 
   # Symptoms
   - "its token does not name flow.run"
+  - "the Atom says this token could not let a version of it run"
+  - "answers no host of that name"
   - "is published, and was not let run"
   - "is published and let run, and the address"
   - "does not serve it"
@@ -119,13 +121,20 @@ The Atom looks at that file once more before it lets it run.
 **What it means.** The Atom runs that file in a process of its own, as the account the Atom
 runs as, with nothing around it. So the token of the target has to be one of an administrator
 of the Atom that names `flow.run`; whoever holds such a token can have the Atom run what they
-publish. The deploy asks the Atom what the token names before anything is packed or sent, and
-stops there with any other token:
+publish. The deploy asks the Atom whether the token could let a version of the name run
+before anything is packed or sent (since 1.43.0, of an Atom of `fnetai/atom` `92742d0` or
+later, which answers it: an administrator's token that names `flow.run` and reaches the
+entry), and stops there with any other token:
 
 ```text
 The target 'atom' (atom) asks that http://127.0.0.1:4280 runs what it publishes (params.runs,
-or an address with flow:), and its token does not name flow.run. ... Nothing was packed or sent.
+or an address with flow:), and the Atom says this token could not let a version of it run.
+... Nothing was packed or sent.
 ```
+
+An older Atom cannot say it; the deploy then asks what the token names, and stops when that
+is not `flow.run` (`... and its token does not name flow.run.`). Whether the user is an
+administrator is then found when the version is let run, after it is published.
 
 A target without `runs` and with addresses of pages alone needs no such token. It needs one
 that may make and change atoms under the gateway of the Atom and get the entry: the token an
@@ -208,7 +217,10 @@ address and removes none.
   flow `runs` does not name; `page: true` in a build without a page; `runs: true` in a build
   with more than 64 flows to run (an Atom takes 64 names: name them).
 - **The token**, before anything is packed: one that may not publish the name, and, when
-  running is asked, one that does not name `flow.run`.
+  running is asked, one that could not let a version of it run.
+- **The hosts** (since 1.43.0, of an Atom that answers it): a host of an address that the
+  Atom's gateway does not answer (`... names the host shop.example.com, and the gateway of ...
+  answers no host of that name ...`).
 
 ## What can fail after the version is published
 
@@ -218,9 +230,9 @@ ends with a failure:
 
 | The message | Why |
 | --- | --- |
-| `... is published, and was not let run: the Atom refused (permission.denied) ...` | the user of the token is no administrator of that Atom, or the token does not reach the entry. Whether a token's user is an administrator is the Atom's to say, and it says so only when it is asked |
+| `... is published, and was not let run: the Atom refused (permission.denied) ...` | the user of the token is no administrator of that Atom, or the token does not reach the entry. An Atom of `92742d0` or later says it before anything is sent; an older one only here |
 | `... was not let run: the Atom does not run that file (flow.unfit, imports: ...)` | the Atom's own look at the file found an import that is not Bun's. The build checks the same; an Atom of another version may see more |
-| `... and the address <at> does not serve it: the Atom refused the address (address.refused, name) ...` | the host is not a name the Atom's settings let, or a part of the path is not a name |
+| `... and the address <at> does not serve it: the Atom refused the address (address.refused, name) ...` | a part of the path is not a name; or, of an Atom before `92742d0`, the host is not a name its settings let (a newer one says that before anything is sent) |
 | `... does not serve it. The address <at> serves ... (address.taken) ...` | it serves another package: `replace: true` |
 | `... does not serve it: the Atom refused (permission.denied) ...` | the token may not write there: an address that runs a flow is an administrator's (`flow.run`), and any address asks to make and change atoms under the gateway |
 
@@ -263,9 +275,9 @@ GW14) in `fnetai/atom`.
   address a target no longer names stays where it is.
 - It writes no redirect, no trigger, and not who may open an address (every address it makes
   is as open as the Atom makes a new one).
-- It cannot ask ahead whether the token's user is an administrator, nor whether the Atom's
-  settings let a host name: the Atom has no request for either, so those two are found after
-  the version is published.
+- Of an Atom before `fnetai/atom` `92742d0` it cannot ask ahead whether the token's user is
+  an administrator, nor whether the Atom's settings let a host name: that Atom has no request
+  for either, so those two are found after the version is published.
 
 ## What it was tried with
 

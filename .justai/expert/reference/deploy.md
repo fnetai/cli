@@ -356,9 +356,12 @@ In order, and what stops where:
    address need the one file an Atom runs (`features: host: true`), and each flow named has
    to be one that file can run; a `flow` address names a flow that `runs` lets run, when
    `runs` is said; `page: true` needs a page in the build.
-3. **The token.** When `runs` or an address with `flow` is said, the deploy asks the Atom
-   what its token names (`whoami`) and stops when that is not `flow.run`, before anything is
-   packed. Letting a version run, and an address that runs a flow, are an administrator's:
+3. **The token, and the hosts.** When `runs` or an address with `flow` is said, the deploy
+   asks the Atom whether its token could let a version of the name run (`can` says `runs`,
+   since `fnetai/atom` `92742d0`; of an older Atom it asks what the token names, `whoami`,
+   and wants `flow.run`), and stops when it could not, before anything is packed. Since
+   1.43.0 it also asks whether the gateway answers the host of each address (`lets`, of an
+   Atom that answers it) and stops at one it does not. Letting a version run, and an address that runs a flow, are an administrator's:
    that token lets the Atom run what is published, as the account the Atom runs as.
 4. The version is published and written down (steps 3 to 5 above).
 5. **`runs`** is said of that version: `Let run: quote, item of @acme/shop 1.0.1
