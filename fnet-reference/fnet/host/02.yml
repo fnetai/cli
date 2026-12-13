@@ -38,9 +38,11 @@ $meta:
       with a schedule: step out of the flows to run.
     - |
       In a play list of entry: host, trigger: on a call step is the
-      trigger the engine is given (and then no request). Triggers are
-      designed in Atom (the-triggers.md) and were not built when this was
-      written; what is shown here is the side of the flow.
+      trigger the engine is given (and then no request). In an Atom a
+      trigger is an atom an administrator writes (the-triggers.md); what
+      a firing returns is thrown away there, and the Atom keeps how the
+      last one came: returned, refused (with the status and the name of
+      a raise:) or failed.
 
 $play:
   entry: host
