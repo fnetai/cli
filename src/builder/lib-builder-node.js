@@ -12,6 +12,7 @@ import initDependenciesBun from "./api/init-dependencies/bun.js";
 import createApp from "./api/create-app/index.js";
 import createPackageJson from "./api/create-package-json/index.js";
 import createCli from "./api/create-cli/index.js";
+import createHost from "./api/create-host/index.js";
 import createRollup from "./api/create-rollup/index.js";
 import createBuildJs from "./api/create-build-js/index.js";
 import createInputArgs from "./api/create-input-args/index.js";
@@ -247,6 +248,7 @@ class NodeBuilder extends BuilderBase {
         await createInputArgs(this.apiContext);
         await createCli(this.apiContext);
         await createApp(this.apiContext);
+        await createHost(this.apiContext);
 
         if(project.runtime.type === 'bun') await createBuildJs(this.apiContext);
         else await createRollup(this.apiContext);

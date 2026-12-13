@@ -32,6 +32,7 @@ export default class Engine extends Object {
     #ask;
     #signal;
     #step;
+    #request;
     {% if form_enabled %}
     #app;
     #appOwner;
@@ -49,6 +50,9 @@ export default class Engine extends Object {
         // each step it starts (such as the progress of a tool).
         this.#signal = context?.signal;
         this.#step = typeof context?.step === 'function' ? context.step : undefined;
+        // ... and the request it answers, when it runs at an address (an Atom gives
+        // { method, path, query }): a step reads it as engine.request.
+        this.#request = context?.request;
 
         {% if form_enabled %}   
         this.#app =context?.app || new App();
@@ -108,6 +112,10 @@ export default class Engine extends Object {
 
     get step() {
         return this.#step;
+    }
+
+    get request() {
+        return this.#request;
     }
 
     {% if library %}

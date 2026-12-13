@@ -28,6 +28,8 @@ features:
   # The resources of the project itself (mcp/12): readme, input, flows, bpmn.
   t::mcp-12::s::cli.mcp:
     resources: true
+  # host/01: the one file an Atom runs (dist/host/esm/index.js).
+  t::host-01::host: true
 
 t::return-01::flows: g::file://./fnet/return/01.yml
 t::return-02::flows: g::file://./fnet/return/02.yml
@@ -234,6 +236,10 @@ t::program-04::flows: g::file://./fnet/program/04.yml
 t::program-05::flows: g::file://./fnet/program/05.yml
 
 t::schedule-01::flows: g::file://./fnet/schedule/01.yml
+
+# The one file an Atom runs at an address (features: host: true), played as an Atom runs it
+# (entry: host): `frun host`.
+t::host-01::flows: g::file://./fnet/host/01.yml
 
 # MCP: a flow project as an MCP server. Each flow plays itself as an assistant would ask it
 # (entry: mcp in its $play): `frun mcp`.
@@ -544,6 +550,7 @@ commands:
       - frun mcp
       - frun a2a
       - frun program
+      - frun host
       - frun schedule-01
 
   return:
@@ -841,6 +848,11 @@ commands:
       - frun a2a-06
       - frun a2a-07
 
+  host:
+    usage: frun host
+    steps:
+      - frun host-01
+
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
   return-03: frun base --category return --index 03
@@ -1065,5 +1077,7 @@ commands:
   program-03: frun play --category program --index 03
   program-04: frun play --category program --index 04
   program-05: frun play --category program --index 05
+
+  host-01: frun play --category host --index 01
 
   schedule-01: frun play --category schedule --index 01

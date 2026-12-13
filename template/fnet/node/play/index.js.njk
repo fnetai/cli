@@ -39,6 +39,20 @@
 // entry: library with format: cjs plays the CommonJS library of the build
 // (dist/default/cjs/index.cjs, taken with require()), in place of the ES module one.
 //
+// entry: host plays the one file an Atom runs (dist/host/esm/index.js, built when the project
+// says features: host: true and uses the bun runtime) as an Atom runs it: no page, no DOM, and
+// a new engine for each call, given the request it answers:
+//
+//   entry: host
+//   steps:
+//     - flows: [main, quote]                   # the names the file holds (Engine.flows), in order
+//     - call: quote                            # new Engine({ request, signal }).flow(name).run(with)
+//       with: { items: [tea] }                 # the params (an object; {} when nothing is said)
+//       request: { method: GET, query: { currency: EUR } }   # what the engine is given as the
+//                                              # request: { method, path, query }; without it
+//                                              # { method: POST, path: [], query: {} }
+//     - returns: { total: 2.5 }                # what it gave; fails: and error: as with library
+//
 // entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
 // talks to it over its standard input and output, as an MCP client such as an assistant does:
@@ -152,6 +166,8 @@ const LIBRARY = './dist/default/esm/index.js';
 // format: cjs on a list of entry: library: the CommonJS library of the build, taken with
 // require() as a CommonJS program takes the package.
 const LIBRARY_CJS = './dist/default/cjs/index.cjs';
+// entry: host: the one file an Atom runs (features: host: true).
+const HOST = './dist/host/esm/index.js';
 const APP = {% if atom.doc.features.app.enabled %}{{ atom.doc.features.app.output.file | dump | safe }}{% else %}null{% endif %};
 {# The same file the cli script of package.json starts. #}
 {# Which SDK builds the MCP server: 2 answers the 2025 and 2026-07-28 revisions. #}
@@ -974,6 +990,84 @@ if (play.entry === 'a2a') {
   process.exit(failed ? 1 : 0);
 }
 
+// ── The one file an Atom runs, as an Atom runs it: one engine for each run ────────────────
+if (play.entry === 'host') {
+  if (!existsSync(resolve(HOST))) {
+    console.error(`This list plays the one file an Atom runs (${HOST}), and the build has none: the project says features: host: true and uses the bun runtime (features: runtime: type: bun).`);
+    process.exit(2);
+  }
+  const { default: Engine } = await import(pathToFileURL(resolve(HOST)).href);
+
+  let failed = 0;
+  const report = (ok, line, detail) => {
+    console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
+    if (!ok) { failed += 1; console.log(`        ${detail}`); }
+  };
+  const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+  // The last run: what it gave, or the error it failed with.
+  let returned;
+  let hasReturned = false;
+  let failure;
+  let hasFailed = false;
+  // As an Atom does: a new engine, given the request and a signal, for this one run.
+  const start = (name, params, asked) => {
+    returned = undefined; hasReturned = false; failure = undefined; hasFailed = false;
+    const request = { method: 'POST', path: [], query: {}, ...(asked || {}) };
+    try {
+      const engine = new Engine({ request, signal: new AbortController().signal });
+      Promise.resolve(engine.flow(name).run(params))
+        .then((value) => { returned = value; hasReturned = true; }, (error) => { failure = error; hasFailed = true; });
+    } catch (error) { failure = error; hasFailed = true; }
+  };
+
+  // A list without a call: runs main, as a list of entry: library does.
+  if (!play.steps.some((step) => isMap(step) && 'call' in step)) start('main', {});
+
+  for (const step of play.steps) {
+    if (!isMap(step)) {
+      report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "call: quote"');
+    } else if ('flows' in step) {
+      report(isDeepStrictEqual(Engine?.flows, step.flows), `flows: ${JSON.stringify(step.flows)}`, `the file holds: ${JSON.stringify(Engine?.flows)}`);
+    } else if ('call' in step) {
+      const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}${step.request === undefined ? '' : `, request ${JSON.stringify(step.request)}`}`;
+      if (step.with !== undefined && !isMap(step.with)) report(false, line, 'with: holds the params of the flow, by name: an object');
+      else if (step.request !== undefined && !isMap(step.request)) report(false, line, 'request: is what the engine is given as the request it answers: an object, { method, path, query }');
+      else {
+        start(step.call, step.with || {}, step.request);
+        report(true, line);
+      }
+    } else if ('fails' in step) {
+      await until(() => hasFailed || hasReturned);
+      const said = failure?.message ?? String(failure);
+      report(hasFailed && said === step.fails, `fails: ${JSON.stringify(step.fails)}`,
+        hasFailed ? `it failed with: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
+    } else if ('error' in step) {
+      // What the error says of itself besides its message: the name it was given (not the plain
+      // "Error"), its code, its status; what an Atom answers a refusal with. null: nothing.
+      await until(() => hasFailed || hasReturned);
+      const facts = {};
+      if (failure !== null && typeof failure === 'object') {
+        if (typeof failure.name === 'string' && failure.name && failure.name !== 'Error') facts.name = failure.name;
+        if (typeof failure.code === 'string' || typeof failure.code === 'number') facts.code = failure.code;
+        if (typeof failure.status === 'number') facts.status = failure.status;
+      }
+      const said = Object.keys(facts).length > 0 ? facts : null;
+      report(hasFailed && isDeepStrictEqual(said, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
+        hasFailed ? `the error says of itself: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
+    } else if ('returns' in step) {
+      await until(() => hasReturned || hasFailed);
+      report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
+        hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
+    } else {
+      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with: and request:), returns, fails or error');
+    }
+  }
+
+  console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
+  process.exit(failed ? 1 : 0);
+}
+
 const { JSDOM } = await import('jsdom');
 
 
@@ -1196,7 +1290,7 @@ for (const step of play.steps) {
     // A flow of the file, by its name, run as a program that imports the package runs it.
     const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}`;
     if (play.entry !== 'library') {
-      report(false, line, 'call: runs a flow from the library: say entry: library (entry: mcp calls a tool)');
+      report(false, line, 'call: runs a flow from the library: say entry: library (entry: host runs it from the one file an Atom runs; entry: mcp calls a tool)');
     } else if (step.with !== undefined && (step.with === null || typeof step.with !== 'object' || Array.isArray(step.with))) {
       report(false, line, 'with: holds the params of the flow, by name: an object');
     } else {

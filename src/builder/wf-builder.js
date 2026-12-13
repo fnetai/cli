@@ -357,6 +357,7 @@ class Builder {
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
       await initFeatures(this.#apiContext);
+      this.initHost({ root, features: this.#atom.doc.features });
       this.checkToolSchemas({ features: this.#atom.doc.features });
       this.checkResourceRuntime({ features: this.#atom.doc.features, runtime: project.runtime.type });
 
@@ -994,6 +995,30 @@ class Builder {
     root.context.libs = [...root.context.libs, ...libs];
 
     return libs;
+  }
+
+  /**
+   * host: true. Which flows of the build an Atom can run from the one file, and whether the
+   * file is built at all. The file holds the library's engine, which is that of main: when main
+   * can show forms, the engine asks for a page before any flow runs, so nothing of the file
+   * runs in an Atom, and it is not built. A flow with a form step has no page there either:
+   * it is in the file, as it is in the library, and is not named among the flows to run.
+   * @param {Object} root - The tree of the flows.
+   * @param {Object} features - The features of the project, after initFeatures.
+   */
+  initHost({ root, features }) {
+    if (features.host_enabled !== true) return;
+
+    const main = root.childs.find(flow => flow.name === 'main');
+    if (features.form_enabled === true && main?.definition?.features?.server !== true) {
+      console.warn("Warning: host: a flow of this project shows forms and 'main' does not say features: server: true, so the engine of the project asks for a page and no flow of it runs in an Atom. The one file an Atom runs is not built; give main that line (the forms stay with the app flow).");
+      features.host_enabled = false;
+      return;
+    }
+
+    const showsForm = (node) => (node.childs || []).some(child => child.type === 'form' || showsForm(child));
+    // The atom target names these in its doc (entries.host.flows).
+    this.#apiContext.hostFlows = root.childs.filter(flow => !showsForm(flow)).map(flow => flow.name);
   }
 
   async initFeaturesFromNodes({ childs, features }) {
