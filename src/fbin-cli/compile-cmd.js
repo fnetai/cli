@@ -93,7 +93,8 @@ export const builder = {
 export const handler = async (argv) => {
   try {
     const currentDir = process.cwd();
-    const binaryName = argv.name || path.basename(currentDir);
+    // In a project's .workspace/ (where fnode cli:compile runs), the project's folder names it.
+    const binaryName = argv.name || path.basename(path.basename(currentDir) === '.workspace' ? path.dirname(currentDir) : currentDir);
     if (!argv.output) checkName(binaryName);
     const outputPath = argv.output ? path.resolve(currentDir, argv.output) : path.join(currentDir, '.bin', binaryName);
     const targets = resolveTargets(argv.target);

@@ -140,6 +140,30 @@ async function main() {
     await sleep(500);
   }
 
+  // 4c. Installs at the same time each keep their binary and their record
+  {
+    const runs = Array.from({ length: 8 }, (_, i) => new Promise((resolve) => {
+      const child = spawn(process.execPath, [fbin, 'install', binary, '--force', '--name', `par${i}${exe}`], { cwd: project, env, stdio: 'ignore' });
+      child.on('close', resolve);
+    }));
+    const codes = await Promise.all(runs);
+    const listed = JSON.parse(fbinRun(['list', '--json'], project).stdout);
+    const all = codes.every((code) => code === 0) && Array.from({ length: 8 }, (_, i) => `par${i}${exe}`).every((name) => listed[name]?.state === 'ok');
+    check('8 installs at the same time: each binary in place and recorded', all, { codes, names: Object.keys(listed) });
+    for (let i = 0; i < 8; i += 1) fbinRun(['uninstall', `par${i}${exe}`, '--yes', '--force'], project);
+  }
+
+  // 4d. A lock left by a run that died is taken over at once
+  {
+    const lock = path.join(home, '.fnet', 'metadata', 'binaries.json.lock');
+    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout;
+    fs.writeFileSync(lock, JSON.stringify({ pid: Number(dead), host: os.hostname(), at: new Date().toISOString() }));
+    const started = Date.now();
+    result = fbinRun(['install', binary, '--force', '--name', `afterlock${exe}`], project);
+    check("a dead run's lock is taken over at once", result.code === 0 && Date.now() - started < 10_000 && !fs.existsSync(lock), { code: result.code, ms: Date.now() - started, out: result.out });
+    fbinRun(['uninstall', `afterlock${exe}`, '--yes', '--force'], project);
+  }
+
   // 5. What list says when the file and the record disagree
   fs.appendFileSync(installed, Buffer.from([0]));
   list = JSON.parse(fbinRun(['list', '--json'], project).stdout);

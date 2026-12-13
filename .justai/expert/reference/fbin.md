@@ -159,14 +159,18 @@ question, or at once with `--force` or `--yes`.
   runs the new one. Restart the service to run it: `fservice restart`.
 - **Windows** cannot rename over a running `.exe`, but can rename the running one. It is moved
   aside to `.fbin-aside.<name>.<time>` and removed by a later install once it no longer runs.
-  If the new one cannot then be put in place, the old one is moved back. Uninstalling a
+  If the new one cannot then be put in place, the old one is moved back. If even that fails,
+  it is kept as `<name>.recovered-<time>` and the error says so. A later install sweeps only
+  set-aside files, and half-copied files older than ten minutes. Uninstalling a
   running binary sets it aside the same way.
 - **The version and project** come from the record beside the binary, and only when the
   record's SHA-256 is the copied file's. Nothing is run to ask.
   A binary compiled without `fbin compile` is recorded as `0.0.0`, with
   `versionSource: "unknown: compiled without fbin compile"`.
 - A name is a file in `~/.fnet/bin`: no folder in it, no `..`, no control character, not
-  starting with `.` (fbin's own working files do), and no `< > : " | ? *` on Windows. It is
+  starting with `.` (fbin's own working files do) or `-`, and on Windows no `< > : " | ? *`, no
+  device name (`con`, `nul`, `com1`, ...) and no dot or space at the end. `fbin compile` in a
+  project's `.workspace/` names the binary after the project's folder when `--name` is not given. It is
   checked before anything is compiled or written: `features.cli.bin: ../../x` cannot write
   outside `.bin/`.
 
@@ -181,10 +185,18 @@ question, or at once with `--force` or `--yes`.
 ```
 
 It has the shape earlier versions wrote; fields are only added, so `fservice` and an older
-`fbin` read it. It is written to a new file and renamed into place. A change is made under a
-lock (`binaries.json.lock`), so two installs at once both keep their record. A file that cannot
-be read is kept as `binaries.json.corrupt-<time>`, and a new one begins (an earlier version
-began a new one and kept nothing). `fbin list` (and
+`fbin` read it. It is written to a new file and renamed into place.
+
+**One install or uninstall at a time.** A lock, `binaries.json.lock`, is held from before a
+binary is put in place or taken away until its record is written. So a binary is never in place
+without its record, and two installs at once both keep theirs (tried with 8). The lock names
+the run's process. One left by a run that is gone (Ctrl-C, killed) is taken over at once. A
+run that cannot get the lock within 30 s changes nothing and says which file to remove if no
+fbin runs.
+
+A file whose text is not JSON is kept as `binaries.json.corrupt-<time>`, and a new one begins
+(an earlier version began a new one and kept nothing). A file that cannot be read for a moment
+is an error, and nothing is written over it. `fbin list` (and
 `--json`) says of each binary:
 
 | State | |

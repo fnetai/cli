@@ -25,7 +25,7 @@ const SCRIPT = [
   "$parts = @($raw -split ';' | Where-Object { $_ -ne '' })",
   // An entry is the folder also when written %USERPROFILE%\.fnet\bin, in quotes, or with a
   // backslash at the end.
-  "$same = { param($p) [Environment]::ExpandEnvironmentVariables($p.Trim('\"')).TrimEnd('\\') -ieq $dir.TrimEnd('\\') }",
+  "$same = { param($p) [Environment]::ExpandEnvironmentVariables($p.Trim([char]34)).TrimEnd('\\') -ieq $dir.TrimEnd('\\') }",
   "if ($parts | Where-Object { & $same $_ }) { [Console]::Out.WriteLine('PRESENT'); exit 0 }",
   "Set-ItemProperty -Path 'HKCU:\\Environment' -Name 'Path' -Value (($parts + $dir) -join ';') -Type $kind",
   // SetEnvironmentVariable for the user tells every window the environment changed.

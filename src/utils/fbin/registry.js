@@ -18,21 +18,25 @@ export const binDirectory = () => path.join(os.homedir(), '.fnet', 'bin');
 export const registryFile = () => path.join(os.homedir(), '.fnet', 'metadata', 'binaries.json');
 
 /**
- * The registry, read. One that cannot be read is kept as binaries.json.corrupt-<time> and a new
- * one begins, as 0.x began a new one (it kept nothing).
+ * The registry, read. A file whose text is not JSON is kept as binaries.json.corrupt-<time> and
+ * a new one begins, as 0.x began a new one (it kept nothing). A file that cannot be read (a
+ * passing error) is an error: nothing is written over it.
  */
 export const readRegistry = () => {
   const file = registryFile();
   if (!fs.existsSync(file)) return { binaries: {}, lastUpdated: new Date().toISOString() };
+  const text = fs.readFileSync(file, 'utf8');
   try {
-    const registry = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!registry || typeof registry !== 'object') throw new Error('not an object');
+    const registry = JSON.parse(text);
+    if (!registry || typeof registry !== 'object' || Array.isArray(registry)) throw new Error('not an object');
     registry.binaries ??= {};
     return registry;
   } catch (error) {
+    // Read again: an older fbin writing it in place may have been caught half way.
+    if (fs.readFileSync(file, 'utf8') !== text) return readRegistry();
     const kept = `${file}.corrupt-${Date.now()}`;
-    fs.copyFileSync(file, kept);
-    console.warn(`The record of installed binaries could not be read (${error.message}); it is kept as ${kept}, and a new one begins.`);
+    fs.writeFileSync(kept, text);
+    console.warn(`The record of installed binaries is not JSON (${error.message}); it is kept as ${kept}, and a new one begins.`);
     return { binaries: {}, lastUpdated: new Date().toISOString() };
   }
 };
@@ -59,41 +63,78 @@ export const writeRegistry = (registry) => {
   renameRetrying(temporary, file);
 };
 
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+};
+
+/** Whether a lock was left by a run that is gone: its process ended, or it is very old. */
+const isStale = (lock) => {
+  try {
+    const stat = fs.statSync(lock);
+    if (Date.now() - stat.mtimeMs > 10 * 60_000) return true;
+    const owner = JSON.parse(fs.readFileSync(lock, 'utf8'));
+    return owner.host === os.hostname() && Number.isInteger(owner.pid) && !alive(owner.pid);
+  } catch {
+    // Not there any more, or not written yet: not stale.
+    return false;
+  }
+};
+
 /**
- * Changes the registry with nobody else changing it at the same time: two installs at once each
- * keep their record. A lock file made with O_EXCL; one older than a minute is a crashed run's.
+ * Runs `work` with the bin folder and the registry to itself: from before a binary is put in
+ * place or taken away until its record is written. The lock (binaries.json.lock) holds the pid
+ * of its run; one whose run is gone (Ctrl-C, killed) is taken over at once, by renaming it, so
+ * two waiters cannot both take it.
  * @template T
- * @param {(registry: object) => T | Promise<T>} change
+ * @param {(registry: object) => T | Promise<T>} work - changes the registry it is given
  * @returns {Promise<T>}
  */
-export const changeRegistry = async (change) => {
+export const withRegistry = async (work) => {
   const lock = `${registryFile()}.lock`;
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const until = Date.now() + 30_000;
   while (true) {
     try {
-      fs.closeSync(fs.openSync(lock, 'wx'));
+      const fd = fs.openSync(lock, 'wx');
+      fs.writeSync(fd, JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString() }));
+      fs.closeSync(fd);
       break;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > 60_000) fs.rmSync(lock, { force: true });
-      } catch {
-        // gone already
+      if (isStale(lock)) {
+        try {
+          fs.renameSync(lock, `${lock}.stale-${crypto.randomBytes(4).toString('hex')}`);
+        } catch {
+          // Another waiter took it over first.
+        }
+        continue;
       }
-      if (Date.now() > until) throw new Error(`The record of installed binaries is locked by another fbin (${lock}).`);
+      if (Date.now() > until) {
+        throw new Error(`The record of installed binaries is in use by another fbin (${lock}); nothing was changed. If no fbin runs, remove that file.`);
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
   try {
+    for (const old of fs.readdirSync(path.dirname(lock)).filter((file) => file.startsWith(`${path.basename(lock)}.stale-`))) {
+      fs.rmSync(path.join(path.dirname(lock), old), { force: true });
+    }
     const registry = readRegistry();
-    const result = await change(registry);
+    const result = await work(registry);
     writeRegistry(registry);
     return result;
   } finally {
     fs.rmSync(lock, { force: true });
   }
 };
+
+/** @deprecated the name of withRegistry before the lock covered the files too */
+export const changeRegistry = withRegistry;
 
 /** Every record, with what the file says now: ok, missing or changed. */
 export const listInstalled = async () => {
