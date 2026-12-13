@@ -1,0 +1,81 @@
+# The regression of the CLI: every example of fnet-reference is played with the CLI of the
+# pull request, and the code it generates for each is compared with what main generates.
+# A play that differs from what it says it does fails its group; a difference in generated
+# code does not fail, it is written into the summary of the run, so that a reviewer sees what
+# a change of the compiler changes in every example.
+name: regression
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  play:
+    name: play ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [all, probes, a2a, mcp, form]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Without its scripts: the postinstall of the CLI puts the released binaries in bin/,
+      # and the plays must run this checkout's build.
+      - run: bun install --ignore-scripts
+      - run: bun run build
+      - run: echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+      - run: fnet --version
+      - name: frun ${{ matrix.group }}
+        working-directory: fnet-reference
+        run: |
+          set -o pipefail
+          frun ${{ matrix.group }} 2>&1 | tee ../play.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### frun ${{ matrix.group }}"
+            echo "plays as written: $(grep -c 'All steps as written' play.log || true)"
+            grep -B 3 -A 12 -E 'differ|not as written|failed!' play.log | head -80 | sed 's/^/    /' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  generated:
+    name: generated code against main
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pr
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: bun install --ignore-scripts
+        working-directory: pr
+      - run: bun install --ignore-scripts
+        working-directory: base
+      - run: bash pr/.github/scripts/compare-generated.sh base pr >> "$GITHUB_STEP_SUMMARY"
