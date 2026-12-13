@@ -92,13 +92,18 @@ In a project, `fnode cli:compile` runs `fbin compile` on the built program, and 
 
 ## Compiling
 
-`fbin compile` runs `bun build --compile` (the Bun on the PATH; the one running, under Bun).
-What Bun 1.4.5 does, each tried:
+`fbin compile` runs `bun build --compile` with the Bun that runs the CLI (`bun bin/fbin`), else
+the `bun` on the PATH (`bun.exe` on Windows). The CLI installed as compiled executables
+(Homebrew) needs a `bun` on the PATH. Its own file is never taken for Bun: run as Bun, a
+compiled program cannot compile for its own machine ("Error writing standalone module graph:
+InvalidObject"). An earlier version ran itself instead, exited 0, and passed the binary already
+in `.bin/` off as the new one. The output file is removed before each build, so what is there
+afterwards is what was built. What Bun 1.4.5 does, each tried:
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--target` | `auto` | where it runs. `auto`: this machine. Otherwise `<os>-<arch>[-musl]`, with or without `bun-`: `linux-x64`, `linux-arm64`, `linux-x64-musl`, `darwin-arm64`, `darwin-x64`, `windows-x64`, `windows-arm64`. Several with commas (`auto,linux-x64`): each gets `-<os>-<arch>` after its name. `linux`, `macos`, `windows` mean that system on this machine's architecture. Bun downloads a target's runtime once. |
-| `--sourcemap` | on | the source map is embedded (compressed) in the executable: a crash points at the source (`index.js:12:9`), not at `/$bunfs/root/<name>:4:9`. `--no-sourcemap` leaves it out. The `.map` file Bun also writes beside it is removed. |
+| `--sourcemap` | on | the source map is embedded (compressed) in the executable: a crash points at the source (`index.js:12:9`), not at `/$bunfs/root/<name>:4:9`. It carries the source itself, readable from the file: give a binary to others with `--no-sourcemap`. The `.map` file this build writes beside it is removed. |
 | `--bytecode` | off | parsing moves to build time: a faster start |
 | `--autoload-dotenv` | Bun's: on | **a compiled program loads `.env` from the folder it runs in.** A service with a `.env` in its working directory gets those variables. `--no-autoload-dotenv` stops it. |
 | `--autoload-bunfig` | Bun's: on | the same for `bunfig.toml` |
@@ -153,11 +158,17 @@ question, or at once with `--force` or `--yes`.
   Renamed into place, the running program keeps its old file until it ends, and its next start
   runs the new one. Restart the service to run it: `fservice restart`.
 - **Windows** cannot rename over a running `.exe`, but can rename the running one. It is moved
-  aside to `<name>.old-<time>.exe` and removed by a later install once it no longer runs.
-- **The version and project** come from the record beside the binary. Nothing is run to ask.
+  aside to `.fbin-aside.<name>.<time>` and removed by a later install once it no longer runs.
+  If the new one cannot then be put in place, the old one is moved back. Uninstalling a
+  running binary sets it aside the same way.
+- **The version and project** come from the record beside the binary, and only when the
+  record's SHA-256 is the copied file's. Nothing is run to ask.
   A binary compiled without `fbin compile` is recorded as `0.0.0`, with
   `versionSource: "unknown: compiled without fbin compile"`.
-- A name is letters, digits, `.`, `_` and `-`.
+- A name is a file in `~/.fnet/bin`: no folder in it, no `..`, no control character, not
+  starting with `.` (fbin's own working files do), and no `< > : " | ? *` on Windows. It is
+  checked before anything is compiled or written: `features.cli.bin: ../../x` cannot write
+  outside `.bin/`.
 
 ## The registry and `fbin list`
 
@@ -170,7 +181,10 @@ question, or at once with `--force` or `--yes`.
 ```
 
 It has the shape earlier versions wrote; fields are only added, so `fservice` and an older
-`fbin` read it. It is written to a new file and renamed into place. `fbin list` (and
+`fbin` read it. It is written to a new file and renamed into place. A change is made under a
+lock (`binaries.json.lock`), so two installs at once both keep their record. A file that cannot
+be read is kept as `binaries.json.corrupt-<time>`, and a new one begins (an earlier version
+began a new one and kept nothing). `fbin list` (and
 `--json`) says of each binary:
 
 | State | |
@@ -231,7 +245,7 @@ The commands, their options and the registry's shape are the same.
 | `fbin list` says `changed` | the file in `~/.fnet/bin` is not the one installed | install it again; find what changed it |
 | `fbin list` says `missing` | the file was removed without `fbin uninstall` | `fbin uninstall <name>` |
 | version `0.0.0` | installed by an earlier fbin, or compiled without `fbin compile` | compile and install it again |
-| `Bun is not on the PATH` | fbin compiles with Bun | install Bun |
+| `Bun is not on the PATH` | fbin compiles with Bun; the compiled CLI cannot be Bun for itself | install Bun |
 
 ## What it was tried with
 
@@ -249,6 +263,8 @@ macos-latest, ubuntu-latest and windows-latest, it:
 5. installs a new version over a running copy: the copy is not killed, the installed file is
    the new version, and it starts again after the copy ended;
 6. lists a changed file as `changed`, and a 0.x record whose file is gone as `missing`;
-7. uninstalls it;
+7. uninstalls it, also while it runs; keeps an unreadable registry aside; refuses a name with a
+   folder in it before compiling; compiles with a compiled fbin: refused without a bun on the
+   PATH, and with one the earlier output is replaced and the record names Bun's version;
 8. puts the bin folder on the PATH: once in `.bashrc` (macOS, Linux); on Windows the user's
    PATH, keeping what was there unexpanded, and once.

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import chalk from 'chalk';
 import { compileBinary } from './compile.js';
-import { installBinary } from './install.js';
+import { checkName, installBinary } from './install.js';
 import { confirmReplace } from '../../fbin-cli/install-cmd.js';
 
 /**
@@ -23,6 +23,8 @@ export const installProject = async (context, argv) => {
   const binName = context.project?.projectFileParsed?.features?.cli?.bin;
   const binaryName = argv.name || binName || path.basename(path.dirname(projectDir));
   console.log(chalk.blue(`Using binary name: ${binaryName}`));
+  // Checked before anything is written: the name is a path below .bin/ as well.
+  checkName(binaryName);
 
   console.log(chalk.blue('Compiling project...'));
   const [compiled] = await compileBinary({ entry, outfile: path.join(projectDir, '.bin', binaryName), cwd: projectDir, inherit: true });

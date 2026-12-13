@@ -8,6 +8,7 @@ import chalk from 'chalk';
 import fnetPrompt from '@fnet/prompt';
 import { compileBinary } from '../utils/fbin/compile.js';
 import { resolveTargets } from '../utils/fbin/targets.js';
+import { checkName } from '../utils/fbin/install.js';
 
 export const command = 'compile [source] [options]';
 export const describe = 'Compile a CLI project to a binary';
@@ -93,10 +94,18 @@ export const handler = async (argv) => {
   try {
     const currentDir = process.cwd();
     const binaryName = argv.name || path.basename(currentDir);
+    if (!argv.output) checkName(binaryName);
     const outputPath = argv.output ? path.resolve(currentDir, argv.output) : path.join(currentDir, '.bin', binaryName);
     const targets = resolveTargets(argv.target);
 
-    const outputs = targets.length > 1 ? [] : [targets[0].exe && !outputPath.toLowerCase().endsWith('.exe') ? `${outputPath}.exe` : outputPath];
+    const outputs = targets.map((target) => {
+      let file = outputPath;
+      if (targets.length > 1) {
+        const base = outputPath.toLowerCase().endsWith('.exe') ? outputPath.slice(0, -4) : outputPath;
+        file = `${base}-${target.os}-${target.arch}${target.musl ? '-musl' : ''}${target.cpu ? `-${target.cpu}` : ''}`;
+      }
+      return target.exe && !file.toLowerCase().endsWith('.exe') ? `${file}.exe` : file;
+    });
     const existing = outputs.find((file) => fs.existsSync(file));
     if (existing && !argv.force && !argv.yes) {
       const { confirmOverwrite } = await fnetPrompt({

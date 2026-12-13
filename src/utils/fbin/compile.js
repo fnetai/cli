@@ -31,15 +31,27 @@ import { BinErrorCode, fail } from './errors.js';
 import { resolveTargets } from './targets.js';
 import { readProject } from './project.js';
 
-/** The Bun that compiles: this one when the CLI runs on Bun, else the bun on the PATH. */
+/**
+ * The Bun that compiles, as { file, env }.
+ * - The CLI run by Bun itself (bun bin/fbin): that Bun.
+ * - Else the bun on the PATH. (Only bun.exe on Windows: Node does not start a .cmd without a
+ *   shell.)
+ * The CLI may itself be a compiled executable (the release binaries Homebrew installs): its own
+ * file is not taken for Bun. Run as `fbin build ...` it would run fbin, exit 0 and compile
+ * nothing. With BUN_BE_BUN=1 it acts as the Bun it carries, but that Bun cannot compile for
+ * this machine: it copies its own file, which already holds a program ("Error writing
+ * standalone module graph: InvalidObject", Bun 1.4.5). So without a bun on the PATH, fbin says
+ * so.
+ */
 export const findBun = () => {
-  if (process.versions?.bun) return process.execPath;
-  const names = process.platform === 'win32' ? ['bun.exe', 'bun.cmd'] : ['bun'];
+  const own = path.basename(process.execPath).toLowerCase();
+  if (process.versions?.bun && (own === 'bun' || own === 'bun.exe')) return { file: process.execPath, env: undefined };
+  const names = process.platform === 'win32' ? ['bun.exe'] : ['bun'];
   for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
     for (const name of names) {
       const file = path.join(dir, name);
       try {
-        if (fs.statSync(file).isFile()) return file;
+        if (fs.statSync(file).isFile()) return { file, env: undefined };
       } catch {
         // not here
       }
@@ -48,11 +60,11 @@ export const findBun = () => {
   fail(BinErrorCode.NO_BUN, 'Bun is not on the PATH, and fbin compiles with it. Install it: https://bun.com (curl -fsSL https://bun.com/install | bash)');
 };
 
-const runProcess = (file, args, { cwd, inherit = false } = {}) =>
+const runProcess = (file, args, { cwd, inherit = false, env } = {}) =>
   new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
-    const child = spawn(file, args, { cwd, stdio: inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(file, args, { cwd, stdio: inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}) });
     child.stdout?.on('data', (chunk) => { stdout += chunk; });
     child.stderr?.on('data', (chunk) => { stderr += chunk; });
     child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
@@ -127,7 +139,7 @@ export const compileBinary = async (options) => {
   const targets = resolveTargets(options.targets);
   const several = targets.length > 1;
   const bun = findBun();
-  const bunVersion = (await runProcess(bun, ['--version'])).stdout.trim() || null;
+  const bunVersion = (await runProcess(bun.file, ['--version'], { env: bun.env })).stdout.trim() || null;
   const project = readProject(cwd);
   const sourcemap = options.sourcemap !== false;
   const bytecode = options.bytecode === true;
@@ -159,12 +171,25 @@ export const compileBinary = async (options) => {
       }
     }
 
-    const result = await runProcess(bun, args, { cwd, inherit: options.inherit });
+    // An earlier binary is taken away first: what is there after the build is what was built.
+    fs.rmSync(file, { force: true });
+    fs.rmSync(`${file}.fbin.json`, { force: true });
+    const started = Date.now();
+    const result = await runProcess(bun.file, args, { cwd, inherit: options.inherit, env: bun.env });
     if (result.code !== 0 || !fs.existsSync(file)) {
-      fail(BinErrorCode.COMPILE_FAILED, `Compiling ${entry} for ${target.name} failed (bun exited with ${result.code})${result.stderr.trim() ? `: ${result.stderr.trim()}` : ''}`, { command: [bun, ...args], stdout: result.stdout, stderr: result.stderr });
+      fail(BinErrorCode.COMPILE_FAILED, `Compiling ${entry} for ${target.name} failed (bun exited with ${result.code}${fs.existsSync(file) ? '' : ', and wrote no binary'})${result.stderr.trim() ? `: ${result.stderr.trim()}` : ''}`, { command: [bun.file, ...args], stdout: result.stdout, stderr: result.stderr });
     }
-    // The map is in the binary; the copy Bun writes beside it is not needed.
-    for (const map of [`${file}.map`, `${file.replace(/\.exe$/i, '')}.map`]) fs.rmSync(map, { force: true });
+    // The map is in the binary; the copy Bun writes beside it is not needed. Only that copy,
+    // written by this build, is removed.
+    if (sourcemap) {
+      for (const map of [`${file}.map`, `${file.replace(/\.exe$/i, '')}.map`]) {
+        try {
+          if (fs.statSync(map).mtimeMs >= started - 1000) fs.rmSync(map, { force: true });
+        } catch {
+          // not written
+        }
+      }
+    }
     if (target.os !== 'windows' && process.platform !== 'win32') fs.chmodSync(file, 0o755);
 
     const signature = await checkSignature(file, target);
@@ -203,7 +228,9 @@ export const readCompileRecord = async (file) => {
   if (!fs.existsSync(recordFile)) return null;
   try {
     const record = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
-    if (record.sha256 && record.sha256 !== (await sha256(file))) return null;
+    // A record says which file it describes by its hash; one without, or for another file, is
+    // not taken.
+    if (typeof record.sha256 !== 'string' || record.sha256 !== (await sha256(file))) return null;
     return record;
   } catch {
     return null;

@@ -15,6 +15,7 @@ import { BinErrorCode, fail } from './errors.js';
 
 const SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
+  '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
   '$dir = $env:FNET_BIN_DIR',
   "$key = Get-Item -Path 'HKCU:\\Environment'",
   "$has = $key.GetValueNames() -contains 'Path'",
@@ -22,7 +23,10 @@ const SCRIPT = [
   "$kind = if ($has) { $key.GetValueKind('Path') } else { 'ExpandString' }",
   "[Console]::Out.WriteLine('BEFORE ' + $raw)",
   "$parts = @($raw -split ';' | Where-Object { $_ -ne '' })",
-  "if ($parts | Where-Object { $_.TrimEnd('\\') -ieq $dir.TrimEnd('\\') }) { [Console]::Out.WriteLine('PRESENT'); exit 0 }",
+  // An entry is the folder also when written %USERPROFILE%\.fnet\bin, in quotes, or with a
+  // backslash at the end.
+  "$same = { param($p) [Environment]::ExpandEnvironmentVariables($p.Trim('\"')).TrimEnd('\\') -ieq $dir.TrimEnd('\\') }",
+  "if ($parts | Where-Object { & $same $_ }) { [Console]::Out.WriteLine('PRESENT'); exit 0 }",
   "Set-ItemProperty -Path 'HKCU:\\Environment' -Name 'Path' -Value (($parts + $dir) -join ';') -Type $kind",
   // SetEnvironmentVariable for the user tells every window the environment changed.
   "[Environment]::SetEnvironmentVariable('FNET_PATH_CHANGED', $null, 'User')",
@@ -43,6 +47,7 @@ export const addToWindowsUserPath = (binDir, backupDir) =>
       env: { ...process.env, FNET_BIN_DIR: binDir },
       windowsHide: true
     });
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.on('error', reject);

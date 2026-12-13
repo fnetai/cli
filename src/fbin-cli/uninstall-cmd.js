@@ -125,7 +125,7 @@ export const handler = async (argv) => {
     }
 
     // Remove the binary (only in fbin's own folder) and its record.
-    const removed = uninstallBinary({ name: binaryName });
+    const removed = await uninstallBinary({ name: binaryName });
     if (removed.removed) console.log(chalk.green(`Binary file removed: ${removed.path}`));
 
     console.log(chalk.green(`Binary uninstalled successfully: ${binaryName}`));

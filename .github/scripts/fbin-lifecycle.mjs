@@ -125,6 +125,21 @@ async function main() {
   check('…and starts again after the old copy ended (not killed)', again.code === 0 && json(again.stdout)?.version === '1.2.4', again);
   await sleep(500);
 
+  // 4b. Uninstall while it runs (Windows sets a running .exe aside)
+  {
+    const busy = spawn(installed, ['--sleep'], { env, stdio: 'ignore' });
+    await sleep(1500);
+    fbinRun(['install', binary, '--force', '--name', `busy${exe}`], project);
+    const busyFile = path.join(home, '.fnet', 'bin', `busy${exe}`);
+    const busyRun = spawn(busyFile, ['--sleep'], { env, stdio: 'ignore' });
+    await sleep(1500);
+    result = fbinRun(['uninstall', `busy${exe}`, '--yes', '--force'], project);
+    check('uninstalling a running binary removes it and its record', result.code === 0 && !fs.existsSync(busyFile) && !JSON.parse(fbinRun(['list', '--json'], project).stdout)[`busy${exe}`], result.out);
+    busyRun.kill();
+    busy.kill();
+    await sleep(500);
+  }
+
   // 5. What list says when the file and the record disagree
   fs.appendFileSync(installed, Buffer.from([0]));
   list = JSON.parse(fbinRun(['list', '--json'], project).stdout);
@@ -136,9 +151,42 @@ async function main() {
   list = JSON.parse(fbinRun(['list', '--json'], project).stdout);
   check('a record of 0.x whose file is gone is listed as missing', list['old-tool']?.state === 'missing', list['old-tool']);
 
+  // 5b. A registry that cannot be read is kept aside, and a new one begins
+  {
+    const kept = fs.readFileSync(registryFile, 'utf8');
+    fs.writeFileSync(registryFile, '{ not json');
+    result = fbinRun(['list', '--json'], project);
+    const corrupt = fs.readdirSync(path.dirname(registryFile)).filter((file) => file.startsWith('binaries.json.corrupt-'));
+    check('an unreadable registry is kept as binaries.json.corrupt-<time>', result.code === 0 && corrupt.length === 1, result.out);
+    fs.writeFileSync(registryFile, kept);
+  }
+
   // 6. Uninstall
   result = fbinRun(['uninstall', `fixture${exe}`, '--yes', '--force'], project);
   check('fbin uninstall removes the binary and its record', result.code === 0 && !fs.existsSync(installed) && !JSON.parse(fbinRun(['list', '--json'], project).stdout)[`fixture${exe}`], result.out);
+
+  // 6b. A name is checked before anything is written
+  result = fbinRun(['compile', '--name', '../escaped', '--yes'], project);
+  check('a name with a folder in it is refused before compiling', result.code !== 0 && !fs.existsSync(path.join(project, 'escaped')) && !fs.existsSync(path.join(project, 'escaped.exe')), result.out);
+
+  // 6c. A compiled fbin (as Homebrew installs it) compiles with the bun on the PATH, and says
+  //     so when there is none, instead of running itself and passing an earlier output off as
+  //     a new one.
+  {
+    const compiledFbin = path.join(home, `fbin-compiled${exe}`);
+    const built = run('bun', ['build', path.join(repo, 'dist', 'fbin', 'index.js'), '--compile', `--outfile=${compiledFbin}`], { cwd: repo });
+    check('the fbin CLI compiles into one executable', built.code === 0 && fs.existsSync(compiledFbin), built.out);
+    const stale = path.join(project, '.bin', `selfcheck${exe}`);
+    fs.writeFileSync(stale, 'an earlier binary');
+    const noBunPath = windows ? `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}` : '/usr/bin:/bin';
+    let self = run(compiledFbin, ['compile', '--name', 'selfcheck', '--yes'], { cwd: project, env: { ...env, PATH: noBunPath } });
+    check('…a compiled fbin with no bun on the PATH says Bun is needed, and claims nothing', self.code !== 0 && /Bun is not on the PATH/.test(self.out) && !fs.existsSync(`${stale}.fbin.json`), self.out);
+    self = run(compiledFbin, ['compile', '--name', 'selfcheck', '--yes'], { cwd: project });
+    const selfRecord = fs.existsSync(`${stale}.fbin.json`) ? JSON.parse(fs.readFileSync(`${stale}.fbin.json`, 'utf8')) : null;
+    const bunVersion = run('bun', ['--version']).stdout.trim();
+    check("…with bun on the PATH it compiles with that bun (the record names Bun's version, not the CLI's)", self.code === 0 && selfRecord?.bun === bunVersion, { out: self.out, record: selfRecord?.bun, bunVersion });
+    check('…and the earlier output was replaced', fs.statSync(stale).size > 1_000_000 && json(run(stale, []).stdout)?.version === '1.2.4');
+  }
 
   // 7. PATH
   if (!windows) {
