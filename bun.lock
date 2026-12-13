@@ -22,7 +22,7 @@
         "@fnet/object-from-schema": "^0.1.26",
         "@fnet/prompt": "^0.2.17",
         "@fnet/rollup-plugin-delete": "^0.1.10",
-        "@fnet/service": "^0.1.9",
+        "@fnet/service": "^0.2.0",
         "@fnet/shell-flow": "^0.4.3",
         "@fnet/shelljs": "^0.2.4",
         "@fnet/up-list-files": "^0.1.14",
@@ -208,7 +208,7 @@
 
     "@fnet/rollup-plugin-delete": ["@fnet/rollup-plugin-delete@0.1.10", "", { "dependencies": { "del": "^8.0" } }, "sha512-P4Ntl/QeUfkGWaDzx/oOHvRpG/mnS14ksyZBu2A5ntwaq0SsH3WkjTJ1moKUgPnRmelJsYCa2rSf+up/R73KXQ=="],
 
-    "@fnet/service": ["@fnet/service@0.1.9", "", {}, "sha512-ULYNne8mi5nxtPaiXbIuH5gLgU3WlzBPwx8xD5PkbqF07IwGatJY7d6osLGIuyiyNKsy/sax/C6zqsohCh4xuA=="],
+    "@fnet/service": ["@fnet/service@0.2.0", "", {}, "sha512-0rFgP68eTzRUtehNZtoIwwliaLQNp8sJYA02WE509zX+ZzhhhGugsTyiV2TH9OuAd2pLcKBvbiYFFikk8e6mGg=="],
 
     "@fnet/shell-flow": ["@fnet/shell-flow@0.4.3", "", { "dependencies": { "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^5.1", "tree-kill": "^1.2" } }, "sha512-TSx/EmLxa9aRkrzuDzOIuolJdXTPQNF734gKCl87LMTwEDTzoubLpqk2VTM6fhCdQXL8R5Io3hmEGaDDRjzS0A=="],
 
