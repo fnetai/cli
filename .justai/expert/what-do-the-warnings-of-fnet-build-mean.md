@@ -87,11 +87,22 @@ So a flow of forms can be walked through before any form is written.
 An error is different: the build stops, and nothing is built. `Step /main/x has no action`
 and `The flows file has no 'main' flow` are errors.
 
-One error names a step the build could not write: `Step /main/x (call) could not be written
-as JavaScript: <reason>`, with the file under `.workspace/` and, when the formatter found it,
-the line and its text. The step has a form the build does not read, or the build wrote it
-wrongly. Up to 1.38.0 the build said `Building workflow failed! undefined` there, or gave an
-error of the parser that named no step (fnetai/cli#160).
+## `Building workflow failed! undefined`
+
+`Building workflow failed! undefined` is what the Flownet CLI up to 1.38.0 said when it could
+not write a step as JavaScript: the code it wrote for the step did not parse, and the build
+ended without saying which step. Update the CLI: since 1.38.1 the build names the step,
+
+```text
+Building workflow failed! Step /main/make (new) could not be written as JavaScript: Unexpected token, expected ",", at line 39 of .workspace/src/default/blocks/B_0_0_new.js.
+    import {  as LIBRARY } from "yocto-queue";
+```
+
+with the file under `.workspace/` and, when the formatter found the fault, the line and its
+text. The step has a form the build does not read, or the build wrote it wrongly: compare it
+with the forms of its action in `reference/flows.md`, and report it when it is one of them.
+The forms that ended this way and build since 1.38.1: `import: <package or file>` with
+`new:`, and `modules:` next to `try`, `for`, `switch` or `if` (fnetai/cli#160).
 
 The warnings exist from 1.28.0 on. Before it, only the `next` warning was printed, and the
 other cases built without a word.
