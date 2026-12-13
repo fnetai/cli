@@ -10,13 +10,73 @@
 //
 // This file imports nothing of the Atom's client, so that reading a target costs nothing.
 
-import semver from 'semver';
-
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const ADDRESS_KEYS = ['at', 'flow', 'page', 'methods', 'version', 'index', 'fallback', 'replace'];
 
 const isName = (value) => typeof value === 'string' && value.trim() !== '';
 const list = (names) => names.map(name => JSON.stringify(name)).join(', ');
+
+// What the Atom always refuses is refused here, with its rules repeated: a deploy that finds it
+// only when the address is written has published a version by then. The Atom stays the judge
+// of everything finer (which host names its settings let, what a part of a path may hold).
+
+/**
+ * Why an `at` is no address, or undefined: a host, then parts of a path, as the gateway of an
+ * Atom names them (GW2, GW5 of fnetai/atom, the-gateway.md).
+ */
+function whyNotAt(at) {
+  if (at.includes('://')) return 'it has a scheme (http://); an address is the host and the path alone';
+  if (/[?#]/.test(at)) return 'it has a "?" or a "#"; an address is a host and a path, without a query';
+  if (/\s/.test(at)) return 'it has a space';
+  const [host, ...parts] = at.replace(/\/$/, '').split('/');
+  if (!host) return 'it has no host before its path';
+  if (host.includes(':')) return 'its host has a port; an address is named without one, whichever port the Atom answers on';
+  const labels = host.toLowerCase().split('.');
+  if (host.length > 253 || labels.length < 2 || !labels.every(label => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) || !/^[a-z]/.test(labels.at(-1)))
+    return `its host ${JSON.stringify(host)} is no name of a host: at least two labels of a-z, 0-9 and "-" (shop.localhost, api.example.com)`;
+  if (parts.some(part => part === '')) return 'it has an empty part (two "/" together)';
+  if (parts.some(part => part === '.' || part === '..')) return 'it has a part "." or ".."';
+  return undefined;
+}
+
+/** The address as it is compared: the host in small letters (a path is byte for byte, GW5), no "/" at its end. */
+function sameAt(at) {
+  const [host, ...parts] = at.replace(/\/$/, '').split('/');
+  return [host.toLowerCase(), ...parts].join('/');
+}
+
+// A version or a range as the registry of an Atom reads one (G3, G14 of the-registry.md):
+// narrower than npm's, with no "v", no build part, no "1.0.0 - 2.0.0" and no "~>".
+const NUMBER = '(?:0|[1-9][0-9]{0,14})';
+const PART = `(?:${NUMBER}|x|\\*)`;
+const PRERELEASE = '(?:0|[1-9][0-9]*|[0-9]*[a-z-][0-9a-z-]*)';
+const COMPARISON = new RegExp(`^(?:\\^|~|<=|>=|<|>|=)?(${PART})(?:\\.(${PART})(?:\\.(${PART})(-${PRERELEASE}(?:\\.${PRERELEASE}){0,9})?)?)?$`);
+
+function isRange(text) {
+  if (text.length === 0 || text.length > 256) return false;
+  const sets = text.split('||');
+  if (sets.length > 16) return false;
+  const open = (part) => part === undefined || part === 'x' || part === '*';
+  return sets.every((said, index) => {
+    let set = said;
+    if (index > 0 && set.startsWith(' ')) set = set.slice(1);
+    if (index < sets.length - 1 && set.endsWith(' ')) set = set.slice(0, -1);
+    return set.split(' ').every(comparison => {
+      const found = COMPARISON.exec(comparison);
+      if (found === null) return false;
+      const [major, minor, patch] = [open(found[1]), open(found[2]), open(found[3])];
+      // After a part left open, only parts left open; a prerelease only of a whole version.
+      return !((major && !minor) || (minor && !patch) || (patch && found[4] !== undefined));
+    });
+  });
+}
+
+/** Why a path below a folder (index, fallback) is none, or undefined (G18: no "/" at its ends, no "." part). */
+function whyNotPath(file) {
+  if (file.startsWith('/') || file.endsWith('/')) return 'it begins or ends with a "/"; it is a path below the folder of the page (index.html, pages/home.html)';
+  if (file.split('/').some(part => part === '' || part === '.' || part === '..')) return 'it has an empty part, or a part "." or ".."';
+  return undefined;
+}
 
 /** Where the host file and the page of a build are in its archive: package/ before the path. */
 const inArchive = (file) => `package/${file}`;
@@ -50,6 +110,8 @@ export function askedOf(target) {
     const unknown = Object.keys(one).filter(key => !ADDRESS_KEYS.includes(key));
     if (unknown.length) throw new Error(`${which} says ${list(unknown)}, which an address of a target does not have. It has: ${ADDRESS_KEYS.join(', ')}.`);
     if (!isName(one.at)) throw new Error(`${which} has no at: the host, and the path when it has one (shop.localhost, api.localhost/quote).`);
+    const notAt = whyNotAt(one.at.trim());
+    if (notAt) throw new Error(`${which} has at: ${JSON.stringify(one.at)}, and ${notAt}. Say the host, and the path when it has one: shop.localhost, api.localhost/quote.`);
 
     const servesFlow = one.flow !== undefined && one.flow !== null && one.flow !== false;
     const servesPage = one.page === true;
@@ -60,9 +122,11 @@ export function askedOf(target) {
     if (servesFlow && !isName(one.flow))
       throw new Error(`${which} (${one.at}) has flow: ${JSON.stringify(one.flow)}, which is not the name of a flow.`);
 
+    // Written in small letters too (methods: [get, post]): the Atom takes them in capitals.
+    let methods;
     if (one.methods !== undefined) {
       if (!servesFlow) throw new Error(`${which} (${one.at}) says methods: and serves a page; a page is asked with GET.`);
-      const methods = Array.isArray(one.methods) ? one.methods : [one.methods];
+      methods = (Array.isArray(one.methods) ? one.methods : [one.methods]).map(method => (typeof method === 'string' ? method.trim().toUpperCase() : method));
       if (methods.length < 1 || !methods.every(method => METHODS.includes(method)) || new Set(methods).size !== methods.length)
         throw new Error(`${which} (${one.at}) has methods: ${JSON.stringify(one.methods)}. It is a list of ${METHODS.join(', ')}, each once; POST alone when it is not said.`);
     }
@@ -70,24 +134,29 @@ export function askedOf(target) {
       if (one[key] === undefined) continue;
       if (!servesPage) throw new Error(`${which} (${one.at}) says ${key}: and runs a flow; ${key}: belongs to an address that serves a page.`);
       if (!isName(one[key])) throw new Error(`${which} (${one.at}) has ${key}: ${JSON.stringify(one[key])}, which is not a path of a file.`);
+      const notPath = whyNotPath(one[key]);
+      if (notPath) throw new Error(`${which} (${one.at}) has ${key}: ${JSON.stringify(one[key])}, and ${notPath}.`);
     }
-    if (one.version !== undefined && (!isName(String(one.version)) || semver.validRange(String(one.version)) === null))
-      throw new Error(`${which} (${one.at}) has version: ${JSON.stringify(one.version)}, which is neither a version nor a range (1.2.0, ^1.0.0, *). Without it the address gives the highest version there is.`);
+    if (one.version !== undefined) {
+      // A number is not taken for a version: YAML reads 1.10 as 1.1 and 1.0 as 1, another range than was written.
+      if (typeof one.version !== 'string') throw new Error(`${which} (${one.at}) has version: ${JSON.stringify(one.version)}, which YAML read as ${one.version === null ? 'nothing' : `a ${typeof one.version}`}. Write it in quotes: version: "^1.0.0".`);
+      if (!isRange(one.version.trim())) throw new Error(`${which} (${one.at}) has version: ${JSON.stringify(one.version)}, which is neither a version nor a range as an Atom reads one (1.2.0, ^1.0.0, >=1.2.0 <2.0.0, *; no "v", no build part, no "1.0.0 - 2.0.0"). Without it the address gives the highest version there is (of a flow: the highest that was let run).`);
+    }
     if (one.replace !== undefined && typeof one.replace !== 'boolean')
       throw new Error(`${which} (${one.at}) has replace: ${JSON.stringify(one.replace)}. Say replace: true to change an address that serves something else.`);
 
     return {
       at: one.at.trim(),
       ...(servesFlow ? { flow: one.flow.trim() } : { page: true }),
-      ...(one.methods !== undefined ? { methods: Array.isArray(one.methods) ? [...one.methods] : [one.methods] } : {}),
-      ...(one.version !== undefined ? { version: String(one.version).trim() } : {}),
+      ...(methods !== undefined ? { methods } : {}),
+      ...(one.version !== undefined ? { version: one.version.trim() } : {}),
       ...(one.index !== undefined ? { index: one.index } : {}),
       ...(one.fallback !== undefined ? { fallback: one.fallback } : {}),
       ...(one.replace === true ? { replace: true } : {}),
     };
   });
 
-  const twice = addresses.map(one => one.at.toLowerCase().replace(/\/+$/, '')).find((at, index, all) => all.indexOf(at) !== index);
+  const twice = addresses.map(one => sameAt(one.at)).find((at, index, all) => all.indexOf(at) !== index);
   if (twice) throw new Error(`${where} names the address ${twice} twice; an address serves one thing.`);
 
   return { runs, addresses };
@@ -120,6 +189,7 @@ export function planOf({ target, asked, name, doc }) {
     if (!host?.file) throw new Error(`${where} asks that the version may run (params.runs), and ${noFile}`);
     if (can.length === 0) throw new Error(`${where} asks that the version may run (params.runs), and ${noFlows}`);
     const flows = asked.runs === true ? can : asked.runs;
+    if (flows.length > 64) throw new Error(`${where} asks to let run the ${flows.length} flows the build can run (runs: true), and an Atom takes at most 64 names. Name those that are asked for: runs: [quote, pay].`);
     const missing = flows.filter(flow => !can.includes(flow));
     if (missing.length) throw new Error(`${where} asks to let run ${list(missing)}, which the build cannot run in an Atom. It can run: ${list(can)} (a flow with a form or a schedule step, and one that calls such a flow, is left out).`);
     runs = { file: inArchive(host.file), flows };

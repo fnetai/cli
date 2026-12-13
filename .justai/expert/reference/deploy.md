@@ -332,12 +332,12 @@ The keys of an address:
 
 | Key | Holds |
 | --- | --- |
-| `at` | the host, and the path when there is one (`shop.localhost`, `api.localhost/quote`); no scheme, no port |
+| `at` | the host, and the path when there is one (`shop.localhost`, `api.localhost/quote`); no scheme, no port, no query |
 | `flow` | the name of a flow of the build: a request at the address runs it (`serves.flow`) |
-| `methods` | with `flow`: a list of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`; `POST` alone when not said |
+| `methods` | with `flow`: a list of `GET`, `POST`, `PUT`, `PATCH`, `DELETE` (small letters are read too); `POST` alone when not said |
 | `page: true` | the address serves the page of the build (`serves.files`, the folder of `entries.app`: `package/dist/app/esm`) |
 | `index`, `fallback` | with `page`: as the Atom's `serves.files` reads them |
-| `version` | a version or a range for the address; when not said, the highest there is (of a flow: the highest let run) |
+| `version` | a version or a range for the address, as an Atom reads one and in quotes (`"^1.0.0"`); when not said, the highest there is (of a flow: the highest let run) |
 | `replace: true` | change the address also when it serves another package or a redirect |
 
 An address says exactly one of `flow` and `page`.
@@ -346,8 +346,12 @@ In order, and what stops where:
 
 1. **The form of what is said** is read before any target of the deploy runs (as a missing
    `params.name` is): a wrong `runs`, an address without `at`, with neither or both of
-   `flow` and `page`, with a key it does not have, with wrong `methods`, with a `version` that
-   is none, or the same `at` twice. Nothing is built into a version and nothing is sent.
+   `flow` and `page`, with a key it does not have, with wrong `methods`, or the same `at`
+   twice; and what an Atom always refuses: an `at` with a scheme, a port, a query, an empty
+   part, `..`, or a host that is no name of one; a `version` that is neither a version nor a
+   range as an Atom reads one (no `v`, no build part, no `1.0.0 - 2.0.0`), or that YAML read
+   as a number; an `index` or `fallback` with a `/` at its ends. Nothing is built into a
+   version and nothing is sent.
 2. **What the build gives** is asked before the Atom is asked anything: `runs` and a `flow`
    address need the one file an Atom runs (`features: host: true`), and each flow named has
    to be one that file can run; a `flow` address names a flow that `runs` lets run, when
@@ -371,7 +375,7 @@ In order, and what stops where:
 
 A failure in 5 or 6 comes after the version is published, which cannot be taken back: the
 message says what was done (`@acme/shop 1.0.1 is published, and was not let run: ...`,
-`... is published and let run, and the address ... was not written: ...`), the new version is
+`... is published and let run, and the address ... does not serve it: ...`), the new version is
 written down beside the target, and the deploy fails. `Warning: atom: the address ... gives
 nothing now: ...` is said of an address that was written and gives nothing yet (an address
 with `flow` in a target without `runs`, and no version let run before).

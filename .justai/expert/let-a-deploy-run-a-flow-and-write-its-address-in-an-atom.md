@@ -49,7 +49,10 @@ queries:
   - "its token does not name flow.run"
   - "is published, and was not let run"
   - "is published and let run, and the address"
-  - "was not written"
+  - "does not serve it"
+  - "its host has a port; an address is named without one"
+  - "which YAML read as a number. Write it in quotes"
+  - "which is neither a version nor a range as an Atom reads one"
   - "the build has no file an Atom runs"
   - "which the build cannot run in an Atom"
   - "the build has no page (dist/app)"
@@ -106,7 +109,7 @@ flow.
 
 | Said | Means |
 | --- | --- |
-| `runs: true` | the flows the build can run in an Atom: those of `entries.host.flows` (the ones that show no form and set no schedule), `main` for a node |
+| `runs: true` | the flows the build can run in an Atom: those of `entries.host.flows` (the ones that show no form and set no schedule, and call no flow that does), `main` for a node |
 | `runs: [quote, pay]` | these flows alone; each has to be one the build can run |
 | not said, or `false` | the version is published and nothing of it runs |
 
@@ -124,8 +127,10 @@ The target 'atom' (atom) asks that http://127.0.0.1:4280 runs what it publishes 
 or an address with flow:), and its token does not name flow.run. ... Nothing was packed or sent.
 ```
 
-A target without `runs` and with addresses of pages alone needs no such token: the token that
-publishes writes them.
+A target without `runs` and with addresses of pages alone needs no such token. It needs one
+that may make and change atoms under the gateway of the Atom and get the entry: the token an
+Atom to try things against writes does (seen); a token bound to a scope of the registry does
+not reach the gateway (the Atom's rule; not tried).
 
 ## `address`
 
@@ -133,12 +138,12 @@ One address, or a list. Each says where (`at`) and what it serves: a flow, or th
 
 | Key | Holds |
 | --- | --- |
-| `at` | the host, and the path when it has one: `shop.localhost`, `api.localhost/quote`. No scheme and no port |
+| `at` | the host, and the path when it has one: `shop.localhost`, `api.localhost/quote`. No scheme (`http://`), no port, no query: the address as the Atom names it, not as a browser shows it |
 | `flow: <name>` | a request at the address runs that flow of the build |
-| `methods` | with `flow`: a list of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. `POST` alone when not said |
+| `methods` | with `flow`: a list of `GET`, `POST`, `PUT`, `PATCH`, `DELETE` (small letters are read too). `POST` alone when not said |
 | `page: true` | the address serves the page of the build: the folder of `entries.app` (`package/dist/app/esm`) |
 | `index`, `fallback` | with `page`: the file a folder answers with (`index.html` when not said), and the file every other path answers with (none when not said; a page that reads the path itself says `fallback: index.html`) |
-| `version` | a version or a range (`^1.0.0`). Not said: the highest version there is, which is the Atom's own default |
+| `version` | a version or a range as an Atom reads one, in quotes (`"^1.0.0"`, `">=1.2.0 <2.0.0"`, `"1.x"`; no `v`, no build part, no `1.0.0 - 2.0.0`). Not said: the highest version there is, of a flow the highest that was let run, which is the Atom's own default |
 | `replace: true` | change the address also when it serves something else (below) |
 
 An address is an atom of the Atom's gateway. The deploy makes what is missing on the way (the
@@ -176,8 +181,8 @@ The deploy changes an address that serves this same package, and one that serves
 address that serves another package, or a redirect, is left as it is and the deploy stops:
 
 ```text
-@acme/sum 1.0.3 is published and let run, and the address shop.localhost/api/quote was not
-written. The address shop.localhost/api/quote serves the flow quote of @acme/shop now, which
+@acme/sum 1.0.3 is published and let run, and the address shop.localhost/api/quote does not
+serve it. The address shop.localhost/api/quote serves the flow quote of @acme/shop now, which
 is not the flow main of @acme/sum; write it again with replace: true to change it
 (address.taken). Nothing was sent. In the target that is replace: true under that address.
 ```
@@ -190,12 +195,18 @@ address and removes none.
 - **The form of what the target says**, before any target of the deploy runs: a `runs` that
   is neither `true` nor a list of names; an address without `at`, with neither or both of
   `flow:` and `page:`, with a key an address does not have (`method:`), with `methods` that
-  are not of the five, with `methods` on a page or `fallback` on a flow, with a `version` that
-  is no version and no range; the same `at` twice.
+  are not of the five, with `methods` on a page or `fallback` on a flow; the same `at` twice.
+  And what an Atom always refuses, so that it is not found after the version is published:
+  an `at` with a scheme, a port (`shop.localhost:4280/quote`, as a browser shows it), a query,
+  an empty part or a part `..`, or a host that is no name of one (one label, an underscore);
+  a `version` that is no version and no range as an Atom reads one (`v1.0.0`, `1.2.3+build`,
+  `1.0.0 - 2.0.0`), or one YAML read as a number (`version: 1.10` is `1.1` to YAML: write it
+  in quotes); an `index` or a `fallback` that begins or ends with a `/`.
 - **What the build cannot give**, before the Atom is asked anything: `runs` or a `flow:`
   address in a project whose build has no file an Atom runs (`features: host: true`); a flow
   the build cannot run in an Atom (the message names those it can); a `flow:` address whose
-  flow `runs` does not name; `page: true` in a build without a page.
+  flow `runs` does not name; `page: true` in a build without a page; `runs: true` in a build
+  with more than 64 flows to run (an Atom takes 64 names: name them).
 - **The token**, before anything is packed: one that may not publish the name, and, when
   running is asked, one that does not name `flow.run`.
 
@@ -209,11 +220,14 @@ ends with a failure:
 | --- | --- |
 | `... is published, and was not let run: the Atom refused (permission.denied) ...` | the user of the token is no administrator of that Atom, or the token does not reach the entry. Whether a token's user is an administrator is the Atom's to say, and it says so only when it is asked |
 | `... was not let run: the Atom does not run that file (flow.unfit, imports: ...)` | the Atom's own look at the file found an import that is not Bun's. The build checks the same; an Atom of another version may see more |
-| `... and the address <at> was not written: the Atom refused the address (address.refused, name) ...` | the host is not a name the Atom's settings let, or a part of the path is not a name |
-| `... was not written. The address <at> serves ... (address.taken) ...` | it serves another package: `replace: true` |
+| `... and the address <at> does not serve it: the Atom refused the address (address.refused, name) ...` | the host is not a name the Atom's settings let, or a part of the path is not a name |
+| `... does not serve it. The address <at> serves ... (address.taken) ...` | it serves another package: `replace: true` |
+| `... does not serve it: the Atom refused (permission.denied) ...` | the token may not write there: an address that runs a flow is an administrator's (`flow.run`), and any address asks to make and change atoms under the gateway |
 
 Deploying again after the cause is put right publishes the next version and does all of it.
-The version that was published and not let run stays there and runs nothing.
+The version that was published and not let run stays there and runs nothing. What was made on
+the way to an address that was then refused (its host, the parts above it) stays too, serving
+nothing, and the next deploy finds it.
 
 A line that begins with `Warning: atom:` is not a failure: the address was written and gives
 nothing yet, and the line says why (no version that it names may run: the target has an
@@ -249,9 +263,9 @@ GW14) in `fnetai/atom`.
   address a target no longer names stays where it is.
 - It writes no redirect, no trigger, and not who may open an address (every address it makes
   is as open as the Atom makes a new one).
-- It cannot ask ahead whether the token's user is an administrator, nor whether a host name
-  is let: the Atom has no request for either, so those two are found after the version is
-  published.
+- It cannot ask ahead whether the token's user is an administrator, nor whether the Atom's
+  settings let a host name: the Atom has no request for either, so those two are found after
+  the version is published.
 
 ## What it was tried with
 
@@ -262,7 +276,8 @@ the same machine (`fnetai/atom` at `05f2aec`, `bun try/local.ts`, its token that
 page and a flow (`page: true` at the host, the flow at `/api/greet`: the page and its request
 answered); a node (`flow: main`); a page alone with a token that does not name `flow.run`; a
 `version` (`^1.0.0`) in both kinds of address and `fallback: index.html` under a page (a path
-that is no file answered the page); a dry run; each refusal above; and a target without the
+that is no file answered the page); a dry run; each refusal above (an `at` with a port and a `version` with a `v` were first seen
+refused by the Atom after publishing, and are refused before since); and a target without the
 new params, which deployed as before. Not tried: an Atom on another machine, a token bound to
 a scope, `index`.
 

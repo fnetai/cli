@@ -164,11 +164,16 @@ async function pack({ projectDir, name, version, bin }) {
   }
 }
 
-/** A failure of the Atom in a few plain words: by its name, with the field it names. */
-function whyOf(error) {
+/**
+ * A failure of the Atom in a few plain words: by its name, with the field it names. `of` says
+ * what was asked: letting run, an address that runs a flow, or an address of a page.
+ */
+function whyOf(error, of) {
   const field = error?.answer?.field;
   switch (error?.name) {
-    case 'permission.denied': return `the Atom refused (permission.denied): this is asked of a token of an administrator of the Atom that names flow.run and reaches the entry`;
+    case 'permission.denied': return of === 'page'
+      ? `the Atom refused (permission.denied): writing an address asks to make and change atoms under the gateway of the Atom, which a token bound to a scope of the registry does not reach`
+      : `the Atom refused (permission.denied): this is asked of a token of an administrator of the Atom that names flow.run and reaches ${of === 'flow' ? 'the gateway and the entry' : 'the entry'}`;
     case 'flow.unfit': return `the Atom does not run that file (flow.unfit${field ? `, ${field}` : ''}${error.answer?.import ? `: it imports ${JSON.stringify(error.answer.import)}, which is not a module of Bun` : ''})`;
     case 'address.refused': return `the Atom refused the address (address.refused${field ? `, ${field}` : ''})${field === 'name' ? `: a host is a name the Atom's settings let its gateway answer (an Atom that answers this machine alone takes *.localhost), and a part of a path is a name without a slash` : ''}`;
     default: return String(error?.message || error).replace(/\.+$/, '');
@@ -274,7 +279,7 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
         await ask('let-run', { name, version, file: plan.runs.file, flows: plan.runs.flows });
       }
       catch (error) {
-        throw new Error(`${name} ${version} is published, and was not let run: ${whyOf(error)}. Nothing of it runs${plan.addresses.length ? ', and no address was written' : ''}. Put that right and deploy again (it publishes the next version), or say it of this one with the let-run flow of @fnet/atom-registry.`, { cause: error });
+        throw new Error(`${name} ${version} is published, and was not let run: ${whyOf(error, 'runs')}. Nothing of it runs${plan.addresses.length ? ', and no address was written' : ''}. Put that right and deploy again (it publishes the next version), or say it of this one with the let-run flow of @fnet/atom-registry.`, { cause: error });
       }
       console.log(`Let run: ${plan.runs.flows.join(', ')} of ${name} ${version} (${plan.runs.file}).`);
     }
@@ -287,8 +292,10 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
       catch (error) {
         // An address that serves something else is not changed unless the target says so: the
         // client says what it serves now.
-        const why = error?.name === 'address.taken' ? `. ${error.message} In the target that is replace: true under that address.` : `: ${whyOf(error)}.`;
-        throw new Error(`${name} ${version} is published${plan.runs ? ' and let run' : ''}, and the address ${one.at} was not written${why}`, { cause: error });
+        // What was made on the way to it (its host, the parts above it) stays, serving
+        // nothing; the next deploy finds it.
+        const why = error?.name === 'address.taken' ? `. ${error.message} In the target that is replace: true under that address.` : `: ${whyOf(error, one.serves.flow ? 'flow' : 'page')}.`;
+        throw new Error(`${name} ${version} is published${plan.runs ? ' and let run' : ''}, and the address ${one.at} does not serve it${why}`, { cause: error });
       }
       const how = written?.did === 'same' ? 'is as it was' : written?.did === 'changed' ? 'was changed' : 'was made';
       const along = written?.did === 'made' && written.made?.length > 1 ? ` (with ${written.made.slice(0, -1).join(', ')} above it)` : '';
