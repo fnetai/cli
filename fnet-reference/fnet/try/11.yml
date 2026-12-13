@@ -25,9 +25,16 @@ $meta:
       message (mcp/16, a2a/07).
     - |
       raise: e::error in an except raises the error that was caught again,
-      with its name, code and status. Since the Flownet CLI 1.38.0; before,
-      raise read only the message, and an error raised again was a plain
-      Error.
+      with its name, code and status (a new error: its message and these
+      three, nothing else of the old one). A retry that gives up keeps them
+      too: its error is "Retry failed after N attempts: ..." and is called
+      what the last try's error was called. Since the Flownet CLI 1.38.0;
+      before, raise read only the message, and an error raised again or
+      given up on was a plain Error.
+    - |
+      Only what is written under raise:, and an error, is read so. Any
+      other value an expression gives (a record that happens to have a
+      name and a code) is read for its message alone, as before.
     - |
       The play runs the flows as a program does (entry: library). fails: is
       the message; error: is what the error says of itself besides it
@@ -50,6 +57,13 @@ $play:
       with: { drink: matcha }
     - fails: The counter has no matcha
     - error: { name: drink.unknown, code: NOT_ON_MENU, status: 404 }
+    - call: twice
+      with: { drink: matcha }
+    - fails: "Retry failed after 2 attempts: The counter has no matcha"
+    - error: { name: drink.unknown, code: NOT_ON_MENU, status: 404 }
+    - call: record
+    - fails: account locked
+    - error: null
 
 main:
   steps:
@@ -92,7 +106,7 @@ offer:
             code: e::error.code
             instead: tea
 
-# raises what it caught again, as it is
+# raises what it caught again: the same message, name, code and status
 insist:
   params:
     - drink: ""
@@ -105,3 +119,26 @@ insist:
           return: e::result?.value
         except:
           raise: e::error
+
+# gives up after two tries: the error keeps the name of the last try's
+twice:
+  params:
+    - drink: ""
+  steps:
+    - try-twice:
+        retry:
+          attempts: 2
+          delay: 10
+        call: order
+        args:
+          drink: v::drink
+        return: e::result?.value
+
+# a record is not an error: only its message is read
+record:
+  steps:
+    - setup:
+        assign:
+          - account: { name: Ada Lovelace, code: 12345678, status: 3, message: account locked }
+    - refuse:
+        raise: v::account

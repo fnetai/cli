@@ -264,10 +264,11 @@ error says of itself, when it says anything, in the `_meta` of the result:
 | Key | Is |
 | --- | --- |
 | `name` | the name of the error, when it has one of its own (not the plain `Error`): the one a `raise` gave it (`raise: { name: ... }`), or the one a function threw it with (`SyntaxError`, `input.invalid`) |
-| `code` | its `code`, a text or a number (`PROMPT_CANCELLED`, `RUN_STOPPED`, `ENOENT`) |
+| `code` | its `code`, a text or a number (`PROMPT_CANCELLED` when a question was declined and nothing caught it, `ENOENT`, or the one a `raise` gave it) |
 | `status` | its `status`, a number |
 
-A plain `Error` says nothing of itself: its result has no `_meta`. The text is the message
+A `retry` that gives up keeps what the last try's error said of itself. A plain `Error` says
+nothing of itself: its result has no `_meta`. The text is the message
 with `Error: ` before it, as before, for every error. The tool of a node (`fnode`) does the
 same with what its function throws. Both SDKs. Since 1.38.0 (fnetai/cli#147). Reference:
 `mcp/16.yml`, played with `frun mcp-16`.

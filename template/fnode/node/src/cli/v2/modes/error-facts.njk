@@ -3,9 +3,14 @@
    was reads these; the text of a failure stays its message, as it always was (fnetai/cli#147). #}
 const errorFactsOf = (error) => {
   if (error === null || typeof error !== 'object') return undefined;
-  const facts = {};
-  if (typeof error.name === 'string' && error.name && error.name !== 'Error') facts.name = error.name;
-  if (typeof error.code === 'string' || typeof error.code === 'number') facts.code = error.code;
-  if (typeof error.status === 'number') facts.status = error.status;
-  return Object.keys(facts).length > 0 ? facts : undefined;
+  // Read where a failure is answered: an error that cannot be read says nothing of itself.
+  try {
+    const facts = {};
+    if (typeof error.name === 'string' && error.name && error.name !== 'Error') facts.name = error.name;
+    if (typeof error.code === 'string' || (typeof error.code === 'number' && Number.isFinite(error.code))) facts.code = error.code;
+    if (typeof error.status === 'number' && Number.isFinite(error.status)) facts.status = error.status;
+    return Object.keys(facts).length > 0 ? facts : undefined;
+  } catch {
+    return undefined;
+  }
 };

@@ -47,7 +47,14 @@
 
       // Last attempt failed - throw error
       if (attempt === attempts) {
-        throw new Error(`Retry failed after ${attempts} attempts: ${error.message}`);
+        const failed = new Error(`Retry failed after ${attempts} attempts: ${error.message}`, { cause: error });
+        // The failure is the last try's: it keeps what that error is called and carries.
+        if (error instanceof Error) {
+          if (typeof error.name === 'string' && error.name) failed.name = error.name;
+          if (typeof error.code === 'string' || typeof error.code === 'number') failed.code = error.code;
+          if (typeof error.status === 'number') failed.status = error.status;
+        }
+        throw failed;
       }
 
       // Wait before retry

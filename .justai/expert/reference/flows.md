@@ -774,9 +774,13 @@ Reference: `for/`.
   `error.name` and `error.code`; a program that runs the flow catches an error with that
   name; a client of the MCP server or the A2A agent of the project finds them beside the
   message (`reference/mcp.md`, "What a call gives"; `reference/a2a.md`). `raise: e::error` in
-  an `except` raises the error that was caught again, with its name, code and status.
+  an `except` raises the error that was caught again, with its name, code and status, and a
+  `retry` that gives up (`Retry failed after <N> attempts: <message>`) keeps those of the last
+  try. Only what is written under `raise:`, and an error, is read so: another value an
+  expression gives (a record with a `name`) is read for its message alone. `RUN_STOPPED`, the
+  code of a stopped run, is the engine's and is not taken from a `raise`.
   Since 1.38.0; before, `raise` read only the message, and `name:`, `code:` and `status:` in
-  it were ignored, as was the name of an error raised again (`try/11.yml`).
+  it were ignored, as was the name of an error raised again or given up on (`try/11.yml`).
 - After `except` the flow goes on with the step after the `try` step.
 - `onerror` is the short form for one step: the step is the `try`, and what stands under
   `onerror` is the `except` (`try/05.yml`). It works wherever a step can be written: in a

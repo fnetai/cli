@@ -100,10 +100,24 @@ A plain `Error` says nothing of itself, and nothing is added for it.
       if::e::error.name === 'drink.unknown':
         return: e::'No ' + v.drink + ' today; tea?'
       else:
-        raise: e::error          # any other failure goes on as it is
+        raise: e::error          # any other failure goes on, with its name
 ```
 
-`raise: e::error` raises the error that was caught again, with its name, code and status.
+`raise: e::error` raises the error that was caught again, with its name, code and status (a
+new error with these and the message; its stack and what else it carried are not kept).
+
+## What keeps the name, and what has none
+
+- **A `retry` that gives up** fails with `Retry failed after <N> attempts: <message>`, and
+  that error is called and carries what the last try's error did. So a client still sees
+  `drink.unknown` behind a retry.
+- **Only what is written under `raise:`, and an error, is read for a name.** Another value an
+  expression gives, such as a record with a `name` and a `code` (`raise: v::account`), is read
+  for its message alone, as before: nothing of it reaches a client but the message. To name
+  an error from a value, write the map and give the value in it:
+  `raise: { name: e::v.kind, message: e::v.text }`.
+- **`RUN_STOPPED` is the engine's own code** (a run that was stopped; `retry` does not try it
+  again). `raise` does not take it: `code: RUN_STOPPED` under `raise:` is left out.
 
 ## In a play list
 
