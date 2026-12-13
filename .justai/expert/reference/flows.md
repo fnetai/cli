@@ -932,6 +932,15 @@ fnetai/cli#113), and before 1.28.0 that path was printed HTML-escaped: `&gt;` fo
   package loads what `main` needs, as before; each other flow is loaded when it is first asked
   for (`run-a-flow-of-a-package-from-a-program.md`, `flow/07.yml`).
 
+- **The file an Atom runs.** `features: host: true` (bun runtime, since 1.39.0) adds one more
+  output, `dist/host/esm/index.js`: the library as one ES module for bun with every flow and
+  every package inside it, which imports nothing but modules of Bun. An Atom loads it, makes
+  `new Engine({ request, signal })` for each run and runs one flow by its name. The engine
+  keeps the request it answers, `{ method, path, query }`, and a step reads it as
+  `e::engine.request?.query?.currency`; run any other way, `engine.request` is `undefined`.
+  In a project with forms, `main` has to say `features: server: true`, or the file is not
+  built (`build-the-one-file-an-atom-runs.md`, `host/01.yml`).
+
 - **Binary.** `fnet cli:compile` turns the command line program into one binary, as for a
   node.
 

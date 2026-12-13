@@ -241,7 +241,7 @@ What a deploy does with it, in order:
    | --- | --- |
    | `flownet.cli` | the version of the CLI that built it |
    | `runtime` | `bun` or `node` |
-   | `entries` | where things are in the archive, those that were built: `library` (`esm`, `cjs`, `types`), `cli`, `app` |
+   | `entries` | where things are in the archive, those that were built: `library` (`esm`, `cjs`, `types`), `cli`, `app`, and `host` (since 1.39.0, a project with `features: host: true`): `{ file, flows }`, the one file an Atom runs (`dist/host/esm/index.js`) and the flows of it to run (those that show no form and set no schedule), `["main"]` for a node (`build-the-one-file-an-atom-runs.md`) |
    | `description`, `repository` | from the project file (`npm::description`, `repo.url`), when it has them |
    | `input`, `output` | a node project: its schemas, the ones the build uses (`input:` and `output:` of the project file, else `fnet/input.yaml` and `fnet/output.yaml`) |
    | `flows` | a flow project: its flows by name, and what each is offered as (`tool`, `resource`, `prompt-template`, `skill`, `agent`) |

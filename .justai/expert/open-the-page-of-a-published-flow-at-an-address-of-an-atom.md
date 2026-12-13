@@ -120,9 +120,11 @@ flows file (`fnet-reference` `flow/06`, `fnetai/damage-report`): the page sends 
 serves files and runs nothing, so such a request is answered `405` (`method.unknown`) for a
 `POST` or a `PUT`, and `404` for a `GET` that names no file. The page itself opens and runs
 up to that request; `damage-report` then shows what it shows when its server is down.
-Running a flow at an address is the next part of the gateway in Atom, not built yet. Until
-then the server of such a project runs where it ran before (`fnet cli`), and serves the page
-itself.
+Running a flow at an address is the next part of the gateway in Atom: its rules are written
+and it is not built yet. The CLI builds what it will run (`features: host: true`,
+`build-the-one-file-an-atom-runs.md`): the handlers of such a server, written as flows that
+take the JSON a page sends and return the answer. Until an Atom runs them, the server of
+such a project runs where it ran before (`fnet cli`), and serves the page itself.
 
 A page written to reach its API by a path that begins with `/` reaches the root of the
 host, also when the page lies below an address.
