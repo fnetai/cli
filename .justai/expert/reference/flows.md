@@ -938,6 +938,8 @@ fnetai/cli#113), and before 1.28.0 that path was printed HTML-escaped: `&gt;` fo
   `new Engine({ request, signal })` for each run and runs one flow by its name. The engine
   keeps the request it answers, `{ method, path, query }`, and a step reads it as
   `e::engine.request?.query?.currency`; run any other way, `engine.request` is `undefined`.
+  A run an Atom fires by a time has no request and is given the trigger, `{ id, name, due }`:
+  `engine.trigger` (since 1.40.0, `host/02.yml`).
   In a project with forms, `main` has to say `features: server: true`, or the file is not
   built (`build-the-one-file-an-atom-runs.md`, `host/01.yml`).
 

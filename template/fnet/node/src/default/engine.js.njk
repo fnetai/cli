@@ -33,6 +33,7 @@ export default class Engine extends Object {
     #signal;
     #step;
     #request;
+    #trigger;
     {% if form_enabled %}
     #app;
     #appOwner;
@@ -53,6 +54,9 @@ export default class Engine extends Object {
         // ... and the request it answers, when it runs at an address (an Atom gives
         // { method, path, query }): a step reads it as engine.request.
         this.#request = context?.request;
+        // ... or the trigger that fired it, when it runs by a time (an Atom gives
+        // { id, name, due }, and then no request): engine.trigger.
+        this.#trigger = context?.trigger;
 
         {% if form_enabled %}   
         this.#app =context?.app || new App();
@@ -116,6 +120,10 @@ export default class Engine extends Object {
 
     get request() {
         return this.#request;
+    }
+
+    get trigger() {
+        return this.#trigger;
     }
 
     {% if library %}

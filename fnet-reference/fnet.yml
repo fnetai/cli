@@ -30,6 +30,8 @@ features:
     resources: true
   # host/01: the one file an Atom runs (dist/host/esm/index.js).
   t::host-01::host: true
+  # host/02: the same file, run by a time (a trigger) and not by a request.
+  t::host-02::host: true
 
 t::return-01::flows: g::file://./fnet/return/01.yml
 t::return-02::flows: g::file://./fnet/return/02.yml
@@ -240,6 +242,7 @@ t::schedule-01::flows: g::file://./fnet/schedule/01.yml
 # The one file an Atom runs at an address (features: host: true), played as an Atom runs it
 # (entry: host): `frun host`.
 t::host-01::flows: g::file://./fnet/host/01.yml
+t::host-02::flows: g::file://./fnet/host/02.yml
 
 # MCP: a flow project as an MCP server. Each flow plays itself as an assistant would ask it
 # (entry: mcp in its $play): `frun mcp`.
@@ -852,6 +855,7 @@ commands:
     usage: frun host
     steps:
       - frun host-01
+      - frun host-02
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -1079,5 +1083,6 @@ commands:
   program-05: frun play --category program --index 05
 
   host-01: frun play --category host --index 01
+  host-02: frun play --category host --index 02
 
   schedule-01: frun play --category schedule --index 01

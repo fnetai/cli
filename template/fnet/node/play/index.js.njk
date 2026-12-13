@@ -52,6 +52,8 @@
 //                                              # request: { method, path, query }; without it
 //                                              # { method: POST, path: [], query: {} }
 //     - returns: { total: 2.5 }                # what it gave; fails: and error: as with library
+//     - call: tidy                             # a run fired by a time: the engine is given the
+//       trigger: { id: t1, name: nightly, due: "2026-12-13T03:00:00.000Z" }   # trigger, and no request
 //
 // entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
@@ -1010,12 +1012,15 @@ if (play.entry === 'host') {
   let hasReturned = false;
   let failure;
   let hasFailed = false;
-  // As an Atom does: a new engine, given the request and a signal, for this one run.
-  const start = (name, params, asked) => {
+  // As an Atom does: a new engine for this one run, given a signal and the request it answers,
+  // or, for a run fired by a time, the trigger and no request.
+  const start = (name, params, asked, trigger) => {
     returned = undefined; hasReturned = false; failure = undefined; hasFailed = false;
-    const request = { method: 'POST', path: [], query: {}, ...(asked || {}) };
+    const context = trigger === undefined
+      ? { request: { method: 'POST', path: [], query: {}, ...(asked || {}) } }
+      : { trigger };
     try {
-      const engine = new Engine({ request, signal: new AbortController().signal });
+      const engine = new Engine({ ...context, signal: new AbortController().signal });
       Promise.resolve(engine.flow(name).run(params))
         .then((value) => { returned = value; hasReturned = true; }, (error) => { failure = error; hasFailed = true; });
     } catch (error) { failure = error; hasFailed = true; }
@@ -1030,11 +1035,13 @@ if (play.entry === 'host') {
     } else if ('flows' in step) {
       report(isDeepStrictEqual(Engine?.flows, step.flows), `flows: ${JSON.stringify(step.flows)}`, `the file holds: ${JSON.stringify(Engine?.flows)}`);
     } else if ('call' in step) {
-      const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}${step.request === undefined ? '' : `, request ${JSON.stringify(step.request)}`}`;
+      const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}${step.request === undefined ? '' : `, request ${JSON.stringify(step.request)}`}${step.trigger === undefined ? '' : `, trigger ${JSON.stringify(step.trigger)}`}`;
       if (step.with !== undefined && !isMap(step.with)) report(false, line, 'with: holds the params of the flow, by name: an object');
       else if (step.request !== undefined && !isMap(step.request)) report(false, line, 'request: is what the engine is given as the request it answers: an object, { method, path, query }');
+      else if (step.trigger !== undefined && !isMap(step.trigger)) report(false, line, 'trigger: is what the engine is given as the trigger that fired the run: an object, { id, name, due }');
+      else if (step.trigger !== undefined && step.request !== undefined) report(false, line, 'a run answers a request or is fired by a trigger: say request: or trigger:, not both');
       else {
-        start(step.call, step.with || {}, step.request);
+        start(step.call, step.with || {}, step.request, step.trigger);
         report(true, line);
       }
     } else if ('fails' in step) {
@@ -1060,7 +1067,7 @@ if (play.entry === 'host') {
       report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
         hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with: and request:), returns, fails or error');
+      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with:, and request: or trigger:), returns, fails or error');
     }
   }
 

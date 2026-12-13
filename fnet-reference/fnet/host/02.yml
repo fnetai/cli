@@ -1,0 +1,77 @@
+$meta:
+  subject: host
+  tags:
+    - host
+    - atom
+    - trigger
+    - schedule
+    - engine
+  queries:
+    - "How do I run a flow by a time in an Atom?"
+    - "How does a flow know that a trigger fired it?"
+    - "What is engine.trigger?"
+    - "One flow for a request and for a trigger"
+    - "How does a flow tell a firing it has already seen?"
+    - "Should I use schedule: in a flow an Atom runs?"
+  notes:
+    - |
+      An Atom runs a flow of the one file (features: host: true, host/01)
+      in two ways: when a request comes to an address, and when a time is
+      due, by a trigger. Either way it makes a new engine and runs one
+      flow: engine.flow("tidy").run(params). The params of a firing are
+      the ones the trigger says.
+    - |
+      A run fired by a trigger has no request. The engine is given the
+      trigger instead: { id, name, due }, due being the time that was due,
+      as text. A step reads it as engine.trigger, and engine.request is
+      undefined there; in a run that answers a request it is the other way
+      round. Read both with ?. and one flow serves both.
+    - |
+      The id of the trigger and its due name the firing, together: two
+      triggers can be due at the same time. A flow that must not do its
+      work twice keeps both for what it has done, and compares.
+    - |
+      A flow an Atom runs by a time needs no schedule: step. A schedule:
+      step sets a task in the process that runs the flow, which an Atom
+      ends when nothing was asked of it for a while; a trigger is kept by
+      the Atom, and is what outlives the process. The build leaves a flow
+      with a schedule: step out of the flows to run.
+    - |
+      In a play list of entry: host, trigger: on a call step is the
+      trigger the engine is given (and then no request). Triggers are
+      designed in Atom (the-triggers.md) and were not built when this was
+      written; what is shown here is the side of the flow.
+
+$play:
+  entry: host
+  steps:
+    - flows: [main, tidy]
+    # Fired by a time: the trigger, its params, and no request.
+    - call: tidy
+      with: { older_than_days: 30 }
+      trigger: { id: t1, name: nightly, due: "2026-12-13T03:00:00.000Z" }
+    - returns: { by: "the trigger nightly", due: "2026-12-13T03:00:00.000Z", older_than_days: 30 }
+    # Asked at an address: the request, and no trigger.
+    - call: tidy
+      with: { older_than_days: 7 }
+      request: { method: POST, path: [], query: {} }
+    - returns: { by: a POST request, due: null, older_than_days: 7 }
+    # Nothing said: a request, as in host/01.
+    - call: main
+    - returns: { ok: true }
+
+main:
+  steps:
+    - done:
+        return: { ok: true }
+
+# What ran it, and with what: the same flow for a firing and for a request.
+tidy:
+  params:
+    - older_than_days: 30
+  steps:
+    - done:
+        return:
+          by: "e::engine.trigger ? `the trigger ${engine.trigger.name}` : `a ${engine.request?.method} request`"
+          due: e::engine.trigger?.due ?? null
+          older_than_days: v::older_than_days
