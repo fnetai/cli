@@ -1,14 +1,14 @@
 /**
- * Compile command for the bin system
- * This module provides the compile command for compiling CLI projects
+ * Compile command for the bin system: a program into one executable file, with Bun
+ * (utils/fbin/compile.js says what each option does and why).
  */
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
 import chalk from 'chalk';
 import fnetPrompt from '@fnet/prompt';
-import { createContext } from './context.js';
-
+import { compileBinary } from '../utils/fbin/compile.js';
+import { resolveTargets } from '../utils/fbin/targets.js';
+import { checkName } from '../utils/fbin/install.js';
 
 export const command = 'compile [source] [options]';
 export const describe = 'Compile a CLI project to a binary';
@@ -42,13 +42,45 @@ export const builder = {
     alias: 'y'
   },
   target: {
-    describe: 'Target platform (auto, linux, macos, windows)',
+    describe: 'Where it runs: auto (this machine), or <os>-<arch>[-musl] (bun-linux-x64, darwin-arm64, windows-x64, linux-arm64-musl); several with commas. linux, macos and windows mean that system on this architecture.',
     type: 'string',
-    choices: ['auto', 'linux', 'macos', 'windows'],
     default: 'auto'
   },
+  sourcemap: {
+    describe: 'Embed a source map, so an error points at the source (--no-sourcemap to leave it out)',
+    type: 'boolean',
+    default: true
+  },
+  bytecode: {
+    describe: 'Compile to bytecode at build time: a faster start',
+    type: 'boolean',
+    default: false
+  },
+  'autoload-dotenv': {
+    describe: "Whether the binary loads .env from the folder it runs in (Bun's default: yes)",
+    type: 'boolean'
+  },
+  'autoload-bunfig': {
+    describe: "Whether the binary loads bunfig.toml from the folder it runs in (Bun's default: yes)",
+    type: 'boolean'
+  },
+  asset: {
+    describe: 'A file or folder to embed in the binary (repeatable)',
+    type: 'array'
+  },
+  'exec-argv': {
+    describe: 'Runtime arguments the binary starts with',
+    type: 'string'
+  },
+  'windows-icon': { describe: 'Windows: the icon (.ico)', type: 'string' },
+  'windows-title': { describe: 'Windows: the product name', type: 'string' },
+  'windows-publisher': { describe: 'Windows: the company name', type: 'string' },
+  'windows-version': { describe: 'Windows: the version (1.2.3.4)', type: 'string' },
+  'windows-description': { describe: 'Windows: the description', type: 'string' },
+  'windows-copyright': { describe: 'Windows: the copyright', type: 'string' },
+  'windows-hide-console': { describe: 'Windows: open no console window', type: 'boolean' },
   minify: {
-    describe: 'Minify the output binary',
+    describe: 'Kept for compatibility: Bun always minifies a compiled program',
     type: 'boolean',
     default: true
   },
@@ -60,147 +92,67 @@ export const builder = {
 
 export const handler = async (argv) => {
   try {
-    const context = await createContext(argv);
-    // Get current directory name as default binary name
     const currentDir = process.cwd();
-    const defaultName = path.basename(currentDir);
+    // In a project's .workspace/ (where fnode cli:compile runs), the project's folder names it.
+    const binaryName = argv.name || path.basename(path.basename(currentDir) === '.workspace' ? path.dirname(currentDir) : currentDir);
+    if (!argv.output) checkName(binaryName);
+    const outputPath = argv.output ? path.resolve(currentDir, argv.output) : path.join(currentDir, '.bin', binaryName);
+    const targets = resolveTargets(argv.target);
 
-    // Determine binary name
-    const binaryName = argv.name || defaultName;
-
-    // Determine output path
-    let outputPath;
-    if (argv.output) {
-      outputPath = argv.output;
-    } else {
-      // Create .bin directory if it doesn't exist
-      const binDir = path.join(currentDir, '.bin');
-      if (!fs.existsSync(binDir)) {
-        fs.mkdirSync(binDir, { recursive: true });
+    const outputs = targets.map((target) => {
+      let file = outputPath;
+      if (targets.length > 1) {
+        const base = outputPath.toLowerCase().endsWith('.exe') ? outputPath.slice(0, -4) : outputPath;
+        file = `${base}-${target.os}-${target.arch}${target.musl ? '-musl' : ''}${target.cpu ? `-${target.cpu}` : ''}`;
       }
-      outputPath = path.join(binDir, binaryName);
-    }
-
-    // Check if source file exists
-    const sourcePath = path.resolve(process.cwd(), argv.source);
-    if (!fs.existsSync(sourcePath)) {
-      console.error(chalk.red(`Source file not found: ${sourcePath}`));
-      console.error(chalk.yellow('Make sure to build your project first.'));
-      process.exit(1);
-    }
-
-    // Check if output file already exists
-    if (fs.existsSync(outputPath) && !argv.force && !argv.yes) {
+      return target.exe && !file.toLowerCase().endsWith('.exe') ? `${file}.exe` : file;
+    });
+    const existing = outputs.find((file) => fs.existsSync(file));
+    if (existing && !argv.force && !argv.yes) {
       const { confirmOverwrite } = await fnetPrompt({
         type: 'confirm',
         name: 'confirmOverwrite',
-        message: `Binary already exists at ${outputPath}. Overwrite?`,
+        message: `Binary already exists at ${existing}. Overwrite?`,
         initial: false
       });
-
       if (!confirmOverwrite) {
         console.log(chalk.yellow('Compilation cancelled.'));
         return;
       }
     }
 
-    // Detect platform
-    const platform = process.platform;
-    console.log(chalk.blue(`Detected platform: ${platform}`));
+    if (argv.minify === false) console.log(chalk.yellow('Note: Bun minifies every compiled program; --no-minify changes nothing.'));
+    console.log(chalk.blue(`Compiling ${argv.source} for ${targets.map((target) => (target.host ? `${target.name} (this machine)` : target.name)).join(', ')}...`));
 
-    // Add extension for Windows
-    if (platform === 'win32' && !outputPath.endsWith('.exe')) {
-      outputPath = `${outputPath}.exe`;
-      console.log(chalk.blue(`Adjusted output path for Windows: ${outputPath}`));
-    }
-
-    // Compile binary
-    console.log(chalk.blue(`Compiling ${sourcePath} to ${outputPath}...`));
-
-    // Use Bun's build command for compilation
-    const { spawn } = await import('child_process');
-
-    // Check if bun is available
-    try {
-      const bunVersionProcess = spawn('bun', ['--version'], {
-        stdio: 'pipe'
-      });
-
-      await new Promise((resolve, reject) => {
-        bunVersionProcess.on('close', (code) => {
-          if (code === 0) {
-            resolve();
-          } else {
-            reject(new Error(`Bun is not available. Please install Bun first.`));
-          }
-        });
-
-        bunVersionProcess.on('error', (err) => {
-          reject(new Error(`Bun is not available: ${err.message}`));
-        });
-      });
-    } catch (error) {
-      console.error(chalk.red(`Bun is not available: ${error.message}`));
-      console.error(chalk.yellow('Please install Bun first: https://bun.sh/'));
-      process.exit(1);
-    }
-
-    // Prepare build arguments
-    const buildArgs = ['build', sourcePath, '--compile', `--outfile=${outputPath}`];
-
-    // Add target platform if specified
-    if (argv.target && argv.target !== 'auto') {
-      buildArgs.push(`--target=${argv.target}`);
-    }
-
-    // Add minify option
-    if (argv.minify === false) {
-      buildArgs.push('--no-minify');
-    }
-
-    // Add external packages
-    if (argv.external) {
-      const externals = argv.external.split(',').map(pkg => pkg.trim());
-      externals.forEach(pkg => {
-        buildArgs.push(`--external:${pkg}`);
-      });
-    }
-
-    console.log(chalk.blue(`Running: bun ${buildArgs.join(' ')}`));
-
-    const bunProcess = spawn('bun', buildArgs, {
-      stdio: 'inherit'
+    const results = await compileBinary({
+      entry: argv.source,
+      outfile: outputPath,
+      targets: targets.map((target) => target.name),
+      sourcemap: argv.sourcemap,
+      bytecode: argv.bytecode,
+      autoloadDotenv: argv.autoloadDotenv,
+      autoloadBunfig: argv.autoloadBunfig,
+      assets: (argv.asset ?? []).map(String),
+      execArgv: argv.execArgv,
+      external: argv.external ? argv.external.split(',').map((pkg) => pkg.trim()).filter(Boolean) : [],
+      windows: {
+        icon: argv.windowsIcon,
+        title: argv.windowsTitle,
+        publisher: argv.windowsPublisher,
+        version: argv.windowsVersion,
+        description: argv.windowsDescription,
+        copyright: argv.windowsCopyright,
+        hideConsole: argv.windowsHideConsole
+      },
+      inherit: true
     });
 
-    // Wait for compilation to complete
-    await new Promise((resolve, reject) => {
-      bunProcess.on('close', (code) => {
-        if (code === 0) {
-          resolve();
-        } else {
-          reject(new Error(`Compilation failed with code ${code}`));
-        }
-      });
-
-      bunProcess.on('error', (err) => {
-        reject(err);
-      });
-    });
-
-    // Set executable permissions (not needed on Windows)
-    if (platform !== 'win32') {
-      fs.chmodSync(outputPath, 0o755);
+    for (const result of results) {
+      const megabytes = (result.record.size / 1048576).toFixed(1);
+      console.log(chalk.green(`Binary compiled successfully: ${result.file} (${result.target}, ${megabytes} MB, ${result.record.name}@${result.record.version ?? '?'})`));
+      if (result.record.signature === 'signed-again') console.log(chalk.yellow('  Its macOS signature did not match it, and it was signed again (ad hoc).'));
+      if (result.note) console.log(chalk.yellow(`  Note: ${result.note}`));
     }
-    console.log(chalk.green(`Binary compiled successfully: ${outputPath}`));
-
-    // Platform-specific notes
-    if (platform === 'win32') {
-      console.log(chalk.yellow('Note: On Windows, you may need to run the binary from a command prompt or PowerShell.'));
-    } else if (platform === 'darwin') {
-      console.log(chalk.yellow('Note: On macOS, you may need to allow the binary to run in System Preferences > Security & Privacy.'));
-    }
-
-
   } catch (error) {
     console.error(chalk.red(`Failed to compile binary: ${error.message}`));
     process.exit(1);

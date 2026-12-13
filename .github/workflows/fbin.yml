@@ -1,0 +1,47 @@
+name: fbin
+
+# fbin from end to end on each system, in a home of its own (.github/scripts/fbin-lifecycle.mjs):
+# compile (record, embedded source map, .env autoload, old and cross targets) → run → install →
+# install over a running copy and start it again → list (ok, changed, missing) → uninstall →
+# the PATH. On Windows the runner's user PATH is changed, as fbin path does; the runner is
+# thrown away after the job.
+on:
+  pull_request:
+    paths:
+      - 'src/fbin-cli/**'
+      - 'src/utils/fbin/**'
+      - 'src/utils/bin-system.js'
+      - 'src/fnode-cli/install-cmd.js'
+      - 'src/fnet-cli/install-cmd.js'
+      - '.github/scripts/fbin-lifecycle.mjs'
+      - '.github/workflows/fbin.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/fbin-cli/**'
+      - 'src/utils/fbin/**'
+      - '.github/scripts/fbin-lifecycle.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    name: fbin (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: bun install --ignore-scripts
+      - run: bun run build
+      - run: node .github/scripts/fbin-lifecycle.mjs

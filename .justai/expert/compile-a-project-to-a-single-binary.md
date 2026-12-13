@@ -56,11 +56,18 @@ This runs `fbin compile` on the built command line program and writes one execut
 
 The binary contains the program and its runtime; it does not need the project folder.
 
+Beside it, `hello.fbin.json` records what was built: the project's name and version, the
+target, the Bun that compiled it, its SHA-256. A crash points at the source: the source map is
+inside the binary. The binary loads `.env` from the folder it runs in, as every program Bun
+compiles does, unless it was compiled with `--no-autoload-dotenv`. Another system:
+`fbin compile --target linux-x64` (`reference/fbin.md`).
+
 `fnode cli:install` then hands the binary to `fbin install`, which puts it in `~/.fnet/bin`
-so that it can be run by name.
+so that it can be run by name. `fnode install` does both in one step.
 
 ## Related
 
 - `what-is-fbin.md`
+- `reference/fbin.md`
 - `build-a-node-and-run-the-built-program.md`
 - `what-is-fservice.md`

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import chalk from 'chalk';
 import binSystem from '../utils/bin-system.js';
 import tableUtils from '../utils/table-utils.js';
-import { createContext } from './context.js';
+import { listInstalled } from '../utils/fbin/registry.js';
 
 export const command = 'list [options]';
 export const describe = 'List installed binaries';
@@ -28,7 +28,6 @@ export const builder = {
 
 export const handler = async (argv) => {
   try {
-    const context = await createContext(argv);
     const binDir = binSystem.getBinDirectory();
     const metadataFile = binSystem.getMetadataFilePath();
 
@@ -46,17 +45,16 @@ export const handler = async (argv) => {
       process.exit(1);
     }
 
-    // Read metadata
-    let metadata;
+    // Read the records, each with what its file says now: ok, missing or changed.
+    let binaries;
     try {
-      metadata = JSON.parse(fs.readFileSync(metadataFile, 'utf8'));
+      binaries = Object.fromEntries((await listInstalled()).map(({ name, ...record }) => [name, record]));
     } catch (err) {
       console.error(chalk.red(`Failed to parse metadata file: ${err.message}`));
       process.exit(1);
     }
 
     // Filter binaries if filter is provided
-    let binaries = metadata.binaries;
     if (argv.filter) {
       const filter = argv.filter.toLowerCase();
       binaries = Object.entries(binaries)
@@ -84,7 +82,7 @@ export const handler = async (argv) => {
     console.log();
 
     // Create table with headers
-    const headers = ['NAME', 'VERSION', 'PLATFORM', 'CREATED'];
+    const headers = ['NAME', 'VERSION', 'PROJECT', 'TARGET', 'STATE', 'UPDATED'];
     const table = tableUtils.createTable(headers, {
       // Remove row separators for more compact display
       chars: {
@@ -97,12 +95,15 @@ export const handler = async (argv) => {
 
     // Add rows to table
     Object.entries(binaries).forEach(([name, binary]) => {
-      const created = new Date(binary.created).toLocaleString();
+      const updated = new Date(binary.updated || binary.created).toLocaleString();
+      const state = binary.state === 'ok' ? chalk.green('ok') : chalk.yellow(binary.state === 'missing' ? 'missing: the file is not there' : 'changed since installed');
       table.push([
-        chalk.white(name),  // Ana sütun renkli
-        binary.version || 'N/A',  // Diğer sütunlar normal metin
-        binary.platform || 'N/A',
-        created
+        chalk.white(name),
+        binary.version || 'N/A',
+        binary.project || 'N/A',
+        binary.target || binary.platform || 'N/A',
+        state,
+        updated
       ]);
     });
 
