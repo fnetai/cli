@@ -1,0 +1,126 @@
+$meta:
+  subject: host
+  tags:
+    - host
+    - atom
+    - address
+    - request
+    - engine
+    - bundle
+  queries:
+    - "How do I build a flow an Atom can run?"
+    - "What is dist/host/esm/index.js?"
+    - "features host true"
+    - "How does a flow read the request it answers?"
+    - "What is engine.request?"
+    - "How does an Atom run the flows of a project at an address?"
+    - "One file with every package inside it for an Atom"
+    - "What does an Atom answer when a flow fails with a status?"
+  notes:
+    - |
+      features: host: true (with the bun runtime) makes the build write one
+      more file: dist/host/esm/index.js. It is the library of the project
+      as one ES module for bun, with the code of the project, every flow
+      and every package inside it. It imports only modules of Bun itself
+      (node:fs, bun, ...). An Atom loads that file and nothing beside it,
+      and runs the flows of the project at an address.
+    - |
+      The build checks the file it wrote: one file, at most 16 MiB, and no
+      import but a module of Bun. When it is not so, the file is not kept
+      and the build says why in a warning; the other outputs are built as
+      before. With the node runtime the file is not built, and the build
+      says so.
+    - |
+      Its default export is Engine, as in the library. An Atom makes a new
+      engine for each run, new Engine({ request, signal }), and runs one
+      flow of it: engine.flow("quote").run(params). The params are the
+      JSON object the caller sent, and {} for a request without one (a
+      GET); Engine.flows lists the names.
+    - |
+      The request the run answers is { method, path, query }: path a list
+      of texts, query an object of texts. A step reads it in an
+      expression as engine.request: e::engine.request?.query?.currency.
+      Outside an Atom (a program, the command line) there is none, and
+      engine.request is undefined; give such a read a default.
+    - |
+      A flow that refuses raises an error with a name and a status
+      (raise: { message, name, code, status }, try/11). By its contract
+      an Atom answers a status of 400, 403, 404, 409, 410 or 422 with
+      that status and the name of the error (a name of small letters,
+      digits, ".", "_" and "-", as item.unknown), in place of a result;
+      any other error is a failure of the flow, and nothing of it is told.
+    - |
+      In a play list, entry: host plays the file as an Atom runs it: a new
+      engine for each call:, with request: as the request it answers
+      (POST, no path, no query when nothing is said). flows: is what
+      Engine.flows gives; returns:, fails: and error: are as with entry:
+      library.
+
+$play:
+  entry: host
+  steps:
+    - flows: [main, quote, item]
+    - call: main
+    - returns: { counter: The café counter, open: true }
+    - call: quote
+      with: { items: [tea, cookie] }
+    - returns: { items: [tea, cookie], currency: USD, total: 4.5 }
+    - call: quote
+      with: { items: [tea, cookie] }
+      request: { method: GET, path: [quote], query: { currency: EUR } }
+    - returns: { items: [tea, cookie], currency: EUR, total: 4.05 }
+    - call: item
+      request: { method: GET, path: [drinks, latte] }
+    - returns: { path: [drinks, latte], price: 4.5 }
+    - call: quote
+      with: { items: [soup] }
+    - fails: The counter does not sell soup.
+    - error: { name: item.unknown, code: NOT_ON_MENU, status: 404 }
+
+main:
+  steps:
+    - open:
+        return: { counter: The café counter, open: true }
+
+# The total of an order, in the currency the request asks for (?currency=EUR); USD when it
+# asks for none, as when the flow is run outside an Atom.
+quote:
+  params:
+    - items
+  steps:
+    - priced:
+        call: price-order  # the default export of src/price-order.js
+        args:
+          items: v::items
+          currency: e::engine.request?.query?.currency || 'USD'
+        result: priced
+
+    - known:
+        if::e::v.priced.unknown:
+          raise:
+            name: item.unknown
+            code: NOT_ON_MENU
+            status: 404
+            message: e::`The counter does not sell ${v.priced.unknown}.`
+
+    - done:
+        return: "e::({ items: v.items, currency: v.priced.currency, total: v.priced.total })"
+
+# GET /drinks/latte: the path of the request, read into the menu with a function of a
+# package (dot-prop), which is inside the one file as every package is.
+item:
+  steps:
+    - menu:
+        assign:
+          - menu: { drinks: { latte: 4.5, tea: 2.5 }, food: { croissant: 3, cookie: 2 } }
+
+    - read:
+        import: npm:dot-prop
+        call: getProperty
+        args:
+          - v::menu
+          - e::(engine.request?.path || []).join('.')
+        result: price
+
+    - done:
+        return: "e::({ path: engine.request?.path, price: v.price ?? null })"

@@ -139,6 +139,13 @@ version that is there, and the deploy writes it down.
 
 A python node is not published this way yet.
 
+## Running what was published
+
+A project that says `features: host: true` also carries the one file an Atom runs
+(`dist/host/esm/index.js`), and its version names that file and the flows of it
+(`entries.host`). Publishing does not make it run: an administrator of the Atom says so, of
+one version (`build-the-one-file-an-atom-runs.md`).
+
 ## Opening what was published
 
 A flow with form steps that was published opens in a browser at an address of the Atom, with

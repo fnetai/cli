@@ -357,6 +357,7 @@ class Builder {
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
       await initFeatures(this.#apiContext);
+      this.initHost({ root, features: this.#atom.doc.features });
       this.checkToolSchemas({ features: this.#atom.doc.features });
       this.checkResourceRuntime({ features: this.#atom.doc.features, runtime: project.runtime.type });
 
@@ -994,6 +995,45 @@ class Builder {
     root.context.libs = [...root.context.libs, ...libs];
 
     return libs;
+  }
+
+  /**
+   * host: true. Which flows of the build an Atom can run from the one file, and whether the
+   * file is built at all. The file holds the library's engine, which is that of main: when main
+   * can show forms, the engine asks for a page before any flow runs, so nothing of the file
+   * runs in an Atom, and it is not built. A flow with a form step has no page there either,
+   * and one with a schedule step would leave its task behind: they are in the file, as they
+   * are in the library, and are not named among the flows to run.
+   * @param {Object} root - The tree of the flows.
+   * @param {Object} features - The features of the project, after initFeatures.
+   */
+  initHost({ root, features }) {
+    if (features.host_enabled !== true) return;
+
+    const main = root.childs.find(flow => flow.name === 'main');
+    if (features.form_enabled === true && main?.definition?.features?.server !== true) {
+      console.warn("Warning: host: a flow of this project shows forms and 'main' does not say features: server: true, so the engine of the project asks for a page and no flow of it runs in an Atom. The one file an Atom runs is not built; give main that line (the forms stay with the app flow).");
+      features.host_enabled = false;
+      return;
+    }
+
+    // A flow is not one to run there when a step of it shows a form (no page), or sets a task
+    // on a schedule (the task would outlive the run, in a process the runs share), or when it
+    // calls a flow of the file that does.
+    const byName = new Map(root.childs.map(flow => [flow.name, flow]));
+    const stepsOf = (node) => (node.childs || []).flatMap(child => [child, ...stepsOf(child)]);
+    const unfit = new Set(root.childs.filter(flow => stepsOf(flow).some(step => step.type === 'form' || step.type === 'schedule')).map(flow => flow.name));
+    const calls = (flow) => stepsOf(flow).map(step => step.definition?.call).filter(name => typeof name === 'string' && byName.has(name));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const flow of root.childs) {
+        if (!unfit.has(flow.name) && calls(flow).some(name => unfit.has(name))) { unfit.add(flow.name); grew = true; }
+      }
+    }
+    // The atom target names the others in its doc (entries.host.flows).
+    this.#apiContext.hostFlows = root.childs.filter(flow => !unfit.has(flow.name)).map(flow => flow.name);
+    // ... and the build says them.
+    features.host_flows = this.#apiContext.hostFlows;
   }
 
   async initFeaturesFromNodes({ childs, features }) {

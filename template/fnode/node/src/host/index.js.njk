@@ -1,0 +1,35 @@
+import Node from "../../../src/index.js";
+
+const NAME = {{ atom.doc.name | dump | safe }};
+
+// The one function of this node as the flow "main", in the shape an Atom runs (new Engine(context), flow(name).run(params)).
+// The function gets the context as its second argument: { request, signal }.
+export default class Engine {
+  #context;
+
+  constructor(context) {
+    this.#context = context;
+  }
+
+  static get flows() {
+    return ["main"];
+  }
+
+  flow(name) {
+    if (name !== "main") throw new Error(`No flow named ${JSON.stringify(name)} in ${NAME}. Its flows: main.`);
+    const context = this.#context;
+    // A CommonJS source may give its function as exports.default.
+    const fn = typeof Node === "function" ? Node : Node?.default;
+    // async: a function that returns at once, and one that throws, give a promise as well.
+    return {
+      run: async (params) => {
+        if (typeof fn !== "function") throw new Error(`${NAME} exports no function to run.`);
+        return fn(params, { request: context?.request, signal: context?.signal });
+      }
+    };
+  }
+
+  run(params) {
+    return this.flow("main").run(params);
+  }
+}

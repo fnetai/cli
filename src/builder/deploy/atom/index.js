@@ -80,8 +80,21 @@ async function flowsOf({ atom, context }) {
     }));
 }
 
+/**
+ * The one file an Atom runs (features: host: true), and the flows of it to run: for a flow
+ * project those of the build that show no form, main for a node. Undefined when the build has
+ * no such file.
+ */
+async function hostOf({ atom, context, hostFlows }) {
+  const file = firstOf(context.projectDir, ['dist/host/esm/index.js']);
+  if (!file) return undefined;
+  if (atom.type !== 'workflow') return { file, flows: ['main'] };
+  const flows = Array.isArray(hostFlows) ? hostFlows : (await flowsOf({ atom, context }))?.map(one => one.name);
+  return { file, flows };
+}
+
 /** What the version says of itself. Atom's types ask nothing of it yet; this is what the CLI sends. */
-async function docOf({ atom, context }) {
+async function docOf({ atom, context, hostFlows }) {
   const projectDir = context.projectDir;
   const library = {
     esm: firstOf(projectDir, ['dist/default/esm/index.js']),
@@ -92,6 +105,7 @@ async function docOf({ atom, context }) {
     library: Object.values(library).some(Boolean) ? library : undefined,
     cli: firstOf(projectDir, ['dist/cli/esm/index.js', 'dist/cli/esm/index.cjs', 'dist/cli/cjs/index.cjs']),
     app: firstOf(projectDir, ['dist/app/esm/index.html', 'dist/app/esm/index.js']),
+    host: await hostOf({ atom, context, hostFlows }),
   };
   const doc = {
     flownet: { cli: process.env.FNET_CLI_VERSION || 'unknown' },
@@ -143,7 +157,7 @@ async function pack({ projectDir, name, version, bin }) {
   }
 }
 
-export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget }) {
+export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows }) {
 
   await setProgress({ message: "Deploying it to the registry of an Atom." });
 
@@ -170,7 +184,7 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   const packed = await pack({ projectDir: context.projectDir, name, version, bin });
 
   try {
-    const doc = await docOf({ atom, context });
+    const doc = await docOf({ atom, context, hostFlows });
 
     if (target.dryRun === true) {
       console.log(`Dry run: ${name} ${version} (${kind}) would be published into ${url}, with an archive of ${fs.statSync(packed.file).size} bytes. Nothing was sent.`);
