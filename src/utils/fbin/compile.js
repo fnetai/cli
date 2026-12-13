@@ -1,0 +1,211 @@
+/**
+ * Compiling a program into one executable file with Bun.
+ *
+ * What Bun 1.4.5 does, and what fbin does with it (each tried):
+ * - --compile already minifies (it implies --production).
+ * - --sourcemap embeds the map in the executable (compressed): a crash points at the source
+ *   (app.js:1:28), not at /$bunfs/root/<name>:4:9. On by default. The .map file Bun also writes
+ *   beside it is not needed and is removed.
+ * - --bytecode moves parsing to build time: faster start, on request.
+ * - A compiled program loads .env and bunfig.toml from the folder it runs in, unless it was
+ *   compiled with --no-compile-autoload-dotenv / --no-compile-autoload-bunfig. Left as Bun's
+ *   default unless asked, and written in the record so it can be seen.
+ * - A target other than this machine is named bun-<os>-<arch>[-musl]; Bun downloads that
+ *   runtime once.
+ * - On Apple silicon a binary whose signature does not match its content is killed
+ *   (fnetai/cli#19). A macOS binary compiled on a Mac is verified (codesign --verify --strict)
+ *   and signed ad hoc again when it does not verify.
+ *
+ * Beside each binary a record is written, <binary>.fbin.json: the project's name and version,
+ * the target, Bun's and the CLI's versions, the SHA-256 and the options. fbin install reads it.
+ *
+ * queries: how does fbin compile a program · fbin compile options · embedded source map ·
+ * bytecode · .env autoload of a compiled program · <binary>.fbin.json
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { BinErrorCode, fail } from './errors.js';
+import { resolveTargets } from './targets.js';
+import { readProject } from './project.js';
+
+/** The Bun that compiles: this one when the CLI runs on Bun, else the bun on the PATH. */
+export const findBun = () => {
+  if (process.versions?.bun) return process.execPath;
+  const names = process.platform === 'win32' ? ['bun.exe', 'bun.cmd'] : ['bun'];
+  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        if (fs.statSync(file).isFile()) return file;
+      } catch {
+        // not here
+      }
+    }
+  }
+  fail(BinErrorCode.NO_BUN, 'Bun is not on the PATH, and fbin compiles with it. Install it: https://bun.com (curl -fsSL https://bun.com/install | bash)');
+};
+
+const runProcess = (file, args, { cwd, inherit = false } = {}) =>
+  new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    const child = spawn(file, args, { cwd, stdio: inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    child.stdout?.on('data', (chunk) => { stdout += chunk; });
+    child.stderr?.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
+    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+  });
+
+export const sha256 = (file) =>
+  new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    fs.createReadStream(file).on('data', (chunk) => hash.update(chunk)).on('error', reject).on('end', () => resolve(hash.digest('hex')));
+  });
+
+/** The file a target's binary goes to: the outfile for one target, a suffix per target else. */
+const outputFor = (outfile, target, several) => {
+  let file = outfile;
+  if (several) {
+    const ext = path.extname(outfile).toLowerCase() === '.exe' ? '.exe' : '';
+    const base = ext ? outfile.slice(0, -4) : outfile;
+    file = `${base}-${target.os}-${target.arch}${target.musl ? '-musl' : ''}${target.cpu ? `-${target.cpu}` : ''}`;
+  }
+  if (target.exe && !file.toLowerCase().endsWith('.exe')) file += '.exe';
+  return file;
+};
+
+/** On a Mac: the signature of a macOS binary must match it, or Apple silicon kills it. */
+const checkSignature = async (file, target) => {
+  if (target.os !== 'darwin') return { signed: null };
+  if (process.platform !== 'darwin') {
+    return { signed: false, note: 'compiled off a Mac: verify or sign it on a Mac before it runs (codesign --force --sign - <file>)' };
+  }
+  const verify = () => runProcess('/usr/bin/codesign', ['--verify', '--strict', file]);
+  if ((await verify()).code === 0) return { signed: 'verified' };
+  const sign = await runProcess('/usr/bin/codesign', ['--force', '--sign', '-', file]);
+  const again = await verify();
+  if (sign.code !== 0 || again.code !== 0) {
+    fail(BinErrorCode.SIGNATURE, `The signature of ${file} does not match it, and signing it again failed: ${(again.stderr || sign.stderr).trim()}. Apple silicon would kill it.`);
+  }
+  return { signed: 'signed-again' };
+};
+
+/**
+ * @typedef {Object} CompileOptions
+ * @property {string} entry - the program's entry (a Flownet project: dist/cli/esm/index.js)
+ * @property {string} outfile - where the binary goes (for several targets, a suffix is added)
+ * @property {string|string[]} [targets='auto']
+ * @property {boolean} [sourcemap=true]
+ * @property {boolean} [bytecode=false]
+ * @property {boolean} [autoloadDotenv] - undefined: Bun's default (on)
+ * @property {boolean} [autoloadBunfig] - undefined: Bun's default (on)
+ * @property {string[]} [assets] - files or folders to embed
+ * @property {string} [execArgv] - runtime arguments the binary starts with
+ * @property {string[]} [external]
+ * @property {{icon?: string, hideConsole?: boolean, title?: string, publisher?: string, version?: string, description?: string, copyright?: string}} [windows]
+ * @property {string} [cwd]
+ * @property {boolean} [inherit=false] - show Bun's own output
+ * @property {string} [cliVersion]
+ */
+
+/**
+ * Compiles a program for each target and writes its record beside it.
+ * @param {CompileOptions} options
+ * @returns {Promise<Array<{ target: string, file: string, record: object, note?: string }>>}
+ */
+export const compileBinary = async (options) => {
+  const cwd = options.cwd ?? process.cwd();
+  const entry = path.resolve(cwd, options.entry);
+  if (!fs.existsSync(entry)) {
+    fail(BinErrorCode.NOT_FOUND, `The program to compile is not there: ${entry}. Build the project first (fnode build or fnet build).`);
+  }
+  if (!options.outfile) fail(BinErrorCode.INVALID, 'Where the binary goes (outfile) is not said.');
+  const outfile = path.resolve(cwd, options.outfile);
+  const targets = resolveTargets(options.targets);
+  const several = targets.length > 1;
+  const bun = findBun();
+  const bunVersion = (await runProcess(bun, ['--version'])).stdout.trim() || null;
+  const project = readProject(cwd);
+  const sourcemap = options.sourcemap !== false;
+  const bytecode = options.bytecode === true;
+
+  fs.mkdirSync(path.dirname(outfile), { recursive: true });
+  const results = [];
+  for (const target of targets) {
+    const file = outputFor(outfile, target, several);
+    const args = ['build', entry, '--compile', `--outfile=${file}`];
+    if (!target.host) args.push(`--target=${target.name}`);
+    if (sourcemap) args.push('--sourcemap');
+    if (bytecode) args.push('--bytecode');
+    if (options.autoloadDotenv === false) args.push('--no-compile-autoload-dotenv');
+    if (options.autoloadDotenv === true) args.push('--compile-autoload-dotenv');
+    if (options.autoloadBunfig === false) args.push('--no-compile-autoload-bunfig');
+    if (options.autoloadBunfig === true) args.push('--compile-autoload-bunfig');
+    for (const asset of options.assets ?? []) args.push(`--asset=${path.resolve(cwd, asset)}`);
+    if (options.execArgv) args.push(`--compile-exec-argv=${options.execArgv}`);
+    for (const pkg of options.external ?? []) args.push(`--external=${pkg}`);
+    if (target.os === 'windows') {
+      const windows = options.windows ?? {};
+      if (windows.hideConsole) args.push('--windows-hide-console');
+      // Bun sets these with Windows' own API: only when compiling on Windows.
+      if (process.platform === 'win32') {
+        if (windows.icon) args.push(`--windows-icon=${path.resolve(cwd, windows.icon)}`);
+        for (const key of ['title', 'publisher', 'version', 'description', 'copyright']) {
+          if (windows[key]) args.push(`--windows-${key}=${windows[key]}`);
+        }
+      }
+    }
+
+    const result = await runProcess(bun, args, { cwd, inherit: options.inherit });
+    if (result.code !== 0 || !fs.existsSync(file)) {
+      fail(BinErrorCode.COMPILE_FAILED, `Compiling ${entry} for ${target.name} failed (bun exited with ${result.code})${result.stderr.trim() ? `: ${result.stderr.trim()}` : ''}`, { command: [bun, ...args], stdout: result.stdout, stderr: result.stderr });
+    }
+    // The map is in the binary; the copy Bun writes beside it is not needed.
+    for (const map of [`${file}.map`, `${file.replace(/\.exe$/i, '')}.map`]) fs.rmSync(map, { force: true });
+    if (target.os !== 'windows' && process.platform !== 'win32') fs.chmodSync(file, 0o755);
+
+    const signature = await checkSignature(file, target);
+    const stat = fs.statSync(file);
+    const record = {
+      written: 'fbin compile',
+      name: project.name,
+      version: project.version,
+      project: project.name,
+      projectDir: project.dir,
+      entry,
+      target: target.name,
+      host: target.host,
+      bun: bunVersion,
+      cli: options.cliVersion ?? process.env.FNET_CLI_VERSION ?? null,
+      size: stat.size,
+      sha256: await sha256(file),
+      builtAt: new Date().toISOString(),
+      sourcemap,
+      bytecode,
+      autoload: {
+        dotenv: options.autoloadDotenv ?? 'bun default (on)',
+        bunfig: options.autoloadBunfig ?? 'bun default (on)'
+      },
+      ...(signature.signed ? { signature: signature.signed } : {})
+    };
+    fs.writeFileSync(`${file}.fbin.json`, `${JSON.stringify(record, null, 2)}\n`);
+    results.push({ target: target.name, file, record, ...(signature.note ? { note: signature.note } : {}) });
+  }
+  return results;
+};
+
+/** The record compile wrote beside a binary, when it is there and still describes the file. */
+export const readCompileRecord = async (file) => {
+  const recordFile = `${file}.fbin.json`;
+  if (!fs.existsSync(recordFile)) return null;
+  try {
+    const record = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
+    if (record.sha256 && record.sha256 !== (await sha256(file))) return null;
+    return record;
+  } catch {
+    return null;
+  }
+};

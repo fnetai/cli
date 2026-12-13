@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import chalk from 'chalk';
 import fnetPrompt from '@fnet/prompt';
 import binSystem from '../utils/bin-system.js';
+import { uninstallBinary } from '../utils/fbin/install.js';
 import promptUtils from '../utils/prompt-utils.js';
 import { createContext } from './context.js';
 
@@ -123,22 +124,9 @@ export const handler = async (argv) => {
       }
     }
 
-    // Remove binary file
-    if (fs.existsSync(binaryPath)) {
-      try {
-        fs.unlinkSync(binaryPath);
-        console.log(chalk.green(`Binary file removed: ${binaryPath}`));
-      } catch (err) {
-        console.error(chalk.red(`Failed to remove binary file: ${err.message}`));
-      }
-    }
-
-    // Update metadata
-    delete metadata.binaries[binaryName];
-    metadata.lastUpdated = new Date().toISOString();
-
-    // Write metadata to file
-    fs.writeFileSync(metadataFile, JSON.stringify(metadata, null, 2));
+    // Remove the binary (only in fbin's own folder) and its record.
+    const removed = uninstallBinary({ name: binaryName });
+    if (removed.removed) console.log(chalk.green(`Binary file removed: ${removed.path}`));
 
     console.log(chalk.green(`Binary uninstalled successfully: ${binaryName}`));
   } catch (error) {

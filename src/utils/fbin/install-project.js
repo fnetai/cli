@@ -1,0 +1,42 @@
+/**
+ * `fnode install` and `fnet install`: compile the project's program and install it, with the
+ * same core as `fbin compile` and `fbin install`, in this process. 0.x compiled with its own
+ * `bun build` call and then ran whatever `fbin` was on the PATH (another version of the CLI, or
+ * none).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import chalk from 'chalk';
+import { compileBinary } from './compile.js';
+import { installBinary } from './install.js';
+import { confirmReplace } from '../../fbin-cli/install-cmd.js';
+
+/**
+ * @param {Object} context - the command's context (projectDir: the project's .workspace/)
+ * @param {{ name?: string, force?: boolean, yes?: boolean }} argv
+ */
+export const installProject = async (context, argv) => {
+  const { projectDir } = context;
+  const entry = path.join(projectDir, 'dist/cli/esm/index.js');
+  if (!fs.existsSync(entry)) throw new Error(`CLI entry point not found: ${entry}`);
+
+  const binName = context.project?.projectFileParsed?.features?.cli?.bin;
+  const binaryName = argv.name || binName || path.basename(path.dirname(projectDir));
+  console.log(chalk.blue(`Using binary name: ${binaryName}`));
+
+  console.log(chalk.blue('Compiling project...'));
+  const [compiled] = await compileBinary({ entry, outfile: path.join(projectDir, '.bin', binaryName), cwd: projectDir, inherit: true });
+  console.log(chalk.green(`Binary compiled successfully: ${compiled.file}`));
+
+  if (!(await confirmReplace(binaryName, argv))) {
+    console.log(chalk.yellow('Installation cancelled.'));
+    return null;
+  }
+  console.log(chalk.blue('Installing binary...'));
+  const installed = await installBinary({ source: compiled.file, name: binaryName, replace: true });
+  console.log(chalk.green(`Binary installed successfully: ${installed.path} (${installed.record.project}@${installed.record.version})`));
+  if (installed.previous) {
+    console.log(chalk.yellow('A program running the previous copy keeps it until it ends; restart its service to run this one (fservice restart).'));
+  }
+  return installed;
+};

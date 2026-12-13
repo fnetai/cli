@@ -11,20 +11,12 @@ import fs from 'node:fs';
  * @returns {Promise<Object>} Context object
  */
 export async function createContext(argv) {
-  const binDir = getBinDir();
+ const binDir = getBinDir();
+  // The record of installed binaries is ~/.fnet/metadata/binaries.json (utils/fbin/registry.js).
+  // ~/.fnet/bin-registry.json was loaded here and used by no command; it is no longer read.
   const registryPath = getBinRegistryPath();
-  
-  // Load registry if it exists
-  let registry = {};
-  if (fs.existsSync(registryPath)) {
-    try {
-      const registryContent = fs.readFileSync(registryPath, 'utf8');
-      registry = JSON.parse(registryContent);
-    } catch (error) {
-      console.warn(`Warning: Could not parse bin registry: ${error.message}`);
-    }
-  }
-  
+  const registry = {};
+
   return {
     binDir,
     registryPath,
