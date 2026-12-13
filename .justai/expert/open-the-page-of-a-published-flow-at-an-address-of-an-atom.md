@@ -13,8 +13,9 @@ summary: |
   at an address of that Atom: a host of its gateway that serves the folder package/dist/app/esm
   of the entry. The page of a build names every file beside it by a relative path and nothing
   else, so it runs under any host and at any path; the next fnet deploy is served by itself.
-  A page that asks an API of its own project does not find it there yet. Tried with the
-  Flownet CLI 1.38.1 against fnetai/atom on 2026-12-13.
+  A page that asks an API of its own project finds it when the requests are flows the Atom
+  runs at addresses below the page (features: host: true, since 1.39.0). Tried with the
+  Flownet CLI 1.38.1 and 1.39.0 against fnetai/atom on 2026-12-13.
 
 queries:
   # Questions
@@ -112,19 +113,24 @@ A host that names a range (`"version": "^1.0.0"`) finds the highest version agai
 request. `fnet deploy` publishes the next version, and the next request gets its page:
 nothing is sent to the gateway. To keep an address on one version, name that version.
 
-## What does not work there
+## A page that asks an API of its own project
 
-**A page that asks an API of its own project.** A project can hold a page and a server in one
-flows file (`fnet-reference` `flow/06`, `fnetai/damage-report`): the page sends to
-`/api/...`, and the server flow of the same project answers. An address of the gateway
-serves files and runs nothing, so such a request is answered `405` (`method.unknown`) for a
-`POST` or a `PUT`, and `404` for a `GET` that names no file. The page itself opens and runs
-up to that request; `damage-report` then shows what it shows when its server is down.
-Running a flow at an address is the next part of the gateway in Atom: its rules are written
-and it is not built yet. The CLI builds what it will run (`features: host: true`,
-`build-the-one-file-an-atom-runs.md`): the handlers of such a server, written as flows that
-take the JSON a page sends and return the answer. Until an Atom runs them, the server of
-such a project runs where it ran before (`fnet cli`), and serves the page itself.
+A project can hold a page and a server in one flows file (`fnet-reference` `flow/06`,
+`fnetai/damage-report`): the page sends to `/api/...`, and the server flow of the same
+project answers. An address that serves files runs nothing, so such a request is answered
+`405` (`method.unknown`) for a `POST` or a `PUT`, and `404` for a `GET` that names no file.
+The page itself opens and runs up to that request; `damage-report` then shows what it shows
+when its server is down.
+
+What answers such a request in an Atom is a flow, run at an address below the page's host:
+the project says `features: host: true`, each request of the page is a flow that takes the
+JSON the page sends and returns the answer, and an administrator of the Atom lets the
+version run (`build-the-one-file-an-atom-runs.md`, "A page and its flow, from one project";
+tried with CLI 1.39.0). A server written with `@fnet/node-express` is not run by an Atom: it
+runs where it ran before (`fnet cli`), and serves the page itself. A request that sends a
+file's bytes (a photo) has no flow to go to yet.
+
+## What does not work there
 
 A page written to reach its API by a path that begins with `/` reaches the root of the
 host, also when the page lies below an address.

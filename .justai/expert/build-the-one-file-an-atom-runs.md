@@ -15,8 +15,9 @@ summary: |
   new Engine({ request, signal }) for each run and calls flow(name).run(params). A node
   project's file holds its one function as the flow main. A step reads the request as
   e::engine.request. The atom deploy target names the file and the flows to run in the
-  version's doc (entries.host). Since the Flownet CLI 1.39.0; the Atom side is designed
-  (fnetai/atom, the-flows-atom-runs.md) and not built yet.
+  version's doc (entries.host). Since the Flownet CLI 1.39.0. Tried against fnetai/atom on
+  2026-12-13: an administrator lets the version run and writes an address, and a request there
+  runs the flow; one project gave a page and the flow its page asks, from one deploy.
 
 queries:
   # Questions
@@ -31,6 +32,9 @@ queries:
   - "Does the host file need node_modules?"
   - "How do I try the file an Atom runs without an Atom?"
   - "How do I make my flow answer a request with a status like 404?"
+  - "How do I serve a page and its API from one Flownet project on an Atom?"
+  - "What does an Atom answer when my flow returns nothing, fails or takes too long?"
+  - "Does the next fnet deploy change the flow an address runs?"
 
   # Noun/keyword phrases
   - "features host true"
@@ -259,6 +263,105 @@ may run, with its file and its flows, and writes the address that runs one of th
 (`contract/the-flows-atom-runs.md` in `fnetai/atom`). A deploy does neither: the token that
 could is worth the whole installation.
 
+## Running it in an Atom
+
+With an Atom's address in `O`, and in `TR` a token of an administrator that names `flow.run`
+(the Atom to try things against writes one, `token-that-runs`; `how-do-i-start-atom.md` in
+`fnetai/atom`, "Trying a flow"):
+
+```sh
+J='content-type: application/json'
+
+# 1. the version may run: its file, and the flows of it (the names the build said)
+curl -s -X PUT -H "Authorization: Bearer $TR" -H "$J" \
+  -d '{"runs":true,"file":"package/dist/host/esm/index.js","flows":["quote","item"]}' \
+  $O/api/v1/registry/@acme/counter/1.0.1/runs
+
+# 2. an address that runs one flow, under a host (GET too, when the address says so)
+curl -s -X POST -H "Authorization: Bearer $TR" -H "$J" \
+  -d '{"parent_id":"<id of the host>","doc":{"name":"quote","type":"gateway.address",
+       "serves":{"flow":{"of":"@acme/counter","version":"^1.0.0","flow":"quote","methods":["POST","GET"]}}}}' \
+  $O/api/v1/atoms
+
+# 3. asked as a visitor asks, without a token
+curl -s -X POST -H "$J" -d '{"items":["tea","cookie"]}' 'http://counter.localhost:4280/quote?currency=EUR'
+# {"items":["tea","cookie"],"currency":"EUR","total":4.05}
+```
+
+`file` is the file of `entries.host` with `package/` before it, as the archive has it. Naming
+another output of the archive there is refused (`flow.unfit`): the library and the program
+import what is not inside them.
+
+What a flow does, and what the Atom answered (seen with the flows of the next section):
+
+| The flow | The answer |
+| --- | --- |
+| returns a value | `200`, the value as JSON |
+| returns nothing | `204`, no body |
+| `raise:` with `name: item.unknown` and `status: 404` (or 400, 403, 409, 410, 422) | that status, `{"error":"flow.refused","name":"item.unknown"}` |
+| the same with a name that is not small letters, digits, `.`, `_`, `-` (`ItemGone`) | that status, `{"error":"flow.refused"}`: the name is left out |
+| `raise:` with another status (418), or a plain `raise:` or any other failure | `502`, `{"error":"flow.failed"}`: nothing of it is told |
+| takes longer than a run may (thirty seconds unless the Atom says otherwise) | `504`, `{"error":"flow.timeout"}` |
+| a flow with a form step, let run all the same | `502 flow.failed`; the flows beside it go on answering |
+
+And of the request: a method the address does not say is `405`; a body that is no JSON object
+is `400 input.invalid`; a request a browser sends from a page of another host is `403
+request.forged`; a flow the version was not let run with is `404 address.unknown`.
+
+**The next deploy does not run by itself.** `fnet deploy` publishes the next version, and the
+address goes on running the one before, until an administrator says `runs` of the new one.
+(The page of a build is different: a host that names a range serves the newest files at
+once.) So new code runs only after an administrator's act, each time.
+
+## A page and its flow, from one project
+
+A project can hold the page and what the page asks: the `app` flow with the forms, and a flow
+for each request the page makes. `main` says `features: server: true`.
+
+```yaml
+main:
+  features:
+    server: true
+  steps:
+    - done:
+        return: { ok: true }
+
+greet:                      # run by the Atom at /api/greet
+  params:
+    - name
+  steps:
+    - build:
+        return: "e::({ text: `Hello, ${v.name}!` })"
+
+app:                        # the page, served by the Atom as files
+  steps:
+    - ask:
+        form: ask-name
+        props:
+          title: What is your name?
+          m::submit:
+            steps:
+              - call-api:
+                  call: npm:@fnet/fetch
+                  args: { url: /api/greet, method: POST, body: { name: "e::args[0]" } }
+                  assign:
+                    - reply: e::await result.json()
+                  next: show
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: v::reply.text
+```
+
+One `fnet deploy` publishes both. In the Atom: a host that serves the files of the entry
+(`folder: package/dist/app/esm`), below it an address `api` and below that `greet`, which
+runs the flow `greet`. The page and its flow are then one origin, which is what an Atom asks
+of a browser's request to a flow. Tried: the page opened in a browser, a name was typed, the
+page's `POST /api/greet` was answered by the flow, and the next screen showed the answer.
+
+What such a page cannot send yet is a file's bytes (a `PUT` of a photo): a run takes a JSON
+object.
+
 ## Trying it without an Atom
 
 A play list with `entry: host` plays the file as an Atom runs it (`reference/play.md`): a new
@@ -283,9 +386,9 @@ Working example: `fnet-reference/fnet/host/01.yml` (`frun host-01`).
 
 ## What to know before relying on it
 
-- **The Atom side is not built yet.** Its rules are written (`the-flows-atom-runs.md`, F1 to
-  F14) and this output is built against them; no Atom has run such a file. What was tried is
-  on the CLI's side, below.
+- **Atom has no release yet.** Running flows is on its `main` (`fnetai/atom`,
+  `the-flows-atom-runs.md`, F1 to F14); what is said here of an Atom was seen against it on
+  one machine, below.
 - **One process, many runs.** An Atom loads the file once and makes an engine for each run,
   so what a module of the project keeps in a variable is shared by the runs. Keep nothing
   there that belongs to one request.
@@ -311,7 +414,16 @@ Atom's own look at a file (`fit.ts` of `fnetai/atom` at `c298795`, rule F3) was 
 these files and found each fit; asked about the library and the command line program of the
 same build, it named the import that is not Bun's.
 
-Not tried: an Atom running the file; a `require()` left outside the file (the build takes
+Against an Atom (`fnetai/atom` `53d015b`, started with `bun try/local.ts`, the same day,
+with the released CLI 1.39.0): four projects were published, let run and given addresses: a
+flow project of eight flows (65,296 bytes), one with a form flow, the node, and the project
+with a page and its flow (230,637 bytes). Every answer of the table above was seen. The
+first request of a file took 13 ms, the next ones about 1 ms. A flow asked to sleep 40
+seconds was answered `504` after 30.0 seconds, and the requests after it were answered. A
+next version was published and ran only after `runs` was said of it.
+
+Not tried: a flow with a `schedule:` step inside an Atom; many runs at once; an Atom behind
+TLS; a `require()` left outside the file (the build takes
 every package in, so none was made; the check for it was tried on text); a node with
 `features: project: format: cjs`; `css: true` together with the key; a form mounted in
 another (`m::`) inside the file.
