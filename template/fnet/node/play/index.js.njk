@@ -168,6 +168,10 @@ if (!play) {
   console.error(`No play list named ${given[1]}`);
   process.exit(2);
 }
+if (play.format !== undefined && play.entry !== 'library') {
+  console.error('format: says which library of the build a list of entry: library plays (esm or cjs); this list plays something else.');
+  process.exit(2);
+}
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 

@@ -110,13 +110,20 @@ A flow of a CommonJS project calls packages as in any other project, in both lib
     new: []
 ```
 
-Under the bun runtime, the build of the CommonJS library takes the default of a package out
-itself (since 1.38.0). bun's CommonJS output reads `import x from 'pkg'` in Node's way: `x` is
+Under the bun runtime, a step that takes the package itself takes its default out
+(since 1.38.0). bun's CommonJS output reads `import x from 'pkg'` in Node's way: `x` is
 the whole of what `require('pkg')` gives, and for a package that is an ES module, or was
 built from one, that is `{ default: ... }`. The step then had an object where it expected the
-function or the class. Only a step that takes the package itself is written differently, and
-only in a CommonJS project under bun; a step that reads a part of the default
-(`call: use:e::...`) is as before.
+function or the class. Only such a step is written differently, and only in a CommonJS
+project under bun (in both of its libraries, which are built from the same code; the ES
+module one never got that object from an ES module package).
+
+One form is as it was, and differs between the two libraries: `call: use:e::<member>` next to
+`import: npm:<package>` reads the member from what the step got. In the ES module library
+that is the default of the package; in the CommonJS library it is the whole of what
+`require()` gives, so a named export is found there and a member of the default is not
+(fnetai/cli#157). Name the export instead (`import: npm:<package>` with `call: <name>`), which
+is the same in both.
 
 Check the CommonJS library of a project with a play list that says `format: cjs`
 (`reference/play.md`, `call/09.yml`).
