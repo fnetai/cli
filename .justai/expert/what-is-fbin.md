@@ -52,6 +52,12 @@ queries:
 You rarely call `fbin compile` by hand: inside a project, `fnode cli:compile` does it for the
 project.
 
+## Further
+
+Every option, the record beside a binary (`<binary>.fbin.json`), installing over a running
+copy, what `fbin list` says of each binary, the PATH on each system, what changed and the
+symptoms: `reference/fbin.md`.
+
 ## Related
 
 - `compile-a-project-to-a-single-binary.md`

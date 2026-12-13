@@ -1,8 +1,9 @@
 /**
  * Which project a binary is compiled from: the package.json nearest to the folder it is compiled
  * in. A Flownet project compiles in its .workspace/, whose package.json the build writes with
- * the project's name and the version its program reports (--version), so that is the version a
- * binary is recorded with. The project's folder is the one above .workspace/.
+ * the project's name and the version its program reports (--version) when it runs from there,
+ * so that is the version a binary is recorded with. (A compiled program says Unknown itself:
+ * it finds no package.json beside its file, fnetai/cli#191.) The project's folder is the one above .workspace/.
  */
 
 import fs from 'node:fs';
