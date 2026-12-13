@@ -319,6 +319,20 @@ could is worth the whole installation.
 
 ## Running it in an Atom
 
+**The short way, since 1.41.0:** the deploy target says it. `runs: true` under `params` lets
+the published version run, and `address:` writes where a request reaches a flow; one
+`fnet deploy` then publishes, lets run and opens
+(`let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`):
+
+```yaml
+    params:
+      name: "@acme/counter"
+      runs: [quote, item]
+      address: { at: counter.localhost/quote, flow: quote, methods: [POST, GET] }
+```
+
+What the target asks of the Atom are the requests below, which can also be made by hand.
+
 With an Atom's address in `O`, and in `TR` a token of an administrator that names `flow.run`
 (the Atom to try things against writes one, `token-that-runs`; `how-do-i-start-atom.md` in
 `fnetai/atom`, "Trying a flow"):
@@ -365,7 +379,9 @@ request.forged`; a flow the version was not let run with is `404 address.unknown
 **The next deploy does not run by itself.** `fnet deploy` publishes the next version, and the
 address goes on running the one before, until an administrator says `runs` of the new one.
 (The page of a build is different: a host that names a range serves the newest files at
-once.) So new code runs only after an administrator's act, each time.
+once.) So new code runs only after an administrator's act, each time. A target that says
+`runs` makes each deploy that act: it is why such a target needs a token of an administrator
+that names `flow.run`.
 
 ## A page and its flow, from one project
 

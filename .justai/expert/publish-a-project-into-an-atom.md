@@ -23,6 +23,7 @@ queries:
   - "Can I publish to npm and to an Atom from the same project?"
   - "How do I try a publish into an Atom without sending anything?"
   - "What does a version in the Atom registry say about a Flownet project?"
+  - "Can the deploy also let the version run and write its address?"
 
   # Noun/keyword phrases
   - "type: atom"
@@ -66,6 +67,10 @@ atom:
 The name is `@scope/name`. What it is (its kind) follows from the project: `fnet.node` for a
 node, `fnet.flow` for a flow. `params.kind` says another (`fnet.form`, `fnet.package`,
 `fnet.resource`).
+
+Two more params let a deploy go on after publishing (since 1.41.0, off unless said): `runs`
+lets the version run in the Atom, and `address` writes the addresses that serve it
+(`let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`).
 
 ## 2. Which Atom, and as whom
 
@@ -144,12 +149,16 @@ A python node is not published this way yet.
 A project that says `features: host: true` also carries the one file an Atom runs
 (`dist/host/esm/index.js`), and its version names that file and the flows of it
 (`entries.host`). Publishing does not make it run: an administrator of the Atom says so, of
-one version (`build-the-one-file-an-atom-runs.md`).
+one version (`build-the-one-file-an-atom-runs.md`). The target can say it with the deploy:
+`runs: true` under `params`, with a token of an administrator that names `flow.run`, and
+`address:` for where a request reaches the flow
+(`let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`).
 
 ## Opening what was published
 
 A flow with form steps that was published opens in a browser at an address of the Atom, with
 nothing more deployed: a host of the Atom's gateway serves the folder `package/dist/app/esm`
-of the entry (`open-the-page-of-a-published-flow-at-an-address-of-an-atom.md`).
+of the entry (`open-the-page-of-a-published-flow-at-an-address-of-an-atom.md`). The target
+can write that host too: `address: { at: hello.localhost, page: true }`.
 
 Everything about the target: `reference/deploy.md`, "The atom target".

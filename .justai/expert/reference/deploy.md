@@ -214,6 +214,8 @@ atom:
   params:
     name: "@acme/hello"       # the name in the registry, @scope/name
     # kind: fnet.form         # what it is; when not said: fnet.node for a node, fnet.flow for a flow
+    # runs: true              # since 1.41.0: the version may run in the Atom (below)
+    # address: { at: api.localhost/hello, flow: main }   # since 1.41.0: an address that serves it (below)
 ```
 
 What a deploy does with it, in order:
@@ -257,6 +259,10 @@ What a deploy does with it, in order:
    Published @acme/hello 0.1.1 (fnet.node) into http://127.0.0.1:4280: 9 files, 3671 bytes, sha256-80e0...
    ```
 
+6. **Let it run, and write its addresses** (since 1.41.0), only when the target says so:
+   `params.runs` and `params.address`, in "More than publishing" below. Without them a deploy
+   ends at step 5: publishing runs nothing and opens nothing.
+
 A version is published once and never changes. So:
 
 - **A number that is taken** stops the deploy. The message says when that version was
@@ -282,6 +288,8 @@ A version is published once and never changes. So:
   try of a flow project always ended here.
 - **`dryRun: true`** does steps 1 to 4 and sends nothing: `Dry run: @acme/hello 0.1.1
   (fnet.node) would be published into ..., with an archive of 3671 bytes. Nothing was sent.`
+  With `runs` or `address` in the target it also says which flows would be let run and
+  which addresses would be written.
 - **A python node** is not published yet: the archive is the JavaScript build, as it goes to
   npm, and the target says so.
 
@@ -293,6 +301,83 @@ form `@scope/name` stops the deploy before any target runs.
 The requests are made by `@fnet/atom-registry` (`fnetai/atom-registry`), a flow project whose
 `publish` flow the target runs by its name. The same package gives an agent the registry as
 MCP tools.
+
+### More than publishing: `runs` and `address`
+
+Since 1.41.0 (`@fnet/atom-registry` 0.1.2) a target can ask the Atom for two things after the
+version is published. Both are off unless the target says them.
+
+```yaml
+atom:
+  type: atom
+  enabled: true
+  version: "1.0.0"
+  params:
+    name: "@acme/shop"
+    runs: true                       # or a list of flows: [quote, pay]
+    address:                         # one address, or a list
+      - at: shop.localhost
+        page: true
+      - at: shop.localhost/api/quote
+        flow: quote
+        methods: [POST, GET]
+```
+
+| Param | Holds | What the deploy asks of the Atom |
+| --- | --- | --- |
+| `runs` | `true`: the flows the build can run in an Atom (`entries.host.flows`; `main` for a node). A list: those flows alone | `PUT .../<version>/runs` with `{ runs: true, file: "package/dist/host/esm/index.js", flows }`, of the version just published |
+| `address` | one or more of `{ at, flow \| page, ... }` | each address made or changed as an atom of the gateway, then asked what it gives now (`served`) |
+
+The keys of an address:
+
+| Key | Holds |
+| --- | --- |
+| `at` | the host, and the path when there is one (`shop.localhost`, `api.localhost/quote`); no scheme, no port |
+| `flow` | the name of a flow of the build: a request at the address runs it (`serves.flow`) |
+| `methods` | with `flow`: a list of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`; `POST` alone when not said |
+| `page: true` | the address serves the page of the build (`serves.files`, the folder of `entries.app`: `package/dist/app/esm`) |
+| `index`, `fallback` | with `page`: as the Atom's `serves.files` reads them |
+| `version` | a version or a range for the address; when not said, the highest there is (of a flow: the highest let run) |
+| `replace: true` | change the address also when it serves another package or a redirect |
+
+An address says exactly one of `flow` and `page`.
+
+In order, and what stops where:
+
+1. **The form of what is said** is read before any target of the deploy runs (as a missing
+   `params.name` is): a wrong `runs`, an address without `at`, with neither or both of
+   `flow` and `page`, with a key it does not have, with wrong `methods`, with a `version` that
+   is none, or the same `at` twice. Nothing is built into a version and nothing is sent.
+2. **What the build gives** is asked before the Atom is asked anything: `runs` and a `flow`
+   address need the one file an Atom runs (`features: host: true`), and each flow named has
+   to be one that file can run; a `flow` address names a flow that `runs` lets run, when
+   `runs` is said; `page: true` needs a page in the build.
+3. **The token.** When `runs` or an address with `flow` is said, the deploy asks the Atom
+   what its token names (`whoami`) and stops when that is not `flow.run`, before anything is
+   packed. Letting a version run, and an address that runs a flow, are an administrator's:
+   that token lets the Atom run what is published, as the account the Atom runs as.
+4. The version is published and written down (steps 3 to 5 above).
+5. **`runs`** is said of that version: `Let run: quote, item of @acme/shop 1.0.1
+   (package/dist/host/esm/index.js).`
+6. **Each address** is written, in the order of the target. What is missing on the way is
+   made (the host, the parts of the path). An address that is there and says the same is left
+   (`is as it was`); one of this same package, or one that serves nothing, is changed; one
+   that serves another package or a redirect stops the deploy unless `replace: true` is said
+   under it. Then the Atom is asked what the address gives now:
+
+   ```text
+   Address shop.localhost/api/quote was made (with api above it): it runs quote of @acme/shop. It gives 1.0.1 now.
+   ```
+
+A failure in 5 or 6 comes after the version is published, which cannot be taken back: the
+message says what was done (`@acme/shop 1.0.1 is published, and was not let run: ...`,
+`... is published and let run, and the address ... was not written: ...`), the new version is
+written down beside the target, and the deploy fails. `Warning: atom: the address ... gives
+nothing now: ...` is said of an address that was written and gives nothing yet (an address
+with `flow` in a target without `runs`, and no version let run before).
+
+A deploy does not take back: it says `runs: false` of no version and removes no address.
+Each case with its message: `let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`.
 
 ## The other types
 
@@ -367,6 +452,10 @@ node project (`fnode deploy`) and a flow project (`fnet deploy`) were published,
 version read back with its doc and its archive; a dry run, a deploy without an address, the
 next version, and a version behind what the Atom holds were seen. The address and the token
 came from the environment; the config file is read with `@fnet/config`, as for npm.
+
+`runs` and `address` (the branch of 1.41.0, `@fnet/atom-registry` 0.1.2, against `fnetai/atom`
+at `05f2aec` on the same machine): what was deployed and asked is in
+`let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`, "What it was tried with".
 
 The same publish sent again (1.38.0, against the same Atom): a flow project was deployed, the
 version beside its target was put back by hand, as after a lost answer, and the deploy was

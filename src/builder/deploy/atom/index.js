@@ -5,6 +5,12 @@
 // kind, what it says of itself (doc) and the archive. A version is published once; the same
 // publish sent again is answered with the version that is there.
 //
+// Publishing runs nothing and opens nothing. When the target asks for it (since 1.41.0, off
+// unless said), the deploy goes on: it says that the version may run (params.runs), and writes
+// the addresses that serve it (params.address): see ./asked.js. Both are asked of the Atom
+// after the version is published, and what cannot be done is found before anything is sent,
+// as far as it can be.
+//
 // The requests are made by @fnet/atom-registry, a flow project whose flows are run here by
 // their names. The address and the token come from a config file (.fnet/atom.fnet, or the one
 // the target names with config:) or from the environment (ATOM_URL, ATOM_TOKEN), both from the
@@ -20,6 +26,7 @@ import fnetYaml from '@fnet/yaml';
 import Registry from '@fnet/atom-registry';
 
 import which from '../../which.js';
+import { askedOf, asksToRun, planOf } from './asked.js';
 
 /** Where the Atom is and as whom to ask: both from the config file, or both from the environment. */
 async function whereAndAsWhom({ target, context }) {
@@ -157,6 +164,38 @@ async function pack({ projectDir, name, version, bin }) {
   }
 }
 
+/** A failure of the Atom in a few plain words: by its name, with the field it names. */
+function whyOf(error) {
+  const field = error?.answer?.field;
+  switch (error?.name) {
+    case 'permission.denied': return `the Atom refused (permission.denied): this is asked of a token of an administrator of the Atom that names flow.run and reaches the entry`;
+    case 'flow.unfit': return `the Atom does not run that file (flow.unfit${field ? `, ${field}` : ''}${error.answer?.import ? `: it imports ${JSON.stringify(error.answer.import)}, which is not a module of Bun` : ''})`;
+    case 'address.refused': return `the Atom refused the address (address.refused${field ? `, ${field}` : ''})${field === 'name' ? `: a host is a name the Atom's settings let its gateway answer (an Atom that answers this machine alone takes *.localhost), and a part of a path is a name without a slash` : ''}`;
+    default: return String(error?.message || error).replace(/\.+$/, '');
+  }
+}
+
+/** What an address gives now, as the Atom says it (GW14); a line for the one who deploys. */
+function givesNow(served, { version, letRun }) {
+  if (served?.nothing === undefined) {
+    const gives = served?.version?.version ?? served?.version;
+    if (typeof gives !== 'string') return undefined;
+    if (gives === version) return `It gives ${gives} now.`;
+    // Not the version of this deploy: what the address names, or, of a flow, what may run.
+    return `It gives ${gives} now, not ${version}${served.serves === 'flow' && !letRun ? ': this version was not let run (params.runs)' : ''}.`;
+  }
+  const why = {
+    version: served.serves === 'flow' ? 'no version that the address names may run (a version runs once it is let run: params.runs)' : 'no version satisfies what the address names',
+    flow: 'the version that may run was not let run of that flow',
+    writer: 'the user who wrote the address does not answer for it (an address that runs a flow is an administrator\'s to write)',
+    archive: 'the version has no archive',
+    folder: 'the archive has no such folder',
+    unloadable: 'the file of the version did not load a moment ago; the Atom tries it again later',
+    entry: 'this token may not read the entry',
+  }[served.nothing] || served.nothing;
+  return { nothing: why };
+}
+
 export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows }) {
 
   await setProgress({ message: "Deploying it to the registry of an Atom." });
@@ -170,6 +209,11 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   if (atom.doc.features?.runtime?.type === 'python') throw new Error(`The target '${target.name}' (atom) cannot publish a python node yet: the archive of a version is the JavaScript build, as it goes to npm.`);
   // What it is: said by the target, or from the kind of project.
   const kind = target.params.kind || (atom.type === 'workflow' ? 'fnet.flow' : 'fnet.node');
+  // What the target asks beyond publishing, and what of the build it takes: found here, before
+  // anything is asked of the Atom.
+  const asked = askedOf(target);
+  const doc = await docOf({ atom, context, hostFlows });
+  const plan = planOf({ target, asked, name, doc });
 
   const { url, token } = await whereAndAsWhom({ target, context });
   const registry = new Registry();
@@ -178,16 +222,23 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   // Before anything is packed or sent: may this token publish the name at all?
   const can = await ask('can-publish', { name });
   if (can?.publish !== true) throw new Error(`The token may not publish ${name} into ${url}. A new scope is made by a person or by a token that may make scopes; a token bound to a scope publishes there alone.`);
+  // ... and, when the target asks that the Atom runs what is published: does the token name
+  // flow.run? Whether its user is an administrator the Atom says when it is asked.
+  if (asksToRun(asked)) {
+    const me = await ask('whoami', {});
+    if (!me?.token?.permissions?.includes('flow.run')) throw new Error(`The target '${target.name}' (atom) asks that ${url} runs what it publishes (params.runs, or an address with flow:), and its token does not name flow.run. That takes a token of an administrator of the Atom that names flow.run: whoever holds it can have the Atom run what they publish, as the account the Atom runs as. Nothing was packed or sent.`);
+  }
 
   const binName = target.params.bin?.name || target.params.bin;
   const bin = target.params.bin?.enabled !== false && typeof binName === 'string' && binName ? binName : undefined;
   const packed = await pack({ projectDir: context.projectDir, name, version, bin });
 
   try {
-    const doc = await docOf({ atom, context, hostFlows });
-
     if (target.dryRun === true) {
-      console.log(`Dry run: ${name} ${version} (${kind}) would be published into ${url}, with an archive of ${fs.statSync(packed.file).size} bytes. Nothing was sent.`);
+      console.log(`Dry run: ${name} ${version} (${kind}) would be published into ${url}, with an archive of ${fs.statSync(packed.file).size} bytes.`
+        + (plan.runs ? ` It would then be let run: ${plan.runs.flows.join(', ')} of ${plan.runs.file}.` : '')
+        + plan.addresses.map(one => ` The address ${one.at} would be written: it ${one.what}.`).join('')
+        + ` Nothing was sent.`);
       return;
     }
 
@@ -215,6 +266,37 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
     deploymentProject.isDirty = true;
     target.version = version;
     yamlTarget.set('version', version);
+
+    // From here on the version is published and written down, whatever comes: a failure below
+    // says so, and what the Atom was not asked stays as it was.
+    if (plan.runs) {
+      try {
+        await ask('let-run', { name, version, file: plan.runs.file, flows: plan.runs.flows });
+      }
+      catch (error) {
+        throw new Error(`${name} ${version} is published, and was not let run: ${whyOf(error)}. Nothing of it runs${plan.addresses.length ? ', and no address was written' : ''}. Put that right and deploy again (it publishes the next version), or say it of this one with the let-run flow of @fnet/atom-registry.`, { cause: error });
+      }
+      console.log(`Let run: ${plan.runs.flows.join(', ')} of ${name} ${version} (${plan.runs.file}).`);
+    }
+
+    for (const one of plan.addresses) {
+      let written;
+      try {
+        written = await ask('write-address', { at: one.at, serves: one.serves, replace: one.replace });
+      }
+      catch (error) {
+        // An address that serves something else is not changed unless the target says so: the
+        // client says what it serves now.
+        const why = error?.name === 'address.taken' ? `. ${error.message} In the target that is replace: true under that address.` : `: ${whyOf(error)}.`;
+        throw new Error(`${name} ${version} is published${plan.runs ? ' and let run' : ''}, and the address ${one.at} was not written${why}`, { cause: error });
+      }
+      const how = written?.did === 'same' ? 'is as it was' : written?.did === 'changed' ? 'was changed' : 'was made';
+      const along = written?.did === 'made' && written.made?.length > 1 ? ` (with ${written.made.slice(0, -1).join(', ')} above it)` : '';
+      // What it gives now is the Atom's to say; a read that fails does not fail the deploy.
+      const now = await ask('served', { at: one.at }).then(served => givesNow(served, { version, letRun: Boolean(plan.runs) }), () => undefined);
+      console.log(`Address ${one.at} ${how}${along}: it ${one.what} of ${name}${one.serves.flow?.version || one.serves.files?.version ? `, ${one.serves.flow?.version || one.serves.files?.version}` : ''}.${typeof now === 'string' ? ` ${now}` : ''}`);
+      if (now?.nothing) console.warn(`Warning: atom: the address ${one.at} gives nothing now: ${now.nothing}.`);
+    }
   }
   finally {
     fs.rmSync(packed.dir, { recursive: true, force: true });
