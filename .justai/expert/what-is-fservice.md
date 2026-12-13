@@ -55,6 +55,27 @@ in the background.
 
 The binary a service runs is usually one installed with `fbin`.
 
+## The node underneath
+
+Every subcommand that touches the system calls the node `@fnet/service`: launchd on macOS,
+systemd on Linux, the service control manager on Windows. Since `@fnet/service` 0.2.0 (the CLI
+after 1.43.0):
+
+- **No password prompt.** A system service (the default) needs root. Without root, the command
+  says so (`SERVICE_NEEDS_ROOT`): run it with `sudo`, or make the manifest a service of the user
+  (`system: false`), which needs neither root nor sudo.
+- **`fservice stop` stops.** On macOS a stopped service used to come back 10 s later.
+- **Only its own services.** A name that is a service of the system or of another tool is left
+  alone (`SERVICE_FOREIGN`). Services registered by an older `fservice` are recognised as its
+  own.
+- **Variables stay private.** The `env` of a manifest is readable by the service's account only.
+- **Windows works.** Each service runs a small host compiled when it is registered; a program
+  must be an `.exe`. A service of the user is not supported on Windows.
+
+What each action does on each platform, where the files and logs are, the errors, and the
+symptoms: the reference of `@fnet/service` (repo `fnetai/service`,
+`.justai/expert/reference/service.md`).
+
 ## Related
 
 - `what-is-fbin.md`
