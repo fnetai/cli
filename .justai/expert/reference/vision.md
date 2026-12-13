@@ -89,10 +89,12 @@ and leave a person, or a model, with the part only they can decide.
 ## What Atom CMS is
 
 Atom CMS is a small content management system by the author of Flownet, older than
-Flownet. A new Atom is being written in the open, in `fnetai/atom`. Today it is its
-contract: the model written as rules with tests, checked against the earlier Atom. It has
-no kernel yet; `where-is-atom-today.md` in that repository says what exists and in what
-order the rest is built. What follows is its idea.
+Flownet. A new Atom is written in the open, in `fnetai/atom`: a small home cloud, one
+process on one's own machine or under one's own address, keeping everything one owns as
+atoms in one tree. Its contract, its kernel, its API with sign-in, its types, its registry,
+its gateway, the flows it runs (by a request, a time, a change, and runs that wait) and its
+shell with apps exist; `where-is-atom-today.md` in that repository says what exists and
+what comes next. What follows is its idea.
 
 - **One kind of record.** Everything is an atom: an id, a parent, a type, a name, and a
   document (`doc`) that holds what it is.
@@ -134,10 +136,12 @@ Each makes the other larger.
   of software, and Flownet is where they are made: someone writes the Core, the build
   makes the page, the server and the package, and an installation of the CMS takes the
   package and attaches it to a type.
-- **Atom CMS is where what Flownet builds can run.** An installation serves a published
-  flow at an address, starts it on a call, on a schedule or by hand, and keeps its runs.
-  The table of addresses is made of atoms, like everything else in it. This is planned;
-  it comes after the kernel in the order Atom is built in.
+- **Atom CMS is where what Flownet builds can run.** An installation serves the page of a
+  published flow at an address, runs its flows there when a request comes, by a time or
+  when an atom changes, keeps a run that waits until it may go on, and opens an atom in the
+  app its type is given. The table of addresses is made of atoms, like everything else in
+  it. A Flownet deploy publishes into it, lets a version run and writes its addresses
+  (`let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`).
 
 The line between them is kept. The kernel of Atom CMS (the store, the model, the
 permissions) is not built with Flownet: the most critical part depends on nothing but its
@@ -240,8 +244,8 @@ Four questions, before something is added or changed:
 | The Flownet CLI: nodes, flows, forms, play, deploy, all local | exists |
 | A diagram from a flow (`fnet build --bpmn`) | exists; not every construct is drawn yet |
 | A flow from a diagram | not yet |
-| Atom CMS | a new one is written in the open (`fnetai/atom`): its contract, its kernel, its HTTP API with sign-in, its types and its registry exist. The earlier one is not run any more, and the CLI no longer speaks to it (since 1.36.0) |
-| Atom CMS serving and running what Flownet builds | planned |
+| Atom CMS | a new one is written in the open (`fnetai/atom`): its contract, kernel, HTTP API with sign-in, types, registry, gateway, flows run at addresses, by a time and by a change, runs that wait, and a shell that opens atoms in apps exist. The earlier one is not run any more, and the CLI no longer speaks to it (since 1.36.0) |
+| Atom CMS serving and running what Flownet builds | exists: pages at addresses, flows by a request, a time or a change (`build-the-one-file-an-atom-runs.md`); a Flownet flow that waits in an Atom, and a Flownet app opened in its shell, are next on the Flownet side |
 | Atom CMS installed on a desktop | planned |
 | Flownet publishing into an Atom CMS | exists: `type: atom`, a deploy target (since 1.37.0; `reference/deploy.md`), and `@fnet/atom-registry`, the client it uses |
 | Flownet reading and writing its projects in an Atom CMS | the CLI is shaped for it (`atom.doc`); not connected |
