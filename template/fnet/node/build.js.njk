@@ -273,8 +273,15 @@ const HOST_DIR = './dist/host';
 const HOST_OUT = './dist/host/esm';
 const HOST_FILE = 'dist/host/esm/index.js';
 const HOST_MOST = 16 * 1024 * 1024;
+// The flows of the file an Atom can run: those that show no form and set no schedule.
+const HOST_FLOWS = {{ (atom.doc.features.host_flows or []) | dump | safe }};
 
-const isModuleOfBun = (name) => name === 'bun' || name.startsWith('bun:') || name.startsWith('node:') || isBuiltin(name);
+// A module of Bun itself: one Bun says is built in (fs, node:fs, bun, bun:sqlite), and has
+// (node:ws is said to be built in and is not there).
+const isModuleOfBun = (name) => {
+  if (!isBuiltin(name)) return false;
+  try { Bun.resolveSync(name, '.'); return true; } catch { return false; }
+};
 
 // Why the written file is not one an Atom can run, or nothing when it is.
 function whyNotHost() {
@@ -286,11 +293,23 @@ function whyNotHost() {
   const size = fs.statSync(HOST_FILE).size;
   if (size > HOST_MOST) return `${HOST_FILE} would be ${size} bytes, more than the 16 MiB an Atom takes, so it is not built.`;
 
-  const imports = new Bun.Transpiler({ loader: 'js' }).scan(fs.readFileSync(HOST_FILE, 'utf8')).imports;
+  const text = fs.readFileSync(HOST_FILE, 'utf8');
+  const imports = new Bun.Transpiler({ loader: 'js' }).scan(text).imports;
   const other = imports.find(one => !isModuleOfBun(one.path));
   if (other) return `${HOST_FILE} would import "${other.path}", which is no module of Bun; an Atom could not run it, so it is not built.`;
 
-  console.log(`Built host: ${HOST_FILE}, ${size} bytes, importing ${[...new Set(imports.map(one => one.path))].join(', ') || 'nothing'}.`);
+  // A require() the build left outside is written as __require("x") (import.meta.require),
+  // which the list of imports does not hold: it would be looked for when the file runs.
+  const required = [...text.matchAll(/(?:\b__require|\bimport\.meta\.require)\(\s*(["'`])([^"'`\n]+)\1\s*\)/g)].map(found => found[2]);
+  const left = required.find(name => !isModuleOfBun(name));
+  if (left) return `${HOST_FILE} would require "${left}" when it runs, which is no module of Bun and is not inside the file; an Atom could not run it, so it is not built.`;
+
+  // Code that reads __dirname or __filename is built with the path it had on this machine:
+  // it would look for its files where the build was, and the path would be published.
+  const here = [dirname(__dirname), fs.realpathSync(dirname(__dirname))].find(folder => text.includes(folder));
+  if (here) return `${HOST_FILE} would hold the path of this build (${here}), as code that reads __dirname or __filename does when it is taken inside: it would look for its files on this machine, so it is not built. A package that reads its own files by a path cannot be in the one file.`;
+
+  console.log(`Built host: ${HOST_FILE}, ${size} bytes, importing ${[...new Set(imports.map(one => one.path))].join(', ') || 'nothing'}. Flows to run: ${HOST_FLOWS.join(', ') || 'none'}.`);
 }
 
 async function buildHost() {

@@ -18,8 +18,15 @@ export default class Engine {
   flow(name) {
     if (name !== "main") throw new Error(`No flow named ${JSON.stringify(name)} in ${NAME}. Its flows: main.`);
     const context = this.#context;
+    // A CommonJS source may give its function as exports.default.
+    const fn = typeof Node === "function" ? Node : Node?.default;
     // async: a function that returns at once, and one that throws, give a promise as well.
-    return { run: async (params) => Node(params, { request: context?.request, signal: context?.signal }) };
+    return {
+      run: async (params) => {
+        if (typeof fn !== "function") throw new Error(`${NAME} exports no function to run.`);
+        return fn(params, { request: context?.request, signal: context?.signal });
+      }
+    };
   }
 
   run(params) {

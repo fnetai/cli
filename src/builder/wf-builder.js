@@ -1001,8 +1001,9 @@ class Builder {
    * host: true. Which flows of the build an Atom can run from the one file, and whether the
    * file is built at all. The file holds the library's engine, which is that of main: when main
    * can show forms, the engine asks for a page before any flow runs, so nothing of the file
-   * runs in an Atom, and it is not built. A flow with a form step has no page there either:
-   * it is in the file, as it is in the library, and is not named among the flows to run.
+   * runs in an Atom, and it is not built. A flow with a form step has no page there either,
+   * and one with a schedule step would leave its task behind: they are in the file, as they
+   * are in the library, and are not named among the flows to run.
    * @param {Object} root - The tree of the flows.
    * @param {Object} features - The features of the project, after initFeatures.
    */
@@ -1016,9 +1017,23 @@ class Builder {
       return;
     }
 
-    const showsForm = (node) => (node.childs || []).some(child => child.type === 'form' || showsForm(child));
-    // The atom target names these in its doc (entries.host.flows).
-    this.#apiContext.hostFlows = root.childs.filter(flow => !showsForm(flow)).map(flow => flow.name);
+    // A flow is not one to run there when a step of it shows a form (no page), or sets a task
+    // on a schedule (the task would outlive the run, in a process the runs share), or when it
+    // calls a flow of the file that does.
+    const byName = new Map(root.childs.map(flow => [flow.name, flow]));
+    const stepsOf = (node) => (node.childs || []).flatMap(child => [child, ...stepsOf(child)]);
+    const unfit = new Set(root.childs.filter(flow => stepsOf(flow).some(step => step.type === 'form' || step.type === 'schedule')).map(flow => flow.name));
+    const calls = (flow) => stepsOf(flow).map(step => step.definition?.call).filter(name => typeof name === 'string' && byName.has(name));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const flow of root.childs) {
+        if (!unfit.has(flow.name) && calls(flow).some(name => unfit.has(name))) { unfit.add(flow.name); grew = true; }
+      }
+    }
+    // The atom target names the others in its doc (entries.host.flows).
+    this.#apiContext.hostFlows = root.childs.filter(flow => !unfit.has(flow.name)).map(flow => flow.name);
+    // ... and the build says them.
+    features.host_flows = this.#apiContext.hostFlows;
   }
 
   async initFeaturesFromNodes({ childs, features }) {

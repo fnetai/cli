@@ -33,8 +33,9 @@ $meta:
     - |
       Its default export is Engine, as in the library. An Atom makes a new
       engine for each run, new Engine({ request, signal }), and runs one
-      flow of it: engine.flow("quote").run(params). The params are what
-      the caller sent; Engine.flows lists the names.
+      flow of it: engine.flow("quote").run(params). The params are the
+      JSON object the caller sent, and {} for a request without one (a
+      GET); Engine.flows lists the names.
     - |
       The request the run answers is { method, path, query }: path a list
       of texts, query an object of texts. A step reads it in an
@@ -45,8 +46,9 @@ $meta:
       A flow that refuses raises an error with a name and a status
       (raise: { message, name, code, status }, try/11). By its contract
       an Atom answers a status of 400, 403, 404, 409, 410 or 422 with
-      that status and the name of the error, in place of a result; any
-      other error is a failure of the flow, and nothing of it is told.
+      that status and the name of the error (a name of small letters,
+      digits, ".", "_" and "-", as item.unknown), in place of a result;
+      any other error is a failure of the flow, and nothing of it is told.
     - |
       In a play list, entry: host plays the file as an Atom runs it: a new
       engine for each call:, with request: as the request it answers
