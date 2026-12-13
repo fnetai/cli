@@ -1,6 +1,6 @@
 name: fbin
 
-# fbin from end to end on each system, in a home of its own (tests/fbin/lifecycle.mjs):
+# fbin from end to end on each system, in a home of its own (.github/scripts/fbin-lifecycle.mjs):
 # compile (record, embedded source map, .env autoload, old and cross targets) → run → install →
 # install over a running copy and start it again → list (ok, changed, missing) → uninstall →
 # the PATH. On Windows the runner's user PATH is changed, as fbin path does; the runner is
@@ -13,14 +13,14 @@ on:
       - 'src/utils/bin-system.js'
       - 'src/fnode-cli/install-cmd.js'
       - 'src/fnet-cli/install-cmd.js'
-      - 'tests/fbin/**'
+      - '.github/scripts/fbin-lifecycle.mjs'
       - '.github/workflows/fbin.yml'
   push:
     branches: [main]
     paths:
       - 'src/fbin-cli/**'
       - 'src/utils/fbin/**'
-      - 'tests/fbin/**'
+      - '.github/scripts/fbin-lifecycle.mjs'
   workflow_dispatch:
 
 permissions:
@@ -44,4 +44,4 @@ jobs:
           node-version: 24
       - run: bun install --ignore-scripts
       - run: bun run build
-      - run: node tests/fbin/lifecycle.mjs
+      - run: node .github/scripts/fbin-lifecycle.mjs
