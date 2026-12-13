@@ -969,11 +969,11 @@ it: `/main/load/read`.
 | `Flows file not found: ...` | the `--flow` file does not exist |
 | `Step ... has new: next to call: npm:<package>` | with `new:`, `call:` names a method of the new object, and `import:` names the class. Write `import: npm:<package>` (the class it gives by default), or `from: npm:<package>` with `import: <name>` |
 | `Step /main/x (call) could not be written as JavaScript: <reason>` | the step has a form the build does not read, or the build wrote it wrongly: the code it wrote for the step is not JavaScript. The message names the step, what the parser said and the file under `.workspace/`; when the formatter found it, also the line and its text. Compare the step with the forms of its action in this reference; if it is one of them, report it (since 1.38.1; before, `Building workflow failed! undefined` or an error of the parser that named no step, fnetai/cli#160) |
+| `fnet.yml file not found in current directory.` | the build was started outside a flow project |
 
-`Building workflow failed! undefined` is how the last of these read up to 1.38.0: the build
+`Building workflow failed! undefined` is how the error `Step ... could not be written as JavaScript` read up to 1.38.0: the build
 could not write a step as JavaScript and did not say which
 (`what-do-the-warnings-of-fnet-build-mean.md`).
-| `fnet.yml file not found in current directory.` | the build was started outside a flow project |
 
 Before 1.28.0 (fnetai/cli#18) none of the warnings existed except the one for `next`, and the
 errors read `Undefined step type.`, `null is not an object`, `ModuleNotFound`, or `fetch() URL
