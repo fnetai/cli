@@ -56,7 +56,8 @@ export default async function createRollup({ atom, setProgress, context, package
   }
 
   // RENDER TEMPLATE rollup.config.js.njk
-  const templateDir = context.templateDir;
+  // A template of this runtime only (template/<kind>/<runtime>).
+  const templateDir = context.runtimeTemplateDir;
   let template = nunjucks.compile(
     fs.readFileSync(path.resolve(templateDir, `rollup.config.mjs.njk`), "utf8"),
     nunjucks.configure(templateDir)

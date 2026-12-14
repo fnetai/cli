@@ -20,12 +20,17 @@ export async function createContext(argv) {
   const tags = withSystemTags(argv.ftag);
   try {
     const project = await loadProject({ tags });
-    const template = project.runtime.type === 'bun' ? 'node' : project.runtime.type;
+    // The templates of a runtime are in template/fnode/<runtime>. The node runtime is deprecated
+    // (#196): it borrows bun's templates (templateDir) and keeps in template/fnode/node only what
+    // bun has not, rollup.config.mjs (runtimeTemplateDir). Removing node deletes that folder.
+    const runtime = project.runtime.type;
+    const templates = runtime === 'node' ? 'bun' : runtime;
     return {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
-      templateDir: resolveTemplatePath(`./template/fnode/${template}`),
+      templateDir: resolveTemplatePath(`./template/fnode/${templates}`),
+      runtimeTemplateDir: resolveTemplatePath(`./template/fnode/${runtime}`),
       projectDir: path.resolve(project.projectDir, './.workspace'),
       projectSrcDir: path.resolve(project.projectDir, './src'),
       projectSrcDirSymlink: path.resolve(project.projectDir, './.workspace/src-core'),
