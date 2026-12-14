@@ -54,14 +54,14 @@ class RuntimeFactory {
    * @returns {Promise<Function>} Builder class
    */
   static async loadBuilderClass(runtimeType, kind = 'fnode') {
-    const ofKind = builders[kind];
+    const ofKind = Object.hasOwn(builders, kind) ? builders[kind] : undefined;
     if (!ofKind) throw new Error(`Unknown kind of project: ${kind}`);
     let runtime = String(runtimeType).toLowerCase();
     // A flow project has always been built by the JavaScript flow builder whatever its
     // runtime.type said: as bun when it said bun, otherwise as node. That stays; a runtime that
     // builds flows its own way adds its flow-builder.js above.
-    if (kind === 'fnet' && !ofKind[runtime]) runtime = 'node';
-    const load = ofKind[runtime];
+    if (kind === 'fnet' && !Object.hasOwn(ofKind, runtime)) runtime = 'node';
+    const load = Object.hasOwn(ofKind, runtime) ? ofKind[runtime] : undefined;
     if (!load) throw new Error(`Unsupported runtime type: ${runtimeType}`);
     return (await load()).default;
   }
