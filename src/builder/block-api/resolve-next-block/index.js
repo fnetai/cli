@@ -1,4 +1,4 @@
-import { treeLogger, isLogEnabled } from '../../logger.js';
+import { treeLogger, isLogEnabled } from '../../common/logger.js';
 
 const ENDS = ['end', 'stop', 'none'];
 

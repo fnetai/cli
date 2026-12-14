@@ -1,5 +1,5 @@
 import path from 'node:path';
-import which from '../../which.js';
+import which from '../../common/which.js';
 import { spawn } from 'node:child_process';
 
 export default async function runNpmBuild({ setProgress, context }) {

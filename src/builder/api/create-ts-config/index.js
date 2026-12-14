@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import nunjucks from "nunjucks";
-import { renderTemplate } from '../common/render-template.js';
+import { renderTemplate } from '../../common/render-template.js';
 
 export default async function createTsConfig({ atom, setProgress, context, packageDependencies }) {
     await setProgress({ message: "Creating tsconfig.json." });

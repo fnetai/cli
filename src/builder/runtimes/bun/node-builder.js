@@ -5,27 +5,27 @@ import nunjucks from "nunjucks";
 import fnetParseImports from '@flownet/lib-parse-imports-js';
 import fnetParseNodeUrl from '@flownet/lib-parse-node-url';
 
-import BuilderBase from './lib-builder-base.js';
-import initFeatures from "./api/init-features/index.js";
-import initDependencies from "./api/init-dependencies/index.js";
-import initDependenciesBun from "./api/init-dependencies/bun.js";
-import createApp from "./api/create-app/index.js";
-import createPackageJson from "./api/create-package-json/index.js";
-import createCli from "./api/create-cli/index.js";
-import createHost from "./api/create-host/index.js";
-import createRollup from "./api/create-rollup/index.js";
-import createBuildJs from "./api/create-build-js/index.js";
-import createInputArgs from "./api/create-input-args/index.js";
-import createGitIgnore from "./api/create-git-ignore/index.js";
-import createTsConfig from "./api/create-ts-config/index.js";
-import createProjectReadme from "./api/create-project-readme/index.js";
-import { readProjectResources, fillProjectResources, warnProjectResourcesOnSdk1 } from "./api/project-resources/index.js";
-import formatFiles from './api/format-files/index.js';
-import createDts from './api/create-dts/index.js';
-import installNpmPackages from './api/install-npm-packages/index.js';
-import runNpmBuild from './api/run-npm-build/index.js';
-import pickNpmVersions from './api/common/pick-npm-versions.js';
-import { renderTemplate } from './api/common/render-template.js';
+import BuilderBase from '../../common/lib-builder-base.js';
+import initFeatures from "../../api/init-features/index.js";
+import initDependencies from "../../api/init-dependencies/index.js";
+import initDependenciesBun from "../../api/init-dependencies/bun.js";
+import createApp from "../../api/create-app/index.js";
+import createPackageJson from "../../api/create-package-json/index.js";
+import createCli from "../../api/create-cli/index.js";
+import createHost from "../../api/create-host/index.js";
+import createRollup from "../../api/create-rollup/index.js";
+import createBuildJs from "../../api/create-build-js/index.js";
+import createInputArgs from "../../api/create-input-args/index.js";
+import createGitIgnore from "../../common/create-git-ignore.js";
+import createTsConfig from "../../api/create-ts-config/index.js";
+import createProjectReadme from "../../common/create-project-readme.js";
+import { readProjectResources, fillProjectResources, warnProjectResourcesOnSdk1 } from "../../api/project-resources/index.js";
+import formatFiles from '../../api/format-files/index.js';
+import createDts from '../../api/create-dts/index.js';
+import installNpmPackages from '../../api/install-npm-packages/index.js';
+import runNpmBuild from '../../api/run-npm-build/index.js';
+import pickNpmVersions from '../../api/common/pick-npm-versions.js';
+import { renderTemplate } from '../../common/render-template.js';
 
 /**
  * Node.js-specific builder class

@@ -3,7 +3,7 @@ import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
-import { readStepItem, stepPath } from '../../report.js';
+import { readStepItem, stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('for');

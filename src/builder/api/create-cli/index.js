@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { renderTemplatesDir as fnetRender } from '../common/render-template.js';
+import { renderTemplatesDir as fnetRender } from '../../common/render-template.js';
 
 export default async function createCli({ atom, setProgress, context, packageDependencies }) {
 

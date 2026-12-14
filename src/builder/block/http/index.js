@@ -1,7 +1,7 @@
 import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
-import { stepPath } from '../../report.js';
+import { stepPath } from '../../common/report.js';
 
 /**
  * HTTP Block Handler

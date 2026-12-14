@@ -1,5 +1,5 @@
 import fnetShellJs from '@fnet/shelljs';
-import which from '../../which.js';
+import which from '../../common/which.js';
 
 export default async function createDts({ atom, setProgress, context }) {
 

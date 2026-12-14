@@ -1,7 +1,7 @@
 import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
-import { warn, stepPath } from '../../report.js';
+import { warn, stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('call');

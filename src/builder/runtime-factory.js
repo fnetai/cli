@@ -1,27 +1,46 @@
 /**
- * Factory for creating runtime-specific builders
- * This factory detects the runtime type and creates the appropriate builder
+ * Creates the builder of a project from its kind and runtime.
+ *
+ * kind     'fnode' (a node project, fnode.yml) or 'fnet' (a flow project, fnet.yml)
+ * runtime  project.runtime.type: bun, node (deprecated, #196), python
+ *
+ * Each runtime has its folder, src/builder/runtimes/<runtime>/, with node-builder.js (fnode)
+ * and flow-builder.js (fnet) where it builds that kind, and api/ for steps only it has. What
+ * every runtime uses is in src/builder/common/. The imports below are literal so that the
+ * bundler and compiled binaries carry every builder.
  */
+const builders = {
+  fnode: {
+    bun: () => import('./runtimes/bun/node-builder.js'),
+    node: () => import('./runtimes/node/node-builder.js'),
+    python: () => import('./runtimes/python/node-builder.js'),
+  },
+  fnet: {
+    bun: () => import('./runtimes/bun/flow-builder.js'),
+    node: () => import('./runtimes/node/flow-builder.js'),
+  },
+};
+
 class RuntimeFactory {
   /**
-   * Create a builder for the specified runtime
+   * Create the builder for the project of the context.
    * @param {Object} context - Project context
-   * @returns {Promise<Object>} Runtime-specific builder instance
+   * @param {Object} [options]
+   * @param {'fnode'|'fnet'} [options.kind='fnode'] - The kind of project
+   * @returns {Promise<Object>} The builder
    */
-  static async createBuilder(context) {
+  static async createBuilder(context, { kind = 'fnode' } = {}) {
     // If no project is provided, default to node runtime
     if (!context.project) {
       console.warn('No project provided, defaulting to node runtime');
-      const NodeBuilder = (await import('./lib-builder-node.js')).default;
-      return new NodeBuilder(context);
+      const BuilderClass = await this.loadBuilderClass('node', kind);
+      return new BuilderClass(context);
     }
 
-    // Get the runtime type from the project
     const runtimeType = context.project?.runtime?.type || 'node';
 
     try {
-      // Try to load the runtime-specific builder
-      const BuilderClass = await this.loadBuilderClass(runtimeType);
+      const BuilderClass = await this.loadBuilderClass(runtimeType, kind);
       return new BuilderClass(context);
     } catch (error) {
       throw new Error(`Failed to create builder for runtime '${runtimeType}': ${error.message}`);
@@ -29,21 +48,22 @@ class RuntimeFactory {
   }
 
   /**
-   * Load the builder class for the specified runtime
-   * @param {string} runtimeType - Runtime type (node, python, bun, etc.)
+   * Load the builder class for a runtime and a kind of project.
+   * @param {string} runtimeType - Runtime type (bun, node, python)
+   * @param {'fnode'|'fnet'} [kind='fnode'] - The kind of project
    * @returns {Promise<Function>} Builder class
-   * @private
    */
-  static async loadBuilderClass(runtimeType) {
-    switch (runtimeType.toLowerCase()) {
-      case 'node':
-      case 'bun':
-        return (await import('./lib-builder-node.js')).default;
-      case 'python':
-        return (await import('./lib-builder-python.js')).default;
-      default:
-        throw new Error(`Unsupported runtime type: ${runtimeType}`);
-    }
+  static async loadBuilderClass(runtimeType, kind = 'fnode') {
+    const ofKind = builders[kind];
+    if (!ofKind) throw new Error(`Unknown kind of project: ${kind}`);
+    let runtime = String(runtimeType).toLowerCase();
+    // A flow project has always been built by the JavaScript flow builder whatever its
+    // runtime.type said: as bun when it said bun, otherwise as node. That stays; a runtime that
+    // builds flows its own way adds its flow-builder.js above.
+    if (kind === 'fnet' && !ofKind[runtime]) runtime = 'node';
+    const load = ofKind[runtime];
+    if (!load) throw new Error(`Unsupported runtime type: ${runtimeType}`);
+    return (await load()).default;
   }
 }
 

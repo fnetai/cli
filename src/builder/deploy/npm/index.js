@@ -6,7 +6,7 @@ import fnetConfig from '@fnet/config';
 import fnetObjectFromSchema from '@fnet/object-from-schema';
 import yaml from 'yaml';
 
-import which from '../../which.js';
+import which from '../../common/which.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 
 import { fileURLToPath } from 'node:url';

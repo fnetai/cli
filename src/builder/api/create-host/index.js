@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { renderTemplatesDir as fnetRender } from '../common/render-template.js';
+import { renderTemplatesDir as fnetRender } from '../../common/render-template.js';
 
 // host: true on a node: the entry of the one file an Atom runs (src/host/index.js), which holds
 // the function of the node as the flow main. build.js bundles it into dist/host/esm/index.js.

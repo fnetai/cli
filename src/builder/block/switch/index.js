@@ -2,7 +2,7 @@ import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import hasEndModifiers from '../common/end-modifiers.js';
-import { stepPath } from '../../report.js';
+import { stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   const hit = node.definition.hasOwnProperty('switch');

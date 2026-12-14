@@ -2,7 +2,7 @@ import BpmnModdle from 'bpmn-moddle';
 import dagre from 'dagre';
 import cloneDeep from 'lodash.clonedeep';
 import atomJson from './atom.json' with { type: 'json' };
-import { bpmnLogger, isLogEnabled } from '../logger.js';
+import { bpmnLogger, isLogEnabled } from '../common/logger.js';
 
 function initNodes(context) {
   const { nodes, nodeIndex, root } = context;
