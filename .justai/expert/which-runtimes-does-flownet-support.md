@@ -69,8 +69,8 @@ and a page that looks the same. What differs in the package:
 
 | | node runtime | bun runtime |
 | --- | --- | --- |
-| The library | ES module and CommonJS (`dist/default/esm`, `dist/default/cjs`) | ES module only |
-| `exports` in package.json | `import` and `require` | `import` only |
+| The library | ES module and CommonJS (`dist/default/esm`, `dist/default/cjs`) | ES module only; both with `cjs: true` (since 1.48.0) |
+| `exports` in package.json | `import` and `require` | `import` only; both with `cjs: true` |
 | Types (`dts: true`) | one file | the entry and the declarations it reaches, in their folders |
 | Styles (`css: true`) | in the code, as written; `.scss` compiled | in the code, as written; `.css` only (`bring-a-style-sheet-with-a-node.md`) |
 | Source maps | only with `sourcemap: true`: beside each output, named by it | beside each output, not named by it; since 1.42.0 `sourcemap: none` writes none and `linked` names them (`say-whether-a-build-writes-source-maps.md`) |

@@ -28,6 +28,8 @@ features:
   # call/09, call/11: the project as a CommonJS package too (dist/default/cjs/index.cjs).
   t::call-09::s::project.format: cjs
   t::call-11::s::project.format: cjs
+  # call/12: an ES module project that also gives a CommonJS library under bun (features.cjs).
+  t::call-12::s::cjs: true
   # program: what the program prints is looked at, so the steps are not printed among it.
   t::program-01::print_steps: false
   t::program-02::print_steps: false
@@ -149,6 +151,7 @@ t::call-08::flows: g::file://./fnet/call/08.yml
 t::call-09::flows: g::file://./fnet/call/09.yml
 t::call-10::flows: g::file://./fnet/call/10.yml
 t::call-11::flows: g::file://./fnet/call/11.yml
+t::call-12::flows: g::file://./fnet/call/12.yml
 
 t::params-01::flows: g::file://./fnet/params/01.yml
 t::params-02::flows: g::file://./fnet/params/02.yml
@@ -484,6 +487,7 @@ commands:
       - frun call-09
       - frun call-10
       - frun call-11
+      - frun call-12
       - frun params-01
       - frun params-02
       - frun parallel-01
@@ -709,6 +713,7 @@ commands:
       - frun call-09
       - frun call-10
       - frun call-11
+      - frun call-12
 
   params:
     usage: frun params
@@ -980,6 +985,7 @@ commands:
   call-09: frun play --category call --index 09
   call-10: frun play --category call --index 10
   call-11: frun play --category call --index 11
+  call-12: frun play --category call --index 12
 
   params-01: frun base --category params --index 01
   params-02: frun base --category params --index 02

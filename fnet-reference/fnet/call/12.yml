@@ -1,0 +1,97 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - npm
+    - package
+    - commonjs
+    - cjs
+    - require
+    - library
+    - bun
+  queries:
+    - "How does an ES module flow project give a CommonJS library under bun?"
+    - "What is features.cjs: true?"
+    - "Does a flow that calls an npm package work in the CommonJS library of cjs: true?"
+    - "How does a package that others require() move from the node runtime to bun?"
+  notes:
+    - |
+      The flows of call/09, in a project that stays an ES module project
+      (no project.format: cjs) and says features: cjs: true. Under the bun
+      runtime that builds the CommonJS library too, from the same source
+      (dist/default/cjs/index.cjs, the require entry of package.json), as
+      the node runtime always did: the way a package that other programs
+      take with require() moves to bun unchanged (since the Flownet CLI
+      1.48.0, fnetai/cli#196).
+    - |
+      Its flows call the package itself (call: npm:@fnet/yaml), a part of
+      it by name, and a class to make (new: yocto-queue): the same steps
+      that failed in a CommonJS build with "callLib is not a function"
+      before 1.38.0 (call/09). The list plays the CommonJS library
+      (format: cjs), so the default of a package is taken out there too.
+
+$play:
+  entry: library
+  format: cjs
+  steps:
+    - call: parse
+      with:
+        text: "drink: tea"
+    - returns:
+        drink: tea
+    - call: pick
+      with:
+        order:
+          drink:
+            size: large
+    - returns: large
+    - call: line
+    - returns: 2
+
+main:
+  steps:
+    - say:
+        return: Three flows that call packages; see the play list.
+
+# the package itself: its default export, a function
+parse:
+  params:
+    - text: "a: 1"
+  steps:
+    - read:
+        call: npm:@fnet/yaml
+        args:
+          content: v::text
+        result: doc
+    - done:
+        return: v::doc.parsed
+
+# a part of a package, by its name
+pick:
+  params:
+    - order: {}
+  steps:
+    - read:
+        import: npm:dot-prop
+        call: getProperty
+        args:
+          - v::order
+          - drink.size
+        result: size
+    - done:
+        return: v::size
+
+# a class that is the default export of a package
+line:
+  steps:
+    - make:
+        from: npm:yocto-queue
+        import: default
+        new: []
+        result: queue
+    - fill:
+        assign:
+          - first: e::v.queue.enqueue('latte')
+          - second: e::v.queue.enqueue('tea')
+    - done:
+        return: e::v.queue.size
