@@ -11,7 +11,8 @@ export default async function createBuildJs({ atom, setProgress, context, packag
     packageDependencies
   }
 
-  const templateDir = context.templateDir;
+  // A template of this runtime only (template/<kind>/<runtime>).
+  const templateDir = context.runtimeTemplateDir;
   const template = nunjucks.compile(
     fs.readFileSync(path.resolve(templateDir, `build.js.njk`), "utf8"),
     nunjucks.configure(templateDir)

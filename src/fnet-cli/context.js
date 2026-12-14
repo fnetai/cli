@@ -41,7 +41,10 @@ export async function createContext(argv, { build = false } = {}) {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
-      templateDir: resolveTemplatePath(`./template/fnet/node`),
+      // The templates of a runtime are in template/fnet/<runtime>. The node runtime is deprecated
+      // (#196): it borrows bun's templates and keeps in template/fnet/node only rollup.config.mjs.
+      templateDir: resolveTemplatePath(`./template/fnet/bun`),
+      runtimeTemplateDir: resolveTemplatePath(`./template/fnet/${project.runtime?.type === 'bun' ? 'bun' : 'node'}`),
       coreDir: resolveTemplatePath('./template/fnet/core'),
       projectDir: path.resolve(project.projectDir, './.workspace'),
 
