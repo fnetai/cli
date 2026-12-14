@@ -217,9 +217,13 @@ export default async function initFeatures(apiContext) {
   // the program then also reads <BIN>_PORT and <BIN>_HOST (agent-board: AGENT_BOARD_PORT), so a
   // service or a shell sets them from outside without a flag. A project that says neither is
   // built as before: --cli-port or 3000, --cli-host or every address.
+  // null (cli.port: ~) says nothing, as before these keys were read.
+  if (features.cli.port === null) delete features.cli.port;
+  if (features.cli.host === null) delete features.cli.host;
   if (features.cli.port !== undefined) {
-    const port = Number(features.cli.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`cli.port must be a port number (1-65535), not ${JSON.stringify(features.cli.port)}.`);
+    const written = features.cli.port;
+    const port = typeof written === 'number' || (typeof written === 'string' && /^\s*\d+\s*$/.test(written)) ? Number(written) : NaN;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`cli.port must be a port number (1-65535), not ${JSON.stringify(written)}.`);
     features.cli.port = port;
   }
   if (features.cli.host !== undefined) {
@@ -227,7 +231,10 @@ export default async function initFeatures(apiContext) {
     features.cli.host = features.cli.host.trim();
   }
   if (features.cli.port !== undefined || features.cli.host !== undefined) {
-    const base = String(features.cli.bin).replace(/^@[^/]+\//, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'PROGRAM';
+    // The bin without its npm scope, in capitals, other characters as _; a name that begins
+    // with a digit gets a _ in front, so a shell can set it (3d-tool: _3D_TOOL_PORT).
+    let base = String(features.cli.bin).replace(/^@[^/]+\//, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'PROGRAM';
+    if (/^[0-9]/.test(base)) base = `_${base}`;
     features.cli.serves = { port_env: `${base}_PORT`, host_env: `${base}_HOST` };
   }
 

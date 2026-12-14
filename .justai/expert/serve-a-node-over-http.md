@@ -68,7 +68,10 @@ The path is the name of the project. The request body is the input object of you
 the response is what it returns.
 
 The server listens on every address of the machine. `--cli-host 127.0.0.1` makes it listen on
-this machine alone (since 1.38.0). It has no sign-in and answers pages of every origin: it is
+this machine alone (since 1.38.0). A project can give its own port and address with `cli.port`
+and `cli.host` in the project file; the program then also reads `<BIN>_PORT` and `<BIN>_HOST`
+(`my-node` reads `MY_NODE_PORT`), and a flag still wins (since 1.47.0;
+`reference/program.md`). It has no sign-in and answers pages of every origin: it is
 a plain endpoint, to stand behind something that guards it.
 
 A flow project is served the same way (`fnet cli --cli-mode http`); so are the `webhook`,
