@@ -16,7 +16,7 @@ export default async function installPythonPackages(args) {
   });
 
   const { errors, result } = await parserEnv.runBin('fnet_import_parser', [
-    "--entry_file", path.join(projectDir, 'src', 'default', 'index.py')
+    "--entry_file", atom.entryPath || path.join(projectDir, 'src', 'default', 'index.py')
   ], { captureName: 'result' });
 
   if (errors) throw new Error(errors.format());
