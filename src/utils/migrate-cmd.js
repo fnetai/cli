@@ -2,6 +2,7 @@
  * The migrate command of fnode and fnet: moves a project from the node runtime to bun
  * (fnetai/cli#196). See utils/migrate-runtime.js for what it compares and writes.
  */
+import path from 'node:path';
 import { migrateToBun } from './migrate-runtime.js';
 
 export function migrateCommand(kind) {
@@ -31,7 +32,7 @@ export function migrateCommand(kind) {
           yes: argv.yes === true,
           ask,
         });
-        const file = result.file ? result.file.split('/').pop() : 'the project file';
+        const file = result.file ? path.basename(result.file) : 'the project file';
         if (result.status === 'already') console.log(`${file} already says runtime.type: bun.`);
         else if (result.status === 'shown') console.log(`Dry run: ${file} is not changed.`);
         else if (result.status === 'declined') { console.log(`${file} is not changed.`); process.exitCode = 1; }
