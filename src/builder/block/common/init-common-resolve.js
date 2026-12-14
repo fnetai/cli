@@ -1,4 +1,4 @@
-import { warn, warnExtraKeys } from '../../report.js';
+import { warn, warnExtraKeys } from '../../common/report.js';
 
 export default async function initCommonResolve({ node, transformExpression }) {
   const transform = node.context.transform;

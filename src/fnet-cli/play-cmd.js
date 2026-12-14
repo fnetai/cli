@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import Builder from '../builder/wf-builder.js';
+import RuntimeFactory from '../builder/runtime-factory.js';
 import { createContext } from './context.js';
 
 const command = {
@@ -45,7 +45,7 @@ const command = {
       const context = await createContext({ ...argv, mode: 'build' }, { build: argv.build });
 
       if (argv.build) {
-        const builder = new Builder(context);
+        const builder = await RuntimeFactory.createBuilder(context, { kind: 'fnet' });
         await builder.init();
         await builder.build();
       }

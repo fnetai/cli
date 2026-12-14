@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { warn, closestName } from '../../report.js';
+import { warn, closestName } from '../../common/report.js';
 import { PACKAGE_README } from '../../../utils/readme-file.js';
 
 /**

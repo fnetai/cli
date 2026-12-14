@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import fnetRender from '@flownet/lib-render-templates-dir';
 import fnetShellJs from '@fnet/shelljs';
-import which from '../builder/which.js';
+import which from '../builder/common/which.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { renderVscodeFiles, opensEditor } from '../utils/project-files.js';
 

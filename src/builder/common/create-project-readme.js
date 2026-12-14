@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import fnetYaml from "@fnet/yaml";
 
-import { PACKAGE_README } from '../../../utils/readme-file.js';
-import { renderTemplate } from '../common/render-template.js';
+import { PACKAGE_README } from '../../utils/readme-file.js';
+import { renderTemplate } from './render-template.js';
 
 // The template keeps its name; the file it becomes is README.md (see utils/readme-file.js).
 const TEMPLATE = 'readme.md.njk';

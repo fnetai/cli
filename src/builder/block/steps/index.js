@@ -2,7 +2,7 @@ import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
 import hasEndModifiers from '../common/end-modifiers.js';
-import { readStepItem, stepPath } from '../../report.js';
+import { readStepItem, stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('steps');

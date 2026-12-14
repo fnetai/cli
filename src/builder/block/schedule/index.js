@@ -1,6 +1,6 @@
 import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
-import { stepPath } from '../../report.js';
+import { stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('schedule');

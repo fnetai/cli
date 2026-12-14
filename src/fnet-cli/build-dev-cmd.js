@@ -2,7 +2,7 @@
  * Build command for fnet CLI
  */
 
-import Builder from '../builder/wf-builder.js';
+import RuntimeFactory from '../builder/runtime-factory.js';
 import { createContext } from './context.js';
 
 /**
@@ -45,7 +45,7 @@ const command = {
 
       const context = await createContext(argv, { build: true });
 
-      const builder = new Builder(context);
+      const builder = await RuntimeFactory.createBuilder(context, { kind: 'fnet' });
       await builder.init();
       await builder.build();
 

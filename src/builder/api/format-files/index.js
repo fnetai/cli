@@ -1,6 +1,6 @@
 import path from "node:path";
 import fnetShellJs from "@fnet/shelljs";
-import which from "../../which.js";
+import which from "../../common/which.js";
 
 /**
  * Formats the files the build wrote. The formatter is the first to parse them, so a file that

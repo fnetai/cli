@@ -3,13 +3,13 @@ import path from 'node:path';
 import os from 'node:os';
 
 import fnetListFiles from '@fnet/list-files';
-import BuilderBase from './lib-builder-base.js';
-import initFeaturesPython from "./api/init-features/python.js";
-import initDependenciesPython from "./api/init-dependencies/python.js";
-import createCliPython from "./api/create-cli/python.js";
-import createGitIgnore from "./api/create-git-ignore/index.js";
-import createProjectReadme from "./api/create-project-readme/index.js";
-import installPythonPackages from './api/install-python-packages/index.js';
+import BuilderBase from '../../common/lib-builder-base.js';
+import initFeaturesPython from "../../api/init-features/python.js";
+import initDependenciesPython from "../../api/init-dependencies/python.js";
+import createCliPython from "../../api/create-cli/python.js";
+import createGitIgnore from "../../common/create-git-ignore.js";
+import createProjectReadme from "../../common/create-project-readme.js";
+import installPythonPackages from '../../api/install-python-packages/index.js';
 
 /**
  * Python-specific builder class

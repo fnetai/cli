@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import fnetParseImports from '@flownet/lib-parse-imports-js';
 import pickNpmVersions from '../common/pick-npm-versions.js';
-import { renderTemplate } from '../common/render-template.js';
+import { renderTemplate } from '../../common/render-template.js';
 
 export default async function createPackageJson({ atom, context, packageDependencies, packageDevDependencies, setProgress }) {
 

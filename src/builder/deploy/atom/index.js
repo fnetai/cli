@@ -25,7 +25,7 @@ import fnetConfig from '@fnet/config';
 import fnetYaml from '@fnet/yaml';
 import Registry from '@fnet/atom-registry';
 
-import which from '../../which.js';
+import which from '../../common/which.js';
 import { askedOf, asksToRun, planOf } from './asked.js';
 
 /** Where the Atom is and as whom to ask: both from the config file, or both from the environment. */
