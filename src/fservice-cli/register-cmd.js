@@ -74,9 +74,13 @@ const command = {
         const manageService = (await import('@fnet/service')).default;
         
         try {
+          // Start it in the scope it was registered in: a manifest with system: false is a
+          // user service (a LaunchAgent, a systemd --user unit), not a system one.
+          const manifest = serviceSystem.loadServiceManifest(manifestName);
           await manageService({
             action: 'start',
-            name: result.name
+            name: result.name,
+            system: manifest?.system !== false
           });
           
           console.log(chalk.green(`Service '${result.name}' started successfully.`));

@@ -63,10 +63,21 @@ const command = {
       const manageService = (await import('@fnet/service')).default;
       
       try {
+        // The manifest says whether it is a system or a user service, as for start and stop.
+        const manifestName = metadata.services[serviceName].manifest;
+        const manifest = serviceSystem.loadServiceManifest(manifestName);
+
+        if (!manifest) {
+          throw new Error(`Service manifest '${manifestName}' not found`);
+        }
+
+        const system = manifest.system !== false;
+
         // Stop the service
         await manageService({
           action: 'stop',
-          name: serviceName
+          name: serviceName,
+          system
         });
 
         console.log(chalk.blue(`Service '${serviceName}' stopped.`));
@@ -74,7 +85,8 @@ const command = {
         // Start the service
         await manageService({
           action: 'start',
-          name: serviceName
+          name: serviceName,
+          system
         });
 
         console.log(chalk.green(`Service '${serviceName}' restarted successfully.`));
