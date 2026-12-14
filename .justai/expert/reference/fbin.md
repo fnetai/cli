@@ -140,7 +140,8 @@ project compiles in its `.workspace/`, whose package.json carries the project's 
 version its program reports with `--version` when it runs from there (`fnode cli --version`).
 A compiled program has no package.json beside its file; since 1.45.0 it says the name and
 version its build was given (`npm::name`/`name`, `npm::version` or `0.1.0`), the same as
-`fnode cli --version`. Up to 1.44.0 it said `Unknown` (fnetai/cli#191). The record does not
+`fnode cli --version`. (A CommonJS program of the node runtime keeps the path it was built at,
+and on that machine reads the package.json there.) Up to 1.44.0 it said `Unknown` (fnetai/cli#191). The record does not
 depend on it.
 
 ## Installing

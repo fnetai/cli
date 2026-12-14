@@ -110,7 +110,10 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
 - `--help` prints the name, the version and the input schema. `--version` prints the version:
   the one in the `package.json` beside the program, as the build wrote it
   (`npm::version`, else `0.1.0`), or a deploy, for a published package. A program compiled into
-  one executable says the same, built in (since 1.45.0; it said `Unknown` before).
+  one executable (an ES module program: every bun project) has no package.json beside it and
+  says the same, built in (since 1.45.0; it said `Unknown` before). A CommonJS program of the
+  node runtime keeps, compiled, the path it was built at, and on that machine reads the
+  package.json there.
 
 Reference: `program/01.yml`.
 
