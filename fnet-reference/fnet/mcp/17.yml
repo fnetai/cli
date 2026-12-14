@@ -1,0 +1,71 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - title
+    - annotations
+    - output-schema
+    - structured-content
+    - project
+  queries:
+    - How do I give the one MCP tool of a project a title?
+    - How do I mark the MCP tool of a node or a project as read only or destructive?
+    - How does the one tool of a project give structured content?
+    - What can cli.mcp.tool say?
+    - How do I give a node's MCP tool an output schema?
+  notes:
+    - |
+      A project none of whose flows says tool: (a node project too) is one
+      tool. cli.mcp.tool in the project file says what a flow's tool: says:
+      name, title (a name for people), description, annotations (hints for
+      the client: readOnlyHint, destructiveHint, idempotentHint,
+      openWorldHint) and output, the JSON schema of what it returns.
+      output: true takes the project's output: (fnet/output.yaml).
+    - |
+      With output, a call gives the value twice: as structured content and as
+      the JSON text. The output is an object, so a run that returns something
+      else fails the call and says what it returned.
+    - |
+      None of them written, the tool is what it was (mcp/01). Since the
+      Flownet CLI 1.45.0 (fnetai/cli#186): up to 1.44.0 cli.mcp.tool took
+      only name and description.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [table]
+    - title: Find a table
+      of: table
+    - annotations: { readOnlyHint: true, openWorldHint: false }
+      of: table
+    - output:
+        type: object
+        properties:
+          table: { type: number }
+          seats: { type: number }
+        required: [table, seats]
+      of: table
+    - call: table
+      with: { guests: 3 }
+    - structured: { table: 2, seats: 4 }
+    - returns: { table: 2, seats: 4 }
+    - call: table
+      with: { guests: 9 }
+    - fails: 'Error: the flow of table returned "no table for 9", and its output is an object'
+
+main:
+  params:
+    - guests: 2
+  steps:
+    - find:
+        assign:
+          - tables: [{ table: 1, seats: 2 }, { table: 2, seats: 4 }, { table: 3, seats: 6 }]
+          - fit: e::v.tables.find(one => one.seats >= v.guests)
+
+    - none:
+        if::e::!v.fit:
+          return: e::'no table for ' + v.guests
+
+    - done:
+        return: e::v.fit

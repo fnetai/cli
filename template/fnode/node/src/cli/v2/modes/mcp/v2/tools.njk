@@ -8,15 +8,21 @@
 
 {% include "../../error-facts.njk" %}
 
-const mcpToolName = {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | dump | safe }};
+{% set projectTool = atom.doc.features.cli.mcp.tool or {} %}
+const mcpToolName = {{ (projectTool.name or atom.doc.name) | dump | safe }};
+// With an output schema (cli.mcp.tool.output) the result is also structured content.
+const mcpToolStructured = {{ 'true' if projectTool.output else 'false' }};
 let mcpToolConfig;
 try {
   mcpToolConfig = {
-    description: {{ (atom.doc.features.cli.mcp.tool.description or atom.doc.description or '') | dump | safe }},
-    inputSchema: fromJsonSchema(inputSchema)
+    {% if projectTool.title %}title: {{ projectTool.title | dump | safe }},
+    {% endif %}description: {{ (projectTool.description or atom.doc.description or '') | dump | safe }},
+    inputSchema: fromJsonSchema(inputSchema){% if projectTool.output %},
+    outputSchema: fromJsonSchema({{ projectTool.output | dump | safe }}){% endif %}{% if projectTool.annotations %},
+    annotations: {{ projectTool.annotations | dump | safe }}{% endif %}
   };
 } catch (error) {
-  console.error(`The input schema of the project (input:) cannot be compiled: ${error?.message ?? error}`);
+  console.error(`The input or output schema of the project's tool cannot be compiled: ${error?.message ?? error}`);
   process.exit(1);
 }
 

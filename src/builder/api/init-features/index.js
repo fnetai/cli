@@ -176,6 +176,31 @@ export default async function initFeatures(apiContext) {
     }
   }
 
+  // The one tool of the project (a node project, or a flow project none of whose flows says
+  // tool:): cli.mcp.tool says of it what a flow's tool: says of its tool.
+  //   name, description   as before
+  //   title               a name for people
+  //   annotations         hints for the client, as MCP names them (readOnlyHint, destructiveHint,
+  //                       idempotentHint, openWorldHint)
+  //   output              the JSON schema of what it returns (an object); the result is then also
+  //                       structured content. true: the project's output: (fnet/output.yaml).
+  // None of them written, the tool is what it was (fnetai/cli#186).
+  if (features.cli.mcp?.enabled === true && features.cli.mcp.tool && typeof features.cli.mcp.tool === 'object' && !Array.isArray(features.cli.mcp.tool)) {
+    const tool = features.cli.mcp.tool;
+    if (tool.title !== undefined) tool.title = String(tool.title);
+    if (tool.annotations !== undefined && (tool.annotations === null || typeof tool.annotations !== 'object' || Array.isArray(tool.annotations))) {
+      throw new Error("The annotations of the project's tool (cli.mcp.tool.annotations) must be a map, such as readOnlyHint: true.");
+    }
+    if (tool.output === true) {
+      if (!atom.doc.output) throw new Error("cli.mcp.tool.output: true takes the project's output: schema, and the project file has none.");
+      tool.output = atom.doc.output;
+    }
+    if (tool.output === false || tool.output === null) delete tool.output;
+    if (tool.output !== undefined && (typeof tool.output !== 'object' || Array.isArray(tool.output) || tool.output.type !== 'object')) {
+      throw new Error("The output of the project's tool (cli.mcp.tool.output) must be a JSON schema of an object (type: object), as MCP takes it.");
+    }
+  }
+
   // CLI binary configuration
   features.cli.bin = features.cli.bin || atom.doc.name;
   features.cli.installable = features.cli.installable === true;

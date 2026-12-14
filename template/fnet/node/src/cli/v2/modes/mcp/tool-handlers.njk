@@ -54,13 +54,20 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 });
 {% else %}
+{% set projectTool = atom.doc.features.cli.mcp.tool or {} %}
+// With an output schema (cli.mcp.tool.output) the result is also structured content.
+const mcpToolStructured = {{ 'true' if projectTool.output else 'false' }};
+
 // Define available tools
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [{
       name: "{{atom.doc.features.cli.mcp.tool.name or atom.doc.name}}",
-      description: `{{atom.doc.features.cli.mcp.tool.description or atom.doc.description}}`,
-      inputSchema: inputSchema
+      {% if projectTool.title %}title: {{ projectTool.title | dump | safe }},
+      {% endif %}description: `{{atom.doc.features.cli.mcp.tool.description or atom.doc.description}}`,
+      inputSchema: inputSchema{% if projectTool.output %},
+      outputSchema: {{ projectTool.output | dump | safe }}{% endif %}{% if projectTool.annotations %},
+      annotations: {{ projectTool.annotations | dump | safe }}{% endif %}
     }]
   };
 });
@@ -75,11 +82,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const engine = new Engine();
       const result = await engine.run(request.params.arguments);
       {% endif %}
+      if (mcpToolStructured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
+        return { content: [{ type: "text", text: `Error: the flow of {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) }} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
+      }
       return {
         content: [{
           type: "text",
           text: JSON.stringify(result)
-        }]
+        }],
+        ...(mcpToolStructured ? { structuredContent: result } : {})
       };
     } catch (error) {
       return {

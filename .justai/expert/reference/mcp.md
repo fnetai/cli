@@ -149,11 +149,36 @@ project:
 | | From |
 | --- | --- |
 | name | `features.cli.mcp.tool.name`, else the name of the project |
+| title | `features.cli.mcp.tool.title`: a name for people (since 1.45.0) |
 | description | `features.cli.mcp.tool.description`, else the description of the project |
 | input schema | `input:` of the project file, the schema the command line program checks its flags against |
+| output schema | `features.cli.mcp.tool.output`: the JSON schema of what it returns, an object; `true` takes the project's `output:` (since 1.45.0) |
+| annotations | `features.cli.mcp.tool.annotations`: `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` (since 1.45.0) |
 | runs | `main` of a flow project (`cli` when there is one), the function of a node, or `cli/index.js` when the project has its own |
 
-Reference: `mcp/01.yml` (the tool, its schema in `input:` and a call that fails).
+With an output schema a call gives the value twice, as structured content and as the JSON text,
+and a run that returns something other than an object fails the call and says what it returned:
+the same as a flow that says `tool:` with `output:` (mcp/04). Under both SDKs (v2 with bun, v1
+with node). Up to 1.44.0 `cli.mcp.tool` took only `name` and `description` (fnetai/cli#186), so a
+node's one tool could not say it only reads, or that it changes the system.
+
+```yaml
+# fnode.yml
+features:
+  cli:
+    mcp:
+      enabled: true
+      tool:
+        name: service
+        title: Services of this machine
+        annotations: { destructiveHint: true, openWorldHint: false }
+```
+
+A build stops when `annotations` is not a map, when `output` is not a schema of an object, or when
+`output: true` finds no `output:` in the project file.
+
+Reference: `mcp/01.yml` (the tool, its schema in `input:` and a call that fails), `mcp/17.yml`
+(a title, hints and an output schema, played under the protocols of 2025 and 2026).
 
 ## A tool for each flow
 
