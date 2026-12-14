@@ -167,7 +167,7 @@ either.
 | `browser: back` | the back of the browser (or `forward`), as a person presses it |
 | `kept: [C-0001/report.json]` | what the server of the project wrote into the folder it was given (see below): the files, by their path in it |
 | `returns: { name: Ada }` | with `entry: library`: what the flow returned (with `entry: mcp`: what the last call gave) |
-| `includes: { name: Ada }` | part of it, wherever `returns:` is a step: an object holds the keys it names (others, such as a time or an id, may be there too), a list holds as many items as it names, each holding its own, any other value is equal (since 1.46.0, `mcp/18.yml`) |
+| `includes: { name: Ada }` | part of it, wherever `returns:` is a step: an object holds the keys it names (others, such as a time or an id, may be there too), a list holds as many items as it names, each holding its own, any other value is equal: a text is the same text, not a part of it (since 1.46.0, `mcp/18.yml`). A step says `returns:` or `includes:`, not both |
 | `call: quote` with `with: { items: [tea] }` | with `entry: library`: runs a flow of the file by its name, as a program that imports the package does (`engine.flow("quote").run(...)`); `returns:` then says what it gave |
 | `fails: The counter does not sell soup.` | with `entry: library`: the message the flow failed with (the flow of the last `call:`, or `main` when the list has none) |
 | `error: { name: drink.unknown, code: NOT_ON_MENU }` | with `entry: library`: what that error says of itself besides its message: its `name` (when not the plain `Error`), `code` and `status`, all of them; `error: null` when it says nothing (since 1.38.0, `try/11.yml`) |

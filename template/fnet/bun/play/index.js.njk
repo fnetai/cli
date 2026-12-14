@@ -199,8 +199,12 @@ function holdsPart(value, part) {
   return isDeepStrictEqual(value, part);
 }
 const isValueStep = (step) => 'returns' in step || 'includes' in step;
-const valueHolds = (step, value) => ('returns' in step ? isDeepStrictEqual(value, step.returns) : holdsPart(value, step.includes));
-const valueLine = (step) => ('returns' in step ? `returns: ${JSON.stringify(step.returns)}` : `includes: ${JSON.stringify(step.includes)}`);
+// A step says the whole value or a part of it, not both: one of them would go unchecked.
+const valueHolds = (step, value) => !('returns' in step && 'includes' in step)
+  && ('returns' in step ? isDeepStrictEqual(value, step.returns) : holdsPart(value, step.includes));
+const valueLine = (step) => ('returns' in step && 'includes' in step
+  ? `${JSON.stringify(step)}: a step says returns: or includes:, not both`
+  : ('returns' in step ? `returns: ${JSON.stringify(step.returns)}` : `includes: ${JSON.stringify(step.includes)}`));
 import { createHmac } from 'node:crypto';
 
 const self = fileURLToPath(import.meta.url);
