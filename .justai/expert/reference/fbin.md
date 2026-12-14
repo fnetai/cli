@@ -229,7 +229,8 @@ They compile the project's program (`.workspace/dist/cli/esm/index.js`) into
 `.workspace/.bin/<name>` and install it, with the same code as `fbin compile` and
 `fbin install`, in the same process. Earlier versions called `bun build` themselves and then
 the `fbin` on the PATH. The name is `--name`, else `features.cli.bin`, else the project's
-folder.
+folder. Both accept `--ftag` to evaluate tag-conditional fields (such as `t::<tag>::features.cli.bin`)
+when reading `fnode.yml` / `fnet.yml`.
 
 ## What changed
 

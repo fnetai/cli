@@ -1,5 +1,19 @@
 {% if atom.doc.features.cli.enabled===true %}
+{%- if atom.entryRelativePath %}
+import importlib.util
+import os
+import sys
+_entry_path = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), {{ atom.entryRelativePath | dump | safe }}))
+_entry_dir = os.path.dirname(_entry_path)
+if _entry_dir not in sys.path:
+    sys.path.insert(0, _entry_dir)
+_spec = importlib.util.spec_from_file_location("fnode_entry", _entry_path)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+default = _mod.default
+{%- else %}
 from default.index import default
+{%- endif %}
 import argparse
 def main():
     # Create an argument parser to handle command-line input

@@ -327,7 +327,7 @@ export function bindRunContextCommand(builder, { name, projectType = 'auto', pro
  * @param {Function} options.createContext - Function to create context
  * @returns {Object} Updated yargs builder
  */
-export function bindInstallCommand(builder, { name, createContext, processManager }) {
+export function bindInstallCommand(builder, { name, createContext }) {
   return builder.command(
     `${name} [options]`, `Install the project as a binary`,
     (yargs) => {
@@ -343,110 +343,22 @@ export function bindInstallCommand(builder, { name, createContext, processManage
           type: 'boolean',
           default: false
         })
-
         .option('yes', {
           alias: 'y',
           describe: 'Automatically answer yes to all prompts',
           type: 'boolean',
           default: false
         })
+        .option('ftag', {
+          type: 'array',
+          describe: 'Tags for conditional configuration'
+        });
     },
     async (argv) => {
       try {
         const context = await createContext(argv);
-        const { projectDir } = context;
-
-        // First, compile the project
-        console.log(chalk.blue('Compiling project...'));
-
-        // Create .bin directory if it doesn't exist
-        const binDir = path.join(projectDir, '.bin');
-        if (!fs.existsSync(binDir)) {
-          fs.mkdirSync(binDir, { recursive: true });
-        }
-
-        // Determine binary name
-        const projectName = path.basename(path.dirname(projectDir));
-
-        // Get binary name from project file if available
-        const binName = context.project?.projectFileParsed?.features?.cli?.bin;
-
-        // Use command line argument, or bin name from project file, or project name
-        const binaryName = argv.name || binName || projectName;
-        console.log(chalk.blue(`Using binary name: ${binaryName}`));
-
-        const binaryPath = path.join(binDir, binaryName);
-
-        // Compile the project
-        const { spawn } = await import('child_process');
-        const compileProcess = spawn('bun', ['build', './dist/cli/esm/index.js', '--compile', `--outfile=${binaryPath}`], {
-          cwd: projectDir,
-          stdio: 'inherit',
-          shell: false
-        });
-
-        // Track with centralized ProcessManager
-        if (processManager) {
-          processManager.track(compileProcess);
-        }
-
-        // Wait for compilation to complete
-        await new Promise((resolve, reject) => {
-          compileProcess.on('close', (code) => {
-            if (code === 0) {
-              resolve();
-            } else {
-              reject(new Error(`Compilation failed with code ${code}`));
-            }
-          });
-
-          compileProcess.on('error', (err) => {
-            reject(err);
-          });
-        });
-
-        // Set executable permissions (not needed on Windows)
-        if (process.platform !== 'win32') {
-          fs.chmodSync(binaryPath, 0o755);
-        }
-
-        console.log(chalk.green(`Binary compiled successfully: ${binaryPath}`));
-
-        // Now, install the binary
-        console.log(chalk.blue('Installing binary...'));
-
-        // Use fbin install to install the binary
-        const installArgs = ['install', binaryPath];
-        if (argv.name) installArgs.push('--name', argv.name);
-
-        if (argv.force) installArgs.push('--force');
-        if (argv.yes) installArgs.push('--yes');
-
-        const installProcess = spawn('fbin', installArgs, {
-          stdio: 'inherit',
-          shell: false
-        });
-
-        // Track with centralized ProcessManager
-        if (processManager) {
-          processManager.track(installProcess);
-        }
-
-        // Wait for installation to complete
-        await new Promise((resolve, reject) => {
-          installProcess.on('close', (code) => {
-            if (code === 0) {
-              resolve();
-            } else {
-              reject(new Error(`Installation failed with code ${code}`));
-            }
-          });
-
-          installProcess.on('error', (err) => {
-            reject(err);
-          });
-        });
-
+        const { installProject } = await import('./fbin/install-project.js');
+        await installProject(context, argv);
       } catch (error) {
         console.error(chalk.red(`Failed to install binary: ${error.message}`));
         process.exit(1);
