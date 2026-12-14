@@ -6,7 +6,7 @@ import BuilderBase from '../../common/lib-builder-base.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
 
-import initFeaturesRust, { stripRustCommentsAndStrings } from './api/init-features.js';
+import initFeaturesRust, { stripRustToTopLevel } from './api/init-features.js';
 import initDependenciesRust from './api/init-dependencies.js';
 import createCargoToml from './api/create-cargo-toml.js';
 import createLibRs from './api/create-lib-rs.js';
@@ -39,38 +39,31 @@ pub fn default(input: Input) -> Result<Output, Box<dyn std::error::Error>> {
 `;
 
 /**
- * Validate the Core's `default` entry point before running Cargo so common contract mistakes
- * (missing `pub fn default`, zero parameters, or a non-Result return type) produce a clear
- * Flownet diagnostic instead of an opaque Rust trait-bound error.
+ * Best-effort diagnostic hint appended only when `cargo build` fails, so valid Cores
+ * (type aliases, `impl` blocks with `pub fn default()`, macros, etc.) are never refused upfront.
  */
-function validateRustCoreSignature(coreFilePath) {
+function rustCoreSignatureHint(coreFilePath) {
+  if (!coreFilePath || !fs.existsSync(coreFilePath)) return null;
   const source = fs.readFileSync(coreFilePath, 'utf8');
-  const stripped = stripRustCommentsAndStrings(source);
-  const match = /\bpub\s+(?:async\s+)?fn\s+default\s*(?:<[^>]*>)?\s*\(([^)]*)\)\s*(?:->\s*([^{]+))?\{/.exec(stripped);
+  const topLevel = stripRustToTopLevel(source);
+  const match = /\bpub\s+(?:async\s+)?fn\s+default\s*(?:<[^>]*>)?\s*\(([^)]*)\)\s*(?:->\s*([^{]+))?\{/.exec(topLevel);
 
   if (!match) {
-    throw new Error(
-      `Rust Core (${coreFilePath}) must expose \`pub fn default(input: I) -> Result<O, E>\` ` +
+    return (
+      `Hint: Rust Core (${coreFilePath}) must expose a top-level \`pub fn default(input: I) -> Result<O, E>\` ` +
       `(or \`pub async fn default(input: I) -> Result<O, E>\`), where \`I: DeserializeOwned\` and \`O: Serialize\`.`
     );
   }
 
   const params = match[1].trim();
-  const returnType = (match[2] || '').trim();
-
   if (!params) {
-    throw new Error(
-      `Rust Core (${coreFilePath}) declares \`pub fn default()\` with no argument. ` +
+    return (
+      `Hint: Rust Core (${coreFilePath}) declares \`pub fn default()\` with no argument. ` +
       `Accept one input parameter (e.g. \`input: Input\` or \`input: serde_json::Value\`).`
     );
   }
 
-  if (!returnType || !/\bResult\b/.test(returnType)) {
-    throw new Error(
-      `Rust Core (${coreFilePath}) must return a \`Result<Output, Error>\` from \`pub fn default\`` +
-      `${returnType ? ` (found \`-> ${returnType}\`)` : ' (no return type declared)'}.`
-    );
-  }
+  return null;
 }
 
 /**
@@ -101,8 +94,6 @@ class RustNodeBuilder extends BuilderBase {
       fs.mkdirSync(path.dirname(coreFilePath), { recursive: true });
       fs.writeFileSync(coreFilePath, STARTER_CORE_RS, 'utf8');
     }
-
-    validateRustCoreSignature(coreFilePath);
 
     const relFromWorkspaceSrc = path.relative(path.join(this.context.projectDir, 'src'), coreFilePath);
     this.atom.coreFilePath = coreFilePath;
@@ -156,7 +147,15 @@ class RustNodeBuilder extends BuilderBase {
         await createPackageJsonRust(this.apiContext);
 
         if (this.buildMode) {
-          await runCargoBuild(this.apiContext);
+          try {
+            await runCargoBuild(this.apiContext);
+          } catch (cargoErr) {
+            const hint = rustCoreSignatureHint(this.atom.coreFilePath);
+            if (hint) {
+              throw new Error(`${cargoErr.message}\n${hint}`);
+            }
+            throw cargoErr;
+          }
 
           if (this.deployMode) {
             await this.deploy();

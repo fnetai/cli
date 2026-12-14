@@ -1,14 +1,29 @@
 /**
+ * Refuse unquoted numeric YAML versions (e.g. `itertools: 0.10` becomes float `0.1`,
+ * losing trailing zeros and selecting the wrong crate release).
+ */
+function assertStringVersion(name, value) {
+  if (typeof value === 'number') {
+    throw new Error(
+      `Crate "${name}" has an unquoted numeric version (${value}) in fnode.yml. ` +
+      `Quote the version as a string (e.g. ${name}: "${value}") because YAML drops trailing zeros (0.10 -> 0.1).`
+    );
+  }
+}
+
+/**
  * Format a single Cargo dependency value into a valid TOML inline value.
  */
-function formatCargoSpec(spec) {
-  if (typeof spec === 'string' || typeof spec === 'number') {
-    return JSON.stringify(String(spec));
+function formatCargoSpec(name, spec) {
+  assertStringVersion(name, spec);
+  if (typeof spec === 'string') {
+    return JSON.stringify(spec);
   }
   if (!spec || typeof spec !== 'object') {
     return JSON.stringify('*');
   }
 
+  assertStringVersion(name, spec.version);
   const fields = [];
   if (spec.version !== undefined) fields.push(`version = ${JSON.stringify(String(spec.version))}`);
   if (spec.package !== undefined) fields.push(`package = ${JSON.stringify(String(spec.package))}`);
@@ -36,16 +51,15 @@ function formatCargoSpec(spec) {
  * Merge a base Cargo dependency spec with an optional user override,
  * preserving required features (e.g. `serde/derive`, `tokio/rt-multi-thread`).
  */
-function mergeDep(base, override) {
+function mergeDep(name, base, override) {
   if (override === undefined || override === null) return base;
-  if (typeof override === 'string' || typeof override === 'number') {
-    const version = String(override);
-    if (typeof base === 'string' || typeof base === 'number') return version;
-    return { ...base, version };
+  assertStringVersion(name, override);
+  if (typeof override === 'string') {
+    if (typeof base === 'string') return override;
+    return { ...base, version: override };
   }
-  const baseObj = (typeof base === 'string' || typeof base === 'number')
-    ? { version: String(base) }
-    : { ...base };
+  assertStringVersion(name, override.version);
+  const baseObj = typeof base === 'string' ? { version: base } : { ...base };
   const mergedFeatures = Array.from(new Set([
     ...(Array.isArray(baseObj.features) ? baseObj.features : []),
     ...(Array.isArray(override.features) ? override.features : [])
@@ -86,15 +100,18 @@ export default async function initDependenciesRust(apiContext) {
       } else if (typeof entry === 'object' && entry.package) {
         const { package: name, repo, type, ...rest } = entry;
         if (repo && repo !== 'crates' && repo !== 'cargo') continue;
-        const spec = Object.keys(rest).length === 1 && (typeof rest.version === 'string' || typeof rest.version === 'number')
-          ? String(rest.version)
+        assertStringVersion(name, rest.version);
+        const spec = Object.keys(rest).length === 1 && typeof rest.version === 'string'
+          ? rest.version
           : rest;
-        depMap.set(name, depMap.has(name) ? mergeDep(depMap.get(name), spec) : spec);
+        depMap.set(name, depMap.has(name) ? mergeDep(name, depMap.get(name), spec) : spec);
       }
     }
   } else if (rawDeps && typeof rawDeps === 'object') {
     for (const [name, spec] of Object.entries(rawDeps)) {
-      depMap.set(name, depMap.has(name) ? mergeDep(depMap.get(name), spec) : spec);
+      assertStringVersion(name, spec);
+      if (spec && typeof spec === 'object') assertStringVersion(name, spec.version);
+      depMap.set(name, depMap.has(name) ? mergeDep(name, depMap.get(name), spec) : spec);
     }
   }
 
@@ -102,6 +119,6 @@ export default async function initDependenciesRust(apiContext) {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, spec]) => ({
       name,
-      tomlLine: `${name} = ${formatCargoSpec(spec)}`
+      tomlLine: `${name} = ${formatCargoSpec(name, spec)}`
     }));
 }

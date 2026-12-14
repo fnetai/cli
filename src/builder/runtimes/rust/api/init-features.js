@@ -57,6 +57,26 @@ export function stripRustCommentsAndStrings(source) {
       continue;
     }
 
+    // Byte char literal b'...' or char literal '...' (preserving lifetimes like 'a or 'static)
+    if ((ch === 'b' && next === "'") || ch === "'") {
+      const q = ch === 'b' ? i + 1 : i;
+      const afterQ = source[q + 1];
+      if (afterQ === '\\') {
+        let j = q + 2;
+        if (j < n) j++;
+        while (j < n && source[j] !== "'" && source[j] !== '\n') j++;
+        if (j < n && source[j] === "'") {
+          i = j + 1;
+          out += "' '";
+          continue;
+        }
+      } else if (afterQ !== undefined && afterQ !== "'" && afterQ !== '\n' && source[q + 2] === "'") {
+        i = q + 3;
+        out += "' '";
+        continue;
+      }
+    }
+
     // Raw string literal r"...", r#"..."#, br#"..."#
     if ((ch === 'r' || (ch === 'b' && next === 'r')) && (source[i + (ch === 'b' ? 2 : 1)] === '"' || source[i + (ch === 'b' ? 2 : 1)] === '#')) {
       const start = i + (ch === 'b' ? 2 : 1);
@@ -102,13 +122,36 @@ export function stripRustCommentsAndStrings(source) {
 }
 
 /**
- * Detect whether the Rust Core declares `pub async fn default`.
+ * Return only top-level Rust items (brace depth 0) with comments, strings, char literals,
+ * and nested block bodies (`impl`, `mod`, function bodies) collapsed to `{}`.
+ */
+export function stripRustToTopLevel(source) {
+  const stripped = stripRustCommentsAndStrings(source);
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (ch === '{') {
+      if (depth === 0) out += '{';
+      depth++;
+    } else if (ch === '}') {
+      if (depth > 0) depth--;
+      if (depth === 0) out += '}';
+    } else if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/**
+ * Detect whether the Rust Core declares a top-level `pub async fn default`.
  */
 function detectAsyncCore(coreFilePath) {
   if (!coreFilePath || !fs.existsSync(coreFilePath)) return false;
   const source = fs.readFileSync(coreFilePath, 'utf8');
-  const stripped = stripRustCommentsAndStrings(source);
-  return /\bpub\s+async\s+fn\s+default\b/.test(stripped);
+  const topLevel = stripRustToTopLevel(source);
+  return /\bpub\s+async\s+fn\s+default\b/.test(topLevel);
 }
 
 /**

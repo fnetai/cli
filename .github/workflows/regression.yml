@@ -95,8 +95,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: bun install --ignore-scripts
       - run: bun run build
-      - run: echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
-      - run: fnode --version && rustc --version && cargo --version
+      - name: Add CLI bin and conda to PATH
+        run: |
+          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+          if [ -n "${CONDA:-}" ] && [ -d "$CONDA/bin" ]; then
+            echo "$CONDA/bin" >> "$GITHUB_PATH"
+          elif [ -d "/usr/share/miniconda/bin" ]; then
+            echo "/usr/share/miniconda/bin" >> "$GITHUB_PATH"
+          fi
+      - run: fnode --version && rustc --version && cargo --version && conda --version
       - name: frun all
         working-directory: fnode-reference
         run: frun all

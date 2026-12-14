@@ -115,7 +115,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
 
 ## Structured errors (`FlowError`)
 
-The generated crate root provides `crate::FlowError` with optional `name`, `code`, and `status` fields (matching Flownet's named error contract):
+The generated crate root provides `crate::FlowError` with optional `name`, `code`, and `status` fields for Rust library callers:
 
 ```rust
 use crate::FlowError;
@@ -131,11 +131,11 @@ pub fn default(input: Input) -> Result<Output, FlowError> {
 }
 ```
 
-When the CLI receives an `Err`, it writes `Error: <message>` to stderr and exits with code `1`.
+When the CLI receives an `Err`, it writes `Error: <message>` to stderr and exits with code `1` (`name`, `code`, and `status` are carried on the Rust `FlowError` value for library callers and are not printed by the CLI).
 
 ## Async Cores (`tokio`)
 
-If your Core declares `pub async fn default`, Flownet automatically detects it (ignoring line/block comments and strings), adds `tokio = { version = "1", features = ["rt-multi-thread", "macros"] }` to `Cargo.toml`, and generates an async `call` and `#[tokio::main]` CLI entry. Sync Cores pull no async runtime.
+If your Core declares a top-level `pub async fn default`, Flownet automatically detects it (ignoring comments, string/char literals, and nested `impl` blocks), adds `tokio = { version = "1", features = ["rt-multi-thread", "macros"] }` to `Cargo.toml`, and generates an async `call` and `#[tokio::main]` CLI entry. Sync Cores pull no async runtime.
 
 You can override detection explicitly with `features.runtime.async: true` or `false`.
 
@@ -154,7 +154,7 @@ dependencies:
     features: ["serde"]
 ```
 
-Unquoted numeric versions (such as `hex: 0.4`) are preserved as strings (`"0.4"`).
+Always quote version strings (e.g. `"0.4"`, `"0.10"`). Unquoted numeric YAML versions are refused because YAML parses floats and drops trailing zeros (`0.10` becomes `0.1`).
 
 ## CLI flags, `input:` schema, and pipeline mode
 
@@ -162,15 +162,15 @@ The generated binary supports:
 
 - `--<key> <value>` and `--<key>=<value>`
 - `--flag` (`true`) and `--no-flag` (`false`)
-- Dot-nested keys (`--user.name Ada` → `{"user":{"name":"Ada"}}`)
+- Dot-nested keys (`--user.name Ada` → `{"user":{"name":"Ada"}}`). Note: a dotted flag `--a.b` replaces the whole `a` key from `--json` rather than deep-merging into it.
 - Repeated keys (`--items latte --items tea` → `{"items":["latte","tea"]}`)
-- `--json '<json-object>'` (merged with any additional flags)
-- `--stdout-format json` (single-line JSON) or `pretty` (default)
+- `--json '<json-object>'` (merged with any additional flags at the top level)
+- `--stdout-format json` (compact single-line JSON, unlike Bun which indents it) or `pretty` (default)
 - `-V` / `--version` and `-h` / `--help`
 
 ### Typing from `input:` schema
 
-When `fnode.yml` defines an `input:` JSON Schema, the CLI parses flags according to the declared property types — for example, a `string` property always stays a string (`--name 007` → `"007"`, `--name true` → `"true"`), and an `integer` property parses directly as `i64`/`u64` without floating-point precision loss. Unexpected positional arguments fail with an error rather than being ignored.
+When `fnode.yml` defines an `input:` JSON Schema, the CLI parses each flag according to its declared property type — for example, a `string` property always stays a string (`--name 007` → `"007"`, `--name true` → `"true"`), and an `integer` property parses directly as `i64`/`u64` without floating-point precision loss. Without an `input:` schema, the raw-string fallback retries all CLI flags as strings at once (so mixed typed structs like `{ name: String, count: i64 }` should declare `input:` to type each field individually). Unexpected positional arguments fail with an error rather than being ignored.
 
 ### Pipeline mode (`--cli-mode pipeline`)
 
@@ -182,11 +182,11 @@ printf '{"name":"Ada"}\n{"name":"Grace"}\n' | fnode cli --cli-mode pipeline
 
 ## Profiles, `fnode cargo`, and `fnode install`
 
-- `fnode build` compiles the `release` profile by default (`fnode build --dev` or `fnode build:dev` compiles `debug`). A custom Cargo profile set in `features.runtime.profile` is passed via `--profile <name>`.
+- `fnode build` compiles the `release` profile by default (`fnode build --dev` or `fnode build:dev` compiles `debug`). A custom Cargo profile set in `features.runtime.profile` is passed via `--profile <name>` and must be defined in a project-root `.cargo/config.toml` (or in `Cargo.toml`).
 - Cargo's `--message-format=json-render-diagnostics` output is used to locate the compiled executable, so `CARGO_TARGET_DIR` and `.cargo/config.toml` `target-dir` work without staging stale binaries.
 - `.workspace/target/` and `.workspace/Cargo.lock` are preserved across builds and across Bun/Rust runtime switches.
 - Run Cargo directly inside `.workspace/` with `fnode cargo check`, `fnode cargo test`, etc.
-- `fnode install` builds the release binary, writes its `<binary>.fbin.json` record (with `rustc`, `target`, `version`, and `sha256`), and installs it atomically into `~/.fnet/bin` via `fbin`.
+- `fnode install` always builds the `release` profile, writes its `<binary>.fbin.json` record (with `rustc`, `target`, `version`, and `sha256`), and installs it atomically into `~/.fnet/bin` via `fbin`.
 
 ## Related
 

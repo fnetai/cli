@@ -5,7 +5,9 @@ features:
   t::bun-01::s::runtime.type: bun
   t::python-01::s::runtime.type: python
 
-# Entry selection per tag (like fnet-reference selects flows with t::<tag>::flows)
+# Entry selection per tag (like fnet-reference selects flows with t::<tag>::flows).
+# Default untagged entry keeps plain `fnode build` from scaffolding a stray src/index.rs.
+entry: ./src/rust/hello.rs
 t::bun-01::entry: ./src/bun/hello.js
 t::python-01::entry: ./src/python/hello.py
 
@@ -19,9 +21,8 @@ t::rust-02::entry: ./src/rust/dynamic.rs
 t::rust-03::entry: ./src/rust/error.rs
 t::rust-04::entry: ./src/rust/async.rs
 t::rust-05::entry: ./src/rust/deps.rs
-# Unquoted numeric version exercises YAML number -> Cargo version string handling
 t::rust-05::dependencies:
-  hex: 0.4
+  hex: "0.4"
 
 commands:
   bun-01:
@@ -55,11 +56,12 @@ commands:
       - fnode cli --items latte --items tea --stdout-format json
 
   rust-03:
-    description: Structured FlowError in Rust Core
+    description: Structured FlowError in Rust Core (success + error path)
     usage: frun rust-03
     steps:
       - fnode build --ftag rust-03 --dev
       - fnode cli --item latte --stdout-format json
+      - sh -c 'out=$(fnode cli --item matcha --stdout-format json 2>&1) && exit 1 || echo "$out" | grep -q "The counter has no matcha"'
 
   rust-04:
     description: Async Rust Core with auto-detected tokio
