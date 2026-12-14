@@ -80,6 +80,27 @@ jobs:
         working-directory: base
       - run: bash pr/.github/scripts/compare-generated.sh base pr >> "$GITHUB_STEP_SUMMARY"
 
+  fnode-reference:
+    name: fnode-reference (bun, python, rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --ignore-scripts
+      - run: bun run build
+      - run: echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+      - run: fnode --version && rustc --version && cargo --version
+      - name: frun all
+        working-directory: fnode-reference
+        run: frun all
+
   generated-node:
     # Node projects (fnode) of both runtimes: fnet-reference holds flow projects built with bun,
     # so real node packages of fnetai, pinned to a commit, are built with both CLIs and compared

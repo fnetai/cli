@@ -175,7 +175,14 @@ export const installBinary = async ({ source, name, symlink = false, replace = f
       isSymlink: symlink,
       ...(installedHash ? { sha256: installedHash } : {}),
       ...(compiled
-        ? { target: compiled.target, bun: compiled.bun, cli: compiled.cli, builtAt: compiled.builtAt, projectDir: compiled.projectDir }
+        ? {
+          target: compiled.target,
+          ...(compiled.bun ? { bun: compiled.bun } : {}),
+          ...(compiled.rustc ? { rustc: compiled.rustc } : {}),
+          cli: compiled.cli,
+          builtAt: compiled.builtAt,
+          projectDir: compiled.projectDir
+        }
         : { versionSource: 'unknown: compiled without fbin compile' })
     };
     registry.binaries[binaryName] = record;

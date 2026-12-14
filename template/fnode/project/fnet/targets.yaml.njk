@@ -22,4 +22,7 @@ pypi-default:
   params:
     # bin: some-bin-name
     name: "{{pip.name or "@fnet/"+name}}"
+{% elif runtime==='rust' %}
+# Deploy targets for this Rust node
+{}
 {% endif %}

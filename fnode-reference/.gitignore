@@ -1,0 +1,9 @@
+.DS_Store
+.workspace
+.fnet
+.out
+.package
+.vscode
+/target
+__pycache__/
+*.pyc

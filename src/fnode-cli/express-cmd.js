@@ -33,9 +33,9 @@ export async function expressCmd(yargs) {
             default: false
           })
           .option('runtime', {
-            describe: 'Runtime to use (node, python, bun)',
+            describe: 'Runtime to use (node, python, bun, rust)',
             type: 'string',
-            choices: ['node', 'python', 'bun'],
+            choices: ['node', 'python', 'bun', 'rust'],
             default: 'node'
           });
       },
@@ -221,7 +221,7 @@ async function handleExpressCreate(argv) {
         type: 'select',
         name: 'runtime',
         message: 'Select runtime:',
-        choices: ['node', 'python', 'bun'],
+        choices: ['node', 'python', 'bun', 'rust'],
         initial: defaultRuntime
       });
 

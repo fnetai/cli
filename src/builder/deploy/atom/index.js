@@ -209,9 +209,10 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   if (typeof name !== 'string' || !name) throw new Error(`The target '${target.name}' (atom) has no params.name: the name it is published under, @scope/name.`);
   const version = semver.inc(String(target.version ?? '0.0.0'), 'patch');
   if (!version) throw new Error(`The target '${target.name}' (atom) has version: ${JSON.stringify(target.version)}, which is not a version (x.y.z).`);
-  // The archive is the JavaScript build as it would go to npm. A python node has none: packed, it
-  // would be its environment.
-  if (atom.doc.features?.runtime?.type === 'python') throw new Error(`The target '${target.name}' (atom) cannot publish a python node yet: the archive of a version is the JavaScript build, as it goes to npm.`);
+  // The archive is the JavaScript build as it would go to npm. A python or rust node has none:
+  // packed, it would be its environment or native build.
+  const runtimeType = atom.doc.features?.runtime?.type;
+  if (runtimeType === 'python' || runtimeType === 'rust') throw new Error(`The target '${target.name}' (atom) cannot publish a ${runtimeType} node yet: the archive of a version is the JavaScript build, as it goes to npm.`);
   // What it is: said by the target, or from the kind of project.
   const kind = target.params.kind || (atom.type === 'workflow' ? 'fnet.flow' : 'fnet.node');
   // What the target asks beyond publishing, and what of the build it takes: found here, before

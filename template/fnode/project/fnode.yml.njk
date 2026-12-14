@@ -9,4 +9,7 @@ features:
 {% elif runtime === 'bun' %}
 features:
   s::runtime.type: bun
+{% elif runtime === 'rust' %}
+features:
+  s::runtime.type: rust
 {% endif %}
