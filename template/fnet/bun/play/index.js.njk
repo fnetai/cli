@@ -1212,7 +1212,7 @@ if (play.entry === 'library') {
   }
   if (play.format === 'cjs') {
     if (!existsSync(resolve(LIBRARY_CJS))) {
-      console.error(`This build has no CommonJS library (${LIBRARY_CJS}): a project builds one when its project file says features: project: format: cjs.`);
+      console.error(`This build has no CommonJS library (${LIBRARY_CJS}): a project builds one when its project file says features: project: format: cjs, or, an ES module project under bun, features: cjs: true.`);
       process.exit(2);
     }
     const required = createRequire(import.meta.url)(resolve(LIBRARY_CJS));

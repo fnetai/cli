@@ -47,6 +47,11 @@ export default async function initFeatures(apiContext) {
   features.project = features.project || {};
   features.project.format = features.project.format || features.project_format || "esm";
   features.project_format = features.project.format;
+  // An ES module project under bun is built as an ES module only. features.cjs: true asks for a
+  // CommonJS library too, from the same source (dist/default/cjs/index.cjs, the require entry of
+  // package.json), as the node runtime always built one: the way a package that others take
+  // with require() moves to bun unchanged (fnetai/cli#196). Said nothing, nothing changes.
+  features.library_cjs = context.project?.runtime?.type === 'bun' && features.project.format === 'esm' && features.cjs === true;
 
   features.dts_enabled = features.dts === true || (typeof features.dts !== 'undefined' && features.dts !== false);
 

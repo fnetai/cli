@@ -59,7 +59,7 @@
         "import":"./dist/default/esm/index.js"
         {% endif %}
         {# The bun build writes ES modules only; the package names what was written. #}
-        {% if atom.doc.features.runtime.type !== 'bun' %}
+        {% if atom.doc.features.runtime.type !== 'bun' or atom.doc.features.library_cjs %}
         ,"require":"./dist/default/cjs/index.cjs"
         {% endif %}
       },

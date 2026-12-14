@@ -455,7 +455,29 @@ async function writeTypes() {
 }
 {% endif %}
 
-async function main() {
+{% if atom.doc.features.library_cjs %}
+// features.cjs: true builds the CommonJS library from the ES module source. import.meta has no
+// meaning there, and bun would write the build machine's paths in its place; the node runtime
+// (rollup) read them when the code runs. So the project's own files read import.meta.url,
+// .dirname and .filename from what Node gives a CommonJS module, bound in the banner.
+const IMPORT_META_AS_COMMONJS_BANNER = 'var __fnet_import_meta_filename = __filename, __fnet_import_meta_dirname = __dirname, __fnet_import_meta_url = require("node:url").pathToFileURL(__filename).href;';
+const importMetaAsCommonJs = {
+  name: 'import-meta-as-commonjs',
+  setup(build) {
+    build.onLoad({ filter: /\.(m?js|jsx|ts|tsx)$/ }, async ({ path }) => {
+      const text = await Bun.file(path).text();
+      if (!text.includes('import.meta')) return undefined;
+      const contents = text
+        .replace(/\bimport\.meta\.url\b/g, '__fnet_import_meta_url')
+        .replace(/\bimport\.meta\.dirname\b/g, '__fnet_import_meta_dirname')
+        .replace(/\bimport\.meta\.filename\b/g, '__fnet_import_meta_filename');
+      const loader = path.endsWith('.tsx') ? 'tsx' : path.endsWith('.ts') ? 'ts' : path.endsWith('.jsx') ? 'jsx' : 'js';
+      return { contents, loader };
+    });
+  },
+};
+
+{% endif %}async function main() {
   try {
     {# A CommonJS project gets the ES module library too, unless the project file turns it off:
        its package.json names that one as main and the CommonJS one as require (fnetai/cli#106). #}
@@ -474,7 +496,7 @@ async function main() {
     });
     {% endif %}
 
-    {% if atom.doc.features.project.format !== 'esm' %}
+    {% if atom.doc.features.project.format !== 'esm' or atom.doc.features.library_cjs %}
       // Build default CJS
       await buildOutput('defaultCjs', {
         format: "cjs",
@@ -485,7 +507,9 @@ async function main() {
         outdir: "./dist/default/cjs",
         packages: "external",
         // index.cjs: the file package.json names, which Node reads as CommonJS whatever "type" says.
-        naming: "[dir]/[name].cjs"
+        naming: "[dir]/[name].cjs"{% if atom.doc.features.library_cjs %},
+        banner: IMPORT_META_AS_COMMONJS_BANNER,
+        plugins: [importMetaAsCommonJs]{% endif %}
       });
     {% endif %}
 
