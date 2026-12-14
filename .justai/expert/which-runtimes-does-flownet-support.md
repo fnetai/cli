@@ -75,7 +75,7 @@ and a page that looks the same. What differs in the package:
 | Styles (`css: true`) | in the code, as written; `.scss` compiled | in the code, as written; `.css` only (`bring-a-style-sheet-with-a-node.md`) |
 | Source maps | only with `sourcemap: true`: beside each output, named by it | beside each output, not named by it; since 1.42.0 `sourcemap: none` writes none and `linked` names them (`say-whether-a-build-writes-source-maps.md`) |
 
-A package built with the bun runtime is loaded with `import`. Its package.json names only
+A package built with the bun runtime is loaded with `import` (and with `require()` too when it says `cjs: true`). Its package.json names only
 what the build wrote; up to 1.28.0 it also named a CommonJS file and a types file that were
 not there (fnetai/cli#92, #48).
 
