@@ -468,7 +468,7 @@ async function main() {
     });
     {% endif %}
 
-    {% if atom.doc.features.project.format !== 'esm' %}
+    {% if atom.doc.features.project.format !== 'esm' or atom.doc.features.library_cjs %}
       // Build default CJS
       await buildOutput('defaultCjs', {
         format: "cjs",

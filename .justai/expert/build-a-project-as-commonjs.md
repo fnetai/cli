@@ -21,6 +21,8 @@ queries:
   - "Can a Flownet node be required from CommonJS code?"
   - "Which file is the program of a CommonJS project?"
   - "Does the bun runtime build CommonJS?"
+  - "How does a package that others require move from the node runtime to bun?"
+  - "features.cjs: true under bun"
   - "Can a project with format cjs have a CLI program?"
   - "Does a CommonJS node project still get its command line, HTTP and MCP modes?"
 
@@ -74,6 +76,29 @@ What a consumer gets:
 | a node (`fnode`), node runtime | `{ default: fn }` | `{ default: { default: fn } }` |
 
 A node written as CommonJS (`module.exports = fn`) gives its function under `default`.
+
+## An ES module package that others require (bun)
+
+Under the node runtime an ES module project always got a CommonJS library too
+(`dist/default/cjs/index.cjs`, the `require` entry). Under the bun runtime an ES module project
+is built as an ES module only. A package written as an ES module that other code takes with
+`require()` says so:
+
+```yaml
+features:
+  runtime:
+    type: bun
+  cjs: true
+```
+
+Then the library is built twice from the same source, `dist/default/esm/index.js` and
+`dist/default/cjs/index.cjs`, and `package.json` names the second as `require`: the same
+surface the node runtime gave, with the same named exports both ways (`require('pkg')` and
+`import * as m from 'pkg'` give `default` and every named export). This is how such a package
+moves from the node runtime to bun unchanged (since 1.48.0, fnetai/cli#196).
+
+It is not `project.format: cjs`: that one is for a project whose own source is CommonJS, and
+its ES module library carries the CommonJS module under `default` only.
 
 ## The CLI of a CommonJS project
 
