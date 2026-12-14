@@ -91,6 +91,9 @@ warning and no agent). The build adds `@a2a-js/sdk` to the workspace.
 fnet cli --cli-mode a2a --cli-port 8791 [--cli-host 127.0.0.1]
 ```
 
+Without `--cli-port` / `--cli-host`, `cli.port` and `cli.host` of the project file are the
+defaults, also read from `<BIN>_PORT` and `<BIN>_HOST` (since 1.47.0, `reference/program.md`).
+
 ## A skill for each flow
 
 ```yaml

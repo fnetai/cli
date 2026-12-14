@@ -694,7 +694,9 @@ asks), played with `frun mcp-11`.
   (`print_steps`, a `console.log` of a step) goes to standard error.
 - **http**: `fnet cli --cli-mode mcp --mcp-transport http --cli-port 3000 [--cli-host
   127.0.0.1]` serves the streamable HTTP transport at `/mcp` (`features.cli.mcp.path` names
-  another path), on every address (`0.0.0.0`) unless `--cli-host` says one.
+  another path), on every address (`0.0.0.0`) unless `--cli-host` says one. `cli.port` and
+  `cli.host` in the project file are the program's own defaults, also read from `<BIN>_PORT`
+  and `<BIN>_HOST`; a flag wins (since 1.47.0, `reference/program.md`).
   - With the SDK v2 it is `Bun.serve` with the handlers of the SDK, no web framework. A
     2026-07-28 request is served by a server of its own (that revision has no session). A 2025
     client is served in a session it opens with `initialize`, as the SDK v1 served it: an

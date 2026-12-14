@@ -95,7 +95,7 @@ Without a secret nothing is checked, and the program says so when it starts.
 | `--webhook-secret` | the secret, when it is not in `WEBHOOK_SECRET` (an argument is seen by whoever lists the processes of the machine: prefer the environment) |
 | `--webhook-path` | another path than `/webhook` |
 | `--webhook-signature-header` | another header than `x-hub-signature-256` |
-| `--cli-port` | the port (3000) |
+| `--cli-port` | the port (3000, or `cli.port` of the project file, or `<BIN>_PORT`: `reference/program.md`, since 1.47.0) |
 | `--cli-host` | the address to listen on: `127.0.0.1` for this machine alone; every address when it is not said |
 
 ## Related
