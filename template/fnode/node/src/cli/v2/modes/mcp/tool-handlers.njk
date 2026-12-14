@@ -9,6 +9,8 @@
 {% set projectTool = atom.doc.features.cli.mcp.tool or {} %}
 // With an output schema (cli.mcp.tool.output) the result is also structured content.
 const mcpToolStructured = {{ 'true' if projectTool.output else 'false' }};
+// The tool's name as a JS string: written into a message, whatever it holds.
+const mcpToolLabel = {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | dump | safe }};
 
 // Define available tools
 server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -30,7 +32,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
       const result = await Node(request.params.arguments);
       if (mcpToolStructured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
-        return { content: [{ type: "text", text: `Error: {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) }} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
+        return { content: [{ type: "text", text: `Error: ${mcpToolLabel} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
       }
       return {
         content: [{
