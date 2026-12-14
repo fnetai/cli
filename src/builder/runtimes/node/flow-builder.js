@@ -4,5 +4,11 @@
  * instead of build.js, the MCP SDK v1). 2.0 removes this folder.
  */
 import BunFlowBuilder from '../bun/flow-builder.js';
+import { warnNodeRuntimeDeprecated } from './deprecation.js';
 
-export default class NodeRuntimeFlowBuilder extends BunFlowBuilder {}
+export default class NodeRuntimeFlowBuilder extends BunFlowBuilder {
+  constructor(context) {
+    super(context);
+    warnNodeRuntimeDeprecated('fnet');
+  }
+}

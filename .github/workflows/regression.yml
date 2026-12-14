@@ -138,3 +138,17 @@ jobs:
       - run: bun install --ignore-scripts
         working-directory: base
       - run: bash pr/.github/scripts/compare-generated-packages.sh base pr >> "$GITHUB_STEP_SUMMARY"
+
+  unit:
+    # The tests of the CLI's own modules (test/*.test.js), such as how fnode/fnet migrate edits a
+    # project file (#196).
+    name: unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+      - run: bun test test
