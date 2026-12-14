@@ -128,11 +128,17 @@ const mcpTools = [
   };
 });
 {% else %}
-// The one tool of the project: its main (or cli) flow, with the input: of the project file.
-const mcpToolName = {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | dump | safe }};
+// The one tool of the project: its main (or cli) flow, with the input: of the project file,
+// and what cli.mcp.tool says of it (title, annotations, output).
+{% set projectTool = atom.doc.features.cli.mcp.tool or {} %}
+const mcpToolName = {{ (projectTool.name or atom.doc.name) | dump | safe }};
+const mcpToolStructured = {{ 'true' if projectTool.output else 'false' }};
 const mcpToolConfig = {
-  description: {{ (atom.doc.features.cli.mcp.tool.description or atom.doc.description or '') | dump | safe }},
-  inputSchema: compileSchema(inputSchema, `input schema of the project (input:)`)
+  {% if projectTool.title %}title: {{ projectTool.title | dump | safe }},
+  {% endif %}description: {{ (projectTool.description or atom.doc.description or '') | dump | safe }},
+  inputSchema: compileSchema(inputSchema, `input schema of the project (input:)`){% if projectTool.output %},
+  outputSchema: compileSchema({{ projectTool.output | dump | safe }}, `output schema of the project's tool (cli.mcp.tool.output)`){% endif %}{% if projectTool.annotations %},
+  annotations: {{ projectTool.annotations | dump | safe }}{% endif %}
 };
 {% endif %}
 

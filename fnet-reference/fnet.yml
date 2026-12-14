@@ -11,6 +11,20 @@ features:
     tool:
       name: quote
       description: Prices an order at the café counter.
+  # mcp/17: the one tool of the project with a title, hints and an output schema.
+  t::mcp-17::s::cli.mcp:
+    enabled: true
+    tool:
+      name: table
+      title: Find a table
+      description: Finds the smallest table that seats the guests.
+      annotations: { readOnlyHint: true, openWorldHint: false }
+      output:
+        type: object
+        properties:
+          table: { type: number }
+          seats: { type: number }
+        required: [table, seats]
   # call/09, call/11: the project as a CommonJS package too (dist/default/cjs/index.cjs).
   t::call-09::s::project.format: cjs
   t::call-11::s::project.format: cjs
@@ -273,6 +287,7 @@ t::mcp-13::flows: g::file://./fnet/mcp/13.yml
 t::mcp-14::flows: g::file://./fnet/mcp/14.yml
 t::mcp-15::flows: g::file://./fnet/mcp/15.yml
 t::mcp-16::flows: g::file://./fnet/mcp/16.yml
+t::mcp-17::flows: g::file://./fnet/mcp/17.yml
 
 # A2A: a flow project as an A2A agent; its flows that say skill: are its skills. Each list
 # plays the agent as another agent asks it (entry: a2a): `frun a2a`.
@@ -835,6 +850,7 @@ commands:
       - frun mcp-14
       - frun mcp-15
       - frun mcp-16
+      - frun mcp-17
 
   program:
     usage: frun program
@@ -1074,6 +1090,7 @@ commands:
   mcp-14: frun play --category mcp --index 14
   mcp-15: frun play --category mcp --index 15
   mcp-16: frun play --category mcp --index 16
+  mcp-17: frun play --category mcp --index 17
   a2a-01: frun play --category a2a --index 01
   a2a-02: frun play --category a2a --index 02
   a2a-03: frun play --category a2a --index 03

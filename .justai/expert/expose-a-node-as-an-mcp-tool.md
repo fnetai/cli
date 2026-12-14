@@ -72,6 +72,32 @@ A flow project is an MCP server the same way, and each of its flows can be a too
 (`tool:` on the flow): `give-a-flow-project-more-than-one-mcp-tool.md`. Every key of the
 server, the transports and how to play it without a client: `reference/mcp.md`.
 
+## What the tool says of itself
+
+`cli.mcp.tool` names the tool and says what it is (since 1.45.0 also its title, hints and
+output):
+
+```yaml
+features:
+  cli:
+    mcp:
+      enabled: true
+      tool:
+        name: greet
+        title: Greet someone
+        description: Says hello to a person by name.
+        annotations: { readOnlyHint: true }     # it changes nothing
+        output:                                  # what it returns: then also structured content
+          type: object
+          properties: { message: { type: string } }
+```
+
+`annotations` tell the client what kind of tool it is: `readOnlyHint` (it changes nothing),
+`destructiveHint` (it can delete or change what is there), `idempotentHint`, `openWorldHint`.
+A node that changes the system (`@fnet/service` registers services) says
+`destructiveHint: true`, so a client asks before it calls. `output: true` takes the project's
+`output:` schema. Every key: `reference/mcp.md`, "One tool: the project".
+
 ## What the server says about the node
 
 `cli.mcp.resources: true` under `features` adds the node's own readme and input schema as

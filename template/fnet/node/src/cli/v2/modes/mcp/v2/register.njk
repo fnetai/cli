@@ -41,7 +41,7 @@ server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
       {% endif %}
     }, ctx);
     if (outcome.asking) return outcome.asking;
-    return answerOf(outcome.value, false);
+    return answerOf(outcome.value, mcpToolStructured, mcpToolName);
   } catch (error) {
     return failureOf(error);
   }

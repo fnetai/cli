@@ -2,7 +2,10 @@
 server.registerTool(mcpToolName, mcpToolConfig, async (args) => {
   try {
     const result = await Node(args);
-    return { content: [{ type: "text", text: JSON.stringify(result ?? null) }] };
+    if (mcpToolStructured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
+      return { content: [{ type: "text", text: `Error: ${mcpToolName} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
+    }
+    return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], ...(mcpToolStructured ? { structuredContent: result } : {}) };
   } catch (error) {
     return { content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true, ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {}) };
   }
