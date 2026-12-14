@@ -154,7 +154,7 @@ dependencies:
     features: ["serde"]
 ```
 
-Always quote version strings (e.g. `"0.4"`, `"0.10"`). Unquoted numeric YAML versions are refused because YAML parses floats and drops trailing zeros (`0.10` becomes `0.1`).
+Always quote minor/patch version strings (e.g. `"0.4"`, `"0.10"`). Integer versions (e.g. `serde: 1`) are accepted as `"1"`, while unquoted float versions are refused because YAML drops trailing zeros (`0.10` becomes `0.1`).
 
 ## CLI flags, `input:` schema, and pipeline mode
 
