@@ -48,6 +48,7 @@ queries:
   - "entry: program"
   - "run prints lines complains exit post status send"
   - "tools call returns structured fails"
+  - "includes partial match returns ignore time"
   - "server port args <tmp>"
   - "fnet play --no-build"
   - "end to end test of a form flow"
@@ -166,6 +167,7 @@ either.
 | `browser: back` | the back of the browser (or `forward`), as a person presses it |
 | `kept: [C-0001/report.json]` | what the server of the project wrote into the folder it was given (see below): the files, by their path in it |
 | `returns: { name: Ada }` | with `entry: library`: what the flow returned (with `entry: mcp`: what the last call gave) |
+| `includes: { name: Ada }` | part of it, wherever `returns:` is a step: an object holds the keys it names (others, such as a time or an id, may be there too), a list holds as many items as it names, each holding its own, any other value is equal (since 1.46.0, `mcp/18.yml`) |
 | `call: quote` with `with: { items: [tea] }` | with `entry: library`: runs a flow of the file by its name, as a program that imports the package does (`engine.flow("quote").run(...)`); `returns:` then says what it gave |
 | `fails: The counter does not sell soup.` | with `entry: library`: the message the flow failed with (the flow of the last `call:`, or `main` when the list has none) |
 | `error: { name: drink.unknown, code: NOT_ON_MENU }` | with `entry: library`: what that error says of itself besides its message: its `name` (when not the plain `Error`), `code` and `status`, all of them; `error: null` when it says nothing (since 1.38.0, `try/11.yml`) |
@@ -226,6 +228,7 @@ $play:
 | `reported: [...]` | the steps the tool reported as progress during the last call, in order (with a 2025 client also the ones after a cancel) |
 | `pause: 2000` | waits so many milliseconds: time for the server, to see that no step starts after a cancel |
 | `returns: <value>` | what the last call gave: its text, read as JSON |
+| `includes: <value>` | part of what the last call gave: the keys an object names, the items of a list one by one; for a value with a time or a random id in it (since 1.46.0, `mcp/18.yml`) |
 | `structured: <value>` | what the last call gave as structured content |
 | `fails: "Error: ..."` | the last call ended with an error, and its text is this |
 | `error: { name: ..., code: ..., status: ... }` | what the failure of the last call says of itself (`ai.flownet/error` in the `_meta` of the result), all of it; `error: null` when it says nothing (`mcp/16.yml`) |
@@ -234,6 +237,7 @@ $play:
 | `templates: [...]` | the URI templates `resources/templates/list` gives, in order (quote one with braces: `["cafe://orders/{id}"]`) |
 | `read: <uri>` | reads the resource; `answers:` on it answers its questions, and `asked:` after it says what it asked |
 | `returns: <value>` after a `read` | the content of the resource: its text, read as JSON |
+| `includes: <value>` after a `read` | part of the content of the resource, as above |
 | `mimeType: <type>` | the mimeType of the content of the resource read last |
 | `missing: true` | no resource has the URI read last (`Resource not found`) |
 | `prompts: [...]` | the names `prompts/list` gives, in order |
@@ -252,7 +256,9 @@ as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinne
 revision, so a server that does not offer it differs instead of falling back). `protocol:
 2026-07-28` (or a 2025 revision) on the list plays one. `transport: http` with `port:`
 (8791 when not given) starts the program with `--mcp-transport http` on `127.0.0.1` and talks
-to its endpoint, in both revisions.
+to its endpoint, in both revisions. Both servers get the environment of `fnet play`, so a
+server that reads a variable of its own (`AGENT_BOARD_DIR=/tmp/board fnet play`) runs the same
+in both (since 1.46.0; before, the 2026-07-28 server got only the SDK's default variables).
 
 A call may take ten seconds; `timeout:` on the list, or on a `call` step, gives it more
 (in seconds). At the end the list checks that the server wrote only MCP messages on its
@@ -343,6 +349,7 @@ $play:
 | `request: { method, path, body, headers }` | any other request |
 | `status: 200` | the status of the last answer |
 | `returns: <value>` | the body of the last answer (or the last message of the socket), read as JSON when it is JSON |
+| `includes: <value>` | part of it, as with `entry: mcp` |
 | `secret: ...` on the list | `webhook`: the program is started with this secret, and every body is signed with it as a sender signs it |
 | `signature: ...` on a `post` step | `webhook`: sends this signature in place of the right one; `none` sends none |
 | `send: <message>` | `websocket`: sends one message and waits for the next one the server sends |
