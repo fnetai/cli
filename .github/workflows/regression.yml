@@ -85,7 +85,7 @@ jobs:
     # so real node packages of fnetai, pinned to a commit, are built with both CLIs and compared
     # (.github/scripts/compare-generated-packages.sh). The node runtime is deprecated (#196): a
     # change to the builder must leave its output exactly as it was.
-    name: node runtime code against main
+    name: node packages against main
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
