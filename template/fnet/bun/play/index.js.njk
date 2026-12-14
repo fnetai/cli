@@ -186,6 +186,21 @@ import { tmpdir } from 'node:os';
 import { resolve, join, relative, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+
+// returns: says the whole value; includes: says part of it. An object holds the keys it names
+// (others may be there too, such as a time), a list holds as many items as it names, each
+// holding its own, and any other value is equal.
+function holdsPart(value, part) {
+  if (Array.isArray(part)) return Array.isArray(value) && value.length === part.length && part.every((one, i) => holdsPart(value[i], one));
+  if (part !== null && typeof part === 'object') {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      && Object.keys(part).every((key) => Object.hasOwn(value, key) && holdsPart(value[key], part[key]));
+  }
+  return isDeepStrictEqual(value, part);
+}
+const isValueStep = (step) => 'returns' in step || 'includes' in step;
+const valueHolds = (step, value) => ('returns' in step ? isDeepStrictEqual(value, step.returns) : holdsPart(value, step.includes));
+const valueLine = (step) => ('returns' in step ? `returns: ${JSON.stringify(step.returns)}` : `includes: ${JSON.stringify(step.includes)}`);
 import { createHmac } from 'node:crypto';
 
 const self = fileURLToPath(import.meta.url);
@@ -394,7 +409,9 @@ if (play.entry === 'mcp') {
       const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
       client = new Client({ name: 'fnet-play', version: '1' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: version } } });
       client.setRequestHandler('elicitation/create', async (request) => answerQuestion(request.params));
-      const transport = new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], stderr: 'inherit' });
+      // env: the server gets this process's environment, as the 2025 session's spawn gives it;
+      // without it the SDK passes only a few variables (HOME, PATH, ...) and drops the rest.
+      const transport = new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], env: process.env, stderr: 'inherit' });
       await client.connect(transport);
       hearProgress(transport);
       hearResources(client);
@@ -611,16 +628,16 @@ if (play.entry === 'mcp') {
         const line = `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}${cancelAfter !== undefined ? `, cancelled after ${cancelAfter} ms` : ''}`;
         if (cancelAfter !== undefined) report(answer.cancelled === true, line, answer.error ? `the server refused it: ${answer.error.message}` : 'the call ended before it was cancelled');
         else report(!answer.error, line, `the server refused it: ${answer.error?.message}`);
-      } else if ('returns' in step && last?.read) {
+      } else if (isValueStep(step) && last?.read) {
         // The content of the resource read last: a text, read as JSON when it is JSON.
         const content = last.result?.contents?.[0];
         const value = content ? (content.text !== undefined ? valueOf(content.text) : content.blob) : undefined;
-        report(!last.error && isDeepStrictEqual(value, step.returns), `returns: ${JSON.stringify(step.returns)}`,
+        report(!last.error && valueHolds(step, value), valueLine(step),
           last.error ? `the read was refused: ${last.error.message}` : `the resource gave: ${JSON.stringify(value)}`);
-      } else if ('returns' in step) {
+      } else if (isValueStep(step)) {
         const result = last?.result;
         const value = result && !result.isError ? valueOf(textOf(result)) : undefined;
-        report(!!result && !result.isError && isDeepStrictEqual(value, step.returns), `returns: ${JSON.stringify(step.returns)}`,
+        report(!!result && !result.isError && valueHolds(step, value), valueLine(step),
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the call gave: ${JSON.stringify(value)}`)));
       } else if ('structured' in step) {
         const result = last?.result;
@@ -660,7 +677,7 @@ if (play.entry === 'mcp') {
         report(!!result && result.isError === true && isDeepStrictEqual(facts, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
           !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the failure says of itself: ${JSON.stringify(facts)}` : `the call did not fail; it gave: ${textOf(result)}`)));
       } else {
-        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, structured, fails, error, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete, values, subscribe, updated, listChanged or write');
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, includes, structured, fails, error, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete, values, subscribe, updated, listChanged or write');
       }
     }
 
@@ -806,13 +823,13 @@ if (play.entry === 'program') {
       await until(() => heard.length > before, listTimeout * 1000);
       said = heard.length > before ? heard[heard.length - 1] : null;
       report(said !== null, `send: ${JSON.stringify(step.send)}`, `the program had said nothing after ${listTimeout} s`);
-    } else if ('returns' in step) {
+    } else if (isValueStep(step)) {
       // What the last request or message gave, read as JSON.
       const text = mode === 'websocket' ? said : answer?.text;
       const value = typeof text === 'string' ? valueOf(text) : undefined;
-      report(typeof text === 'string' && isDeepStrictEqual(value, step.returns), `returns: ${JSON.stringify(step.returns)}`, typeof text === 'string' ? `it gave: ${JSON.stringify(value)}` : 'nothing was asked');
+      report(typeof text === 'string' && valueHolds(step, value), valueLine(step), typeof text === 'string' ? `it gave: ${JSON.stringify(value)}` : 'nothing was asked');
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: program: run (with input), prints, lines, complains, exit; with mode: http or webhook: post, request, status, returns; with mode: websocket: send, returns');
+      report(false, JSON.stringify(step), 'not a play step of entry: program: run (with input), prints, lines, complains, exit; with mode: http or webhook: post, request, status, returns, includes; with mode: websocket: send, returns, includes');
     }
   }
 
@@ -1062,12 +1079,12 @@ if (play.entry === 'host') {
       const said = Object.keys(facts).length > 0 ? facts : null;
       report(hasFailed && isDeepStrictEqual(said, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
         hasFailed ? `the error says of itself: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
-    } else if ('returns' in step) {
+    } else if (isValueStep(step)) {
       await until(() => hasReturned || hasFailed);
-      report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
+      report(hasReturned && valueHolds(step, returned), valueLine(step),
         hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with:, and request: or trigger:), returns, fails or error');
+      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with:, and request: or trigger:), returns, includes, fails or error');
     }
   }
 
@@ -1330,12 +1347,12 @@ for (const step of play.steps) {
     const said = Object.keys(facts).length > 0 ? facts : null;
     report(hasFailed && isDeepStrictEqual(said, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
       hasFailed ? `the error says of itself: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
-  } else if ('returns' in step) {
+  } else if (isValueStep(step)) {
     await until(() => hasReturned || hasFailed);
-    report(hasReturned && isDeepStrictEqual(returned, step.returns), `returns: ${JSON.stringify(step.returns)}`,
+    report(hasReturned && valueHolds(step, returned), valueLine(step),
       hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
   } else {
-    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser, kept, call, fails, error or returns');
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser, kept, call, fails, error, returns or includes');
   }
 }
 

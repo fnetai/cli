@@ -1,0 +1,56 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - play
+    - includes
+    - returns
+  queries:
+    - How do I check only part of what a tool returned in a play list?
+    - How does a play step ignore a time or an id that changes on every run?
+    - What is the difference between returns and includes in fnet play?
+  notes:
+    - |
+      returns: says the whole value a call gave. includes: says part of it: an
+      object holds the keys it names, and may hold others, such as the time an
+      order was taken; a list holds as many items as it names, each holding
+      its own; any other value is equal. So a value that changes on every run
+      (a time, a random id) is left out, and the rest is still checked.
+    - |
+      includes: is a step wherever returns: is one: after a call or a read of
+      entry: mcp, after a request of entry: program, and after a call of entry:
+      library or entry: host.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [order, orders]
+    - call: order
+      with: { item: latte }
+    - includes: { item: latte, price: 4.5 }
+    - call: orders
+      with: { items: [latte, tea] }
+    - includes:
+        - { item: latte }
+        - { item: tea, price: 2.5 }
+
+main:
+  steps:
+    - hello:
+        return: The café counter takes orders; ask it through its MCP server (fnet cli --cli-mode mcp).
+
+order:
+  tool: Takes an order and says when it was taken.
+  params:
+    - item
+  steps:
+    - taken:
+        return: "e::({ item: v.item, price: { latte: 4.5, tea: 2.5 }[v.item], at: new Date().toISOString() })"
+
+orders:
+  tool: Takes several orders at once and says when each was taken.
+  params:
+    - items
+  steps:
+    - taken:
+        return: "e::v.items.map((item) => ({ item, price: { latte: 4.5, tea: 2.5 }[item], at: new Date().toISOString() }))"
