@@ -83,7 +83,14 @@ export default async function initFeatures(apiContext) {
   }
 
   if (atom.type === 'workflow.lib') {
-    const srcEntry = findEntryFile({ dir: path.resolve(projectDir, './src') });
+    let srcEntry;
+    if (context.project?.entryPath && fs.existsSync(context.project.entryPath)) {
+      const file = context.project.entryPath;
+      const ext = path.extname(file);
+      srcEntry = { file, ext, ts: ext === '.ts' || ext === '.tsx', name: path.basename(file, ext) };
+    } else {
+      srcEntry = findEntryFile({ dir: path.resolve(projectDir, './src') });
+    }
 
     if (srcEntry.file) {
       setProgress('Parsing src entry imports...');

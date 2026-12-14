@@ -1,4 +1,4 @@
-import Node from "../../../src/index.js";
+import Node from "{{ atom.relativePath or '../../../src/index.js' }}";
 
 const NAME = {{ atom.doc.name | dump | safe }};
 

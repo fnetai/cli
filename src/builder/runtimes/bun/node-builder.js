@@ -131,7 +131,7 @@ class NodeBuilder extends BuilderBase {
       atom.doc.dependencies = atom.doc.dependencies || [];
       atom.name = atom.doc.name;
 
-      const srcFilePath = path.resolve(this.context.projectSrcDir, `${'index'}.js`);
+      const srcFilePath = atom.entryPath || path.resolve(this.context.projectSrcDir, `${'index'}.js`);
       const parsedImports = await fnetParseImports({ file: srcFilePath, recursive: true });
       const dependencies = atom.doc.dependencies;
       const targetImports = parsedImports.all;
@@ -181,7 +181,7 @@ class NodeBuilder extends BuilderBase {
       const atomLib = atomLibRef.atom;
       const projectDir = this.context.projectDir;
       if (atomLib.protocol === 'src:') {
-        const srcFilePath = path.resolve(this.context.projectSrcDir, `${atomLib.fileName || atomLib.name}.js`);
+        const srcFilePath = atomLib.entryPath || path.resolve(this.context.projectSrcDir, `${atomLib.fileName || atomLib.name}.js`);
         const relativePath = path.relative(path.join(this.context.projectDir, 'src', 'default'), srcFilePath);
 
         if (!fs.existsSync(srcFilePath)) {

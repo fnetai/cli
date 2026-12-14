@@ -10,6 +10,7 @@ import chalk from 'chalk';
 import { compileBinary } from './compile.js';
 import { checkName, installBinary } from './install.js';
 import { confirmReplace } from '../../fbin-cli/install-cmd.js';
+import binSystem from '../bin-system.js';
 
 /**
  * @param {Object} context - the command's context (projectDir: the project's .workspace/)
@@ -39,6 +40,11 @@ export const installProject = async (context, argv) => {
   console.log(chalk.green(`Binary installed successfully: ${installed.path} (${installed.record.project}@${installed.record.version})`));
   if (installed.previous) {
     console.log(chalk.yellow('A program running the previous copy keeps it until it ends; restart its service to run this one (fservice restart).'));
+  }
+  if (!binSystem.checkIfInPath(binSystem.getBinDirectory())) {
+    console.log(chalk.yellow(`Bin directory is not in PATH. Run 'fbin path' to add it.`));
+  } else {
+    console.log(chalk.green(`You can now run '${installed.name}' from anywhere.`));
   }
   return installed;
 };

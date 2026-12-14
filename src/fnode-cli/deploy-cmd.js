@@ -20,11 +20,15 @@ const command = {
       .option('ftag', {
         type: 'array',
         describe: 'Tags for conditional configuration'
+      })
+      .option('entry', {
+        type: 'string',
+        describe: 'Path to entry source file'
       });
   },
   handler: async (argv) => {
     try {
-      const context = await createContext({ ...argv, mode: "all" });
+      const context = await createContext({ ...argv, mode: "all" }, { allowEntry: true });
       const builder = await RuntimeFactory.createBuilder(context);
       await builder.init();
       await builder.build();

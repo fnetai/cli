@@ -68,6 +68,7 @@ examples were run with the Flownet CLI 1.45.0, in projects made with `fnode crea
 | `which-runtimes-does-flownet-support.md` | node, bun, python |
 | `build-a-project-as-commonjs.md` | `project.format: cjs`: a CommonJS library and program, under node and bun |
 | `keep-a-javascript-and-a-python-core-in-one-node.md` | `src/index.js` and `src/index.py` in one node, switched by a tag |
+| `choose-the-entry-file-of-a-node.md` | `entry:` in `fnode.yml` and `--entry` on `fnode build` / `file` / `deploy` |
 
 ## The CLI
 

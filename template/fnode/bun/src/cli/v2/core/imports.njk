@@ -11,7 +11,7 @@ import { schema as inputSchema } from '../default/validate_input.js';
 {% if atom.doc.features.cli.extend===true %}
 import Node from '../../../cli/index.js';
 {% else %}
-import Node from '../../../src/index.js';
+import Node from '{{ atom.relativePath or '../../../src/index.js' }}';
 {% endif %}
 
 
