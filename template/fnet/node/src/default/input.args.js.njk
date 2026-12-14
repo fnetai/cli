@@ -54,6 +54,11 @@
     }
     {% endif %}
 
+    // The name and version the build gives the package (as package.json.njk writes them). A
+    // program compiled into one executable has no package.json beside its file, and says these
+    // (fnetai/cli#191; it said Unknown).
+    const builtPackage = {{ { name: (atom.doc['npm::name'] or atom.doc['name'] or atom['id']), version: (atom.doc['npm::version'] or '0.1.0') } | dump | safe }};
+
     const packageCallback = async () => {
       const { default: url } = await import("node:url");
       const { default: path } = await import("node:path");
@@ -64,10 +69,7 @@
         currentDir = path.dirname(currentDir);
         firstPackageJson = path.join(currentDir, "package.json");
       }
-      if (!fs.existsSync(firstPackageJson)) return {
-        name: "Unknown",
-        version: "Unknown"
-      }
+      if (!fs.existsSync(firstPackageJson)) return builtPackage;
       else return await JSON.parse(fs.readFileSync(firstPackageJson, "utf8"));
     };
 

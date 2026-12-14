@@ -138,9 +138,10 @@ of the CLI's own `entitlements.plist`.
 The name and version are those of the package.json of the folder compiled in: a Flownet
 project compiles in its `.workspace/`, whose package.json carries the project's name and the
 version its program reports with `--version` when it runs from there (`fnode cli --version`).
-A compiled program itself says `Unknown` today: it looks for a package.json beside its own
-file, and inside the executable there is none (fnetai/cli#191). The record does not depend on
-it.
+A compiled program has no package.json beside its file; since 1.45.0 it says the name and
+version its build was given (`npm::name`/`name`, `npm::version` or `0.1.0`), the same as
+`fnode cli --version`. Up to 1.44.0 it said `Unknown` (fnetai/cli#191). The record does not
+depend on it.
 
 ## Installing
 
@@ -238,7 +239,7 @@ The commands, their options and the registry's shape are the same.
 | `--target linux|macos|windows` was passed to Bun, which refused it (`Invalid Argument ''`) | real targets; those three mean this architecture |
 | no source map: a crash pointed into the minified bundle | an embedded source map |
 | `--minify`/`--no-minify` | Bun always minifies; the option is accepted |
-| the version was always `0.0.0`: `install` ran `require()` in an ES module under Node, which threw, and the error was caught; the binary it would have asked says `Unknown` anyway (fnetai/cli#191) | the version and project from the compile record |
+| the version was always `0.0.0`: `install` ran `require()` in an ES module under Node, which threw, and the error was caught; the binary it would have asked said `Unknown` anyway (fnetai/cli#191, fixed in 1.45.0) | the version and project from the compile record |
 | `project` was the folder the command ran in (`.workspace`) | the project's name |
 | an installed binary was written in place | written beside and renamed |
 | `~/.fnet/bin-registry.json` was loaded by every command and used by none | not read |
