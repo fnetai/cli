@@ -121,6 +121,47 @@ test::fnode::python:
     - frun test::fnode::python::cli
     - frun test::fnode::python::cleanup
 
+# fnode-rust
+test::fnode::rust::create:
+  description: Test fnode project creation with rust runtime
+  usage: frun test::fnode::rust::create
+  steps:
+    - mkdir -p .tests && rm -rf .tests/fnode-rust
+    - wdir: .tests
+      steps:
+        - fnode create --name fnode-rust --runtime rust --no-vscode --no-git
+
+test::fnode::rust::build:
+  description: Test fnode project build with rust runtime
+  usage: frun test::fnode::rust::build
+  steps:
+    - wdir: .tests/fnode-rust
+      steps:
+        - fnode build
+
+test::fnode::rust::cli:
+  description: Test fnode project CLI with rust runtime
+  usage: frun test::fnode::rust::cli
+  steps:
+    - wdir: .tests/fnode-rust
+      steps:
+        - fnode cli --name Ada --stdout-format json
+
+test::fnode::rust::cleanup:
+  description: Test fnode project cleanup with rust runtime
+  usage: frun test::fnode::rust::cleanup
+  steps:
+    - rm -rf .tests/fnode-rust
+
+test::fnode::rust:
+  description: Test full fnode project lifecycle with rust runtime
+  usage: frun test::fnode::rust
+  steps:
+    - frun test::fnode::rust::create
+    - frun test::fnode::rust::build
+    - frun test::fnode::rust::cli
+    - frun test::fnode::rust::cleanup
+
 # fnet-bun
 test::fnet::bun::create:
   description: Test fnet project creation with bun runtime
@@ -218,6 +259,7 @@ test::fnode:
     - frun test::fnode::bun
     - frun test::fnode::node
     - frun test::fnode::python
+    - frun test::fnode::rust
 
 test:
   description: Test full fnet and fnode project lifecycle for all runtimes

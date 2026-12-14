@@ -1,0 +1,171 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import which from '../../../common/which.js';
+import { sha256 } from '../../../../utils/fbin/compile.js';
+
+const runProcess = (cmd, args, { cwd, inherit = false, streamStderr = false } = {}) =>
+  new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    const stdio = inherit
+      ? 'inherit'
+      : streamStderr
+        ? ['ignore', 'pipe', 'inherit']
+        : ['ignore', 'pipe', 'pipe'];
+    const child = spawn(cmd, args, {
+      cwd,
+      stdio,
+      shell: false,
+      windowsHide: true
+    });
+    child.stdout?.on('data', (chunk) => { stdout += chunk; });
+    child.stderr?.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
+    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+  });
+
+async function getRustcVersion(cwd) {
+  const res = await runProcess('rustc', ['--version'], { cwd });
+  return res.code === 0 ? res.stdout.trim() : null;
+}
+
+async function getHostTarget(cwd) {
+  const res = await runProcess('rustc', ['-vV'], { cwd });
+  if (res.code !== 0) return `${process.platform}-${process.arch}`;
+  const hostLine = res.stdout.split('\n').find(line => line.startsWith('host:'));
+  return hostLine ? hostLine.slice('host:'.length).trim() : `${process.platform}-${process.arch}`;
+}
+
+/**
+ * Extract the compiled binary path for `binName` from Cargo's JSON message stream.
+ * Works regardless of `CARGO_TARGET_DIR`, `.cargo/config.toml` `target-dir`, or custom profiles,
+ * ensuring a stale binary in `.workspace/target/` is never staged.
+ */
+function findBuiltExecutable(cargoJsonStdout, binName) {
+  let executable = null;
+  for (const line of cargoJsonStdout.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    try {
+      const msg = JSON.parse(trimmed);
+      if (
+        msg.reason === 'compiler-artifact' &&
+        Array.isArray(msg.target?.kind) &&
+        msg.target.kind.includes('bin') &&
+        msg.target.name === binName &&
+        typeof msg.executable === 'string' &&
+        msg.executable.length > 0
+      ) {
+        executable = msg.executable;
+      }
+    } catch {
+      // Ignore non-JSON lines if any.
+    }
+  }
+  return executable;
+}
+
+/**
+ * Compile a Rust workspace with Cargo and stage the CLI executable (plus its `.fbin.json`
+ * sidecar record) into `<workspaceDir>/.bin/`.
+ */
+export async function buildRustBinary({
+  workspaceDir,
+  binName,
+  profile = 'release',
+  projectName,
+  projectVersion = '0.1.0',
+  projectDir,
+  entry,
+  cliEnabled = true,
+  inherit = true
+}) {
+  if (!which('cargo')) {
+    throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
+  }
+
+  const cargoArgs = ['build', '--message-format=json-render-diagnostics'];
+  if (profile === 'release') {
+    cargoArgs.push('--release');
+  } else if (profile && profile !== 'debug' && profile !== 'dev') {
+    cargoArgs.push('--profile', profile);
+  }
+
+  const res = await runProcess('cargo', cargoArgs, {
+    cwd: workspaceDir,
+    inherit: false,
+    streamStderr: inherit
+  });
+  if (res.code !== 0) {
+    const detail = res.stderr ? `\n${res.stderr.trim()}` : '';
+    throw new Error(`cargo build failed with exit code ${res.code}.${detail}`);
+  }
+
+  if (!cliEnabled || !binName) return null;
+
+  const builtPath = findBuiltExecutable(res.stdout, binName);
+  if (!builtPath || !fs.existsSync(builtPath)) {
+    throw new Error(`Cargo succeeded but produced no binary named '${binName}'.`);
+  }
+
+  const binDir = path.join(workspaceDir, '.bin');
+  fs.mkdirSync(binDir, { recursive: true });
+
+  const exeExt = process.platform === 'win32' ? '.exe' : '';
+  const stagedPath = path.join(binDir, `${binName}${exeExt}`);
+  // Write to temp file and rename so a previously running binary is never overwritten in place.
+  const tmpPath = path.join(binDir, `.${binName}.${Date.now()}.tmp`);
+  fs.copyFileSync(builtPath, tmpPath);
+  if (process.platform !== 'win32') fs.chmodSync(tmpPath, 0o755);
+  fs.renameSync(tmpPath, stagedPath);
+
+  const [hash, rustcVersion, hostTarget] = await Promise.all([
+    sha256(stagedPath),
+    getRustcVersion(workspaceDir),
+    getHostTarget(workspaceDir)
+  ]);
+
+  const stat = fs.statSync(stagedPath);
+  const record = {
+    written: 'fnode build (rust)',
+    name: projectName || binName,
+    version: projectVersion,
+    project: projectName || binName,
+    projectDir: projectDir || path.dirname(workspaceDir),
+    entry: entry || null,
+    target: hostTarget,
+    host: true,
+    rustc: rustcVersion,
+    cli: process.env.FNET_CLI_VERSION ?? null,
+    size: stat.size,
+    sha256: hash,
+    builtAt: new Date().toISOString()
+  };
+
+  fs.writeFileSync(`${stagedPath}.fbin.json`, `${JSON.stringify(record, null, 2)}\n`);
+  return { file: stagedPath, record };
+}
+
+export default async function runCargoBuild({ atom, context, setProgress }) {
+  const rust = atom.doc.features.rust;
+  const cliEnabled = atom.doc.features?.cli?.enabled === true;
+
+  await setProgress({ message: `Building Rust crate (${rust.profile})...` });
+
+  const staged = await buildRustBinary({
+    workspaceDir: context.projectDir,
+    binName: rust.binName,
+    profile: rust.profile,
+    projectName: atom.doc.name || rust.crateName,
+    projectVersion: rust.version,
+    projectDir: context.project?.projectDir,
+    entry: atom.coreFilePath,
+    cliEnabled,
+    inherit: true
+  });
+
+  if (staged) {
+    await setProgress({ message: `Rust binary ready: ${path.relative(context.projectDir, staged.file)}` });
+  }
+}

@@ -65,10 +65,11 @@ examples were run with the Flownet CLI 1.46.0, in projects made with `fnode crea
 | `what-is-a-node.md` | one function as a project |
 | `what-is-a-flow.md` | steps in YAML |
 | `node-or-flow-which-one-do-i-make.md` | choosing between the two |
-| `which-runtimes-does-flownet-support.md` | node, bun, python |
+| `which-runtimes-does-flownet-support.md` | node, bun, python, rust |
 | `build-a-project-as-commonjs.md` | `project.format: cjs`: a CommonJS library and program, under node and bun |
 | `keep-a-javascript-and-a-python-core-in-one-node.md` | `src/index.js` and `src/index.py` in one node, switched by a tag |
 | `choose-the-entry-file-of-a-node.md` | `entry:` in `fnode.yml` and `--entry` on `fnode build` / `file` / `deploy` |
+| `what-is-fnode-reference.md` | the reference `fnode` project exercising bun, python, rust and runtime switching |
 
 ## The CLI
 
@@ -174,6 +175,7 @@ questions the short documents do not answer yet.
 | `reference/fbin.md` | `fbin`: compiling with Bun (targets, the embedded source map, bytecode, the `.env` a compiled program loads, assets, Windows metadata, the macOS signature), the record beside a binary, installing over a running copy, the registry and `fbin list`, the PATH on each system, `fnode install`, what changed, symptoms |
 | `reference/program.md` | the command line program of a project and its modes: with arguments (exit codes, `--stdout-format`), `pipeline`, `http`, `webhook`, `websocket`, `--cli-port` and `--cli-host`, what these servers are not, playing them (`entry: program`) |
 | `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
+| `reference/rust.md` | the Rust runtime of `fnode`: typed vs `Value` Core, `FlowError`, auto-detected `async`/`tokio`, Cargo `dependencies:`, CLI flags & `input:` schema & `--cli-mode pipeline`, `fnode cargo`, `fnode install`/`fbin`, custom profiles |
 
 ## Writing knowledge for Flownet
 

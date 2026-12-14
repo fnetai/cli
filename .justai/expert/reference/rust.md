@@ -1,0 +1,196 @@
+---
+tags:
+  - flownet
+  - rust
+  - runtime
+  - fnode
+  - cargo
+  - fbin
+  - reference
+
+summary: |
+  The reference for the Rust runtime of `fnode` (`features.runtime.type: rust`): how a Rust
+  Core is written (typed `serde` `Input`/`Output` structs or dynamic `serde_json::Value`),
+  structured errors (`FlowError`), async detection (`tokio`), Cargo crate dependencies in
+  `fnode.yml`, CLI flags, `input:` schema typing, `--cli-mode pipeline`, `fnode cargo`,
+  `fnode install` / `fbin`, custom profiles, and why `fnet` refuses `runtime.type: rust`.
+
+queries:
+  # Questions
+  - "How do I create a Flownet node in Rust?"
+  - "What does a Rust Core look like in Flownet?"
+  - "Can a Rust node use typed serde structs or serde_json::Value?"
+  - "How do I add Cargo crate dependencies to a Rust node?"
+  - "How do I write an async Rust node in Flownet?"
+  - "How do I return a structured error from a Rust node?"
+  - "How do I run cargo inside a Flownet Rust project?"
+  - "How do I install a Rust node as a binary with fnode install?"
+  - "Can I build a flow project with runtime rust?"
+  - "How does --cli-mode pipeline work on a Rust node?"
+
+  # Noun/keyword phrases
+  - "fnode create --runtime rust"
+  - "Rust runtime reference"
+  - "FlowError in Rust"
+  - "fnode cargo"
+  - "features.runtime.type: rust"
+  - "features.runtime.profile"
+  - "features.runtime.async"
+  - "src/index.rs"
+
+  # Imperative/task forms
+  - "Write a typed Rust node in Flownet"
+  - "Write a dynamic JSON Rust node in Flownet"
+  - "Add a Cargo crate dependency in fnode.yml"
+  - "Compile and install a Rust node with fbin"
+---
+
+# The Rust runtime (`fnode --runtime rust`)
+
+The Rust runtime lets you write a node's **Core** in Rust (`src/index.rs`, or another file named with `entry:` / `--entry`), while Flownet generates the **Layers** around it under `.workspace/`: `Cargo.toml`, `src/lib.rs`, `src/bin/cli.rs`, `package.json`, and an `fbin`-ready binary in `.workspace/.bin/`.
+
+The Rust runtime is for **`fnode`** projects. Flow projects (`fnet`) explicitly refuse `runtime.type: rust` because Flownet keeps each project's build/call chain strictly inside one runtime.
+
+## Create and run a Rust node
+
+```bash
+fnode create --name hello-rs --runtime rust
+cd hello-rs
+fnode cli --name Ada --stdout-format json
+```
+
+`fnode create` writes `fnode.yml` with `s::runtime.type: rust`, scaffolds `src/index.rs`, and builds a release binary.
+
+## Writing the Core (`src/index.rs`)
+
+The generated `src/lib.rs` includes your Core via `#[path = "..."] pub mod core;`, so Rust compiler diagnostics point directly at your source file and sibling modules placed next to it resolve naturally.
+
+Your Core must expose one function:
+
+```rust
+pub fn default(input: I) -> Result<O, E>
+// or
+pub async fn default(input: I) -> Result<O, E>
+```
+
+where `I: serde::de::DeserializeOwned`, `O: serde::Serialize`, and `E: Into<Box<dyn std::error::Error>>`. The generated `lib.rs` wraps `core::default` in a uniform `call(serde_json::Value) -> Result<serde_json::Value, Box<dyn Error>>` adapter, so **both typed structs and dynamic `Value` work with the same Layers**:
+
+### Typed Core (recommended)
+
+```rust
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+pub struct Input {
+    #[serde(default = "default_name")]
+    pub name: String,
+}
+
+fn default_name() -> String {
+    "world".to_string()
+}
+
+#[derive(Serialize)]
+pub struct Output {
+    pub message: String,
+}
+
+pub fn default(input: Input) -> Result<Output, Box<dyn std::error::Error>> {
+    Ok(Output {
+        message: format!("Hello, {}!", input.name),
+    })
+}
+```
+
+### Dynamic JSON Core (`serde_json::Value`)
+
+```rust
+use serde_json::{json, Value};
+
+pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    let name = input.get("name").and_then(Value::as_str).unwrap_or("world");
+    Ok(json!({ "message": format!("Hello, {name}!") }))
+}
+```
+
+## Structured errors (`FlowError`)
+
+The generated crate root provides `crate::FlowError` with optional `name`, `code`, and `status` fields for Rust library callers:
+
+```rust
+use crate::FlowError;
+
+pub fn default(input: Input) -> Result<Output, FlowError> {
+    if input.item == "matcha" {
+        return Err(FlowError::new("The counter has no matcha")
+            .with_name("item.unknown")
+            .with_code("NOT_ON_MENU")
+            .with_status(404));
+    }
+    Ok(Output { item: input.item })
+}
+```
+
+When the CLI receives an `Err`, it writes `Error: <message>` to stderr and exits with code `1` (`name`, `code`, and `status` are carried on the Rust `FlowError` value for library callers and are not printed by the CLI).
+
+## Async Cores (`tokio`)
+
+If your Core declares a top-level `pub async fn default`, Flownet automatically detects it (ignoring comments, string/char literals, and nested `impl` blocks), adds `tokio = { version = "1", features = ["rt-multi-thread", "macros"] }` to `Cargo.toml`, and generates an async `call` and `#[tokio::main]` CLI entry. Sync Cores pull no async runtime.
+
+You can override detection explicitly with `features.runtime.async: true` or `false`.
+
+## Cargo crate dependencies (`dependencies:`)
+
+Declare external crates in `fnode.yml` as a map (or list of `{ package, version, features }` objects). `serde` (with `derive`) and `serde_json` are always included and merged cleanly if you customize them:
+
+```yaml
+name: hex-node
+features:
+  s::runtime.type: rust
+dependencies:
+  hex: "0.4"
+  chrono:
+    version: "0.4"
+    features: ["serde"]
+```
+
+Always quote version strings (e.g. `"0.4"`, `"0.10"`). Unquoted numeric YAML versions are refused because YAML parses floats and drops trailing zeros (`0.10` becomes `0.1`).
+
+## CLI flags, `input:` schema, and pipeline mode
+
+The generated binary supports:
+
+- `--<key> <value>` and `--<key>=<value>`
+- `--flag` (`true`) and `--no-flag` (`false`)
+- Dot-nested keys (`--user.name Ada` → `{"user":{"name":"Ada"}}`). Note: a dotted flag `--a.b` replaces the whole `a` key from `--json` rather than deep-merging into it.
+- Repeated keys (`--items latte --items tea` → `{"items":["latte","tea"]}`)
+- `--json '<json-object>'` (merged with any additional flags at the top level)
+- `--stdout-format json` (compact single-line JSON, unlike Bun which indents it) or `pretty` (default)
+- `-V` / `--version` and `-h` / `--help`
+
+### Typing from `input:` schema
+
+When `fnode.yml` defines an `input:` JSON Schema, the CLI parses each flag according to its declared property type — for example, a `string` property always stays a string (`--name 007` → `"007"`, `--name true` → `"true"`), and an `integer` property parses directly as `i64`/`u64` without floating-point precision loss. Without an `input:` schema, the raw-string fallback retries all CLI flags as strings at once (so mixed typed structs like `{ name: String, count: i64 }` should declare `input:` to type each field individually). Unexpected positional arguments fail with an error rather than being ignored.
+
+### Pipeline mode (`--cli-mode pipeline`)
+
+In `default` mode the CLI never reads stdin, so it never blocks when invoked under a parent process with an open pipe. To process newline-delimited JSON from stdin, pass `--cli-mode pipeline`:
+
+```bash
+printf '{"name":"Ada"}\n{"name":"Grace"}\n' | fnode cli --cli-mode pipeline
+```
+
+## Profiles, `fnode cargo`, and `fnode install`
+
+- `fnode build` compiles the `release` profile by default (`fnode build --dev` or `fnode build:dev` compiles `debug`). A custom Cargo profile set in `features.runtime.profile` is passed via `--profile <name>` and must be defined in a project-root `.cargo/config.toml` (or in `Cargo.toml`).
+- Cargo's `--message-format=json-render-diagnostics` output is used to locate the compiled executable, so `CARGO_TARGET_DIR` and `.cargo/config.toml` `target-dir` work without staging stale binaries.
+- `.workspace/target/` and `.workspace/Cargo.lock` are preserved across builds and across Bun/Rust runtime switches.
+- Run Cargo directly inside `.workspace/` with `fnode cargo check`, `fnode cargo test`, etc.
+- `fnode install` always builds the `release` profile, writes its `<binary>.fbin.json` record (with `rustc`, `target`, `version`, and `sha256`), and installs it atomically into `~/.fnet/bin` via `fbin`.
+
+## Related
+
+- `which-runtimes-does-flownet-support.md`
+- `choose-the-entry-file-of-a-node.md`
+- `what-is-fnode-reference.md`
+- `reference/fbin.md`

@@ -2,7 +2,7 @@
  * Creates the builder of a project from its kind and runtime.
  *
  * kind     'fnode' (a node project, fnode.yml) or 'fnet' (a flow project, fnet.yml)
- * runtime  project.runtime.type: bun, node (deprecated, #196), python
+ * runtime  project.runtime.type: bun, node (deprecated, #196), python, rust
  *
  * Each runtime has its folder, src/builder/runtimes/<runtime>/, with node-builder.js (fnode)
  * and flow-builder.js (fnet) where it builds that kind, and api/ for steps only it has. What
@@ -14,6 +14,7 @@ const builders = {
     bun: () => import('./runtimes/bun/node-builder.js'),
     node: () => import('./runtimes/node/node-builder.js'),
     python: () => import('./runtimes/python/node-builder.js'),
+    rust: () => import('./runtimes/rust/node-builder.js'),
   },
   fnet: {
     bun: () => import('./runtimes/bun/flow-builder.js'),
@@ -49,7 +50,7 @@ class RuntimeFactory {
 
   /**
    * Load the builder class for a runtime and a kind of project.
-   * @param {string} runtimeType - Runtime type (bun, node, python)
+   * @param {string} runtimeType - Runtime type (bun, node, python, rust)
    * @param {'fnode'|'fnet'} [kind='fnode'] - The kind of project
    * @returns {Promise<Function>} Builder class
    */
@@ -57,6 +58,11 @@ class RuntimeFactory {
     const ofKind = Object.hasOwn(builders, kind) ? builders[kind] : undefined;
     if (!ofKind) throw new Error(`Unknown kind of project: ${kind}`);
     let runtime = String(runtimeType).toLowerCase();
+    // Rust enforces strict runtime isolation (#196): refuse flow projects explicitly rather than
+    // falling back to the JavaScript flow builder.
+    if (kind === 'fnet' && runtime === 'rust') {
+      throw new Error('The rust runtime does not support flow projects (fnet) yet; use fnode for Rust nodes.');
+    }
     // A flow project has always been built by the JavaScript flow builder whatever its
     // runtime.type said: as bun when it said bun, otherwise as node. That stays; a runtime that
     // builds flows its own way adds its flow-builder.js above.

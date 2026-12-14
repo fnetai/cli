@@ -90,6 +90,8 @@ async function loadProject({ tags, allowEntry = false, entryPath }) {
   // Set up runtime template
   if (features.runtime.type === 'python') {
     features.runtime.template = features.runtime.template || 'python';
+  } else if (features.runtime.type === 'rust') {
+    features.runtime.template = features.runtime.template || 'rust';
   } else if (features.runtime.type === 'bun') {
     features.runtime.template = features.runtime.template || 'node';
   } else {

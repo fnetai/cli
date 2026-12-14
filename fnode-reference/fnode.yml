@@ -1,0 +1,119 @@
+name: fnode-reference
+
+features:
+  s::runtime.type: rust
+  t::bun-01::s::runtime.type: bun
+  t::python-01::s::runtime.type: python
+
+# Entry selection per tag (like fnet-reference selects flows with t::<tag>::flows).
+# Default untagged entry keeps plain `fnode build` from scaffolding a stray src/index.rs.
+entry: ./src/rust/hello.rs
+t::bun-01::entry: ./src/bun/hello.js
+t::python-01::entry: ./src/python/hello.py
+
+t::rust-01::entry: ./src/rust/hello.rs
+t::rust-01::input:
+  type: object
+  properties:
+    name:
+      type: string
+t::rust-02::entry: ./src/rust/dynamic.rs
+t::rust-03::entry: ./src/rust/error.rs
+t::rust-04::entry: ./src/rust/async.rs
+t::rust-05::entry: ./src/rust/deps.rs
+t::rust-05::dependencies:
+  hex: "0.4"
+
+commands:
+  bun-01:
+    description: Reference Core in Bun
+    usage: frun bun-01
+    steps:
+      - fnode build --ftag bun-01
+      - fnode cli --name Ada
+
+  python-01:
+    description: Reference Core in Python
+    usage: frun python-01
+    steps:
+      - fnode build --ftag python-01
+      - fnode cli --name Ada
+
+  rust-01:
+    description: Typed serde Input/Output Rust Core with input schema
+    usage: frun rust-01
+    steps:
+      - fnode build --ftag rust-01 --dev
+      - fnode cli --name Ada --stdout-format json
+      - fnode cli --name 007 --stdout-format json
+      - fnode cli --name true --stdout-format json
+
+  rust-02:
+    description: Dynamic serde_json::Value Rust Core
+    usage: frun rust-02
+    steps:
+      - fnode build --ftag rust-02 --dev
+      - fnode cli --items latte --items tea --stdout-format json
+
+  rust-03:
+    description: Structured FlowError in Rust Core (success + error path)
+    usage: frun rust-03
+    steps:
+      - fnode build --ftag rust-03 --dev
+      - fnode cli --item latte --stdout-format json
+      - sh -c 'out=$(fnode cli --item matcha --stdout-format json 2>&1) && exit 1 || echo "$out" | grep -q "The counter has no matcha"'
+
+  rust-04:
+    description: Async Rust Core with auto-detected tokio
+    usage: frun rust-04
+    steps:
+      - fnode build --ftag rust-04 --dev
+      - fnode cli --name Ada --stdout-format json
+      - fnode cli --name 42 --stdout-format json
+
+  rust-05:
+    description: External Cargo crate declared in fnode.yml dependencies
+    usage: frun rust-05
+    steps:
+      - fnode build --ftag rust-05 --dev
+      - fnode cli --text flownet --stdout-format json
+
+  rust:
+    description: Run all Rust reference node examples
+    usage: frun rust
+    steps:
+      - frun rust-01
+      - frun rust-02
+      - frun rust-03
+      - frun rust-04
+      - frun rust-05
+
+  bun:
+    description: Run all Bun reference node examples
+    usage: frun bun
+    steps:
+      - frun bun-01
+
+  python:
+    description: Run all Python reference node examples
+    usage: frun python
+    steps:
+      - frun python-01
+
+  switch:
+    description: Verify switching between Bun and Rust in one workspace
+    usage: frun switch
+    steps:
+      - frun bun-01
+      - frun rust-01
+      - frun bun-01
+      - frun rust-02
+
+  all:
+    description: Run Bun, Python, Rust, and runtime-switch checks
+    usage: frun all
+    steps:
+      - frun bun
+      - frun python
+      - frun rust
+      - frun switch

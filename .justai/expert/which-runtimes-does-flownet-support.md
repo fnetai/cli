@@ -5,11 +5,12 @@ tags:
   - node
   - bun
   - python
+  - rust
 
 summary: |
-  A node project runs on `bun` (the default), `node` or `python`. A flow project runs on
-  `bun` (the default) or `node`. The runtime is chosen when the project is created and is
-  written in the project file.
+  A node project runs on `bun` (the default), `node` (deprecated), `python` or `rust`. A flow
+  project runs on `bun` (the default) or `node`. The runtime is chosen when the project is
+  created and is written in the project file.
 
 queries:
   # Questions
@@ -39,8 +40,8 @@ queries:
 
 | Project | Runtimes |
 | --- | --- |
-| node (`fnode`) | `bun` (default), `node`, `python` |
-| flow (`fnet`) | `bun` (default), `node` |
+| node (`fnode`) | `bun` (default), `node`, `python`, `rust` |
+| flow (`fnet`) | `bun` (default), `node` (`rust` is refused) |
 
 Bun is where Flownet goes: the node runtime (bundled with rollup) stays for the projects
 that have it and gets no new features. Choose another when you create the project:
@@ -117,3 +118,4 @@ to build at all (fnetai/cli#50).
 - `what-is-a-reference-core.md`
 - `what-is-the-project-file-fnode-yml-or-fnet-yml.md`
 - `create-your-first-node.md`
+- `reference/rust.md`
