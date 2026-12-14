@@ -93,9 +93,9 @@ jobs:
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
-      - uses: conda-incubator/setup-miniconda@v3
+      - uses: conda-incubator/setup-miniconda@v4
         with:
-          auto-activate-base: true
+          auto-activate: true
       - run: bun install --ignore-scripts
       - run: bun run build
       - name: Add CLI bin and conda to PATH
