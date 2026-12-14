@@ -27,8 +27,8 @@
    ============================================================================ #}
 
 if (cliMode === 'a2a') {
-  const port = Number(args['cli-port'] || args.cli_port || 3000);
-  const host = String(args['cli-host'] || args.cli_host || '0.0.0.0');
+  const port = Number(args['cli-port'] || args.cli_port{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %} || {{ atom.doc.features.cli.port }}{% endif %}{% endif %} || 3000);
+  const host = String(args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %} || '0.0.0.0');
   const basePath = {{ (atom.doc.features.cli.a2a.path or 'a2a') | dump | safe }};
   const endpoint = `/${basePath}`;
   const verbose = !!(args['cli-verbose'] || args.cli_verbose);

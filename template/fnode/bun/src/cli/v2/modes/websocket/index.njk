@@ -7,11 +7,11 @@
 
 if (cliMode === 'websocket') {
   // WebSocket mode code
-  const port = args['cli-port'] || args.cli_port || 3000;
+  const port = args['cli-port'] || args.cli_port{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %} || {{ atom.doc.features.cli.port }}{% endif %}{% endif %} || 3000;
   const heartbeat = args['ws-heartbeat'] || args.ws_heartbeat || 30000; // 30 seconds default
   
   // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
-  const host = args['cli-host'] || args.cli_host;
+  const host = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %};
   const wss = new WebSocketServer({ port, ...(host ? { host } : {}) });
   
   // Store active connections

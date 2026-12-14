@@ -5,7 +5,7 @@
    ============================================================================ #}
 
 if (cliMode === 'webhook') {
-  const port = args['cli-port'] || args.cli_port || 3000;
+  const port = args['cli-port'] || args.cli_port{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %} || {{ atom.doc.features.cli.port }}{% endif %}{% endif %} || 3000;
   const webhookPath = args['webhook-path'] || args.webhook_path || '/webhook';
   const webhookSecret = args['webhook-secret'] || args.webhook_secret || process.env.WEBHOOK_SECRET;
   const signatureHeader = args['webhook-signature-header'] || args.webhook_signature_header || 'x-hub-signature-256';
@@ -108,7 +108,7 @@ if (cliMode === 'webhook') {
   });
   
   // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
-  const host = args['cli-host'] || args.cli_host;
+  const host = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %};
   server.listen(port, ...(host ? [host] : []), () => {
     console.log(`Webhook server started on port ${port}`);
     console.log(`Webhook endpoint: ${webhookPath}`);
