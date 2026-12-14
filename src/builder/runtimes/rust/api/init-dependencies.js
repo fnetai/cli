@@ -1,12 +1,13 @@
 /**
- * Refuse unquoted numeric YAML versions (e.g. `itertools: 0.10` becomes float `0.1`,
- * losing trailing zeros and selecting the wrong crate release).
+ * Refuse unquoted non-integer YAML float versions (e.g. `itertools: 0.10` becomes float `0.1`,
+ * losing trailing zeros and selecting the wrong crate release). Integer versions (`serde: 1`)
+ * lose nothing and are accepted as `"1"`.
  */
-function assertStringVersion(name, value) {
-  if (typeof value === 'number') {
+function assertValidVersion(name, value) {
+  if (typeof value === 'number' && !Number.isInteger(value)) {
     throw new Error(
-      `Crate "${name}" has an unquoted numeric version (${value}) in fnode.yml. ` +
-      `Quote the version as a string (e.g. ${name}: "${value}") because YAML drops trailing zeros (0.10 -> 0.1).`
+      `Crate "${name}" has an unquoted float version (${value}) in fnode.yml. ` +
+      `Quote the version as you wrote it (e.g. ${name}: "0.10") because YAML drops trailing zeros.`
     );
   }
 }
@@ -15,15 +16,15 @@ function assertStringVersion(name, value) {
  * Format a single Cargo dependency value into a valid TOML inline value.
  */
 function formatCargoSpec(name, spec) {
-  assertStringVersion(name, spec);
-  if (typeof spec === 'string') {
-    return JSON.stringify(spec);
+  assertValidVersion(name, spec);
+  if (typeof spec === 'string' || typeof spec === 'number') {
+    return JSON.stringify(String(spec));
   }
   if (!spec || typeof spec !== 'object') {
     return JSON.stringify('*');
   }
 
-  assertStringVersion(name, spec.version);
+  assertValidVersion(name, spec.version);
   const fields = [];
   if (spec.version !== undefined) fields.push(`version = ${JSON.stringify(String(spec.version))}`);
   if (spec.package !== undefined) fields.push(`package = ${JSON.stringify(String(spec.package))}`);
@@ -53,13 +54,16 @@ function formatCargoSpec(name, spec) {
  */
 function mergeDep(name, base, override) {
   if (override === undefined || override === null) return base;
-  assertStringVersion(name, override);
-  if (typeof override === 'string') {
-    if (typeof base === 'string') return override;
-    return { ...base, version: override };
+  assertValidVersion(name, override);
+  if (typeof override === 'string' || typeof override === 'number') {
+    const version = String(override);
+    if (typeof base === 'string' || typeof base === 'number') return version;
+    return { ...base, version };
   }
-  assertStringVersion(name, override.version);
-  const baseObj = typeof base === 'string' ? { version: base } : { ...base };
+  assertValidVersion(name, override.version);
+  const baseObj = (typeof base === 'string' || typeof base === 'number')
+    ? { version: String(base) }
+    : { ...base };
   const mergedFeatures = Array.from(new Set([
     ...(Array.isArray(baseObj.features) ? baseObj.features : []),
     ...(Array.isArray(override.features) ? override.features : [])
@@ -100,17 +104,17 @@ export default async function initDependenciesRust(apiContext) {
       } else if (typeof entry === 'object' && entry.package) {
         const { package: name, repo, type, ...rest } = entry;
         if (repo && repo !== 'crates' && repo !== 'cargo') continue;
-        assertStringVersion(name, rest.version);
-        const spec = Object.keys(rest).length === 1 && typeof rest.version === 'string'
-          ? rest.version
+        assertValidVersion(name, rest.version);
+        const spec = Object.keys(rest).length === 1 && (typeof rest.version === 'string' || typeof rest.version === 'number')
+          ? String(rest.version)
           : rest;
         depMap.set(name, depMap.has(name) ? mergeDep(name, depMap.get(name), spec) : spec);
       }
     }
   } else if (rawDeps && typeof rawDeps === 'object') {
     for (const [name, spec] of Object.entries(rawDeps)) {
-      assertStringVersion(name, spec);
-      if (spec && typeof spec === 'object') assertStringVersion(name, spec.version);
+      assertValidVersion(name, spec);
+      if (spec && typeof spec === 'object') assertValidVersion(name, spec.version);
       depMap.set(name, depMap.has(name) ? mergeDep(name, depMap.get(name), spec) : spec);
     }
   }
