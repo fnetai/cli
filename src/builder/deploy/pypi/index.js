@@ -13,6 +13,14 @@ export default async function deployToPypi({
   yamlTarget
 }) {
 
+  const customEntry = atom?.entryPath || context?.project?.entryPath;
+  if (customEntry) {
+    throw new Error(
+      `The pypi target does not support custom entry files (entry: ${customEntry}). ` +
+      `Under Python, entry: / --entry applies to running the CLI from .workspace; remove it to deploy src/index.py to PyPI.`
+    );
+  }
+
   const deployerName = 'pypi';
 
   if (onProgress) await onProgress({ message: `Deploying it as ${deployerName} package.` });

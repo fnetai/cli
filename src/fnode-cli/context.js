@@ -19,7 +19,7 @@ import { loadTargets } from '../utils/project-targets.js';
 export async function createContext(argv, { allowEntry = false } = {}) {
   const tags = withSystemTags(argv.ftag);
   try {
-    const project = await loadProject({ tags, entryPath: allowEntry ? argv.entry : undefined });
+    const project = await loadProject({ tags, allowEntry, entryPath: allowEntry ? argv.entry : undefined });
     // The templates of a runtime are in template/fnode/<runtime>. The node runtime is deprecated
     // (#196): it borrows bun's templates (templateDir) and keeps in template/fnode/node only what
     // bun has not, rollup.config.mjs (runtimeTemplateDir). Removing node deletes that folder.
@@ -47,6 +47,9 @@ export async function createContext(argv, { allowEntry = false } = {}) {
       bpmn: argv.bpmn === true
     };
   } catch (error) {
+    if (error?.isEntryError) {
+      throw error;
+    }
     // If project loading fails, return a minimal context
     console.warn(`Warning: Could not load project: ${error.message}`);
     return {
@@ -64,7 +67,7 @@ export async function createContext(argv, { allowEntry = false } = {}) {
  * @param {Array} options.tags - Tags for conditional configuration
  * @returns {Promise<Object>} Project information
  */
-async function loadProject({ tags, entryPath }) {
+async function loadProject({ tags, allowEntry = false, entryPath }) {
   const projectFile = resolveProjectFile(process.cwd(), 'fnode');
   if (!projectFile) {
     throw new Error(`${getProjectFileName('fnode')} file not found in current directory.`);
@@ -93,13 +96,23 @@ async function loadProject({ tags, entryPath }) {
     features.runtime.template = features.runtime.template || 'node';
   }
 
-  // Optional entry override: --entry (build commands only) takes precedence over entry: in fnode.yml
-  const entrySpec = entryPath || parsed.entry;
+  // Optional entry override (build commands only): --entry takes precedence over entry: in fnode.yml
+  const entrySpec = allowEntry ? (entryPath || parsed.entry) : undefined;
   let resolvedEntryPath;
   if (entrySpec) {
     resolvedEntryPath = path.resolve(projectDir, entrySpec);
-    if (!fs.existsSync(resolvedEntryPath)) {
-      throw new Error(`Entry file not found: ${resolvedEntryPath}`);
+    let stat;
+    try {
+      stat = fs.statSync(resolvedEntryPath);
+    } catch {
+      const err = new Error(`Entry file not found: ${resolvedEntryPath}`);
+      err.isEntryError = true;
+      throw err;
+    }
+    if (!stat.isFile()) {
+      const err = new Error(`Entry path is not a file: ${resolvedEntryPath}`);
+      err.isEntryError = true;
+      throw err;
     }
   }
 

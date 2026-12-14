@@ -44,7 +44,7 @@ By default, `fnode build` builds `src/index.js` (or `src/index.py` under Python)
 2. `entry: <path>` in `fnode.yml` (supports `@fnet/yaml` tags such as `t::<tag>::entry:`)
 3. Default: `src/index.<ext>`
 
-Paths are resolved relative to the project folder (the folder holding `fnode.yml`). If a named file does not exist, the build stops with `Entry file not found: <path>`.
+Paths are resolved relative to the project folder (the folder holding `fnode.yml`). The path is checked only when building (`fnode build`, `fnode build:dev`, `fnode file`, `fnode deploy`), so an already built project keeps running `fnode cli` or `fnode install` without re-checking `entry:`. If the path does not exist, the build stops with `Entry file not found: <path>`; if it points to a folder rather than a file, it stops with `Entry path is not a file: <path>`.
 
 ## In `fnode.yml`
 
@@ -80,9 +80,20 @@ Only `fnode build`, `fnode build:dev`, `fnode file`, and `fnode deploy` read `--
 fnode cli --name Ada --entry custom-value
 ```
 
-## Python entries with sibling modules
+## Python scope and PyPI caveat
 
-Under Python, `entry:` adds the entry file's folder to `sys.path`, so an entry such as `./src/tools/run.py` can import modules placed beside it (`from helper import greet`).
+Under Python, `entry:` / `--entry` adds the entry file's folder to `sys.path`, so an entry such as `./src/tools/run.py` can import modules placed beside it (`from helper import greet`):
+
+```yaml
+name: py-multi-entry
+
+features:
+  s::runtime.type: python
+
+entry: ./src/tools/run.py
+```
+
+`entry:` covers running the CLI from `.workspace` (`fnode cli`), not the library package or a `pip install`. Because the `pypi` deploy target packages `src/` and imports `src/index.py`, `fnode deploy` refuses a `pypi` target when `entry:` or `--entry` is set. Remove `entry:` / `--entry` to publish `src/index.py` to PyPI.
 
 ## Related
 
