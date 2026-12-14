@@ -32,6 +32,10 @@ const command = {
         default: false,
         describe: 'Development mode'
       })
+      .option('entry', {
+        type: 'string',
+        describe: 'Path to entry source file'
+      })
       .option('bpmn', {
         type: 'boolean',
         default: false,
@@ -43,7 +47,7 @@ const command = {
 
       argv.dev = true;
 
-      const context = await createContext(argv);
+      const context = await createContext(argv, { allowEntry: true });
       const builder = await RuntimeFactory.createBuilder(context);
       await builder.init();
       await builder.build();

@@ -16,10 +16,10 @@ import { loadTargets } from '../utils/project-targets.js';
  * @param {Object} argv - Command line arguments
  * @returns {Promise<Object>} Context object
  */
-export async function createContext(argv) {
+export async function createContext(argv, { allowEntry = false } = {}) {
   const tags = withSystemTags(argv.ftag);
   try {
-    const project = await loadProject({ tags });
+    const project = await loadProject({ tags, entryPath: allowEntry ? argv.entry : undefined });
     // The templates of a runtime are in template/fnode/<runtime>. The node runtime is deprecated
     // (#196): it borrows bun's templates (templateDir) and keeps in template/fnode/node only what
     // bun has not, rollup.config.mjs (runtimeTemplateDir). Removing node deletes that folder.
@@ -64,7 +64,7 @@ export async function createContext(argv) {
  * @param {Array} options.tags - Tags for conditional configuration
  * @returns {Promise<Object>} Project information
  */
-async function loadProject({ tags }) {
+async function loadProject({ tags, entryPath }) {
   const projectFile = resolveProjectFile(process.cwd(), 'fnode');
   if (!projectFile) {
     throw new Error(`${getProjectFileName('fnode')} file not found in current directory.`);
@@ -93,12 +93,24 @@ async function loadProject({ tags }) {
     features.runtime.template = features.runtime.template || 'node';
   }
 
+  // Optional entry override: --entry (build commands only) takes precedence over entry: in fnode.yml
+  const entrySpec = entryPath || parsed.entry;
+  let resolvedEntryPath;
+  if (entrySpec) {
+    resolvedEntryPath = path.resolve(projectDir, entrySpec);
+    if (!fs.existsSync(resolvedEntryPath)) {
+      throw new Error(`Entry file not found: ${resolvedEntryPath}`);
+    }
+  }
+
   // Create project object
   const project = {
     libraryAtom: {
       doc: { ...parsed },
-      fileName: 'index'
+      fileName: 'index',
+      ...(resolvedEntryPath ? { entryPath: resolvedEntryPath } : {})
     },
+    ...(resolvedEntryPath ? { entryPath: resolvedEntryPath } : {}),
     projectDir,
     projectFilePath,
     projectFileContent: raw,

@@ -118,12 +118,16 @@ class PythonBuilder extends BuilderBase {
 
       const atomLib = atomLibRef.atom;
       if (atomLib.protocol === 'src:') {
-        const srcFilePath = path.resolve(this.context.projectSrcDir, `${atomLib.fileName || atomLib.name}.py`);
+        const srcFilePath = atomLib.entryPath || path.resolve(this.context.projectSrcDir, `${atomLib.fileName || atomLib.name}.py`);
         if (!fs.existsSync(srcFilePath)) {
           fs.mkdirSync(path.dirname(srcFilePath), { recursive: true });
           let template = 'def default():\n';
           template += '  print("Hello world!")\n';
           fs.writeFileSync(srcFilePath, template, 'utf8');
+        }
+        if (atomLib.entryPath) {
+          const relFromCli = path.relative(path.join(this.context.projectDir, 'src', 'cli'), srcFilePath);
+          atomLib.entryRelativePath = relFromCli.split(path.sep).join('/');
         }
       }
     }
