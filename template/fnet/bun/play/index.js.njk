@@ -1137,8 +1137,10 @@ if (play.entry === 'host') {
   const target = (one) => {
     if (typeof one !== 'string') return false;
     if (!one.includes(':') && !one.includes('/')) return NAME.test(one) && !RESERVED.includes(one);
-    const match = /^(user|group):(.+)$/.exec(one);
-    if (!match || !match[2].isWellFormed() || CONTROL.test(match[2]) || Buffer.byteLength(match[2]) > 255) return false;
+    // As Atom reads it (roles.ts): what follows user: or group:, whatever character it is.
+    const kind = one.startsWith('user:') ? 'user:' : (one.startsWith('group:') ? 'group:' : undefined);
+    const rest = kind === undefined ? '' : one.slice(kind.length);
+    if (rest === '' || !rest.isWellFormed() || CONTROL.test(rest) || Buffer.byteLength(rest) > 255) return false;
     return one !== 'user:user/guest' && one !== 'group:group/unauthenticated';
   };
   const realDate = (year, month, day) => {
@@ -1269,7 +1271,8 @@ if (play.entry === 'host') {
         if (outside.length > 0) return `ask.answers has ${outside.join(', ')}, which the wait is not for (for: ${JSON.stringify(names)}): an answer ends the wait with its name`;
       }
     } else if (names === undefined) return 'an ask is answered with a name: give for, or ask.answers (a wait for a time alone asks nobody)';
-    if (Buffer.byteLength(JSON.stringify(ask)) > 32 * 1024) return 'ask is 32 KiB at most, written as JSON';
+    // Measured as Atom keeps it: of as a list.
+    if (Buffer.byteLength(JSON.stringify(plainAsk(ask))) > 32 * 1024) return 'ask is 32 KiB at most, written as JSON';
     return null;
   };
   // The ask as Atom keeps it: of as a list, and nothing that says undefined.
@@ -1299,7 +1302,7 @@ if (play.entry === 'host') {
     if (names !== undefined && (names.length < 1 || names.length > 8 || new Set(names).size !== names.length || !names.every((n) => typeof n === 'string' && NAME.test(n)))) {
       throw new TypeError('wait: for is a name, or a list of one to eight names, each once: 1 to 64 of a-z 0-9 . _ -');
     }
-    if (asked.until !== undefined && (typeof asked.until !== 'string' || Number.isNaN(Date.parse(asked.until)) || new Date(asked.until).toISOString() !== asked.until)) {
+    if (asked.until !== undefined && (typeof asked.until !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(asked.until) || Number.isNaN(Date.parse(asked.until)) || new Date(asked.until).toISOString() !== asked.until)) {
       throw new TypeError('wait: until is a time as Date.prototype.toISOString writes it, such as 2026-12-14T12:00:00.000Z');
     }
     if (asked.until !== undefined && Date.parse(asked.until) > Date.now() + RUN_DAYS * 24 * 3600 * 1000) {
@@ -1307,7 +1310,8 @@ if (play.entry === 'host') {
     }
     if (asked.ask !== undefined) {
       const problem = askProblem(asked.ask, names);
-      if (problem) throw new TypeError(`wait: ${problem}`);
+      // A size is a RangeError, as in Atom's wait(); the rest a TypeError.
+      if (problem) throw new (/KiB at most/.test(problem) ? RangeError : TypeError)(`wait: ${problem}`);
       // Without for, the answers are what the wait is for, as Atom takes them (AS1).
       if (names === undefined) names = asked.ask.answers.map((one) => one.name);
     }
@@ -1420,6 +1424,8 @@ if (play.entry === 'host') {
       else if (notWaiting && answer !== undefined) report(false, line, `the ask takes ${JSON.stringify(answerable(wait))}: an Atom answers ${answer.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
       else if (notWaiting) report(false, line, `the wait is for ${JSON.stringify(wait.for || [])}: an Atom answers ${message.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
       else if (message === undefined && answer === undefined && wait.until === undefined) report(false, line, `the wait has no until, so only a message ends it: ${JSON.stringify(wait.for)}`);
+      // The data of an answer is 64 KiB at most, written as JSON (AS7): an Atom answers 400.
+      else if (answer !== undefined && answer.data !== undefined && Buffer.byteLength(JSON.stringify(answer.data) ?? '') > 64 * 1024) report(false, line, 'an Atom answers 400 input.invalid: the data of an answer is 64 KiB at most, written as JSON');
       else {
         // An answer's data is checked against the form, as Atom checks it (AS8).
         const issues = answer === undefined ? [] : answerIssues(wait.ask, answer.name, answer.data);

@@ -153,6 +153,13 @@ const FLOWS = `$play:
       - continue: { answer: { name: paid } }
       - continue: { answer: { name: paid }, refused: run.not_waiting }
       - continue: { answer: { name: paid }, refused: atom.not_found }
+  big:
+    entry: host
+    steps:
+      - call: expense
+        with: { amount: 120 }
+        run: {}
+      - continue: { answer: { name: approve, data: { refund: 1, kind: "${'x'.repeat(70000)}" } } }
   asks:
     entry: host
     steps:
@@ -169,6 +176,7 @@ ${[
   ['{ for: ok, ask: { of: finance, say: Ok?, answers: [{ name: yes, label: Yes }] } }', 'wait: ask.answers has yes, which the wait is not for (for: ["ok"]): an answer ends the wait with its name'],
   ['{ for: ok, ask: { of: finance, say: Ok?, about: "a/b" } }', 'wait: ask.about is the id of an atom the ask is about: 1 to 255 bytes of text, with no / and no control character'],
   ['{ for: ok, ask: { of: finance, say: Ok?, priority: 1 } }', 'wait: ask takes of, say, form, answers and about, not priority'],
+  ['{ for: ok, until: "-000001-01-01T00:00:00.000Z" }', 'wait: until is a time as Date.prototype.toISOString writes it, such as 2026-12-14T12:00:00.000Z'],
 ].map(([asked, says]) => `      - call: waits
         with: { asked: ${asked} }
         run: {}
@@ -177,6 +185,11 @@ ${[
       - call: waits-with-nothing
         run: {}
       - includes: { wait: { for: [ok], ask: { of: [finance], say: Ok? } } }
+      # What follows user: is read as Atom reads it, a line separator in it too (AS3).
+      - call: waits
+        with: { asked: { for: ok, ask: { of: "user:a\\u2028b", say: Ok? } } }
+        run: {}
+      - includes: { wait: { for: [ok], ask: { of: ["user:a\\u2028b"] } } }
 
 main:
   steps:
@@ -333,6 +346,12 @@ describe('the player stands in for an Atom', () => {
     const { code, lines } = play('good');
     expect(lines.at(-1)).toBe('All steps as written');
     expect(code).toBe(0);
+  }, 60000);
+
+  test('the data of an answer is 64 KiB at most, as an Atom takes it', () => {
+    const { code, lines } = play('big');
+    expect(code).toBe(1);
+    expect(lines.at(-2)).toBe('        an Atom answers 400 input.invalid: the data of an answer is 64 KiB at most, written as JSON');
   }, 60000);
 
   test('what an Atom would not take differs', () => {
