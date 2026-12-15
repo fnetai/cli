@@ -258,12 +258,12 @@ Since 1.52.0, a `receive:` step with `ask:` also runs where there is no Atom (fn
 - **Still needing a host:** a keyed `message:` without `ask:`, an `until:` alone without
   `ask:`, and a `receive: { ask }` run with neither `engine.wait` nor a terminal/MCP answerer
   (such as a direct library call or an HTTP/webhook server) still throw clearly.
-- **Play it locally:** `entry: program` accepts `answers:` on `run:` (passed only by the play
-  runner over pipe fd 3 and going through the same AS1/AS2/AS8 and prompt mapping code as
-  interactive runs; required fields must be given explicitly and `null`/`"timeout"` is refused
-  when the step has no `until:`), and `entry: mcp` answers `elicitation/create` with `answers:`
-  on `call:` (e.g. `answers: [{ answer: approve }, { category: travel, refund: 120 }]` or
-  `answers: [{ answer: reject }]`).
+- **Play it locally:** `entry: program` accepts `answers:` on `run:` (injected in-process by
+  the `play/` runner via `globalThis[Symbol.for('fnet.play.askAnswers')]`, so shipped programs
+  keep no environment-variable or fd reader, while going through the same AS1/AS2/AS8 and prompt
+  mapping code as interactive runs; required fields must be given explicitly and
+  `null`/`"timeout"` is refused when the step has no `until:`), and `entry: mcp` answers
+  `elicitation/create` with `answers:` on `call:` (e.g. `answers: [{ answer: approve }, { category: travel, refund: 120 }]` or `answers: [{ answer: reject }]`).
 
 Answering `receive: { ask }` as A2A `input-required` is planned as a follow-up reusing the same
 elicitation adapter.

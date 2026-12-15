@@ -23,11 +23,7 @@ export async function createAsk({ atom, projectDir }) {
     fs.readFileSync(from, 'utf8'),
     new nunjucks.Environment(new nunjucks.FileSystemLoader(path.dirname(from)))
   );
-  const text = await renderTemplate(
-    template,
-    { playEnabled: atom.doc.features?.play?.enabled === true },
-    'template/common/ask.js.njk'
-  );
+  const text = await renderTemplate(template, {}, 'template/common/ask.js.njk');
   const to = path.resolve(projectDir, 'src', 'default', 'ask.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(to, text, 'utf8');

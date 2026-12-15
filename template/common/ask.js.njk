@@ -6,8 +6,9 @@
 //     going through the exact same validation and question-building code);
 //   - MCP elicitation (1-step or 2-step) in cliMode === 'mcp', honoring until: as null.
 
-import os from 'node:os';{% if playEnabled %}
-import fs from 'node:fs';{% endif %}
+import os from 'node:os';
+
+const PLAY_ASK_ANSWERS = Symbol.for('fnet.play.askAnswers');
 
 const NAME = /^[a-z0-9._-]{1,64}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -484,23 +485,16 @@ function applyTranscriptToQuestions(questions, entry, { hasUntil = false } = {})
 
 /**
  * Terminal answerAsk handler for cliMode === 'default'.
- * Uses @fnet/prompt interactively (cancelling cleanly when until: expires). In play builds
- * (features.play.enabled), the play runner passes structured answers over pipe fd 3 so no
- * inherited environment variable can ever approve a shipped program.
+ * Uses @fnet/prompt interactively (cancelling cleanly when until: expires). Structured answers
+ * are accepted only in-process via options.transcript or globalThis[Symbol.for('fnet.play.askAnswers')]
+ * (set by the play/ runner before importing dist/cli), so shipped programs keep no env or fd reader.
  */
 export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, username } = {}) {
-  let queue = transcript;{% if playEnabled %}
-  if (queue === undefined && process.env.FNET_PLAY_ASK_FD === '3') {
-    delete process.env.FNET_PLAY_ASK_FD;
-    try {
-      const raw = fs.readFileSync(3, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) throw new Error('must be a JSON array');
-      queue = [...parsed];
-    } catch (error) {
-      throw new Error(`Play runner ask answers (fd 3) could not be read: ${error?.message ?? error}`);
-    }
-  } else{% endif %} if (Array.isArray(queue)) {
+  let queue = transcript;
+  if (queue === undefined && Array.isArray(globalThis[PLAY_ASK_ANSWERS])) {
+    queue = [...globalThis[PLAY_ASK_ANSWERS]];
+    delete globalThis[PLAY_ASK_ANSWERS];
+  } else if (Array.isArray(queue)) {
     queue = [...queue];
   }
 

@@ -58,11 +58,12 @@ function runFnet(dir, args, env = {}) {
   return { code: res.exitCode, out: res.stdout.toString(), err: res.stderr.toString() };
 }
 
-function spawnWithFd3(cli, args, answers, extraEnv = {}) {
+function spawnWithPlayBootstrap(cli, args, answers, extraEnv = {}) {
+  const bootstrap = "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; globalThis[Symbol.for('fnet.play.askAnswers')] = JSON.parse(fs.readFileSync(3, 'utf8')); await import(pathToFileURL(process.argv[1]).href);";
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [cli, ...args], {
+    const child = spawn(process.execPath, ['-e', bootstrap, cli, ...args], {
       stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
-      env: { ...ENV, ...extraEnv, FNET_PLAY_ASK_FD: '3' }
+      env: { ...ENV, ...extraEnv }
     });
     let out = '';
     let err = '';
@@ -365,8 +366,11 @@ until-only:
     expect(res).toBeNull();
   });
 
-  test('security: inherited env vars cannot approve a built program', () => {
+  test('security: dist/cli has no env or fd reader — external launchers cannot approve', async () => {
     const cli = path.join(workspace, 'dist', 'cli', 'esm', 'index.js');
+    const distSrc = fs.readFileSync(cli, 'utf8');
+    expect(distSrc).not.toContain('FNET_PLAY_ASK_');
+
     // FNET_PLAY_ASK_ANSWERS is ignored; stdin closes -> PROMPT_INPUT_ENDED (exit 1)
     const r1 = Bun.spawnSync(['bun', cli, '--amount', '75'], {
       env: { ...ENV, FNET_PLAY_ASK_ANSWERS: JSON.stringify([{ answer: 'reject' }]) },
@@ -377,20 +381,26 @@ until-only:
     expect(r1.exitCode).toBe(1);
     expect(r1.stdout.toString()).not.toContain('"asked": true');
 
-    // FNET_PLAY_ASK_FD=3 without an open fd 3 fails cleanly (exit 1)
-    const r2 = Bun.spawnSync(['bun', cli, '--amount', '75'], {
-      env: { ...ENV, FNET_PLAY_ASK_FD: '3' },
-      stdin: new TextEncoder().encode(''),
-      stdout: 'pipe',
-      stderr: 'pipe'
+    // Even attaching a real pipe on fd 3 + FNET_PLAY_ASK_FD=3 to dist/cli cannot approve
+    const r2 = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [cli, '--amount', '75', '--stdout-format', 'json'], {
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+        env: { ...ENV, FNET_PLAY_ASK_FD: '3' }
+      });
+      let out = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.on('close', (code) => resolve({ code, out }));
+      child.stdin.end('');
+      child.stdio[3].on('error', () => {});
+      child.stdio[3].end(JSON.stringify([{ answer: 'reject' }]));
     });
-    expect(r2.exitCode).toBe(1);
-    expect(r2.stdout.toString()).not.toContain('"asked": true');
+    expect(r2.code).toBe(1);
+    expect(r2.out).not.toContain('"asked": true');
   });
 
-  test('terminal CLI sets by to machine username via fd 3 play channel', async () => {
+  test('terminal CLI sets by to machine username via in-process play bootstrap', async () => {
     const cli = path.join(workspace, 'dist', 'cli', 'esm', 'index.js');
-    const res = await spawnWithFd3(cli, ['--amount', '75', '--stdout-format', 'json'], [
+    const res = await spawnWithPlayBootstrap(cli, ['--amount', '75', '--stdout-format', 'json'], [
       { answer: 'approve' },
       { category: 'meals', refund: 75, receipt: false }
     ]);
@@ -622,7 +632,7 @@ main:
     const built = runFnet(dir, ['build']);
     expect(built.code).toBe(0);
     const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-    const res = await spawnWithFd3(cli, [], [{ answer: 'ok' }], { PAYMENT_KEY: 'sk-super-secret-9999' });
+    const res = await spawnWithPlayBootstrap(cli, [], [{ answer: 'ok' }], { PAYMENT_KEY: 'sk-super-secret-9999' });
     expect(res.code).toBe(1);
     expect(res.err).toContain('would show the value of the secret payment_key to a person (at ask.say)');
     expect(res.err).not.toContain('sk-super-secret-9999');

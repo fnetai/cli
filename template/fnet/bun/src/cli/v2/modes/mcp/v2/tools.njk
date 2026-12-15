@@ -120,7 +120,7 @@ const runAsking = async (run, ctx) => {
       try {
         const response = await ctx.mcpReq.elicitInput(
           { mode: 'form', message: shown, requestedSchema },
-          { signal: elicitCtrl.signal, timeout: remaining }
+          { signal: elicitCtrl.signal, timeout: remaining + 1000 }
         );
         clearTimeout(timer);
         cancelled?.removeEventListener?.('abort', onOuterCancel);
@@ -130,7 +130,7 @@ const runAsking = async (run, ctx) => {
       } catch (err) {
         clearTimeout(timer);
         cancelled?.removeEventListener?.('abort', onOuterCancel);
-        if (timedOut) {
+        if (timedOut || (!cancelled?.aborted && Date.now() >= Date.parse(until))) {
           known.push({ action: 'timeout', message, until });
           continue;
         }

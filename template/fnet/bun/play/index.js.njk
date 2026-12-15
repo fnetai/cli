@@ -783,13 +783,14 @@ if (play.entry === 'program') {
   const listOf = (said) => (Array.isArray(said) ? said.map(String) : String(said ?? '').split(/\s+/).filter(Boolean));
 
   // run: the program with these arguments, to its end; input: is what it reads;
-  // answers: structured answers for receive: { ask } steps, passed over pipe fd 3 so no
-  // inherited environment variable can ever approve a shipped program (fnetai/cli#221).
+  // answers: structured answers for receive: { ask } steps, injected in-process by this play/-only
+  // bootstrap via globalThis[Symbol.for('fnet.play.askAnswers')] so dist/cli keeps no env or fd reader (fnetai/cli#221).
+  const PLAY_ASK_BOOTSTRAP = "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; globalThis[Symbol.for('fnet.play.askAnswers')] = JSON.parse(fs.readFileSync(3, 'utf8')); await import(pathToFileURL(process.argv[1]).href);";
   const runProgram = (given, input, answers) => new Promise((done) => {
     const withAnswers = answers !== undefined;
-    const env = withAnswers ? { ...process.env, FNET_PLAY_ASK_FD: '3' } : process.env;
+    const argv = withAnswers ? ['-e', PLAY_ASK_BOOTSTRAP, PROGRAM, ...given] : [PROGRAM, ...given];
     const stdio = withAnswers ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'];
-    const child = spawn(process.execPath, [PROGRAM, ...given], { stdio, env });
+    const child = spawn(process.execPath, argv, { stdio });
     let out = '';
     let err = '';
     child.stdout.on('data', (chunk) => { out += chunk; });
