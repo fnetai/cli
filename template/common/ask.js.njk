@@ -72,17 +72,17 @@ const FORMAT_OF = {
   },
 };
 
-/** What is wrong with a single field value (AS8): an issue code, or null. */
 // setTimeout reaches at most 2^31 - 1 ms (about 24.8 days); a longer delay is taken as 1 ms. A
 // wait's until may be 30 days ahead (a run's life), so the timer is armed in steps and fires only
-// when the time has come. Gives the function that stops it.
+// when the time has come. Gives the function that stops it. now is the clock (Date.now unless one
+// is given).
 const MOST_DELAY = 2 ** 31 - 1;
-export function atTime(untilMs, fire) {
+export function atTime(untilMs, fire, now = Date.now) {
   let timer = null;
   let stopped = false;
   const arm = () => {
     if (stopped) return;
-    const left = untilMs - Date.now();
+    const left = untilMs - now();
     if (left <= 0) { stopped = true; fire(); return; }
     timer = setTimeout(arm, Math.min(left, MOST_DELAY));
     timer.unref?.();
@@ -91,6 +91,7 @@ export function atTime(untilMs, fire) {
   return () => { stopped = true; if (timer) clearTimeout(timer); };
 }
 
+/** What is wrong with a single field value (AS8): an issue code, or null. */
 export function valueIssue(field, value) {
   if (field.type === 'boolean') return typeof value === 'boolean' ? null : 'type';
   if (field.type === 'number' || field.type === 'integer') {
@@ -536,7 +537,7 @@ export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, 
       stop = atTime(untilMs, () => {
         timedOut = true;
         try { activePrompt?.cancel?.(); } catch {}
-      });
+      }, now);
     }
 
     const withHook = (q) => ({
