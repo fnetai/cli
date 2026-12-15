@@ -24,6 +24,8 @@ const KEYS = ['message', 'until', 'tell', 'as'];
 // print, wait, signal, retry, call ...) would run in one leg and be read in another, so it is
 // written as a step of its own.
 const BESIDE = ['receive', 'next', 'enabled', 'title', 'description', 'label', 'dynamic'];
+// Names as: cannot take.
+const RESERVED = ['__proto__', 'constructor', 'prototype'];
 // A value written as an expression (e::, v:: ...), not as it is.
 const isExpression = (value) => typeof value === 'string' && /^[a-z]+::/.test(value);
 
@@ -83,8 +85,10 @@ async function init({ node }) {
       throw new Error(`Step ${where} has receive: message: ${JSON.stringify(message)}. message is a name, or a list of one to eight names, each once; a name is 1 to 64 of a-z 0-9 . _ -, as an Atom takes it.`);
   }
 
-  if (as !== undefined && (typeof as !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(as) || as === '$params'))
-    throw new Error(`Step ${where} has receive: as: ${JSON.stringify(as)}. as names the variable that gets the message (a name such as payment, written as it is).`);
+  // A name of a variable: not one of the object's own (__proto__, constructor, prototype), and
+  // not one that starts with $ ($params, $flownet are the engine's).
+  if (as !== undefined && (typeof as !== 'string' || !/^[A-Za-z_][\w$]*$/.test(as) || RESERVED.includes(as)))
+    throw new Error(`Step ${where} has receive: as: ${JSON.stringify(as)}. as names the variable that gets the message (a name such as payment, written as it is; not ${RESERVED.join(', ')}, nor one that starts with $).`);
 
   node.resolve = resolve;
 }

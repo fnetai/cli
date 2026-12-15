@@ -638,7 +638,8 @@ function createSignalEvents(context) {
 // a message element when it is one name. until: is a timer boundary event on the task (with
 // the time when it is written as it is): the wait ends by the message or by the time, and the
 // flow goes on at the same step either way, so the task and its timer each have a way out to
-// it (an end event where the step is the last). fnetai/cli#212.
+// it. Where the step is the last, both go to one end event: the next leg ends there, with no
+// value. fnetai/cli#212.
 function createReceiveEvents(context) {
   const { nodes } = context;
   const written = (value) => typeof value === 'string' && !/^[a-z]+::/.test(value);
@@ -648,6 +649,12 @@ function createReceiveEvents(context) {
     if (names.length > 0 && names.every(written)) {
       node.label = names.join(', ');
       if (names.length === 1) node.bpmn.message = names[0];
+    }
+    const next = node.context?.next;
+    // The last step: the task (and its timer) go to an end event, where the next leg ends.
+    if (!next && (node.bpmn.edges || []).length === 0 && (node.bpmn.outside || []).length === 0) {
+      const end = createVirtualNode({ ...context, parent: node.parent, bpmnType: 'bpmn:EndEvent', type: 'end', location: node.parent.childs.indexOf(node) + 1 });
+      node.bpmn.edges = [{ from: node.indexKey, to: end.indexKey, type: 'bpmn:SequenceFlow' }];
     }
     if (receive.until === undefined) continue;
     const at = node.parent.childs.indexOf(node) + 1;
@@ -661,12 +668,9 @@ function createReceiveEvents(context) {
       attrs: { attachedToRef: node },
       definitions: [{ type: 'bpmn:TimerEventDefinition', timerType: 'timeDate', expression: written(receive.until) ? receive.until : undefined }]
     });
-    const next = node.context?.next;
     if (next) timer.bpmn.edges = [{ from: timer.indexKey, to: next.indexKey, type: 'bpmn:SequenceFlow' }];
-    else {
-      const end = createVirtualNode({ ...context, parent: node.parent, bpmnType: 'bpmn:EndEvent', type: 'end', location: at + 1 });
-      timer.bpmn.edges = [{ from: timer.indexKey, to: end.indexKey, type: 'bpmn:SequenceFlow' }];
-    }
+    // The last step (or next: end): where the task goes, the timer goes too.
+    else if (node.bpmn.edges?.[0]) timer.bpmn.edges = [{ from: timer.indexKey, to: node.bpmn.edges[0].to, type: 'bpmn:SequenceFlow' }];
     if (isLogEnabled('bpmn')) bpmnLogger.info(`[RECEIVE] ${node.indexKey}: until is a timer boundary event`);
   }
 }

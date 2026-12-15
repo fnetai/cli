@@ -1016,14 +1016,40 @@ class Builder {
     for (const flow of root.childs) {
       const receives = flow.childs.filter(step => step.type === 'receive');
       if (receives.length === 0) continue;
+      // The place a leg goes on at is a step of the flow by its name: two steps of one name would
+      // be one place.
+      const names = flow.childs.map(step => step.name);
+      const twice = names.find((name, index) => names.indexOf(name) !== index);
+      if (twice !== undefined)
+        throw new Error(`The flow ${flow.name} has two steps named ${twice}, and a step that receives (${receives[0].indexKey}). The next leg of a run goes on at a step by its name: give each step of the flow a name of its own.`);
       flow.receives = receives;
       const written = this.#flowsAsWritten[flow.name] ?? flow.definition;
       flow.fingerprint = createHash('sha256').update(JSON.stringify(written)).digest('hex');
+      // The steps of the flow before each receive that export functions (modules with export:):
+      // the next leg defines them again before it goes on, without doing anything else of them,
+      // so that m::name is there after the wait as it was before it.
+      for (const receive of receives) {
+        receive.defines = flow.childs.filter(step => step.index < receive.index
+          && step.childs.some(child => child.module === true && child.definition?.export !== undefined));
+        for (const step of receive.defines) step.definesAfterWait = true;
+      }
+      flow.receiveDefines = [...new Set(receives.flatMap(receive => receive.defines))];
     }
+    // A flow that receives is run, never called: a call: of it (not a method of an object that
+    // new: makes, and not a name in a module that from: or import: names), and a form: that
+    // shows it.
+    const flowOf = (target) => (target?.type === 'subworkflow' || target?.type === 'workflow') && target.receives ? target : undefined;
     for (const node of root.context.calls || []) {
-      const target = node.target;
-      if (!target?.receives || (target.type !== 'subworkflow' && target.type !== 'workflow')) continue;
+      if (node.type !== 'call') continue;
+      if (['new', 'from', 'import'].some(key => Reflect.has(node.definition, key))) continue;
+      const target = flowOf(node.target);
+      if (!target) continue;
       throw new Error(`Step ${node.indexKey} calls the flow ${target.name}, which waits for a message (receive: at step ${target.receives[0].indexKey}). A flow that receives is run, and never called by another flow: only the flow that was run can make its run wait. Call a flow that does not wait, or make ${target.name} the flow that is run.`);
+    }
+    for (const node of root.context.forms || []) {
+      const target = flowOf(node.target);
+      if (!target) continue;
+      throw new Error(`Step ${node.indexKey} shows the flow ${target.name} in a form, and it waits for a message (receive: at step ${target.receives[0].indexKey}). A flow that receives is run, and never shown or called by another flow.`);
     }
   }
 

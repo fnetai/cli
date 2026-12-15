@@ -34,7 +34,7 @@
   if (tell !== undefined) asked.tell = tell;
   {% endif %}
   {# The place to go on at and the variables of the flow, checked: JSON must write them. #}
-  asked.keep = flow.keepAt({{ name | dump | safe }});
+  asked.keep = flow.keepAt({{ indexKey | dump | safe }});
 
   resolve({ type: 'return', value: wait(asked) });
 {% endcall %}

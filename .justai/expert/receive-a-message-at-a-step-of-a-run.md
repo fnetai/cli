@@ -94,19 +94,28 @@ for a message, so the flow and its diagram say the same thing.
   `engine.wait({ for, until, tell, keep })`, and the run waits.
   - `for` is `message`, `until` is `until`, `tell` is `tell`.
   - `keep` is the place: `{ $flownet: { flow, step, at, fingerprint, variables } }`. `step`
-    is the step that receives, `at` the step the next leg begins at (`null` where the step
-    was the last), `variables` the variables of the flow (`v`). `$params` is not kept: every
-    leg is given the run's params.
+    is the path of the step that receives (`/order/paid`), `at` the path of the step the next
+    leg begins at (`null` where the step was the last), `variables` the variables of the flow
+    (`v`). `$params` is not kept: every leg is given the run's params.
+  - `$flownet` is a key of `keep` that Flownet keeps for itself. A flow that calls
+    `engine.wait` itself (`wait-for-a-message-in-a-run-an-atom-keeps.md`) does not use it in
+    its own `keep`: the next leg would take it for a place to go on at.
 - **The next leg:** the flow that was run finds `engine.thisRun.kept.$flownet`. It checks that
   the place is its own and of this build, puts the variables back, sets `v.<as>` to
   `engine.thisRun.message` (`{ name, data }`, or `null` where the time ended the wait), and
-  begins at `at`. The steps before the `receive:` do not run again.
+  begins at `at`. The steps before the `receive:` do not run again; the functions they export
+  (`modules` with `export:`, called as `m::<name>`) are defined again first, as they were before
+  the wait, and nothing else of those steps runs.
+- **The last step:** where the `receive:` is the last step of the flow (or says `next: end`), the
+  next leg ends at once: the run is over, and gives no value (as a flow that returns nothing).
+  Write a `return:` after it to give one.
 - **A host that keeps no runs** (a program, a page, an MCP server, an A2A agent): the step
   fails, `receive: step paid of the flow order waits for a message, and this host keeps no runs
   (engine.wait is not there): the flow runs where runs are kept, as in an Atom.` It never waits
   in the process instead: a runtime that does not support a construct refuses it.
 
-Beside `receive:` a step takes `next:` (where the next leg goes on) and `enabled:`. Anything
+Beside `receive:` a step takes `next:` (where the next leg goes on), `enabled:`, and `title:`,
+`description:`, `label:` and `dynamic:`, which say nothing of what it does. Anything
 else that does work (`assign`, `return`, `print`, `call`, `retry`, `onerror` ...) would run in
 one leg and be read in another, so the build refuses it: write it as a step of its own.
 
@@ -119,7 +128,10 @@ one leg and be read in another, so the build refuses it: write it as a step of i
 - A flow with a `receive:` step is **run, never called**: `call: <that flow>` from another flow
   is refused. Only the flow that was run can return a wait (Atom's RN2).
 - `message`: a name or a list of one to eight names, each once; a name is 1 to 64 of
-  `a-z 0-9 . _ -`, as Atom takes it. Say `message`, `until`, or both. `as`: a variable name.
+  `a-z 0-9 . _ -`, as Atom takes it. Say `message`, `until`, or both. `as`: a variable name,
+  not `__proto__`, `constructor` or `prototype`, nor one that starts with `$` (`$params`).
+- The steps of a flow that receives have names of their own: two steps of one name would be one
+  place to go on at.
   A `message` written as an expression (`e::...`) is checked when the step runs, by the wait.
 
 **What a flow has to know** (Atom's contract, `the-runs-that-wait.md`; agreed with Atom):
@@ -154,7 +166,7 @@ A `receive:` step is a **Receive Task**, named by its message (`paid, cancelled`
 message element where it is one name. `until:` is a **timer boundary event** on it (with the
 time where it is written as it is, an expression has none). The wait ends by the message or by
 the time, and the flow goes on at the same step either way: the task and its timer each have a
-way out to it.
+way out to it. Where the step is the last, both go to one end event.
 
 ## Play it
 
@@ -165,7 +177,9 @@ last run, as an Atom does when the message or the time comes. It is given:
 - the message the step says (none: the wait's `until` ended it).
 
 It differs where the last leg did not wait, where the wait is not for that message (an Atom
-answers `409 run.not_waiting`), or where it has no `until` and no message is said. The stand-in
+answers `409 run.not_waiting`), or where it has no `until` and no message is said. A message
+that is to be refused says so: `continue: { message: { name: refunded }, refused:
+run.not_waiting }` holds where the wait is not for it, and begins no leg: the run still waits. The stand-in
 answers `tell` on a first leg only: on a later leg it is dropped from the wait it gives back,
 and the player says so in a `note` line.
 
@@ -176,15 +190,15 @@ $play:
     - call: order
       with: { item: tea }
       run: {}
-    - includes: { wait: { for: [paid, cancelled], keep: { $flownet: { step: paid, at: confirm } } } }
+    - includes: { wait: { for: [paid, cancelled], keep: { $flownet: { step: /order/paid, at: /order/confirm } } } }
     - continue: { message: { name: paid, data: { amount: 2.5 } } }
     - includes: { wait: { for: [picked-up] } }
     - continue: { message: { name: picked-up } }
     - returns: { item: tea, paid: 2.5, picked: true }
 ```
 
-`fnet-reference/fnet/host/04.yml` (`frun host-04`) is this example: two waits in a row, a wait
-for a time alone, the refusals of a variable JSON cannot write and of an `until` that is not
+`fnet-reference/fnet/host/04.yml` (`frun host-04`) is this example: two waits in a row, a
+message that is refused, a wait for a time alone, a function of `modules` used after the wait, the refusals of a variable JSON cannot write and of an `until` that is not
 such a time, a leg of another build, and a host that keeps no runs.
 
 Since 1.49.0 (fnetai/cli#212). Next: asks on a wait (`receive:` with `ask:`), then `secrets:`.

@@ -22,14 +22,19 @@ const RUNNING = Symbol.for('fnet.running');
 {% for step in receives %}{% if step.context.next and not step.context.next.definition.dynamic %}
 import R{{ loop.index }}_{{ step.context.next.codeKey }} from "./blocks/{{ step.context.next.codeKey }}.js";
 {% endif %}{% endfor %}
+{% for step in receiveDefines %}{% if not step.definition.dynamic %}
+import D_{{ step.codeKey }} from "./blocks/{{ step.codeKey }}.js";
+{% endif %}{% endfor %}
 const NAME = {{ name | dump | safe }};
 const FINGERPRINT = {{ fingerprint | dump | safe }};
 {# What a run keeps of one wait, at most (Atom's RN2). #}
 const KEEP_MOST = 256 * 1024;
-{# Each step that receives: the step the next leg begins at (null: the flow ends there), the
-   variable that gets the message, and the block of that step. #}
+{# Each step that receives, by its path: the step the next leg begins at (null: the flow ends
+   there), the variable that gets the message, the block of that step, and the steps before it
+   whose functions (modules with export:) are defined again first. #}
 const RECEIVES = new Map([
-{% for step in receives %}  [{{ step.name | dump | safe }}, { at: {{ (step.context.next.name if step.context.next else null) | dump | safe }}, as: {{ (step.context.transform.receiveAs or null) | dump | safe }}, to: {% if step.context.next %}async () => {% if step.context.next.definition.dynamic %}(await import("./blocks/{{ step.context.next.codeKey }}.js")).default{% else %}R{{ loop.index }}_{{ step.context.next.codeKey }}{% endif %}{% else %}null{% endif %} }],
+{% for step in receives %}  [{{ step.indexKey | dump | safe }}, { at: {{ (step.context.next.indexKey if step.context.next else null) | dump | safe }}, as: {{ (step.context.transform.receiveAs or null) | dump | safe }}, to: {% if step.context.next %}async () => {% if step.context.next.definition.dynamic %}(await import("./blocks/{{ step.context.next.codeKey }}.js")).default{% else %}R{{ loop.index }}_{{ step.context.next.codeKey }}{% endif %}{% else %}null{% endif %},
+    defines: [{% for one in step.defines %}async () => {% if one.definition.dynamic %}(await import("./blocks/{{ one.codeKey }}.js")).default{% else %}D_{{ one.codeKey }}{% endif %}, {% endfor %}] }],
 {% endfor %}]);
 const bytes = (text) => new TextEncoder().encode(text).length;
 {# What JSON cannot write as it is, by its path: a function, a class instance (a Date too), a
@@ -582,7 +587,8 @@ export default class Workflow extends Object {
       {# The steps of the flow are one list: the way back leads among them. #}
       const run={};
       {% endif %}
-      {% if receives %}const First = place ? await place.to() : {{context.next.codeKey}};
+      {% if receives %}if (place) for (const load of place.defines) { const Defines = await load(); await new Defines({ parent:this, engine:this.engine, flow:this, caller:c, definesOnly:true }).run(); }
+      const First = place ? await place.to() : {{context.next.codeKey}};
       let current=new First({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });{% else %}let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });{% endif %}
       let currentArgs;
 

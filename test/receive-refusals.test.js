@@ -168,6 +168,21 @@ order:
     - paid:
         receive: { message: paid, as: "v::x" }
 `, ['Step /main/paid has receive: as: "v::x". as names the variable that gets the message']],
+  ['two steps of one name', `main:
+  steps:
+    - r:
+        receive: { message: a }
+    - x:
+        assign:
+          - x: 1
+    - r:
+        receive: { message: b }
+`, ['The flow main has two steps named r, and a step that receives (/main/r)', 'give each step of the flow a name of its own']],
+  ...['__proto__', 'constructor', 'prototype', '$params', '$flownet'].map(as => [`as: ${as}`, `main:
+  steps:
+    - paid:
+        receive: { message: paid, as: "${as}" }
+`, [`Step /main/paid has receive: as: "${as}".`, 'not __proto__, constructor, prototype, nor one that starts with $']]),
 ];
 
 for (const [name, flows, says] of refused) {
@@ -196,16 +211,30 @@ const built = [
     - paid:
         receive: { message: e::v.names }
 `],
+  // new: with import: makes an object, and call: names a method of it, not the flow of that name.
+  ['new: with call: a method named as a flow that receives', `main:
+  steps:
+    - make:
+        new: []
+        import: npm:dayjs
+        call: order
+    - one:
+        return: 1
+order:
+  steps:
+    - paid:
+        receive: { message: paid }
+`, 'B_1_subworkflow.js', 'B_1_0_receive.js'],
 ];
 
-for (const [name, flows] of built) {
+for (const [name, flows, flowFile = 'B_0_workflow.js', receiveFile = 'B_0_0_receive.js'] of built) {
   test(`receive: built, ${name}`, () => {
     const dir = name.replace(/[^a-z0-9]+/gi, '-');
     const { code, said } = build(dir, flows);
     expect({ code, said: code === 0 ? '' : said }).toEqual({ code: 0, said: '' });
     // The flow keeps its place: the table of the steps that receive is in its code.
-    const flow = fs.readFileSync(path.join(ROOT, dir, '.workspace', 'src', 'default', 'B_0_workflow.js'), 'utf8');
+    const flow = fs.readFileSync(path.join(ROOT, dir, '.workspace', 'src', 'default', flowFile), 'utf8');
     expect(flow).toContain('const RECEIVES = new Map(');
-    expect(fs.existsSync(path.join(ROOT, dir, '.workspace', 'src', 'default', 'blocks', 'B_0_0_receive.js'))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, dir, '.workspace', 'src', 'default', 'blocks', receiveFile))).toBe(true);
   }, 60000);
 }

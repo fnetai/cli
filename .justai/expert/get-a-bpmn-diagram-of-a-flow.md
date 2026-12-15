@@ -98,7 +98,7 @@ command whenever the flow changes; it is not edited by hand.
 | `schedule:` | a sub-process that starts with a timer start event; the timer has the cron of the step as its time cycle when it is written as it is, not as an expression (since 1.38.0; before, the timer was empty) |
 | `signal: <name>` | an intermediate throw event after the step, with a signal of that name |
 | `wait: <name>` | an intermediate catch event after the step (after its signal, when it has one), with a signal of that name |
-| `receive:` | a receive task named by its message (`paid, cancelled`), with a message element where it is one name written as it is; `until:` is a timer boundary event on the task (its time date where it is written as it is), whose way out goes to the same step as the task's (since 1.49.0, `receive-a-message-at-a-step-of-a-run.md`) |
+| `receive:` | a receive task named by its message (`paid, cancelled`), with a message element where it is one name written as it is; `until:` is a timer boundary event on the task (its time date where it is written as it is), whose way out goes to the same step as the task's; a receive that is the last step goes to an end event, with its timer (since 1.49.0, `receive-a-message-at-a-step-of-a-run.md`) |
 
 The signals of a diagram are root elements of it, one for each name (`next` is one too), so
 a throw and a catch of one name are one signal to an editor.

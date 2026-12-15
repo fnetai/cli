@@ -49,7 +49,7 @@ $meta:
 $play:
   entry: host
   steps:
-    - flows: [main, order, nap, keeps-a-date, wakes-wrong]
+    - flows: [main, order, nap, adds, keeps-a-date, wakes-wrong]
     # Leg 1: the order is taken; the run waits to be paid or cancelled, for a day at most.
     - call: order
       with: { item: tea }
@@ -57,14 +57,16 @@ $play:
     - includes:
         wait:
           for: [paid, cancelled]
-          keep: { $flownet: { flow: order, step: paid, at: confirm, variables: { item: tea, price: 2.5 } } }
+          keep: { $flownet: { flow: order, step: /order/paid, at: /order/confirm, variables: { item: tea, price: 2.5 } } }
           tell: { pay: 2.5, run: play-run-0000000000000 }
+    # A message the wait is not for: an Atom answers 409 run.not_waiting, and the run still waits.
+    - continue: { message: { name: picked-up }, refused: run.not_waiting }
     # Leg 2: paid came. The flow goes on at confirm, and waits again, to be picked up.
     - continue: { message: { name: paid, data: { amount: 2.5 } } }
     - includes:
         wait:
           for: [picked-up]
-          keep: { $flownet: { flow: order, step: picked, at: receipt, variables: { item: tea, price: 2.5, payment: { name: paid, data: { amount: 2.5 } } } } }
+          keep: { $flownet: { flow: order, step: /order/picked, at: /order/receipt, variables: { item: tea, price: 2.5, payment: { name: paid, data: { amount: 2.5 } } } } }
     # Leg 3: picked-up came; the run's value is the receipt.
     - continue: { message: { name: picked-up } }
     - returns: { item: tea, paid: 2.5, picked: true }
@@ -72,14 +74,20 @@ $play:
     # A wait for a time alone: the time ended it, so as: is null.
     - call: nap
       run: {}
-    - includes: { wait: { keep: { $flownet: { flow: nap, step: sleep, at: woke } } } }
+    - includes: { wait: { keep: { $flownet: { flow: nap, step: /nap/sleep, at: /nap/woke } } } }
     - continue: {}
     - returns: { woke: true, message: null }
+
+    # The functions a step before the wait exports (modules, m::plus) are there after it.
+    - call: adds
+      run: {}
+    - continue: { message: { name: go } }
+    - returns: { before: 2, after: 5 }
 
     # Refused: a variable that JSON cannot write, and an until that is not such a time.
     - call: keeps-a-date
       run: {}
-    - fails: "receive: step paid of the flow keeps-a-date keeps the variables of the flow for the next leg, and the variable when is a Date (keep it as text: its toISOString()). Keep what JSON writes (text, numbers, true and false, null, lists and objects of these), or set the variable to undefined before the step."
+    - fails: "receive: step /keeps-a-date/paid of the flow keeps-a-date keeps the variables of the flow for the next leg, and the variable when is a Date (keep it as text: its toISOString()). Keep what JSON writes (text, numbers, true and false, null, lists and objects of these), or set the variable to undefined before the step."
     - call: wakes-wrong
       run: {}
     - fails: 'receive: until of step sleep is a Date, or a time as toISOString writes it (2026-12-14T12:00:00.000Z), not "tomorrow".'
@@ -87,7 +95,7 @@ $play:
     # A leg whose place was kept by another build of the flow does not guess where to go on.
     - call: order
       with: { item: tea }
-      run: { leg: 2, kept: { $flownet: { flow: order, step: paid, at: confirm, fingerprint: another, variables: {} } }, message: { name: paid } }
+      run: { leg: 2, kept: { $flownet: { flow: order, step: /order/paid, at: /order/confirm, fingerprint: another, variables: {} } }, message: { name: paid } }
     - fails: "receive: the run waited in another build of the flow order (its fingerprint differs: the flow is not written as it was), so where to go on is not known in this one."
 
     # Where the host keeps no runs, the step says so.
@@ -144,6 +152,24 @@ nap:
 
     - woke:
         return: { woke: true, message: v::alarm }
+
+adds:
+  steps:
+    - define:
+        modules:
+          add:
+            export: plus
+            return: e::args[0] + args[1]
+    - before:
+        assign:
+          - before: e::await m::plus(1, 1)
+    - go:
+        receive:
+          message: go
+    - after:
+        return:
+          before: v::before
+          after: e::await m::plus(2, 3)
 
 keeps-a-date:
   steps:

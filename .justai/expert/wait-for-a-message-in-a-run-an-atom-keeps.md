@@ -89,7 +89,8 @@ order:
 - `for`: a name, or a list of one to eight: the messages that end the wait (`a-z 0-9 . _ -`).
 - `until`: a time, written as `Date.prototype.toISOString` writes one: when the wait ends by
   itself. Say `for`, `until`, or both.
-- `keep`: a JSON value, at most 256 KiB written: the next leg's `engine.thisRun.kept`.
+- `keep`: a JSON value, at most 256 KiB written: the next leg's `engine.thisRun.kept`. Its
+  key `$flownet` is Flownet's own (the place a `receive:` step keeps): a flow does not use it.
 - `tell`: a JSON value, at most 64 KiB: what the first leg's request is answered with beside
   the run (`202`). It is how a caller learns what it needs to send the message: the run's
   `id` and this wait's `key` (`engine.thisRun.key`; each leg has its own). A wait whose key
