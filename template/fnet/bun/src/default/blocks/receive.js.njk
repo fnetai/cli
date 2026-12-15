@@ -9,9 +9,12 @@
      back, and keeps the place and the variables of the flow; the next leg begins at the step
      after this one (see the flow). A host that keeps no runs has no engine.wait: the step
      fails there, and never waits in the process instead. #}
-  const wait = engine?.wait;
+  const wait = engine?.wait;{% if context.transform.receiveAsk %}
+  const answerAsk = engine?.answerAsk;
+  if (typeof wait !== 'function' && typeof answerAsk !== 'function')
+    throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " asks a person, and this host keeps no runs (engine.wait is not there) and cannot ask directly: run it in an Atom, in a terminal, or as an MCP tool.") | dump | safe }});{% else %}
   if (typeof wait !== 'function')
-    throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " waits for a message, and this host keeps no runs (engine.wait is not there): the flow runs where runs are kept, as in an Atom.") | dump | safe }});
+    throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " waits for a message, and this host keeps no runs (engine.wait is not there): the flow runs where runs are kept, as in an Atom.") | dump | safe }});{% endif %}
 
   const asked = {};
   {% if context.transform.receiveFor %}
@@ -39,6 +42,23 @@
      from them). #}
   const ask = {{ context.transform.receiveAsk | safe }};
   if (ask !== undefined) asked.ask = ask;
+  if (typeof wait !== 'function') {
+    {# Answered locally without an Atom (terminal or MCP elicitation, fnetai/cli#221).
+       Guard secrets before anything is shown to the person, then set as: and continue. #}
+    {% if workflow.parent.context.atom.doc.features.secrets_enabled === true %}
+    engine?.[Symbol.for('fnet.secrets.wait')]?.({ ask: asked.ask, keep: { $flownet: { flow: {{ workflow.name | dump | safe }}, step: {{ indexKey | dump | safe }}, variables: {} } } });
+    {% endif %}
+    const answered = await answerAsk(asked);
+    {% if context.transform.receiveAs %}
+    flow.set({{ context.transform.receiveAs | dump | safe }}, answered);
+    {% endif %}
+    {% if context.next %}
+    {% include "src/default/macros/block-next.js.njk" %}
+    {% else %}
+    resolve();
+    {% endif %}
+    return;
+  }
   {% endif %}
   {# The place to go on at and the variables of the flow, checked: JSON must write them. #}
   asked.keep = flow.keepAt({{ indexKey | dump | safe }});

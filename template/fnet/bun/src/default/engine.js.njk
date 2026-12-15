@@ -15,7 +15,8 @@ import { App } from "{{ui.package}}";
 {# secrets: in the project file (fnetai/cli#215): the reader of the secrets it declares, and
    the guard of a form whose props hold a secret read in this leg (see the form steps). #}
 import { Secrets, redactError, names as SECRET_NAMES } from "./secrets.js";
-const SHOWN = Symbol.for('fnet.secrets.shown');
+const SHOWN = Symbol.for('fnet.secrets.shown');{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+const WAIT_GUARD = Symbol.for('fnet.secrets.wait');{% endif %}
 {% endif %}
 
 {# The library of the project (src/default/index.js, rendered with library: true): main, and the
@@ -40,7 +41,8 @@ export default class Engine extends Object {
     #request;
     #trigger;
     #thisRun;
-    #wait;{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+    #wait;{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+    #answerAsk;{% endif %}{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
     #secrets;{% endif %}
     {% if form_enabled %}
     #app;
@@ -74,7 +76,10 @@ export default class Engine extends Object {
         // read in this leg is refused before the host is asked to wait.
         this.#secrets = new Secrets(context?.secret);
         this.#wait = typeof context?.wait === 'function' ? (asked) => { this.#secrets.guardWait(asked); return context.wait(asked); } : undefined;{% else %}
-        this.#wait = typeof context?.wait === 'function' ? context.wait : undefined;{% endif %}
+        this.#wait = typeof context?.wait === 'function' ? context.wait : undefined;{% endif %}{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+        // ... and where there is no host that keeps runs, a local answerer for receive: { ask }
+        // (terminal or MCP elicitation, fnetai/cli#221).
+        this.#answerAsk = typeof context?.answerAsk === 'function' ? context.answerAsk : undefined;{% endif %}
 
         {% if form_enabled %}   
         this.#app =context?.app || new App();
@@ -150,7 +155,11 @@ export default class Engine extends Object {
 
     get wait() {
         return this.#wait;
-    }{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+    }{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+
+    get answerAsk() {
+        return this.#answerAsk;
+    }{% endif %}{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
 
     /**
      * The value of a secret the project declares (secrets: in the project file): from the host
@@ -169,7 +178,11 @@ export default class Engine extends Object {
 
     [SHOWN](props, step) {
         this.#secrets.guardShown(props, step);
-    }{% endif %}
+    }{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+
+    [WAIT_GUARD](asked) {
+        this.#secrets.guardWait(asked);
+    }{% endif %}{% endif %}
 
     {% if library %}
     /**

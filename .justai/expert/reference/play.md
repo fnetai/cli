@@ -338,7 +338,9 @@ $play:
 | --- | --- |
 | `run: [--name, Ada]` | runs the program with these arguments, to its end (a list, or one text that is split at its spaces, quotes not read: write a value with a space as an item of a list); differs when it has not ended after the `timeout:` of the list (10 seconds) |
 | `input: ...` on a `run` step | what the program reads on its standard input |
+| `answers: [...]` on a `run` step | structured answers for `receive: { ask }` steps (the same shape as `entry: mcp` `answers:`, e.g. `[{ answer: approve }, { category: travel, refund: 120 }]` or `[cancel]`), going through the same AS1/AS2/AS8 and prompt-mapping code |
 | `prints: <value>` | what the last run printed on its standard output: read as JSON when it is JSON, else the text |
+| `returns:` / `includes:` | checks the last run's standard output (read as JSON) when no `mode:` is set, or the last HTTP/WebSocket response in server modes |
 | `lines: [...]` | what it printed, line by line, each read as JSON when it is JSON; empty lines are left out |
 | `complains: "..."` | what it wrote on its standard error |
 | `exit: 0` | the code it ended with |

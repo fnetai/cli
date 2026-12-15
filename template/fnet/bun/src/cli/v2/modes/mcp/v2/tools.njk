@@ -57,10 +57,20 @@ const runAsking = async (run, ctx) => {
   } catch {}
   const known = Array.isArray(state.answers) ? state.answers : [];
   for (const [key, response] of Object.entries(ctx?.mcpReq?.inputResponses || {})) {
+    {% if atom.doc.features.receive_ask_enabled === true %}
+    if (key === `q${known.length}`) {
+      const expired = state.askingUntil !== undefined && Date.now() >= Date.parse(state.askingUntil);
+      known.push(expired
+        ? { action: 'timeout', message: state.asking, until: state.askingUntil }
+        : { ...response, message: state.asking, ...(state.askingUntil !== undefined ? { until: state.askingUntil } : {}) });
+    }
+    {% else %}
     if (key === `q${known.length}`) known.push({ ...response, message: state.asking });
+    {% endif %}
   }
 
-  const { ask, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });
+  const { ask, {% if atom.doc.features.receive_ask_enabled === true %}elicitAsk, {% endif %}waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });{% if atom.doc.features.receive_ask_enabled === true %}
+  const answerAsk = createElicitAnswerAsk({ elicit: elicitAsk, by: 'mcp' });{% endif %}
 
   // The run can be stopped: when the client cancels the call, and when it is left at a question
   // (no step of it starts again; a step that runs ends as it would).
@@ -81,18 +91,18 @@ const runAsking = async (run, ctx) => {
     sent = sent.then(() => ctx.mcpReq.notify({ method: 'notifications/progress', params })).catch(() => {});
   };
 
-  const running = run({ ask, signal: controller.signal, step }).then((value) => ({ value }));
+  const running = run({ ask, {% if atom.doc.features.receive_ask_enabled === true %}answerAsk, {% endif %}signal: controller.signal, step }).then((value) => ({ value }));
   // A run that is left, and stopped later, ends with an error nobody waits for.
   running.catch(() => {});
   const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);
   await sent;
   if (!outcome.question) return outcome;
   controller.abort();
-  const { index, message, shown, requestedSchema } = outcome.question;
+  const { index, message, shown, requestedSchema{% if atom.doc.features.receive_ask_enabled === true %}, until{% endif %} } = outcome.question;
   return {
     asking: inputRequired({
       inputRequests: { [`q${index}`]: inputRequired.elicit({ message: shown, requestedSchema }) },
-      requestState: Buffer.from(JSON.stringify({ answers: known, asking: message, progressed })).toString('base64url')
+      requestState: Buffer.from(JSON.stringify({ answers: known, asking: message, {% if atom.doc.features.receive_ask_enabled === true %}...(until !== undefined ? { askingUntil: until } : {}), {% endif %}progressed })).toString('base64url')
     })
   };
 };

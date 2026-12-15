@@ -5,7 +5,9 @@
    ============================================================================ #}
 
 if (cliMode === 'default') {
-  // Default mode code
-  return await runExtended(await argv(), { Engine });
+  // Default mode code{% if atom.doc.features.receive_ask_enabled === true %}
+  const TerminalEngine = class extends Engine { constructor(context) { super({ answerAsk: createTerminalAnswerAsk(), ...(context || {}) }); } };
+  return await runExtended(await argv(), { Engine: TerminalEngine });{% else %}
+  return await runExtended(await argv(), { Engine });{% endif %}
 }
 
