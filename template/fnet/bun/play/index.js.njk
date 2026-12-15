@@ -1170,7 +1170,7 @@ if (play.entry === 'host') {
       if (last === undefined || wait === undefined) report(false, line, `the last run does not wait: ${hasFailed ? `it failed with ${JSON.stringify(failure?.message ?? String(failure))}` : `it returned ${JSON.stringify(returned)}`}${last === undefined ? ', and it was not a leg (run:)' : ''}`);
       else if (message !== undefined && !(isMap(message) && typeof message.name === 'string' && NAME.test(message.name) && Object.keys(message).every((key) => key === 'name' || key === 'data'))) report(false, line, 'continue: message is { name, data }, its name 1 to 64 of a-z 0-9 . _ -');
       // The message is expected to be refused: no leg begins, and the run still waits.
-      else if (said.refused !== undefined) report(notWaiting, `${line}: refused, the run still waits`, `the wait is for ${JSON.stringify(wait.for || [])}: it takes ${message.name}, and a leg would begin`);
+      else if (said.refused !== undefined) report(notWaiting, notWaiting ? `${line}: refused, the run still waits` : line, `the wait is for ${JSON.stringify(wait.for || [])}: it takes ${message.name}, and a leg would begin (no leg was begun)`);
       else if (notWaiting) report(false, line, `the wait is for ${JSON.stringify(wait.for || [])}: an Atom answers ${message.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
       else if (message === undefined && wait.until === undefined) report(false, line, `the wait has no until, so only a message ends it: ${JSON.stringify(wait.for)}`);
       else {

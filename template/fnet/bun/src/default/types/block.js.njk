@@ -28,11 +28,7 @@
 
               {% include "src/default/macros/page.js.njk" %}
 
-              {% include "src/default/macros/block-modules.js.njk" %}{% if definesAfterWait %}
-
-              {# A leg after a wait at a receive: step defines the functions this step exports
-                 again (its modules), and does nothing else of it. #}
-              if (_this.context?.definesOnly === true) return resolve();{% endif %}
+              {% include "src/default/macros/block-modules.js.njk" %}
 
               {# A step that contains steps (hasEndModifiers) waits at its end: its steps run, then
                  its own modifiers, then it holds what it hands on until the signal came. It hands

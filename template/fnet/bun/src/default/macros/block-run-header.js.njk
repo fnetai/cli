@@ -35,7 +35,14 @@ const c={
     // Inner loops shadow outer loops, but parent scope is accessible via fallback
     return caller?.for || {};
   }
-};
+};{% if definesAfterWait %}
+
+{# A leg after a wait at a receive: step defines the functions this step exports again (its
+   modules), and nothing else of it runs: not its sleep, its progress or its action. #}
+if (_this.context?.definesOnly === true) {
+  {% include "src/default/macros/block-modules.js.njk" %}
+  return resolve();
+}{% endif %}
 
 {# The one who runs the flow can stop it, and hear where it is: a tool of an MCP server stops
    it when its client cancels the call, and tells the client each step as progress. A stopped

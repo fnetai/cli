@@ -178,6 +178,62 @@ order:
     - r:
         receive: { message: b }
 `, ['The flow main has two steps named r, and a step that receives (/main/r)', 'give each step of the flow a name of its own']],
+  ...[
+    ['an if branch', `    - pick:
+        if::e::true:
+          modules:
+            add:
+              export: plus
+              return: e::args[0] + args[1]
+          assign:
+            - picked: true
+`, '/main/pick/then/add', '/main/pick'],
+    ['a try', `    - t:
+        try:
+          modules:
+            add:
+              export: plus
+              return: e::args[0] + args[1]
+          assign:
+            - tried: true
+        except:
+          assign:
+            - err: true
+`, '/main/t/try/add', '/main/t'],
+    ['a steps group', `    - g:
+        steps:
+          - d:
+              modules:
+                add:
+                  export: plus
+                  return: e::args[0] + args[1]
+              assign:
+                - x: 1
+`, '/main/g/d/add', '/main/g'],
+  ].map(([where, step, from, inside]) => [`a function exported inside ${where} before it`, `main:
+  steps:
+${step}    - r:
+        receive: { message: go }
+    - use:
+        return: e::await m::plus(2, 3)
+`, [`Step ${from} exports the function plus from inside step ${inside}, before the step that receives (/main/r)`, 'move the modules to a step of the flow before /main/r']]),
+  ['a function name exported twice before it', `main:
+  steps:
+    - adef:
+        modules:
+          f:
+            export: f
+            return: A
+    - bdef:
+        modules:
+          f:
+            export: f
+            return: B
+    - r:
+        receive: { message: go }
+    - out:
+        return: e::await m::f()
+`, ['Steps /main/adef and /main/bdef both export the function f before the step that receives (/main/r)', 'before a receive, a function name is exported once']],
   ...['__proto__', 'constructor', 'prototype', '$params', '$flownet'].map(as => [`as: ${as}`, `main:
   steps:
     - paid:
@@ -225,9 +281,32 @@ order:
     - paid:
         receive: { message: paid }
 `, 'B_1_subworkflow.js', 'B_1_0_receive.js'],
+  // A step of the flow before the receive that exports a function: the next leg defines it
+  // again, and nothing else of the step runs, not even its sleep.
+  ['a function exported by a step before it', `main:
+  steps:
+    - define:
+        modules:
+          add:
+            export: plus
+            return: e::args[0] + args[1]
+        assign:
+          - count: 1
+        sleep: 2000
+    - r:
+        receive: { message: go }
+    - use:
+        return: e::await m::plus(2, 3)
+`, 'B_0_workflow.js', 'B_0_1_receive.js', (dir) => {
+    const step = fs.readFileSync(path.join(ROOT, dir, '.workspace', 'src', 'default', 'blocks', 'B_0_0_modules.js'), 'utf8');
+    const stop = step.indexOf('_this.context?.definesOnly === true');
+    expect(stop).toBeGreaterThan(-1);
+    expect(stop).toBeLessThan(step.indexOf('await sleep('));
+    expect(stop).toBeLessThan(step.indexOf('engine?.step?.('));
+  }],
 ];
 
-for (const [name, flows, flowFile = 'B_0_workflow.js', receiveFile = 'B_0_0_receive.js'] of built) {
+for (const [name, flows, flowFile = 'B_0_workflow.js', receiveFile = 'B_0_0_receive.js', more] of built) {
   test(`receive: built, ${name}`, () => {
     const dir = name.replace(/[^a-z0-9]+/gi, '-');
     const { code, said } = build(dir, flows);
@@ -236,5 +315,6 @@ for (const [name, flows, flowFile = 'B_0_workflow.js', receiveFile = 'B_0_0_rece
     const flow = fs.readFileSync(path.join(ROOT, dir, '.workspace', 'src', 'default', flowFile), 'utf8');
     expect(flow).toContain('const RECEIVES = new Map(');
     expect(fs.existsSync(path.join(ROOT, dir, '.workspace', 'src', 'default', 'blocks', receiveFile))).toBe(true);
+    more?.(dir);
   }, 60000);
 }

@@ -1028,9 +1028,31 @@ class Builder {
       // The steps of the flow before each receive that export functions (modules with export:):
       // the next leg defines them again before it goes on, without doing anything else of them,
       // so that m::name is there after the wait as it was before it.
+      // Only these are defined again: a function exported from a step inside another (a branch,
+      // a try, a steps group, a function) is refused before a receive, and so is a name exported
+      // twice, which the next leg could not tell apart.
+      const exportsOf = (step) => step.childs.filter(child => child.module === true && child.definition?.export !== undefined);
+      const nestedExports = (step) => step.childs.flatMap(child => [
+        ...child.childs.filter(one => one.module === true && one.definition?.export !== undefined),
+        ...nestedExports(child),
+      ]);
       for (const receive of receives) {
-        receive.defines = flow.childs.filter(step => step.index < receive.index
-          && step.childs.some(child => child.module === true && child.definition?.export !== undefined));
+        const before = flow.childs.filter(step => step.index < receive.index);
+        for (const step of before) {
+          const nested = nestedExports(step)[0];
+          if (nested)
+            throw new Error(`Step ${nested.indexKey} exports the function ${nested.definition.export} from inside step ${step.indexKey}, before the step that receives (${receive.indexKey}). The next leg of a run defines again only the functions that steps of the flow itself export (modules with export: on a step of the flow): move the modules to a step of the flow before ${receive.indexKey}.`);
+        }
+        receive.defines = before.filter(step => exportsOf(step).length > 0);
+        const seen = new Map();
+        for (const step of receive.defines) {
+          for (const one of exportsOf(step)) {
+            const name = JSON.stringify(one.definition.export);
+            if (seen.has(name))
+              throw new Error(`Steps ${seen.get(name)} and ${step.indexKey} both export the function ${one.definition.export} before the step that receives (${receive.indexKey}). The next leg of a run defines them again and cannot tell which one the leg before had: before a receive, a function name is exported once.`);
+            seen.set(name, step.indexKey);
+          }
+        }
         for (const step of receive.defines) step.definesAfterWait = true;
       }
       flow.receiveDefines = [...new Set(receives.flatMap(receive => receive.defines))];

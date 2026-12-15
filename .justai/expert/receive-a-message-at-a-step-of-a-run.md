@@ -103,9 +103,12 @@ for a message, so the flow and its diagram say the same thing.
 - **The next leg:** the flow that was run finds `engine.thisRun.kept.$flownet`. It checks that
   the place is its own and of this build, puts the variables back, sets `v.<as>` to
   `engine.thisRun.message` (`{ name, data }`, or `null` where the time ended the wait), and
-  begins at `at`. The steps before the `receive:` do not run again; the functions they export
-  (`modules` with `export:`, called as `m::<name>`) are defined again first, as they were before
-  the wait, and nothing else of those steps runs.
+  begins at `at`. The steps before the `receive:` do not run again. A step of the flow itself
+  that stands before it in the list and exports functions (`modules` with `export:`, called as
+  `m::<name>`) defines them again first; nothing else of that step runs (not its action, its
+  `assign`, its `print` or its `sleep`). Only those: a function exported from inside another
+  step (a branch, a `try`, a `steps` group, a function) before a `receive:` is refused by the
+  build, and so is one name exported twice before it.
 - **The last step:** where the `receive:` is the last step of the flow (or says `next: end`), the
   next leg ends at once: the run is over, and gives no value (as a flow that returns nothing).
   Write a `return:` after it to give one.
@@ -132,6 +135,9 @@ one leg and be read in another, so the build refuses it: write it as a step of i
   not `__proto__`, `constructor` or `prototype`, nor one that starts with `$` (`$params`).
 - The steps of a flow that receives have names of their own: two steps of one name would be one
   place to go on at.
+- Before a `receive:`, functions are exported by steps of the flow itself (move `modules` with
+  `export:` out of a branch, a `try` or a `steps` group into a step of the flow), and a function
+  name is exported once: the next leg defines them again, and could not tell which was meant.
   A `message` written as an expression (`e::...`) is checked when the step runs, by the wait.
 
 **What a flow has to know** (Atom's contract, `the-runs-that-wait.md`; agreed with Atom):
