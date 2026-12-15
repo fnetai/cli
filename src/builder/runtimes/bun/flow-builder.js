@@ -53,6 +53,7 @@ import stepsBlock from '../../block/steps/index.js';
 import formBlock from '../../block/form/index.js';
 import signalBlock from '../../block/signal/index.js';
 import waitBlock from '../../block/wait/index.js';
+import receiveBlock from '../../block/receive/index.js';
 import nextBlock from '../../block/next/index.js';
 import modulesBlock from '../../block/modules/index.js';
 import { renderTemplate } from '../../common/render-template.js';
@@ -243,7 +244,11 @@ class Builder {
     //   modules - the type reads the `modules` of the step.
     //   takes   - a key of another type that this one reads as part of its own work:
     //             `call` with `new` makes an instance and calls a method of it.
+    //   alone   - the type refuses the other keys of the step itself, by name (receive).
     this.#blockTypes = [
+      // receive: first, so that a step with it is always built as it: what else the step has is
+      // refused by name (block/receive), never dropped beside a wait.
+      { key: 'receive', type: 'receive', block: receiveBlock, action: true, alone: true },
       { key: 'try/except', type: 'tryexcept', block: tryExceptBlock, action: true, modules: true },
       { key: 'switch', type: 'switch', block: switchBlock, action: true, modules: true },
       { key: 'if', type: 'if', block: ifBlock, action: true, modules: true },
@@ -345,6 +350,7 @@ class Builder {
 
       await this.initNodeForms({ root });
       await this.initNodeFormLibs({ root });
+      this.initReceives({ root });
 
       await this.initEntryFiles({ root, features: this.#atom.doc.features });
       this.initTools({ root, features: this.#atom.doc.features });
@@ -827,6 +833,8 @@ class Builder {
   #reportIgnoredKeys({ node, chosen, hits }) {
     // retry and schedule hand the rest of the step to their child, which is read in its turn
     if (chosen.wraps) return;
+    // receive refuses what else the step has, by name, when it is built
+    if (chosen.alone) return;
 
     const ignored = hits.filter(entry => entry !== chosen && (entry.action || entry.wraps) && !chosen.takes?.includes(entry.key));
     if (ignored.length > 0) {
@@ -995,6 +1003,28 @@ class Builder {
     root.context.libs = [...root.context.libs, ...libs];
 
     return libs;
+  }
+
+  /**
+   * The flows that wait for a message (receive:, fnetai/cli#212). Each keeps its steps that
+   * receive (flow.receives) and a fingerprint of its definition as written: the next leg of a
+   * run goes on at the place the leg before kept only in the same build of the flow. A flow
+   * that receives is only run, never called: only the flow that was run can return a wait
+   * (Atom's RN2), so the build refuses a call: (or new:) of it.
+   */
+  initReceives({ root }) {
+    for (const flow of root.childs) {
+      const receives = flow.childs.filter(step => step.type === 'receive');
+      if (receives.length === 0) continue;
+      flow.receives = receives;
+      const written = this.#flowsAsWritten[flow.name] ?? flow.definition;
+      flow.fingerprint = createHash('sha256').update(JSON.stringify(written)).digest('hex');
+    }
+    for (const node of root.context.calls || []) {
+      const target = node.target;
+      if (!target?.receives || (target.type !== 'subworkflow' && target.type !== 'workflow')) continue;
+      throw new Error(`Step ${node.indexKey} calls the flow ${target.name}, which waits for a message (receive: at step ${target.receives[0].indexKey}). A flow that receives is run, and never called by another flow: only the flow that was run can make its run wait. Call a flow that does not wait, or make ${target.name} the flow that is run.`);
+    }
   }
 
   /**
@@ -2231,6 +2261,7 @@ class Builder {
       case "parallel":
       case "signal":
       case "wait":
+      case "receive":
       case "modules":
       case "output":
       case "pipeline":

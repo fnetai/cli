@@ -172,6 +172,11 @@ function getBpmnType(node) {
       if (isLogEnabled('bpmn')) bpmnLogger.info(`[CALL] ServiceTask (external): ${node.indexKey} (${node.context?.lib?.name || 'unknown'})`);
     }
   }
+  else if (node.type === 'receive') {
+    // A step that waits for a message in a run an Atom keeps: BPMN's Receive Task
+    bpmnType = "bpmn:ReceiveTask";
+    if (isLogEnabled('bpmn')) bpmnLogger.info(`[RECEIVE] ReceiveTask: ${node.indexKey}`);
+  }
   else if (node.type === 'form') {
     bpmnType = "bpmn:UserTask";
     if (isLogEnabled('bpmn')) bpmnLogger.info(`[FORM] UserTask: ${node.indexKey}`);
@@ -628,6 +633,44 @@ function createSignalEvents(context) {
   }
 }
 
+// RECEIVE: a step with receive: is a Receive Task, named by the message it waits for (the
+// names when they are written as they are, the step's name when they are an expression), with
+// a message element when it is one name. until: is a timer boundary event on the task (with
+// the time when it is written as it is): the wait ends by the message or by the time, and the
+// flow goes on at the same step either way, so the task and its timer each have a way out to
+// it (an end event where the step is the last). fnetai/cli#212.
+function createReceiveEvents(context) {
+  const { nodes } = context;
+  const written = (value) => typeof value === 'string' && !/^[a-z]+::/.test(value);
+  for (const node of nodes.filter(one => !one.virtual && one.type === 'receive' && one.parent)) {
+    const receive = node.definition?.receive || {};
+    const names = receive.message === undefined ? [] : (Array.isArray(receive.message) ? receive.message : [receive.message]);
+    if (names.length > 0 && names.every(written)) {
+      node.label = names.join(', ');
+      if (names.length === 1) node.bpmn.message = names[0];
+    }
+    if (receive.until === undefined) continue;
+    const at = node.parent.childs.indexOf(node) + 1;
+    const timer = createVirtualNode({
+      ...context,
+      parent: node.parent,
+      bpmnType: 'bpmn:BoundaryEvent',
+      type: 'receive-until',
+      name: 'until',
+      location: at,
+      attrs: { attachedToRef: node },
+      definitions: [{ type: 'bpmn:TimerEventDefinition', timerType: 'timeDate', expression: written(receive.until) ? receive.until : undefined }]
+    });
+    const next = node.context?.next;
+    if (next) timer.bpmn.edges = [{ from: timer.indexKey, to: next.indexKey, type: 'bpmn:SequenceFlow' }];
+    else {
+      const end = createVirtualNode({ ...context, parent: node.parent, bpmnType: 'bpmn:EndEvent', type: 'end', location: at + 1 });
+      timer.bpmn.edges = [{ from: timer.indexKey, to: end.indexKey, type: 'bpmn:SequenceFlow' }];
+    }
+    if (isLogEnabled('bpmn')) bpmnLogger.info(`[RECEIVE] ${node.indexKey}: until is a timer boundary event`);
+  }
+}
+
 function createVirtualNode(context) {
   const { parent, nodes, nodeIndex, bpmnType, type, name, outside, location, definitions, attrs } = context;
 
@@ -692,6 +735,19 @@ function createFlowNodes(context) {
     child.$flow = flowElement;
     targetFlowElementsContainer.$nodes.push(flowElement);
     flowElements.push(flowElement);
+
+    // The message a Receive Task waits for: one message element for each name
+    if (child.bpmn.message) {
+      const root = Object.values(elementIndex).find(w => w?.$type === 'bpmn:Definitions');
+      const id = `message_${String(child.bpmn.message).replace(/[^A-Za-z0-9.-]/g, ch => `_x${ch.charCodeAt(0).toString(16)}_`)}`;
+      let message = elementIndex[id];
+      if (!message && root) {
+        message = moddle.create('bpmn:Message', { id, name: child.bpmn.message });
+        root.get('rootElements').push(message);
+        elementIndex[id] = message;
+      }
+      if (message) flowElement.messageRef = message;
+    }
 
     // Add calledElement for CallActivity (subworkflow chip!)
     if (child.bpmn.type === 'bpmn:CallActivity' && child.context?.lib) {
@@ -922,6 +978,7 @@ async function modelA(context) {
   createVirtualNodes({ nodes, nodeIndex, root });
   createPathEnds({ nodes, nodeIndex, root });
   createSignalEvents({ nodes, nodeIndex, root });
+  createReceiveEvents({ nodes, nodeIndex, root });
   createChangeEnds({ nodes });
 
   // const defaultDiagram = await loadBpmnFile('default');
@@ -1013,6 +1070,7 @@ async function generateBpmnModelForSingleFlow(context) {
   createVirtualNodes({ nodes, nodeIndex, root: singleFlowRoot });
   createPathEnds({ nodes, nodeIndex, root: singleFlowRoot });
   createSignalEvents({ nodes, nodeIndex, root: singleFlowRoot });
+  createReceiveEvents({ nodes, nodeIndex, root: singleFlowRoot });
   createChangeEnds({ nodes });
 
   const moddle = new BpmnModdle({

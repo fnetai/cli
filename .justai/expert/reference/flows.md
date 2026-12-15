@@ -362,6 +362,7 @@ The action is the key that says what the step is. A step has one action.
 | `retry` | runs the rest of the step again when it fails | `retry/` |
 | `schedule` | makes the rest of the step a task that runs by a cron; the flow goes on at once | `schedule/01.yml` |
 | `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `wait/` |
+| `receive` | the run waits for a message or a time in a host that keeps runs (an Atom), and goes on at the step after it in the next leg; only a step of the flow itself, and alone on its step; see `receive-a-message-at-a-step-of-a-run.md` (since 1.49.0) | `host/04.yml` |
 | `form` | shows a form in the app and waits for it; see `reference/forms.md` | `form/` |
 | `modules` | defines small functions written as steps; the other steps call one through `m::<name>` when it has `export` | `modules/` |
 
@@ -502,6 +503,8 @@ Reference: `schedule/01.yml`.
   run the other. The build warns and names both: `step /main/both has more than one action
   (call, steps); it is built as 'call', and 'steps' is ignored.` Write the other as a step of
   its own; to keep them together, make a group and put the call in it (`steps/08.yml`).
+- `receive` is read before all of them, and is alone on its step: what else the step has that
+  does work is refused by name (since 1.49.0).
 - The one that is built is the first in this order: `try`, `switch`, `if`, `for`, `retry`,
   `schedule`, `parallel`, `pipeline`, `http`, `call`, `new`, `raise`, `form`, `steps`, the
   shorthand keys. Then come the keys that are steps of their own only when no action is there:

@@ -1,0 +1,161 @@
+$meta:
+  subject: host
+  tags:
+    - host
+    - atom
+    - run
+    - receive
+    - message
+    - legs
+    - bpmn
+  queries:
+    - "How does a flow wait for a message without reading the leg?"
+    - "What is the receive step?"
+    - "How does a flow go on after a message comes in an Atom?"
+    - "How does a run wait until a time?"
+    - "How do I play the next leg of a run?"
+    - "What does a run keep for a receive step?"
+  notes:
+    - |
+      receive: is BPMN's Receive Task: the run waits at the step for a
+      message (message:, a name or a list) or a time (until:), or both. In
+      a host that keeps runs that wait (an Atom), the leg returns what
+      engine.wait gives back, and keeps in it the place to go on at and the
+      variables of the flow ({ $flownet: { flow, step, at, fingerprint,
+      variables } }). The next leg begins at the step after it, with the
+      variables as they were and the message in the variable as: names
+      ({ name, data }; null where the time ended the wait). The flow reads
+      from top to bottom: nothing reads engine.thisRun.leg.
+    - |
+      order waits twice: to be paid (or cancelled), then to be picked up.
+      tell: hands out the run's id and the key of the wait; only the first
+      leg's tell answers a request (Atom's RN2), so the second is dropped,
+      and the player says so.
+    - |
+      nap waits for nothing but a time: until: is a Date, written as
+      toISOString writes one. A variable JSON cannot write (a Date), or an
+      until that is not such a time, fails the step and says which.
+    - |
+      Where the host keeps no runs (no engine.wait), the step fails and says
+      so: it never waits in the process instead. A leg whose kept place was
+      written by another build of the flow (its fingerprint differs) fails,
+      and does not guess where to go on.
+    - |
+      In a play list of entry: host, continue: begins the next leg of the
+      last run: the same flow and params, the leg one more, the last wait's
+      keep as kept, and the message it says (none: the wait's until ended
+      it).
+
+$play:
+  entry: host
+  steps:
+    - flows: [main, order, nap, keeps-a-date, wakes-wrong]
+    # Leg 1: the order is taken; the run waits to be paid or cancelled, for a day at most.
+    - call: order
+      with: { item: tea }
+      run: {}
+    - includes:
+        wait:
+          for: [paid, cancelled]
+          keep: { $flownet: { flow: order, step: paid, at: confirm, variables: { item: tea, price: 2.5 } } }
+          tell: { pay: 2.5, run: play-run-0000000000000 }
+    # Leg 2: paid came. The flow goes on at confirm, and waits again, to be picked up.
+    - continue: { message: { name: paid, data: { amount: 2.5 } } }
+    - includes:
+        wait:
+          for: [picked-up]
+          keep: { $flownet: { flow: order, step: picked, at: receipt, variables: { item: tea, price: 2.5, payment: { name: paid, data: { amount: 2.5 } } } } }
+    # Leg 3: picked-up came; the run's value is the receipt.
+    - continue: { message: { name: picked-up } }
+    - returns: { item: tea, paid: 2.5, picked: true }
+
+    # A wait for a time alone: the time ended it, so as: is null.
+    - call: nap
+      run: {}
+    - includes: { wait: { keep: { $flownet: { flow: nap, step: sleep, at: woke } } } }
+    - continue: {}
+    - returns: { woke: true, message: null }
+
+    # Refused: a variable that JSON cannot write, and an until that is not such a time.
+    - call: keeps-a-date
+      run: {}
+    - fails: "receive: step paid of the flow keeps-a-date keeps the variables of the flow for the next leg, and the variable when is a Date (keep it as text: its toISOString()). Keep what JSON writes (text, numbers, true and false, null, lists and objects of these), or set the variable to undefined before the step."
+    - call: wakes-wrong
+      run: {}
+    - fails: 'receive: until of step sleep is a Date, or a time as toISOString writes it (2026-12-14T12:00:00.000Z), not "tomorrow".'
+
+    # A leg whose place was kept by another build of the flow does not guess where to go on.
+    - call: order
+      with: { item: tea }
+      run: { leg: 2, kept: { $flownet: { flow: order, step: paid, at: confirm, fingerprint: another, variables: {} } }, message: { name: paid } }
+    - fails: "receive: the run waited in another build of the flow order (its fingerprint differs: the flow is not written as it was), so where to go on is not known in this one."
+
+    # Where the host keeps no runs, the step says so.
+    - call: order
+      with: { item: tea }
+    - fails: "receive: step paid of the flow order waits for a message, and this host keeps no runs (engine.wait is not there): the flow runs where runs are kept, as in an Atom."
+    - call: main
+    - returns: { runs: false }
+
+main:
+  steps:
+    - say:
+        return: { runs: e::engine.thisRun !== undefined }
+
+order:
+  params:
+    - item: tea
+  steps:
+    - take:
+        assign:
+          - price: "e::({ tea: 2.5, latte: 4.5 })[v.item]"
+
+    # The first leg ends here. tell: the one who pays needs the run's id and this wait's key.
+    - paid:
+        receive:
+          message: [paid, cancelled]
+          until: e::new Date(Date.now() + 24 * 3600 * 1000)
+          tell: { pay: v::price, run: e::engine.thisRun.id, key: e::engine.thisRun.key }
+          as: payment
+
+    - confirm:
+        if::e::v.payment?.name !== 'paid':
+          return: { item: v::item, paid: false }
+
+    # A later leg answers no request: its tell is dropped (the player says so).
+    - picked:
+        receive:
+          message: picked-up
+          tell: { ready: v::item }
+          as: pickup
+
+    - receipt:
+        return:
+          item: v::item
+          paid: e::v.payment.data.amount
+          picked: e::v.pickup !== null
+
+nap:
+  steps:
+    - sleep:
+        receive:
+          until: e::new Date(Date.now() + 3600 * 1000)
+          as: alarm
+
+    - woke:
+        return: { woke: true, message: v::alarm }
+
+keeps-a-date:
+  steps:
+    - stamp:
+        assign:
+          - when: e::new Date()
+    - paid:
+        receive:
+          message: paid
+
+wakes-wrong:
+  steps:
+    - sleep:
+        receive:
+          until: tomorrow

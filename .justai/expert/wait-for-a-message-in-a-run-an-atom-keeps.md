@@ -13,7 +13,8 @@ summary: |
   keeps between them what the flow asked. A step reads the run this leg is of as
   engine.thisRun ({ id, key, leg, again, kept, message }) and waits by returning what
   engine.wait({ for, until, keep, tell }) gave it. A node gets run and wait in its second
-  argument. In a play list of entry: host, run: on a call step plays a leg.
+  argument. In a play list of entry: host, run: on a call step plays a leg. The receive:
+  step keeps the place for the author (receive-a-message-at-a-step-of-a-run.md).
 
 queries:
   # Questions
@@ -147,5 +148,20 @@ $play:
 `fnet-reference/fnet/host/03.yml` (`frun host-03`) is this example, with a wait that is refused
 and a run with no host to keep it.
 
-Since 1.49.0. A step that keeps the run's place by itself, without reading the leg, comes
-next (the `wait:` step that exists waits for a signal in one process, and stays so).
+## A step that keeps the place: receive:
+
+`receive:` (`receive-a-message-at-a-step-of-a-run.md`) does the above for the author: the step
+waits for a message or a time, keeps the place and the variables of the flow, and the next leg
+goes on at the step after it. The flow reads from top to bottom and nothing reads the leg:
+
+```yaml
+    - paid:
+        receive: { message: paid, tell: { run: e::engine.thisRun.id, key: e::engine.thisRun.key }, as: payment }
+    - receipt:
+        return: { paid: e::v.payment.data.amount }
+```
+
+`continue:` in a play list begins the next leg of the last run (`host/04.yml`). The `wait:`
+step that exists waits for a signal in one process, and stays so.
+
+Since 1.49.0.
