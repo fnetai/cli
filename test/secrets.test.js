@@ -60,6 +60,7 @@ describe('the build refuses', () => {
     ['no description', 'secrets:\n  payment_key: {}\n', {}, ['secrets: payment_key in the project file has no description.']],
     ['a read of an undeclared name', SECRETS, { flows: "main:\n  steps:\n    - read:\n        return: e::await engine.secret('payment_kye')\n" }, ['A step reads the secret payment_kye, which is not declared in secrets: of the project file (declared: payment_key, mail_password).']],
     ['a read without secrets:', '', { flows: "main:\n  steps:\n    - read:\n        return: e::await engine.secret('payment_key')\n" }, ['A step reads engine.secret(...), and the project file declares no secrets:.']],
+    ['a play list that gives a stand-in as a number', SECRETS, { flows: "$play:\n  entry: library\n  secrets: { payment_key: 4242 }\n  steps:\n    - returns: 1\nmain:\n  steps:\n    - one:\n        return: 1\n" }, ['The play list play gives the secret payment_key as number: a stand-in value is text. Quote it: payment_key: "...".']],
     ['a play list that gives an undeclared name', SECRETS, { flows: "$play:\n  entry: library\n  secrets: { other_key: x }\n  steps:\n    - returns: 1\nmain:\n  steps:\n    - one:\n        return: 1\n" }, ['The play list play gives the secret other_key, which is not declared in secrets: of the project file']],
     ['a play list that gives secrets without secrets:', '', { flows: "$play:\n  entry: library\n  secrets: { payment_key: x }\n  steps:\n    - returns: 1\nmain:\n  steps:\n    - one:\n        return: 1\n" }, ['The play list play gives secrets:, and the project file declares none']],
     ['the node runtime', SECRETS.replace('secrets:', 'secrets:'), { runtime: 'node' }, ['secrets: is built for the bun runtime (features: runtime: type: bun), and this project is built for node.']],
@@ -409,6 +410,50 @@ for (const name of ['payment_key', 'mail_password']) { try { console.log(JSON.st
       const lines = child.stdout.toString().trim().split('\n').map(line => JSON.parse(line));
       expect([runtime, lines]).toEqual([runtime, [`${refused}${as}. Quote it: payment_key: "...".`, '012345']]);
     }
+  }, 60000);
+});
+
+describe('the reader without YAML reads as Bun does', () => {
+  // Each line is the whole file; what is read, or that it is refused, must be the same by both.
+  const lines = [
+    ['payment_key: "my-secret #123"  # a note', { value: 'my-secret #123' }],
+    ["payment_key: 'pass #word ''x'''", { value: "pass #word 'x'" }],
+    ['payment_key: "a\\"b\\\\c-d"', { value: 'a"b\\c-d' }],
+    ['payment_key: abcd #note', { value: 'abcd' }],
+    ['payment_key: abcd#note', { value: 'abcd#note' }],
+    ['payment_key: -0x1F', { refused: true }],
+    ['payment_key: +0o17', { refused: true }],
+    ['payment_key: [abcd]', { refused: true }],
+    ['payment_key: {a: abcd}', { refused: true }],
+  ];
+  test.each(lines)('%s', (line, expected) => {
+    const at = folders(`plain-${Math.random().toString(36).slice(2)}`, { d: `${line}\n` });
+    const script = path.join(ROOT, `plain-${Math.random().toString(36).slice(2)}.mjs`);
+    fs.writeFileSync(script, `const { Secrets } = await import(${JSON.stringify(path.join(built, 'src', 'default', 'secrets.js'))});
+try { console.log(JSON.stringify({ value: await new Secrets().read('payment_key') })); } catch { console.log(JSON.stringify({ refused: true })); }`);
+    const said = ['bun', 'node'].map((runtime) => {
+      const child = Bun.spawnSync([runtime, script], { cwd: at.d, env: { ...ENV, HOME: at.home }, stdout: 'pipe', stderr: 'pipe' });
+      return [runtime, JSON.parse(child.stdout.toString().trim())];
+    });
+    expect(said).toEqual([['bun', expected], ['node', expected]]);
+  }, 60000);
+});
+
+describe('an error is redacted in its keys, URLs and what cannot be set', () => {
+  test('a key that holds the value, a URL, a property that is not writable', () => {
+    const at = folders('redact-keys');
+    const said = run(`const { Secrets, redactError } = await import(${JSON.stringify(path.join(built, 'src', 'default', 'secrets.js'))});
+const secrets = new Secrets(async () => ['sk-live', 'KEY-9876'].join('-'));
+const key = await secrets.read('payment_key');
+const one = Object.assign(new Error('failed'), { headers: { [key]: '1' }, url: new URL('https://api.example/x?key=' + key) });
+Object.defineProperty(one, 'token', { value: 'Bearer ' + key, writable: false, configurable: true, enumerable: true });
+redactError(one);
+await out(() => ({ headers: Object.keys(one.headers), url: String(one.url), token: one.token }));
+await out(() => Bun.inspect(one).includes(key));`, { cwd: at.d, env: { HOME: at.home } });
+    expect(said).toEqual([
+      { value: { headers: ['[secret payment_key]'], url: 'https://api.example/x?key=[secret payment_key]', token: 'Bearer [secret payment_key]' } },
+      { value: false },
+    ]);
   }, 60000);
 });
 

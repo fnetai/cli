@@ -283,7 +283,15 @@ if (play.entry !== 'host') for (const [name, value] of Object.entries(SECRETS)) 
   };
   for (const method of ['log', 'error', 'warn', 'info']) {
     const plain = console[method].bind(console);
-    console[method] = (...args) => plain(...args.map((one) => (typeof one === 'string' ? hide(one) : one)));
+    // A text is hidden; anything else is printed as it is, unless what Bun prints of it holds one.
+    const each = (one) => {
+      if (typeof one === 'string') return hide(one);
+      if (one === null || (typeof one !== 'object' && typeof one !== 'function')) return one;
+      const shown = Bun.inspect(one);
+      const hidden = hide(shown);
+      return hidden === shown ? one : hidden;
+    };
+    console[method] = (...args) => plain(...args.map(each));
   }
 }{% endif %}{% raw %}
 

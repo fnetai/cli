@@ -161,8 +161,8 @@ export function checkPlaySecrets({ lists, names }) {
     for (const [name, value] of Object.entries(said)) {
       if (!names.includes(name))
         throw new Error(`The play list ${list} gives the secret ${name}, which is not declared in secrets: of the project file (declared: ${names.join(', ') || 'none'}).`);
-      if (typeof value !== 'string' && typeof value !== 'number')
-        throw new Error(`The play list ${list} gives the secret ${name} as ${value === null ? 'null' : typeof value}: a stand-in value is text.`);
+      if (typeof value !== 'string')
+        throw new Error(`The play list ${list} gives the secret ${name} as ${value === null ? 'null' : typeof value}: a stand-in value is text. Quote it: ${name}: "...".`);
     }
   }
 }
