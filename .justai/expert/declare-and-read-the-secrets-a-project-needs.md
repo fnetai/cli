@@ -93,7 +93,10 @@ The build refuses, with what it found and how to write it: a `secrets:` that is 
 name that breaks the rule, a secret that is not a map, one without a description or with
 another key (`value:`), a step that reads a name the project does not declare
 (`engine.secret('payment_kye')`, where the name is written in the step), and a step that reads
-`engine.secret(...)` in a project that declares no secrets. `secrets:` is built by the bun
+`engine.secret(...)` in a project that declares no secrets. A read is `engine.secret(` in the
+code of an expression (after `e::`): not inside a text (`'see engine.secret(1)'`), not a method of
+another name (`myengine.secret(`), and a name made by a template literal
+(`` `payment_${v.which}` ``) is checked when the run reads it. `secrets:` is built by the bun
 runtime: a project of the node runtime (deprecated), or a python or rust node, that says it is
 refused, not built without it.
 
@@ -134,9 +137,11 @@ there when its program or its host file runs it.
    1. the environment variable of the name in upper case (`PAYMENT_KEY`);
    2. `.fnet/secrets.fnet` in the working folder, then in each of the three folders above it,
       as `@fnet/config` looks; then `~/.fnet/secrets.fnet` (`HOME`, else `USERPROFILE`). The
-      file is YAML of `name: value` lines; the first file that has the name gives it (a number
-      is given as text; write a value with leading zeros in quotes). A file that cannot be read
-      as such stops the read, and says which file, never what is in it.
+      file is YAML of `name: value` lines; the first file that has the name gives it. A secret
+      is text: a value YAML reads as a number or as `true`/`false` (`0123`, `0x1F`, `1e3`, a
+      long number it would round) is refused, naming the file and the name, never the value:
+      `Quote it: payment_key: "..."`. A file that cannot be read as such stops the read, and
+      says which file, never what is in it.
    3. The keychain of the system comes later.
 4. **Found nowhere:** `The secret mail_password is declared and was found nowhere. Looked at: the
    environment variable MAIL_PASSWORD, then <each file, in order>.`
@@ -157,16 +162,19 @@ there (a flow in an Atom sees none of its environment, runs with --no-env-file, 
 ## The guards, and what they do not cover
 
 What a run read with `engine.secret` (in this leg, for the refusals below) does not leave by the
-run's own channels. A value is watched as text of 4 characters or more (a number as written; a
-host that gives an object: each text in it); a shorter one would be found everywhere.
+run's own channels. A value is watched as text of 4 characters or more (a host that gives an
+object: each text in it); a shorter one would be found everywhere. It is looked for as it is,
+and as JSON writes it inside a text (a quote or a backslash escaped). A value kept from an earlier
+leg (`engine.thisRun.kept`) and not read with `engine.secret` in this one is not watched.
 
 | Where | What happens |
 | --- | --- |
 | A `receive:` step whose variables hold a value read in this leg | refused: `receive: step /order/paid of the flow order would keep the value of the secret payment_key (in the variable key) for the next leg. ...`. Set the variable to `undefined` before the step, and read the secret again in the next leg (`receive-a-message-at-a-step-of-a-run.md`) |
 | `engine.wait({ keep, tell })` whose `keep` or `tell` holds one | refused before the host is asked to wait, naming the secret and where it is (`keep.card.key`). A node's `wait` is guarded the same (`wait-for-a-message-in-a-run-an-atom-keeps.md`) |
-| A `form:` step whose props hold one (`input.value`, a default, a title) | refused before the form is shown: a form shows what it is given to whoever is at the screen |
-| An error that leaves the engine (`engine.run`, `engine.flow(name).run`, a node's host file and program) | each value read in this process is replaced by `[secret <name>]` in its message, its stack and its causes: what a program prints, what an Atom is answered and what a play reports with `fails:` |
-| An error of a step of `schedule:` | printed redacted |
+| What is looked at in a wait | `keep` and `tell` as JSON writes them, which is what a host keeps: a `URL` as its text, an instance of a class as its fields, what `toJSON` gives, a text that holds JSON (`JSON.stringify({ key })`) |
+| A `form:` step whose props hold one (`input.value`, a default, a title, a `URL`) | refused before the form is shown: a form shows what it is given to whoever is at the screen. The props are looked at as JSON writes them, leaving out elements of React and functions |
+| An error that leaves the engine (`engine.run`, `engine.flow(name).run`, a node's host file and program) | each value read in this process is replaced by `[secret <name>]`: in its message and stack, its own texts (the `path` of a failed `fetch`), the plain objects and lists it holds (a copy is put in their place, three levels deep), the `errors` of an `AggregateError`, and its causes. So in what a program prints, what an Atom is answered and what a play reports with `fails:` |
+| An error of a step of `schedule:` | printed redacted, the same way |
 | What the player prints (`fnet play`) | redacted: the stand-ins of the list and each value read in its process |
 | `print_steps`, `print_runners` | print the names of the steps alone, never a value |
 
@@ -174,7 +182,10 @@ What is **not** guarded, and why:
 
 - **What a flow does with a value is the flow's.** It can send it to a service (that is the
   point), return it, put it in a file, or `print:` it; Flownet does not look.
-- A value that is changed on the way (a part of it, encoded, hashed) is not found: the guards
+- An instance of a class an error holds (not a plain object or list) is not changed: its texts
+  are the class's.
+- A value that is changed on the way (a part of it, a `Buffer` of it, encoded, hashed) is not
+  found: the guards
   look for the value as it was read.
 - Errors caught inside the flow (`try`/`except`, `onerror`) are the flow's until they leave.
 - A `prompt:` step in the terminal (and `object-from-schema` with `x-prompt`) is a call of a

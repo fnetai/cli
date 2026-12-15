@@ -74,24 +74,72 @@ function textsOf(value, out = []) {
   return out;
 }
 
-const READS = /engine\s*\??\.\s*secret\s*\(/;
-// engine.secret('name'), "name" or `name`: a name the build can check.
-const READS_NAMED = /engine\s*\??\.\s*secret\s*\(\s*(['"`])([^'"`]*)\1\s*\)/g;
+// The code of an expression with what is inside its texts blanked ('...', "...", `...` but the
+// ${...} of a template literal, which is code): a read written inside a text is not a read.
+// Positions stay those of the expression.
+function codeOf(text) {
+  let out = '';
+  let quote = null;
+  const braces = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') { out += '  '; i++; continue; }
+      if (ch === quote) { quote = null; out += ch; continue; }
+      if (quote === '`' && ch === '$' && text[i + 1] === '{') { braces.push(0); quote = null; out += '${'; i++; continue; }
+      out += ch === '\n' ? '\n' : ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; out += ch; continue; }
+    if (braces.length > 0) {
+      if (ch === '{') braces[braces.length - 1]++;
+      else if (ch === '}') {
+        if (braces[braces.length - 1] === 0) { braces.pop(); quote = '`'; out += ch; continue; }
+        braces[braces.length - 1]--;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+// engine.secret( where engine is a name of its own (not myengine, not a.engine).
+const READS = /(?<![\w$.])engine\s*\??\.\s*secret\s*\(/g;
+// ... and with a literal name the build can check: 'name', "name" or `name` (not one with ${}).
+const NAMED = /(?<![\w$.])engine\s*\??\.\s*secret\s*\(\s*(['"`])([^'"`]*)\1\s*\)/y;
+
+// The reads of an expression (what follows e:: in a text of a flow): each with its literal name,
+// or null where an expression gives it.
+function readsOf(text) {
+  const at = text.indexOf('e::');
+  if (at < 0) return [];
+  const source = text.slice(at + 3);
+  const code = codeOf(source);
+  const reads = [];
+  for (const match of code.matchAll(READS)) {
+    NAMED.lastIndex = match.index;
+    const named = NAMED.exec(source);
+    reads.push(named && !named[2].includes('${') ? named[2] : null);
+  }
+  return reads;
+}
 
 /**
  * Refuses a flow that reads a secret the project does not declare (by a literal name), and a
  * flow that reads one in a project that declares none: engine.secret is there only with
- * secrets:. A name given by an expression is checked when it is read.
+ * secrets:. A read is engine.secret( in the code of an expression (e::), not inside a text and
+ * not a method of another name (myengine.secret). A name given by an expression is checked when
+ * it is read.
  * @param {Object} options
  * @param {Object} options.flows - The flows as written, by name.
  * @param {string[]|undefined} options.names - The declared names, or undefined.
  */
 export function checkSecretReads({ flows, names }) {
-  const texts = textsOf(flows ?? {}).filter(text => READS.test(text));
-  if (texts.length === 0) return;
+  const reads = textsOf(flows ?? {}).flatMap(readsOf);
+  if (reads.length === 0) return;
   if (names === undefined)
     throw new Error(`A step reads engine.secret(...), and the project file declares no secrets:. Say which secrets the project needs, and what each is for:\n  secrets:\n    payment_key:\n      description: The key the payment provider gave us`);
-  const unknown = [...new Set(texts.flatMap(text => [...text.matchAll(READS_NAMED)].map(match => match[2])))].filter(name => !names.includes(name));
+  const unknown = [...new Set(reads.filter(name => name !== null && !names.includes(name)))];
   if (unknown.length > 0)
     throw new Error(`A step reads the secret ${unknown.join(', ')}, which is not declared in secrets: of the project file (declared: ${names.join(', ') || 'none'}).`);
 }

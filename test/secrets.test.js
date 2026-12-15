@@ -82,6 +82,38 @@ describe('the build refuses', () => {
   }, 60000);
 });
 
+describe('the build reads only reads', () => {
+  // engine.secret( inside a text, or a method of another name, is not a read: a project without
+  // secrets: that builds on main still builds.
+  test('a text that says engine.secret(, and a method of another name, in a project without secrets:', () => {
+    const dir = project('not-reads', { flows: `main:
+  steps:
+    - doc:
+        assign:
+          - said: "e::'see myengine.secret(1) and engine.secret(2) in the docs'"
+          - own: "e::({ secret(x) { return x } }).secret('a')"
+          - other: "e::(() => { const myengine = { secret: (x) => x }; return myengine.secret('b') })()"
+    - note:
+        return: call engine.secret('x') later
+` });
+    const { code, said } = build(dir);
+    expect({ code, said: code === 0 ? '' : said }).toEqual({ code: 0, said: '' });
+  }, 60000);
+
+  test('a name made by a template literal is read when the run reads it, not refused by the build', () => {
+    const dir = project('template-name', { file: SECRETS, flows: "main:\n  params:\n    - which: key\n  steps:\n    - read:\n        return: e::await engine.secret(`payment_${v.which}`)\n" });
+    const { code, said } = build(dir);
+    expect({ code, said: code === 0 ? '' : said }).toEqual({ code: 0, said: '' });
+  }, 60000);
+
+  test('a read inside the ${} of a template literal is a read', () => {
+    const dir = project('template-read', { file: SECRETS, flows: "main:\n  steps:\n    - read:\n        return: e::`key ${await engine.secret('payment_kye')}`\n" });
+    const { code, said } = build(dir);
+    expect(code).toBe(1);
+    expect(said).toContain('A step reads the secret payment_kye, which is not declared');
+  }, 60000);
+});
+
 describe('without secrets:', () => {
   test('a flow project has no reader, and its engine no secret', () => {
     const dir = project('none');
@@ -289,6 +321,94 @@ await out(() => secrets.guardShown({ title: 'Pay', input: { value: '' } }, '/mai
       { error: 'Step /main/ask shows a form whose props.input.value holds the value of the secret payment_key. A form shows what it is given to whoever is at the screen: a secret is never one of its props or defaults.' },
       { value: 'shown' },
     ]);
+  }, 60000);
+});
+
+describe('what JSON writes is what is guarded', () => {
+  const reader = () => path.join(built, 'src', 'default', 'secrets.js');
+
+  test('keep and tell are looked at as JSON writes them: a URL, a class, toJSON, a $$typeof key, a JSON text', () => {
+    const at = folders('json-guards');
+    const said = run(`const { Secrets } = await import(${JSON.stringify(reader())});
+const secrets = new Secrets(async () => 'sk-live-SECRET-1234');
+const key = await secrets.read('payment_key');
+const quoted = new Secrets(async () => 'pa"ss\\\\word-9');
+const odd = await quoted.read('payment_key');
+const tries = [
+  ['url', () => secrets.guardWait({ for: 'paid', keep: { endpoint: new URL('https://api.example/x?key=' + key) } })],
+  ['class', () => secrets.guardWait({ for: 'paid', keep: { c: new (class Creds { constructor(k) { this.k = k; } })(key) } })],
+  ['toJSON', () => secrets.guardWait({ for: 'paid', keep: { t: { toJSON: () => key } } })],
+  ['null prototype', () => secrets.guardWait({ for: 'paid', keep: Object.assign(Object.create(null), { k: key }) })],
+  ['$$typeof', () => secrets.guardWait({ for: 'paid', keep: { $$typeof: 1, k: key } })],
+  ['tell', () => secrets.guardWait({ for: 'paid', tell: { u: new URL('https://x.example/?k=' + key) } })],
+  ['json text', () => quoted.guardWait({ for: 'paid', keep: { body: JSON.stringify({ k: odd }) } })],
+  ['receive variable', () => secrets.guardWait({ for: 'paid', keep: { $flownet: { flow: 'f', step: '/f/w', variables: { creds: new URL('https://a.example/?k=' + key) } } } })],
+];
+for (const [label, f] of tries) await out(async () => { try { f(); return label + ': not refused'; } catch (error) { return label + ': ' + error.message.slice(0, error.message.indexOf(')') + 1); } });
+await out(async () => { const all = []; for (const [, f] of tries) try { f(); } catch (error) { all.push(error.message); } return all.some((one) => one.includes(key) || one.includes(odd)); });`, { cwd: at.d, env: { HOME: at.home } });
+    expect(said.map(one => one.value)).toEqual([
+      'url: engine.wait: keep holds the value of the secret payment_key (at keep.endpoint)',
+      'class: engine.wait: keep holds the value of the secret payment_key (at keep.c.k)',
+      'toJSON: engine.wait: keep holds the value of the secret payment_key (at keep.t)',
+      'null prototype: engine.wait: keep holds the value of the secret payment_key (at keep.k)',
+      '$$typeof: engine.wait: keep holds the value of the secret payment_key (at keep.k)',
+      'tell: engine.wait: tell holds the value of the secret payment_key (at tell.u)',
+      'json text: engine.wait: keep holds the value of the secret payment_key (at keep.body)',
+      'receive variable: receive: step /f/w of the flow f would keep the value of the secret payment_key (in the variable creds)',
+      false,
+    ]);
+  }, 60000);
+
+  test('a form: an element of React in its props is passed over, a URL that holds it is not', () => {
+    const at = folders('form-json');
+    const said = run(`const { Secrets } = await import(${JSON.stringify(reader())});
+const secrets = new Secrets(async () => 'sk-form-secret-42');
+const key = await secrets.read('payment_key');
+const element = { $$typeof: Symbol.for('react.element'), props: { children: 'Pay' } };
+element._owner = element;
+await out(() => secrets.guardShown({ title: 'Pay', icon: element, onClick: () => key }, '/main/ask') ?? 'shown');
+await out(() => secrets.guardShown({ title: 'Pay', link: new URL('https://pay.example/?k=' + key) }, '/main/ask'));`, { cwd: at.d, env: { HOME: at.home } });
+    expect(said).toEqual([
+      { value: 'shown' },
+      { error: 'Step /main/ask shows a form whose props.link holds the value of the secret payment_key. A form shows what it is given to whoever is at the screen: a secret is never one of its props or defaults.' },
+    ]);
+  }, 60000);
+
+  test('an error is redacted in its own texts, plain values, the errors of an AggregateError, and as JSON writes the value', () => {
+    const at = folders('redact-more');
+    const said = run(`const { Secrets, redactError } = await import(${JSON.stringify(reader())});
+// Made at run time, so that the source a printed error quotes does not hold them.
+const secrets = new Secrets(async (name) => (name === 'payment_key' ? ['sk-live', 'SECRET-1234'].join('-') : ['pa"ss', 'word-77'].join('-')));
+const key = await secrets.read('payment_key');
+const odd = await secrets.read('mail_password');
+const one = Object.assign(new Error('failed'), { path: 'http://x/?key=' + key, config: { headers: { auth: 'Bearer ' + key } }, body: JSON.stringify({ p: odd }) });
+redactError(one);
+await out(() => ({ path: one.path, auth: one.config.headers.auth, body: one.body }));
+let any; try { await Promise.any([Promise.reject(new Error('any ' + key)), Promise.reject('plain ' + key)]); } catch (error) { any = redactError(error); }
+await out(() => any.errors.map((e) => (typeof e === 'string' ? e : e.message)));
+const deep = redactError(new Error('top', { cause: Object.assign(new Error('mid ' + key), { url: key }) }));
+await out(() => [deep.cause.message, deep.cause.url]);
+await out(() => Bun.inspect(one).includes(key) || Bun.inspect(any).includes(key));`, { cwd: at.d, env: { HOME: at.home } });
+    expect(said).toEqual([
+      { value: { path: 'http://x/?key=[secret payment_key]', auth: 'Bearer [secret payment_key]', body: '{"p":"[secret mail_password]"}' } },
+      { value: ['any [secret payment_key]', 'plain [secret payment_key]'] },
+      { value: ['mid [secret payment_key]', '[secret payment_key]'] },
+      { value: false },
+    ]);
+  }, 60000);
+
+  test('a value of .fnet/secrets.fnet that YAML reads as other than text is refused, by Bun and without it; quoted, it is read', () => {
+    const at = folders('yaml-types', { d: 'payment_key: 012345\nmail_password: "012345"\nnowhere: 1\n' });
+    const file = path.join(at.d, '.fnet', 'secrets.fnet');
+    const script = path.join(ROOT, 'yaml-types.mjs');
+    fs.writeFileSync(script, `const { Secrets } = await import(${JSON.stringify(reader())});
+for (const name of ['payment_key', 'mail_password']) { try { console.log(JSON.stringify(await new Secrets().read(name))); } catch (error) { console.log(JSON.stringify(error.message)); } }`);
+    const refused = `The secret payment_key in ${file} is not text: YAML reads it as `;
+    for (const [runtime, as] of [['bun', 'a number'], ['node', 'a number or true or false']]) {
+      const child = Bun.spawnSync([runtime, script], { cwd: at.d, env: { ...ENV, HOME: at.home }, stdout: 'pipe', stderr: 'pipe' });
+      const lines = child.stdout.toString().trim().split('\n').map(line => JSON.parse(line));
+      expect([runtime, lines]).toEqual([runtime, [`${refused}${as}. Quote it: payment_key: "...".`, '012345']]);
+    }
   }, 60000);
 });
 

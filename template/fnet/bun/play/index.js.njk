@@ -276,7 +276,9 @@ if (play.entry !== 'host') for (const [name, value] of Object.entries(SECRETS)) 
   const hide = (text) => {
     const known = new Map(globalThis[EVER] instanceof Map ? globalThis[EVER] : []);
     for (const [name, value] of Object.entries(SECRETS)) if (String(value).length >= 4) known.set(String(value), name);
-    for (const [value, name] of [...known].sort((a, b) => b[0].length - a[0].length)) text = text.split(value).join(`[secret ${name}]`);
+    // Each as it is, and as JSON writes it inside a string (a quote or a backslash escaped).
+    for (const [value, name] of [...known].sort((a, b) => b[0].length - a[0].length))
+      for (const form of new Set([value, JSON.stringify(value).slice(1, -1)])) text = text.split(form).join(`[secret ${name}]`);
     return text;
   };
   for (const method of ['log', 'error', 'warn', 'info']) {
