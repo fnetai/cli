@@ -310,6 +310,8 @@ const tries = [
 // The words of the schema are not what a person is shown: a secret that is one of them is not found there.
 const short = new Secrets(async () => 'ring');
 await short.read('payment_key');
+tries.push(['toJSON', () => secrets.guardWait({ for: 'ok', ask: { toJSON: () => ({ of: 'finance', say: 'Use ' + key + '?' }) } })]);
+tries.push(['answers not a list', () => secrets.guardWait({ for: 'ok', ask: { of: 'finance', say: 'Ok?', answers: key } })]);
 tries.push(['schema words', () => short.guardWait({ for: 'ok', keep: place, ask: { of: 'finance', say: 'Your name?', form: { type: 'object', properties: { who: { type: 'string', minLength: 1 } }, required: ['who'] } } }) ?? 'not refused']);
 for (const [label, f] of tries) await out(async () => { try { return label + ': ' + f(); } catch (error) { return label + ': ' + error.message; } });`);
     expect(said.map(one => one.value)).toEqual([
@@ -318,7 +320,9 @@ for (const [label, f] of tries) await out(async () => { try { return label + ': 
       'about: engine.wait: ask holds the value of the secret payment_key (at ask.about), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
       'none: not refused',
       'default: engine.wait: ask holds the value of the secret payment_key (at ask.form.properties.token.default), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
-      'choice: engine.wait: ask holds the value of the secret payment_key (at ask.form.properties.pick.oneOf[0][0]), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
+      'choice: engine.wait: ask holds the value of the secret payment_key (at ask.form.properties.pick.oneOf[0].const), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
+      'toJSON: engine.wait: ask holds the value of the secret payment_key (at ask.say), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
+      'answers not a list: engine.wait: ask holds the value of the secret payment_key (at ask.answers), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
       'schema words: not refused',
     ]);
   }, 60000);
