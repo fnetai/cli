@@ -3,8 +3,9 @@ import Node from "{{ atom.relativePath or '../../../src/index.js' }}";
 const NAME = {{ atom.doc.name | dump | safe }};
 
 // The one function of this node as the flow "main", in the shape an Atom runs (new Engine(context), flow(name).run(params)).
-// The function gets the context as its second argument: { request, trigger, signal } (the
-// request it answers, or the trigger that fired it).
+// The function gets the context as its second argument: { request, trigger, signal, run, wait }
+// (the request it answers, or the trigger that fired it; and, where the host keeps runs that
+// wait, the run this leg is of and the way to wait: the-runs-that-wait.md of Atom).
 export default class Engine {
   #context;
 
@@ -25,7 +26,7 @@ export default class Engine {
     return {
       run: async (params) => {
         if (typeof fn !== "function") throw new Error(`${NAME} exports no function to run.`);
-        return fn(params, { request: context?.request, trigger: context?.trigger, signal: context?.signal });
+        return fn(params, { request: context?.request, trigger: context?.trigger, signal: context?.signal, run: context?.run, wait: context?.wait });
       }
     };
   }

@@ -48,6 +48,7 @@ features:
   t::host-01::host: true
   # host/02: the same file, run by a time (a trigger) and not by a request.
   t::host-02::host: true
+  t::host-03::host: true
   # form/40: the icon the page names (dist/app/esm/icon.svg beside index.html).
   t::form-40::s::app.icon: ./src/assets/icon.svg
 
@@ -263,6 +264,7 @@ t::schedule-01::flows: g::file://./fnet/schedule/01.yml
 # (entry: host): `frun host`.
 t::host-01::flows: g::file://./fnet/host/01.yml
 t::host-02::flows: g::file://./fnet/host/02.yml
+t::host-03::flows: g::file://./fnet/host/03.yml
 
 # MCP: a flow project as an MCP server. Each flow plays itself as an assistant would ask it
 # (entry: mcp in its $play): `frun mcp`.
@@ -884,6 +886,7 @@ commands:
     steps:
       - frun host-01
       - frun host-02
+      - frun host-03
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -1116,5 +1119,6 @@ commands:
 
   host-01: frun play --category host --index 01
   host-02: frun play --category host --index 02
+  host-03: frun play --category host --index 03
 
   schedule-01: frun play --category schedule --index 01
