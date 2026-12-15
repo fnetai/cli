@@ -208,12 +208,12 @@ $play:
     - includes: { wait: { for: [approve, reject], ask: { of: [finance], say: Approve this expense? } } }
     - continue: { answer: { name: escalate }, refused: run.not_waiting }
     - continue: { answer: { name: approve, data: { refund: -5 } }, refused: ask.invalid, issues: [{ path: category, code: required }, { path: refund, code: minimum }] }
-    - continue: { answer: { name: approve, data: { category: travel, refund: 120 }, by: user/ada } }
-    - returns: { approved: true, by: user/ada, refund: 120 }
+    - continue: { answer: { name: approve, data: { category: travel, refund: 120 }, by: adaLovelace1 } }
+    - returns: { approved: true, by: adaLovelace1, refund: 120 }
 ```
 
 - `continue: { answer: { name, data, by } }` begins the next leg with the message `{ name,
-  data, by, asked: true }`; `by` is `user/play` where the list does not say who.
+  data, by, asked: true }`; `by` is `playAnswerer` where the list does not say who. In an Atom, `by` is the id of the person who answered: 12 letters and digits (`s1RJlUqvNmsU`), never a name and never what the client sent.
 - A name the ask does not take (or an answer to a wait that asks nobody) is what an Atom
   answers `409 run.not_waiting` for: say `refused: run.not_waiting`.
 - Data the form refuses is what an Atom answers `422 ask.invalid` for: say `refused:

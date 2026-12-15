@@ -45,7 +45,7 @@ $meta:
       The player checks an ask as Atom's wait() does (AS1, AS2): asks-wrong
       asks for a field with writeOnly, and fails the leg with what is wrong.
       In a play list, continue: { answer: { name, data, by } } answers it as
-      a person would (by: user/play when it is not said); data the form
+      a person would (by: playAnswerer when it is not said); data the form
       refuses is refused: ask.invalid, with the issues an Atom gives.
 
 $play:
@@ -84,15 +84,15 @@ $play:
     # A reject takes no form, so it takes no data either.
     - continue: { answer: { name: reject, data: {} }, refused: ask.invalid, issues: [{ path: "", code: unexpected }] }
     # Leg 2: Ada approves, with the form filled in.
-    - continue: { answer: { name: approve, data: { category: travel, refund: 120, receipt: true }, by: user/ada } }
-    - returns: { approved: true, by: user/ada, category: travel, refund: 120 }
+    - continue: { answer: { name: approve, data: { category: travel, refund: 120, receipt: true }, by: adaLovelace1 } }
+    - returns: { approved: true, by: adaLovelace1, category: travel, refund: 120 }
 
-    # A reject: no form, no data; by is user/play where the list does not say who.
+    # A reject: no form, no data; by is playAnswerer where the list does not say who.
     - call: main
       with: { amount: 80, item: Lunch }
       run: {}
     - continue: { answer: { name: reject } }
-    - returns: { approved: false, by: user/play }
+    - returns: { approved: false, by: playAnswerer }
 
     # A keyed message ends the wait too, without asked and by: a system said approve, not a person.
     - call: main

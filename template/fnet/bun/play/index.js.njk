@@ -65,8 +65,8 @@
 //                                              # the player says so in a note
 //     - continue: { message: { name: refunded }, refused: run.not_waiting }   # a message the wait
 //                                              # is not for: an Atom answers 409, and no leg begins
-//     - continue: { answer: { name: approve, data: { amount: 120 }, by: user/ada } }   # a person
-//                                              # answers the wait's ask (by: user/play when not
+//     - continue: { answer: { name: approve, data: { amount: 120 }, by: adaLovelace1 } }   # a person
+//                                              # answers the wait's ask (by: playAnswerer when not
 //                                              # said): the next leg's message is { name, data,
 //                                              # by, asked: true }; the data is checked against
 //                                              # the ask's form as an Atom checks it
@@ -1403,7 +1403,7 @@ if (play.entry === 'host') {
         || (answer !== undefined && isMap(answer) && !answerable(wait).includes(answer.name)));
       if (last === undefined || wait === undefined) report(false, line, `the last run does not wait: ${hasFailed ? `it failed with ${JSON.stringify(failure?.message ?? String(failure))}` : `it returned ${JSON.stringify(returned)}`}${last === undefined ? ', and it was not a leg (run:)' : ''}`);
       else if (message !== undefined && !(isMap(message) && typeof message.name === 'string' && NAME.test(message.name) && Object.keys(message).every((key) => key === 'name' || key === 'data'))) report(false, line, 'continue: message is { name, data }, its name 1 to 64 of a-z 0-9 . _ -');
-      else if (answer !== undefined && !(isMap(answer) && typeof answer.name === 'string' && NAME.test(answer.name) && Object.keys(answer).every((key) => ['name', 'data', 'by'].includes(key)) && (answer.by === undefined || (typeof answer.by === 'string' && answer.by.length > 0)))) report(false, line, 'continue: answer is { name, data, by }: the name of the answer (1 to 64 of a-z 0-9 . _ -), the data of its form, and who answered (by, user/play when it is not said)');
+      else if (answer !== undefined && !(isMap(answer) && typeof answer.name === 'string' && NAME.test(answer.name) && Object.keys(answer).every((key) => ['name', 'data', 'by'].includes(key)) && (answer.by === undefined || (typeof answer.by === 'string' && answer.by.length > 0)))) report(false, line, 'continue: answer is { name, data, by }: the name of the answer (1 to 64 of a-z 0-9 . _ -), the data of its form, and who answered (by, playAnswerer when it is not said)');
       // Refused as expected: no leg begins, and the run still waits.
       else if (said.refused === 'run.not_waiting') report(notWaiting, notWaiting ? `${line}: refused, the run still waits` : line, answer !== undefined ? `the ask takes ${JSON.stringify(answerable(wait))}: it takes ${answer.name}, and a leg would begin (no leg was begun)` : `the wait is for ${JSON.stringify(wait.for || [])}: it takes ${message.name}, and a leg would begin (no leg was begun)`);
       else if (notWaiting && answer !== undefined) report(false, line, wait.ask === undefined ? `the wait asks nobody: an Atom answers an answer with 409 run.not_waiting, and only a message ends it (continue: { message })` : `the ask takes ${JSON.stringify(answerable(wait))}: an Atom answers ${answer.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
@@ -1423,7 +1423,7 @@ if (play.entry === 'host') {
           // A person's answer: who answered, and that it was a person (AS9); -0 is 0 (AS8).
           if (answer !== undefined) {
             const data = answer.data === undefined ? undefined : Object.fromEntries(Object.entries(answer.data).map(([key, value]) => [key, Object.is(value, -0) ? 0 : value]));
-            run.message = { name: answer.name, ...(data === undefined ? {} : { data }), by: answer.by ?? 'user/play', asked: true };
+            run.message = { name: answer.name, ...(data === undefined ? {} : { data }), by: answer.by ?? 'playAnswerer', asked: true };
           }
           start(last.name, last.params, last.asked, last.trigger, run);
           report(true, `${line}: leg ${run.leg} of ${last.name}`);

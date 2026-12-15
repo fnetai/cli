@@ -132,8 +132,8 @@ const FLOWS = `$play:
         with: { amount: 120 }
         run: {}
       - includes: { wait: { for: [approve, reject], ask: { of: [finance], form: { properties: { refund: { default: 120 } } } } } }
-      - continue: { answer: { name: approve, data: { refund: -0, kind: travel }, by: user/ada } }
-      - returns: { name: approve, data: { refund: 0, kind: travel }, by: user/ada, asked: true }
+      - continue: { answer: { name: approve, data: { refund: -0, kind: travel }, by: adaLovelace1 } }
+      - returns: { name: approve, data: { refund: 0, kind: travel }, by: adaLovelace1, asked: true }
   wrong:
     entry: host
     steps:
@@ -278,8 +278,8 @@ describe('a run that asks', () => {
 
   test('the next leg gets the answer in as:, as the host gives it', () => {
     const [said] = run(`const kept = await new Host({ wait: (asked) => ({ asked }), run: { id: 'r', key: 'k', leg: 1, again: 0 } }).flow('expense').run({ amount: 80 });
-await out(() => new Host({ wait: () => {}, run: { id: 'r', key: 'k', leg: 2, again: 0, kept: kept.asked.keep, message: { name: 'reject', by: 'user/ada', asked: true } } }).flow('expense').run({ amount: 80 }));`);
-    expect(said).toEqual({ value: { name: 'reject', by: 'user/ada', asked: true } });
+await out(() => new Host({ wait: () => {}, run: { id: 'r', key: 'k', leg: 2, again: 0, kept: kept.asked.keep, message: { name: 'reject', by: 'adaLovelace1', asked: true } } }).flow('expense').run({ amount: 80 }));`);
+    expect(said).toEqual({ value: { name: 'reject', by: 'adaLovelace1', asked: true } });
   }, 60000);
 
   test('a secret read in this leg is never shown in an ask: by a receive: step, or by engine.wait', () => {
