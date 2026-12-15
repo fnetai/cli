@@ -55,9 +55,10 @@ features:
   t::host-05::host: true
   # host/06: receive: with ask:, a run that waits for a person to answer (an approval).
   t::host-06::host: true
-  # host/07: receive: with ask: answered without an Atom (terminal and MCP elicitation).
+  # host/07: receive: with ask: answered without an Atom (terminal, MCP elicitation, and A2A input-required).
   t::host-07::print_steps: false
   t::host-07::s::cli.mcp.enabled: true
+  t::host-07::s::cli.a2a.enabled: true
   # form/40: the icon the page names (dist/app/esm/icon.svg beside index.html).
   t::form-40::s::app.icon: ./src/assets/icon.svg
 

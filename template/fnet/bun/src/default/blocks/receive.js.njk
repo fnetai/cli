@@ -12,7 +12,7 @@
   const wait = engine?.wait;{% if context.transform.receiveAsk %}
   const answerAsk = engine?.answerAsk;
   if (typeof wait !== 'function' && typeof answerAsk !== 'function')
-    throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " asks a person, and this host keeps no runs (engine.wait is not there) and cannot ask directly: run it in an Atom, in a terminal, or as an MCP tool.") | dump | safe }});{% else %}
+    throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " asks a person, and this host keeps no runs (engine.wait is not there) and cannot ask directly: run it in an Atom, in a terminal, as an MCP tool, or as an A2A skill.") | dump | safe }});{% else %}
   if (typeof wait !== 'function')
     throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " waits for a message, and this host keeps no runs (engine.wait is not there): the flow runs where runs are kept, as in an Atom.") | dump | safe }});{% endif %}
 
