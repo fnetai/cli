@@ -28,6 +28,7 @@ queries:
   - "How does an Atom give a flow its secrets?"
   - "How does a node read a secret?"
   - "Why is my receive step refused when it keeps a secret?"
+  - "Why is my ask refused when it shows a secret?"
   - "Can a run keep a secret for the next leg?"
   - "How do I test a flow that needs a secret without my real keys?"
   - "What is the difference between a secret and a setting?"
@@ -174,7 +175,8 @@ leg (`engine.thisRun.kept`) and not read with `engine.secret` in this one is not
 | --- | --- |
 | A `receive:` step whose variables hold a value read in this leg | refused: `receive: step /order/paid of the flow order would keep the value of the secret payment_key (in the variable key) for the next leg. ...`. Set the variable to `undefined` before the step, and read the secret again in the next leg (`receive-a-message-at-a-step-of-a-run.md`) |
 | `engine.wait({ keep, tell })` whose `keep` or `tell` holds one | refused before the host is asked to wait, naming the secret and where it is (`keep.card.key`). A node's `wait` is guarded the same (`wait-for-a-message-in-a-run-an-atom-keeps.md`) |
-| What is looked at in a wait | `keep` and `tell` as JSON writes them, which is what a host keeps: a `URL` as its text, an instance of a class as its fields, what `toJSON` gives, a text that holds JSON (`JSON.stringify({ key })`) |
+| An ask (`receive:` with `ask:`, or `engine.wait({ ask })`) whose `say`, `form` (its defaults among it), `answers` or `about` holds one | refused before the host is asked to wait: `receive: step /main/approval of the flow main would show the value of the secret payment_key to a person (at ask.say). ...`, or `engine.wait: ask holds the value of the secret payment_key (at ask.form.properties.k.default) ...`. An ask is shown to whoever answers it (since 1.51.0, `ask-a-person-at-a-step-of-a-run.md`) |
+| What is looked at in a wait | `keep`, `tell` and `ask` as JSON writes them, which is what a host keeps: a `URL` as its text, an instance of a class as its fields, what `toJSON` gives, a text that holds JSON (`JSON.stringify({ key })`) |
 | A `form:` step whose props hold one (`input.value`, a default, a title, a `URL`) | refused before the form is shown: a form shows what it is given to whoever is at the screen. The props are looked at as JSON writes them, leaving out elements of React and functions |
 | An error that leaves the engine (`engine.run`, `engine.flow(name).run`, a node's host file and program) | each value read in this process is replaced by `[secret <name>]`: in its message and stack, its own texts (the `path` of a failed `fetch`), a `URL` it holds (its text, redacted, in its place), the plain objects and lists it holds, their keys too (a copy is put in their place, three levels deep), the `errors` of an `AggregateError`, and its causes. So in what a program prints, what an Atom is answered and what a play reports with `fails:` |
 | An error of a step of `schedule:` | printed redacted, the same way |
@@ -194,7 +196,7 @@ What is **not** guarded, and why:
 - Errors caught inside the flow (`try`/`except`, `onerror`) are the flow's until they leave.
 - A `prompt:` step in the terminal (and `object-from-schema` with `x-prompt`) is a call of a
   node: its defaults are not looked at.
-- A run's `keep` and `tell` are guarded where Flownet makes the wait. A host that keeps other
+- A run's `keep`, `tell` and `ask` are guarded where Flownet makes the wait. A host that keeps other
   things (logs of its own) is the host's.
 
 ## Play it

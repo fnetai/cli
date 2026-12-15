@@ -1,0 +1,237 @@
+---
+tags:
+  - flownet
+  - atom
+  - host
+  - run
+  - receive
+  - ask
+  - approval
+  - person
+  - form
+  - bpmn
+
+summary: |
+  receive: with ask: is a step where a run waits for a person to answer, in an Atom: an
+  approval, a decision, a few fields to fill in. ask: { of, say, form, answers, about } is
+  Atom's ask (the-asks.md AS1): of names the role that answers, say what the person is asked,
+  form the fields (MCP elicitation's flat schema), answers the buttons (form: false on a
+  reject). Without message:, the answers are what the run waits for. as: gets { name, data,
+  by, asked: true } from a person, { name, data } from a keyed message, null when until ended
+  the wait: check asked === true. The step is BPMN's User Task, named by say. No secret in an
+  ask. Played with continue: { answer: { name, data, by } }. Since 1.51.0.
+
+queries:
+  # Questions
+  - "How does a flow ask a person to approve in an Atom?"
+  - "How does a run wait for a person to answer?"
+  - "What is receive with ask?"
+  - "How does a flow show a form to a person in an Atom and wait for it?"
+  - "How does a flow know that a person answered and not a system?"
+  - "Who can answer an ask?"
+  - "How do I let a person reject without filling in the form?"
+  - "Which fields can the form of an ask have?"
+  - "Why can an ask not ask for a password?"
+  - "How do I play a person's answer to an ask?"
+  - "What does as: get when a person answers?"
+  - "How is an approval drawn in BPMN?"
+  - "Can a flow ask a person without an Atom?"
+
+  # Noun/keyword phrases
+  - "receive: ask:"
+  - "ask of say form answers about"
+  - "User Task"
+  - "asked: true"
+  - "continue: answer"
+  - "ask.invalid"
+
+  # Imperative/task forms
+  - "Ask finance to approve an expense"
+  - "Wait for a manager's approval"
+  - "Ask a person for a few fields in a run"
+
+  # Symptoms
+  - "refused: ask.invalid"
+  - "receive: ask: with neither message nor answers"
+  - "would show the value of the secret"
+  - "A form never asks for a secret"
+---
+
+# Ask a person at a step of a run
+
+`receive:` with `ask:` is a step where the run **waits for a person to answer**: an approval,
+a decision, a few fields to fill in. It works where the host keeps runs that wait, an Atom.
+The person answers in Atom's shell (or `POST /api/v1/runs/<id>/answer`, in a session), and the
+flow goes on at the step after it, with the answer in the variable `as:` names.
+
+```yaml
+main:
+  params:
+    - amount: 0
+  steps:
+    - approval:
+        receive:
+          ask:
+            of: finance                         # the role that answers
+            say: Approve this expense?          # what the person is asked
+            form:                               # the fields they fill in (optional)
+              type: object
+              properties:
+                category: { type: string, title: Category, enum: [travel, meals, equipment] }
+                refund: { type: number, title: Refund in EUR, minimum: 0, default: v::amount }
+                receipt: { type: boolean, title: A receipt is attached }
+              required: [category, refund]
+            answers:                            # the buttons (optional)
+              - { name: approve, label: Approve }
+              - { name: reject, label: Reject, form: false }   # no form for a reject
+          until: e::new Date(Date.now() + 7 * 24 * 3600 * 1000)
+          as: decision
+
+    - expired:
+        if::e::v.decision === null:
+          return: { approved: false, expired: true }
+    - asked:
+        if::e::v.decision?.asked !== true:
+          return: { approved: false, said: e::v.decision.name }
+    - rejected:
+        if::e::v.decision.name === 'reject':
+          return: { approved: false, by: e::v.decision.by }
+    - pay:
+        return: { approved: true, by: e::v.decision.by, refund: e::v.decision.data.refund }
+```
+
+## Why
+
+A run that waits for a message needs someone to send it with the wait's key: a system, a
+webhook. Many waits are for a person: an approval, a choice, a correction. Atom keeps who may
+answer, shows the person what waits for them, checks what they fill in, and says who answered.
+`ask:` says it in the flow, as a step of its own, and the diagram draws it as a task a person
+does.
+
+## What it does
+
+The step is a `receive:` step (`receive-a-message-at-a-step-of-a-run.md`): it keeps the place
+and the variables of the flow, the leg returns `engine.wait(...)`, and the next leg goes on at
+the step after it. With `ask:`, the wait is also given the ask, as it is written:
+
+- `of`: who answers. A role name (`finance`), or a list of up to 16 (`[manager, hr]`). An
+  administrator of the Atom maps each role to users and groups where they let the version run
+  (Atom's AS3). `user:<id>` and `group:<id>` work only where the administrator lets the flow
+  name them directly.
+- `say`: what the person is asked. Plain text of 1 to 200 characters: no line break, tab,
+  control or direction character.
+- `form` (optional): the fields the person fills in. MCP elicitation's flat schema: `type:
+  object`, `properties` (1 to 32), `required`, `additionalProperties: false`. A field is a
+  `string` (`title`, `description`, `default`, and `minLength`/`maxLength`/`format` (`email`,
+  `uri`, `date`, `date-time`), or `enum` with `enumNames`, or `oneOf` of `{ const, title }`),
+  a `number` or an `integer` (`minimum`, `maximum`), or a `boolean`. No object, list or null
+  field; no `pattern`, `writeOnly` or `format: password`.
+- `answers` (optional): the buttons, 1 to 8, each `{ name, label }`. `name` is the name of the
+  message the answer ends the wait with; `label` is what its button says (1 to 64 characters).
+  `form: false` on one (a reject) lets the person choose it without filling in the form.
+- `about` (optional): the id of an atom the ask is about; the shell links it.
+
+**Without `message:`**, the answers are what the run waits for: the step sends no `for`, and
+the Atom takes it from the answers. **With `message:`**, every answer is one of its names; a
+name in `message:` that is not an answer ends the wait only by a keyed message (a system that
+withdraws the request), never by a person.
+
+The ask, or any field of it, may be an expression (`say: "e::'Approve ' + v.item + '?'"`,
+`default: v::amount`, `ask: e::v.ask`). It is evaluated when the step runs.
+
+## What `as:` gets
+
+| The wait ended by | `v.<as>` |
+| --- | --- |
+| a person's answer | `{ name, data, by, asked: true }`: `by` is the user who answered, as the Atom's session says; `data` (when the answer takes the form) has passed the form |
+| a keyed message (`POST /message`, with the wait's key) | `{ name, data }`, with no `asked` and no `by` |
+| `until` | `null` |
+
+A keyed message can end a wait that asks (a system cancels a pending approval). So a flow
+that acts on a person's word checks `v.decision?.asked === true` first; only then are `by` and
+`data` the person's.
+
+## The rules
+
+**What the build refuses** (what is written as it is; an expression is checked when the step
+runs):
+- an `ask:` that is not a map, or holds a key other than `of`, `say`, `form`, `answers` and
+  `about`;
+- an ask without `of` or without `say`;
+- an ask with neither `message:` nor `answers`: an `until:` alone asks nobody;
+- `answers` that is not a list of 1 to 8 maps `{ name, label, form }`, with a `name` and a
+  `label` each; a name that is not 1 to 64 of `a-z 0-9 . _ -`; a name twice;
+- `form:` on an answer other than `false`, or `form: false` where the ask has no form;
+- an answer whose name is not one of the names `message:` says.
+
+**What the wait refuses** when the step runs: the rest of Atom's AS1 and AS2 (what `say`, a
+label and `about` may hold, the role names, the form's schema, a `default` its own field would
+refuse, 16 KiB of form and 32 KiB of ask). In an Atom, `wait()` throws inside the flow; the
+player's stand-in throws the same, with a message that says what is wrong:
+`wait: ask.form.properties.pin says writeOnly: ...`.
+
+**What a flow has to know** (Atom's contract, `the-asks.md`; agreed with Atom):
+1. **Role names first.** `of: finance` works where an administrator mapped `finance` for this
+   version; an unmapped role throws inside `wait()`.
+2. **Check `asked === true`** before taking a person's word (above).
+3. **No secret in an ask.** An ask is shown to whoever answers it, and the answer is kept with
+   the run. A form never asks for a password, a token or a key. In a project that declares
+   `secrets:`, an ask whose `say`, `form` (its defaults among it), `answers` or `about` holds a
+   value read with `engine.secret` in this leg is refused before the host is asked to wait:
+   `receive: step /main/approval of the flow main would show the value of the secret
+   payment_key to a person (at ask.say).` (`declare-and-read-the-secrets-a-project-needs.md`).
+4. **`until` is the only urgency.** An ask has no priority; the Atom shows the soonest
+   `until` first.
+5. **One answer ends one wait.** Two people who both have to approve are two `receive:` steps
+   (or a loop of legs that keeps who approved).
+
+## BPMN
+
+A `receive:` step with `ask:` is a **User Task** (a person does it), named by `say` where it is
+written as it is (else as a Receive Task is named: by its message, or by the step). It has no
+message element. `until:` is the same timer boundary event as on a Receive Task.
+
+## Play it
+
+In a play list of `entry: host` (`reference/play.md`), the player's stand-in checks the ask as
+Atom's `wait()` does, gives the wait back with it (`{ wait: { for, until, keep, ask } }`, `of`
+as a list, `for` from the answers where the step says no `message:`), and a step answers it as
+a person would:
+
+```yaml
+$play:
+  entry: host
+  steps:
+    - call: main
+      with: { amount: 120 }
+      run: {}
+    - includes: { wait: { for: [approve, reject], ask: { of: [finance], say: Approve this expense? } } }
+    - continue: { answer: { name: escalate }, refused: run.not_waiting }
+    - continue: { answer: { name: approve, data: { refund: -5 } }, refused: ask.invalid, issues: [{ path: category, code: required }, { path: refund, code: minimum }] }
+    - continue: { answer: { name: approve, data: { category: travel, refund: 120 }, by: user/ada } }
+    - returns: { approved: true, by: user/ada, refund: 120 }
+```
+
+- `continue: { answer: { name, data, by } }` begins the next leg with the message `{ name,
+  data, by, asked: true }`; `by` is `user/play` where the list does not say who.
+- A name the ask does not take (or an answer to a wait that asks nobody) is what an Atom
+  answers `409 run.not_waiting` for: say `refused: run.not_waiting`.
+- Data the form refuses is what an Atom answers `422 ask.invalid` for: say `refused:
+  ask.invalid`, and, to check them, the `issues` (`[{ path, code }]`, as AS8 names them:
+  `required`, `type`, `unknown`, `minLength`, `maxLength`, `minimum`, `maximum`, `format`,
+  `enum`, `unexpected`). No leg begins, and the run still waits.
+- `continue: { message: ... }` stays the keyed message, with no `asked` and no `by`;
+  `continue: {}` is the time that ran out.
+
+`fnet-reference/fnet/host/06.yml` (`frun host-06`) is this example: an expense approved with
+the form, a reject without it, data the form refuses, a name it does not take, a keyed message
+that is not a person's word, a week that runs out, a leave request whose `cancelled` is a keyed
+message alone, and an ask that asks for a secret (`writeOnly`), refused.
+
+## Not yet
+
+An ask is answered in an Atom. Answering one **without an Atom** (in the terminal, with
+`prompt:` and `object-from-schema`, which speak the same flat schema, or as MCP elicitation
+when the flow runs as an MCP tool) is a next step of its own.
+
+Since 1.51.0 (fnetai/cli#218).
