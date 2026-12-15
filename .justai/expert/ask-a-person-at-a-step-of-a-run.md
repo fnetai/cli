@@ -117,7 +117,8 @@ the step after it. With `ask:`, the wait is also given the ask, as it is written
 - `of`: who answers. A role name (`finance`), or a list of up to 16 (`[manager, hr]`). An
   administrator of the Atom maps each role to users and groups where they let the version run
   (Atom's AS3). `user:<id>` and `group:<id>` work only where the administrator lets the flow
-  name them directly.
+  name them directly (`direct: true`). `fnet play` cannot know an Atom's mapping: it takes any
+  role, and prints a `note` where `of` names a user or a group directly.
 - `say`: what the person is asked. Plain text of 1 to 200 characters: no line break, tab,
   control or direction character.
 - `form` (optional): the fields the person fills in. MCP elicitation's flat schema: `type:
@@ -214,8 +215,10 @@ $play:
 
 - `continue: { answer: { name, data, by } }` begins the next leg with the message `{ name,
   data, by, asked: true }`; `by` is `playAnswerer` where the list does not say who. In an Atom, `by` is the id of the person who answered: 12 letters and digits (`s1RJlUqvNmsU`), never a name and never what the client sent.
-- A name the ask does not take (or an answer to a wait that asks nobody) is what an Atom
-  answers `409 run.not_waiting` for: say `refused: run.not_waiting`.
+- A name the ask does not take is what an Atom answers `409 run.not_waiting` for: say
+  `refused: run.not_waiting`.
+- An answer to a wait that asks nobody is what an Atom answers `404 atom.not_found` for (AS7:
+  there is nobody the run waits for): say `refused: atom.not_found`.
 - Data the form refuses is what an Atom answers `422 ask.invalid` for: say `refused:
   ask.invalid`, and, to check them, the `issues` (`[{ path, code }]`, as AS8 names them:
   `required`, `type`, `unknown`, `minLength`, `maxLength`, `minimum`, `maximum`, `format`,

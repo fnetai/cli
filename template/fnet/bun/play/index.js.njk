@@ -74,7 +74,9 @@
 //                   issues: [{ path: amount, code: minimum }] }   # the form refuses the data: an
 //                                              # Atom answers 422, and no leg begins (issues:
 //                                              # optional); refused: run.not_waiting where the
-//                                              # ask does not take that name
+//                                              # ask does not take that name (409), and
+//                                              # refused: atom.not_found where the wait asks
+//                                              # nobody (404)
 //
 // entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
@@ -1320,6 +1322,10 @@ if (play.entry === 'host') {
     if (asked.tell !== undefined && legNow === 1) wait.tell = asked.tell;
     else if (asked.tell !== undefined) notes.push(`tell is dropped: this is leg ${legNow}, and only a first leg answers a request (${JSON.stringify(asked.tell)} reaches nobody)`);
     if (asked.ask !== undefined) wait.ask = plainAsk(asked.ask);
+    // A person named directly: an Atom takes it only where its administrator lets this version name
+    // people (direct: true, AS3), which the player cannot know.
+    const direct = wait.ask?.of.filter((one) => one.includes(':')) ?? [];
+    if (direct.length > 0) notes.push(`ask.of names ${direct.join(', ')}: an Atom takes this only where its administrator let this version name people directly (direct: true); a role is mapped by the administrator instead`);
     const given = { wait };
     waits.add(given);
     return given;
@@ -1391,22 +1397,27 @@ if (play.entry === 'host') {
       const line = `continue: ${JSON.stringify(said)}`;
       if (!isMap(said) || Object.keys(said).some((key) => !['message', 'answer', 'refused', 'issues'].includes(key))) { report(false, line, 'continue: says the message that ended the wait, { message: { name, data } }, the answer of a person to its ask, { answer: { name, data, by } }, or nothing ({}) where its until ended it; refused: run.not_waiting or ask.invalid where an Atom refuses it'); continue; }
       if (said.message !== undefined && said.answer !== undefined) { report(false, line, 'continue: says a message or an answer, not both'); continue; }
-      if (said.refused !== undefined && !((said.refused === 'run.not_waiting' && (said.message !== undefined || said.answer !== undefined)) || (said.refused === 'ask.invalid' && said.answer !== undefined))) { report(false, line, 'continue: refused: is run.not_waiting, next to a message or an answer the wait does not take, or ask.invalid, next to an answer whose data the form refuses'); continue; }
+      if (said.refused !== undefined && !((said.refused === 'run.not_waiting' && (said.message !== undefined || said.answer !== undefined)) || ((said.refused === 'ask.invalid' || said.refused === 'atom.not_found') && said.answer !== undefined))) { report(false, line, 'continue: refused: is run.not_waiting, next to a message or an answer the wait does not take; ask.invalid, next to an answer whose data the form refuses; or atom.not_found, next to an answer to a wait that asks nobody'); continue; }
       if (said.issues !== undefined && (said.refused !== 'ask.invalid' || !Array.isArray(said.issues))) { report(false, line, 'continue: issues: is the list of what the form refuses, [{ path, code }], next to refused: ask.invalid'); continue; }
       await settled();
       const wait = hasReturned && isMap(returned) && waits.has(returned) ? returned.wait : undefined;
       const message = said.message;
       const answer = said.answer;
-      // What an Atom answers 409 run.not_waiting for: a message the wait does not name (RN6), an
-      // answer to a wait that asks nobody, or with a name the ask does not take (AS7).
-      const notWaiting = wait !== undefined && ((message !== undefined && isMap(message) && !(wait.for || []).includes(message.name))
+      // What an Atom answers 404 atom.not_found for: an answer to a wait that asks nobody (AS7: a
+      // wait without ask keeps no asked, AS4, so there is nobody it is for).
+      const asksNobody = wait !== undefined && answer !== undefined && wait.ask === undefined;
+      // What an Atom answers 409 run.not_waiting for: a message the wait does not name (RN6), or
+      // an answer with a name the ask does not take (AS7).
+      const notWaiting = wait !== undefined && !asksNobody && ((message !== undefined && isMap(message) && !(wait.for || []).includes(message.name))
         || (answer !== undefined && isMap(answer) && !answerable(wait).includes(answer.name)));
       if (last === undefined || wait === undefined) report(false, line, `the last run does not wait: ${hasFailed ? `it failed with ${JSON.stringify(failure?.message ?? String(failure))}` : `it returned ${JSON.stringify(returned)}`}${last === undefined ? ', and it was not a leg (run:)' : ''}`);
       else if (message !== undefined && !(isMap(message) && typeof message.name === 'string' && NAME.test(message.name) && Object.keys(message).every((key) => key === 'name' || key === 'data'))) report(false, line, 'continue: message is { name, data }, its name 1 to 64 of a-z 0-9 . _ -');
       else if (answer !== undefined && !(isMap(answer) && typeof answer.name === 'string' && NAME.test(answer.name) && Object.keys(answer).every((key) => ['name', 'data', 'by'].includes(key)) && (answer.by === undefined || (typeof answer.by === 'string' && answer.by.length > 0)))) report(false, line, 'continue: answer is { name, data, by }: the name of the answer (1 to 64 of a-z 0-9 . _ -), the data of its form, and who answered (by, playAnswerer when it is not said)');
       // Refused as expected: no leg begins, and the run still waits.
+      else if (said.refused === 'atom.not_found') report(asksNobody, asksNobody ? `${line}: refused, the run still waits` : line, `the wait asks ${JSON.stringify(wait.ask?.of)}: an Atom finds the run for whoever it asks (no leg was begun)`);
+      else if (asksNobody) report(false, line, `the wait asks nobody: an Atom answers an answer with 404 atom.not_found (say refused: atom.not_found where that is expected), and only a message ends it (continue: { message })`);
       else if (said.refused === 'run.not_waiting') report(notWaiting, notWaiting ? `${line}: refused, the run still waits` : line, answer !== undefined ? `the ask takes ${JSON.stringify(answerable(wait))}: it takes ${answer.name}, and a leg would begin (no leg was begun)` : `the wait is for ${JSON.stringify(wait.for || [])}: it takes ${message.name}, and a leg would begin (no leg was begun)`);
-      else if (notWaiting && answer !== undefined) report(false, line, wait.ask === undefined ? `the wait asks nobody: an Atom answers an answer with 409 run.not_waiting, and only a message ends it (continue: { message })` : `the ask takes ${JSON.stringify(answerable(wait))}: an Atom answers ${answer.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
+      else if (notWaiting && answer !== undefined) report(false, line, `the ask takes ${JSON.stringify(answerable(wait))}: an Atom answers ${answer.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
       else if (notWaiting) report(false, line, `the wait is for ${JSON.stringify(wait.for || [])}: an Atom answers ${message.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
       else if (message === undefined && answer === undefined && wait.until === undefined) report(false, line, `the wait has no until, so only a message ends it: ${JSON.stringify(wait.for)}`);
       else {

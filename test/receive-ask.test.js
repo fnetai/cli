@@ -151,6 +151,8 @@ const FLOWS = `$play:
       - call: plain
         run: {}
       - continue: { answer: { name: paid } }
+      - continue: { answer: { name: paid }, refused: run.not_waiting }
+      - continue: { answer: { name: paid }, refused: atom.not_found }
   asks:
     entry: host
     steps:
@@ -302,13 +304,22 @@ const tries = [
   ['label', () => secrets.guardWait({ for: 'ok', keep: place, ask: { of: 'finance', say: 'Ok?', answers: [{ name: 'ok', label: key }] } })],
   ['about', () => secrets.guardWait({ for: 'ok', ask: { of: 'finance', say: 'Ok?', about: key } })],
   ['none', () => secrets.guardWait({ for: 'ok', keep: place, ask: { of: 'finance', say: 'Ok?' } }) ?? 'not refused'],
+  ['default', () => secrets.guardWait({ for: 'ok', ask: { of: 'finance', say: 'Ok?', form: { type: 'object', properties: { token: { type: 'string', default: key } } } } })],
+  ['choice', () => secrets.guardWait({ for: 'ok', ask: { of: 'finance', say: 'Ok?', form: { type: 'object', properties: { pick: { type: 'string', oneOf: [{ const: key, title: 'A' }] } } } } })],
 ];
+// The words of the schema are not what a person is shown: a secret that is one of them is not found there.
+const short = new Secrets(async () => 'ring');
+await short.read('payment_key');
+tries.push(['schema words', () => short.guardWait({ for: 'ok', keep: place, ask: { of: 'finance', say: 'Your name?', form: { type: 'object', properties: { who: { type: 'string', minLength: 1 } }, required: ['who'] } } }) ?? 'not refused']);
 for (const [label, f] of tries) await out(async () => { try { return label + ': ' + f(); } catch (error) { return label + ': ' + error.message; } });`);
     expect(said.map(one => one.value)).toEqual([
       'say: receive: step /f/w of the flow f would show the value of the secret payment_key to a person (at ask.say). An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
       'label: receive: step /f/w of the flow f would show the value of the secret payment_key to a person (at ask.answers[0].label). An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
       'about: engine.wait: ask holds the value of the secret payment_key (at ask.about), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
       'none: not refused',
+      'default: engine.wait: ask holds the value of the secret payment_key (at ask.form.properties.token.default), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
+      'choice: engine.wait: ask holds the value of the secret payment_key (at ask.form.properties.pick.oneOf[0][0]), read in this leg. An ask is shown to whoever answers it: a secret is never in its say, form (its defaults among it), answers or about.',
+      'schema words: not refused',
     ]);
   }, 60000);
 });
@@ -337,10 +348,12 @@ describe('the player stands in for an Atom', () => {
       'DIFFERS continue: {"answer":{"name":"approve"},"message":{"name":"approve"}}',
       '        continue: says a message or an answer, not both',
       'DIFFERS continue: {"message":{"name":"approve"},"refused":"ask.invalid"}',
-      '        continue: refused: is run.not_waiting, next to a message or an answer the wait does not take, or ask.invalid, next to an answer whose data the form refuses',
+      '        continue: refused: is run.not_waiting, next to a message or an answer the wait does not take; ask.invalid, next to an answer whose data the form refuses; or atom.not_found, next to an answer to a wait that asks nobody',
       'DIFFERS continue: {"answer":{"name":"paid"}}',
-      '        the wait asks nobody: an Atom answers an answer with 409 run.not_waiting, and only a message ends it (continue: { message })',
-      '8 step(s) differ',
+      '        the wait asks nobody: an Atom answers an answer with 404 atom.not_found (say refused: atom.not_found where that is expected), and only a message ends it (continue: { message })',
+      'DIFFERS continue: {"answer":{"name":"paid"},"refused":"run.not_waiting"}',
+      '        the wait asks nobody: an Atom answers an answer with 404 atom.not_found (say refused: atom.not_found where that is expected), and only a message ends it (continue: { message })',
+      '9 step(s) differ',
     ]);
   }, 60000);
 
