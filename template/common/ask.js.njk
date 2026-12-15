@@ -73,6 +73,24 @@ const FORMAT_OF = {
 };
 
 /** What is wrong with a single field value (AS8): an issue code, or null. */
+// setTimeout reaches at most 2^31 - 1 ms (about 24.8 days); a longer delay is taken as 1 ms. A
+// wait's until may be 30 days ahead (a run's life), so the timer is armed in steps and fires only
+// when the time has come. Gives the function that stops it.
+const MOST_DELAY = 2 ** 31 - 1;
+export function atTime(untilMs, fire) {
+  let timer = null;
+  let stopped = false;
+  const arm = () => {
+    if (stopped) return;
+    const left = untilMs - Date.now();
+    if (left <= 0) { stopped = true; fire(); return; }
+    timer = setTimeout(arm, Math.min(left, MOST_DELAY));
+    timer.unref?.();
+  };
+  arm();
+  return () => { stopped = true; if (timer) clearTimeout(timer); };
+}
+
 export function valueIssue(field, value) {
   if (field.type === 'boolean') return typeof value === 'boolean' ? null : 'type';
   if (field.type === 'number' || field.type === 'integer') {
@@ -512,15 +530,13 @@ export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, 
     const prompt = await getPrompt();
     let activePrompt = null;
     let timedOut = false;
-    let timer = null;
+    let stop = null;
 
     if (untilMs !== undefined) {
-      const remaining = Math.max(1, untilMs - now());
-      timer = setTimeout(() => {
+      stop = atTime(untilMs, () => {
         timedOut = true;
         try { activePrompt?.cancel?.(); } catch {}
-      }, remaining);
-      timer.unref?.();
+      });
     }
 
     const withHook = (q) => ({
@@ -546,7 +562,7 @@ export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, 
       if (timedOut) return { timedOut: true };
       throw error;
     } finally {
-      if (timer) clearTimeout(timer);
+      stop?.();
       activePrompt = null;
     }
   };

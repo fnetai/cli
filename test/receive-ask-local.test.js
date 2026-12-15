@@ -366,6 +366,16 @@ until-only:
     expect(res).toBeNull();
   });
 
+  test('unit: an until further than setTimeout reaches (24.8 days) does not fire early', async () => {
+    const fired = [];
+    const far = askMod.atTime(Date.now() + 30 * 24 * 3600 * 1000, () => fired.push('far'));
+    const near = askMod.atTime(Date.now() + 30, () => fired.push('near'));
+    const past = askMod.atTime(Date.now() - 1, () => fired.push('past'));
+    await new Promise((done) => setTimeout(done, 120));
+    far(); near(); past();
+    expect(fired).toEqual(['past', 'near']);
+  });
+
   test('security: dist/cli has no env or fd reader — external launchers cannot approve', async () => {
     const cli = path.join(workspace, 'dist', 'cli', 'esm', 'index.js');
     const distSrc = fs.readFileSync(cli, 'utf8');

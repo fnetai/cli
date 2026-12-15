@@ -115,12 +115,21 @@ const runAsking = async (run, ctx) => {
       const onOuterCancel = () => elicitCtrl.abort();
       if (cancelled?.aborted) elicitCtrl.abort();
       else cancelled?.addEventListener?.('abort', onOuterCancel, { once: true });
-      const timer = setTimeout(() => { timedOut = true; elicitCtrl.abort(); }, remaining);
-      timer.unref?.();
+      // setTimeout reaches at most 2^31 - 1 ms (about 24.8 days), and takes a longer delay as 1 ms:
+      // armed in steps, the timer fires only when until has come.
+      const MOST_DELAY = 2 ** 31 - 1;
+      let timer = null;
+      const arm = () => {
+        const left = Date.parse(until) - Date.now();
+        if (left <= 0) { timedOut = true; elicitCtrl.abort(); return; }
+        timer = setTimeout(arm, Math.min(left, MOST_DELAY));
+        timer.unref?.();
+      };
+      arm();
       try {
         const response = await ctx.mcpReq.elicitInput(
           { mode: 'form', message: shown, requestedSchema },
-          { signal: elicitCtrl.signal, timeout: remaining + 1000 }
+          { signal: elicitCtrl.signal, timeout: Math.min(remaining + 1000, MOST_DELAY) }
         );
         clearTimeout(timer);
         cancelled?.removeEventListener?.('abort', onOuterCancel);
