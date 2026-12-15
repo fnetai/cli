@@ -1,0 +1,229 @@
+---
+tags:
+  - flownet
+  - secrets
+  - project-file
+  - atom
+  - host
+  - security
+
+summary: |
+  secrets: in the project file (fnet.yml or fnode.yml) says which secrets a project needs, by
+  name, each with what it is for, and never a value. A step reads one with
+  await engine.secret(name); a node with host: true and the program of a node get secret(name)
+  in the second argument of their function. The host is asked first where it gives
+  context.secret (an Atom), and only the host; otherwise the environment variable of the name in
+  upper case, then .fnet/secrets.fnet from the working folder up, then ~/.fnet/secrets.fnet.
+  What was read does not leave by the run's own channels: a wait (receive:, engine.wait) or a
+  form that holds it is refused, and the errors and the player name the secret, not its value.
+  A play list gives stand-ins with secrets:. The names travel in what is deployed. Since 1.50.0.
+
+queries:
+  # Questions
+  - "How does a flow read a secret?"
+  - "How do I give a flow an API key?"
+  - "How does a project say which secrets it needs?"
+  - "Where does engine.secret look for a secret?"
+  - "In which order is a secret looked for?"
+  - "How does an Atom give a flow its secrets?"
+  - "How does a node read a secret?"
+  - "Why is my receive step refused when it keeps a secret?"
+  - "Can a run keep a secret for the next leg?"
+  - "How do I test a flow that needs a secret without my real keys?"
+  - "What is the difference between a secret and a setting?"
+
+  # Noun/keyword phrases
+  - "secrets: in fnet.yml"
+  - "engine.secret"
+  - "context.secret"
+  - ".fnet/secrets.fnet"
+  - "secret names description"
+  - "[secret payment_key]"
+  - "secrets: in a play list"
+
+  # Imperative/task forms
+  - "Declare the secrets of a project"
+  - "Read a secret in a step"
+  - "Give a play list a stand-in secret"
+  - "Keep a secret out of what a run keeps"
+
+  # Symptoms
+  - "is not declared in secrets: of the project file"
+  - "is declared and was found nowhere"
+  - "the host gave none when it was asked (context.secret)"
+  - "would keep the value of the secret"
+  - "A step reads engine.secret(...), and the project file declares no secrets:"
+---
+
+# Declare and read the secrets a project needs
+
+## What it is for
+
+A flow that charges a card or sends mail needs a key or a password. Before `secrets:`, a flow
+got one through the environment, a `config:` step that read a `.fnet` file, `--fargs` or plain
+params, and nothing said which of them were secrets. So:
+
+- an author could not tell a secret from a setting by reading the project;
+- a host could not ask for them ahead, or keep them in a vault: an Atom runs a flow with none
+  of its own environment, with `--no-env-file`, and without `.fnet` files;
+- nothing stopped a value from being kept with a run that waits, or printed.
+
+`secrets:` says it in the project file, and `engine.secret(name)` reads one, from the host where
+there is one and from the machine where there is not. The project is the same in both places.
+
+## Declare them
+
+```yaml
+# fnet.yml (or fnode.yml)
+secrets:
+  payment_key:
+    description: The key the payment provider gave us
+  mail_password:
+    description: For the outgoing mail account
+```
+
+- **A name** is `^[a-z][a-z0-9_]{0,63}$`: 1 to 64 of `a-z 0-9 _`, beginning with a letter. Each
+  name is also the environment variable of the name in upper case (`PAYMENT_KEY`) and a key of
+  `.fnet/secrets.fnet`.
+- **Each name says `description:`** and nothing else: what the secret is for, so that whoever
+  gives it (a person, an Atom that asks for it ahead) knows which one. A value is never written
+  here.
+
+The build refuses, with what it found and how to write it: a `secrets:` that is not a map, a
+name that breaks the rule, a secret that is not a map, one without a description or with
+another key (`value:`), a step that reads a name the project does not declare
+(`engine.secret('payment_kye')`, where the name is written in the step), and a step that reads
+`engine.secret(...)` in a project that declares no secrets. `secrets:` is built by the bun
+runtime: a project of the node runtime (deprecated), or a python or rust node, that says it is
+refused, not built without it.
+
+## Read one
+
+In a step of a flow:
+
+```yaml
+- charge:
+    call: npm:some-payments
+    args:
+      key: e::await engine.secret('payment_key')
+```
+
+`engine.secret(name)` is async: `await` it. In a node with `host: true`, and in the program of a
+node (every mode of its command line), the function gets `secret` in its second argument,
+beside `request`, `trigger`, `signal`, `run` and `wait`:
+
+```js
+export default async (input, { secret } = {}) => {
+  const key = await secret('payment_key');
+  ...
+};
+```
+
+A node used as a library by another program gets what that program gives it: `secret` is
+there when its program or its host file runs it.
+
+## The order
+
+1. **A name the project does not declare** is refused: `The secret payment_kye is not declared in
+   secrets: of the project file (declared: payment_key, mail_password).`
+2. **The host first, and only the host.** Where the one who runs the flow gives `context.secret`
+   (an Atom will), the engine asks it, awaits its answer, and looks nowhere else. A host that
+   gives nothing (`undefined`, `null` or `''`) for a declared name: `The secret mail_password is
+   declared, and the host gave none when it was asked (context.secret).`
+3. **Otherwise the machine:**
+   1. the environment variable of the name in upper case (`PAYMENT_KEY`);
+   2. `.fnet/secrets.fnet` in the working folder, then in each of the three folders above it,
+      as `@fnet/config` looks; then `~/.fnet/secrets.fnet` (`HOME`, else `USERPROFILE`). The
+      file is YAML of `name: value` lines; the first file that has the name gives it (a number
+      is given as text; write a value with leading zeros in quotes). A file that cannot be read
+      as such stops the read, and says which file, never what is in it.
+   3. The keychain of the system comes later.
+4. **Found nowhere:** `The secret mail_password is declared and was found nowhere. Looked at: the
+   environment variable MAIL_PASSWORD, then <each file, in order>.`
+
+Both messages of a declared secret end with: `In an Atom, secrets come from the Atom: give it
+there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no
+.fnet).` In a page there is no environment and no file: a secret is never read there.
+
+## The names travel, the values never
+
+- The one file an Atom runs (`features: host: true`) says the names: `Engine.secrets` gives
+  `["payment_key", "mail_password"]`, of a flow project and of a node.
+- An `atom` deploy target sends them in what the version says of itself: `doc.secrets`, the
+  list of names (`publish-a-project-into-an-atom.md`); its dry run says them. An Atom can ask
+  for them before the version runs.
+- The descriptions stay in the project file.
+
+## The guards, and what they do not cover
+
+What a run read with `engine.secret` (in this leg, for the refusals below) does not leave by the
+run's own channels. A value is watched as text of 4 characters or more (a number as written; a
+host that gives an object: each text in it); a shorter one would be found everywhere.
+
+| Where | What happens |
+| --- | --- |
+| A `receive:` step whose variables hold a value read in this leg | refused: `receive: step /order/paid of the flow order would keep the value of the secret payment_key (in the variable key) for the next leg. ...`. Set the variable to `undefined` before the step, and read the secret again in the next leg (`receive-a-message-at-a-step-of-a-run.md`) |
+| `engine.wait({ keep, tell })` whose `keep` or `tell` holds one | refused before the host is asked to wait, naming the secret and where it is (`keep.card.key`). A node's `wait` is guarded the same (`wait-for-a-message-in-a-run-an-atom-keeps.md`) |
+| A `form:` step whose props hold one (`input.value`, a default, a title) | refused before the form is shown: a form shows what it is given to whoever is at the screen |
+| An error that leaves the engine (`engine.run`, `engine.flow(name).run`, a node's host file and program) | each value read in this process is replaced by `[secret <name>]` in its message, its stack and its causes: what a program prints, what an Atom is answered and what a play reports with `fails:` |
+| An error of a step of `schedule:` | printed redacted |
+| What the player prints (`fnet play`) | redacted: the stand-ins of the list and each value read in its process |
+| `print_steps`, `print_runners` | print the names of the steps alone, never a value |
+
+What is **not** guarded, and why:
+
+- **What a flow does with a value is the flow's.** It can send it to a service (that is the
+  point), return it, put it in a file, or `print:` it; Flownet does not look.
+- A value that is changed on the way (a part of it, encoded, hashed) is not found: the guards
+  look for the value as it was read.
+- Errors caught inside the flow (`try`/`except`, `onerror`) are the flow's until they leave.
+- A `prompt:` step in the terminal (and `object-from-schema` with `x-prompt`) is a call of a
+  node: its defaults are not looked at.
+- A run's `keep` and `tell` are guarded where Flownet makes the wait. A host that keeps other
+  things (logs of its own) is the host's.
+
+## Play it
+
+A play list gives the run stand-in secrets with `secrets:` beside `entry:` (`reference/play.md`):
+
+```yaml
+$play:
+  atom:
+    entry: host
+    secrets: { payment_key: sk-test-4242424242 }
+    steps:
+      - call: main
+        with: { amount: 2.5 }
+      - returns: { charged: 2.5, ends: "4242" }
+  local:
+    entry: library
+    secrets: { payment_key: sk-test-local-1234 }
+    steps:
+      - call: main
+        with: { amount: 2.5 }
+      - returns: { charged: 2.5, ends: "1234" }
+```
+
+- With `entry: host` the engine is given `context.secret`, as an Atom gives it: it answers the
+  names the list gives, and nothing for another. The run reads no environment and no `.fnet`.
+  This is so for every list of `entry: host` in a project that declares secrets.
+- With any other entry each is set as the environment variable of its name, in the process of
+  the list and the programs it starts. A name the list does not give is read as a run reads it.
+- The names are checked by the build (declared, text). The stand-ins are written into
+  `play/lists.json` of the build: never give a list a real secret.
+
+`fnet-reference/fnet/host/05.yml` (`frun host-05`) plays all of it: a read, an undeclared name, a
+host that gives none, a `receive:` and a wait that are refused, a key forgotten before the wait
+and read again in the next leg, a redacted error, and where a run looks without a host.
+
+## Backward compatibility
+
+A new optional key and a new getter. A project without `secrets:` is built byte for byte as
+before: no reader file, no `engine.secret`, nothing in the player or the host file. `secrets:`
+of a webhook (`secret:` of a play list of `entry: program`) is another thing and is unchanged.
+
+## Room left
+
+Structured secrets with a kind (an OAuth grant that mints short-lived tokens), per-user bindings,
+a narrow grant for a local service, the keychain, and a `secret::name` form in YAML
+(`e::await engine.secret(...)` covers it now). fnetai/cli#215.

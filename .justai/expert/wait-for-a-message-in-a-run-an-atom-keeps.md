@@ -98,6 +98,12 @@ order:
 
 `engine.wait` throws, inside the flow, where it is given anything else.
 
+**No secret leaves by a wait.** In a project that declares `secrets:`, a `keep` or a `tell` that
+holds a value read with `engine.secret` in this leg is refused before the host is asked to wait,
+with the name of the secret and where it is (`keep.card.key`), never the value. Keep its name,
+and read it again in the next leg. A node's `wait` is guarded the same
+(`declare-and-read-the-secrets-a-project-needs.md`).
+
 **The value is good only as the return of the same leg, from the flow that was run.** Do not
 keep it in a variable for later, and do not return it from a flow that this one calls: a leg
 that returns a wait from another leg or run has failed. A flow reads `engine.thisRun.leg`
