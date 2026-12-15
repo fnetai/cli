@@ -16,7 +16,8 @@ summary: |
   from top to bottom and nothing reads engine.thisRun.leg. message, until, tell and as; only a
   step of the flow itself; a flow that receives is run, never called; tell reaches someone on
   the first leg only; until as toISOString writes it, within the run's 30 days; a lost leg runs
-  again; 256 KiB; a fingerprint of the flow. Played with continue: in entry: host.
+  again; 256 KiB; a fingerprint of the flow. Played with continue: in entry: host. With ask:
+  (since 1.51.0) a person answers it: a User Task (ask-a-person-at-a-step-of-a-run.md).
 
 queries:
   # Questions
@@ -33,6 +34,7 @@ queries:
   - "Why does a leg fail with another build of the flow?"
   - "How do I play the next leg of a run?"
   - "How is receive drawn in BPMN?"
+  - "How does a receive step wait for a person instead of a system?"
 
   # Noun/keyword phrases
   - "receive:"
@@ -91,8 +93,8 @@ for a message, so the flow and its diagram say the same thing.
 ## What it does
 
 - **In a host that keeps runs** (`engine.wait` is there), the leg returns
-  `engine.wait({ for, until, tell, keep })`, and the run waits.
-  - `for` is `message`, `until` is `until`, `tell` is `tell`.
+  `engine.wait({ for, until, tell, keep, ask })`, and the run waits.
+  - `for` is `message`, `until` is `until`, `tell` is `tell`, `ask` is `ask`.
   - `keep` is the place: `{ $flownet: { flow, step, at, fingerprint, variables } }`. `step`
     is the path of the step that receives (`/order/paid`), `at` the path of the step the next
     leg begins at (`null` where the step was the last), `variables` the variables of the flow
@@ -102,7 +104,8 @@ for a message, so the flow and its diagram say the same thing.
     its own `keep`: the next leg would take it for a place to go on at.
 - **The next leg:** the flow that was run finds `engine.thisRun.kept.$flownet`. It checks that
   the place is its own and of this build, puts the variables back, sets `v.<as>` to
-  `engine.thisRun.message` (`{ name, data }`, or `null` where the time ended the wait), and
+  `engine.thisRun.message` (`{ name, data }`; `{ name, data, by, asked: true }` where a person
+  answered an ask; `null` where the time ended the wait), and
   begins at `at`. The steps before the `receive:` do not run again. A step of the flow itself
   that stands before it in the list and exports functions (`modules` with `export:`, called as
   `m::<name>`) defines them again first; nothing else of that step runs (not its action, its
@@ -118,7 +121,7 @@ for a message, so the flow and its diagram say the same thing.
   in the process instead: a runtime that does not support a construct refuses it.
 
 **A secret is never kept.** In a project that declares `secrets:`, a `receive:` step whose
-variables (or `tell`) hold a value read with `engine.secret` in this leg is refused: `receive:
+variables (or `tell`, or `ask`) hold a value read with `engine.secret` in this leg is refused: `receive:
 step /order/paid of the flow order would keep the value of the secret payment_key (in the
 variable key) for the next leg.` Set the variable to `undefined` before the step, and read the
 secret again after it, in the next leg (`declare-and-read-the-secrets-a-project-needs.md`,
@@ -138,7 +141,8 @@ one leg and be read in another, so the build refuses it: write it as a step of i
 - A flow with a `receive:` step is **run, never called**: `call: <that flow>` from another flow
   is refused. Only the flow that was run can return a wait (Atom's RN2).
 - `message`: a name or a list of one to eight names, each once; a name is 1 to 64 of
-  `a-z 0-9 . _ -`, as Atom takes it. Say `message`, `until`, or both. `as`: a variable name,
+  `a-z 0-9 . _ -`, as Atom takes it. Say `message`, `until`, or both (or `ask:` with
+  `answers`, which are then what the step waits for). `as`: a variable name,
   not `__proto__`, `constructor` or `prototype`, nor one that starts with `$` (`$params`).
 - The steps of a flow that receives have names of their own: two steps of one name would be one
   place to go on at.
@@ -146,6 +150,9 @@ one leg and be read in another, so the build refuses it: write it as a step of i
   `export:` out of a branch, a `try` or a `steps` group into a step of the flow), and a function
   name is exported once: the next leg defines them again, and could not tell which was meant.
   A `message` written as an expression (`e::...`) is checked when the step runs, by the wait.
+- `ask`: its shape (only `of`, `say`, `form`, `answers`, `about`; `of` and `say` there;
+  `message:` or `answers`; each answer `{ name, label, form: false }`, its name one of
+  `message:`), as `ask-a-person-at-a-step-of-a-run.md` says.
 
 **What a flow has to know** (Atom's contract, `the-runs-that-wait.md`; agreed with Atom):
 1. **`tell` reaches someone only on the first leg of a request.** It is what the `202` that
@@ -181,6 +188,29 @@ time where it is written as it is, an expression has none). The wait ends by the
 the time, and the flow goes on at the same step either way: the task and its timer each have a
 way out to it. Where the step is the last, both go to one end event.
 
+With `ask:`, the step is a **User Task** instead, named by `say` where it is written as it is,
+with no message element; the timer is the same.
+
+## Ask a person: ask:
+
+`ask:` (since 1.51.0) makes the wait one that a person answers, in an Atom: `ask: { of, say,
+form, answers, about }`, Atom's ask. The person's answer comes to `as:` as `{ name, data, by,
+asked: true }`; a flow checks `asked === true` before it takes a person's word, since a keyed
+message can end the same wait. `ask-a-person-at-a-step-of-a-run.md` says it whole, and
+`fnet-reference/fnet/host/06.yml` (`frun host-06`) plays it:
+
+```yaml
+    - approval:
+        receive:
+          ask:
+            of: finance
+            say: Approve this expense?
+            answers:
+              - { name: approve, label: Approve }
+              - { name: reject, label: Reject }
+          as: decision
+```
+
 ## Play it
 
 In a play list of `entry: host` (`reference/play.md`), `continue:` begins the next leg of the
@@ -194,7 +224,8 @@ answers `409 run.not_waiting`), or where it has no `until` and no message is sai
 that is to be refused says so: `continue: { message: { name: refunded }, refused:
 run.not_waiting }` holds where the wait is not for it, and begins no leg: the run still waits. The stand-in
 answers `tell` on a first leg only: on a later leg it is dropped from the wait it gives back,
-and the player says so in a `note` line.
+and the player says so in a `note` line. Where the wait asks a person, `continue: { answer: {
+name, data, by } }` answers it as the person would (`ask-a-person-at-a-step-of-a-run.md`).
 
 ```yaml
 $play:
@@ -214,4 +245,5 @@ $play:
 message that is refused, a wait for a time alone, a function of `modules` used after the wait, the refusals of a variable JSON cannot write and of an `until` that is not
 such a time, a leg of another build, and a host that keeps no runs.
 
-Since 1.49.0 (fnetai/cli#212). Next: asks on a wait (`receive:` with `ask:`), then `secrets:`.
+Since 1.49.0 (fnetai/cli#212). `secrets:` since 1.50.0 (fnetai/cli#215); `ask:` since 1.51.0
+(fnetai/cli#218).

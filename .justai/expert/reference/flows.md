@@ -362,7 +362,7 @@ The action is the key that says what the step is. A step has one action.
 | `retry` | runs the rest of the step again when it fails | `retry/` |
 | `schedule` | makes the rest of the step a task that runs by a cron; the flow goes on at once | `schedule/01.yml` |
 | `wait`, `signal` | `wait: next` holds a step until another step gives `signal: next` | `wait/` |
-| `receive` | the run waits for a message or a time in a host that keeps runs (an Atom), and goes on at the step after it in the next leg; only a step of the flow itself, and alone on its step; see `receive-a-message-at-a-step-of-a-run.md` (since 1.49.0) | `host/04.yml` |
+| `receive` | the run waits for a message or a time in a host that keeps runs (an Atom), and goes on at the step after it in the next leg; only a step of the flow itself, and alone on its step; see `receive-a-message-at-a-step-of-a-run.md` (since 1.49.0); with `ask:` a person answers it (a User Task), see `ask-a-person-at-a-step-of-a-run.md` (since 1.51.0) | `host/04.yml`, `host/06.yml` |
 | `form` | shows a form in the app and waits for it; see `reference/forms.md` | `form/` |
 | `modules` | defines small functions written as steps; the other steps call one through `m::<name>` when it has `export` | `modules/` |
 

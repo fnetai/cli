@@ -12,7 +12,8 @@ summary: |
   An Atom keeps runs that wait: a run is made of legs, each leg runs the flow anew, and Atom
   keeps between them what the flow asked. A step reads the run this leg is of as
   engine.thisRun ({ id, key, leg, again, kept, message }) and waits by returning what
-  engine.wait({ for, until, keep, tell }) gave it. A node gets run and wait in its second
+  engine.wait({ for, until, keep, tell, ask }) gave it (ask: a person answers, since 1.51.0).
+  A node gets run and wait in its second
   argument. In a play list of entry: host, run: on a call step plays a leg. The receive:
   step keeps the place for the author (receive-a-message-at-a-step-of-a-run.md).
 
@@ -25,6 +26,7 @@ queries:
   - "How does a flow keep a value for the next leg?"
   - "How does a node wait in an Atom?"
   - "How do I play the legs of a run that waits?"
+  - "How does engine.wait ask a person?"
 
   # Noun/keyword phrases
   - "engine.thisRun"
@@ -51,8 +53,8 @@ to keep. (Atom's contract: `the-runs-that-wait.md`, rules RN1 to RN19.)
 
 | In a step | Atom's name | What it is |
 | --- | --- | --- |
-| `engine.thisRun` | `context.run` | `{ id, key, leg, again, kept, message }`: the run (its `id`), the key a message to this leg's wait must say, which leg this is (1 first), how many times this leg was lost and begun again, what the leg before kept, and the message that ended the wait (`{ name, data }`; not there when a time ended it) |
-| `engine.wait` | `context.wait` | `({ for, until, keep, tell })`: what a leg returns to say that the run waits |
+| `engine.thisRun` | `context.run` | `{ id, key, leg, again, kept, message }`: the run (its `id`), the key a message to this leg's wait must say, which leg this is (1 first), how many times this leg was lost and begun again, what the leg before kept, and the message that ended the wait (`{ name, data }`; `{ name, data, by, asked: true }` where a person answered an ask; not there when a time ended it) |
+| `engine.wait` | `context.wait` | `({ for, until, keep, tell, ask })`: what a leg returns to say that the run waits |
 
 `engine.run` is the engine's own method (it runs a flow), so the run is `engine.thisRun`.
 Where the host keeps no runs (a command line program, a page, an MCP server), both are
@@ -95,11 +97,15 @@ order:
   the run (`202`). It is how a caller learns what it needs to send the message: the run's
   `id` and this wait's `key` (`engine.thisRun.key`; each leg has its own). A wait whose key
   nobody was given cannot be ended by a message, only by its `until`.
+- `ask` (since 1.51.0): `{ of, say, form, answers, about }`, a person answers the wait in the
+  Atom, without the key. `for` may be left out where `answers` is given. The next leg's
+  message is `{ name, data, by, asked: true }`. `ask-a-person-at-a-step-of-a-run.md` says what
+  each part may hold; the `receive:` step with `ask:` is the way to write it.
 
 `engine.wait` throws, inside the flow, where it is given anything else.
 
-**No secret leaves by a wait.** In a project that declares `secrets:`, a `keep` or a `tell` that
-holds a value read with `engine.secret` in this leg is refused before the host is asked to wait,
+**No secret leaves by a wait.** In a project that declares `secrets:`, a `keep`, a `tell` or an
+`ask` that holds a value read with `engine.secret` in this leg is refused before the host is asked to wait,
 with the name of the secret and where it is (`keep.card.key`), never the value. Keep its name,
 and read it again in the next leg. A node's `wait` is guarded the same
 (`declare-and-read-the-secrets-a-project-needs.md`).
@@ -133,7 +139,7 @@ The engine is given the run:
 - with the `kept` and the `message` the step says.
 
 It is also given a `wait` that stands in for Atom's: it refuses what Atom's refuses, and gives
-back the wait written plainly, `{ wait: { for, until, keep, tell } }`, so `returns:` can say it.
+back the wait written plainly, `{ wait: { for, until, keep, tell, ask } }`, so `returns:` can say it.
 A value that only looks like that, which `engine.wait` did not give, is not a wait: the step
 differs (in an Atom that run would be over). The stand-in takes a run to live 30 days, as an
 Atom does unless its settings say otherwise, and refuses an `until` after that.
@@ -168,7 +174,8 @@ goes on at the step after it. The flow reads from top to bottom and nothing read
         return: { paid: e::v.payment.data.amount }
 ```
 
-`continue:` in a play list begins the next leg of the last run (`host/04.yml`). The `wait:`
+`continue:` in a play list begins the next leg of the last run (`host/04.yml`), and
+`continue: { answer }` answers an ask as a person would (`host/06.yml`). The `wait:`
 step that exists waits for a signal in one process, and stays so.
 
 Since 1.49.0.

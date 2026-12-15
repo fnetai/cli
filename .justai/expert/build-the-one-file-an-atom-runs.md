@@ -211,7 +211,8 @@ was asked of it for a while; a trigger is kept by the Atom. Working example:
 A run that has to wait (a payment, an approval) is made of legs that an Atom keeps: each leg
 runs the flow anew, a step reads the run as `engine.thisRun` and waits by returning
 `engine.wait({ for, until, keep, tell })`; a node gets `run` and `wait` in its second
-argument (since 1.49.0, `wait-for-a-message-in-a-run-an-atom-keeps.md`).
+argument (since 1.49.0, `wait-for-a-message-in-a-run-an-atom-keeps.md`). A wait may ask a
+person (`ask`, an approval or a form; since 1.51.0, `ask-a-person-at-a-step-of-a-run.md`).
 
 ## Refusing a request
 

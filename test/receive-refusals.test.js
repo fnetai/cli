@@ -157,12 +157,12 @@ order:
   steps:
     - paid:
         receive: { message: paid, timeout: 5 }
-`, ['Step /main/paid has receive: with timeout. receive: takes message, until, tell, as.']],
+`, ['Step /main/paid has receive: with timeout. receive: takes message, until, tell, ask, as.']],
   ['a name in place of a map', `main:
   steps:
     - paid:
         receive: paid
-`, ['Step /main/paid has receive: "paid". receive: takes message, until, tell, as: write receive: { message: paid }.']],
+`, ['Step /main/paid has receive: "paid". receive: takes message, until, tell, ask, as: write receive: { message: paid }.']],
   ['as: an expression', `main:
   steps:
     - paid:
