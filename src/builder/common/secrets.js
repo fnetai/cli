@@ -1,0 +1,185 @@
+// secrets: in the project file (fnetai/cli#215): the secrets a project needs, by name, each with
+// what it is for. A step reads one with `await engine.secret(name)` (a node with host: true and
+// the program of a node: `secret` in the second argument of its function); the host gives it
+// (an Atom: context.secret), or, without one, the environment and .fnet/secrets.fnet.
+//
+// What the build does with it:
+//   - checks the declaration, and refuses one that is not a map of names to { description };
+//   - writes src/default/secrets.js (from template/common/secrets.js.njk), which reads them,
+//     only when the project declares secrets: a project without the key is built as before;
+//   - refuses a step that reads a name it does not declare (engine.secret('literal')), and a
+//     play list that gives one;
+//   - and says the names (never values) where a host can read them before it runs the build:
+//     Engine.secrets of the one file an Atom runs, and doc.secrets of an atom deploy.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import nunjucks from 'nunjucks';
+
+import resolveTemplatePath from '../../utils/resolve-template-path.js';
+import { renderTemplate } from './render-template.js';
+
+/** A name of a secret: it is also the name of an environment variable (upper case) and a key of .fnet/secrets.fnet. */
+export const SECRET_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const shown = (value) => JSON.stringify(value) ?? String(value);
+const FORM = 'Write it as a map of names to what each is for:\n  secrets:\n    payment_key:\n      description: The key the payment provider gave us';
+
+/**
+ * Checks secrets: of the project file, and says on the features what the templates read:
+ * secrets_enabled (true) and secret_names (the names, in the order written). Nothing is set
+ * when the project does not say the key.
+ * @param {Object} options
+ * @param {Object} options.atom - The project (atom.doc is the project file).
+ * @param {string} [options.runtime] - The runtime of the project.
+ * @returns {string[]|undefined} The names, or undefined without secrets:.
+ */
+export function initSecrets({ atom, runtime }) {
+  const doc = atom.doc;
+  if (!Object.hasOwn(doc, 'secrets')) return undefined;
+  const said = doc.secrets;
+
+  if (!isMap(said))
+    throw new Error(`secrets: in the project file is ${said === null ? 'empty' : shown(said)}, and it is a map of the secrets the project needs. ${FORM}`);
+
+  const names = Object.keys(said);
+  for (const name of names) {
+    if (!SECRET_NAME.test(name))
+      throw new Error(`secrets: in the project file names the secret ${shown(name)}. A name is 1 to 64 of a-z 0-9 _, beginning with a letter (it is also the environment variable ${name.toUpperCase().replace(/[^A-Z0-9_]/g, '_')} and a key of .fnet/secrets.fnet): such as payment_key.`);
+    const one = said[name];
+    if (!isMap(one))
+      throw new Error(`secrets: ${name} in the project file is ${one === null ? 'empty' : shown(one)}, and it is a map that says what the secret is for. ${FORM}`);
+    const other = Object.keys(one).filter(key => key !== 'description');
+    if (other.length > 0)
+      throw new Error(`secrets: ${name} in the project file says ${other.join(', ')}. A secret says description: alone (what it is for), never its value: the value comes from the host, the environment or .fnet/secrets.fnet.`);
+    if (typeof one.description !== 'string' || one.description.trim() === '')
+      throw new Error(`secrets: ${name} in the project file has no description. Say what the secret is for, so that whoever gives it (a person, an Atom that asks for it ahead) knows which one: description: The key the payment provider gave us.`);
+  }
+
+  if (runtime !== 'bun')
+    throw new Error(`secrets: is built for the bun runtime (features: runtime: type: bun), and this project is built for ${runtime || 'node'}. ${runtime === 'python' || runtime === 'rust' ? `A ${runtime} node reads no declared secrets yet.` : 'The node runtime is deprecated (fnetai/cli#196): move the project to bun (fnet migrate / fnode migrate).'}`);
+
+  atom.doc.features = atom.doc.features || {};
+  atom.doc.features.secrets_enabled = true;
+  atom.doc.features.secret_names = names;
+  return names;
+}
+
+/** Every text of the flows as written (keys too): where a step can read a secret. */
+function textsOf(value, out = []) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach(one => textsOf(one, out));
+  else if (isMap(value)) for (const [key, one] of Object.entries(value)) { out.push(key); textsOf(one, out); }
+  return out;
+}
+
+// The code of an expression with what is inside its texts blanked ('...', "...", `...` but the
+// ${...} of a template literal, which is code): a read written inside a text is not a read.
+// Positions stay those of the expression.
+function codeOf(text) {
+  let out = '';
+  let quote = null;
+  const braces = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') { out += '  '; i++; continue; }
+      if (ch === quote) { quote = null; out += ch; continue; }
+      if (quote === '`' && ch === '$' && text[i + 1] === '{') { braces.push(0); quote = null; out += '${'; i++; continue; }
+      out += ch === '\n' ? '\n' : ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; out += ch; continue; }
+    if (braces.length > 0) {
+      if (ch === '{') braces[braces.length - 1]++;
+      else if (ch === '}') {
+        if (braces[braces.length - 1] === 0) { braces.pop(); quote = '`'; out += ch; continue; }
+        braces[braces.length - 1]--;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+// engine.secret( where engine is a name of its own (not myengine, not a.engine).
+const READS = /(?<![\w$.])engine\s*\??\.\s*secret\s*\(/g;
+// ... and with a literal name the build can check: 'name', "name" or `name` (not one with ${}).
+const NAMED = /(?<![\w$.])engine\s*\??\.\s*secret\s*\(\s*(['"`])([^'"`]*)\1\s*\)/y;
+
+// The reads of an expression (what follows e:: in a text of a flow): each with its literal name,
+// or null where an expression gives it.
+function readsOf(text) {
+  const at = text.indexOf('e::');
+  if (at < 0) return [];
+  const source = text.slice(at + 3);
+  const code = codeOf(source);
+  const reads = [];
+  for (const match of code.matchAll(READS)) {
+    NAMED.lastIndex = match.index;
+    const named = NAMED.exec(source);
+    reads.push(named && !named[2].includes('${') ? named[2] : null);
+  }
+  return reads;
+}
+
+/**
+ * Refuses a flow that reads a secret the project does not declare (by a literal name), and a
+ * flow that reads one in a project that declares none: engine.secret is there only with
+ * secrets:. A read is engine.secret( in the code of an expression (e::), not inside a text and
+ * not a method of another name (myengine.secret). A name given by an expression is checked when
+ * it is read.
+ * @param {Object} options
+ * @param {Object} options.flows - The flows as written, by name.
+ * @param {string[]|undefined} options.names - The declared names, or undefined.
+ */
+export function checkSecretReads({ flows, names }) {
+  const reads = textsOf(flows ?? {}).flatMap(readsOf);
+  if (reads.length === 0) return;
+  if (names === undefined)
+    throw new Error(`A step reads engine.secret(...), and the project file declares no secrets:. Say which secrets the project needs, and what each is for:\n  secrets:\n    payment_key:\n      description: The key the payment provider gave us`);
+  const unknown = [...new Set(reads.filter(name => name !== null && !names.includes(name)))];
+  if (unknown.length > 0)
+    throw new Error(`A step reads the secret ${unknown.join(', ')}, which is not declared in secrets: of the project file (declared: ${names.join(', ') || 'none'}).`);
+}
+
+/**
+ * Checks secrets: of the play lists: stand-in values for the run, by a declared name.
+ * @param {Object} options
+ * @param {Object} options.lists - The play lists, by name.
+ * @param {string[]|undefined} options.names - The declared names, or undefined.
+ */
+export function checkPlaySecrets({ lists, names }) {
+  for (const [list, play] of Object.entries(lists || {})) {
+    if (!Object.hasOwn(play, 'secrets')) continue;
+    const said = play.secrets;
+    if (names === undefined)
+      throw new Error(`The play list ${list} gives secrets:, and the project file declares none (secrets: in fnet.yml).`);
+    if (!isMap(said))
+      throw new Error(`secrets: of the play list ${list} is ${shown(said)}: a map of declared names to the stand-in values the run is given, such as secrets: { payment_key: test-key }.`);
+    for (const [name, value] of Object.entries(said)) {
+      if (!names.includes(name))
+        throw new Error(`The play list ${list} gives the secret ${name}, which is not declared in secrets: of the project file (declared: ${names.join(', ') || 'none'}).`);
+      if (typeof value !== 'string')
+        throw new Error(`The play list ${list} gives the secret ${name} as ${value === null ? 'null' : typeof value}: a stand-in value is text. Quote it: ${name}: "...".`);
+    }
+  }
+}
+
+/**
+ * Writes src/default/secrets.js of a project that declares secrets: the reader the engine (or
+ * the wrapper of a node) uses. Nothing is written without secrets:.
+ * @param {Object} options
+ * @param {Object} options.atom - The project.
+ * @param {string} options.projectDir - The workspace.
+ */
+export async function createSecrets({ atom, projectDir }) {
+  if (atom.doc.features?.secrets_enabled !== true) return;
+  const from = resolveTemplatePath('./template/common/secrets.js.njk');
+  const template = nunjucks.compile(fs.readFileSync(from, 'utf8'), new nunjucks.Environment(new nunjucks.FileSystemLoader(path.dirname(from))));
+  const text = await renderTemplate(template, { names: atom.doc.features.secret_names }, 'template/common/secrets.js.njk');
+  const to = path.resolve(projectDir, 'src', 'default', 'secrets.js');
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, text, 'utf8');
+}

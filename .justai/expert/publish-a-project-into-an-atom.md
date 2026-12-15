@@ -112,8 +112,10 @@ To see what would go without sending it, add `dryRun: true` to the target.
 The version, with what it says of itself and its archive: the CLI that built it, the
 runtime, and where the library and the program are in the archive. A node adds the schemas of
 its input and output; a flow project adds its flows by name, with what each is offered as (a
-tool, a resource, a skill). So what can be called is readable from the registry, without
-fetching the archive.
+tool, a resource, a skill). A project that declares `secrets:` adds their names (`secrets`,
+never a value), so that the Atom can ask for them before the version runs
+(`declare-and-read-the-secrets-a-project-needs.md`). So what can be called is readable from the
+registry, without fetching the archive.
 
 `@fnet/atom-registry` reads it back, from a program or as MCP tools:
 

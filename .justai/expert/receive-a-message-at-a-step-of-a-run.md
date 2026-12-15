@@ -117,6 +117,13 @@ for a message, so the flow and its diagram say the same thing.
   (engine.wait is not there): the flow runs where runs are kept, as in an Atom.` It never waits
   in the process instead: a runtime that does not support a construct refuses it.
 
+**A secret is never kept.** In a project that declares `secrets:`, a `receive:` step whose
+variables (or `tell`) hold a value read with `engine.secret` in this leg is refused: `receive:
+step /order/paid of the flow order would keep the value of the secret payment_key (in the
+variable key) for the next leg.` Set the variable to `undefined` before the step, and read the
+secret again after it, in the next leg (`declare-and-read-the-secrets-a-project-needs.md`,
+`host/05.yml`).
+
 Beside `receive:` a step takes `next:` (where the next leg goes on), `enabled:`, and `title:`,
 `description:`, `label:` and `dynamic:`, which say nothing of what it does. Anything
 else that does work (`assign`, `return`, `print`, `call`, `retry`, `onerror` ...) would run in

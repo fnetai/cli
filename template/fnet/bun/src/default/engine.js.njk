@@ -11,6 +11,11 @@ import { default as Workflow } from "./{{flow.codeKey}}.js";
 
 {% if form_enabled %}
 import { App } from "{{ui.package}}";
+{% endif %}{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+{# secrets: in the project file (fnetai/cli#215): the reader of the secrets it declares, and
+   the guard of a form whose props hold a secret read in this leg (see the form steps). #}
+import { Secrets, redactError, names as SECRET_NAMES } from "./secrets.js";
+const SHOWN = Symbol.for('fnet.secrets.shown');
 {% endif %}
 
 {# The library of the project (src/default/index.js, rendered with library: true): main, and the
@@ -35,7 +40,8 @@ export default class Engine extends Object {
     #request;
     #trigger;
     #thisRun;
-    #wait;
+    #wait;{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+    #secrets;{% endif %}
     {% if form_enabled %}
     #app;
     #appOwner;
@@ -62,8 +68,13 @@ export default class Engine extends Object {
         // ... and, where the host keeps runs that wait (an Atom: the-runs-that-wait.md), the
         // run this leg is of, { id, key, leg, again, kept, message }: engine.thisRun; and the
         // way to wait, whose value the flow returns to say that the run waits: engine.wait.
-        this.#thisRun = context?.run;
-        this.#wait = typeof context?.wait === 'function' ? context.wait : undefined;
+        this.#thisRun = context?.run;{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+        // ... the secrets the project declares: asked of the host where it gives context.secret
+        // (an Atom), otherwise read here (engine.secret). A wait whose keep or tell holds a value
+        // read in this leg is refused before the host is asked to wait.
+        this.#secrets = new Secrets(context?.secret);
+        this.#wait = typeof context?.wait === 'function' ? (asked) => { this.#secrets.guardWait(asked); return context.wait(asked); } : undefined;{% else %}
+        this.#wait = typeof context?.wait === 'function' ? context.wait : undefined;{% endif %}
 
         {% if form_enabled %}   
         this.#app =context?.app || new App();
@@ -139,7 +150,26 @@ export default class Engine extends Object {
 
     get wait() {
         return this.#wait;
+    }{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+
+    /**
+     * The value of a secret the project declares (secrets: in the project file): from the host
+     * where it gives one (an Atom), else the environment (PAYMENT_KEY), else .fnet/secrets.fnet.
+     * @param {string} name - A declared name, such as payment_key.
+     * @returns {Promise<any>}
+     */
+    secret(name) {
+        return this.#secrets.read(name);
     }
+
+    /** The names of the secrets the project declares (never their values): a host asks for them ahead. */
+    static get secrets() {
+        return [...SECRET_NAMES];
+    }
+
+    [SHOWN](props, step) {
+        this.#secrets.guardShown(props, step);
+    }{% endif %}
 
     {% if library %}
     /**
@@ -171,9 +201,16 @@ export default class Engine extends Object {
                 {% if flow.parent.context.atom.doc.features.print_steps %}
                 console.log(new Date().toLocaleString(),'{{ flow.parent.context.atom.doc.title or flow.parent.context.atom.doc.name }}');
                 {% endif %}
-                await engine.#init({ params });
+                await engine.#init({ params });{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+                // An error that leaves the engine says no secret that was read.
+                try {
+                    const response = await new Flow({ engine }).run({ params });
+                    return response?.value;
+                } catch (error) {
+                    throw redactError(error);
+                }{% else %}
                 const response = await new Flow({ engine }).run({ params });
-                return response?.value;
+                return response?.value;{% endif %}
             }
         };
     }
@@ -187,10 +224,17 @@ export default class Engine extends Object {
         {% endif %}
 
         await this.#init({ params });
-
+{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+        // An error that leaves the engine says no secret that was read.
+        try {
+            const response = await this.#main.run({ params });
+            return response?.value;
+        } catch (error) {
+            throw redactError(error);
+        }{% else %}
         const response = await this.#main.run({ params });
 
-        return response?.value;
+        return response?.value;{% endif %}
     }
 
     async destroy() {

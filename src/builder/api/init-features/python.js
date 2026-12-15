@@ -1,9 +1,14 @@
+import { initSecrets } from '../../common/secrets.js';
+
 export default async function initPythonFeature(apiContext) {
   const { atom, context, setProgress } = apiContext;
   setProgress('Initializing features...');
 
   atom.doc.features = atom.doc.features || {};
   const features = atom.doc.features;
+
+  // secrets: is not read by a python node yet: refused, not dropped (fnetai/cli#215).
+  initSecrets({ atom, runtime: 'python' });
 
   // CLI PROPS
   if (features.cli === false) {

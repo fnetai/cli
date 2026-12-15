@@ -17,6 +17,7 @@ import wasmFeatures from './wasm.js';
 import copyFeatures from './copy.js';
 import cssFeatures from './css.js';
 import hostFeatures from './host.js';
+import { initSecrets } from '../../common/secrets.js';
 import sourcemapFeatures from './sourcemap.js';
 import appIconFeatures from './app-icon.js';
 
@@ -517,5 +518,7 @@ export default async function initFeatures(apiContext) {
   workboxFeatures(apiContext);
   gzipFeatures(apiContext);
   hostFeatures(apiContext);
+  // secrets: in the project file (fnetai/cli#215): checked, and its names on the features.
+  initSecrets({ atom, runtime: context.project?.runtime?.type });
   sourcemapFeatures(apiContext);
 }

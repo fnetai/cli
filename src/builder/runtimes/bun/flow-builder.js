@@ -18,6 +18,7 @@ import createApp from "../../api/create-app/index.js";
 import createPackageJson from "../../api/create-package-json/index.js";
 import createCli from "../../api/create-cli/index.js";
 import createPlay, { playListsOf } from "../../api/create-play/index.js";
+import { checkSecretReads, checkPlaySecrets, createSecrets } from "../../common/secrets.js";
 import createRollup from "../../api/create-rollup/index.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
@@ -363,6 +364,10 @@ class Builder {
       await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
       await initFeatures(this.#apiContext);
+      // secrets: (checked by initFeatures): a step that reads a name the project does not
+      // declare, and a play list that gives one, are refused here.
+      checkSecretReads({ flows: this.#flowsAsWritten, names: this.#atom.doc.features.secret_names });
+      checkPlaySecrets({ lists: this.#apiContext.playLists, names: this.#atom.doc.features.secret_names });
       this.initHost({ root, features: this.#atom.doc.features });
       this.checkToolSchemas({ features: this.#atom.doc.features });
       this.checkResourceRuntime({ features: this.#atom.doc.features, runtime: project.runtime.type });
@@ -2231,6 +2236,10 @@ class Builder {
   async createEngine({ root }) {
 
     await this.setProgress({ message: "Creating engine file." });
+
+    // The reader of the secrets the project declares (src/default/secrets.js), which the
+    // engines import; nothing without secrets:.
+    await createSecrets({ atom: this.#atom, projectDir: this.#context.projectDir });
 
     const templateDir = this.#context.templateDir;
     const template = nunjucks.compile(

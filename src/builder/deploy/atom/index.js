@@ -120,6 +120,9 @@ async function docOf({ atom, context, hostFlows }) {
     entries,
     description: atom.doc['npm::description'] || atom.doc.description,
     repository: atom.doc.repo?.url,
+    // The names of the secrets the project declares (secrets:, fnetai/cli#215), never their
+    // values: the Atom can ask for them before the version runs.
+    secrets: atom.doc.features?.secrets_enabled === true ? [...atom.doc.features.secret_names] : undefined,
   };
   // By what the project is, whatever kind the target says it is published as.
   if (atom.type === 'workflow') doc.flows = await flowsOf({ atom, context });
@@ -254,6 +257,7 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
       console.log(`Dry run: ${name} ${version} (${kind}) would be published into ${url}, with an archive of ${fs.statSync(packed.file).size} bytes.`
         + (plan.runs ? ` It would then be let run: ${plan.runs.flows.join(', ')} of ${plan.runs.file}.` : '')
         + plan.addresses.map(one => ` The address ${one.at} would be written: it ${one.what}.`).join('')
+        + (doc.secrets ? ` It declares the secrets ${doc.secrets.join(', ') || '(none)'}, which the Atom gives it.` : '')
         + ` Nothing was sent.`);
       return;
     }

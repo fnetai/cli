@@ -197,6 +197,22 @@ DIFFERS screen: Hello, Ada | Done
 | `a2a` | the A2A agent of the project: its command line program, started with `--cli-mode a2a` | the skills of a project as another agent sees and asks them (below) |
 | `program` | the command line program of the project: run with arguments and input, or started as its `http`, `webhook` or `websocket` server | what the program prints and ends with, and what its servers answer (below) |
 
+### Secrets for the run
+
+In a project that declares `secrets:` (`declare-and-read-the-secrets-a-project-needs.md`), a
+list gives the run stand-in secrets beside `entry:`, by declared name (since 1.50.0, `host/05.yml`):
+
+| Key of the list | Does |
+| --- | --- |
+| `secrets: { payment_key: sk-test-4242 }` with `entry: host` | the engine is given `context.secret`, as an Atom gives it: it answers these names and nothing for another, so the run reads no environment and no `.fnet`. Every list of `entry: host` of such a project is given it, with no names when the list says none |
+| `secrets: { payment_key: sk-test-4242 }` with any other entry | each is set as the environment variable of its name (`PAYMENT_KEY`) in the process of the list and the programs it starts; a name the list does not give is read as a run reads it (the environment, then `.fnet/secrets.fnet`) |
+
+The build refuses a name the project does not declare, a value that is not text, and
+`secrets:` on a list of a project that declares none. What the player prints has the
+stand-ins, and each value read in its process, as `[secret <name>]`. The stand-ins are written
+into `play/lists.json` of the build: never give a list a real secret. (`secret:` of a list of
+`entry: program` with `mode: webhook` is the secret of the webhook, another thing.)
+
 ## An MCP server
 
 With `entry: mcp` the player is an MCP client. It starts the command line program of the

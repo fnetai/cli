@@ -1,0 +1,174 @@
+$meta:
+  subject: host
+  tags:
+    - host
+    - atom
+    - secrets
+    - secret
+    - run
+    - receive
+  queries:
+    - "How does a flow read a secret?"
+    - "Where does engine.secret look for a secret?"
+    - "How does a project say which secrets it needs?"
+    - "How does an Atom give a flow its secrets?"
+    - "Why is a receive step refused when it keeps a secret?"
+    - "How do I give a play list a secret without my real environment?"
+  notes:
+    - |
+      The project file says which secrets the project needs, each with
+      what it is for (secrets: in fnet.yml, here under the tag host-05):
+      payment_key, mail_password and nowhere_key. A step reads one with
+      e::await engine.secret('payment_key'). Where the host gives
+      context.secret (an Atom), the engine asks it, and only it; without
+      a host it reads the environment variable of the name in upper case
+      (PAYMENT_KEY), then .fnet/secrets.fnet (name: value) in the working
+      folder and three folders above it, then ~/.fnet/secrets.fnet.
+    - |
+      A name the project does not declare is refused: by the build where
+      a step names it (engine.secret('payment_kye')), when it is read where
+      an expression gives it (read-any). A declared secret that is found
+      nowhere is refused with every place that was looked at; with a host,
+      with a note that in an Atom secrets come from the Atom.
+    - |
+      A secret never leaves by the run's own channels: a receive: step
+      whose variables hold a value read in this leg is refused, and so is
+      an engine.wait whose keep or tell holds one; forget it (set the
+      variable to undefined) before the wait, and read it again in the
+      next leg. An error that leaves the engine names the secret in place
+      of its value ([secret payment_key]); so does what the player prints.
+    - |
+      A play list gives the run stand-in secrets with secrets:. With entry:
+      host the engine is given them as an Atom gives them (context.secret),
+      and nothing else: the run reads no environment and no .fnet. With any
+      other entry they are set as environment variables.
+
+$play:
+  atom:
+    entry: host
+    secrets: { payment_key: sk-test-4242424242 }
+    steps:
+      - flows: [main, read-any, keeps-the-key, tells-the-key, forgets-the-key, fails-loudly, looked-where]
+      # The host gives the secret: the step reads it.
+      - call: main
+        with: { amount: 2.5 }
+      - returns: { charged: 2.5, ends: "4242" }
+      # A name the project does not declare, given by an expression: refused when it is read.
+      - call: read-any
+        with: { name: payment_kye }
+      - fails: "The secret payment_kye is not declared in secrets: of the project file (declared: payment_key, mail_password, nowhere_key)."
+      # Declared, and the host gives none: only the host is asked.
+      - call: read-any
+        with: { name: mail_password }
+      - fails: "The secret mail_password is declared, and the host gave none when it was asked (context.secret). In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet)."
+      # A receive: step that would keep the key in a variable, and a wait that would tell it.
+      - call: keeps-the-key
+        run: {}
+      - fails: "receive: step /keeps-the-key/paid of the flow keeps-the-key would keep the value of the secret payment_key (in the variable key) for the next leg. A run never keeps a secret: set the variable to undefined before the step, and read the secret again with engine.secret('payment_key') where it is used."
+      - call: tells-the-key
+        run: {}
+      - fails: "engine.wait: tell holds the value of the secret payment_key (at tell.check), read in this leg. tell answers the request that began the run: a secret never leaves by it."
+      # Forgotten before the wait, read again in the next leg.
+      - call: forgets-the-key
+        run: {}
+      - includes: { wait: { for: [paid], keep: { $flownet: { flow: forgets-the-key, variables: { amount: 2.5 } } } } }
+      - continue: { message: { name: paid } }
+      - returns: { paid: 2.5, ends: "4242" }
+      # An error that leaves the engine names the secret, not its value.
+      - call: fails-loudly
+      - fails: "The provider refused the key [secret payment_key]."
+
+  local:
+    entry: library
+    secrets: { payment_key: sk-test-local-1234 }
+    steps:
+      # Without a host the list's secrets are environment variables (PAYMENT_KEY).
+      - call: main
+        with: { amount: 4.5 }
+      - returns: { charged: 4.5, ends: "1234" }
+      # Declared and given nowhere: the run says every place it looked at (here only its
+      # beginning, as the folders are those of the machine).
+      - call: looked-where
+      - returns:
+          found: false
+          says: "The secret nowhere_key is declared and was found nowhere. Looked at: the environment variable NOWHERE_KEY"
+          atom: true
+
+main:
+  params:
+    - amount: 1
+  steps:
+    - charge:
+        assign:
+          - key: e::await engine.secret('payment_key')
+        return:
+          charged: v::amount
+          ends: e::v.key.slice(-4)
+
+read-any:
+  params:
+    - name: payment_key
+  steps:
+    - read:
+        assign:
+          - value: e::await engine.secret(v.name)
+        return: { read: true }
+
+keeps-the-key:
+  steps:
+    - read:
+        assign:
+          - key: e::await engine.secret('payment_key')
+    - paid:
+        receive: { message: paid }
+    - done:
+        return: { paid: true }
+
+tells-the-key:
+  steps:
+    - read:
+        assign:
+          - key: e::await engine.secret('payment_key')
+    - wait:
+        return: "e::engine.wait({ for: 'paid', tell: { check: 'key ' + v.key } })"
+
+forgets-the-key:
+  params:
+    - amount: 2.5
+  steps:
+    - read:
+        assign:
+          - key: e::await engine.secret('payment_key')
+          - ends: e::v.key.slice(-4)
+    - forget:
+        assign:
+          - key: e::undefined
+          - ends: e::undefined
+    - paid:
+        receive: { message: paid }
+    - again:
+        assign:
+          - key: e::await engine.secret('payment_key')
+        return:
+          paid: v::amount
+          ends: e::v.key.slice(-4)
+
+fails-loudly:
+  steps:
+    - read:
+        assign:
+          - key: e::await engine.secret('payment_key')
+    - charge:
+        raise: e::`The provider refused the key ${v.key}.`
+
+looked-where:
+  steps:
+    - read:
+        try:
+          assign:
+            - value: e::await engine.secret('nowhere_key')
+        except:
+          return:
+            found: false
+            says: e::error.message.slice(0, error.message.indexOf(', then'))
+            atom: e::error.message.endsWith('has no .fnet).')

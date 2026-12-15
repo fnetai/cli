@@ -75,6 +75,7 @@ targets:
 | `flows` | where the flow is (flow projects). Older projects have `g::file://./fnet/flows.yaml` here; both work |
 | `targets` | where the project is published, and the version of each target. A project can keep them in `fnet/targets.yaml` instead (`where-are-the-deploy-targets-of-a-project.md`) |
 | `commands` | the command groups run by `frun` |
+| `secrets` | the secrets the project needs, by name, each with a `description:` and never a value; a step reads one with `await engine.secret(name)` (`declare-and-read-the-secrets-a-project-needs.md`) |
 
 The prefixes `s::` and `g::` are expressions of `@fnet/yaml`, the node every project file is
 read through: `s::runtime.type: bun` sets a nested value, `g::file://...` takes content from

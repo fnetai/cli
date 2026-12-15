@@ -119,7 +119,9 @@ Engine.flows;                              // ["main", "quote", "item"]
 ```
 
 An Atom makes a new engine for each run and runs one flow of it. The params are the JSON
-object the caller sent (`{}` for a `GET`).
+object the caller sent (`{}` for a `GET`). A project that declares `secrets:` also has
+`Engine.secrets` (their names), and its engine asks `context.secret` for them
+(`declare-and-read-the-secrets-a-project-needs.md`).
 
 | Project | The file holds |
 | --- | --- |
