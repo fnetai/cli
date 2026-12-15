@@ -223,5 +223,39 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker }) => {
     return answers;
   };
 
-  return { ask, waiting };
+  {% if atom.doc.features.receive_ask_enabled === true %}
+  // Elicitation step for receive: { ask } (fnetai/cli#221): preserves until across replay rounds
+  // and returns { timedOut: true } when until expired before or while waiting for the reply.
+  const elicitAsk = async (message, requestedSchema, check, meta) => {
+    const index = asked++;
+    if (index < known.length) {
+      const response = known[index];
+      if (response.action === 'timeout') return { timedOut: true, until: response.until };
+      if (response.message !== undefined && response.message !== message) {
+        throw questionError(`The flow asked "${message}" where it asked "${response.message}" when it ran before. ${asker.again}, so its questions have to be the same each time.`, 'PROMPT_CHANGED');
+      }
+      if (response.action !== 'accept') throw questionError('The question was cancelled.', 'PROMPT_CANCELLED');
+      const filled = contentOfReply(response, requestedSchema);
+      const wrong = filled.problem ?? checkAnswer(requestedSchema, filled.content);
+      if (wrong) {
+        if (misfit === 'throw') throw questionError(`The answer to "${message}" does not fit the question: ${wrong}`, 'PROMPT_INVALID');
+        known.length = index;
+        return leave({ index, message, shown: `That answer does not fit the question: ${wrong}.\n${message}`, requestedSchema, ...(response.until !== undefined || meta?.until !== undefined ? { until: response.until ?? meta?.until } : {}) });
+      }
+      const keptUntil = response.until ?? meta?.until;
+      known[index] = { message: response.message ?? message, action: 'accept', content: filled.content, ...(keptUntil !== undefined ? { until: keptUntil } : {}) };
+      const problem = check(filled.content);
+      if (!problem) return { content: filled.content, until: keptUntil };
+      known.length = index;
+      return leave({ index, message, shown: `${problem}\n${message}`, requestedSchema, ...(keptUntil !== undefined ? { until: keptUntil } : {}) });
+    }
+    if (meta?.until !== undefined) {
+      const untilMs = Date.parse(meta.until);
+      if (Number.isFinite(untilMs) && untilMs <= Date.now()) return { timedOut: true, until: meta.until };
+    }
+    return leave({ index, message, shown: message, requestedSchema, ...(meta?.until !== undefined ? { until: meta.until } : {}) });
+  };
+  {% endif %}
+
+  return { ask, {% if atom.doc.features.receive_ask_enabled === true %}elicitAsk, {% endif %}waiting };
 };

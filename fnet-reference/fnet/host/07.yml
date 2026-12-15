@@ -1,0 +1,139 @@
+$meta:
+  subject: host
+  tags:
+    - host
+    - receive
+    - ask
+    - terminal
+    - program
+    - mcp
+    - elicitation
+  queries:
+    - "How do I answer a receive with ask in the terminal without an Atom?"
+    - "How does a receive with ask work as an MCP tool?"
+    - "How do I play a receive with ask locally with entry: program and entry: mcp?"
+  notes:
+    - |
+      The same receive: { ask } step runs without an Atom (since 1.52.0,
+      fnetai/cli#221): in a terminal (fnet cli / built bin, with @fnet/prompt)
+      and as MCP elicitation (cli.mcp, both 2025-06-18 and 2026-07-28).
+    - |
+      Multiple answers with a form ask in two steps (answer first, then form
+      only when the chosen answer does not say form: false). Single answer with
+      a form asks in one step. until: returns null when expired; decline or
+      cancel fails the run.
+
+$play:
+  terminal:
+    entry: program
+    steps:
+      - run: [--amount, "120", --stdout-format, json]
+        answers: [{ answer: approve }, { category: travel, refund: 120, receipt: true }]
+      - exit: 0
+      - includes: { approved: true, asked: true, category: travel, refund: 120 }
+      - run: [--amount, "120", --stdout-format, json]
+        answers: [{ answer: reject }]
+      - exit: 0
+      - includes: { approved: false, asked: true, rejected: true }
+      - run: [--expired, "true", --stdout-format, json]
+        answers: []
+      - exit: 0
+      - prints: { approved: false, expired: true }
+      - run: [--amount, "120", --stdout-format, json]
+        answers: [cancel]
+      - exit: 1
+
+  mcp:
+    entry: mcp
+    steps:
+      - call: main
+        with: { amount: 120 }
+        answers: [{ answer: approve }, { category: travel, refund: 120, receipt: true }]
+      - returns: { approved: true, by: mcp, asked: true, category: travel, refund: 120 }
+      - call: main
+        with: { amount: 120 }
+        answers: [{ answer: reject }]
+      - returns: { approved: false, by: mcp, asked: true, rejected: true }
+      - call: main
+        with: { expired: true }
+        answers: []
+      - returns: { approved: false, expired: true }
+      - call: main
+        with: { amount: 120 }
+        answers: [decline]
+      - fails: "Error: The question was cancelled."
+      - call: note
+        answers: [{ text: "Approved for Q4" }]
+      - returns: { name: submit, by: mcp, asked: true, text: "Approved for Q4" }
+
+main:
+  tool:
+    description: Approve or reject an expense without an Atom (terminal or MCP elicitation)
+  params:
+    - amount: 0
+    - expired: false
+  steps:
+    - approval:
+        receive:
+          ask:
+            of: finance
+            say: Approve this expense?
+            form:
+              type: object
+              properties:
+                category:
+                  type: string
+                  title: Category
+                  enum: [travel, meals, equipment]
+                  enumNames: [Travel, Meals, Equipment]
+                refund:
+                  type: number
+                  title: Refund in EUR
+                  minimum: 0
+                  default: v::amount
+                receipt:
+                  type: boolean
+                  title: Receipt attached
+              required: [category, refund]
+            answers:
+              - { name: approve, label: Approve }
+              - { name: reject, label: Reject, form: false }
+          until: "e::v.expired ? new Date(Date.now() - 1000) : new Date(Date.now() + 60000)"
+          as: decision
+    - expired:
+        if::e::v.decision === null:
+          return: { approved: false, expired: true }
+    - rejected:
+        if::e::v.decision.name === 'reject':
+          return: { approved: false, by: e::v.decision.by, asked: e::v.decision.asked, rejected: true }
+    - pay:
+        return:
+          approved: true
+          by: e::v.decision.by
+          asked: e::v.decision.asked
+          category: e::v.decision.data.category
+          refund: e::v.decision.data.refund
+
+note:
+  tool:
+    description: Single-answer ask with a form (one elicitation step)
+  steps:
+    - ask-note:
+        receive:
+          ask:
+            of: finance
+            say: Add an approval note
+            form:
+              type: object
+              properties:
+                text: { type: string, title: Note, minLength: 1 }
+              required: [text]
+            answers:
+              - { name: submit, label: Submit }
+          as: reply
+    - done:
+        return:
+          name: e::v.reply.name
+          by: e::v.reply.by
+          asked: e::v.reply.asked
+          text: e::v.reply.data.text

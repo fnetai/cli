@@ -19,6 +19,7 @@ import createPackageJson from "../../api/create-package-json/index.js";
 import createCli from "../../api/create-cli/index.js";
 import createPlay, { playListsOf } from "../../api/create-play/index.js";
 import { checkSecretReads, checkPlaySecrets, createSecrets } from "../../common/secrets.js";
+import { createAsk } from "../../common/ask.js";
 import createRollup from "../../api/create-rollup/index.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
@@ -1061,6 +1062,11 @@ class Builder {
         for (const step of receive.defines) step.definesAfterWait = true;
       }
       flow.receiveDefines = [...new Set(receives.flatMap(receive => receive.defines))];
+      // receive: { ask } answered without an Atom (terminal / MCP, fnetai/cli#221).
+      if (receives.some(receive => receive.definition?.receive?.ask !== undefined)) {
+        this.#atom.doc.features = this.#atom.doc.features || {};
+        this.#atom.doc.features.receive_ask_enabled = true;
+      }
     }
     // A flow that receives is run, never called: a call: of it (not a method of an object that
     // new: makes, and not a name in a module that from: or import: names), and a form: that
@@ -2240,6 +2246,8 @@ class Builder {
     // The reader of the secrets the project declares (src/default/secrets.js), which the
     // engines import; nothing without secrets:.
     await createSecrets({ atom: this.#atom, projectDir: this.#context.projectDir });
+    // The local ask runtime (src/default/ask.js), written only when a flow has receive: { ask }.
+    await createAsk({ atom: this.#atom, projectDir: this.#context.projectDir });
 
     const templateDir = this.#context.templateDir;
     const template = nunjucks.compile(

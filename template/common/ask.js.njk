@@ -1,0 +1,668 @@
+// RECEIVE WITH ASK WITHOUT AN ATOM (fnetai/cli#221). Written by the build only when a flow of
+// the project has a receive: step with ask:; projects without one have no such file.
+//
+// Validates ask (Atom's the-asks.md AS1, AS2, AS8), maps its answers and flat form to:
+//   - terminal prompts (@fnet/prompt) in cliMode === 'default' (and entry: program transcripts,
+//     going through the exact same validation and question-building code);
+//   - MCP elicitation (1-step or 2-step) in cliMode === 'mcp', honoring until: as null.
+
+import os from 'node:os';
+
+const PLAY_ASK_ANSWERS = Symbol.for('fnet.play.askAnswers');
+
+const NAME = /^[a-z0-9._-]{1,64}$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const BIDI = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\ufeff]/;
+const PROPERTY = /^[A-Za-z0-9._-]{1,64}$/;
+const RESERVED = ['__proto__', 'constructor', 'prototype'];
+const FORMATS = ['email', 'uri', 'date', 'date-time'];
+const STRING_MOST = 4096;
+const PLAIN = 'plain text: not empty, with no line break, tab, control or direction character';
+
+const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const points = (text) => [...text].length;
+const plain = (value, most, bytes) =>
+  typeof value === 'string'
+  && value.trim().length > 0
+  && value.isWellFormed()
+  && !CONTROL.test(value)
+  && !BIDI.test(value)
+  && points(value) <= most
+  && (bytes === undefined || Buffer.byteLength(value) <= bytes);
+const onlyKeys = (map, keys) => Object.keys(map).filter((key) => !keys.includes(key));
+
+const target = (one) => {
+  if (typeof one !== 'string') return false;
+  if (!one.includes(':') && !one.includes('/')) return NAME.test(one) && !RESERVED.includes(one);
+  const match = /^(user|group):(.+)$/.exec(one);
+  if (!match || !match[2].isWellFormed() || CONTROL.test(match[2]) || Buffer.byteLength(match[2]) > 255) return false;
+  return one !== 'user:user/guest' && one !== 'group:group/unauthenticated';
+};
+
+const realDate = (year, month, day) => {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+};
+
+const FORMAT_OF = {
+  email: (text) => {
+    const at = text.indexOf('@');
+    if (text.length > 254 || at <= 0 || at !== text.lastIndexOf('@')) return false;
+    const local = text.slice(0, at);
+    const labels = text.slice(at + 1).split('.');
+    if (local.length > 64 || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+    if (text.length - at - 1 > 253 || labels.length < 2) return false;
+    return labels.every((label) => label.length >= 1 && label.length <= 63 && /^[A-Za-z0-9-]+$/.test(label) && !label.startsWith('-') && !label.endsWith('-'));
+  },
+  uri: (text) => {
+    if (text.length === 0 || /[\u0000-\u0020\u007f-\u009f\s]/.test(text)) return false;
+    try { return !['javascript:', 'data:', 'vbscript:'].includes(new URL(text).protocol.toLowerCase()); } catch { return false; }
+  },
+  date: (text) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    return !!match && realDate(Number(match[1]), Number(match[2]), Number(match[3]));
+  },
+  'date-time': (text) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/.exec(text);
+    if (!match || !realDate(Number(match[1]), Number(match[2]), Number(match[3]))) return false;
+    if (Number(match[4]) > 23 || Number(match[5]) > 59 || Number(match[6]) > 59) return false;
+    return match[7] === undefined || (Number(match[8]) <= 23 && Number(match[9]) <= 59);
+  },
+};
+
+/** What is wrong with a single field value (AS8): an issue code, or null. */
+export function valueIssue(field, value) {
+  if (field.type === 'boolean') return typeof value === 'boolean' ? null : 'type';
+  if (field.type === 'number' || field.type === 'integer') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || (field.type === 'integer' && !Number.isSafeInteger(value))) return 'type';
+    if (field.minimum !== undefined && value < field.minimum) return 'minimum';
+    if (field.maximum !== undefined && value > field.maximum) return 'maximum';
+    return null;
+  }
+  if (typeof value !== 'string' || !value.isWellFormed()) return 'type';
+  if (field.enum !== undefined) return field.enum.includes(value) ? null : 'enum';
+  if (field.oneOf !== undefined) return field.oneOf.some((one) => one.const === value) ? null : 'enum';
+  if (field.minLength !== undefined && points(value) < field.minLength) return 'minLength';
+  if (points(value) > (field.maxLength ?? STRING_MOST)) return 'maxLength';
+  if (field.format !== undefined && !FORMAT_OF[field.format](value)) return 'format';
+  return null;
+}
+
+/** Human-readable explanation of an AS8 field issue. */
+export function describeIssue(field, code, name) {
+  const label = field?.title || name || 'value';
+  switch (code) {
+    case 'required': return `${label} is required.`;
+    case 'unknown': return 'Contains a field the form does not define.';
+    case 'unexpected': return 'This answer takes no form data.';
+    case 'minimum': return `${label} must be at least ${field.minimum}.`;
+    case 'maximum': return `${label} must be at most ${field.maximum}.`;
+    case 'minLength': return `${label} must be at least ${field.minLength} characters.`;
+    case 'maxLength': return `${label} must be at most ${field.maxLength ?? STRING_MOST} characters.`;
+    case 'format': return `${label} must be a valid ${field.format}.`;
+    case 'enum': {
+      const opts = field.enum ?? field.oneOf?.map((o) => o.const) ?? [];
+      return `${label} must be one of: ${opts.join(', ')}.`;
+    }
+    case 'type':
+    default:
+      return `${label} must be a valid ${field?.type || 'value'}.`;
+  }
+}
+
+function fieldProblem(field) {
+  if (!isMap(field)) return 'is a map, such as { type: string, title: Reason }';
+  const { type } = field;
+  if (!['string', 'number', 'integer', 'boolean'].includes(type)) return `has type ${JSON.stringify(type)}: a field is a string, a number, an integer or a boolean (a form is flat: no object, list or null)`;
+  const allowed = ['type', 'title', 'description', 'default'];
+  if (type === 'number' || type === 'integer') allowed.push('minimum', 'maximum');
+  if (type === 'string') allowed.push(...(field.enum !== undefined ? ['enum', 'enumNames'] : field.oneOf !== undefined ? ['oneOf'] : ['minLength', 'maxLength', 'format']));
+  const other = onlyKeys(field, allowed);
+  if (other.length > 0) return `says ${other.join(', ')}: a ${type} field takes ${allowed.join(', ')}${type === 'string' ? ' (enum or oneOf, or minLength, maxLength and format: one way, not both)' : ''}. A form never asks for a secret (no writeOnly, no password, no pattern)`;
+  if (field.title !== undefined && !plain(field.title, 100)) return `has a title that is not ${PLAIN}, of 1 to 100 characters`;
+  if (field.description !== undefined && !plain(field.description, 300)) return `has a description that is not ${PLAIN}, of 1 to 300 characters`;
+  if (type === 'number' || type === 'integer') {
+    const number = (one) => typeof one === 'number' && Number.isFinite(one) && (type === 'number' || Number.isSafeInteger(one));
+    if ((field.minimum !== undefined && !number(field.minimum)) || (field.maximum !== undefined && !number(field.maximum)) || (field.minimum !== undefined && field.maximum !== undefined && field.minimum > field.maximum))
+      return `has a minimum or a maximum that is not a${type === 'integer' ? ' whole' : ''} number, or a minimum above its maximum`;
+  }
+  if (type === 'string' && field.enum !== undefined) {
+    if (!Array.isArray(field.enum) || field.enum.length < 1 || field.enum.length > 64 || !field.enum.every((one) => plain(one, 200)) || new Set(field.enum).size !== field.enum.length)
+      return `has an enum that is not a list of 1 to 64 choices, each once, each ${PLAIN}`;
+    if (field.enumNames !== undefined && (!Array.isArray(field.enumNames) || field.enumNames.length !== field.enum.length || !field.enumNames.every((one) => plain(one, 100))))
+      return 'has enumNames that are not one name for each choice of its enum, each plain text of 1 to 100 characters';
+  }
+  if (type === 'string' && field.oneOf !== undefined) {
+    const consts = Array.isArray(field.oneOf) ? field.oneOf.map((one) => one?.const) : [];
+    if (!Array.isArray(field.oneOf) || field.oneOf.length < 1 || field.oneOf.length > 64 || !field.oneOf.every((one) => isMap(one) && onlyKeys(one, ['const', 'title']).length === 0 && plain(one.const, 200) && plain(one.title, 100)) || new Set(consts).size !== consts.length)
+      return 'has a oneOf that is not a list of 1 to 64 choices { const, title }, each const once';
+  }
+  if (type === 'string' && field.enum === undefined && field.oneOf === undefined) {
+    if (field.minLength !== undefined && !(Number.isInteger(field.minLength) && field.minLength >= 0 && field.minLength <= STRING_MOST)) return `has a minLength that is not a whole number from 0 to ${STRING_MOST}`;
+    if (field.maxLength !== undefined && !(Number.isInteger(field.maxLength) && field.maxLength >= 1 && field.maxLength <= STRING_MOST)) return `has a maxLength that is not a whole number from 1 to ${STRING_MOST}`;
+    if (field.minLength !== undefined && field.maxLength !== undefined && field.minLength > field.maxLength) return 'has a minLength above its maxLength';
+    if (field.format !== undefined && !FORMATS.includes(field.format)) return `has format ${JSON.stringify(field.format)}: a format is one of ${FORMATS.join(', ')}`;
+  }
+  if (field.default !== undefined && valueIssue(field, field.default) !== null) return `has a default its own field would refuse (${valueIssue(field, field.default)})`;
+  return null;
+}
+
+/** Validates ask against AS1 and AS2; returns problem text or null. */
+export function askProblem(ask, names) {
+  if (!isMap(ask)) return 'ask is { of, say, form, answers, about }: an object';
+  const other = onlyKeys(ask, ['of', 'say', 'form', 'answers', 'about']);
+  if (other.length > 0) return `ask takes of, say, form, answers and about, not ${other.join(', ')}`;
+  const of = typeof ask.of === 'string' ? [ask.of] : ask.of;
+  if (!Array.isArray(of) || of.length < 1 || of.length > 16 || new Set(of).size !== of.length || !of.every(target))
+    return 'ask.of is who answers: a role (1 to 64 of a-z 0-9 . _ -, such as finance), or a list of 1 to 16, each once; user:<id> and group:<id> only where an administrator lets the flow name them';
+  if (!plain(ask.say, 200, 800)) return `ask.say is what the person is asked: ${PLAIN}, of 1 to 200 characters`;
+  if (ask.about !== undefined && !(typeof ask.about === 'string' && ask.about.length > 0 && ask.about.isWellFormed() && !CONTROL.test(ask.about) && !ask.about.includes('/') && Buffer.byteLength(ask.about) <= 255))
+    return 'ask.about is the id of an atom the ask is about: 1 to 255 bytes of text, with no / and no control character';
+  if (ask.form !== undefined) {
+    const form = ask.form;
+    if (!isMap(form)) return 'ask.form is a flat form: { type: object, properties, required }';
+    const more = onlyKeys(form, ['type', 'properties', 'required', 'additionalProperties']);
+    if (more.length > 0) return `ask.form takes type, properties, required and additionalProperties: false, not ${more.join(', ')}`;
+    if (form.type !== 'object') return 'ask.form has type: object';
+    if (form.additionalProperties !== undefined && form.additionalProperties !== false) return 'ask.form takes additionalProperties: false only: an answer never holds a field the form does not have';
+    if (!isMap(form.properties) || Object.keys(form.properties).length < 1 || Object.keys(form.properties).length > 32) return 'ask.form.properties holds the fields of the form: 1 to 32';
+    for (const [name, field] of Object.entries(form.properties)) {
+      if (!PROPERTY.test(name) || RESERVED.includes(name)) return `ask.form.properties has a field named ${JSON.stringify(name)}: a name is 1 to 64 of A-Z a-z 0-9 . _ -`;
+      const problem = fieldProblem(field);
+      if (problem) return `ask.form.properties.${name} ${problem}`;
+    }
+    if (form.required !== undefined && (!Array.isArray(form.required) || new Set(form.required).size !== form.required.length || !form.required.every((one) => typeof one === 'string' && Object.hasOwn(form.properties, one))))
+      return 'ask.form.required is a list of the names of its fields, each once';
+    if (Buffer.byteLength(JSON.stringify(form)) > 16 * 1024) return 'ask.form is 16 KiB at most, written as JSON';
+  }
+  if (ask.answers !== undefined) {
+    const { answers } = ask;
+    if (!Array.isArray(answers) || answers.length < 1 || answers.length > 8) return 'ask.answers is a list of 1 to 8 answers, each { name, label }';
+    for (const answer of answers) {
+      if (!isMap(answer) || onlyKeys(answer, ['name', 'label', 'form']).length > 0) return 'an answer of ask.answers is { name, label, form }';
+      if (typeof answer.name !== 'string' || !NAME.test(answer.name)) return `ask.answers has the name ${JSON.stringify(answer.name)}: a name is 1 to 64 of a-z 0-9 . _ -`;
+      if (!plain(answer.label, 64)) return `ask.answers: the label of ${answer.name} is what its button says: ${PLAIN}, of 1 to 64 characters`;
+      if (answer.form !== undefined && (answer.form !== false || ask.form === undefined)) return `ask.answers: form on ${answer.name} is only false, where the ask has a form: that answer takes no form (a reject)`;
+    }
+    if (new Set(answers.map((one) => one.name)).size !== answers.length) return 'ask.answers names each answer once';
+    if (names !== undefined) {
+      const outside = answers.filter((one) => !names.includes(one.name)).map((one) => one.name);
+      if (outside.length > 0) return `ask.answers has ${outside.join(', ')}, which the wait is not for (for: ${JSON.stringify(names)}): an answer ends the wait with its name`;
+    }
+  } else if (names === undefined) return 'an ask is answered with a name: give for, or ask.answers (a wait for a time alone asks nobody)';
+  if (Buffer.byteLength(JSON.stringify(ask)) > 32 * 1024) return 'ask is 32 KiB at most, written as JSON';
+  return null;
+}
+
+export function plainAsk(ask) {
+  return JSON.parse(JSON.stringify({ ...ask, of: typeof ask.of === 'string' ? [ask.of] : ask.of }));
+}
+
+export function normalizeNames(rawFor) {
+  if (rawFor === undefined) return undefined;
+  const list = Array.isArray(rawFor) ? rawFor : [rawFor];
+  if (list.length < 1 || list.length > 8 || new Set(list).size !== list.length || !list.every((n) => typeof n === 'string' && NAME.test(n))) {
+    throw new TypeError('wait: for is a name, or a list of one to eight names, each once: 1 to 64 of a-z 0-9 . _ -');
+  }
+  return list;
+}
+
+/** Normalized list of answers a person may choose from: [{ name, label, form }]. */
+export function answersOf(ask, names) {
+  if (Array.isArray(ask.answers)) {
+    return ask.answers.map((one) => ({ name: one.name, label: one.label, form: one.form !== false }));
+  }
+  return (names || []).map((name) => ({ name, label: name, form: true }));
+}
+
+/** Validates answer data against ask.form (AS8). Returns array of { path, code }. */
+export function answerIssues(ask, name, data) {
+  const chosen = ask.answers?.find((one) => one.name === name);
+  if (ask.form === undefined || chosen?.form === false) return data === undefined ? [] : [{ path: '', code: 'unexpected' }];
+  if (!isMap(data)) return [{ path: '', code: 'type' }];
+  const issues = [];
+  for (const key of Object.keys(data)) if (!Object.hasOwn(ask.form.properties, key)) issues.push({ path: '', code: 'unknown' });
+  for (const key of ask.form.required || []) if (!Object.hasOwn(data, key)) issues.push({ path: key, code: 'required' });
+  for (const [key, field] of Object.entries(ask.form.properties)) {
+    if (!Object.hasOwn(data, key)) continue;
+    const code = valueIssue(field, data[key]);
+    if (code !== null) issues.push({ path: key, code });
+  }
+  return issues.slice(0, 64);
+}
+
+export function normalizeData(data) {
+  if (data === undefined) return undefined;
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [key, Object.is(value, -0) ? 0 : value])
+  );
+}
+
+/** MCP flat requestedSchema for choosing among answers (Step 1 when >1 answer or no form). */
+export function choiceSchemaOf(answers) {
+  const hasLabels = answers.some((one) => one.label !== one.name);
+  return {
+    type: 'object',
+    properties: {
+      answer: {
+        type: 'string',
+        title: 'Answer',
+        enum: answers.map((one) => one.name),
+        ...(hasLabels ? { enumNames: answers.map((one) => one.label) } : {}),
+      },
+    },
+    required: ['answer'],
+    additionalProperties: false,
+  };
+}
+
+/**
+ * Builds the @fnet/prompt question for choosing an answer, or null when there is a single
+ * answer with a form (the person goes straight to filling the form).
+ */
+export function buildAnswerQuestion(ask, answers) {
+  if (answers.length === 1 && ask.form !== undefined && answers[0].form !== false) return null;
+  return {
+    type: 'select',
+    name: 'answer',
+    message: ask.say,
+    choices: answers.map((one) => ({ name: one.name, message: one.label })),
+  };
+}
+
+const OPTIONAL_SKIP = '__fnet_optional_skip__';
+
+/**
+ * Builds @fnet/prompt questions for every property of an AS2 flat form.
+ * Each question carries validate/result hooks backed by AS8 valueIssue so both interactive
+ * TTY prompting and structured play transcripts run the exact same mapping and validation.
+ */
+export function buildFormQuestions(form) {
+  const required = new Set(form.required || []);
+  const questions = [];
+
+  for (const [name, field] of Object.entries(form.properties)) {
+    const isReq = required.has(name);
+    const label = field.title || name;
+    const hint = field.description ? ` (${field.description})` : '';
+    const message = `${label}${hint}${isReq ? '' : ' [optional]'}`;
+
+    if (field.type === 'boolean') {
+      if (!isReq && field.default === undefined) {
+        questions.push({
+          type: 'select',
+          name,
+          message,
+          booleanSelect: true,
+          choices: [
+            { name: 'yes', message: 'Yes' },
+            { name: 'no', message: 'No' },
+            { name: OPTIONAL_SKIP, message: '(skip)' },
+          ],
+          result(val) {
+            if (val === OPTIONAL_SKIP || val === undefined) return undefined;
+            if (typeof val === 'boolean') return val;
+            return val === 'yes';
+          },
+          validate(val) {
+            if (val === OPTIONAL_SKIP || val === undefined || val === 'yes' || val === 'no' || typeof val === 'boolean') return true;
+            return describeIssue(field, 'type', name);
+          },
+        });
+      } else {
+        questions.push({
+          type: 'confirm',
+          name,
+          message,
+          ...(field.default !== undefined ? { initial: field.default } : {}),
+          validate(val) {
+            if (typeof val !== 'boolean') return describeIssue(field, 'type', name);
+            return true;
+          },
+        });
+      }
+      continue;
+    }
+
+    if (field.type === 'string' && (field.enum !== undefined || field.oneOf !== undefined)) {
+      const choices = field.oneOf
+        ? field.oneOf.map((one) => ({ name: one.const, message: one.title }))
+        : field.enum.map((val, i) => ({ name: val, message: field.enumNames?.[i] ?? val }));
+      const allChoices = isReq ? choices : [...choices, { name: OPTIONAL_SKIP, message: '(skip)' }];
+      const initialIndex = field.default !== undefined ? allChoices.findIndex((c) => c.name === field.default) : -1;
+      questions.push({
+        type: 'select',
+        name,
+        message,
+        choices: allChoices,
+        ...(initialIndex >= 0 ? { initial: initialIndex } : {}),
+        result(val) {
+          return val === OPTIONAL_SKIP ? undefined : val;
+        },
+        validate(val) {
+          if (!isReq && (val === undefined || val === OPTIONAL_SKIP)) return true;
+          const code = valueIssue(field, val);
+          return code === null ? true : describeIssue(field, code, name);
+        },
+      });
+      continue;
+    }
+
+    if (field.type === 'number' || field.type === 'integer') {
+      const parseNum = (raw) => {
+        if (typeof raw === 'number') return raw;
+        const text = String(raw ?? '').trim();
+        if (text === '') return undefined;
+        const num = Number(text);
+        return Number.isFinite(num) ? num : NaN;
+      };
+      questions.push({
+        type: 'input',
+        name,
+        message,
+        ...(field.default !== undefined ? { initial: String(field.default) } : {}),
+        validate(raw) {
+          if (raw === undefined || String(raw).trim() === '') {
+            return isReq ? describeIssue(field, 'required', name) : true;
+          }
+          const num = parseNum(raw);
+          const code = valueIssue(field, num);
+          return code === null ? true : describeIssue(field, code, name);
+        },
+        result(raw) {
+          if (raw === undefined || String(raw).trim() === '') return undefined;
+          const num = parseNum(raw);
+          return Object.is(num, -0) ? 0 : num;
+        },
+      });
+      continue;
+    }
+
+    // Plain string field (optional format / minLength / maxLength)
+    const fmtHint = field.format ? ` [${field.format}]` : '';
+    questions.push({
+      type: 'input',
+      name,
+      message: `${label}${fmtHint}${hint}${isReq ? '' : ' [optional]'}`,
+      ...(field.default !== undefined ? { initial: field.default } : {}),
+      validate(raw) {
+        if (raw === undefined || raw === '') {
+          if (!isReq) return true;
+          const code = valueIssue(field, '');
+          return code === null ? true : describeIssue(field, code, name);
+        }
+        const code = valueIssue(field, raw);
+        return code === null ? true : describeIssue(field, code, name);
+      },
+      result(raw) {
+        if (!isReq && (raw === undefined || raw === '')) return undefined;
+        return raw;
+      },
+    });
+  }
+
+  return questions;
+}
+
+/** Machine user name for terminal `by` (not an Atom user id). */
+export function localUsername() {
+  try {
+    const name = os.userInfo()?.username;
+    if (name && name.trim()) return name.trim();
+  } catch {}
+  return process.env.USER?.trim() || process.env.USERNAME?.trim() || 'local';
+}
+
+function parseUntilMs(until) {
+  if (until === undefined || until === null) return undefined;
+  const ms = Date.parse(until);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function validateAndNormalizeAsk(asked) {
+  if (!isMap(asked)) throw new TypeError('receive: ask step received an invalid wait object.');
+  const names = normalizeNames(asked.for);
+  const problem = askProblem(asked.ask, names);
+  if (problem) throw new TypeError(`wait: ${problem}`);
+  const ask = plainAsk(asked.ask);
+  const effectiveNames = names ?? ask.answers.map((one) => one.name);
+  const answers = answersOf(ask, effectiveNames);
+  return { ask, names: effectiveNames, answers };
+}
+
+/**
+ * Evaluates a structured transcript reply against built prompt question(s), running the
+ * exact same choices / validate / result hooks that interactive @fnet/prompt uses.
+ * Does not inject field defaults (matching MCP and Atom AS8) and refuses timeout/null when
+ * the step has no until:.
+ */
+function applyTranscriptToQuestions(questions, entry, { hasUntil = false } = {}) {
+  const list = Array.isArray(questions) ? questions : [questions];
+  if (entry === 'cancel' || entry === 'decline') {
+    const err = new Error('The question was cancelled.');
+    err.code = 'PROMPT_CANCELLED';
+    throw err;
+  }
+  if (entry === 'timeout' || entry === null) {
+    if (!hasUntil) {
+      throw new Error('Transcript answer timed out (null/"timeout"), but this receive: { ask } step has no until:.');
+    }
+    return { timedOut: true };
+  }
+  const values = {};
+  if (list.length === 1 && list[0].name === 'answer' && typeof entry === 'string') {
+    entry = { answer: entry };
+  }
+  if (!isMap(entry)) {
+    throw new Error(`Transcript answer must be an object (or answer name / "cancel" / "timeout"), got ${JSON.stringify(entry)}.`);
+  }
+  for (const q of list) {
+    const has = Object.hasOwn(entry, q.name);
+    let raw = has ? entry[q.name] : undefined;
+    if (q.type === 'select' && raw !== undefined && q.choices) {
+      if (q.booleanSelect && typeof raw === 'boolean') raw = raw ? 'yes' : 'no';
+      const valid = q.choices.some((c) => c.name === raw);
+      if (!valid) {
+        const names = q.choices.filter((c) => c.name !== OPTIONAL_SKIP).map((c) => c.name);
+        throw new Error(`Invalid choice ${JSON.stringify(raw)} for ${q.name} (expected one of: ${names.join(', ')}).`);
+      }
+    }
+    if (typeof q.validate === 'function') {
+      const verdict = q.validate(raw);
+      if (verdict !== true) throw new Error(typeof verdict === 'string' ? verdict : `Invalid value for ${q.name}.`);
+    }
+    const final = typeof q.result === 'function' ? q.result(raw) : raw;
+    if (final !== undefined) values[q.name] = final;
+  }
+  // Preserve any unknown keys passed in the transcript so answerIssues catches them (AS8 `unknown`).
+  for (const key of Object.keys(entry)) {
+    if (!list.some((q) => q.name === key)) values[key] = entry[key];
+  }
+  return { values };
+}
+
+/**
+ * Terminal answerAsk handler for cliMode === 'default'.
+ * Uses @fnet/prompt interactively (cancelling cleanly when until: expires). Structured answers
+ * are accepted only in-process via options.transcript or globalThis[Symbol.for('fnet.play.askAnswers')]
+ * (set by the play/ runner before importing dist/cli), so shipped programs keep no env or fd reader.
+ */
+export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, username } = {}) {
+  let queue = transcript;
+  if (queue === undefined && Array.isArray(globalThis[PLAY_ASK_ANSWERS])) {
+    queue = [...globalThis[PLAY_ASK_ANSWERS]];
+    delete globalThis[PLAY_ASK_ANSWERS];
+  } else if (Array.isArray(queue)) {
+    queue = [...queue];
+  }
+
+  let loadedPrompt = promptFn;
+  const getPrompt = async () => {
+    if (!loadedPrompt) {
+      const mod = await import('@fnet/prompt');
+      loadedPrompt = mod.default;
+    }
+    return loadedPrompt;
+  };
+
+  const runInteractive = async (questions, untilMs) => {
+    if (untilMs !== undefined && untilMs <= now()) return { timedOut: true };
+    const prompt = await getPrompt();
+    let activePrompt = null;
+    let timedOut = false;
+    let timer = null;
+
+    if (untilMs !== undefined) {
+      const remaining = Math.max(1, untilMs - now());
+      timer = setTimeout(() => {
+        timedOut = true;
+        try { activePrompt?.cancel?.(); } catch {}
+      }, remaining);
+      timer.unref?.();
+    }
+
+    const withHook = (q) => ({
+      ...q,
+      onRun(instance) {
+        activePrompt = instance;
+        if (timedOut) {
+          try { instance.cancel(); } catch {}
+        }
+      },
+    });
+
+    try {
+      const list = Array.isArray(questions) ? questions.map(withHook) : withHook(questions);
+      const result = await prompt(list);
+      if (timedOut || (untilMs !== undefined && untilMs <= now())) return { timedOut: true };
+      const cleaned = {};
+      for (const [k, v] of Object.entries(result || {})) {
+        if (v !== undefined) cleaned[k] = v;
+      }
+      return { values: cleaned };
+    } catch (error) {
+      if (timedOut) return { timedOut: true };
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+      activePrompt = null;
+    }
+  };
+
+  const runStep = async (questions, untilMs) => {
+    if (untilMs !== undefined && untilMs <= now()) return { timedOut: true };
+    if (queue !== undefined) {
+      if (queue.length === 0) {
+        const err = new Error('The question was cancelled (no more transcript answers).');
+        err.code = 'PROMPT_CANCELLED';
+        throw err;
+      }
+      const next = queue.shift();
+      return applyTranscriptToQuestions(questions, next, { hasUntil: untilMs !== undefined });
+    }
+    return await runInteractive(questions, untilMs);
+  };
+
+  return async function answerAsk(asked) {
+    const { ask, answers } = validateAndNormalizeAsk(asked);
+    const untilMs = parseUntilMs(asked.until);
+    if (untilMs !== undefined && untilMs <= now()) return null;
+
+    const answerQuestion = buildAnswerQuestion(ask, answers);
+    let chosenName;
+
+    if (answerQuestion !== null) {
+      const step1 = await runStep(answerQuestion, untilMs);
+      if (step1.timedOut) return null;
+      chosenName = step1.values.answer;
+    } else {
+      chosenName = answers[0].name;
+      // Show ask.say on stderr when jumping straight to a single-answer form in interactive mode
+      // so stdout stays clean for --stdout-format json.
+      if (queue === undefined && process.stderr?.write) {
+        process.stderr.write(`${ask.say}\n`);
+      }
+    }
+
+    const chosen = answers.find((one) => one.name === chosenName);
+    if (!chosen) {
+      throw new Error(`Unknown answer ${JSON.stringify(chosenName)} (expected one of: ${answers.map((a) => a.name).join(', ')}).`);
+    }
+
+    let data;
+    if (ask.form !== undefined && chosen.form !== false) {
+      const formQuestions = buildFormQuestions(ask.form);
+      const step2 = await runStep(formQuestions, untilMs);
+      if (step2.timedOut) return null;
+      const candidate = normalizeData(step2.values);
+      const issues = answerIssues(ask, chosen.name, candidate);
+      if (issues.length > 0) {
+        const details = issues.map((issue) => describeIssue(ask.form.properties[issue.path], issue.code, issue.path)).join('; ');
+        throw new Error(`Invalid form answer: ${details}`);
+      }
+      data = candidate;
+    }
+
+    const by = username ?? localUsername();
+    return {
+      name: chosen.name,
+      ...(data !== undefined ? { data } : {}),
+      by,
+      asked: true,
+    };
+  };
+}
+
+/**
+ * MCP elicitation answerAsk handler (also reusable by A2A in a follow-up).
+ * Uses 1-step elicitation for 1 answer + form or multiple answers without form, and 2-step
+ * elicitation for multiple answers + form so `form: false` answers skip required form fields.
+ * Expiration (`until`) is checked by `elicit` only for un-answered rounds so replayed earlier
+ * answers remain deterministic across multi-step flows.
+ */
+export function createElicitAnswerAsk({ elicit, by = 'mcp' } = {}) {
+  return async function answerAsk(asked) {
+    const { ask, answers } = validateAndNormalizeAsk(asked);
+    let chosen;
+    let activeUntil = asked.until;
+
+    if (answers.length === 1 && ask.form !== undefined && answers[0].form !== false) {
+      chosen = answers[0];
+    } else {
+      const schema = choiceSchemaOf(answers);
+      const names = answers.map((one) => one.name);
+      const step1 = await elicit(
+        ask.say,
+        schema,
+        (content) => (names.includes(content?.answer) ? null : `Choose one of: ${names.join(', ')}.`),
+        { until: activeUntil }
+      );
+      if (step1?.timedOut) return null;
+      if (step1?.until !== undefined) activeUntil = step1.until;
+      chosen = answers.find((one) => one.name === step1?.content?.answer);
+      if (!chosen) throw new Error(`Invalid answer ${JSON.stringify(step1?.content?.answer)}.`);
+      if (ask.form === undefined || chosen.form === false) {
+        return { name: chosen.name, by, asked: true };
+      }
+    }
+
+    const formMessage = answers.length === 1 ? ask.say : `${chosen.label}: ${ask.say}`;
+    const formSchema = { ...ask.form, additionalProperties: false };
+    const step2 = await elicit(
+      formMessage,
+      formSchema,
+      (content) => {
+        const issues = answerIssues(ask, chosen.name, content);
+        if (issues.length === 0) return null;
+        return issues.map((issue) => describeIssue(ask.form.properties[issue.path], issue.code, issue.path)).join('; ');
+      },
+      { until: activeUntil }
+    );
+    if (step2?.timedOut) return null;
+
+    const data = normalizeData(step2.content);
+    return { name: chosen.name, data, by, asked: true };
+  };
+}

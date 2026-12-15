@@ -61,6 +61,11 @@ export default async function initDependenciesBun(apiContext) {
     }
 
     // HTTP mode uses Node.js built-in http module, no additional dependencies needed
+
+    // receive: { ask } answered in the terminal uses @fnet/prompt (fnetai/cli#221).
+    if (atom.doc.features.receive_ask_enabled === true && !packageDependencies.some(d => d.package === '@fnet/prompt')) {
+      packageDependencies.push({ package: "@fnet/prompt", version: "^0.2.17" });
+    }
   }
 
   if (atom.doc.features.render && atom.doc.features.render.enabled !== false) {

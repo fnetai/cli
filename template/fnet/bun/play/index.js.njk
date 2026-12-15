@@ -782,9 +782,15 @@ if (play.entry === 'program') {
   const valueOf = (text) => { try { return JSON.parse(text); } catch { return text; } };
   const listOf = (said) => (Array.isArray(said) ? said.map(String) : String(said ?? '').split(/\s+/).filter(Boolean));
 
-  // run: the program with these arguments, to its end; input: is what it reads.
-  const runProgram = (given, input) => new Promise((done) => {
-    const child = spawn(process.execPath, [PROGRAM, ...given], { stdio: ['pipe', 'pipe', 'pipe'] });
+  // run: the program with these arguments, to its end; input: is what it reads;
+  // answers: structured answers for receive: { ask } steps, injected in-process by this play/-only
+  // bootstrap via globalThis[Symbol.for('fnet.play.askAnswers')] so dist/cli keeps no env or fd reader (fnetai/cli#221).
+  const PLAY_ASK_BOOTSTRAP = "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; globalThis[Symbol.for('fnet.play.askAnswers')] = JSON.parse(fs.readFileSync(3, 'utf8')); await import(pathToFileURL(process.argv[1]).href);";
+  const runProgram = (given, input, answers) => new Promise((done) => {
+    const withAnswers = answers !== undefined;
+    const argv = withAnswers ? ['-e', PLAY_ASK_BOOTSTRAP, PROGRAM, ...given] : [PROGRAM, ...given];
+    const stdio = withAnswers ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'];
+    const child = spawn(process.execPath, argv, { stdio });
     let out = '';
     let err = '';
     child.stdout.on('data', (chunk) => { out += chunk; });
@@ -793,6 +799,10 @@ if (play.entry === 'program') {
     child.on('close', (code) => { clearTimeout(timer); done({ out, err, code }); });
     child.stdin.on('error', () => {});
     child.stdin.end(input === undefined ? '' : String(input));
+    if (withAnswers) {
+      child.stdio[3].on('error', () => {});
+      child.stdio[3].end(JSON.stringify(answers));
+    }
   });
 
   // A server mode: the program is started once, on 127.0.0.1 and the port of the list.
@@ -844,9 +854,10 @@ if (play.entry === 'program') {
       report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "run: [--name, Ada]"');
     } else if ('run' in step) {
       if (mode) { report(false, `run: ${JSON.stringify(step.run)}`, `this list plays the program as a server (mode: ${mode}): a run: step belongs to a list without mode:`); continue; }
+      if (step.answers !== undefined && !Array.isArray(step.answers)) { report(false, `run: ${JSON.stringify(step.run)}`, 'answers: on a run: step is a list of structured answers for receive: { ask }'); continue; }
       const given = listOf(step.run);
-      last = await runProgram(given, step.input);
-      report(!last.late, `run: ${given.join(' ') || '(no arguments)'}${step.input !== undefined ? ', with input' : ''}`, `the program had not ended after ${listTimeout} s (timeout: on the list)`);
+      last = await runProgram(given, step.input, step.answers);
+      report(!last.late, `run: ${given.join(' ') || '(no arguments)'}${step.input !== undefined ? ', with input' : ''}${step.answers !== undefined ? ', with answers' : ''}`, `the program had not ended after ${listTimeout} s (timeout: on the list)`);
     } else if ('prints' in step) {
       const value = last ? valueOf(last.out.trim()) : undefined;
       report(!!last && isDeepStrictEqual(value, step.prints), `prints: ${JSON.stringify(step.prints)}`, last ? `it printed: ${JSON.stringify(value)}` : 'the program was not run');
@@ -886,12 +897,12 @@ if (play.entry === 'program') {
       said = heard.length > before ? heard[heard.length - 1] : null;
       report(said !== null, `send: ${JSON.stringify(step.send)}`, `the program had said nothing after ${listTimeout} s`);
     } else if (isValueStep(step)) {
-      // What the last request or message gave, read as JSON.
-      const text = mode === 'websocket' ? said : answer?.text;
+      // What the last request, message or program output gave, read as JSON (only program output is trimmed).
+      const text = mode === 'websocket' ? said : (mode ? answer?.text : last?.out?.trim());
       const value = typeof text === 'string' ? valueOf(text) : undefined;
       report(typeof text === 'string' && valueHolds(step, value), valueLine(step), typeof text === 'string' ? `it gave: ${JSON.stringify(value)}` : 'nothing was asked');
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: program: run (with input), prints, lines, complains, exit; with mode: http or webhook: post, request, status, returns, includes; with mode: websocket: send, returns, includes');
+      report(false, JSON.stringify(step), 'not a play step of entry: program: run (with input, answers), prints, lines, complains, exit, returns, includes; with mode: http or webhook: post, request, status, returns, includes; with mode: websocket: send, returns, includes');
     }
   }
 
