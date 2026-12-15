@@ -284,7 +284,7 @@ if (cliMode === 'a2a') {
             }));
             if (until !== undefined) {
               const fire = async () => {
-                if (!waitingTasks.has(ctx.taskId)) return;
+                if (waitingTasks.get(ctx.taskId) !== entry) return;
                 if (running.has(ctx.taskId)) {
                   const retry = setTimeout(fire, 0);
                   retry.unref?.();
@@ -306,7 +306,8 @@ if (cliMode === 'a2a') {
                 await drain.catch(() => {});
                 if (!waitingTasks.has(ctx.taskId)) requestHandler.eventBusManager?.cleanupByTaskId?.(ctx.taskId, ctx.context);
               };
-              entry.stop = atTime(Date.parse(until), fire);
+              const stop = atTime(Date.parse(until), fire);
+              if (!entry.stop) entry.stop = stop;
             }
             return;
           }
