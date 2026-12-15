@@ -155,6 +155,10 @@ second argument.
 
 ## Run by a time: a trigger
 
+A run that has to wait (a payment, an approval) is made of legs that an Atom keeps: a step reads
+`engine.thisRun` and waits by returning `engine.wait(...)` (since 1.49.0,
+`wait-for-a-message-in-a-run-an-atom-keeps.md`).
+
 An Atom also runs a flow when a time is due, by a trigger (`contract/the-triggers.md` in
 `fnetai/atom`). Such a run has no request. The
 engine is given the trigger in its place, `{ id, name, due }`, `due` being the time that was

@@ -54,6 +54,9 @@
 //     - returns: { total: 2.5 }                # what it gave; fails: and error: as with library
 //     - call: tidy                             # a run fired by a time: the engine is given the
 //       trigger: { id: t1, name: nightly, due: "2026-12-13T03:00:00.000Z" }   # trigger, and no request
+//     - call: order                            # a leg of a run that waits: the engine is given
+//       run: { leg: 2, kept: { item: tea }, message: { name: paid } }   # engine.thisRun, and a wait
+//     - returns: { wait: { for: [paid], keep: { item: tea } } }  # whose value is written plainly
 //
 // entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
@@ -1033,13 +1036,53 @@ if (play.entry === 'host') {
   let hasReturned = false;
   let failure;
   let hasFailed = false;
+  // A leg of a run that waits (run: on a call): the engine is given the run, as an Atom gives
+  // it (the-runs-that-wait.md, RN1), and a wait that stands in for Atom's. What the stand-in
+  // gives back is what the leg returns to say it waits, written plainly, so that a step can
+  // say it: { wait: { for, until, keep, tell } }. It refuses what Atom's wait refuses (RN2).
+  let legs = 0;
+  const NAME = /^[a-z0-9._-]{1,64}$/;
+  const json = (value, what, most) => {
+    let text;
+    try { text = JSON.stringify(value); } catch { text = undefined; }
+    if (text === undefined) throw new TypeError(`wait: ${what} is a JSON value, and this one JSON cannot write`);
+    const size = Buffer.byteLength(text);
+    if (size > most) throw new RangeError(`wait: ${what} is ${size} bytes written, and may be ${most} at most`);
+  };
+  const standInWait = (asked) => {
+    if (!isMap(asked)) throw new TypeError('wait is given { for, until, keep, tell }: an object');
+    const other = Object.keys(asked).filter((key) => !['for', 'until', 'keep', 'tell'].includes(key));
+    if (other.length > 0) throw new TypeError(`wait is given for, until, keep and tell, not ${other.join(', ')}`);
+    const names = asked.for === undefined ? undefined : (Array.isArray(asked.for) ? asked.for : [asked.for]);
+    if (names !== undefined && (names.length < 1 || names.length > 8 || new Set(names).size !== names.length || !names.every((n) => typeof n === 'string' && NAME.test(n)))) {
+      throw new TypeError('wait: for is a name, or a list of one to eight names, each once: 1 to 64 of a-z 0-9 . _ -');
+    }
+    if (asked.until !== undefined && (typeof asked.until !== 'string' || Number.isNaN(Date.parse(asked.until)) || new Date(asked.until).toISOString() !== asked.until)) {
+      throw new TypeError('wait: until is a time as Date.prototype.toISOString writes it, such as 2026-12-14T12:00:00.000Z');
+    }
+    if (names === undefined && asked.until === undefined) throw new TypeError('wait is given for, until, or both');
+    if (asked.keep !== undefined) json(asked.keep, 'keep', 256 * 1024);
+    if (asked.tell !== undefined) json(asked.tell, 'tell', 64 * 1024);
+    const wait = {};
+    if (names !== undefined) wait.for = names;
+    if (asked.until !== undefined) wait.until = asked.until;
+    if (asked.keep !== undefined) wait.keep = asked.keep;
+    if (asked.tell !== undefined) wait.tell = asked.tell;
+    return { wait };
+  };
+
   // As an Atom does: a new engine for this one run, given a signal and the request it answers,
-  // or, for a run fired by a time, the trigger and no request.
-  const start = (name, params, asked, trigger) => {
+  // or, for a run fired by a time, the trigger and no request; and, for a leg, the run.
+  const start = (name, params, asked, trigger, run) => {
     returned = undefined; hasReturned = false; failure = undefined; hasFailed = false;
     const context = trigger === undefined
       ? { request: { method: 'POST', path: [], query: {}, ...(asked || {}) } }
       : { trigger };
+    if (run !== undefined) {
+      legs += 1;
+      context.run = { id: 'play-run-0000000000000', key: `play-key-${String(legs).padStart(13, '0')}`, leg: 1, again: 0, ...run };
+      context.wait = standInWait;
+    }
     try {
       const engine = new Engine({ ...context, signal: new AbortController().signal });
       Promise.resolve(engine.flow(name).run(params))
@@ -1056,13 +1099,14 @@ if (play.entry === 'host') {
     } else if ('flows' in step) {
       report(isDeepStrictEqual(Engine?.flows, step.flows), `flows: ${JSON.stringify(step.flows)}`, `the file holds: ${JSON.stringify(Engine?.flows)}`);
     } else if ('call' in step) {
-      const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}${step.request === undefined ? '' : `, request ${JSON.stringify(step.request)}`}${step.trigger === undefined ? '' : `, trigger ${JSON.stringify(step.trigger)}`}`;
+      const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}${step.request === undefined ? '' : `, request ${JSON.stringify(step.request)}`}${step.trigger === undefined ? '' : `, trigger ${JSON.stringify(step.trigger)}`}${step.run === undefined ? '' : `, run ${JSON.stringify(step.run)}`}`;
       if (step.with !== undefined && !isMap(step.with)) report(false, line, 'with: holds the params of the flow, by name: an object');
       else if (step.request !== undefined && !isMap(step.request)) report(false, line, 'request: is what the engine is given as the request it answers: an object, { method, path, query }');
       else if (step.trigger !== undefined && !isMap(step.trigger)) report(false, line, 'trigger: is what the engine is given as the trigger that fired the run: an object, { id, name, due }');
       else if (step.trigger !== undefined && step.request !== undefined) report(false, line, 'a run answers a request or is fired by a trigger: say request: or trigger:, not both');
+      else if (step.run !== undefined && !isMap(step.run)) report(false, line, 'run: is the leg of a run that waits, as the engine is given it: an object, { leg, kept, message, again }');
       else {
-        start(step.call, step.with || {}, step.request, step.trigger);
+        start(step.call, step.with || {}, step.request, step.trigger, step.run);
         report(true, line);
       }
     } else if ('fails' in step) {
@@ -1088,7 +1132,7 @@ if (play.entry === 'host') {
       report(hasReturned && valueHolds(step, returned), valueLine(step),
         hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with:, and request: or trigger:), returns, includes, fails or error');
+      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with:, request: or trigger:, and run:), returns, includes, fails or error');
     }
   }
 
