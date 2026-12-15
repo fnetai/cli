@@ -491,3 +491,23 @@ try { await new Host({ secret: async () => undefined }).flow('main').run({}); } 
     expect(nowhere.stderr.toString()).toContain('The secret mail_password is declared and was found nowhere. Looked at: the environment variable MAIL_PASSWORD, then ');
   }, 60000);
 });
+
+// What an atom deploy target says of each declared secret: what an Atom shows an administrator where
+// a value is bound to the name (Atom's vault, VT5).
+describe('the descriptions an Atom is given', () => {
+  test('one line of plain text, 200 characters at most', async () => {
+    const { secretsSaidOf } = await import('../src/builder/deploy/atom/index.js');
+    const long = 'A key '.repeat(50);
+    const atom = { doc: { features: { secret_names: ['payment_key', 'mail_password', 'long_one'] }, secrets: {
+      payment_key: { description: 'The key the payment provider gave us' },
+      mail_password: { description: 'For the outgoing\nmail account,‮turned\t here ' },
+      long_one: { description: long },
+    } } };
+    const said = secretsSaidOf(atom);
+    expect(said.payment_key).toBe('The key the payment provider gave us');
+    expect(said.mail_password).toBe('For the outgoing mail account, turned here');
+    expect([...said.long_one].length).toBe(200);
+    expect(said.long_one.endsWith('...')).toBe(true);
+    expect(Object.keys(said)).toEqual(['payment_key', 'mail_password', 'long_one']);
+  });
+});

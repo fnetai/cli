@@ -161,7 +161,13 @@ there (a flow in an Atom sees none of its environment, runs with --no-env-file, 
 - An `atom` deploy target sends them in what the version says of itself: `doc.secrets`, the
   list of names (`publish-a-project-into-an-atom.md`); its dry run says them. An Atom can ask
   for them before the version runs.
-- The descriptions stay in the project file.
+- Since 1.51.0 it also sends what each is for: `doc.secretsSaid`, `{ payment_key: "The key the
+  payment provider gave us" }`, each description as one line of plain text of 200 characters at
+  most (a longer one ends with `...`). An Atom shows them to the administrator who binds a value
+  of its vault to each name (Atom's VT5). `doc.secrets` stays as it was.
+- In an Atom, a secret's value is 1 to 32 KiB of text (32,768 bytes of UTF-8), and a leg reads
+  at most 64 times (Atom's vault, fnetai/atom#90). A longer key belongs in a file the secret
+  points to.
 
 ## The guards, and what they do not cover
 

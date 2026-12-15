@@ -123,6 +123,9 @@ async function docOf({ atom, context, hostFlows }) {
     // The names of the secrets the project declares (secrets:, fnetai/cli#215), never their
     // values: the Atom can ask for them before the version runs.
     secrets: atom.doc.features?.secrets_enabled === true ? [...atom.doc.features.secret_names] : undefined,
+    // What each is for, as the project file says it: what an administrator of the Atom reads
+    // where they bind a value to the name (Atom's vault, VT5). Plain text of 200 characters.
+    secretsSaid: atom.doc.features?.secrets_enabled === true ? secretsSaidOf(atom) : undefined,
   };
   // By what the project is, whatever kind the target says it is published as.
   if (atom.type === 'workflow') doc.flows = await flowsOf({ atom, context });
@@ -202,6 +205,21 @@ function givesNow(served, { version, letRun }) {
     entry: 'this token may not read the entry',
   }[served.nothing] || served.nothing;
   return { nothing: why };
+}
+
+
+// The description of each declared secret, as one line of plain text an Atom shows as it is: no
+// line break, control or direction character, spaces run together, 200 characters at most (a
+// longer one ends with ...).
+const NOT_PLAIN = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+export function secretsSaidOf(atom) {
+  const said = {};
+  for (const name of atom.doc.features.secret_names) {
+    const text = String(atom.doc.secrets?.[name]?.description ?? '').replace(NOT_PLAIN, ' ').replace(/\s+/g, ' ').trim();
+    const chars = [...text];
+    said[name] = chars.length > 200 ? chars.slice(0, 197).join('').trimEnd() + '...' : text;
+  }
+  return said;
 }
 
 export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows }) {
