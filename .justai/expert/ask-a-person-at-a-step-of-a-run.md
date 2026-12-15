@@ -12,16 +12,17 @@ tags:
   - bpmn
 
 summary: |
-  receive: with ask: is a step where a run waits for a person to answer: in an Atom, in a
-  terminal (fnet cli / built bin), or as MCP elicitation when the flow runs as an MCP tool.
-  ask: { of, say, form, answers, about } is Atom's ask (the-asks.md AS1): of names the role
-  that answers, say what the person is asked, form the fields (MCP elicitation's flat schema),
-  answers the buttons (form: false on a reject). Without message:, the answers are what the
-  run waits for. as: gets { name, data, by, asked: true } from a person (by is the Atom user
-  id in an Atom, the machine user name in a terminal, or 'mcp' in MCP), { name, data } from
-  a keyed message, null when until ended the wait: check asked === true. The step is BPMN's
-  User Task, named by say. No secret in an ask. Played with entry: host (continue: { answer }),
-  entry: program (run: with answers:), and entry: mcp (call: with answers:). Since 1.51.0.
+  receive: with ask: is a step where a run waits for a person to answer: in an Atom (since
+  1.51.0), in a terminal (fnet cli / built bin), or as MCP elicitation when the flow runs as
+  an MCP tool (since 1.52.0). ask: { of, say, form, answers, about } is Atom's ask (the-asks.md
+  AS1): of names the role that answers, say what the person is asked, form the fields (MCP
+  elicitation's flat schema), answers the buttons (form: false on a reject). Without message:,
+  the answers are what the run waits for. as: gets { name, data, by, asked: true } from a person
+  (by is the Atom user id in an Atom, the machine user name in a terminal, or 'mcp' in MCP),
+  { name, data } from a keyed message, null when until ended the wait: check asked === true.
+  The step is BPMN's User Task, named by say. No secret in an ask. Played with entry: host
+  (continue: { answer }), entry: program (run: with answers:), and entry: mcp (call: with
+  answers:).
 
 queries:
   # Questions
@@ -235,7 +236,8 @@ message alone, and an ask that asks for a secret (`writeOnly`), refused.
 
 ## Without an Atom: terminal and MCP
 
-A `receive:` step with `ask:` also runs where there is no Atom (fnetai/cli#221):
+Since 1.52.0, a `receive:` step with `ask:` also runs where there is no Atom (fnetai/cli#221;
+`fnet-reference/fnet/host/07.yml`, `frun host-07`):
 
 - **In the terminal (`fnet cli`, a built bin):** the program checks the ask (AS1/AS2), runs the
   secrets guard before showing anything, shows `say`, offers the answers first when there is
@@ -244,20 +246,26 @@ A `receive:` step with `ask:` also runs where there is no Atom (fnetai/cli#221):
   the machine's user name (not an Atom user id), and `asked` is `true`. Ctrl-C cancels the
   run; `until` is honored (an expired `until`, or one that passes while waiting, cancels the
   prompt and sets `as:` to `null`).
-- **As MCP elicitation (`cli.mcp`):** the tool asks its client with `elicitation/create`
-  (both 2025-06-18 and 2026-07-28). A single answer with a form is one elicitation with
-  `ask.form`; multiple answers without a form is one elicitation choosing among them; multiple
-  answers with a form is two steps (choose the answer first, then fill `ask.form` only if the
-  chosen answer takes the form). `by` is `'mcp'`, `asked` is `true`, `decline`/`cancel` fails
-  as `prompt:` does (never guessed as a reject), and `until` is honored (`null` when expired).
+- **As MCP elicitation (`cli.mcp`, SDK v2):** the tool asks its client with `elicitation/create`
+  (both 2025-06-18 and 2026-07-28; `cli.mcp.sdk: 1` refuses with a message saying SDK v2 is
+  needed). A single answer with a form is one elicitation with `ask.form`; multiple answers
+  without a form is one elicitation choosing among them; multiple answers with a form is two
+  steps (choose the answer first, then fill `ask.form` only if the chosen answer takes the
+  form). `by` is `'mcp'`, `asked` is `true`, and `decline`/`cancel` fails as `prompt:` does
+  (never guessed as a reject). `until` is honored: on 2025-06-18 a timer cancels an open
+  elicitation at `until` and continues with `null`; on 2026-07-28 (stateless, no open request)
+  `until` is checked before asking and when the client's reply arrives.
 - **Still needing a host:** a keyed `message:` without `ask:`, an `until:` alone without
   `ask:`, and a `receive: { ask }` run with neither `engine.wait` nor a terminal/MCP answerer
   (such as a direct library call or an HTTP/webhook server) still throw clearly.
-- **Play it locally:** `entry: program` accepts `answers:` on `run:` (going through the same
-  AS1/AS2/AS8 and prompt mapping code as interactive runs), and `entry: mcp` answers
-  `elicitation/create` with `answers:` on `call:` (e.g. `answers: [{ answer: approve }, { category: travel, refund: 120 }]` or `answers: [{ answer: reject }]`).
+- **Play it locally:** `entry: program` accepts `answers:` on `run:` (passed only by the play
+  runner over pipe fd 3 and going through the same AS1/AS2/AS8 and prompt mapping code as
+  interactive runs; required fields must be given explicitly and `null`/`"timeout"` is refused
+  when the step has no `until:`), and `entry: mcp` answers `elicitation/create` with `answers:`
+  on `call:` (e.g. `answers: [{ answer: approve }, { category: travel, refund: 120 }]` or
+  `answers: [{ answer: reject }]`).
 
 Answering `receive: { ask }` as A2A `input-required` is planned as a follow-up reusing the same
 elicitation adapter.
 
-Since 1.51.0 (fnetai/cli#218, fnetai/cli#221).
+`receive: { ask }` in an Atom: since 1.51.0 (fnetai/cli#218). Terminal and MCP: since 1.52.0 (fnetai/cli#221).

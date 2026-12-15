@@ -6,7 +6,8 @@
 //     going through the exact same validation and question-building code);
 //   - MCP elicitation (1-step or 2-step) in cliMode === 'mcp', honoring until: as null.
 
-import os from 'node:os';
+import os from 'node:os';{% if playEnabled %}
+import fs from 'node:fs';{% endif %}
 
 const NAME = /^[a-z0-9._-]{1,64}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -433,8 +434,10 @@ function validateAndNormalizeAsk(asked) {
 /**
  * Evaluates a structured transcript reply against built prompt question(s), running the
  * exact same choices / validate / result hooks that interactive @fnet/prompt uses.
+ * Does not inject field defaults (matching MCP and Atom AS8) and refuses timeout/null when
+ * the step has no until:.
  */
-function applyTranscriptToQuestions(questions, entry) {
+function applyTranscriptToQuestions(questions, entry, { hasUntil = false } = {}) {
   const list = Array.isArray(questions) ? questions : [questions];
   if (entry === 'cancel' || entry === 'decline') {
     const err = new Error('The question was cancelled.');
@@ -442,6 +445,9 @@ function applyTranscriptToQuestions(questions, entry) {
     throw err;
   }
   if (entry === 'timeout' || entry === null) {
+    if (!hasUntil) {
+      throw new Error('Transcript answer timed out (null/"timeout"), but this receive: { ask } step has no until:.');
+    }
     return { timedOut: true };
   }
   const values = {};
@@ -454,10 +460,6 @@ function applyTranscriptToQuestions(questions, entry) {
   for (const q of list) {
     const has = Object.hasOwn(entry, q.name);
     let raw = has ? entry[q.name] : undefined;
-    if (!has && q.initial !== undefined) {
-      if (q.type === 'select' && typeof q.initial === 'number') raw = q.choices?.[q.initial]?.name;
-      else raw = q.initial;
-    }
     if (q.type === 'select' && raw !== undefined && q.choices) {
       if (q.booleanSelect && typeof raw === 'boolean') raw = raw ? 'yes' : 'no';
       const valid = q.choices.some((c) => c.name === raw);
@@ -482,21 +484,23 @@ function applyTranscriptToQuestions(questions, entry) {
 
 /**
  * Terminal answerAsk handler for cliMode === 'default'.
- * Uses @fnet/prompt interactively (cancelling cleanly when until: expires), or consumes
- * FNET_PLAY_ASK_ANSWERS / options.transcript through the exact same question mapping and
- * AS1/AS2/AS8 validation.
+ * Uses @fnet/prompt interactively (cancelling cleanly when until: expires). In play builds
+ * (features.play.enabled), the play runner passes structured answers over pipe fd 3 so no
+ * inherited environment variable can ever approve a shipped program.
  */
 export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, username } = {}) {
-  let queue = transcript;
-  if (queue === undefined && process.env.FNET_PLAY_ASK_ANSWERS !== undefined) {
+  let queue = transcript;{% if playEnabled %}
+  if (queue === undefined && process.env.FNET_PLAY_ASK_FD === '3') {
+    delete process.env.FNET_PLAY_ASK_FD;
     try {
-      const parsed = JSON.parse(process.env.FNET_PLAY_ASK_ANSWERS);
+      const raw = fs.readFileSync(3, 'utf8');
+      const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) throw new Error('must be a JSON array');
       queue = [...parsed];
     } catch (error) {
-      throw new Error(`FNET_PLAY_ASK_ANSWERS is not a JSON list of answers: ${error?.message ?? error}`);
+      throw new Error(`Play runner ask answers (fd 3) could not be read: ${error?.message ?? error}`);
     }
-  } else if (Array.isArray(queue)) {
+  } else{% endif %} if (Array.isArray(queue)) {
     queue = [...queue];
   }
 
@@ -562,7 +566,7 @@ export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, 
         throw err;
       }
       const next = queue.shift();
-      return applyTranscriptToQuestions(questions, next);
+      return applyTranscriptToQuestions(questions, next, { hasUntil: untilMs !== undefined });
     }
     return await runInteractive(questions, untilMs);
   };

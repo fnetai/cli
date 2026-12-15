@@ -78,10 +78,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   if (request.params.name === "{{atom.doc.features.cli.mcp.tool.name or atom.doc.name}}") {
     try {
-      {% if atom.doc.features.cli.extend===true %}
-      const result = await runExtended(request.params.arguments, { Engine });
+      {% if atom.doc.features.cli.extend===true %}{% if atom.doc.features.receive_ask_enabled === true %}
+      const Sdk1Engine = class extends Engine { constructor(context) { super({ answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); }, ...(context || {}) }); } };
+      const result = await runExtended(request.params.arguments, { Engine: Sdk1Engine });{% else %}
+      const result = await runExtended(request.params.arguments, { Engine });{% endif %}
       {% else %}
-      const engine = new Engine();
+      const engine = new Engine({% if atom.doc.features.receive_ask_enabled === true %}{ answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); } }{% endif %});
       const result = await engine.run(request.params.arguments);
       {% endif %}
       if (mcpToolStructured && (result === null || typeof result !== 'object' || Array.isArray(result))) {

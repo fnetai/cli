@@ -783,10 +783,13 @@ if (play.entry === 'program') {
   const listOf = (said) => (Array.isArray(said) ? said.map(String) : String(said ?? '').split(/\s+/).filter(Boolean));
 
   // run: the program with these arguments, to its end; input: is what it reads;
-  // answers: structured answers for receive: { ask } steps (fnetai/cli#221).
+  // answers: structured answers for receive: { ask } steps, passed over pipe fd 3 so no
+  // inherited environment variable can ever approve a shipped program (fnetai/cli#221).
   const runProgram = (given, input, answers) => new Promise((done) => {
-    const env = answers !== undefined ? { ...process.env, FNET_PLAY_ASK_ANSWERS: JSON.stringify(answers) } : process.env;
-    const child = spawn(process.execPath, [PROGRAM, ...given], { stdio: ['pipe', 'pipe', 'pipe'], env });
+    const withAnswers = answers !== undefined;
+    const env = withAnswers ? { ...process.env, FNET_PLAY_ASK_FD: '3' } : process.env;
+    const stdio = withAnswers ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'];
+    const child = spawn(process.execPath, [PROGRAM, ...given], { stdio, env });
     let out = '';
     let err = '';
     child.stdout.on('data', (chunk) => { out += chunk; });
@@ -795,6 +798,10 @@ if (play.entry === 'program') {
     child.on('close', (code) => { clearTimeout(timer); done({ out, err, code }); });
     child.stdin.on('error', () => {});
     child.stdin.end(input === undefined ? '' : String(input));
+    if (withAnswers) {
+      child.stdio[3].on('error', () => {});
+      child.stdio[3].end(JSON.stringify(answers));
+    }
   });
 
   // A server mode: the program is started once, on 127.0.0.1 and the port of the list.
@@ -889,9 +896,9 @@ if (play.entry === 'program') {
       said = heard.length > before ? heard[heard.length - 1] : null;
       report(said !== null, `send: ${JSON.stringify(step.send)}`, `the program had said nothing after ${listTimeout} s`);
     } else if (isValueStep(step)) {
-      // What the last request, message or program output gave, read as JSON.
-      const text = mode === 'websocket' ? said : (mode ? answer?.text : last?.out);
-      const value = typeof text === 'string' ? valueOf(text.trim()) : undefined;
+      // What the last request, message or program output gave, read as JSON (only program output is trimmed).
+      const text = mode === 'websocket' ? said : (mode ? answer?.text : last?.out?.trim());
+      const value = typeof text === 'string' ? valueOf(text) : undefined;
       report(typeof text === 'string' && valueHolds(step, value), valueLine(step), typeof text === 'string' ? `it gave: ${JSON.stringify(value)}` : 'nothing was asked');
     } else {
       report(false, JSON.stringify(step), 'not a play step of entry: program: run (with input, answers), prints, lines, complains, exit, returns, includes; with mode: http or webhook: post, request, status, returns, includes; with mode: websocket: send, returns, includes');

@@ -1,14 +1,18 @@
 import { test, expect, afterAll, beforeAll, describe } from 'bun:test';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 // receive: { ask } answered without an Atom (fnetai/cli#221):
 //   1. Unit tests on the shared AS1/AS2/AS8 validation and prompt/schema mapping (src/default/ask.js)
-//   2. Terminal CLI (cliMode === 'default'), including entry: program structured answers:,
-//      until: expiration (past and live timer), cancel, invalid data, and secrets guard
+//   2. Terminal CLI (cliMode === 'default'), including entry: program structured answers: over fd 3,
+//      security gate (no env var can approve a shipped program), until: expiration (past and live timer),
+//      refusal of timeout without until and refusal of omitted required fields (no default injection),
+//      cancel, invalid data, and secrets guard
 //   3. MCP elicitation (cliMode === 'mcp', 2025-06-18 and 2026-07-28): 2-step approve,
-//      1-step form:false reject, 1-step single-answer form, decline/cancel failure, until: expiry
+//      1-step form:false reject, 1-step single-answer form, decline/cancel failure, live 2025-06-18
+//      open-elicitation cancellation at until:, 2026 replay until:, and SDK v1 clear error
 //   4. Unchanged refusals: keyed message: without ask:, until: alone without ask:, and library call without host
 
 const REPO = path.resolve(import.meta.dir, '..');
@@ -25,6 +29,7 @@ const ENV = {
   BUN_INSTALL_CACHE_DIR: CACHE,
   PATH: `${path.join(REPO, 'node_modules', '.bin')}${path.delimiter}${process.env.PATH}`
 };
+delete ENV.FNET_PLAY_ASK_FD;
 delete ENV.FNET_PLAY_ASK_ANSWERS;
 
 const MACHINE_USER = (() => {
@@ -51,6 +56,22 @@ function runFnet(dir, args, env = {}) {
     stderr: 'pipe'
   });
   return { code: res.exitCode, out: res.stdout.toString(), err: res.stderr.toString() };
+}
+
+function spawnWithFd3(cli, args, answers, extraEnv = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [cli, ...args], {
+      stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+      env: { ...ENV, ...extraEnv, FNET_PLAY_ASK_FD: '3' }
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('close', (code) => resolve({ code, out, err }));
+    child.stdin.end('');
+    child.stdio[3].end(JSON.stringify(answers));
+  });
 }
 
 describe('receive: { ask } answered locally (terminal + MCP)', () => {
@@ -93,6 +114,10 @@ flows: g::file://./flows.yml
       - run: [--amount, "120", --stdout-format, json]
         answers: [{ answer: approve }, { category: travel, refund: -5 }]
       - exit: 1
+      # Required field with a default must still be supplied explicitly (no default injection, AS8)
+      - run: [--amount, "120", --stdout-format, json]
+        answers: [{ answer: approve }, { category: travel }]
+      - exit: 1
 
   mcp:
     entry: mcp
@@ -123,6 +148,7 @@ main:
   params:
     - amount: 0
     - expired: false
+    - ttl_ms: 60000
   steps:
     - approval:
         receive:
@@ -149,7 +175,7 @@ main:
             answers:
               - { name: approve, label: Approve }
               - { name: reject, label: Reject, form: false }
-          until: "e::v.expired ? new Date(Date.now() - 1000) : new Date(Date.now() + 60000)"
+          until: "e::v.expired ? new Date(Date.now() - 1000) : new Date(Date.now() + Number(v.ttl_ms))"
           as: decision
     - check-expired:
         if::e::v.decision === null:
@@ -227,7 +253,6 @@ until-only:
       answerIssues
     } = askMod;
 
-    // 1 answer + form skips answer select; multiple answers produces select with labels
     const form = {
       type: 'object',
       properties: {
@@ -261,7 +286,6 @@ until-only:
     });
     expect(buildAnswerQuestion(multiAsk, [{ name: 'submit', label: 'Submit', form: true }])).toBeNull();
 
-    // choiceSchemaOf includes enumNames only when labels differ from names
     expect(choiceSchemaOf([{ name: 'approve', label: 'Approve' }, { name: 'reject', label: 'Reject' }])).toEqual({
       type: 'object',
       properties: {
@@ -272,7 +296,6 @@ until-only:
     });
     expect(choiceSchemaOf([{ name: 'yes', label: 'yes' }]).properties.answer.enumNames).toBeUndefined();
 
-    // buildFormQuestions maps every AS2 field type accurately
     const qs = buildFormQuestions(form);
     expect(qs.map((q) => [q.name, q.type])).toEqual([
       ['kind', 'select'],
@@ -282,25 +305,41 @@ until-only:
       ['urgent', 'select'],
       ['confirm_ok', 'confirm']
     ]);
-    // oneOf choices preserve const -> title and default index
     expect(qs[0].choices).toEqual([{ name: 'a', message: 'Alpha' }, { name: 'b', message: 'Beta' }]);
     expect(qs[0].initial).toBe(0);
-    // Optional enum adds (skip) and maps skip -> undefined
     expect(qs[1].choices.at(-1).message).toBe('(skip)');
     expect(qs[1].result(qs[1].choices.at(-1).name)).toBeUndefined();
-    // Integer validation and -0 normalization
     expect(qs[2].validate('3.5')).not.toBe(true);
     expect(qs[2].validate('0')).not.toBe(true);
     expect(qs[2].validate('42')).toBe(true);
     expect(qs[2].result('-0')).toBe(0);
-    // Date format validation rejects impossible calendar date
     expect(qs[3].validate('2026-02-30')).not.toBe(true);
     expect(qs[3].validate('2026-02-28')).toBe(true);
     expect(qs[3].validate('')).toBe(true);
     expect(qs[3].result('')).toBeUndefined();
-    // AS8 answerIssues
     expect(answerIssues(multiAsk, 'approve', { kind: 'a', amount: 10, confirm_ok: true })).toEqual([]);
     expect(answerIssues(multiAsk, 'reject', { kind: 'a' })).toEqual([{ path: '', code: 'unexpected' }]);
+  });
+
+  test('unit: transcript refuses null/timeout when step has no until: and refuses missing required default', async () => {
+    const { createTerminalAnswerAsk } = askMod;
+    const noUntilAsk = {
+      ask: {
+        of: 'finance',
+        say: 'Approve?',
+        form: {
+          type: 'object',
+          properties: { amount: { type: 'number', default: 50 } },
+          required: ['amount']
+        },
+        answers: [{ name: 'approve', label: 'Approve' }]
+      }
+    };
+    // null / "timeout" refused when no until:
+    await expect(createTerminalAnswerAsk({ transcript: [null] })(noUntilAsk)).rejects.toThrow(/has no until:/);
+    await expect(createTerminalAnswerAsk({ transcript: ['timeout'] })(noUntilAsk)).rejects.toThrow(/has no until:/);
+    // Missing required field with default refused (no default injection)
+    await expect(createTerminalAnswerAsk({ transcript: [{}] })(noUntilAsk)).rejects.toThrow(/required/);
   });
 
   test('unit: terminal until: timer cancels an open interactive prompt cleanly and returns null', async () => {
@@ -326,18 +365,37 @@ until-only:
     expect(res).toBeNull();
   });
 
-  test('terminal CLI sets by to machine username', () => {
+  test('security: inherited env vars cannot approve a built program', () => {
     const cli = path.join(workspace, 'dist', 'cli', 'esm', 'index.js');
-    const res = Bun.spawnSync(['bun', cli, '--amount', '75', '--stdout-format', 'json'], {
-      env: {
-        ...ENV,
-        FNET_PLAY_ASK_ANSWERS: JSON.stringify([{ answer: 'approve' }, { category: 'meals', refund: 75, receipt: false }])
-      },
+    // FNET_PLAY_ASK_ANSWERS is ignored; stdin closes -> PROMPT_INPUT_ENDED (exit 1)
+    const r1 = Bun.spawnSync(['bun', cli, '--amount', '75'], {
+      env: { ...ENV, FNET_PLAY_ASK_ANSWERS: JSON.stringify([{ answer: 'reject' }]) },
+      stdin: new TextEncoder().encode(''),
       stdout: 'pipe',
       stderr: 'pipe'
     });
-    expect(res.exitCode).toBe(0);
-    expect(JSON.parse(res.stdout.toString())).toEqual({
+    expect(r1.exitCode).toBe(1);
+    expect(r1.stdout.toString()).not.toContain('"asked": true');
+
+    // FNET_PLAY_ASK_FD=3 without an open fd 3 fails cleanly (exit 1)
+    const r2 = Bun.spawnSync(['bun', cli, '--amount', '75'], {
+      env: { ...ENV, FNET_PLAY_ASK_FD: '3' },
+      stdin: new TextEncoder().encode(''),
+      stdout: 'pipe',
+      stderr: 'pipe'
+    });
+    expect(r2.exitCode).toBe(1);
+    expect(r2.stdout.toString()).not.toContain('"asked": true');
+  });
+
+  test('terminal CLI sets by to machine username via fd 3 play channel', async () => {
+    const cli = path.join(workspace, 'dist', 'cli', 'esm', 'index.js');
+    const res = await spawnWithFd3(cli, ['--amount', '75', '--stdout-format', 'json'], [
+      { answer: 'approve' },
+      { category: 'meals', refund: 75, receipt: false }
+    ]);
+    expect(res.code).toBe(0);
+    expect(JSON.parse(res.out)).toEqual({
       approved: true,
       by: MACHINE_USER,
       asked: true,
@@ -358,13 +416,67 @@ until-only:
     expect(mcpPlay.out).toContain('All steps as written');
   }, 120000);
 
+  test('MCP 2025-06-18 cancels an open elicitation at until: and returns null', async () => {
+    const cli = path.join(workspace, 'dist', 'cli', 'esm', 'index.js');
+    const mcp = spawn(process.execPath, [cli, '--cli-mode', 'mcp'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: ENV
+    });
+
+    const received = [];
+    const waitFor = (pred, ms = 5000) => new Promise((resolve, reject) => {
+      const existing = received.find(pred);
+      if (existing) { resolve(existing); return; }
+      const timer = setTimeout(() => reject(new Error(`Timeout waiting for MCP message; got: ${JSON.stringify(received)}`)), ms);
+      const check = () => {
+        const hit = received.find(pred);
+        if (hit) { clearTimeout(timer); resolve(hit); }
+      };
+      listeners.push(check);
+    });
+    const listeners = [];
+    let buf = '';
+    mcp.stdout.on('data', (chunk) => {
+      buf += chunk.toString();
+      for (;;) {
+        const nl = buf.indexOf('\n');
+        if (nl < 0) break;
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          received.push(JSON.parse(line));
+          for (const fn of listeners) fn();
+        } catch {}
+      }
+    });
+
+    try {
+      const send = (msg) => mcp.stdin.write(`${JSON.stringify(msg)}\n`);
+      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 'test-2025', version: '1' } } });
+      await waitFor((m) => m.id === 1);
+      send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+
+      // Call tool with 150ms until; intentionally NEVER reply to elicitation/create
+      send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'main', arguments: { amount: 100, ttl_ms: 150 } } });
+      const elicitReq = await waitFor((m) => m.method === 'elicitation/create');
+      expect(elicitReq.params.message).toBe('Approve this expense?');
+
+      const callResp = await waitFor((m) => m.id === 2, 5000);
+      expect(callResp.result?.isError).not.toBe(true);
+      expect(JSON.parse(callResp.result.content[0].text)).toEqual({ approved: false, expired: true });
+      // Server sent notifications/cancelled for the open elicitation request
+      const cancelNote = received.find((m) => m.method === 'notifications/cancelled' && m.params?.requestId === elicitReq.id);
+      expect(cancelNote).toBeDefined();
+    } finally {
+      mcp.kill('SIGTERM');
+    }
+  }, 30000);
+
   test('keyed message:, until:-only, and library without host still refuse clearly', async () => {
     const { default: Engine } = await import(path.join(workspace, 'dist', 'default', 'esm', 'index.js'));
-    // Direct library call without wait or answerAsk refuses receive: { ask }
     await expect(new Engine().flow('main').run({ amount: 10 })).rejects.toThrow(/asks a person.*run it in an Atom, in a terminal, or as an MCP tool/);
-    // Keyed message: without ask: refuses even when answerAsk is provided
     await expect(new Engine({ answerAsk: async () => ({ name: 'paid' }) }).flow('keyed-only').run({})).rejects.toThrow(/waits for a message, and this host keeps no runs/);
-    // until: alone without ask: refuses even when answerAsk is provided
     await expect(new Engine({ answerAsk: async () => null }).flow('until-only').run({})).rejects.toThrow(/waits for a message, and this host keeps no runs/);
   });
 
@@ -388,14 +500,81 @@ until-only:
         form: { type: 'object', properties: { note: { type: 'string' } }, required: ['note'] },
         answers: [{ name: 'approve', label: 'Approve' }, { name: 'reject', label: 'Reject', form: false }]
       },
-      // Re-evaluated expression gives a new future timestamp on replay, but original until wins
       until: new Date(Date.now() + 60000).toISOString()
     });
     expect(res).toBeNull();
   });
 });
 
-describe('secrets guard on local receive: { ask }', () => {
+describe('MCP SDK v1 refusal and secrets guard on local receive: { ask }', () => {
+  test('SDK v1 gives a clear message saying MCP SDK v2 is required', async () => {
+    const dir = makeProject('sdk1-ask', {
+      fnetYml: `name: ask-sdk1
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    mcp:
+      enabled: true
+      sdk: 1
+flows: g::file://./flows.yml
+`,
+      flowsYml: `main:
+  steps:
+    - approval:
+        receive:
+          ask:
+            of: finance
+            say: Approve?
+            answers: [{ name: ok, label: OK }]
+          as: d
+    - done:
+        return: e::v.d
+`
+    });
+    const built = runFnet(dir, ['build']);
+    expect(built.code).toBe(0);
+    // Confirm shipped build without play: has no fd-3 transcript loader
+    const askSrc = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'ask.js'), 'utf8');
+    expect(askSrc).not.toContain('FNET_PLAY_ASK_FD');
+
+    const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const mcp = spawn(process.execPath, [cli, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'], env: ENV });
+    const received = [];
+    const listeners = [];
+    const waitFor = (pred, ms = 5000) => new Promise((resolve, reject) => {
+      const hit = received.find(pred);
+      if (hit) { resolve(hit); return; }
+      const timer = setTimeout(() => reject(new Error(`Timeout: ${JSON.stringify(received)}`)), ms);
+      listeners.push(() => { const h = received.find(pred); if (h) { clearTimeout(timer); resolve(h); } });
+    });
+    let buf = '';
+    mcp.stdout.on('data', (c) => {
+      buf += c.toString();
+      for (;;) {
+        const nl = buf.indexOf('\n');
+        if (nl < 0) break;
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try { received.push(JSON.parse(line)); for (const fn of listeners) fn(); } catch {}
+      }
+    });
+    try {
+      const send = (msg) => mcp.stdin.write(`${JSON.stringify(msg)}\n`);
+      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+      await waitFor((m) => m.id === 1);
+      send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ask-sdk1', arguments: {} } });
+      const resp = await waitFor((m) => m.id === 2);
+      expect(resp.result.isError).toBe(true);
+      expect(resp.result.content[0].text).toContain('requires MCP SDK v2 (cli.mcp.sdk: 2, the default)');
+    } finally {
+      mcp.kill('SIGTERM');
+    }
+  }, 180000);
+
   test('refuses a secret in ask.say before terminal or MCP prompt is shown', async () => {
     const dir = makeProject('secret-leak', {
       fnetYml: `name: ask-local-secret
@@ -443,18 +622,10 @@ main:
     const built = runFnet(dir, ['build']);
     expect(built.code).toBe(0);
     const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-    const res = Bun.spawnSync(['bun', cli], {
-      env: {
-        ...ENV,
-        PAYMENT_KEY: 'sk-super-secret-9999',
-        FNET_PLAY_ASK_ANSWERS: JSON.stringify([{ answer: 'ok' }])
-      },
-      stdout: 'pipe',
-      stderr: 'pipe'
-    });
-    expect(res.exitCode).toBe(1);
-    expect(res.stderr.toString()).toContain('would show the value of the secret payment_key to a person (at ask.say)');
-    expect(res.stderr.toString()).not.toContain('sk-super-secret-9999');
+    const res = await spawnWithFd3(cli, [], [{ answer: 'ok' }], { PAYMENT_KEY: 'sk-super-secret-9999' });
+    expect(res.code).toBe(1);
+    expect(res.err).toContain('would show the value of the secret payment_key to a person (at ask.say)');
+    expect(res.err).not.toContain('sk-super-secret-9999');
 
     const mcpPlay = runFnet(dir, ['play']);
     expect(mcpPlay.code).toBe(0);

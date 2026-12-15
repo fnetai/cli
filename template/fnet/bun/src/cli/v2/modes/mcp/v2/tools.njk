@@ -69,8 +69,88 @@ const runAsking = async (run, ctx) => {
     {% endif %}
   }
 
-  const { ask, {% if atom.doc.features.receive_ask_enabled === true %}elicitAsk, {% endif %}waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });{% if atom.doc.features.receive_ask_enabled === true %}
-  const answerAsk = createElicitAnswerAsk({ elicit: elicitAsk, by: 'mcp' });{% endif %}
+  {% if atom.doc.features.receive_ask_enabled === true %}
+  let progressed = Number.isInteger(state.progressed) && state.progressed > 0 ? state.progressed : 0;
+  const cancelled = ctx?.mcpReq?.signal;
+  const token = ctx?.mcpReq?._meta?.progressToken;
+
+  while (true) {
+    const { ask, elicitAsk, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });
+    const answerAsk = createElicitAnswerAsk({ elicit: elicitAsk, by: 'mcp' });
+
+    // The run can be stopped: when the client cancels the call, and when it is left at a question
+    // (no step of it starts again; a step that runs ends as it would).
+    const controller = new AbortController();
+    const onCancel = () => controller.abort();
+    if (cancelled?.aborted) controller.abort();
+    else cancelled?.addEventListener?.('abort', onCancel, { once: true });
+    let sent = Promise.resolve();
+    const step = token === undefined ? undefined : (path) => {
+      const params = { progressToken: token, progress: ++progressed, message: path };
+      sent = sent.then(() => ctx.mcpReq.notify({ method: 'notifications/progress', params })).catch(() => {});
+    };
+
+    const running = run({ ask, answerAsk, signal: controller.signal, step }).then((value) => ({ value }));
+    // A run that is left, and stopped later, ends with an error nobody waits for.
+    running.catch(() => {});
+    const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);
+    await sent;
+    cancelled?.removeEventListener?.('abort', onCancel);
+    if (!outcome.question) return outcome;
+    controller.abort();
+    const { index, message, shown, requestedSchema, until } = outcome.question;
+
+    // On 2025-06-18 with until:, send elicitation/create directly with an abort timer so an open
+    // elicitation is cancelled at until and the flow continues with null (fnetai/cli#221).
+    // On 2026-07-28 there is no open request: elicitInput throws MethodNotSupportedByProtocolVersion
+    // and we fall through to inputRequired (until is checked when the reply arrives).
+    if (until !== undefined && typeof ctx?.mcpReq?.elicitInput === 'function') {
+      const remaining = Date.parse(until) - Date.now();
+      if (remaining <= 0) {
+        known.push({ action: 'timeout', message, until });
+        continue;
+      }
+      const elicitCtrl = new AbortController();
+      let timedOut = false;
+      const onOuterCancel = () => elicitCtrl.abort();
+      if (cancelled?.aborted) elicitCtrl.abort();
+      else cancelled?.addEventListener?.('abort', onOuterCancel, { once: true });
+      const timer = setTimeout(() => { timedOut = true; elicitCtrl.abort(); }, remaining);
+      timer.unref?.();
+      try {
+        const response = await ctx.mcpReq.elicitInput(
+          { mode: 'form', message: shown, requestedSchema },
+          { signal: elicitCtrl.signal, timeout: remaining }
+        );
+        clearTimeout(timer);
+        cancelled?.removeEventListener?.('abort', onOuterCancel);
+        if (timedOut || Date.now() >= Date.parse(until)) known.push({ action: 'timeout', message, until });
+        else known.push({ ...response, message, until });
+        continue;
+      } catch (err) {
+        clearTimeout(timer);
+        cancelled?.removeEventListener?.('abort', onOuterCancel);
+        if (timedOut) {
+          known.push({ action: 'timeout', message, until });
+          continue;
+        }
+        const errCode = String(err?.code ?? '');
+        const errMsg = String(err?.message ?? '');
+        if (errCode !== 'MethodNotSupportedByProtocolVersion' && !errMsg.includes('Return inputRequired')) {
+          throw err;
+        }
+      }
+    }
+
+    return {
+      asking: inputRequired({
+        inputRequests: { [`q${index}`]: inputRequired.elicit({ message: shown, requestedSchema }) },
+        requestState: Buffer.from(JSON.stringify({ answers: known, asking: message, ...(until !== undefined ? { askingUntil: until } : {}), progressed })).toString('base64url')
+      })
+    };
+  }
+  {% else %}
+  const { ask, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });
 
   // The run can be stopped: when the client cancels the call, and when it is left at a question
   // (no step of it starts again; a step that runs ends as it would).
@@ -91,20 +171,21 @@ const runAsking = async (run, ctx) => {
     sent = sent.then(() => ctx.mcpReq.notify({ method: 'notifications/progress', params })).catch(() => {});
   };
 
-  const running = run({ ask, {% if atom.doc.features.receive_ask_enabled === true %}answerAsk, {% endif %}signal: controller.signal, step }).then((value) => ({ value }));
+  const running = run({ ask, signal: controller.signal, step }).then((value) => ({ value }));
   // A run that is left, and stopped later, ends with an error nobody waits for.
   running.catch(() => {});
   const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);
   await sent;
   if (!outcome.question) return outcome;
   controller.abort();
-  const { index, message, shown, requestedSchema{% if atom.doc.features.receive_ask_enabled === true %}, until{% endif %} } = outcome.question;
+  const { index, message, shown, requestedSchema } = outcome.question;
   return {
     asking: inputRequired({
       inputRequests: { [`q${index}`]: inputRequired.elicit({ message: shown, requestedSchema }) },
-      requestState: Buffer.from(JSON.stringify({ answers: known, asking: message, {% if atom.doc.features.receive_ask_enabled === true %}...(until !== undefined ? { askingUntil: until } : {}), {% endif %}progressed })).toString('base64url')
+      requestState: Buffer.from(JSON.stringify({ answers: known, asking: message, progressed })).toString('base64url')
     })
   };
+  {% endif %}
 };
 
 // The schemas are compiled once, when the server starts, and every server the factory makes
