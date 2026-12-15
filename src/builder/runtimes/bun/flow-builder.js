@@ -53,6 +53,7 @@ import stepsBlock from '../../block/steps/index.js';
 import formBlock from '../../block/form/index.js';
 import signalBlock from '../../block/signal/index.js';
 import waitBlock from '../../block/wait/index.js';
+import receiveBlock from '../../block/receive/index.js';
 import nextBlock from '../../block/next/index.js';
 import modulesBlock from '../../block/modules/index.js';
 import { renderTemplate } from '../../common/render-template.js';
@@ -243,7 +244,11 @@ class Builder {
     //   modules - the type reads the `modules` of the step.
     //   takes   - a key of another type that this one reads as part of its own work:
     //             `call` with `new` makes an instance and calls a method of it.
+    //   alone   - the type refuses the other keys of the step itself, by name (receive).
     this.#blockTypes = [
+      // receive: first, so that a step with it is always built as it: what else the step has is
+      // refused by name (block/receive), never dropped beside a wait.
+      { key: 'receive', type: 'receive', block: receiveBlock, action: true, alone: true },
       { key: 'try/except', type: 'tryexcept', block: tryExceptBlock, action: true, modules: true },
       { key: 'switch', type: 'switch', block: switchBlock, action: true, modules: true },
       { key: 'if', type: 'if', block: ifBlock, action: true, modules: true },
@@ -345,6 +350,7 @@ class Builder {
 
       await this.initNodeForms({ root });
       await this.initNodeFormLibs({ root });
+      this.initReceives({ root });
 
       await this.initEntryFiles({ root, features: this.#atom.doc.features });
       this.initTools({ root, features: this.#atom.doc.features });
@@ -827,6 +833,8 @@ class Builder {
   #reportIgnoredKeys({ node, chosen, hits }) {
     // retry and schedule hand the rest of the step to their child, which is read in its turn
     if (chosen.wraps) return;
+    // receive refuses what else the step has, by name, when it is built
+    if (chosen.alone) return;
 
     const ignored = hits.filter(entry => entry !== chosen && (entry.action || entry.wraps) && !chosen.takes?.includes(entry.key));
     if (ignored.length > 0) {
@@ -995,6 +1003,76 @@ class Builder {
     root.context.libs = [...root.context.libs, ...libs];
 
     return libs;
+  }
+
+  /**
+   * The flows that wait for a message (receive:, fnetai/cli#212). Each keeps its steps that
+   * receive (flow.receives) and a fingerprint of its definition as written: the next leg of a
+   * run goes on at the place the leg before kept only in the same build of the flow. A flow
+   * that receives is only run, never called: only the flow that was run can return a wait
+   * (Atom's RN2), so the build refuses a call: (or new:) of it.
+   */
+  initReceives({ root }) {
+    for (const flow of root.childs) {
+      const receives = flow.childs.filter(step => step.type === 'receive');
+      if (receives.length === 0) continue;
+      // The place a leg goes on at is a step of the flow by its name: two steps of one name would
+      // be one place.
+      const names = flow.childs.map(step => step.name);
+      const twice = names.find((name, index) => names.indexOf(name) !== index);
+      if (twice !== undefined)
+        throw new Error(`The flow ${flow.name} has two steps named ${twice}, and a step that receives (${receives[0].indexKey}). The next leg of a run goes on at a step by its name: give each step of the flow a name of its own.`);
+      flow.receives = receives;
+      const written = this.#flowsAsWritten[flow.name] ?? flow.definition;
+      flow.fingerprint = createHash('sha256').update(JSON.stringify(written)).digest('hex');
+      // The steps of the flow before each receive that export functions (modules with export:):
+      // the next leg defines them again before it goes on, without doing anything else of them,
+      // so that m::name is there after the wait as it was before it.
+      // Only these are defined again: a function exported from a step inside another (a branch,
+      // a try, a steps group, a function) is refused before a receive, and so is a name exported
+      // twice, which the next leg could not tell apart.
+      const exportsOf = (step) => step.childs.filter(child => child.module === true && child.definition?.export !== undefined);
+      const nestedExports = (step) => step.childs.flatMap(child => [
+        ...child.childs.filter(one => one.module === true && one.definition?.export !== undefined),
+        ...nestedExports(child),
+      ]);
+      for (const receive of receives) {
+        const before = flow.childs.filter(step => step.index < receive.index);
+        for (const step of before) {
+          const nested = nestedExports(step)[0];
+          if (nested)
+            throw new Error(`Step ${nested.indexKey} exports the function ${nested.definition.export} from inside step ${step.indexKey}, before the step that receives (${receive.indexKey}). The next leg of a run defines again only the functions that steps of the flow itself export (modules with export: on a step of the flow): move the modules to a step of the flow before ${receive.indexKey}.`);
+        }
+        receive.defines = before.filter(step => exportsOf(step).length > 0);
+        const seen = new Map();
+        for (const step of receive.defines) {
+          for (const one of exportsOf(step)) {
+            const name = JSON.stringify(one.definition.export);
+            if (seen.has(name))
+              throw new Error(`Steps ${seen.get(name)} and ${step.indexKey} both export the function ${one.definition.export} before the step that receives (${receive.indexKey}). The next leg of a run defines them again and cannot tell which one the leg before had: before a receive, a function name is exported once.`);
+            seen.set(name, step.indexKey);
+          }
+        }
+        for (const step of receive.defines) step.definesAfterWait = true;
+      }
+      flow.receiveDefines = [...new Set(receives.flatMap(receive => receive.defines))];
+    }
+    // A flow that receives is run, never called: a call: of it (not a method of an object that
+    // new: makes, and not a name in a module that from: or import: names), and a form: that
+    // shows it.
+    const flowOf = (target) => (target?.type === 'subworkflow' || target?.type === 'workflow') && target.receives ? target : undefined;
+    for (const node of root.context.calls || []) {
+      if (node.type !== 'call') continue;
+      if (['new', 'from', 'import'].some(key => Reflect.has(node.definition, key))) continue;
+      const target = flowOf(node.target);
+      if (!target) continue;
+      throw new Error(`Step ${node.indexKey} calls the flow ${target.name}, which waits for a message (receive: at step ${target.receives[0].indexKey}). A flow that receives is run, and never called by another flow: only the flow that was run can make its run wait. Call a flow that does not wait, or make ${target.name} the flow that is run.`);
+    }
+    for (const node of root.context.forms || []) {
+      const target = flowOf(node.target);
+      if (!target) continue;
+      throw new Error(`Step ${node.indexKey} shows the flow ${target.name} in a form, and it waits for a message (receive: at step ${target.receives[0].indexKey}). A flow that receives is run, and never shown or called by another flow.`);
+    }
   }
 
   /**
@@ -2231,6 +2309,7 @@ class Builder {
       case "parallel":
       case "signal":
       case "wait":
+      case "receive":
       case "modules":
       case "output":
       case "pipeline":

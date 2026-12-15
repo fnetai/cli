@@ -1,0 +1,43 @@
+{% import "src/default/types/block.js.njk" as block with context %}
+
+{% call block.header() %}
+{% endcall %}
+
+{% call block.definition() %}
+  {# RECEIVE (fnetai/cli#212): the run waits here for a message, or a time, in a host that keeps
+     runs that wait (an Atom: the-runs-that-wait.md). The leg returns what engine.wait gives
+     back, and keeps the place and the variables of the flow; the next leg begins at the step
+     after this one (see the flow). A host that keeps no runs has no engine.wait: the step
+     fails there, and never waits in the process instead. #}
+  const wait = engine?.wait;
+  if (typeof wait !== 'function')
+    throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " waits for a message, and this host keeps no runs (engine.wait is not there): the flow runs where runs are kept, as in an Atom.") | dump | safe }});
+
+  const asked = {};
+  {% if context.transform.receiveFor %}
+  const names = {{ context.transform.receiveFor | safe }};
+  if (names !== undefined && names !== null) asked.for = names;
+  {% endif %}
+  {% if context.transform.receiveUntil %}
+  {# A Date is written as toISOString writes it; text must be written so already (RN2). #}
+  let until = {{ context.transform.receiveUntil | safe }};
+  if (until instanceof Date) {
+    if (Number.isNaN(until.getTime())) throw new TypeError({{ ("receive: until of step " + name + " is a Date that is not a time (Invalid Date).") | dump | safe }});
+    until = until.toISOString();
+  }
+  else if (until !== undefined && until !== null && (typeof until !== 'string' || Number.isNaN(Date.parse(until)) || new Date(until).toISOString() !== until))
+    throw new TypeError({{ ("receive: until of step " + name + " is a Date, or a time as toISOString writes it (2026-12-14T12:00:00.000Z), not ") | dump | safe }} + JSON.stringify(until) + '.');
+  if (until !== undefined && until !== null) asked.until = until;
+  {% endif %}
+  {% if context.transform.receiveTell %}
+  const tell = {{ context.transform.receiveTell | safe }};
+  if (tell !== undefined) asked.tell = tell;
+  {% endif %}
+  {# The place to go on at and the variables of the flow, checked: JSON must write them. #}
+  asked.keep = flow.keepAt({{ indexKey | dump | safe }});
+
+  resolve({ type: 'return', value: wait(asked) });
+{% endcall %}
+
+{% call block.footer()%}
+{% endcall %}

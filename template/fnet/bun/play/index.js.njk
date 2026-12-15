@@ -57,6 +57,14 @@
 //     - call: order                            # a leg of a run that waits: the engine is given
 //       run: { leg: 2, kept: { item: tea }, message: { name: paid } }   # engine.thisRun, and a wait
 //     - returns: { wait: { for: [paid], keep: { item: tea } } }  # whose value is written plainly
+//     - continue: { message: { name: paid, data: { amount: 2.5 } } }  # the next leg of the last run:
+//                                              # the same flow and params, the leg one more, the
+//                                              # last wait's keep as kept, and this message (none:
+//                                              # the wait's until ended it). tell is answered on a
+//                                              # first leg only: on a later one it is dropped, and
+//                                              # the player says so in a note
+//     - continue: { message: { name: refunded }, refused: run.not_waiting }   # a message the wait
+//                                              # is not for: an Atom answers 409, and no leg begins
 //
 // entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
@@ -1054,6 +1062,14 @@ if (play.entry === 'host') {
     const size = Buffer.byteLength(text);
     if (size > most) throw new RangeError(`wait: ${what} is ${size} bytes written, and may be ${most} at most`);
   };
+  // The leg the last engine was given: tell answers the request of a first leg only (RN2).
+  let legNow = 1;
+  const notes = [];
+  // Waits until the last run has ended, and says the notes of its legs.
+  const settled = async () => {
+    await until(() => hasReturned || hasFailed);
+    for (const note of notes.splice(0)) console.log(`note    ${note}`);
+  };
   const standInWait = (asked) => {
     if (!isMap(asked)) throw new TypeError('wait is given { for, until, keep, tell }: an object');
     const other = Object.keys(asked).filter((key) => !['for', 'until', 'keep', 'tell'].includes(key));
@@ -1075,7 +1091,9 @@ if (play.entry === 'host') {
     if (names !== undefined) wait.for = names;
     if (asked.until !== undefined) wait.until = asked.until;
     if (asked.keep !== undefined) wait.keep = asked.keep;
-    if (asked.tell !== undefined) wait.tell = asked.tell;
+    // Only a first leg answers a request (RN2, RN4): a later leg's tell reaches nobody.
+    if (asked.tell !== undefined && legNow === 1) wait.tell = asked.tell;
+    else if (asked.tell !== undefined) notes.push(`tell is dropped: this is leg ${legNow}, and only a first leg answers a request (${JSON.stringify(asked.tell)} reaches nobody)`);
     const given = { wait };
     waits.add(given);
     return given;
@@ -1092,6 +1110,9 @@ if (play.entry === 'host') {
   // What a leg returned that looks like a wait and is not one.
   const lookalike = (value) => isMap(value) && 'wait' in value && !waits.has(value);
 
+  // The last run that was a leg, for continue:.
+  let last;
+
   // As an Atom does: a new engine for this one run, given a signal and the request it answers,
   // or, for a run fired by a time, the trigger and no request; and, for a leg, the run.
   const start = (name, params, asked, trigger, run) => {
@@ -1103,7 +1124,10 @@ if (play.entry === 'host') {
       legs += 1;
       context.run = { id: 'play-run-0000000000000', key: `play-key-${String(legs).padStart(13, '0')}`, leg: 1, again: 0, ...run };
       context.wait = standInWait;
+      legNow = context.run.leg;
     }
+    // What continue: needs to begin the next leg: the same flow, params and request or trigger.
+    last = run === undefined ? undefined : { name, params, asked, trigger, leg: context.run.leg };
     try {
       const engine = new Engine({ ...context, signal: new AbortController().signal });
       Promise.resolve(engine.flow(name).run(params))
@@ -1131,15 +1155,40 @@ if (play.entry === 'host') {
         start(step.call, step.with || {}, step.request, step.trigger, step.run);
         report(true, line);
       }
+    } else if ('continue' in step) {
+      // The next leg of the last run, as an Atom begins it when the message or the time comes
+      // (RN6, RN8): the last leg must have returned a wait that ends so.
+      const said = step.continue;
+      const line = `continue: ${JSON.stringify(said)}`;
+      if (!isMap(said) || Object.keys(said).some((key) => key !== 'message' && key !== 'refused')) { report(false, line, 'continue: says the message that ended the wait, { message: { name, data } }, or nothing ({}) where its until ended it; refused: run.not_waiting where an Atom refuses that message'); continue; }
+      if (said.refused !== undefined && (said.refused !== 'run.not_waiting' || said.message === undefined)) { report(false, line, 'continue: refused: is run.not_waiting, next to a message the wait is not for'); continue; }
+      await settled();
+      const wait = hasReturned && isMap(returned) && waits.has(returned) ? returned.wait : undefined;
+      const message = said.message;
+      // What an Atom answers 409 run.not_waiting for: a message the wait does not name (RN6).
+      const notWaiting = wait !== undefined && message !== undefined && isMap(message) && !(wait.for || []).includes(message.name);
+      if (last === undefined || wait === undefined) report(false, line, `the last run does not wait: ${hasFailed ? `it failed with ${JSON.stringify(failure?.message ?? String(failure))}` : `it returned ${JSON.stringify(returned)}`}${last === undefined ? ', and it was not a leg (run:)' : ''}`);
+      else if (message !== undefined && !(isMap(message) && typeof message.name === 'string' && NAME.test(message.name) && Object.keys(message).every((key) => key === 'name' || key === 'data'))) report(false, line, 'continue: message is { name, data }, its name 1 to 64 of a-z 0-9 . _ -');
+      // The message is expected to be refused: no leg begins, and the run still waits.
+      else if (said.refused !== undefined) report(notWaiting, notWaiting ? `${line}: refused, the run still waits` : line, `the wait is for ${JSON.stringify(wait.for || [])}: it takes ${message.name}, and a leg would begin (no leg was begun)`);
+      else if (notWaiting) report(false, line, `the wait is for ${JSON.stringify(wait.for || [])}: an Atom answers ${message.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
+      else if (message === undefined && wait.until === undefined) report(false, line, `the wait has no until, so only a message ends it: ${JSON.stringify(wait.for)}`);
+      else {
+        const run = { leg: last.leg + 1 };
+        if (wait.keep !== undefined) run.kept = wait.keep;
+        if (message !== undefined) run.message = message;
+        start(last.name, last.params, last.asked, last.trigger, run);
+        report(true, `${line}: leg ${run.leg} of ${last.name}`);
+      }
     } else if ('fails' in step) {
-      await until(() => hasFailed || hasReturned);
+      await settled();
       const said = failure?.message ?? String(failure);
       report(hasFailed && said === step.fails, `fails: ${JSON.stringify(step.fails)}`,
         hasFailed ? `it failed with: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
     } else if ('error' in step) {
       // What the error says of itself besides its message: the name it was given (not the plain
       // "Error"), its code, its status; what an Atom answers a refusal with. null: nothing.
-      await until(() => hasFailed || hasReturned);
+      await settled();
       const facts = {};
       if (failure !== null && typeof failure === 'object') {
         if (typeof failure.name === 'string' && failure.name && failure.name !== 'Error') facts.name = failure.name;
@@ -1150,7 +1199,7 @@ if (play.entry === 'host') {
       report(hasFailed && isDeepStrictEqual(said, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
         hasFailed ? `the error says of itself: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
     } else if (isValueStep(step)) {
-      await until(() => hasReturned || hasFailed);
+      await settled();
       if (hasReturned && lookalike(returned)) {
         report(false, valueLine(step), `the flow returned ${JSON.stringify(returned)}, which looks like a wait and is not one: engine.wait did not give it, and in an Atom the run would be over`);
         continue;
@@ -1158,7 +1207,7 @@ if (play.entry === 'host') {
       report(hasReturned && valueHolds(step, returned), valueLine(step),
         hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
     } else {
-      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with:, request: or trigger:, and run:), returns, includes, fails or error');
+      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with:, request: or trigger:, and run:), continue, returns, includes, fails or error');
     }
   }
 

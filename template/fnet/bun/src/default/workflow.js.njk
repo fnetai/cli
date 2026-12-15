@@ -13,6 +13,58 @@ import Object from "../core/object.js";
 const WAITS = Symbol.for('fnet.waits');
 const CALLED_BY = Symbol.for('fnet.calledBy');
 const RUNNING = Symbol.for('fnet.running');
+{%- if receives %}
+{# THE STEPS THAT RECEIVE (receive:, fnetai/cli#212). A step that receives makes the leg wait
+   in a host that keeps runs (an Atom), and keeps in what the run keeps the place to go on at
+   and the variables of the flow: { $flownet: { flow, step, at, fingerprint, variables } }. The
+   next leg of this flow begins at the step after it. The fingerprint is a digest of the flow as
+   it is written: a leg of another build does not guess where to go on. #}
+{% for step in receives %}{% if step.context.next and not step.context.next.definition.dynamic %}
+import R{{ loop.index }}_{{ step.context.next.codeKey }} from "./blocks/{{ step.context.next.codeKey }}.js";
+{% endif %}{% endfor %}
+{% for step in receiveDefines %}{% if not step.definition.dynamic %}
+import D_{{ step.codeKey }} from "./blocks/{{ step.codeKey }}.js";
+{% endif %}{% endfor %}
+const NAME = {{ name | dump | safe }};
+const FINGERPRINT = {{ fingerprint | dump | safe }};
+{# What a run keeps of one wait, at most (Atom's RN2). #}
+const KEEP_MOST = 256 * 1024;
+{# Each step that receives, by its path: the step the next leg begins at (null: the flow ends
+   there), the variable that gets the message, the block of that step, and the steps before it
+   whose functions (modules with export:) are defined again first. #}
+const RECEIVES = new Map([
+{% for step in receives %}  [{{ step.indexKey | dump | safe }}, { at: {{ (step.context.next.indexKey if step.context.next else null) | dump | safe }}, as: {{ (step.context.transform.receiveAs or null) | dump | safe }}, to: {% if step.context.next %}async () => {% if step.context.next.definition.dynamic %}(await import("./blocks/{{ step.context.next.codeKey }}.js")).default{% else %}R{{ loop.index }}_{{ step.context.next.codeKey }}{% endif %}{% else %}null{% endif %},
+    defines: [{% for one in step.defines %}async () => {% if one.definition.dynamic %}(await import("./blocks/{{ one.codeKey }}.js")).default{% else %}D_{{ one.codeKey }}{% endif %}, {% endfor %}] }],
+{% endfor %}]);
+const bytes = (text) => new TextEncoder().encode(text).length;
+{# What JSON cannot write as it is, by its path: a function, a class instance (a Date too), a
+   cycle, a number that is not finite. A key whose value is undefined is not written, as JSON
+   does; in a list it would be null, so there it is refused. #}
+function notJson(value, path, seen) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return undefined;
+  if (typeof value === 'number') return Number.isFinite(value) ? undefined : `${path} is ${value}, which JSON writes as null`;
+  if (typeof value === 'undefined') return `${path} is undefined, which JSON writes as null in a list`;
+  if (typeof value !== 'object') return `${path} is a ${typeof value}, which JSON cannot write`;
+  if (seen.includes(value)) return `${path} holds itself (a cycle), which JSON cannot write`;
+  if (Array.isArray(value)) {
+    seen.push(value);
+    for (let i = 0; i < value.length; i++) { const said = notJson(value[i], `${path}[${i}]`, seen); if (said) return said; }
+    seen.pop();
+    return undefined;
+  }
+  const proto = globalThis.Object.getPrototypeOf(value);
+  if (proto !== globalThis.Object.prototype && proto !== null)
+    return value instanceof Date ? `${path} is a Date (keep it as text: its toISOString())` : `${path} is an instance of ${proto?.constructor?.name || 'a class'}, which JSON writes as a plain object`;
+  seen.push(value);
+  for (const key of globalThis.Object.keys(value)) {
+    if (value[key] === undefined) continue;
+    const said = notJson(value[key], `${path}.${key}`, seen);
+    if (said) return said;
+  }
+  seen.pop();
+  return undefined;
+}
+{% endif %}
 
 export default class Workflow extends Object {
 
@@ -429,6 +481,65 @@ export default class Workflow extends Object {
   }
   {% endif %}
 
+
+  {%- if receives %}
+  {# What a step that receives keeps for the next leg: the place to go on at, and the variables
+     of the flow, which JSON must be able to write (a variable it cannot write fails the step and
+     is named; nothing is dropped). The params are not kept: every leg is given the run's. #}
+  keepAt(step) {
+    const place = RECEIVES.get(step);
+    const all = this.get();
+    const variables = {};
+    for (const name of globalThis.Object.keys(all)) {
+      if (name === '$params' || all[name] === undefined) continue;
+      const said = notJson(all[name], name, []);
+      if (said) throw new TypeError(`receive: step ${step} of the flow ${NAME} keeps the variables of the flow for the next leg, and the variable ${said}. Keep what JSON writes (text, numbers, true and false, null, lists and objects of these), or set the variable to undefined before the step.`);
+      variables[name] = all[name];
+    }
+    const keep = { $flownet: { flow: NAME, step, at: place.at, fingerprint: FINGERPRINT, variables } };
+    const size = bytes(JSON.stringify(keep));
+    if (size > KEEP_MOST) {
+      let largest, most = -1;
+      for (const name of globalThis.Object.keys(variables)) {
+        const one = bytes(JSON.stringify(variables[name]));
+        if (one > most) { most = one; largest = name; }
+      }
+      throw new RangeError(`receive: what step ${step} of the flow ${NAME} keeps for the next leg is ${size} bytes written, and an Atom keeps ${KEEP_MOST} (256 KiB) at most. The largest variable is ${largest} (${most} bytes): keep less in it, or set it to undefined before the step.`);
+    }
+    return keep;
+  }
+
+  {# A leg after a wait at a step that receives: the flow that was run finds the place in what
+     the run kept, and goes on there with the variables as they were and the message in the
+     variable of as: (null where a time ended the wait). The params are this leg's, the run's.
+     A run kept by another flow or another build of this one fails here: it does not jump to a
+     place it does not know. Nothing kept for this flow: the flow begins at its first step. #}
+  #cameBackAt() {
+    if (this[CALLED_BY] !== undefined) return undefined;
+    const kept = this.engine?.thisRun?.kept;
+    const place = kept !== null && typeof kept === 'object' ? kept.$flownet : undefined;
+    if (place === undefined) return undefined;
+    if (place === null || typeof place !== 'object' || place.flow !== NAME)
+      throw new Error(`receive: this leg goes on where the flow ${JSON.stringify(place?.flow)} waited, and the flow that is run is ${NAME}.`);
+    if (place.fingerprint !== FINGERPRINT)
+      throw new Error(`receive: the run waited in another build of the flow ${NAME} (its fingerprint differs: the flow is not written as it was), so where to go on is not known in this one.`);
+    const at = RECEIVES.get(place.step);
+    if (!at || at.at !== place.at)
+      throw new Error(`receive: the run waited at step ${place.step} of the flow ${NAME}, and this build has no such step to go on after.`);
+    const kept_ = place.variables;
+    if (kept_ === null || typeof kept_ !== 'object' || Array.isArray(kept_))
+      throw new Error(`receive: the run kept no variables of the flow ${NAME} for this leg.`);
+    const variables = this.get();
+    const hasParams = globalThis.Object.hasOwn(variables, '$params');
+    const params = variables.$params;
+    for (const key of Reflect.ownKeys(variables)) delete variables[key];
+    for (const key of globalThis.Object.keys(kept_)) if (key !== '__proto__') variables[key] = kept_[key];
+    if (hasParams) variables.$params = params;
+    if (at.as) variables[at.as] = this.engine.thisRun.message ?? null;
+    return at;
+  }
+  {% endif %}
+
   {# While it runs, a called flow is in the line of the flow that called it. #}
   async run(context) {
     this[CALLED_BY]?.[RUNNING]?.add(this);
@@ -454,7 +565,13 @@ export default class Workflow extends Object {
       await sleep({{context.transform.sleep | safe}});
     {% endif %}
 
-    await this.init(context);
+    await this.init(context);{% if receives %}
+
+    {# Where the leg before waited, when it did. #}
+    const place = this.#cameBackAt();
+    {# The step that received was the last: the flow is over. #}
+    if (place && !place.to) return;
+    {% endif %}
 
     {% if context.next %}
 
@@ -470,7 +587,9 @@ export default class Workflow extends Object {
       {# The steps of the flow are one list: the way back leads among them. #}
       const run={};
       {% endif %}
-      let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });
+      {% if receives %}if (place) for (const load of place.defines) { const Defines = await load(); await new Defines({ parent:this, engine:this.engine, flow:this, caller:c, definesOnly:true }).run(); }
+      const First = place ? await place.to() : {{context.next.codeKey}};
+      let current=new First({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });{% else %}let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });{% endif %}
       let currentArgs;
 
       do {

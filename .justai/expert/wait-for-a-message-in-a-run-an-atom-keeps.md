@@ -13,7 +13,8 @@ summary: |
   keeps between them what the flow asked. A step reads the run this leg is of as
   engine.thisRun ({ id, key, leg, again, kept, message }) and waits by returning what
   engine.wait({ for, until, keep, tell }) gave it. A node gets run and wait in its second
-  argument. In a play list of entry: host, run: on a call step plays a leg.
+  argument. In a play list of entry: host, run: on a call step plays a leg. The receive:
+  step keeps the place for the author (receive-a-message-at-a-step-of-a-run.md).
 
 queries:
   # Questions
@@ -88,7 +89,8 @@ order:
 - `for`: a name, or a list of one to eight: the messages that end the wait (`a-z 0-9 . _ -`).
 - `until`: a time, written as `Date.prototype.toISOString` writes one: when the wait ends by
   itself. Say `for`, `until`, or both.
-- `keep`: a JSON value, at most 256 KiB written: the next leg's `engine.thisRun.kept`.
+- `keep`: a JSON value, at most 256 KiB written: the next leg's `engine.thisRun.kept`. Its
+  key `$flownet` is Flownet's own (the place a `receive:` step keeps): a flow does not use it.
 - `tell`: a JSON value, at most 64 KiB: what the first leg's request is answered with beside
   the run (`202`). It is how a caller learns what it needs to send the message: the run's
   `id` and this wait's `key` (`engine.thisRun.key`; each leg has its own). A wait whose key
@@ -147,5 +149,20 @@ $play:
 `fnet-reference/fnet/host/03.yml` (`frun host-03`) is this example, with a wait that is refused
 and a run with no host to keep it.
 
-Since 1.49.0. A step that keeps the run's place by itself, without reading the leg, comes
-next (the `wait:` step that exists waits for a signal in one process, and stays so).
+## A step that keeps the place: receive:
+
+`receive:` (`receive-a-message-at-a-step-of-a-run.md`) does the above for the author: the step
+waits for a message or a time, keeps the place and the variables of the flow, and the next leg
+goes on at the step after it. The flow reads from top to bottom and nothing reads the leg:
+
+```yaml
+    - paid:
+        receive: { message: paid, tell: { run: e::engine.thisRun.id, key: e::engine.thisRun.key }, as: payment }
+    - receipt:
+        return: { paid: e::v.payment.data.amount }
+```
+
+`continue:` in a play list begins the next leg of the last run (`host/04.yml`). The `wait:`
+step that exists waits for a signal in one process, and stays so.
+
+Since 1.49.0.
