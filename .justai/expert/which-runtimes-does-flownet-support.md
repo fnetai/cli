@@ -10,7 +10,8 @@ tags:
 summary: |
   A node project runs on `bun` (the default), `node` (deprecated), `python` or `rust`. A flow
   project runs on `bun` (the default) or `node`. The runtime is chosen when the project is
-  created and is written in the project file.
+  created and is written in the project file. The node runtime is deprecated and goes away in
+  2.0; `fnode migrate` / `fnet migrate` move a project to bun (move-a-project-from-the-node-runtime-to-bun.md).
 
 queries:
   # Questions
@@ -19,6 +20,7 @@ queries:
   - "Does Flownet support Bun?"
   - "How do I choose the runtime of a Flownet project?"
   - "Where is the runtime of a project set?"
+  - "Is the node runtime deprecated?"
 
   # Noun/keyword phrases
   - "Flownet runtimes"
