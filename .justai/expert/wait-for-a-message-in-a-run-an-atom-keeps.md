@@ -70,10 +70,14 @@ order:
         if::e::engine.thisRun?.leg > 1:
           next: receipt
 
+    - kept-nowhere:
+        if::e::!engine.wait:
+          raise: This order waits to be paid, so it runs where runs are kept, as in an Atom.
+
     - take:
         assign:
           - price: "e::({ tea: 2.5, latte: 4.5 })[v.item]"
-        return: "e::engine.wait({ for: 'paid', keep: { item: v.item, price: v.price }, tell: { pay: v.price } })"
+        return: "e::engine.wait({ for: 'paid', keep: { item: v.item, price: v.price }, tell: { pay: v.price, run: engine.thisRun.id, key: engine.thisRun.key } })"
 
     - receipt:
         return:
@@ -86,7 +90,9 @@ order:
   itself. Say `for`, `until`, or both.
 - `keep`: a JSON value, at most 256 KiB written: the next leg's `engine.thisRun.kept`.
 - `tell`: a JSON value, at most 64 KiB: what the first leg's request is answered with beside
-  the run (`202`). It is how a caller learns the key it needs to send the message.
+  the run (`202`). It is how a caller learns what it needs to send the message: the run's
+  `id` and this wait's `key` (`engine.thisRun.key`; each leg has its own). A wait whose key
+  nobody was given cannot be ended by a message, only by its `until`.
 
 `engine.wait` throws, inside the flow, where it is given anything else.
 
@@ -104,8 +110,9 @@ A node with `features: host: true` gets the same two in its second argument, bes
 request and the trigger:
 
 ```js
-export default async (params, { run, wait }) => {
-  if (!run || run.leg === 1) return wait({ for: 'paid', keep: { item: params.item } });
+export default async (params, { run, wait } = {}) => {
+  if (!wait) throw new Error('This node waits, so it runs where runs are kept, as in an Atom.');
+  if (run.leg === 1) return wait({ for: 'paid', keep: { item: params.item }, tell: { run: run.id, key: run.key } });
   return { item: run.kept.item, paid: run.message.data.amount };
 };
 ```
@@ -119,6 +126,9 @@ The engine is given the run:
 
 It is also given a `wait` that stands in for Atom's: it refuses what Atom's refuses, and gives
 back the wait written plainly, `{ wait: { for, until, keep, tell } }`, so `returns:` can say it.
+A value that only looks like that, which `engine.wait` did not give, is not a wait: the step
+differs (in an Atom that run would be over). The stand-in takes a run to live 30 days, as an
+Atom does unless its settings say otherwise, and refuses an `until` after that.
 
 ```yaml
 $play:
@@ -127,7 +137,7 @@ $play:
     - call: order
       with: { item: tea }
       run: {}
-    - returns: { wait: { for: [paid], keep: { item: tea, price: 2.5 }, tell: { pay: 2.5 } } }
+    - includes: { wait: { for: [paid], keep: { item: tea, price: 2.5 } } }
     - call: order
       with: { item: tea }
       run: { leg: 2, kept: { item: tea, price: 2.5 }, message: { name: paid, data: { amount: 2.5 } } }
@@ -137,4 +147,5 @@ $play:
 `fnet-reference/fnet/host/03.yml` (`frun host-03`) is this example, with a wait that is refused
 and a run with no host to keep it.
 
-Since 1.49.0. The `wait:` step that keeps the place by itself comes next.
+Since 1.49.0. A step that keeps the run's place by itself, without reading the leg, comes
+next (the `wait:` step that exists waits for a signal in one process, and stays so).

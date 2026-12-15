@@ -42,7 +42,12 @@ $meta:
       kept and the message it says) and a wait that stands in for Atom's,
       refusing what Atom's refuses. What a leg returns to wait is written
       plainly, { wait: { for, until, keep, tell } }, so that returns:
-      says it.
+      says it; a value that only looks like that, which engine.wait did
+      not give, is not a wait, and the step differs.
+    - |
+      Who is to send the message needs the run's id and the key of the
+      wait: the first leg says them in tell, which the request that began
+      the run is answered with. Each leg has a key of its own.
 
 $play:
   entry: host
@@ -52,7 +57,8 @@ $play:
     - call: order
       with: { item: tea }
       run: {}
-    - returns: { wait: { for: [paid], keep: { item: tea, price: 2.5 }, tell: { pay: 2.5 } } }
+    # (includes: the key of the wait is made for each leg)
+    - includes: { wait: { for: [paid], keep: { item: tea, price: 2.5 }, tell: { pay: 2.5, run: play-run-0000000000000 } } }
     # Leg 2: the message paid ended the wait; the receipt is the run's value.
     - call: order
       with: { item: tea }
@@ -62,6 +68,10 @@ $play:
     - call: forever
       run: {}
     - fails: "wait is given for, until, or both"
+    # Where the host keeps no runs, the order says so.
+    - call: order
+      with: { item: tea }
+    - fails: This order waits to be paid, so it runs where runs are kept, as in an Atom.
     # Where the host keeps no runs, there is no run to read.
     - call: main
     - returns: { runs: false }
@@ -79,10 +89,16 @@ order:
         if::e::engine.thisRun?.leg > 1:
           next: receipt
 
+    - kept-nowhere:
+        if::e::!engine.wait:
+          raise: This order waits to be paid, so it runs where runs are kept, as in an Atom.
+
     - take:
         assign:
           - price: "e::({ tea: 2.5, latte: 4.5 })[v.item]"
-        return: "e::engine.wait({ for: 'paid', keep: { item: v.item, price: v.price }, tell: { pay: v.price } })"
+        # tell: what the request is answered with beside the run. The one who pays needs the
+        # run's id and the key of this wait to send the message paid (RN7).
+        return: "e::engine.wait({ for: 'paid', keep: { item: v.item, price: v.price }, tell: { pay: v.price, run: engine.thisRun.id, key: engine.thisRun.key } })"
 
     - receipt:
         return:

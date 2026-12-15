@@ -124,7 +124,7 @@ object the caller sent (`{}` for a `GET`).
 | Project | The file holds |
 | --- | --- |
 | a flow project | the engine of the library (`run-a-flow-of-a-package-from-a-program.md`), with every flow of the build inside the one file |
-| a node project | a small engine around the node's one function, as the flow `main`; the function is called `fn(params, { request, signal })` |
+| a node project | a small engine around the node's one function, as the flow `main`; the function is called `fn(params, { request, trigger, signal, run, wait })` |
 
 A name that is no flow fails at `flow(name)`, before anything runs:
 `No flow named "order" in cafe-counter. Its flows: main, quote, item.`
@@ -155,10 +155,6 @@ second argument.
 
 ## Run by a time: a trigger
 
-A run that has to wait (a payment, an approval) is made of legs that an Atom keeps: a step reads
-`engine.thisRun` and waits by returning `engine.wait(...)` (since 1.49.0,
-`wait-for-a-message-in-a-run-an-atom-keeps.md`).
-
 An Atom also runs a flow when a time is due, by a trigger (`contract/the-triggers.md` in
 `fnetai/atom`). Such a run has no request. The
 engine is given the trigger in its place, `{ id, name, due }`, `due` being the time that was
@@ -180,7 +176,7 @@ tidy:
 The params are the ones the trigger says. The trigger's `id` and its `due` name the firing,
 together (two triggers can be due at the same time), so a flow that must not do its work
 twice keeps both for what it has done, and compares. A function of a node gets the
-trigger in its second argument, `{ request, trigger, signal }`. A file built by 1.39.0 is
+trigger in its second argument, `{ request, trigger, signal, run, wait }`. A file built by 1.39.0 is
 fired as well; its flows cannot read the trigger.
 
 A trigger is an atom an administrator writes under the root `triggers` of the Atom, with the
@@ -198,7 +194,8 @@ curl -s -H "Authorization: Bearer $T" $O/api/v1/triggers/<id>/firing
 ```
 
 What a firing returns is thrown away, so a flow run by a time does its work and keeps what
-it has to say somewhere of its own. What the Atom keeps of the last firing is how it came:
+it has to say somewhere of its own; a firing whose leg waits becomes a run that waits (`came:
+"waiting"`, with the run's id), and what that run comes to is asked of the run. What the Atom keeps of the last firing is how it came:
 `returned`; `refused`, with the status and the name, for a `raise:` with one of the statuses
 an address passes on; `failed` for any other failure.
 
@@ -206,6 +203,13 @@ A flow an Atom runs by a time needs no `schedule:` step, and should have none: t
 a `schedule:` step lives in the process that runs the flow, which an Atom ends when nothing
 was asked of it for a while; a trigger is kept by the Atom. Working example:
 `fnet-reference/fnet/host/02.yml` (`frun host-02`).
+
+## A run that waits
+
+A run that has to wait (a payment, an approval) is made of legs that an Atom keeps: each leg
+runs the flow anew, a step reads the run as `engine.thisRun` and waits by returning
+`engine.wait({ for, until, keep, tell })`; a node gets `run` and `wait` in its second
+argument (since 1.49.0, `wait-for-a-message-in-a-run-an-atom-keeps.md`).
 
 ## Refusing a request
 
