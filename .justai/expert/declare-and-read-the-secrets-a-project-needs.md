@@ -164,6 +164,9 @@ there (a flow in an Atom sees none of its environment, runs with --no-env-file, 
   payment provider gave us" }`, each description as one line of plain text of 200 characters at
   most (a longer one ends with `...`). An Atom shows them to the administrator who binds a value
   of its vault to each name (Atom's VT5). `doc.secrets` stays as it was.
+- In an Atom, a secret's value is 1 to 32 KiB of text (32,768 bytes of UTF-8), and a leg reads
+  at most 64 times (Atom's vault, fnetai/atom#90). A longer key belongs in a file the secret
+  points to.
 
 ## The guards, and what they do not cover
 
