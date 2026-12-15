@@ -33,6 +33,13 @@
   const tell = {{ context.transform.receiveTell | safe }};
   if (tell !== undefined) asked.tell = tell;
   {% endif %}
+  {% if context.transform.receiveAsk %}
+  {# ASK (fnetai/cli#218): a person is asked to answer (Atom's ask, the-asks.md AS1); the wait
+     checks it whole. Without message:, its answers are what the run waits for (Atom takes for
+     from them). #}
+  const ask = {{ context.transform.receiveAsk | safe }};
+  if (ask !== undefined) asked.ask = ask;
+  {% endif %}
   {# The place to go on at and the variables of the flow, checked: JSON must write them. #}
   asked.keep = flow.keepAt({{ indexKey | dump | safe }});
 

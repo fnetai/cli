@@ -1,0 +1,210 @@
+$meta:
+  subject: host
+  tags:
+    - host
+    - atom
+    - run
+    - receive
+    - ask
+    - approval
+    - person
+    - form
+    - bpmn
+  queries:
+    - "How does a flow ask a person to approve in an Atom?"
+    - "How does a run wait for a person to answer?"
+    - "What is receive with ask?"
+    - "How does a flow know a person answered and not a system?"
+    - "How do I give an approval a form and a reject without one?"
+    - "How do I play a person's answer to an ask?"
+    - "Why is an answer refused with ask.invalid?"
+  notes:
+    - |
+      receive: with ask: waits for a person: the run waits at the step until
+      someone of the role ask.of answers in the Atom (its shell, or POST
+      /api/v1/runs/<id>/answer). say is what the person is asked; form the
+      fields they fill in (MCP elicitation's flat schema: strings, numbers,
+      integers, booleans); answers the buttons they choose from. form: false
+      on an answer (reject) lets the person choose it without the form.
+      Without message:, the answers are what the run waits for (an Atom
+      takes them so). The step is BPMN's User Task, named by say.
+    - |
+      as: gets { name, data, by, asked: true } when a person answered: by is
+      who, as the Atom's session says, and data has passed the form. A keyed
+      message (POST /message, with the wait's key) ends the wait too, and
+      gives { name, data } without asked and by; a time that runs out gives
+      null. So the next step checks v.decision?.asked === true before it
+      takes a person's word: here, an approve that a system sent is not an
+      approval.
+    - |
+      leave waits for approve, reject and cancelled, and asks the manager
+      for approve or reject only: cancelled ends the wait by a keyed message
+      alone (the employee withdraws the request), and an answer named
+      cancelled is refused (409 run.not_waiting).
+    - |
+      The player checks an ask as Atom's wait() does (AS1, AS2): asks-wrong
+      asks for a field with writeOnly, and fails the leg with what is wrong.
+      In a play list, continue: { answer: { name, data, by } } answers it as
+      a person would (by: user/play when it is not said); data the form
+      refuses is refused: ask.invalid, with the issues an Atom gives.
+
+$play:
+  entry: host
+  steps:
+    - flows: [main, leave, asks-wrong]
+
+    # Leg 1: finance is asked to approve an expense; the run waits for an answer, for a week at most.
+    - call: main
+      with: { amount: 120, item: Train tickets }
+      run: {}
+    - includes:
+        wait:
+          for: [approve, reject]
+          ask:
+            of: [finance]
+            say: Approve this expense?
+            form:
+              properties:
+                category: { type: string, enum: [travel, meals, equipment] }
+                refund: { type: number, minimum: 0, default: 120 }
+                receipt: { type: boolean }
+              required: [category, refund]
+            answers:
+              - { name: approve, label: Approve }
+              - { name: reject, label: Reject, form: false }
+          keep: { $flownet: { flow: main, step: /main/approval, at: /main/expired, variables: { amount: 120, item: Train tickets } } }
+    # A name the ask does not take: an Atom answers 409 run.not_waiting, and the run still waits.
+    - continue: { answer: { name: escalate }, refused: run.not_waiting }
+    # Data the form refuses: an Atom answers 422 ask.invalid with what is wrong, and the run still waits.
+    - continue:
+        answer: { name: approve, data: { category: food, refund: -5, note: hi } }
+        refused: ask.invalid
+        issues: [{ path: "", code: unknown }, { path: category, code: enum }, { path: refund, code: minimum }]
+    - continue: { answer: { name: approve, data: { refund: 120 } }, refused: ask.invalid, issues: [{ path: category, code: required }] }
+    # A reject takes no form, so it takes no data either.
+    - continue: { answer: { name: reject, data: {} }, refused: ask.invalid, issues: [{ path: "", code: unexpected }] }
+    # Leg 2: Ada approves, with the form filled in.
+    - continue: { answer: { name: approve, data: { category: travel, refund: 120, receipt: true }, by: user/ada } }
+    - returns: { approved: true, by: user/ada, category: travel, refund: 120 }
+
+    # A reject: no form, no data; by is user/play where the list does not say who.
+    - call: main
+      with: { amount: 80, item: Lunch }
+      run: {}
+    - continue: { answer: { name: reject } }
+    - returns: { approved: false, by: user/play }
+
+    # A keyed message ends the wait too, without asked and by: a system said approve, not a person.
+    - call: main
+      with: { amount: 40, item: Books }
+      run: {}
+    - continue: { message: { name: approve } }
+    - returns: { approved: false, said: approve, asked: false }
+
+    # Nobody answered within the week: the time ended the wait, and as: is null.
+    - call: main
+      with: { amount: 40, item: Books }
+      run: {}
+    - continue: {}
+    - returns: { approved: false, expired: true }
+
+    # message: and answers: together: the answers are among the names; cancelled is a keyed message alone.
+    - call: leave
+      with: { days: 3 }
+      run: {}
+    - includes:
+        wait:
+          for: [approve, reject, cancelled]
+          ask: { of: [manager, hr], say: Approve three days of leave?, answers: [{ name: approve, label: Approve }, { name: reject, label: Reject }] }
+    - continue: { answer: { name: cancelled }, refused: run.not_waiting }
+    - continue: { message: { name: cancelled } }
+    - returns: { leave: cancelled, asked: false }
+    - call: leave
+      with: { days: 3 }
+      run: {}
+    - continue: { answer: { name: approve, by: user/grace } }
+    - returns: { leave: approve, asked: true }
+
+    # An ask that asks for a secret (writeOnly): the wait refuses it, as Atom's does.
+    - call: asks-wrong
+      run: {}
+    - fails: "wait: ask.form.properties.pin says writeOnly: a string field takes type, title, description, default, minLength, maxLength, format (enum or oneOf, or minLength, maxLength and format: one way, not both). A form never asks for a secret (no writeOnly, no password, no pattern)"
+
+main:
+  params:
+    - amount: 0
+    - item: ""
+  steps:
+    # The first leg ends here: finance answers in the Atom. Without message:, approve and reject
+    # are what the run waits for.
+    - approval:
+        receive:
+          ask:
+            of: finance
+            say: Approve this expense?
+            form:
+              type: object
+              properties:
+                category: { type: string, title: Category, enum: [travel, meals, equipment] }
+                refund: { type: number, title: Refund in EUR, minimum: 0, default: v::amount }
+                receipt: { type: boolean, title: A receipt is attached }
+              required: [category, refund]
+            answers:
+              - { name: approve, label: Approve }
+              - { name: reject, label: Reject, form: false }
+          until: e::new Date(Date.now() + 7 * 24 * 3600 * 1000)
+          as: decision
+
+    - expired:
+        if::e::v.decision === null:
+          return: { approved: false, expired: true }
+
+    # A keyed message is not a person's word: only an answer has asked: true (and by).
+    - asked:
+        if::e::v.decision?.asked !== true:
+          return: { approved: false, said: e::v.decision.name, asked: false }
+
+    - rejected:
+        if::e::v.decision.name === 'reject':
+          return: { approved: false, by: e::v.decision.by }
+
+    - pay:
+        return:
+          approved: true
+          by: e::v.decision.by
+          category: e::v.decision.data.category
+          refund: e::v.decision.data.refund
+
+leave:
+  params:
+    - days: 1
+  steps:
+    - approval:
+        receive:
+          message: [approve, reject, cancelled]
+          ask:
+            of: [manager, hr]
+            say: Approve three days of leave?
+            answers:
+              - { name: approve, label: Approve }
+              - { name: reject, label: Reject }
+          as: decision
+
+    - answered:
+        return:
+          leave: e::v.decision.name
+          asked: e::v.decision.asked === true
+
+asks-wrong:
+  steps:
+    - approval:
+        receive:
+          ask:
+            of: finance
+            say: Your card PIN, please
+            form:
+              type: object
+              properties:
+                pin: { type: string, writeOnly: true }
+            answers:
+              - { name: send, label: Send }

@@ -65,6 +65,16 @@
 //                                              # the player says so in a note
 //     - continue: { message: { name: refunded }, refused: run.not_waiting }   # a message the wait
 //                                              # is not for: an Atom answers 409, and no leg begins
+//     - continue: { answer: { name: approve, data: { amount: 120 }, by: user/ada } }   # a person
+//                                              # answers the wait's ask (by: user/play when not
+//                                              # said): the next leg's message is { name, data,
+//                                              # by, asked: true }; the data is checked against
+//                                              # the ask's form as an Atom checks it
+//     - continue: { answer: { name: approve, data: { amount: -1 } }, refused: ask.invalid,
+//                   issues: [{ path: amount, code: minimum }] }   # the form refuses the data: an
+//                                              # Atom answers 422, and no leg begins (issues:
+//                                              # optional); refused: run.not_waiting where the
+//                                              # ask does not take that name
 //
 // entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
 // the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
@@ -1105,11 +1115,185 @@ if (play.entry === 'host') {
     await until(() => hasReturned || hasFailed);
     for (const note of notes.splice(0)) console.log(`note    ${note}`);
   };
+  // ASK (fnetai/cli#218): a wait may ask a person (Atom's the-asks.md, AS1 and AS2). The
+  // stand-in checks the ask as Atom's wait() does, so that a mistake shows here and not first in
+  // an Atom, and a play list answers it as a person would (continue: { answer }), its data
+  // checked against the form as Atom checks it (AS8).
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+  const BIDI = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\ufeff]/;
+  const PROPERTY = /^[A-Za-z0-9._-]{1,64}$/;
+  const RESERVED = ['__proto__', 'constructor', 'prototype'];
+  const FORMATS = ['email', 'uri', 'date', 'date-time'];
+  const STRING_MOST = 4096;
+  const PLAIN = 'plain text: not empty, with no line break, tab, control or direction character';
+  const points = (text) => [...text].length;
+  // AS1's plain text: what a person is shown.
+  const plain = (value, most, bytes) => typeof value === 'string' && value.trim().length > 0 && value.isWellFormed()
+    && !CONTROL.test(value) && !BIDI.test(value) && points(value) <= most && (bytes === undefined || Buffer.byteLength(value) <= bytes);
+  const onlyKeys = (map, keys) => Object.keys(map).filter((key) => !keys.includes(key));
+  // A role, or a user or group an administrator lets a flow name directly (AS3).
+  const target = (one) => {
+    if (typeof one !== 'string') return false;
+    if (!one.includes(':') && !one.includes('/')) return NAME.test(one) && !RESERVED.includes(one);
+    const match = /^(user|group):(.+)$/.exec(one);
+    if (!match || !match[2].isWellFormed() || CONTROL.test(match[2]) || Buffer.byteLength(match[2]) > 255) return false;
+    return one !== 'user:user/guest' && one !== 'group:group/unauthenticated';
+  };
+  const realDate = (year, month, day) => {
+    if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  };
+  const FORMAT_OF = {
+    email: (text) => {
+      const at = text.indexOf('@');
+      if (text.length > 254 || at <= 0 || at !== text.lastIndexOf('@')) return false;
+      const local = text.slice(0, at);
+      const labels = text.slice(at + 1).split('.');
+      if (local.length > 64 || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+      if (text.length - at - 1 > 253 || labels.length < 2) return false;
+      return labels.every((label) => label.length >= 1 && label.length <= 63 && /^[A-Za-z0-9-]+$/.test(label) && !label.startsWith('-') && !label.endsWith('-'));
+    },
+    uri: (text) => {
+      if (text.length === 0 || /[\u0000-\u0020\u007f-\u009f\s]/.test(text)) return false;
+      try { return !['javascript:', 'data:', 'vbscript:'].includes(new URL(text).protocol.toLowerCase()); } catch { return false; }
+    },
+    date: (text) => {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+      return !!match && realDate(Number(match[1]), Number(match[2]), Number(match[3]));
+    },
+    'date-time': (text) => {
+      const match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/.exec(text);
+      if (!match || !realDate(Number(match[1]), Number(match[2]), Number(match[3]))) return false;
+      if (Number(match[4]) > 23 || Number(match[5]) > 59 || Number(match[6]) > 59) return false;
+      return match[7] === undefined || (Number(match[8]) <= 23 && Number(match[9]) <= 59);
+    },
+  };
+  // What is wrong with a value of a field, as AS8 names it; null: nothing.
+  const valueIssue = (field, value) => {
+    if (field.type === 'boolean') return typeof value === 'boolean' ? null : 'type';
+    if (field.type === 'number' || field.type === 'integer') {
+      if (typeof value !== 'number' || !Number.isFinite(value) || (field.type === 'integer' && !Number.isSafeInteger(value))) return 'type';
+      if (field.minimum !== undefined && value < field.minimum) return 'minimum';
+      if (field.maximum !== undefined && value > field.maximum) return 'maximum';
+      return null;
+    }
+    if (typeof value !== 'string' || !value.isWellFormed()) return 'type';
+    if (field.enum !== undefined) return field.enum.includes(value) ? null : 'enum';
+    if (field.oneOf !== undefined) return field.oneOf.some((one) => one.const === value) ? null : 'enum';
+    if (field.minLength !== undefined && points(value) < field.minLength) return 'minLength';
+    if (points(value) > (field.maxLength ?? STRING_MOST)) return 'maxLength';
+    if (field.format !== undefined && !FORMAT_OF[field.format](value)) return 'format';
+    return null;
+  };
+  // What is wrong with one field of a form (AS2): a text, or null.
+  const fieldProblem = (field) => {
+    if (!isMap(field)) return 'is a map, such as { type: string, title: Reason }';
+    const { type } = field;
+    if (!['string', 'number', 'integer', 'boolean'].includes(type)) return `has type ${JSON.stringify(type)}: a field is a string, a number, an integer or a boolean (a form is flat: no object, list or null)`;
+    const allowed = ['type', 'title', 'description', 'default'];
+    if (type === 'number' || type === 'integer') allowed.push('minimum', 'maximum');
+    if (type === 'string') allowed.push(...(field.enum !== undefined ? ['enum', 'enumNames'] : field.oneOf !== undefined ? ['oneOf'] : ['minLength', 'maxLength', 'format']));
+    const other = onlyKeys(field, allowed);
+    if (other.length > 0) return `says ${other.join(', ')}: a ${type} field takes ${allowed.join(', ')}${type === 'string' ? ' (enum or oneOf, or minLength, maxLength and format: one way, not both)' : ''}. A form never asks for a secret (no writeOnly, no password, no pattern)`;
+    if (field.title !== undefined && !plain(field.title, 100)) return `has a title that is not ${PLAIN}, of 1 to 100 characters`;
+    if (field.description !== undefined && !plain(field.description, 300)) return `has a description that is not ${PLAIN}, of 1 to 300 characters`;
+    if (type === 'number' || type === 'integer') {
+      const number = (one) => typeof one === 'number' && Number.isFinite(one) && (type === 'number' || Number.isSafeInteger(one));
+      if ((field.minimum !== undefined && !number(field.minimum)) || (field.maximum !== undefined && !number(field.maximum)) || (field.minimum !== undefined && field.maximum !== undefined && field.minimum > field.maximum))
+        return `has a minimum or a maximum that is not a${type === 'integer' ? ' whole' : ''} number, or a minimum above its maximum`;
+    }
+    if (type === 'string' && field.enum !== undefined) {
+      if (!Array.isArray(field.enum) || field.enum.length < 1 || field.enum.length > 64 || !field.enum.every((one) => plain(one, 200)) || new Set(field.enum).size !== field.enum.length)
+        return `has an enum that is not a list of 1 to 64 choices, each once, each ${PLAIN}`;
+      if (field.enumNames !== undefined && (!Array.isArray(field.enumNames) || field.enumNames.length !== field.enum.length || !field.enumNames.every((one) => plain(one, 100))))
+        return 'has enumNames that are not one name for each choice of its enum, each plain text of 1 to 100 characters';
+    }
+    if (type === 'string' && field.oneOf !== undefined) {
+      const consts = Array.isArray(field.oneOf) ? field.oneOf.map((one) => one?.const) : [];
+      if (!Array.isArray(field.oneOf) || field.oneOf.length < 1 || field.oneOf.length > 64 || !field.oneOf.every((one) => isMap(one) && onlyKeys(one, ['const', 'title']).length === 0 && plain(one.const, 200) && plain(one.title, 100)) || new Set(consts).size !== consts.length)
+        return 'has a oneOf that is not a list of 1 to 64 choices { const, title }, each const once';
+    }
+    if (type === 'string' && field.enum === undefined && field.oneOf === undefined) {
+      if (field.minLength !== undefined && !(Number.isInteger(field.minLength) && field.minLength >= 0 && field.minLength <= STRING_MOST)) return `has a minLength that is not a whole number from 0 to ${STRING_MOST}`;
+      if (field.maxLength !== undefined && !(Number.isInteger(field.maxLength) && field.maxLength >= 1 && field.maxLength <= STRING_MOST)) return `has a maxLength that is not a whole number from 1 to ${STRING_MOST}`;
+      if (field.minLength !== undefined && field.maxLength !== undefined && field.minLength > field.maxLength) return 'has a minLength above its maxLength';
+      if (field.format !== undefined && !FORMATS.includes(field.format)) return `has format ${JSON.stringify(field.format)}: a format is one of ${FORMATS.join(', ')}`;
+    }
+    if (field.default !== undefined && valueIssue(field, field.default) !== null) return `has a default its own field would refuse (${valueIssue(field, field.default)})`;
+    return null;
+  };
+  // What is wrong with an ask (AS1, AS2), given the names the wait is for: a text, or null.
+  const askProblem = (ask, names) => {
+    if (!isMap(ask)) return 'ask is { of, say, form, answers, about }: an object';
+    const other = onlyKeys(ask, ['of', 'say', 'form', 'answers', 'about']);
+    if (other.length > 0) return `ask takes of, say, form, answers and about, not ${other.join(', ')}`;
+    const of = typeof ask.of === 'string' ? [ask.of] : ask.of;
+    if (!Array.isArray(of) || of.length < 1 || of.length > 16 || new Set(of).size !== of.length || !of.every(target))
+      return 'ask.of is who answers: a role (1 to 64 of a-z 0-9 . _ -, such as finance), or a list of 1 to 16, each once; user:<id> and group:<id> only where an administrator lets the flow name them';
+    if (!plain(ask.say, 200, 800)) return `ask.say is what the person is asked: ${PLAIN}, of 1 to 200 characters`;
+    if (ask.about !== undefined && !(typeof ask.about === 'string' && ask.about.length > 0 && ask.about.isWellFormed() && !CONTROL.test(ask.about) && !ask.about.includes('/') && Buffer.byteLength(ask.about) <= 255))
+      return 'ask.about is the id of an atom the ask is about: 1 to 255 bytes of text, with no / and no control character';
+    if (ask.form !== undefined) {
+      const form = ask.form;
+      if (!isMap(form)) return 'ask.form is a flat form: { type: object, properties, required }';
+      const more = onlyKeys(form, ['type', 'properties', 'required', 'additionalProperties']);
+      if (more.length > 0) return `ask.form takes type, properties, required and additionalProperties: false, not ${more.join(', ')}`;
+      if (form.type !== 'object') return 'ask.form has type: object';
+      if (form.additionalProperties !== undefined && form.additionalProperties !== false) return 'ask.form takes additionalProperties: false only: an answer never holds a field the form does not have';
+      if (!isMap(form.properties) || Object.keys(form.properties).length < 1 || Object.keys(form.properties).length > 32) return 'ask.form.properties holds the fields of the form: 1 to 32';
+      for (const [name, field] of Object.entries(form.properties)) {
+        if (!PROPERTY.test(name) || RESERVED.includes(name)) return `ask.form.properties has a field named ${JSON.stringify(name)}: a name is 1 to 64 of A-Z a-z 0-9 . _ -`;
+        const problem = fieldProblem(field);
+        if (problem) return `ask.form.properties.${name} ${problem}`;
+      }
+      if (form.required !== undefined && (!Array.isArray(form.required) || new Set(form.required).size !== form.required.length || !form.required.every((one) => typeof one === 'string' && Object.hasOwn(form.properties, one))))
+        return 'ask.form.required is a list of the names of its fields, each once';
+      if (Buffer.byteLength(JSON.stringify(form)) > 16 * 1024) return 'ask.form is 16 KiB at most, written as JSON';
+    }
+    if (ask.answers !== undefined) {
+      const { answers } = ask;
+      if (!Array.isArray(answers) || answers.length < 1 || answers.length > 8) return 'ask.answers is a list of 1 to 8 answers, each { name, label }';
+      for (const answer of answers) {
+        if (!isMap(answer) || onlyKeys(answer, ['name', 'label', 'form']).length > 0) return 'an answer of ask.answers is { name, label, form }';
+        if (typeof answer.name !== 'string' || !NAME.test(answer.name)) return `ask.answers has the name ${JSON.stringify(answer.name)}: a name is 1 to 64 of a-z 0-9 . _ -`;
+        if (!plain(answer.label, 64)) return `ask.answers: the label of ${answer.name} is what its button says: ${PLAIN}, of 1 to 64 characters`;
+        if (answer.form !== undefined && (answer.form !== false || ask.form === undefined)) return `ask.answers: form on ${answer.name} is only false, where the ask has a form: that answer takes no form (a reject)`;
+      }
+      if (new Set(answers.map((one) => one.name)).size !== answers.length) return 'ask.answers names each answer once';
+      if (names !== undefined) {
+        const outside = answers.filter((one) => !names.includes(one.name)).map((one) => one.name);
+        if (outside.length > 0) return `ask.answers has ${outside.join(', ')}, which the wait is not for (for: ${JSON.stringify(names)}): an answer ends the wait with its name`;
+      }
+    } else if (names === undefined) return 'an ask is answered with a name: give for, or ask.answers (a wait for a time alone asks nobody)';
+    if (Buffer.byteLength(JSON.stringify(ask)) > 32 * 1024) return 'ask is 32 KiB at most, written as JSON';
+    return null;
+  };
+  // The ask as Atom keeps it: of as a list, and nothing that says undefined.
+  const plainAsk = (ask) => JSON.parse(JSON.stringify({ ...ask, of: typeof ask.of === 'string' ? [ask.of] : ask.of }));
+  // The names a person may answer with (AS1): the answers, or else every name the wait is for.
+  const answerable = (wait) => (wait.ask === undefined ? [] : (wait.ask.answers ? wait.ask.answers.map((one) => one.name) : (wait.for || [])));
+  // What is wrong with the data of an answer (AS8): the issues, at most 64; none: [].
+  const answerIssues = (ask, name, data) => {
+    const chosen = ask.answers?.find((one) => one.name === name);
+    if (ask.form === undefined || chosen?.form === false) return data === undefined ? [] : [{ path: '', code: 'unexpected' }];
+    if (!isMap(data)) return [{ path: '', code: 'type' }];
+    const issues = [];
+    for (const key of Object.keys(data)) if (!Object.hasOwn(ask.form.properties, key)) issues.push({ path: '', code: 'unknown' });
+    for (const key of ask.form.required || []) if (!Object.hasOwn(data, key)) issues.push({ path: key, code: 'required' });
+    for (const [key, field] of Object.entries(ask.form.properties)) {
+      if (!Object.hasOwn(data, key)) continue;
+      const code = valueIssue(field, data[key]);
+      if (code !== null) issues.push({ path: key, code });
+    }
+    return issues.slice(0, 64);
+  };
   const standInWait = (asked) => {
     if (!isMap(asked)) throw new TypeError('wait is given { for, until, keep, tell }: an object');
-    const other = Object.keys(asked).filter((key) => !['for', 'until', 'keep', 'tell'].includes(key));
-    if (other.length > 0) throw new TypeError(`wait is given for, until, keep and tell, not ${other.join(', ')}`);
-    const names = asked.for === undefined ? undefined : (Array.isArray(asked.for) ? asked.for : [asked.for]);
+    const other = Object.keys(asked).filter((key) => !['for', 'until', 'keep', 'tell', 'ask'].includes(key));
+    if (other.length > 0) throw new TypeError(`wait is given for, until, keep, tell and ask, not ${other.join(', ')}`);
+    let names = asked.for === undefined ? undefined : (Array.isArray(asked.for) ? asked.for : [asked.for]);
     if (names !== undefined && (names.length < 1 || names.length > 8 || new Set(names).size !== names.length || !names.every((n) => typeof n === 'string' && NAME.test(n)))) {
       throw new TypeError('wait: for is a name, or a list of one to eight names, each once: 1 to 64 of a-z 0-9 . _ -');
     }
@@ -1118,6 +1302,12 @@ if (play.entry === 'host') {
     }
     if (asked.until !== undefined && Date.parse(asked.until) > Date.now() + RUN_DAYS * 24 * 3600 * 1000) {
       throw new RangeError(`wait: until is after the run's end: a run lives ${RUN_DAYS} days unless the Atom says otherwise`);
+    }
+    if (asked.ask !== undefined) {
+      const problem = askProblem(asked.ask, names);
+      if (problem) throw new TypeError(`wait: ${problem}`);
+      // Without for, the answers are what the wait is for, as Atom takes them (AS1).
+      if (names === undefined) names = asked.ask.answers.map((one) => one.name);
     }
     if (names === undefined && asked.until === undefined) throw new TypeError('wait is given for, until, or both');
     if (asked.keep !== undefined) json(asked.keep, 'keep', 256 * 1024);
@@ -1129,6 +1319,7 @@ if (play.entry === 'host') {
     // Only a first leg answers a request (RN2, RN4): a later leg's tell reaches nobody.
     if (asked.tell !== undefined && legNow === 1) wait.tell = asked.tell;
     else if (asked.tell !== undefined) notes.push(`tell is dropped: this is leg ${legNow}, and only a first leg answers a request (${JSON.stringify(asked.tell)} reaches nobody)`);
+    if (asked.ask !== undefined) wait.ask = plainAsk(asked.ask);
     const given = { wait };
     waits.add(given);
     return given;
@@ -1194,28 +1385,49 @@ if (play.entry === 'host') {
       }
     } else if ('continue' in step) {
       // The next leg of the last run, as an Atom begins it when the message or the time comes
-      // (RN6, RN8): the last leg must have returned a wait that ends so.
+      // (RN6, RN8), or when a person answers its ask (AS7): the last leg must have returned a
+      // wait that ends so.
       const said = step.continue;
       const line = `continue: ${JSON.stringify(said)}`;
-      if (!isMap(said) || Object.keys(said).some((key) => key !== 'message' && key !== 'refused')) { report(false, line, 'continue: says the message that ended the wait, { message: { name, data } }, or nothing ({}) where its until ended it; refused: run.not_waiting where an Atom refuses that message'); continue; }
-      if (said.refused !== undefined && (said.refused !== 'run.not_waiting' || said.message === undefined)) { report(false, line, 'continue: refused: is run.not_waiting, next to a message the wait is not for'); continue; }
+      if (!isMap(said) || Object.keys(said).some((key) => !['message', 'answer', 'refused', 'issues'].includes(key))) { report(false, line, 'continue: says the message that ended the wait, { message: { name, data } }, the answer of a person to its ask, { answer: { name, data, by } }, or nothing ({}) where its until ended it; refused: run.not_waiting or ask.invalid where an Atom refuses it'); continue; }
+      if (said.message !== undefined && said.answer !== undefined) { report(false, line, 'continue: says a message or an answer, not both'); continue; }
+      if (said.refused !== undefined && !((said.refused === 'run.not_waiting' && (said.message !== undefined || said.answer !== undefined)) || (said.refused === 'ask.invalid' && said.answer !== undefined))) { report(false, line, 'continue: refused: is run.not_waiting, next to a message or an answer the wait does not take, or ask.invalid, next to an answer whose data the form refuses'); continue; }
+      if (said.issues !== undefined && (said.refused !== 'ask.invalid' || !Array.isArray(said.issues))) { report(false, line, 'continue: issues: is the list of what the form refuses, [{ path, code }], next to refused: ask.invalid'); continue; }
       await settled();
       const wait = hasReturned && isMap(returned) && waits.has(returned) ? returned.wait : undefined;
       const message = said.message;
-      // What an Atom answers 409 run.not_waiting for: a message the wait does not name (RN6).
-      const notWaiting = wait !== undefined && message !== undefined && isMap(message) && !(wait.for || []).includes(message.name);
+      const answer = said.answer;
+      // What an Atom answers 409 run.not_waiting for: a message the wait does not name (RN6), an
+      // answer to a wait that asks nobody, or with a name the ask does not take (AS7).
+      const notWaiting = wait !== undefined && ((message !== undefined && isMap(message) && !(wait.for || []).includes(message.name))
+        || (answer !== undefined && isMap(answer) && !answerable(wait).includes(answer.name)));
       if (last === undefined || wait === undefined) report(false, line, `the last run does not wait: ${hasFailed ? `it failed with ${JSON.stringify(failure?.message ?? String(failure))}` : `it returned ${JSON.stringify(returned)}`}${last === undefined ? ', and it was not a leg (run:)' : ''}`);
       else if (message !== undefined && !(isMap(message) && typeof message.name === 'string' && NAME.test(message.name) && Object.keys(message).every((key) => key === 'name' || key === 'data'))) report(false, line, 'continue: message is { name, data }, its name 1 to 64 of a-z 0-9 . _ -');
-      // The message is expected to be refused: no leg begins, and the run still waits.
-      else if (said.refused !== undefined) report(notWaiting, notWaiting ? `${line}: refused, the run still waits` : line, `the wait is for ${JSON.stringify(wait.for || [])}: it takes ${message.name}, and a leg would begin (no leg was begun)`);
+      else if (answer !== undefined && !(isMap(answer) && typeof answer.name === 'string' && NAME.test(answer.name) && Object.keys(answer).every((key) => ['name', 'data', 'by'].includes(key)) && (answer.by === undefined || (typeof answer.by === 'string' && answer.by.length > 0)))) report(false, line, 'continue: answer is { name, data, by }: the name of the answer (1 to 64 of a-z 0-9 . _ -), the data of its form, and who answered (by, user/play when it is not said)');
+      // Refused as expected: no leg begins, and the run still waits.
+      else if (said.refused === 'run.not_waiting') report(notWaiting, notWaiting ? `${line}: refused, the run still waits` : line, answer !== undefined ? `the ask takes ${JSON.stringify(answerable(wait))}: it takes ${answer.name}, and a leg would begin (no leg was begun)` : `the wait is for ${JSON.stringify(wait.for || [])}: it takes ${message.name}, and a leg would begin (no leg was begun)`);
+      else if (notWaiting && answer !== undefined) report(false, line, wait.ask === undefined ? `the wait asks nobody: an Atom answers an answer with 409 run.not_waiting, and only a message ends it (continue: { message })` : `the ask takes ${JSON.stringify(answerable(wait))}: an Atom answers ${answer.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
       else if (notWaiting) report(false, line, `the wait is for ${JSON.stringify(wait.for || [])}: an Atom answers ${message.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
-      else if (message === undefined && wait.until === undefined) report(false, line, `the wait has no until, so only a message ends it: ${JSON.stringify(wait.for)}`);
+      else if (message === undefined && answer === undefined && wait.until === undefined) report(false, line, `the wait has no until, so only a message ends it: ${JSON.stringify(wait.for)}`);
       else {
-        const run = { leg: last.leg + 1 };
-        if (wait.keep !== undefined) run.kept = wait.keep;
-        if (message !== undefined) run.message = message;
-        start(last.name, last.params, last.asked, last.trigger, run);
-        report(true, `${line}: leg ${run.leg} of ${last.name}`);
+        // An answer's data is checked against the form, as Atom checks it (AS8).
+        const issues = answer === undefined ? [] : answerIssues(wait.ask, answer.name, answer.data);
+        if (said.refused === 'ask.invalid') {
+          const holds = issues.length > 0 && (said.issues === undefined || isDeepStrictEqual(issues, said.issues));
+          report(holds, holds ? `${line}: refused, the run still waits` : line, issues.length === 0 ? 'the form takes the data, and a leg would begin (no leg was begun)' : `an Atom answers 422 ask.invalid with the issues ${JSON.stringify(issues)}`);
+        } else if (issues.length > 0) report(false, line, `an Atom answers 422 ask.invalid with the issues ${JSON.stringify(issues)} (say refused: ask.invalid where that is expected)`);
+        else {
+          const run = { leg: last.leg + 1 };
+          if (wait.keep !== undefined) run.kept = wait.keep;
+          if (message !== undefined) run.message = message;
+          // A person's answer: who answered, and that it was a person (AS9); -0 is 0 (AS8).
+          if (answer !== undefined) {
+            const data = answer.data === undefined ? undefined : Object.fromEntries(Object.entries(answer.data).map(([key, value]) => [key, Object.is(value, -0) ? 0 : value]));
+            run.message = { name: answer.name, ...(data === undefined ? {} : { data }), by: answer.by ?? 'user/play', asked: true };
+          }
+          start(last.name, last.params, last.asked, last.trigger, run);
+          report(true, `${line}: leg ${run.leg} of ${last.name}`);
+        }
       }
     } else if ('fails' in step) {
       await settled();

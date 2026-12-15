@@ -53,6 +53,8 @@ features:
   t::host-04::host: true
   # host/05: secrets: the secrets the project needs, read with engine.secret(name).
   t::host-05::host: true
+  # host/06: receive: with ask:, a run that waits for a person to answer (an approval).
+  t::host-06::host: true
   # form/40: the icon the page names (dist/app/esm/icon.svg beside index.html).
   t::form-40::s::app.icon: ./src/assets/icon.svg
 
@@ -271,6 +273,7 @@ t::host-02::flows: g::file://./fnet/host/02.yml
 t::host-03::flows: g::file://./fnet/host/03.yml
 t::host-04::flows: g::file://./fnet/host/04.yml
 t::host-05::flows: g::file://./fnet/host/05.yml
+t::host-06::flows: g::file://./fnet/host/06.yml
 # host/05: the secrets the project needs, by name, each with what it is for; never a value.
 t::host-05::secrets:
   payment_key:
@@ -903,6 +906,7 @@ commands:
       - frun host-03
       - frun host-04
       - frun host-05
+      - frun host-06
 
   return-01: frun base --category return --index 01
   return-02: frun base --category return --index 02
@@ -1138,5 +1142,6 @@ commands:
   host-03: frun play --category host --index 03
   host-04: frun play --category host --index 04
   host-05: frun play --category host --index 05
+  host-06: frun play --category host --index 06
 
   schedule-01: frun play --category schedule --index 01

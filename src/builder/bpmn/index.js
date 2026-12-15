@@ -172,6 +172,11 @@ function getBpmnType(node) {
       if (isLogEnabled('bpmn')) bpmnLogger.info(`[CALL] ServiceTask (external): ${node.indexKey} (${node.context?.lib?.name || 'unknown'})`);
     }
   }
+  else if (node.type === 'receive' && node.definition?.receive?.ask !== undefined) {
+    // A step that waits for a person to answer (receive: with ask:): BPMN's User Task
+    bpmnType = "bpmn:UserTask";
+    if (isLogEnabled('bpmn')) bpmnLogger.info(`[RECEIVE] UserTask (ask): ${node.indexKey}`);
+  }
   else if (node.type === 'receive') {
     // A step that waits for a message in a run an Atom keeps: BPMN's Receive Task
     bpmnType = "bpmn:ReceiveTask";
@@ -640,15 +645,20 @@ function createSignalEvents(context) {
 // flow goes on at the same step either way, so the task and its timer each have a way out to
 // it. Where the step is the last, both go to one end event: the next leg ends there, with no
 // value. fnetai/cli#212.
+// A receive: with ask: is a User Task (a person does it), named by what the person is asked
+// (say:, where it is written as it is; else as the Receive Task is named), with no message
+// element; its until: is the same timer. fnetai/cli#218.
 function createReceiveEvents(context) {
   const { nodes } = context;
   const written = (value) => typeof value === 'string' && !/^[a-z]+::/.test(value);
   for (const node of nodes.filter(one => !one.virtual && one.type === 'receive' && one.parent)) {
     const receive = node.definition?.receive || {};
     const names = receive.message === undefined ? [] : (Array.isArray(receive.message) ? receive.message : [receive.message]);
-    if (names.length > 0 && names.every(written)) {
+    const say = receive.ask !== null && typeof receive.ask === 'object' ? receive.ask.say : undefined;
+    if (receive.ask !== undefined && written(say)) node.label = say;
+    else if (names.length > 0 && names.every(written)) {
       node.label = names.join(', ');
-      if (names.length === 1) node.bpmn.message = names[0];
+      if (names.length === 1 && receive.ask === undefined) node.bpmn.message = names[0];
     }
     const next = node.context?.next;
     // The last step: the task (and its timer) go to an end event, where the next leg ends.
