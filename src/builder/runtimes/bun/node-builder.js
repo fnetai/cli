@@ -26,6 +26,7 @@ import installNpmPackages from '../../api/install-npm-packages/index.js';
 import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import { renderTemplate } from '../../common/render-template.js';
+import { createSecrets } from '../../common/secrets.js';
 
 /**
  * Node.js-specific builder class
@@ -246,6 +247,8 @@ class NodeBuilder extends BuilderBase {
         await createTsConfig(this.apiContext);
         await createGitIgnore(this.apiContext);
         await createInputArgs(this.apiContext);
+        // The reader of the secrets the node declares, for its program and its host file.
+        await createSecrets({ atom: this.atom, projectDir: this.apiContext.context.projectDir });
         await createCli(this.apiContext);
         await createApp(this.apiContext);
         await createHost(this.apiContext);

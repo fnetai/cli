@@ -2,7 +2,10 @@
   const formProps ={{context.transform.props | safe}} ;
 {% else %}
   const formProps={};
-{% endif %}
+{% endif %}{% if workflow.parent.context.atom.doc.features.secrets_enabled === true %}
+{# secrets: (fnetai/cli#215): a form shows what it is given to whoever is at the screen, so props
+   (defaults among them) that hold a secret read in this leg are refused before it is shown. #}
+engine?.[Symbol.for('fnet.secrets.shown')]?.(formProps, {{ indexKey | dump | safe }});{% endif %}
 
 {# How far: with features: progress on the flow, the form is told its place among the form
    steps of the flow. With progress: true that is a share, and a line that fills; with a kind

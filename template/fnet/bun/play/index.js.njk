@@ -258,7 +258,32 @@ if (!play) {
 if (play.format !== undefined && play.entry !== 'library') {
   console.error('format: says which library of the build a list of entry: library plays (esm or cjs); this list plays something else.');
   process.exit(2);
-}
+}{% endraw %}{% if atom.doc.features.secrets_enabled === true %}
+
+// secrets: of the list (fnetai/cli#215): stand-in values for the run, by declared name, never
+// real ones (they are written into play/lists.json of the build).
+//   entry: host   the engine is given context.secret, as an Atom gives it: it answers the names
+//                 the list gives and nothing else, so the run reads no environment and no .fnet.
+//   any other     each is set as the environment variable of its name (PAYMENT_KEY) of this
+//                 process and of the programs it starts; a name the list does not give is read
+//                 as a run reads it (the environment, then .fnet/secrets.fnet).
+const SECRETS = play.secrets !== null && typeof play.secrets === 'object' && !Array.isArray(play.secrets) ? play.secrets : {};
+if (play.entry !== 'host') for (const [name, value] of Object.entries(SECRETS)) process.env[name.toUpperCase()] = String(value);
+// What the player prints says no secret: neither a stand-in of the list nor a value read in this
+// process ([secret <name>] in its place), as the engine's own errors do not.
+{
+  const EVER = Symbol.for('fnet.secrets.read');
+  const hide = (text) => {
+    const known = new Map(globalThis[EVER] instanceof Map ? globalThis[EVER] : []);
+    for (const [name, value] of Object.entries(SECRETS)) if (String(value).length >= 4) known.set(String(value), name);
+    for (const [value, name] of [...known].sort((a, b) => b[0].length - a[0].length)) text = text.split(value).join(`[secret ${name}]`);
+    return text;
+  };
+  for (const method of ['log', 'error', 'warn', 'info']) {
+    const plain = console[method].bind(console);
+    console[method] = (...args) => plain(...args.map((one) => (typeof one === 'string' ? hide(one) : one)));
+  }
+}{% endif %}{% raw %}
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -1119,7 +1144,9 @@ if (play.entry === 'host') {
     returned = undefined; hasReturned = false; failure = undefined; hasFailed = false;
     const context = trigger === undefined
       ? { request: { method: 'POST', path: [], query: {}, ...(asked || {}) } }
-      : { trigger };
+      : { trigger };{% endraw %}{% if atom.doc.features.secrets_enabled === true %}
+    // The secrets an Atom gives: those of the list (secrets:), and nothing for another name.
+    context.secret = async (name) => (Object.hasOwn(SECRETS, name) ? String(SECRETS[name]) : undefined);{% endif %}{% raw %}
     if (run !== undefined) {
       legs += 1;
       context.run = { id: 'play-run-0000000000000', key: `play-key-${String(legs).padStart(13, '0')}`, leg: 1, again: 0, ...run };

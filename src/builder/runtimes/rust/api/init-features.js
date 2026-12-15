@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { initSecrets } from '../../../common/secrets.js';
 
 /**
  * Convert an arbitrary project/package name (e.g. `@fnet/my-node`) into a valid Cargo crate name.
@@ -197,6 +198,9 @@ export default async function initFeaturesRust(apiContext) {
   atom.doc.features = atom.doc.features || {};
   const features = atom.doc.features;
   features.runtime = features.runtime || {};
+
+  // secrets: is not read by a rust node yet: refused, not dropped (fnetai/cli#215).
+  initSecrets({ atom, runtime: 'rust' });
 
   // CLI feature normalization (enabled by default unless explicitly false)
   if (features.cli === false) {
