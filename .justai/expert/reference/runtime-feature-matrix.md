@@ -1,0 +1,156 @@
+---
+tags:
+  - flownet
+  - runtime
+  - bun
+  - rust
+  - python
+  - matrix
+  - parity
+  - reference
+
+summary: |
+  The permanent, CI-verified Runtime x Feature Matrix for `@fnet/cli` across Bun, Rust,
+  Python, and Node (deprecated). Generated directly from `matrix/runtime-features.yml` and
+  checked on every pull request by `scripts/matrix/run.mjs` using shared per-feature
+  behavioural probes parameterised by runtime so no cell can go stale. Covers the
+  runtime-isolation principle (Bun, Rust, and Python do not mix in-process; cross-runtime
+  composition happens through process orchestration), per-cell verification level (run vs
+  file), and how to run the matrix probes locally.
+
+queries:
+  # Questions
+  - "What features does the Rust runtime support in Flownet?"
+  - "What features does the Python runtime support in Flownet?"
+  - "Does a Rust node support HTTP, MCP, webhook, or secrets?"
+  - "Can I build a flow project (fnet) in Rust or Python?"
+  - "Why are UI and browser features n/a for Python?"
+  - "Can a Bun flow call a Rust node?"
+  - "How does Flownet keep the runtime feature matrix accurate?"
+
+  # Noun/keyword phrases
+  - "runtime feature matrix"
+  - "Bun Rust Python parity"
+  - "isolated runtimes principle"
+  - "matrix/runtime-features.yml"
+
+  # Imperative/task forms
+  - "Check which runtime supports a Flownet feature"
+  - "Run the Flownet runtime feature matrix probes"
+---
+
+<!-- Generated from matrix/runtime-features.yml by scripts/matrix/generate-doc.mjs. Do not edit by hand. -->
+
+# Runtime × Feature Matrix
+
+Last verified baseline: **2026-12-16 (`4a2bb8a`)** (re-verified on every push and pull request by the `runtime x feature matrix` CI job).
+
+Flownet treats each runtime (**Bun**, **Rust**, **Python**, and the deprecated **Node** runtime) as an **isolated space**:
+
+- A Bun flow cannot import a Rust or Python node in-process; cross-runtime orchestration happens only across a process boundary (a compiled/installed binary invoked via `pipeline:` or `shell:`).
+- **Bun** and **Rust** target full parity inside their own spaces.
+- **Python** targets full parity for every non-UX capability (browser/React/form features are `n/a` by design).
+- **Node** is deprecated (`fnetai/cli#196`) and kept for backward-compatibility maintenance only (checked offline at the generated-file level).
+
+Every feature row has **one shared behavioural probe** parameterised by runtime (`scripts/matrix/run.mjs`):
+if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until `matrix/runtime-features.yml` and this page are updated together.
+
+## Summary
+
+| Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Bun** | Primary JS/TS runtime (reference target for full parity) | 33 | 1 | 2 | 0 | 28 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 17 | 0 | 17 | 2 | 27 | 7 |
+| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 7 | 0 | 26 | 3 | 27 | 6 |
+| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 22 | 5 | 5 | 4 | 1 | 31 |
+
+Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.
+
+## Core & Build
+
+| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `fnode create --runtime <rt>` | `fnode-create` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Scaffolds fnode.yml + src/index.js · **Rust:** Scaffolds fnode.yml + src/index.rs · **Py:** Scaffolds fnode.yml + src/index.py · **Node:** Deprecated; scaffolds node runtime |
+| `fnode build --mode file` | `build-mode-file` | **yes** *(file)* | **yes** *(file)* | **yes** *(file)* | **yes** *(file)* | **Bun:** Generates build.js, package.json, tsconfig.json, src/ · **Rust:** Generates Cargo.toml, src/lib.rs, src/bin/cli.rs, package.json · **Py:** Generates src/cli/index.py, fnode.yml, README.md, src/default symlink · **Node:** Generates rollup.config.mjs, package.json, src/ |
+| `fnode build --dev` | `build-dev` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | partial *(file)* | **Bun:** Builds default, cli, and app bundles · **Rust:** Compiles Cargo debug binary to .workspace/.bin/ · **Py:** Prepares .workspace/.conda env and cli entry · **Node:** Deprecated; offline file-level check only |
+| Custom `entry:` / `--entry` | `custom-entry` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Resolves ./src/bun/matrix.js · **Rust:** Includes Core via #[path = ...] pub mod core · **Py:** Loads entry via importlib.util · **Node:** Wires custom entry into src/default/index.js |
+| Async Core (`async` entry function) | `async-core` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Awaits export default async natively · **Rust:** Auto-detects pub async fn default and wires tokio · **Py:** index.py prints <coroutine object> without asyncio.run · **Node:** Generated CLI awaits async default |
+| Error handling: non-zero exit + message on stderr | `error-exit-message` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Exits 1 with error message on stderr · **Rust:** Exits 1 with Error: <message> on stderr · **Py:** Exits 1 with error message in stderr traceback · **Node:** Generated CLI catches and exits 1 |
+| Structured error output (clean stderr, no raw traceback / `FlowError`) | `structured-error-format` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Clean error message without raw runtime traceback · **Rust:** crate::FlowError (name/code/status) + clean stderr line · **Py:** Dumps raw Python Traceback; no FlowError type yet · **Node:** Generated CLI formats Error message |
+| Generated `.workspace/README.md` with project title | `readme-generation` | **yes** *(file)* | no *(file)* | **yes** *(file)* | **yes** *(file)* | **Bun:** Renders # fnode-reference · **Rust:** Bug: H1 renders blank '# ' in template/fnode/rust/readme.md.njk · **Py:** Renders # fnode-reference · **Node:** Renders # fnode-reference |
+
+## Schema, Validation & Output
+
+| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `input:` schema -> typed CLI flags (`string`/`integer`/`boolean`) | `input-schema-flags` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** @fnet/args keeps --name 007 as string, parses int/bool/dots/repeats · **Rust:** cli.rs types flags from input: schema (string/i64/bool/dots/repeats) · **Py:** index.py parses raw string pairs only; count stays str · **Node:** Generates src/default/input.args.js from input: schema |
+| `input:` JSON Schema keyword validation (`required`, `minimum`, ...) | `input-schema-validation` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Ajv rejects missing required fields and minimum: 1 violations · **Rust:** serde checks struct fields only; JSON Schema keywords like minimum: 1 pass · **Py:** No input schema validation · **Node:** Generates Ajv src/default/validate_input.js |
+| `output:` JSON Schema carried into build/CLI metadata | `output-schema` | partial *(file)* | no *(file)* | no *(file)* | partial *(file)* | **Bun:** Used for MCP outputSchema & Atom metadata; no default CLI validator · **Rust:** output: ignored in generated lib.rs and cli.rs · **Py:** output: ignored in generated index.py · **Node:** Carried in generated CLI/MCP metadata |
+| `--stdout-format json` (valid JSON on stdout) | `stdout-format-json` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Prints valid JSON (indented) on stdout · **Rust:** Prints compact single-line JSON on stdout · **Py:** Leaks --stdout-format into **kwargs; prints Python repr() · **Node:** Generated CLI includes --stdout-format handling |
+| `--json '<object>'` CLI input flag | `json-input-flag` | no *(run)* | **yes** *(run)* | no *(run)* | no *(file)* | **Bun:** Reverse parity gap: Bun CLI does not parse --json '<object>' · **Rust:** Merges --json '<object>' with CLI flags · **Py:** Leaks --json into **kwargs · **Node:** Not present in generated CLI |
+| `fnode cli --help` & `--version` | `cli-help-version` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Prints usage/schema on --help and version on --version · **Rust:** Prints usage on --help and <name> <version> on --version · **Py:** --version leaks into **kwargs and executes the Core · **Node:** Generated CLI wires @fnet/args (--help/--version) |
+
+## CLI Modes & Protocols
+
+| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `--cli-mode pipeline` (NDJSON lines) | `pipeline-lines` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Processes NDJSON lines from stdin and writes JSON lines · **Rust:** Processes NDJSON lines from stdin and writes JSON lines · **Py:** No pipeline mode; --cli-mode leaks into **kwargs · **Node:** Generated CLI includes pipeline lines mode |
+| `--cli-mode pipeline --pipeline-mode full` (multiline JSON) | `pipeline-full` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Reads full multiline JSON payload from stdin · **Rust:** NDJSON lines only; multiline JSON fails · **Py:** No pipeline mode · **Node:** Generated CLI includes --pipeline-mode full |
+| `--cli-mode pipeline --pipeline-format text` | `pipeline-text` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Reads plain text lines from stdin as { data } · **Rust:** NDJSON lines only; plain text fails JSON parse · **Py:** No pipeline mode · **Node:** Generated CLI includes --pipeline-format text |
+| `--cli-mode http` (`POST /<name>`, `--cli-port`/`--cli-host`) | `http` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Serves POST /<name> returning 200 JSON · **Rust:** Unknown CLI mode: http (only default, pipeline exist) · **Py:** No HTTP server mode · **Node:** Generated CLI includes HTTP server mode |
+| `--cli-mode webhook` (HMAC-SHA256 `x-hub-signature-256`) | `webhook` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** 401 unsigned, 200 with valid HMAC-SHA256 signature · **Rust:** Unknown CLI mode: webhook · **Py:** No webhook server mode · **Node:** Generated CLI includes webhook mode |
+| `--cli-mode websocket` | `websocket` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Answers JSON messages over WebSocket · **Rust:** Unknown CLI mode: websocket · **Py:** No WebSocket server mode · **Node:** Generated CLI includes WebSocketServer |
+| `--cli-mode mcp` (tools: `tools/list`, `tools/call`) | `mcp-tools` | **yes** *(run)* | no *(run)* | no *(run)* | partial *(file)* | **Bun:** MCP SDK v2 stdio server lists and invokes tool · **Rust:** Unknown CLI mode: mcp · **Py:** No MCP server mode · **Node:** Deprecated MCP SDK v1 server |
+| `--cli-mode mcp` (project resources: `cli.mcp.resources: true`) | `mcp-resources` | **yes** *(run)* | no *(run)* | no *(run)* | no *(file)* | **Bun:** Serves flownet://<name>/readme & /input over MCP resources/list · **Rust:** No MCP server mode · **Py:** No MCP server mode · **Node:** Project resources require MCP SDK v2 (bun) |
+| `--cli-mode a2a` (on `fnode`) | `a2a` | no *(run)* | no *(run)* | no *(run)* | no *(file)* | **Bun:** A2A is currently fnet flow-only (via skill:) · **Rust:** Unknown CLI mode: a2a · **Py:** No A2A server mode · **Node:** Not supported on node runtime |
+
+## Runtime Primitives & Types
+
+| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `secrets:` declaration, runtime lookup & build guard | `secrets` | **yes** *(run)* | no *(run)* | no *(run)* | no *(file)* | **Bun:** Generates src/default/secrets.js and reads env/.fnet/secrets.fnet · **Rust:** Refused at build (bun runtime only) · **Py:** Refused at build (bun runtime only) · **Node:** Refused at build (bun runtime only) |
+| `features.host: true` (single-file Atom host artifact) | `host-bundle` | **yes** *(file)* | no *(file)* | no *(file)* | no *(file)* | **Bun:** Emits .workspace/dist/host/esm/index.js · **Rust:** features.host ignored · **Py:** features.host ignored · **Node:** Bun runtime only (warns and skips host build on node) |
+| `features.app` (browser / UI layer) | `app-ux-layer` | **yes** *(file)* | no *(file)* | n/a | **yes** *(file)* | **Bun:** Emits .workspace/dist/app/esm/{index.html,index.js} · **Rust:** features.app ignored (no browser/Tauri layer yet) · **Py:** UX/browser/React out of scope for Python by design · **Node:** Generates src/app/ React host |
+| Library types / declarations (`dts` / Rust crate / `.pyi`) | `types-declarations` | **yes** *(file)* | **yes** *(file)* | no *(file)* | **yes** *(file)* | **Bun:** Emits .d.ts files under dist/default/types/ · **Rust:** Natively typed Rust crate (pub mod core, FlowError, call) · **Py:** No .pyi stubs or py.typed generated · **Node:** Configured for tsc .d.ts generation |
+| `features.cjs` / `features.json` (JS bundler outputs) | `cjs-json-bundler` | **yes** *(file)* | n/a | n/a | **yes** *(file)* | **Bun:** Emits dist/default/{esm,cjs} · **Rust:** JS bundler flags are not applicable to Rust · **Py:** JS bundler flags are not applicable to Python · **Node:** Rollup emits cjs + esm |
+
+## Binaries, Tooling & Lifecycle
+
+| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `fnode cli:compile` (standalone executable) | `cli-compile` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** bun build --compile -> runnable .workspace/.bin/<name> · **Rust:** cargo build --release -> runnable .workspace/.bin/<name> · **Py:** Script not found 'cli:compile' · **Node:** Deprecated runtime; use bun for standalone JS binaries |
+| `fnode install` / `fbin` installation | `fnode-install-fbin` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** Installs runnable compiled binary into ~/.fnet/bin · **Rust:** Installs runnable native release binary into ~/.fnet/bin · **Py:** Fails: CLI entry point dist/cli/esm/index.js not found · **Node:** Deprecated runtime |
+| Runtime test/CLI pass-through (`bun` / `cargo test` / `python`) | `unit-test-passthrough` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | n/a | **Bun:** fnode bun runs inside .workspace · **Rust:** fnode cargo test runs inside .workspace · **Py:** fnode python uses .workspace/.conda/bin/python · **Node:** Deprecated runtime |
+| `fnode migrate --dry-run` (node -> bun) | `migrate-cmd` | **yes** *(run)* | n/a | n/a | **yes** *(run)* | **Bun:** Reports project already uses bun · **Rust:** migrate only moves deprecated node runtime projects to bun · **Py:** migrate only moves deprecated node runtime projects to bun · **Node:** Plans rewrite from node runtime to bun + cjs: true |
+
+## Deploy & Flows
+
+| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Native registry deploy (`npm` / `crates.io` / `pypi`, `dryRun: true`) | `deploy-native-dryrun` | **yes** *(run)* | no *(run)* | no *(run)* | partial *(file)* | **Bun:** type: npm dryRun stages valid package.json with dist/* · **Rust:** type: rust is legacy JS-app wrapper (expects dist/app/esm); no crates.io publish · **Py:** type: pypi ignores dryRun and fails in pip install -e . · **Node:** Deprecated; uses npm deployer after full build |
+| Atom deploy target (`type: atom`, `dryRun: true`) | `deploy-atom-dryrun` | **yes** *(run)* | no *(run)* | no *(run)* | partial *(file)* | **Bun:** Packs archive and passes dry-run against Atom registry · **Rust:** Refused: cannot publish a rust node yet · **Py:** Refused: cannot publish a python node yet · **Node:** Deprecated; JS archive accepted by atom deployer |
+| Flow projects (`fnet build --mode file` with native runtime output) | `fnet-flow-build` | **yes** *(file)* | no *(file)* | no *(file)* | **yes** *(file)* | **Bun:** Generates native Bun flow (build.js, no rollup.config.mjs) · **Rust:** Refused: rust runtime does not support flow projects (fnet) yet · **Py:** Bug: silently falls back to deprecated Node/Rollup JS flow (rollup.config.mjs) · **Node:** Deprecated Rollup JS flow |
+| Cross-runtime process orchestration (`pipeline:` calling compiled binary) | `cross-runtime-pipeline` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json) · **Rust:** Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow · **Py:** Python node has no standalone binary or pipeline JSON mode yet · **Node:** Deprecated runtime |
+
+## Running and updating the matrix
+
+```bash
+# Verify all runtimes against matrix/runtime-features.yml
+bun scripts/matrix/run.mjs
+
+# Verify a single runtime or feature (or via frun inside fnode-reference/)
+bun scripts/matrix/run.mjs --runtime rust
+bun scripts/matrix/run.mjs --feature cli-mode-http
+cd fnode-reference && frun matrix-rust
+
+# Regenerate this page after editing matrix/runtime-features.yml
+bun scripts/matrix/generate-doc.mjs
+bun scripts/matrix/generate-doc.mjs --check
+```
+
+## Related
+
+- `reference/rust.md`
+- `reference/program.md`
+- `reference/deploy.md`
+- `which-runtimes-does-flownet-support.md`

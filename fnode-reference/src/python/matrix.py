@@ -1,0 +1,12 @@
+def default(name="world", count=1, flag=False, fail=False, **kwargs):
+    if fail in (True, "true", "True", "1"):
+        raise RuntimeError("The counter has no matcha")
+    return {
+        "name": name,
+        "nameType": type(name).__name__,
+        "count": count,
+        "countType": type(count).__name__,
+        "flag": flag,
+        "extra": kwargs,
+        "runtime": "python",
+    }

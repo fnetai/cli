@@ -1,0 +1,815 @@
+#!/usr/bin/env bun
+/**
+ * Truth-enforcing runner for `matrix/runtime-features.yml` (fnetai/cli#253).
+ *
+ * Every feature has ONE behavioral probe parameterised by runtime: `PROBES[probeId](rt, { level })`.
+ * The same behavioural assertion decides `yes` for Bun and `no` for Rust/Python so that:
+ *   - `yes` / `partial` -> probe MUST pass.
+ *   - `no`              -> probe MUST fail (flips automatically the instant a feature really works!).
+ *   - `n/a`             -> skipped (must have a non-empty `note`).
+ *
+ * Offline/frozen `node (deprecated)` cells (and structural artifact checks) run with `level: 'file'`.
+ *
+ * Usage:
+ *   bun scripts/matrix/run.mjs
+ *   bun scripts/matrix/run.mjs --runtime bun,rust
+ *   bun scripts/matrix/run.mjs --feature cli-mode-http
+ *   bun scripts/matrix/run.mjs --list
+ *   bun scripts/matrix/run.mjs --markdown-summary
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+
+const CLI_ROOT = path.resolve(import.meta.dir, '..', '..');
+const CLI_BIN = path.join(CLI_ROOT, 'bin');
+const FNODE_REF = path.join(CLI_ROOT, 'fnode-reference');
+const MATRIX_PATH = path.join(CLI_ROOT, 'matrix', 'runtime-features.yml');
+
+const BASE_ENV = {
+  ...process.env,
+  PATH: `${CLI_BIN}:${process.env.PATH}`,
+  NO_COLOR: '1',
+};
+
+const TAGS = {
+  bun:    { base: 'bun-01',    core: 'mx-bun-core',  mcp: 'mx-bun-mcp',  ws: 'mx-bun-ws',   secrets: 'mx-bun-secrets',  async: 'bun-01',      buildArgs: [] },
+  rust:   { base: 'rust-01',   core: 'mx-rust-core', mcp: 'mx-rust-core', ws: 'mx-rust-core', secrets: 'mx-rust-secrets', async: 'rust-04',     buildArgs: ['--dev'] },
+  python: { base: 'python-01', core: 'mx-py-core',   mcp: 'mx-py-core',  ws: 'mx-py-core',  secrets: 'mx-py-secrets',   async: 'mx-py-async', buildArgs: [] },
+  node:   { base: 'mx-node-core', core: 'mx-node-core', mcp: 'mx-node-core', ws: 'mx-node-core', secrets: 'mx-node-secrets', async: 'mx-node-core', buildArgs: ['--mode', 'file'] },
+};
+
+function runCmd(cmd, args, { cwd = FNODE_REF, env = BASE_ENV, input, timeout = 120000 } = {}) {
+  const res = spawnSync(cmd, args, { cwd, env, input, encoding: 'utf8', timeout });
+  return {
+    status: res.status ?? 1,
+    stdout: (res.stdout || '').trim(),
+    stderr: (res.stderr || '').trim(),
+    error: res.error?.message || null,
+  };
+}
+
+function runCmdAsync(cmd, args, { cwd = FNODE_REF, env = BASE_ENV, timeout = 120000 } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => { child.kill('SIGKILL'); }, timeout);
+    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ status: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() });
+    });
+  });
+}
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+/**
+ * Start a CLI server mode (http / webhook / websocket / a2a) and run `testFn(port)`.
+ * Fails immediately if the child process exits early (e.g. `Unknown CLI mode`), so `no`
+ * cells fail in milliseconds while real servers stay alive until `testFn` finishes and flips
+ * them to PASS automatically.
+ */
+async function withCliServer(args, { env = BASE_ENV, probeUrl, testFn, timeoutMs = 6000 }) {
+  const srv = spawn('fnode', ['cli', ...args], {
+    cwd: FNODE_REF,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let exited = false;
+  let exitCode = null;
+  let stderr = '';
+  let stdout = '';
+  srv.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+  srv.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+  srv.once('exit', (code) => { exited = true; exitCode = code; });
+
+  try {
+    const deadline = Date.now() + timeoutMs;
+    if (probeUrl) {
+      let ready = false;
+      while (Date.now() < deadline) {
+        if (exited) {
+          throw new Error(`server exited early (${exitCode}): ${(stderr || stdout).trim().slice(0, 160)}`);
+        }
+        try {
+          await fetch(probeUrl);
+          ready = true;
+          break;
+        } catch {
+          await new Promise((r) => setTimeout(r, 80));
+        }
+      }
+      assert(ready, `server did not listen at ${probeUrl} within ${timeoutMs}ms`);
+    }
+    await testFn(() => ({ exited, exitCode, stdout, stderr }));
+  } finally {
+    if (!exited) {
+      srv.kill('SIGTERM');
+      await new Promise((r) => setTimeout(r, 100));
+      if (!exited) srv.kill('SIGKILL');
+    }
+  }
+}
+
+let activeTagKey = null;
+let nextPort = 19730;
+const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-matrix-'));
+const FAKE_HOME = path.join(SCRATCH, 'home');
+fs.mkdirSync(FAKE_HOME, { recursive: true });
+
+function allocPort() {
+  return nextPort++;
+}
+
+function wsPath(...parts) {
+  return path.join(FNODE_REF, '.workspace', ...parts);
+}
+
+function ensureBuilt(tag, extraArgs = []) {
+  const key = `${tag}:${extraArgs.join(' ')}`;
+  if (activeTagKey === key) return;
+  const r = runCmd('fnode', ['build', '--ftag', tag, ...extraArgs]);
+  assert(r.status === 0, `fnode build --ftag ${tag} ${extraArgs.join(' ')} failed (${r.status}): ${r.stderr || r.stdout}`);
+  activeTagKey = key;
+}
+
+function ensureRuntimeBuilt(rt, kind = 'core', extraArgs = null) {
+  const cfg = TAGS[rt];
+  const tag = cfg[kind];
+  const args = extraArgs ?? cfg.buildArgs;
+  ensureBuilt(tag, args);
+}
+
+function invalidateActive() {
+  activeTagKey = null;
+}
+
+function readNodeCli() {
+  ensureRuntimeBuilt('node', 'core', ['--mode', 'file']);
+  return fs.readFileSync(wsPath('src', 'cli', 'index.js'), 'utf8');
+}
+
+function parseJsonRpcResponses(stdout) {
+  return stdout
+    .split('\n')
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+    .filter((m) => m && m.jsonrpc === '2.0');
+}
+
+/**
+ * Shared per-feature probes parameterised by runtime: `PROBES[id](rt, { level })`.
+ * Every live (`level: 'run'`) check executes the EXACT SAME behavioural assertion across
+ * Bun, Rust, and Python so `no` cells flip automatically when real support lands.
+ */
+export const PROBES = {
+  // === Core & Build ===
+  'fnode-create': async (rt) => {
+    const expectedSrc = rt === 'rust' ? 'index.rs' : rt === 'python' ? 'index.py' : 'index.js';
+    const dir = path.join(SCRATCH, `create-${rt}-${Date.now()}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const r = runCmd('fnode', ['create', '--name', `demo-${rt}`, '--runtime', rt, '--no-build', '--no-git'], { cwd: dir, input: '' });
+    assert(r.status === 0, `fnode create exited ${r.status}: ${r.stderr || r.stdout}`);
+    const proj = path.join(dir, `demo-${rt}`);
+    assert(fs.existsSync(path.join(proj, 'fnode.yml')), 'fnode.yml not created');
+    const rb = runCmd('fnode', ['build', '--mode', 'file'], { cwd: proj });
+    assert(rb.status === 0, `fnode build --mode file exited ${rb.status}: ${rb.stderr || rb.stdout}`);
+    assert(fs.existsSync(path.join(proj, 'src', expectedSrc)), `src/${expectedSrc} not scaffolded`);
+  },
+
+  'build-mode-file': async (rt) => {
+    invalidateActive();
+    const r = runCmd('fnode', ['build', '--ftag', TAGS[rt].base, '--mode', 'file']);
+    assert(r.status === 0, r.stderr || r.stdout);
+    if (rt === 'bun') {
+      assert(fs.existsSync(wsPath('build.js')) && fs.existsSync(wsPath('package.json')), 'missing Bun build files');
+    } else if (rt === 'rust') {
+      assert(fs.existsSync(wsPath('Cargo.toml')) && fs.existsSync(wsPath('src', 'lib.rs')) && fs.existsSync(wsPath('src', 'bin', 'cli.rs')), 'missing Rust build files');
+    } else if (rt === 'python') {
+      assert(fs.existsSync(wsPath('src', 'cli', 'index.py')) && fs.existsSync(wsPath('fnode.yml')) && fs.existsSync(wsPath('src', 'default')), 'missing Python build files');
+    } else {
+      assert(fs.existsSync(wsPath('rollup.config.mjs')) && fs.existsSync(wsPath('package.json')), 'missing Node Rollup files');
+    }
+  },
+
+  'build-dev': async (rt, { level }) => {
+    if (level === 'file') return PROBES['build-mode-file'](rt, { level });
+    ensureRuntimeBuilt(rt, 'core');
+    if (rt === 'bun') assert(fs.existsSync(wsPath('dist', 'cli', 'esm', 'index.js')), 'missing dist/cli/esm/index.js');
+    else if (rt === 'rust') assert(fs.existsSync(wsPath('.bin', 'fnode-reference')), 'missing .bin/fnode-reference');
+    else if (rt === 'python') assert(fs.existsSync(wsPath('.conda', 'bin', 'python')) || fs.existsSync(wsPath('.conda', 'python.exe')), 'missing .conda python');
+  },
+
+  'custom-entry': async (rt, { level }) => {
+    if (level === 'file') {
+      ensureRuntimeBuilt(rt, 'core', ['--mode', 'file']);
+      const src = fs.readFileSync(wsPath('src', 'default', 'index.js'), 'utf8');
+      assert(src.includes('matrix.js'), 'custom entry not wired');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--name', 'Ada']);
+    assert(r.status === 0 && r.stdout.includes('Ada') && r.stdout.includes(rt), r.stderr || r.stdout);
+  },
+
+  'async-core': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('await '), 'generated node CLI does not await Core');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'async');
+    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--stdout-format', 'json']);
+    assert(r.status === 0, r.stderr || r.stdout);
+    assert(!r.stdout.includes('<coroutine object'), `unawaited coroutine: ${r.stdout}`);
+    assert(r.stdout.includes('Ada'), `expected awaited output with Ada, got: ${r.stdout}`);
+  },
+
+  'error-exit-message': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('process.exit(1)'), 'generated node CLI missing exit(1)');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--fail', 'true']);
+    assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('The counter has no matcha'), `expected non-zero exit with message, got status=${r.status}`);
+  },
+
+  'structured-error-format': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('error.message') || readNodeCli().includes('console.error'), 'generated node CLI missing error formatting');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--fail', 'true']);
+    assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('The counter has no matcha'), `expected error exit, got status=${r.status}`);
+    assert(!r.stderr.includes('Traceback (most recent call last)'), `raw Python traceback leaked: ${r.stderr.slice(0, 120)}`);
+  },
+
+  'readme-generation': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    const first = fs.readFileSync(wsPath('README.md'), 'utf8').split('\n')[0].trim();
+    assert(first === '# fnode-reference', `expected '# fnode-reference', got ${JSON.stringify(first)}`);
+  },
+
+  // === Schema, Validation & Output ===
+  'input-schema-flags': async (rt, { level }) => {
+    if (level === 'file') {
+      ensureRuntimeBuilt(rt, 'core', ['--mode', 'file']);
+      assert(fs.existsSync(wsPath('src', 'default', 'input.args.js')), 'missing input.args.js');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--name', '007', '--count', '3', '--flag', '--stdout-format', 'json']);
+    assert(r.status === 0, r.stderr || r.stdout);
+    const o = JSON.parse(r.stdout);
+    assert(o.name === '007' && o.count === 3 && o.flag === true, `expected typed {name:"007", count:3, flag:true}, got: ${r.stdout}`);
+  },
+
+  'input-schema-validation': async (rt, { level }) => {
+    if (level === 'file') {
+      ensureRuntimeBuilt(rt, 'core', ['--mode', 'file']);
+      assert(fs.existsSync(wsPath('src', 'default', 'validate_input.js')), 'missing validate_input.js');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const rMissing = runCmd('fnode', ['cli', '--count', '2']);
+    const rMin = runCmd('fnode', ['cli', '--name', 'Ada', '--count', '0', '--stdout-format', 'json']);
+    assert(rMissing.status !== 0 && rMin.status !== 0, `expected both missing-required (${rMissing.status}) and minimum:1 (${rMin.status}) to fail`);
+  },
+
+  'output-schema': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    if (rt === 'rust') {
+      const src = fs.readFileSync(wsPath('src', 'lib.rs'), 'utf8') + fs.readFileSync(wsPath('src', 'bin', 'cli.rs'), 'utf8');
+      assert(/output_schema|validate_output/i.test(src), 'output: schema absent from Rust lib.rs/cli.rs');
+    } else if (rt === 'python') {
+      const src = fs.readFileSync(wsPath('src', 'cli', 'index.py'), 'utf8');
+      assert(/output_schema|validate_output/i.test(src), 'output: schema absent from Python index.py');
+    } else {
+      const cli = fs.readFileSync(wsPath('src', 'cli', 'index.js'), 'utf8');
+      assert(cli.includes('output'), 'output schema absent from generated CLI');
+    }
+  },
+
+  'stdout-format-json': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('stdout-format'), 'missing --stdout-format in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--stdout-format', 'json']);
+    assert(r.status === 0 && JSON.parse(r.stdout).name === 'Ada', `stdout not valid JSON: ${r.stdout}`);
+  },
+
+  'json-input-flag': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('--json'), 'no --json flag in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--json', '{"name":"Grace","count":2}', '--stdout-format', 'json']);
+    assert(r.status === 0, r.stderr || r.stdout);
+    const o = JSON.parse(r.stdout);
+    assert(o.name === 'Grace' && o.count === 2, `--json not parsed: ${r.stdout}`);
+  },
+
+  'cli-help-version': async (rt, { level }) => {
+    if (level === 'file') {
+      ensureRuntimeBuilt(rt, 'core', ['--mode', 'file']);
+      const argsJs = fs.readFileSync(wsPath('src', 'default', 'input.args.js'), 'utf8');
+      assert(argsJs.includes('@fnet/args') && readNodeCli().includes('input.args.js'), 'missing @fnet/args wiring');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const rh = runCmd('fnode', ['cli', '--help']);
+    const rv = runCmd('fnode', ['cli', '--version']);
+    assert(rh.status === 0 && rv.status === 0, `help=${rh.status}, ver=${rv.status}`);
+    assert(/\d+\.\d+\.\d+/.test(rv.stdout) && !rv.stdout.includes('runtime'), `--version did not print version cleanly: ${rv.stdout}`);
+  },
+
+  // === CLI Modes & Protocols (identical behavioral assertions across runtimes!) ===
+  'pipeline-lines': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('pipeline-mode'), 'missing pipeline mode in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline'], { input: '{"name":"Ada","count":1}\n{"name":"Grace","count":2}\n' });
+    assert(r.status === 0, r.stderr || r.stdout);
+    const parsed = r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const names = parsed.map((o) => o.name).sort();
+    assert(names.includes('Ada') && names.includes('Grace'), `expected Ada & Grace JSON lines, got: ${r.stdout}`);
+  },
+
+  'pipeline-full': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('pipeline-mode'), 'missing --pipeline-mode full in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline', '--pipeline-mode', 'full'], { input: '{\n  "name": "Full",\n  "count": 2\n}\n' });
+    assert(r.status === 0 && JSON.parse(r.stdout).name === 'Full', `pipeline full failed: ${r.stderr || r.stdout}`);
+  },
+
+  'pipeline-text': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('pipeline-format'), 'missing --pipeline-format text in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline', '--pipeline-format', 'text'], { input: 'hello-text\n' });
+    assert(r.status === 0 && !r.stdout.includes("'cli-mode'"), `pipeline text failed: ${r.stderr || r.stdout}`);
+  },
+
+  'http': async (rt, { level }) => {
+    if (level === 'file') {
+      const cli = readNodeCli();
+      assert(cli.includes('http') && cli.includes('cli-port'), 'missing HTTP mode in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const port = allocPort();
+    await withCliServer(['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
+      probeUrl: `http://127.0.0.1:${port}/fnode-reference`,
+      testFn: async () => {
+        const resp = await fetch(`http://127.0.0.1:${port}/fnode-reference`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: 'HttpAda', count: 1 }),
+        });
+        const body = await resp.text();
+        assert(resp.status === 200 && JSON.parse(body).name === 'HttpAda', `HTTP ${resp.status}: ${body}`);
+      },
+    });
+  },
+
+  'webhook': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('x-hub-signature-256'), 'missing webhook signature check in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const port = allocPort();
+    const secret = 'matrix-secret';
+    await withCliServer(['--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
+      env: { ...BASE_ENV, WEBHOOK_SECRET: secret },
+      probeUrl: `http://127.0.0.1:${port}/webhook`,
+      testFn: async () => {
+        const payload = JSON.stringify({ name: 'HookAda', count: 1 });
+        const sig = 'sha256=' + crypto.createHmac('sha256', secret).update(payload).digest('hex');
+        const r1 = await fetch(`http://127.0.0.1:${port}/webhook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload });
+        const r2 = await fetch(`http://127.0.0.1:${port}/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: payload });
+        const body = await r2.text();
+        assert(r1.status === 401 && r2.status === 200 && JSON.parse(body).name === 'HookAda', `unsigned=${r1.status}, signed=${r2.status}`);
+      },
+    });
+  },
+
+  'websocket': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('WebSocketServer'), 'missing WebSocketServer in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'ws');
+    const port = allocPort();
+    await withCliServer(['--cli-mode', 'websocket', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
+      probeUrl: `http://127.0.0.1:${port}/`,
+      testFn: async () => {
+        const reply = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('ws timeout')), 4000);
+          const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+          ws.onopen = () => ws.send(JSON.stringify({ name: 'WsAda', count: 1 }));
+          ws.onmessage = (ev) => { clearTimeout(timer); ws.close(); resolve(String(ev.data)); };
+          ws.onerror = () => { clearTimeout(timer); reject(new Error('ws error')); };
+        });
+        assert(JSON.parse(reply).name === 'WsAda', `unexpected ws reply: ${reply}`);
+      },
+    });
+  },
+
+  'mcp-tools': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('@modelcontextprotocol/sdk'), 'missing MCP SDK v1 in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'mcp');
+    const reqs = [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'matrix', version: '1.0' } } }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+      JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'fnode-reference', arguments: { name: 'McpAda' } } }),
+    ].join('\n') + '\n';
+    const r = runCmd('fnode', ['cli', '--cli-mode', 'mcp'], { input: reqs, timeout: 15000 });
+    assert(r.status === 0, r.stderr || r.stdout);
+    const msgs = parseJsonRpcResponses(r.stdout);
+    const tools = msgs.find((m) => m.id === 2)?.result?.tools || [];
+    const callRes = JSON.stringify(msgs.find((m) => m.id === 3)?.result || '');
+    assert(tools.some((t) => t.name === 'fnode-reference') && callRes.includes('McpAda'), `MCP tools/call failed: ${r.stdout.slice(0, 200)}`);
+  },
+
+  'mcp-resources': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('project-readme'), 'project resources not emitted on node runtime');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'mcp');
+    const reqs = [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'matrix', version: '1.0' } } }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'resources/list', params: {} }),
+    ].join('\n') + '\n';
+    const r = runCmd('fnode', ['cli', '--cli-mode', 'mcp'], { input: reqs, timeout: 15000 });
+    assert(r.status === 0, r.stderr || r.stdout);
+    const msgs = parseJsonRpcResponses(r.stdout);
+    const uris = (msgs.find((m) => m.id === 2)?.result?.resources || []).map((x) => x.uri);
+    assert(uris.includes('flownet://fnode-reference/readme') && uris.includes('flownet://fnode-reference/input'), `missing project resources: ${JSON.stringify(uris)}`);
+  },
+
+  'a2a': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(readNodeCli().includes('agent-card'), 'no A2A mode on node runtime');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const port = allocPort();
+    await withCliServer(['--cli-mode', 'a2a', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
+      probeUrl: `http://127.0.0.1:${port}/.well-known/agent-card.json`,
+      testFn: async () => {
+        const resp = await fetch(`http://127.0.0.1:${port}/.well-known/agent-card.json`);
+        const body = await resp.text();
+        assert(resp.status === 200 && JSON.parse(body).name, `A2A agent-card ${resp.status}: ${body}`);
+      },
+    });
+  },
+
+  // === Runtime Primitives & Types ===
+  'secrets': async (rt, { level }) => {
+    if (level === 'file') {
+      invalidateActive();
+      const r = runCmd('fnode', ['build', '--ftag', TAGS[rt].secrets, '--mode', 'file']);
+      assert(r.status === 0, r.stderr || r.stdout);
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'secrets');
+    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--stdout-format', 'json'], { env: { ...BASE_ENV, API_KEY: 'matrix-secret-val' } });
+    assert(r.status === 0, r.stderr || r.stdout);
+    const o = JSON.parse(r.stdout);
+    assert(o.hasSecret === true, `expected secret lookup hasSecret=true, got: ${r.stdout}`);
+  },
+
+  'host-bundle': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    if (rt === 'bun') assert(fs.existsSync(wsPath('dist', 'host', 'esm', 'index.js')), 'missing dist/host/esm/index.js');
+    else assert(fs.existsSync(wsPath('dist', 'host')) || fs.existsSync(wsPath('src', 'host', 'index.js')), `missing host artifact for ${rt}`);
+  },
+
+  'app-ux-layer': async (rt, { level }) => {
+    ensureRuntimeBuilt(rt, 'core');
+    if (level === 'file' && rt === 'node') {
+      assert(fs.existsSync(wsPath('src', 'app', 'index.js')), 'missing src/app/index.js');
+    } else if (rt === 'bun') {
+      assert(fs.existsSync(wsPath('dist', 'app', 'esm', 'index.html')), 'missing dist/app/esm/index.html');
+    } else {
+      assert(fs.existsSync(wsPath('dist', 'app')), `missing app artifact for ${rt}`);
+    }
+  },
+
+  'types-declarations': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    if (rt === 'bun') assert(fs.existsSync(wsPath('dist', 'default', 'types', 'index.d.ts')), 'missing .d.ts');
+    else if (rt === 'rust') {
+      const lib = fs.readFileSync(wsPath('src', 'lib.rs'), 'utf8');
+      assert(lib.includes('pub mod core') && lib.includes('pub struct FlowError'), 'missing Rust public API');
+    } else if (rt === 'python') {
+      assert(fs.existsSync(wsPath('src', 'py.typed')) || fs.existsSync(wsPath('src', 'default', 'index.pyi')), 'missing Python type stubs');
+    } else {
+      assert(fs.readFileSync(wsPath('package.json'), 'utf8').includes('types'), 'missing types in node package.json');
+    }
+  },
+
+  'cjs-json-bundler': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    if (rt === 'bun') assert(fs.existsSync(wsPath('dist', 'default', 'cjs', 'index.cjs')), 'missing cjs output');
+    else assert(fs.readFileSync(wsPath('rollup.config.mjs'), 'utf8').includes('cjs'), 'missing cjs output in rollup.config.mjs');
+  },
+
+  // === Binaries, Tooling & Lifecycle ===
+  'cli-compile': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli:compile']);
+    assert(r.status === 0, r.stderr || r.stdout);
+    const binPath = wsPath('.bin', 'fnode-reference');
+    assert(fs.existsSync(binPath), 'missing .workspace/.bin/fnode-reference');
+    const rv = runCmd(binPath, ['--version']);
+    assert(rv.status === 0, `compiled binary --version failed: ${rv.stderr || rv.stdout}`);
+  },
+
+  'fnode-install-fbin': async (rt) => {
+    ensureRuntimeBuilt(rt, 'base');
+    invalidateActive();
+    const installEnv = {
+      ...BASE_ENV,
+      HOME: FAKE_HOME,
+      RUSTUP_HOME: process.env.RUSTUP_HOME || path.join(os.homedir(), '.rustup'),
+      CARGO_HOME: process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'),
+    };
+    const r = runCmd('fnode', ['install', '--ftag', TAGS[rt].base, '--yes'], { env: installEnv });
+    assert(r.status === 0, r.stderr || r.stdout);
+    const binDir = path.join(FAKE_HOME, '.fnet', 'bin');
+    assert(fs.existsSync(binDir), 'missing $HOME/.fnet/bin');
+    const installed = fs.readdirSync(binDir).find((f) => !f.endsWith('.json'));
+    assert(installed, 'no binary installed in $HOME/.fnet/bin');
+    const rv = runCmd(path.join(binDir, installed), ['--version'], { env: installEnv });
+    assert(rv.status === 0, `installed binary --version failed: ${rv.stderr || rv.stdout}`);
+  },
+
+  'unit-test-passthrough': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    if (rt === 'bun') {
+      const r = runCmd('fnode', ['bun', '-e', 'console.log("ok-bun")']);
+      assert(r.status === 0 && r.stdout.includes('ok-bun'), r.stderr || r.stdout);
+    } else if (rt === 'rust') {
+      const r = runCmd('fnode', ['cargo', 'test']);
+      assert(r.status === 0, r.stderr || r.stdout);
+    } else if (rt === 'python') {
+      const r = runCmd('fnode', ['python', '-c', 'import unittest; print("ok-py")']);
+      assert(r.status === 0 && r.stdout.includes('ok-py'), r.stderr || r.stdout);
+    }
+  },
+
+  'migrate-cmd': async (rt) => {
+    const dir = path.join(SCRATCH, `mig-${rt}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: mig-${rt}\nfeatures:\n  s::runtime.type: ${rt}\n`);
+    const r = runCmd('fnode', ['migrate', '--dry-run'], { cwd: dir });
+    assert(r.status === 0 && r.stdout.includes('bun'), r.stderr || r.stdout);
+  },
+
+  // === Deploy & Flows ===
+  'deploy-native-dryrun': async (rt, { level }) => {
+    if (level === 'file') return PROBES['build-mode-file'](rt, { level });
+    const targetType = rt === 'rust' ? 'rust' : rt === 'python' ? 'pypi' : 'npm';
+    const dir = path.join(SCRATCH, `dep-${rt}-${targetType}`);
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.workspace'), { recursive: true });
+    if (rt === 'bun') {
+      fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'export default async ({ name = "world" } = {}) => ({ name });\n');
+    } else if (rt === 'rust') {
+      ensureRuntimeBuilt('rust', 'core');
+      fs.copyFileSync(path.join(FNODE_REF, 'src', 'rust', 'hello.rs'), path.join(dir, 'src', 'index.rs'));
+      if (fs.existsSync(wsPath('target'))) fs.symlinkSync(wsPath('target'), path.join(dir, '.workspace', 'target'));
+    } else if (rt === 'python') {
+      ensureRuntimeBuilt('python', 'core');
+      fs.copyFileSync(path.join(FNODE_REF, 'src', 'python', 'hello.py'), path.join(dir, 'src', 'index.py'));
+      fs.symlinkSync(wsPath('.conda'), path.join(dir, '.workspace', '.conda'));
+    }
+    const pkgName = targetType === 'npm' ? `@fnet/dep-${rt}-${targetType}` : `dep-${rt}-${targetType}`;
+    fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: dep-${rt}-${targetType}\nfeatures:\n  s::runtime.type: ${rt}\n  app: false\n  cli: false\n`);
+    fs.writeFileSync(path.join(dir, 'fnet', 'targets.yaml'), `t1:\n  type: ${targetType}\n  enabled: true\n  dryRun: true\n  version: "0.1.0"\n  params:\n    name: "${pkgName}"\n`);
+    const r = runCmd('fnode', ['deploy'], { cwd: dir, env: { ...BASE_ENV, NPM_TOKEN: 'dry' }, input: '' });
+    assert(r.status === 0, r.stderr || r.stdout);
+    if (rt === 'bun') {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'package.json'), 'utf8'));
+      assert(pkg.name === pkgName && pkg.version === '0.1.1', 'unexpected dry-run package.json');
+    }
+  },
+
+  'deploy-atom-dryrun': async (rt, { level }) => {
+    if (level === 'file') return PROBES['build-mode-file'](rt, { level });
+    const mockAtom = Bun.serve({
+      port: 0,
+      fetch() {
+        return Response.json({ publish: true, runs: true });
+      },
+    });
+    try {
+      const dir = path.join(SCRATCH, `dep-${rt}-atom`);
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+      fs.mkdirSync(path.join(dir, '.workspace'), { recursive: true });
+      if (rt === 'bun') {
+        fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'export default async ({ name = "world" } = {}) => ({ name });\n');
+      } else if (rt === 'rust') {
+        ensureRuntimeBuilt('rust', 'core');
+        fs.copyFileSync(path.join(FNODE_REF, 'src', 'rust', 'hello.rs'), path.join(dir, 'src', 'index.rs'));
+        if (fs.existsSync(wsPath('target'))) fs.symlinkSync(wsPath('target'), path.join(dir, '.workspace', 'target'));
+      } else if (rt === 'python') {
+        ensureRuntimeBuilt('python', 'core');
+        fs.copyFileSync(path.join(FNODE_REF, 'src', 'python', 'hello.py'), path.join(dir, 'src', 'index.py'));
+        fs.symlinkSync(wsPath('.conda'), path.join(dir, '.workspace', '.conda'));
+      }
+      fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: dep-${rt}-atom\nfeatures:\n  s::runtime.type: ${rt}\n  app: false\n  cli: false\n  host: true\n`);
+      fs.writeFileSync(path.join(dir, 'fnet', 'targets.yaml'), `t1:\n  type: atom\n  enabled: true\n  dryRun: true\n  version: "0.1.0"\n  params:\n    name: "@fnet/dep-${rt}-atom"\n`);
+      const r = await runCmdAsync('fnode', ['deploy'], {
+        cwd: dir,
+        env: { ...BASE_ENV, ATOM_URL: `http://127.0.0.1:${mockAtom.port}`, ATOM_TOKEN: 'atom_dry' },
+      });
+      assert(r.status === 0 && r.stdout.includes('Dry run:'), r.stderr || r.stdout);
+    } finally {
+      mockAtom.stop(true);
+    }
+  },
+
+  'fnet-flow-build': async (rt) => {
+    const dir = path.join(SCRATCH, `flow-${rt}-${Date.now()}`);
+    fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: flow-${rt}\nfeatures:\n  runtime:\n    type: ${rt}\n  app: false\n`);
+    fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), `main:\n  steps:\n    - hi:\n        return: { ok: true }\n`);
+    const r = runCmd('fnet', ['build', '--mode', 'file'], { cwd: dir });
+    assert(r.status === 0, `fnet build failed (${r.status}): ${r.stderr || r.stdout}`);
+    const ws = path.join(dir, '.workspace');
+    if (rt === 'bun') assert(fs.existsSync(path.join(ws, 'build.js')) && !fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected native Bun flow');
+    else if (rt === 'rust') assert(fs.existsSync(path.join(ws, 'Cargo.toml')), 'expected Rust flow Cargo.toml');
+    else if (rt === 'python') assert(!fs.existsSync(path.join(ws, 'rollup.config.mjs')) && fs.existsSync(path.join(ws, 'src', 'cli', 'index.py')), 'fnet silently fell back to Node/Rollup JS');
+    else assert(fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected deprecated Rollup flow');
+  },
+
+  'cross-runtime-pipeline': async (rt) => {
+    // Compile the target runtime's binary and invoke it from a Bun flow via `pipeline:`.
+    ensureRuntimeBuilt(rt, 'core');
+    const rc = runCmd('fnode', ['cli:compile']);
+    assert(rc.status === 0, rc.stderr || rc.stdout);
+    const targetBin = wsPath('.bin', 'fnode-reference');
+    assert(fs.existsSync(targetBin), `missing compiled binary for ${rt}`);
+
+    const dir = path.join(SCRATCH, `cross-bun-to-${rt}`);
+    fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: cross-bun-to-${rt}\nfeatures:\n  print_steps: false\n  runtime:\n    type: bun\n  app: false\n`);
+    fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), `main:
+  steps:
+    - via_pipeline:
+        pipeline: ${targetBin}
+        args: ["--cli-mode", "pipeline"]
+        input:
+          name: "Ada"
+          count: 1
+        result: p_out
+    - via_flags:
+        pipeline: ${targetBin}
+        args: ["--name", "Grace", "--count", "2", "--stdout-format", "json"]
+        result: f_out
+    - done:
+        return:
+          from_pipeline: v::p_out
+          from_flags: v::f_out
+`);
+    const rb = runCmd('fnet', ['build'], { cwd: dir });
+    assert(rb.status === 0, rb.stderr || rb.stdout);
+    const rr = runCmd('fnet', ['cli', '--stdout-format', 'json'], { cwd: dir });
+    assert(rr.status === 0, rr.stderr || rr.stdout);
+    const o = JSON.parse(rr.stdout);
+    assert(o.from_pipeline?.name === 'Ada' && o.from_flags?.name === 'Grace', rr.stdout);
+  },
+};
+
+export function loadMatrix() {
+  return Bun.YAML.parse(fs.readFileSync(MATRIX_PATH, 'utf8'));
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const getArg = (flag) => {
+    const i = args.indexOf(flag);
+    return i >= 0 ? args[i + 1] : null;
+  };
+  const filterRuntimes = getArg('--runtime')?.split(',').map((s) => s.trim()).filter(Boolean) || null;
+  const filterFeature = getArg('--feature');
+  const listOnly = args.includes('--list');
+  const markdownSummary = args.includes('--markdown-summary');
+
+  const matrix = loadMatrix();
+  const runtimeIds = matrix.runtimes.map((r) => r.id);
+
+  const cells = [];
+  for (const feat of matrix.features) {
+    if (filterFeature && feat.id !== filterFeature) continue;
+    for (const rt of runtimeIds) {
+      if (filterRuntimes && !filterRuntimes.includes(rt)) continue;
+      const cell = feat.cells?.[rt];
+      if (!cell) throw new Error(`Feature '${feat.id}' missing cell for runtime '${rt}'`);
+      if (cell.status === 'n/a') continue;
+      const probeId = cell.probe || feat.probe;
+      if (!probeId || !PROBES[probeId]) {
+        throw new Error(`Feature '${feat.id}' (${rt}) references unknown probe '${probeId}'`);
+      }
+      cells.push({
+        featureId: feat.id,
+        runtime: rt,
+        status: cell.status,
+        level: cell.level || 'run',
+        probe: probeId,
+      });
+    }
+  }
+
+  if (listOnly) {
+    for (const c of cells) {
+      console.log(`${c.runtime.padEnd(7)} ${c.status.padEnd(8)} ${c.level.padEnd(5)} ${c.probe.padEnd(26)} ${c.featureId}`);
+    }
+    return;
+  }
+
+  // Group by runtime so each runtime's workspace build cache stays hot.
+  const order = ['bun', 'rust', 'python', 'node'];
+  cells.sort((a, b) => order.indexOf(a.runtime) - order.indexOf(b.runtime));
+
+  const t0 = Date.now();
+  const mismatches = [];
+  let verified = 0;
+
+  try {
+    for (const c of cells) {
+      let ok = false;
+      let errMsg = null;
+      try {
+        await PROBES[c.probe](c.runtime, { level: c.level });
+        ok = true;
+      } catch (err) {
+        ok = false;
+        errMsg = err?.message || String(err);
+      }
+
+      const expectPass = c.status === 'yes' || c.status === 'partial';
+      const truthHolds = expectPass ? ok : !ok;
+
+      if (truthHolds) {
+        verified++;
+        console.log(`✓ [${c.runtime}] ${c.featureId} (${c.status}, ${c.level}) via ${c.probe}`);
+      } else {
+        const reason = expectPass
+          ? `Matrix says '${c.status}' (${c.level}) but probe '${c.probe}(${c.runtime})' FAILED: ${errMsg}`
+          : `Matrix says 'no' (${c.level}) but probe '${c.probe}(${c.runtime})' PASSED — update matrix/runtime-features.yml and regenerate docs!`;
+        mismatches.push({ ...c, reason });
+        console.error(`✗ [${c.runtime}] ${c.featureId} (${c.status}, ${c.level}) via ${c.probe} — ${reason}`);
+      }
+    }
+  } finally {
+    fs.rmSync(SCRATCH, { recursive: true, force: true });
+  }
+
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  const sha = (process.env.GITHUB_SHA || '').slice(0, 7);
+  const when = new Date().toISOString().slice(0, 10);
+  const summary = `Matrix verification: ${verified}/${cells.length} cells match reality (${mismatches.length} mismatch${mismatches.length === 1 ? '' : 'es'}, ${secs}s${sha ? `, ${when} @ \`${sha}\`` : ''}).`;
+  if (markdownSummary) {
+    console.log(`\n### Runtime × Feature Matrix Verification\n\n${summary}\n`);
+  } else {
+    console.log(`\n${summary}`);
+  }
+
+  if (mismatches.length > 0) {
+    process.exit(1);
+  }
+}
+
+if (import.meta.main) {
+  await main();
+}

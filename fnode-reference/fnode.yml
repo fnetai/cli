@@ -24,6 +24,147 @@ t::rust-05::entry: ./src/rust/deps.rs
 t::rust-05::dependencies:
   hex: "0.4"
 
+# Matrix probe tags (used by matrix/runtime-features.yml and scripts/matrix/run.mjs).
+t::mx-bun-core::s::features.runtime.type: bun
+t::mx-bun-core::entry: ./src/bun/matrix.js
+t::mx-bun-core::input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+    count: { type: integer, minimum: 1 }
+    flag: { type: boolean }
+    fail: { type: boolean }
+    user: { type: object }
+    items: { type: array }
+t::mx-bun-core::output:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+t::mx-bun-core::s::features.cli.pipeline.enabled: true
+t::mx-bun-core::s::features.cli.http.enabled: true
+t::mx-bun-core::s::features.cli.webhook.enabled: true
+t::mx-bun-core::s::features.dts: true
+t::mx-bun-core::s::features.cjs: true
+t::mx-bun-core::s::features.json: true
+t::mx-bun-core::s::features.host: true
+t::mx-bun-core::s::features.app: true
+
+t::mx-bun-mcp::s::features.runtime.type: bun
+t::mx-bun-mcp::entry: ./src/bun/matrix.js
+t::mx-bun-mcp::input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+t::mx-bun-mcp::s::features.app: false
+t::mx-bun-mcp::s::features.cli.mcp.enabled: true
+t::mx-bun-mcp::s::features.cli.mcp.resources: true
+
+t::mx-bun-ws::s::features.runtime.type: bun
+t::mx-bun-ws::entry: ./src/bun/matrix.js
+t::mx-bun-ws::s::features.app: false
+t::mx-bun-ws::s::features.cli.websocket.enabled: true
+
+t::mx-bun-secrets::s::features.runtime.type: bun
+t::mx-bun-secrets::entry: ./src/bun/secrets.js
+t::mx-bun-secrets::secrets:
+  api_key:
+    description: Test API key
+t::mx-bun-secrets::s::features.host: true
+t::mx-bun-secrets::s::features.app: false
+
+t::mx-rust-core::s::features.runtime.type: rust
+t::mx-rust-core::entry: ./src/rust/matrix.rs
+t::mx-rust-core::input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+    count: { type: integer, minimum: 1 }
+    flag: { type: boolean }
+    fail: { type: boolean }
+t::mx-rust-core::output:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+t::mx-rust-core::s::features.cli.pipeline.enabled: true
+t::mx-rust-core::s::features.cli.http.enabled: true
+t::mx-rust-core::s::features.cli.webhook.enabled: true
+t::mx-rust-core::s::features.cli.websocket.enabled: true
+t::mx-rust-core::s::features.cli.mcp.enabled: true
+t::mx-rust-core::s::features.host: true
+t::mx-rust-core::s::features.app: true
+
+t::mx-rust-secrets::s::features.runtime.type: rust
+t::mx-rust-secrets::entry: ./src/rust/secrets.rs
+t::mx-rust-secrets::secrets:
+  api_key:
+    description: Test API key
+
+t::mx-py-core::s::features.runtime.type: python
+t::mx-py-core::entry: ./src/python/matrix.py
+t::mx-py-core::input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+    count: { type: integer, minimum: 1 }
+    flag: { type: boolean }
+    fail: { type: boolean }
+t::mx-py-core::output:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+t::mx-py-core::s::features.cli.pipeline.enabled: true
+t::mx-py-core::s::features.cli.http.enabled: true
+t::mx-py-core::s::features.cli.webhook.enabled: true
+t::mx-py-core::s::features.cli.websocket.enabled: true
+t::mx-py-core::s::features.cli.mcp.enabled: true
+t::mx-py-core::s::features.host: true
+
+t::mx-py-async::s::features.runtime.type: python
+t::mx-py-async::entry: ./src/python/async_core.py
+
+t::mx-py-secrets::s::features.runtime.type: python
+t::mx-py-secrets::entry: ./src/python/secrets.py
+t::mx-py-secrets::secrets:
+  api_key:
+    description: Test API key
+
+t::mx-node-core::s::features.runtime.type: node
+t::mx-node-core::entry: ./src/bun/matrix.js
+t::mx-node-core::input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+    count: { type: integer, minimum: 1 }
+t::mx-node-core::output:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+t::mx-node-core::s::features.cli.pipeline.enabled: true
+t::mx-node-core::s::features.cli.http.enabled: true
+t::mx-node-core::s::features.cli.webhook.enabled: true
+t::mx-node-core::s::features.cli.websocket.enabled: true
+t::mx-node-core::s::features.cli.mcp.enabled: true
+t::mx-node-core::s::features.dts: true
+t::mx-node-core::s::features.cjs: true
+t::mx-node-core::s::features.json: true
+t::mx-node-core::s::features.host: true
+t::mx-node-core::s::features.app: true
+
+t::mx-node-secrets::s::features.runtime.type: node
+t::mx-node-secrets::entry: ./src/bun/secrets.js
+t::mx-node-secrets::secrets:
+  api_key:
+    description: Test API key
+
 commands:
   bun-01:
     description: Reference Core in Bun
@@ -117,3 +258,33 @@ commands:
       - frun python
       - frun rust
       - frun switch
+
+  matrix:
+    description: Verify the entire RUNTIME x FEATURE MATRIX across all runtimes
+    usage: frun matrix
+    steps:
+      - bun ../scripts/matrix/run.mjs
+
+  matrix-bun:
+    description: Verify RUNTIME x FEATURE MATRIX probes for Bun
+    usage: frun matrix-bun
+    steps:
+      - bun ../scripts/matrix/run.mjs --runtime bun
+
+  matrix-rust:
+    description: Verify RUNTIME x FEATURE MATRIX probes for Rust
+    usage: frun matrix-rust
+    steps:
+      - bun ../scripts/matrix/run.mjs --runtime rust
+
+  matrix-python:
+    description: Verify RUNTIME x FEATURE MATRIX probes for Python
+    usage: frun matrix-python
+    steps:
+      - bun ../scripts/matrix/run.mjs --runtime python
+
+  matrix-node:
+    description: Verify RUNTIME x FEATURE MATRIX probes for Node (deprecated)
+    usage: frun matrix-node
+    steps:
+      - bun ../scripts/matrix/run.mjs --runtime node
