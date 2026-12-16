@@ -81,7 +81,8 @@ export async function buildRustBinary({
   projectDir,
   entry,
   cliEnabled = true,
-  inherit = true
+  inherit = true,
+  extraArgs = []
 }) {
   if (!which('cargo')) {
     throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
@@ -92,6 +93,9 @@ export async function buildRustBinary({
     cargoArgs.push('--release');
   } else if (profile && profile !== 'debug' && profile !== 'dev') {
     cargoArgs.push('--profile', profile);
+  }
+  if (Array.isArray(extraArgs) && extraArgs.length > 0) {
+    cargoArgs.push(...extraArgs);
   }
 
   const res = await runProcess('cargo', cargoArgs, {
@@ -182,7 +186,21 @@ export function readRustWorkspaceMeta(workspaceDir) {
   const cliEnabled = doc?.features?.cli?.enabled !== false;
   const projectName = doc?.name || pkg?.name || crateName;
   const projectVersion = String(doc?.features?.rust?.version || pkg?.version || '0.1.0');
-  return { crateName, binName, cliEnabled, projectName, projectVersion };
+
+  let entry = null;
+  const libRsPath = path.join(workspaceDir, 'src', 'lib.rs');
+  if (fs.existsSync(libRsPath)) {
+    const match = /#\[path\s*=\s*("(?:[^"\\]|\\.)*")\]/.exec(fs.readFileSync(libRsPath, 'utf8'));
+    if (match) {
+      try {
+        entry = path.resolve(path.join(workspaceDir, 'src'), JSON.parse(match[1]));
+      } catch {
+        entry = null;
+      }
+    }
+  }
+
+  return { crateName, binName, cliEnabled, projectName, projectVersion, entry };
 }
 
 export default async function runCargoBuild({ atom, context, setProgress }) {

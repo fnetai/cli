@@ -154,30 +154,61 @@ describe('Rust cli:compile and cli:compile:dev staging into .bin', () => {
     const metaPath = `${binPath}.fbin.json`;
     expect(fs.existsSync(binPath)).toBe(false);
 
-    // 1. fnode cli:compile:dev stages debug binary + .fbin.json
+    // 1. fnode cli:compile:dev stages debug binary + .fbin.json with real entry path
     const devRes = runFnode(dir, ['cli:compile:dev']);
     expect(devRes.status).toBe(0);
     expect(fs.existsSync(binPath)).toBe(true);
     expect(fs.existsSync(metaPath)).toBe(true);
+    const devMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    expect(devMeta.entry).toBe(fs.realpathSync(path.join(dir, 'src', 'index.rs')));
     const runDev = spawnSync(binPath, ['--name', 'Ada', '--stdout-format', 'json'], { encoding: 'utf8' });
     expect(runDev.status).toBe(0);
     expect(JSON.parse(runDev.stdout).message).toBe('Hello, Ada!');
 
-    // 2. Direct `bun run cli:compile:dev` inside .workspace stages even when .bin is removed
+    // 2. Direct `bun run cli:compile:dev` inside .workspace stages even when .bin is removed AND clears stale .fbin.json
     fs.rmSync(binPath, { force: true });
+    fs.writeFileSync(metaPath, '{"sha256":"stale"}\n', 'utf8');
     const pkgDev = spawnSync('bun', ['run', 'cli:compile:dev'], { cwd: wsDir, encoding: 'utf8', timeout: 180_000 });
     expect(pkgDev.status).toBe(0);
     expect(fs.existsSync(binPath)).toBe(true);
+    expect(fs.existsSync(metaPath)).toBe(false);
 
-    // 3. fnode cli:compile stages release binary + .fbin.json from clean .bin
+    // 3. fnode cli:compile stages release binary + .fbin.json with real entry path from clean .bin
     fs.rmSync(binPath, { force: true });
     fs.rmSync(metaPath, { force: true });
     const relRes = runFnode(dir, ['cli:compile']);
     expect(relRes.status).toBe(0);
     expect(fs.existsSync(binPath)).toBe(true);
     expect(fs.existsSync(metaPath)).toBe(true);
+    const relMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    expect(relMeta.entry).toBe(fs.realpathSync(path.join(dir, 'src', 'index.rs')));
     const runRel = spawnSync(binPath, ['--name', 'Grace', '--stdout-format', 'json'], { encoding: 'utf8' });
     expect(runRel.status).toBe(0);
     expect(JSON.parse(runRel.stdout).message).toBe('Hello, Grace!');
+
+    // 4. Extra Cargo flags are forwarded in both `fnode cli:compile` and `bun run cli:compile --`
+    const badFnode = runFnode(dir, ['cli:compile', '--no-such-cargo-flag']);
+    expect(badFnode.status).not.toBe(0);
+    expect(badFnode.stderr + badFnode.stdout).toContain('--no-such-cargo-flag');
+
+    const badPkg = spawnSync('bun', ['run', 'cli:compile', '--', '--no-such-cargo-flag'], {
+      cwd: wsDir,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(badPkg.status).not.toBe(0);
+    expect(badPkg.stderr + badPkg.stdout).toContain('--no-such-cargo-flag');
+
+    // 5. Missing cargo in generated script prints a clear message instead of TypeError
+    const bunDir = path.dirname(process.execPath);
+    const noCargo = spawnSync(process.execPath, ['run', 'cli:compile:dev'], {
+      cwd: wsDir,
+      env: { ...process.env, PATH: bunDir },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(noCargo.status).toBe(127);
+    expect(noCargo.stderr).toContain('cargo was not found on the PATH');
+    expect(noCargo.stderr).not.toContain('TypeError');
   }, 180_000);
 });

@@ -186,6 +186,7 @@ printf '{"name":"Ada"}\n{"name":"Grace"}\n' | fnode cli --cli-mode pipeline
 - Cargo's `--message-format=json-render-diagnostics` output is used to locate the compiled executable, so `CARGO_TARGET_DIR` and `.cargo/config.toml` `target-dir` work without staging stale binaries.
 - `.workspace/target/` and `.workspace/Cargo.lock` are preserved across builds and across Bun/Rust runtime switches.
 - Run Cargo directly inside `.workspace/` with `fnode cargo check`, `fnode cargo test`, etc.
+- `fnode cli:compile` (release) and `fnode cli:compile:dev` (debug) compile the binary with Cargo, stage it atomically into `.workspace/.bin/<name>` (with its `.fbin.json` sidecar), and forward any extra Cargo flags (`--locked`, `--features ...`, `--target ...`). Running `bun run cli:compile` or `bun run cli:compile:dev` directly inside `.workspace/` also stages into `.bin/<name>` and removes any stale `.fbin.json` sidecar.
 - `fnode install` always builds the `release` profile, writes its `<binary>.fbin.json` record (with `rustc`, `target`, `version`, and `sha256`), and installs it atomically into `~/.fnet/bin` via `fbin`.
 
 ## Related

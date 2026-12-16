@@ -338,6 +338,8 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
         const context = await createContext(argv);
         const { projectDir } = context;
 
+        const rawArgs = process.argv.slice(3);
+
         const { readRustWorkspaceMeta, buildRustBinary } = await import('../builder/runtimes/rust/api/run-cargo-build.js');
         const rustMeta = readRustWorkspaceMeta(projectDir);
         if (rustMeta) {
@@ -345,6 +347,7 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
             throw new Error('CLI is disabled for this Rust workspace (features.cli: false).');
           }
           const profile = dev ? 'debug' : 'release';
+          const extraArgs = rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs;
           console.log(chalk.blue(`Compiling Rust CLI (${profile})...`));
           const staged = await buildRustBinary({
             workspaceDir: projectDir,
@@ -353,9 +356,10 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
             projectName: rustMeta.projectName,
             projectVersion: rustMeta.projectVersion,
             projectDir: context.project?.projectDir,
-            entry: context.project?.entryPath,
+            entry: rustMeta.entry || context.project?.entryPath,
             cliEnabled: true,
-            inherit: true
+            inherit: true,
+            extraArgs
           });
           if (staged) {
             console.log(chalk.green(`Rust binary ready: ${path.relative(projectDir, staged.file)}`));
@@ -363,7 +367,6 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           return;
         }
 
-        const rawArgs = process.argv.slice(3);
         const env = { ...process.env };
         env.NODE_PATH = path.join(projectDir, 'node_modules');
         env.NODE_PRESERVE_SYMLINKS = 1;
