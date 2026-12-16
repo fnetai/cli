@@ -110,6 +110,40 @@ jobs:
         working-directory: fnode-reference
         run: frun all
 
+  runtime-matrix:
+    # Verifies the permanent RUNTIME x FEATURE MATRIX (matrix/runtime-features.yml, #253):
+    # - Fails if `.justai/expert/reference/runtime-feature-matrix.md` drifts from the data file.
+    # - Runs every probe across Bun, Rust, Python (via conda), and Node (deprecated, file-level)
+    #   and fails if a `yes`/`partial` probe fails OR if a `no` probe unexpectedly passes.
+    name: runtime x feature matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: conda-incubator/setup-miniconda@v4
+        with:
+          auto-activate: true
+      - run: bun install --ignore-scripts
+      - run: bun run build
+      - name: Add CLI bin and conda to PATH
+        run: |
+          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+          if [ -n "${CONDA:-}" ]; then
+            [ -d "$CONDA/condabin" ] && echo "$CONDA/condabin" >> "$GITHUB_PATH"
+            [ -d "$CONDA/bin" ] && echo "$CONDA/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Verify matrix doc is in sync
+        run: bun scripts/matrix/generate-doc.mjs --check
+      - name: Verify matrix probes match reality
+        run: bun scripts/matrix/run.mjs --markdown-summary | tee -a "$GITHUB_STEP_SUMMARY"
+
   generated-node:
     # Node projects (fnode) of both runtimes: fnet-reference holds flow projects built with bun,
     # so real node packages of fnetai, pinned to a commit, are built with both CLIs and compared
