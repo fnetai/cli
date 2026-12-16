@@ -426,6 +426,24 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          docker logout >/dev/null 2>&1 || true
+          pull_image() {
+            local target="$1"; shift
+            for attempt in 1 2 3; do
+              for candidate in "$@"; do
+                if docker pull "$candidate"; then
+                  [ "$candidate" = "$target" ] || docker tag "$candidate" "$target"
+                  return 0
+                fi
+              done
+              sleep $((attempt * 5))
+            done
+            echo "✗ failed to pull $target from: $*" >&2
+            return 1
+          }
+          pull_image oven/bun:1.4.5 \
+            mirror.gcr.io/oven/bun:1.4.5 \
+            oven/bun:1.4.5
           docker run --rm -e VERSION="$VERSION" oven/bun:1.4.5 bash -euo pipefail -c '
             while NODE_BIN=$(command -v node 2>/dev/null); do rm -f "$NODE_BIN"; done
             if command -v node >/dev/null 2>&1; then
@@ -486,6 +504,25 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          docker logout >/dev/null 2>&1 || true
+          pull_image() {
+            local target="$1"; shift
+            for attempt in 1 2 3; do
+              for candidate in "$@"; do
+                if docker pull "$candidate"; then
+                  [ "$candidate" = "$target" ] || docker tag "$candidate" "$target"
+                  return 0
+                fi
+              done
+              sleep $((attempt * 5))
+            done
+            echo "✗ failed to pull $target from: $*" >&2
+            return 1
+          }
+          pull_image node:22-slim \
+            mirror.gcr.io/library/node:22-slim \
+            public.ecr.aws/docker/library/node:22-slim \
+            node:22-slim
           docker run --rm -e VERSION="$VERSION" node:22-slim bash -euo pipefail -c '
             if command -v bun >/dev/null 2>&1; then
               echo "✗ bun must not be present in node-slim container"
