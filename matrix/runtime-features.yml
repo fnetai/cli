@@ -83,7 +83,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Awaits export default async natively" }
       rust:   { status: yes, level: run, note: "Auto-detects pub async fn default and wires tokio" }
-      python: { status: no, level: run, note: "index.py prints <coroutine object> without asyncio.run" }
+      python: { status: yes, level: run, note: "Awaits async def Core via asyncio.run when result is awaitable" }
       node:   { status: yes, level: file, note: "Generated CLI awaits async default" }
 
   - id: error-exit-message
@@ -156,7 +156,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Prints valid JSON (indented) on stdout" }
       rust:   { status: yes, level: run, note: "Prints compact single-line JSON on stdout" }
-      python: { status: no, level: run, note: "Leaks --stdout-format into **kwargs; prints Python repr()" }
+      python: { status: yes, level: run, note: "CLI handles --stdout-format json/pretty without leaking into **kwargs" }
       node:   { status: yes, level: file, note: "Generated CLI includes --stdout-format handling" }
 
   - id: json-input-flag
@@ -176,7 +176,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Prints usage/schema on --help and version on --version" }
       rust:   { status: yes, level: run, note: "Prints usage on --help and <name> <version> on --version" }
-      python: { status: no, level: run, note: "--version leaks into **kwargs and executes the Core" }
+      python: { status: yes, level: run, note: "argparse prints help on --help and <name> <version> on -V/--version without running Core" }
       node:   { status: yes, level: file, note: "Generated CLI wires @fnet/args (--help/--version)" }
 
   # =========================================================================
