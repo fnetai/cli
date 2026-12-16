@@ -29,12 +29,19 @@ const REMOVED_TYPES = {
  * Stops a deploy before any of its targets runs when an enabled one cannot run: nothing is
  * published and no version is raised.
  * @param {Object} targets - The targets of a project, by name.
+ * @param {{ runtime?: string }} [options]
  */
-export function assertTargetsCanRun(targets) {
+export function assertTargetsCanRun(targets, { runtime } = {}) {
   for (const [name, target] of Object.entries(targets || {})) {
     if (target?.enabled !== true) continue;
     if (Object.hasOwn(REMOVED_TYPES, target.type)) {
       throw new Error(`The target '${name}' has type: ${target.type}, ${REMOVED_TYPES[target.type](target.type)}`);
+    }
+    if (target.type === 'npm' && (runtime === 'rust' || runtime === 'python')) {
+      const hint = runtime === 'python'
+        ? 'Use type: pypi to publish a Python package.'
+        : 'Rust nodes are native crates, not npm packages.';
+      throw new Error(`The target '${name}' (npm) cannot publish a ${runtime} node: type: npm packages a JavaScript build (bun/node runtime). ${hint}`);
     }
     // What an atom target needs and can be seen here, so that it does not fail at its turn,
     // after the targets before it have published.
@@ -108,7 +115,9 @@ export default async (apiContext) => {
         context,
         yamlTarget
       });
-      deploymentProject.isDirty = true;
+      if (deploymentProjectTarget.dryRun !== true) {
+        deploymentProject.isDirty = true;
+      }
     } else {
       console.warn(`No deployer found for type: ${type}`);
       return;

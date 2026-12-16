@@ -46,7 +46,13 @@ export default async ({
 
   // source dist dir check
   const srcDistDir = path.resolve(path.join(src, `dist`, params.entry));
-  if (!fs.existsSync(srcDistDir)) throw new Error(`${srcDistDir} doesn't exists`);
+  if (!fs.existsSync(srcDistDir)) {
+    throw new Error(
+      `${srcDistDir} does not exist. Note: deploy target 'type: rust' is a legacy JS web-app wrapper ` +
+      `(embeds dist/${params.entry} in a Rust warp static-file server) and is unrelated to the Rust fnode runtime ` +
+      `(features.runtime.type: rust) or publishing to crates.io.`
+    );
+  }
 
   // dest dir check
   if (!dest || !fs.existsSync(dest)) throw new Error(`${dest} doesn't exists`);

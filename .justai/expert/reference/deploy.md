@@ -397,6 +397,15 @@ The CLI has a deployer for these types: `npm`, `atom`, `pypi`, `rust`, `docker`,
 (`src/builder/deploy/`). Deploy is to be designed again, as templates and agents together; until
 then these stay as they are.
 
+- **`type: npm`** packages a JavaScript build (`bun`/`node` runtime) and refuses `rust` and
+  `python` nodes up front before any target runs.
+- **`type: pypi`** packages a Python node (`src/default`) for PyPI; with `dryRun: true`, it
+  stages `.workspace/.out/<name>` (`setup.py`, `pyproject.toml`, `<package_name>/`) without
+  running `twine upload` or raising `version:` in `targets.yaml`.
+- **`type: rust`** is a **legacy JS web-app wrapper** that embeds a JavaScript app bundle
+  (`dist/app/esm`) inside a Rust `warp` static-file HTTP server. It is **unrelated** to the
+  Rust `fnode` runtime (`features.runtime.type: rust`) and does not publish a crate to crates.io.
+
 A type the CLI does not know is passed over, and the deploy goes on:
 `No deployer found for type: nowhere`.
 
@@ -453,6 +462,7 @@ The target 'phone' has type: ios, which built an iOS app and is no longer in the
 | `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |
 | `... is there already, published ..., with another content than this build, and a version never changes` | the version beside the target is behind what the Atom holds, and what is there is not this build: a deploy from elsewhere, or a build of other files, another tag or another CLI (the same build sent again is accepted, since 1.38.0 also for a flow project) | set it to the highest version the message names |
 | `The target '<name>' (atom) needs params.name` | no name, or one that is not `@scope/name` | write `params.name` |
+| `The target '<name>' (npm) cannot publish a rust/python node` | `type: npm` packages a JavaScript build (`bun`/`node`) | remove or disable the `npm` target; use `type: pypi` for Python nodes |
 | `... cannot publish a python node yet` | the archive is the JavaScript build | publish the node with its own target (`pypi`) |
 | `Could not pack the build (bun pm pack): ...` | the packer failed; its last lines follow | read them |
 | the package has another name than the project | the name is `params.name` of the target | change it there |
