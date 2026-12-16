@@ -36,7 +36,7 @@ export function renderTemplate(template, context, name) {
 
 /**
  * Renders the templates of a folder that match the patterns into a folder of the same layout,
- * each file without its .njk, as @flownet/lib-render-templates-dir does, with the errors of
+ * each file without its .njk, as @fnet/render-templates-dir does, with the errors of
  * renderTemplate.
  * @param {Object} options
  * @param {string[]} options.pattern - Files to render, relative to dir (no globs: names).

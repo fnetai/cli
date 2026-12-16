@@ -32,9 +32,9 @@ import installNpmPackages from '../../api/install-npm-packages/index.js';
 import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import deployTo, { assertTargetsCanRun } from '../../deploy/deploy-to/index.js';
-import fnetParseNodeUrl from '@flownet/lib-parse-node-url';
+import fnetParseNodeUrl from '@fnet/parse-node-url';
 import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from '../../bpmn/index.js';
-import fnetParseImports from '@flownet/lib-parse-imports-js';
+import fnetParseImports from '@fnet/parse-imports-js';
 import rewriteOnError from '../../block/common/onerror.js';
 import { warn, stepPath, checkStepItem, warnExtraKeys, closestName } from '../../common/report.js';
 import { parseFlowExpression } from '../../expression/index.js';  // ← Flow-specific parser (build-time only)

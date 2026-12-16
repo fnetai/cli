@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import nunjucks from "nunjucks";
-import fnetParseImports from '@flownet/lib-parse-imports-js';
-import fnetParseNodeUrl from '@flownet/lib-parse-node-url';
+import fnetParseImports from '@fnet/parse-imports-js';
+import fnetParseNodeUrl from '@fnet/parse-node-url';
 
 import BuilderBase from '../../common/lib-builder-base.js';
 import initFeatures from "../../api/init-features/index.js";

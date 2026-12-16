@@ -1,6 +1,6 @@
 import path from 'node:path';
 import fnetAutoCondaEnv from '@fnet/auto-conda-env';
-import fnetRender from '@flownet/lib-render-templates-dir';
+import fnetRender from '@fnet/render-templates-dir';
 
 export default async function installPythonPackages(args) {
 

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import fnetRenderTemplatesDir from "@flownet/lib-render-templates-dir";
+import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
 import fnetAutoCondaEnv from "@fnet/auto-conda-env";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';

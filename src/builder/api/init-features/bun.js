@@ -1,7 +1,7 @@
 import merge from 'lodash.merge';
 import fs from 'node:fs';
 import path from 'node:path';
-import fnetParseImports from '@flownet/lib-parse-imports-js';
+import fnetParseImports from '@fnet/parse-imports-js';
 
 import cssFeatures from './css.js';
 import copyFeatures from './copy.js';

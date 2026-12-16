@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import fnetRender from '@flownet/lib-render-templates-dir';
+import fnetRender from '@fnet/render-templates-dir';
 
 /*
  * PLAY: a flow with forms is checked by playing it. A play list says what a person does
