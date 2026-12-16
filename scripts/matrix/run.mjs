@@ -619,6 +619,13 @@ export const PROBES = {
     if (rt === 'bun') {
       const pkg = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'package.json'), 'utf8'));
       assert(pkg.name === pkgName && pkg.version === '0.1.1', 'unexpected dry-run package.json');
+    } else if (rt === 'python') {
+      const setupPy = path.join(dir, '.workspace', '.out', pkgName, 'setup.py');
+      assert(fs.existsSync(setupPy), `missing staged ${setupPy}`);
+      const setupContent = fs.readFileSync(setupPy, 'utf8');
+      assert(setupContent.includes('version="0.1.1"'), `expected version="0.1.1" in ${setupPy}`);
+      const targetsYaml = fs.readFileSync(path.join(dir, 'fnet', 'targets.yaml'), 'utf8');
+      assert(targetsYaml.includes('version: "0.1.0"'), 'dryRun unexpectedly mutated fnet/targets.yaml version');
     }
   },
 

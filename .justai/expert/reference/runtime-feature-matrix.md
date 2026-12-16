@@ -43,7 +43,7 @@ queries:
 
 # Runtime × Feature Matrix
 
-Last verified baseline: **2026-12-16 (`4a2bb8a`)** (re-verified on every push and pull request by the `runtime x feature matrix` CI job).
+Last verified baseline: **2026-12-16 (`3c95ae2`)** (re-verified on every push and pull request by the `runtime x feature matrix` CI job).
 
 Flownet treats each runtime (**Bun**, **Rust**, **Python**, and the deprecated **Node** runtime) as an **isolated space**:
 
@@ -61,7 +61,7 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Bun** | Primary JS/TS runtime (reference target for full parity) | 33 | 1 | 2 | 0 | 28 | 8 |
 | **Rust** | Native systems runtime (target: full parity with Bun) | 17 | 0 | 17 | 2 | 27 | 7 |
-| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 7 | 0 | 26 | 3 | 27 | 6 |
+| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 8 | 0 | 25 | 3 | 27 | 6 |
 | **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 22 | 5 | 5 | 4 | 1 | 31 |
 
 Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.
@@ -127,7 +127,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 
 | Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Native registry deploy (`npm` / `crates.io` / `pypi`, `dryRun: true`) | `deploy-native-dryrun` | **yes** *(run)* | no *(run)* | no *(run)* | partial *(file)* | **Bun:** type: npm dryRun stages valid package.json with dist/* · **Rust:** type: rust is legacy JS-app wrapper (expects dist/app/esm); no crates.io publish · **Py:** type: pypi ignores dryRun and fails in pip install -e . · **Node:** Deprecated; uses npm deployer after full build |
+| Native registry deploy (`npm` / `crates.io` / `pypi`, `dryRun: true`) | `deploy-native-dryrun` | **yes** *(run)* | no *(run)* | **yes** *(run)* | partial *(file)* | **Bun:** type: npm dryRun stages valid package.json with dist/* · **Rust:** Legacy type: rust embeds JS dist/app/esm in warp server (unrelated to Rust runtime); no crates.io publish · **Py:** type: pypi dryRun stages .workspace/.out/<name>/setup.py without uploading or bumping version · **Node:** Deprecated; uses npm deployer after full build |
 | Atom deploy target (`type: atom`, `dryRun: true`) | `deploy-atom-dryrun` | **yes** *(run)* | no *(run)* | no *(run)* | partial *(file)* | **Bun:** Packs archive and passes dry-run against Atom registry · **Rust:** Refused: cannot publish a rust node yet · **Py:** Refused: cannot publish a python node yet · **Node:** Deprecated; JS archive accepted by atom deployer |
 | Flow projects (`fnet build --mode file` with native runtime output) | `fnet-flow-build` | **yes** *(file)* | no *(file)* | no *(file)* | **yes** *(file)* | **Bun:** Generates native Bun flow (build.js, no rollup.config.mjs) · **Rust:** Refused: rust runtime does not support flow projects (fnet) yet · **Py:** Bug: silently falls back to deprecated Node/Rollup JS flow (rollup.config.mjs) · **Node:** Deprecated Rollup JS flow |
 | Cross-runtime process orchestration (`pipeline:` calling compiled binary) | `cross-runtime-pipeline` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json) · **Rust:** Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow · **Py:** Python node has no standalone binary or pipeline JSON mode yet · **Node:** Deprecated runtime |

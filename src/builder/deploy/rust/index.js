@@ -14,7 +14,11 @@ export default async function deployToRust({
 
   const deployerName = 'Rust';
 
-  if (onProgress) await onProgress({ message: `Deploying it as ${deployerName} package.` });
+  if (onProgress) {
+    await onProgress({
+      message: `Deploying JS app bundle as a legacy Rust warp static-file server (unrelated to the Rust fnode runtime / crates.io).`
+    });
+  }
 
   const config = target?.config ? await fnetConfig({
     name: target.config,

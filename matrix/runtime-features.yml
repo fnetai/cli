@@ -16,7 +16,7 @@ version: 2
 
 last_verified:
   date: "2026-12-16"
-  commit: "4a2bb8a"
+  commit: "3c95ae2"
 
 runtimes:
   - id: bun
@@ -377,8 +377,8 @@ features:
     probe: deploy-native-dryrun
     cells:
       bun:    { status: yes, level: run, note: "type: npm dryRun stages valid package.json with dist/*" }
-      rust:   { status: no, level: run, note: "type: rust is legacy JS-app wrapper (expects dist/app/esm); no crates.io publish" }
-      python: { status: no, level: run, note: "type: pypi ignores dryRun and fails in pip install -e ." }
+      rust:   { status: no, level: run, note: "Legacy type: rust embeds JS dist/app/esm in warp server (unrelated to Rust runtime); no crates.io publish" }
+      python: { status: yes, level: run, note: "type: pypi dryRun stages .workspace/.out/<name>/setup.py without uploading or bumping version" }
       node:   { status: partial, level: file, note: "Deprecated; uses npm deployer after full build" }
 
   - id: deploy-atom-dryrun

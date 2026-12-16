@@ -10,6 +10,7 @@ export default async ({
   config,
   src,
   dest,
+  dryRun = false,
 }) => {
 
   params.name = params.name || "pyip";
@@ -64,6 +65,15 @@ export default async ({
   // rename destPackageDir
   fs.renameSync(destPackageDir, path.resolve(outDir, params.package_name));
   destPackageDir = path.resolve(outDir, params.package_name);
+
+  if (dryRun === true) {
+    return {
+      dryRun: true,
+      outDir,
+      packageName: params.package_name,
+      version: params.version,
+    };
+  }
 
   const buildEnv = await fnetAutoCondaEnv({ pythonVersion: "3.12", packages: [{ package: "twine" }] });
 

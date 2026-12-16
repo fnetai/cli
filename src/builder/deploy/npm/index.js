@@ -15,6 +15,15 @@ const cwd = process.cwd();
 
 export default async function deployToNpm({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget }) {
 
+  // Guard fnode projects only: fnet flow projects with runtime.type: python still build as JS today.
+  const runtimeType = atom?.doc?.features?.runtime?.type;
+  if (atom?.type !== 'workflow' && (runtimeType === 'rust' || runtimeType === 'python')) {
+    const hint = runtimeType === 'python'
+      ? 'Use type: pypi to publish a Python package.'
+      : 'Rust nodes are native crates, not npm packages.';
+    throw new Error(`The target '${target.name}' (npm) cannot publish a ${runtimeType} node: type: npm packages a JavaScript build (bun/node runtime). ${hint}`);
+  }
+
   await setProgress({ message: "Deploying it as npm package." });
 
   const projectDir = context.projectDir;
