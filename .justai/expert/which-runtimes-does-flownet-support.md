@@ -109,6 +109,10 @@ Up to 1.28.0 the bun build stopped in both cases, with
 `Browser build cannot require() Node.js builtin`, and a terminal flow needed `app: false`
 to build at all (fnetai/cli#50).
 
+## Python nodes (`fnode --runtime python`)
+
+The generated Python CLI runs `def default` and awaits `async def default` Cores via `asyncio.run`. It handles `--version` and `--stdout-format json|pretty` (indented UTF-8 JSON; unknown or missing values fall back to default `print(result)`), unless the Core explicitly declares a `version` or `stdout_format` parameter, in which case those flags continue reaching the Core.
+
 ## Related
 
 - `how-does-a-node-give-its-types-to-typescript.md`
