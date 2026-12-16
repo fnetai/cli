@@ -77,9 +77,9 @@ for example, runs `bun run cli` inside the project's workspace.
 
 The Flownet CLI does **not** require Node.js (fnetai/cli#229):
 
-- **Homebrew and GitHub Releases** ship standalone compiled binaries — they need neither Node.js nor Bun to run the five commands themselves.
+- **Homebrew and GitHub Releases** ship standalone compiled binaries (macOS, Linux, and Windows `.zip`) — they need neither Node.js nor Bun to run the five commands themselves.
 - **`bun install -g @fnet/cli`** works on a Bun-only machine without Node.js (`bin/*` targets Bun directly).
-- **`npm install -g @fnet/cli`** runs `postinstall` to download the prebuilt native binaries into `bin/`, so standard online installs keep working even without Bun installed. Only `--ignore-scripts`, offline installs, or an architecture without a prebuilt binary fall back to the JS entrypoint, which requires Bun.
+- **`npm install -g @fnet/cli`** on macOS and Linux runs `postinstall` to install the prebuilt native binaries into `bin/`, so standard online installs keep working even without Bun installed. On Windows, `npm` invokes `bin/*` through `cmd-shim` using its `#!/usr/bin/env bun` shebang, so `npm install -g @fnet/cli` requires Bun (Windows users without Bun can use the standalone release `.zip` binaries). Offline installs, `--ignore-scripts`, or architectures without a prebuilt binary also fall back to the JS entrypoint, which requires Bun.
 
 Node.js is only needed if you still build a deprecated `runtime: node` project (`move-a-project-from-the-node-runtime-to-bun.md`).
 

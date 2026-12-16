@@ -222,6 +222,16 @@ jobs:
         with:
           node-version: 22
 
+      # On Windows, npm's cmd-shim launches bin/* via its #!/usr/bin/env bun shebang
+      # rather than the postinstall-extracted .exe, so npm i -g on Windows requires Bun
+      # (Windows users without Bun use the standalone release zip). macOS/Linux legs and
+      # install-verify-npm-no-bun stay without Bun.
+      - name: Setup Bun (Windows npm cmd-shim)
+        if: matrix.os == 'windows-latest'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
       # npm accepts a publish at once but serves the new version only after it has
       # processed it, which can take minutes. Ask the registry the way an install does
       # (the package document npm and bun read) until the version is in it.
