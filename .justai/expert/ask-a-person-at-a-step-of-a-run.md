@@ -10,19 +10,22 @@ tags:
   - person
   - form
   - bpmn
+  - mcp
+  - a2a
 
 summary: |
   receive: with ask: is a step where a run waits for a person to answer: in an Atom (since
-  1.51.0), in a terminal (fnet cli / built bin), or as MCP elicitation when the flow runs as
-  an MCP tool (since 1.52.0). ask: { of, say, form, answers, about } is Atom's ask (the-asks.md
-  AS1): of names the role that answers, say what the person is asked, form the fields (MCP
+  1.51.0), in a terminal (fnet cli / built bin) or as MCP elicitation when the flow runs as
+  an MCP tool (since 1.52.0), or as A2A input-required when the flow runs as an A2A skill
+  (since 1.53.0). ask: { of, say, form, answers, about } is Atom's ask (the-asks.md AS1): of
+  names the role that answers, say what the person is asked, form the fields (MCP
   elicitation's flat schema), answers the buttons (form: false on a reject). Without message:,
   the answers are what the run waits for. as: gets { name, data, by, asked: true } from a person
-  (by is the Atom user id in an Atom, the machine user name in a terminal, or 'mcp' in MCP),
-  { name, data } from a keyed message, null when until ended the wait: check asked === true.
-  The step is BPMN's User Task, named by say. No secret in an ask. Played with entry: host
-  (continue: { answer }), entry: program (run: with answers:), and entry: mcp (call: with
-  answers:).
+  (by is the Atom user id in an Atom, the machine user name in a terminal, 'mcp' in MCP, or
+  'a2a' in A2A), { name, data } from a keyed message, null when until ended the wait: check
+  asked === true. The step is BPMN's User Task, named by say. No secret in an ask. Played with
+  entry: host (continue: { answer }), entry: program (run: with answers:), entry: mcp (call:
+  with answers:), and entry: a2a (send: / continue: true / cancel: true).
 
 queries:
   # Questions
@@ -39,6 +42,7 @@ queries:
   - "What does as: get when a person answers?"
   - "How is an approval drawn in BPMN?"
   - "Can a flow ask a person without an Atom?"
+  - "How does receive with ask work over A2A input-required?"
 
   # Noun/keyword phrases
   - "receive: ask:"
@@ -234,38 +238,51 @@ the form, a reject without it, data the form refuses, a name it does not take, a
 that is not a person's word, a week that runs out, a leave request whose `cancelled` is a keyed
 message alone, and an ask that asks for a secret (`writeOnly`), refused.
 
-## Without an Atom: terminal and MCP
+## Without an Atom: terminal, MCP, and A2A
 
-Since 1.52.0, a `receive:` step with `ask:` also runs where there is no Atom (fnetai/cli#221;
-`fnet-reference/fnet/host/07.yml`, `frun host-07`):
+A `receive:` step with `ask:` also runs where there is no Atom (fnetai/cli#221;
+`fnet-reference/fnet/host/07.yml`, `frun host-07`): terminal and MCP since 1.52.0, A2A
+`input-required` since 1.53.0.
 
-- **In the terminal (`fnet cli`, a built bin):** the program checks the ask (AS1/AS2), runs the
-  secrets guard before showing anything, shows `say`, offers the answers first when there is
-  more than one (so a `form: false` choice skips the form), fills `form` with `@fnet/prompt`
-  (checking every field with AS8), and goes on at the next step in the same process. `by` is
-  the machine's user name (not an Atom user id), and `asked` is `true`. Ctrl-C cancels the
-  run; `until` is honored (an expired `until`, or one that passes while waiting, cancels the
-  prompt and sets `as:` to `null`).
-- **As MCP elicitation (`cli.mcp`, SDK v2):** the tool asks its client with `elicitation/create`
-  (both 2025-06-18 and 2026-07-28; `cli.mcp.sdk: 1` refuses with a message saying SDK v2 is
-  needed). A single answer with a form is one elicitation with `ask.form`; multiple answers
-  without a form is one elicitation choosing among them; multiple answers with a form is two
-  steps (choose the answer first, then fill `ask.form` only if the chosen answer takes the
-  form). `by` is `'mcp'`, `asked` is `true`, and `decline`/`cancel` fails as `prompt:` does
-  (never guessed as a reject). `until` is honored: on 2025-06-18 a timer cancels an open
+- **In the terminal (`fnet cli`, a built bin — since 1.52.0):** the program checks the ask
+  (AS1/AS2), runs the secrets guard before showing anything, shows `say`, offers the answers
+  first when there is more than one (so a `form: false` choice skips the form), fills `form`
+  with `@fnet/prompt` (checking every field with AS8), and goes on at the next step in the same
+  process. `by` is the machine's user name (not an Atom user id), and `asked` is `true`. Ctrl-C
+  cancels the run; `until` is honored (an expired `until`, or one that passes while waiting,
+  cancels the prompt and sets `as:` to `null`).
+- **As MCP elicitation (`cli.mcp`, SDK v2 — since 1.52.0):** the tool asks its client with
+  `elicitation/create` (both 2025-06-18 and 2026-07-28; `cli.mcp.sdk: 1` refuses with a message
+  saying SDK v2 is needed). A single answer with a form is one elicitation with `ask.form`;
+  multiple answers without a form is one elicitation choosing among them; multiple answers with
+  a form is two steps (choose the answer first, then fill `ask.form` only if the chosen answer
+  takes the form). `by` is `'mcp'`, `asked` is `true`, and `decline`/`cancel` fails as `prompt:`
+  does (never guessed as a reject). `until` is honored: on 2025-06-18 a timer cancels an open
   elicitation at `until` and continues with `null`; on 2026-07-28 (stateless, no open request)
   `until` is checked before asking and when the client's reply arrives.
+- **As A2A `input-required` (`cli.a2a` — since 1.53.0):** the skill uses the same elicitation
+  adapter (`by: 'a2a'`, `asked: true`). The task pauses in `input-required` with `say` as text
+  and the choice/form JSON Schema as an `application/schema+json` data part; invalid replies
+  (AS8) stay in `input-required` with the problem described and re-ask. `CancelTask` cancels
+  the task cleanly (`canceled`, never fabricated as a reject or `null`) and clears any pending
+  `until` timer. `until` is honored (including deadlines more than 24.8 days ahead): an
+  already-expired `until` completes immediately with `null` without entering `input-required`,
+  a live timer on a waiting `input-required` task resumes the flow with `null` and persists
+  the completed task in the store for `GetTask`, a reply arriving after `until` before the
+  timer runs also resolves to `null`, and a reply sent after the timer has completed the task
+  receives the SDK's terminal-task error (`-32004`). The secrets guard runs before the task
+  enters `input-required`.
 - **Still needing a host:** a keyed `message:` without `ask:`, an `until:` alone without
-  `ask:`, and a `receive: { ask }` run with neither `engine.wait` nor a terminal/MCP answerer
-  (such as a direct library call or an HTTP/webhook server) still throw clearly.
+  `ask:`, and a `receive: { ask }` run with neither `engine.wait` nor a terminal/MCP/A2A
+  answerer (such as a direct library call or an HTTP/webhook server) still throw clearly.
 - **Play it locally:** `entry: program` accepts `answers:` on `run:` (injected in-process by
   the `play/` runner via `globalThis[Symbol.for('fnet.play.askAnswers')]`, so shipped programs
   keep no environment-variable or fd reader, while going through the same AS1/AS2/AS8 and prompt
   mapping code as interactive runs; required fields must be given explicitly and
-  `null`/`"timeout"` is refused when the step has no `until:`), and `entry: mcp` answers
-  `elicitation/create` with `answers:` on `call:` (e.g. `answers: [{ answer: approve }, { category: travel, refund: 120 }]` or `answers: [{ answer: reject }]`).
+  `null`/`"timeout"` is refused when the step has no `until:`), `entry: mcp` answers
+  `elicitation/create` with `answers:` on `call:` (e.g.
+  `answers: [{ answer: approve }, { category: travel, refund: 120 }]` or
+  `answers: [{ answer: reject }]`), and `entry: a2a` speaks real A2A JSON-RPC (`send:` with
+  `continue: true`, `cancel: true`, `pause:` + `get: true`) with zero test hooks in `dist/`.
 
-Answering `receive: { ask }` as A2A `input-required` is planned as a follow-up reusing the same
-elicitation adapter.
-
-`receive: { ask }` in an Atom: since 1.51.0 (fnetai/cli#218). Terminal and MCP: since 1.52.0 (fnetai/cli#221).
+`receive: { ask }` in an Atom: since 1.51.0 (fnetai/cli#218). Terminal and MCP: since 1.52.0 (fnetai/cli#221). A2A `input-required`: since 1.53.0 (fnetai/cli#221).

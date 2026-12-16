@@ -495,7 +495,7 @@ until-only:
 
   test('keyed message:, until:-only, and library without host still refuse clearly', async () => {
     const { default: Engine } = await import(path.join(workspace, 'dist', 'default', 'esm', 'index.js'));
-    await expect(new Engine().flow('main').run({ amount: 10 })).rejects.toThrow(/asks a person.*run it in an Atom, in a terminal, or as an MCP tool/);
+    await expect(new Engine().flow('main').run({ amount: 10 })).rejects.toThrow(/asks a person.*run it in an Atom, in a terminal, as an MCP tool, or as an A2A skill/);
     await expect(new Engine({ answerAsk: async () => ({ name: 'paid' }) }).flow('keyed-only').run({})).rejects.toThrow(/waits for a message, and this host keeps no runs/);
     await expect(new Engine({ answerAsk: async () => null }).flow('until-only').run({})).rejects.toThrow(/waits for a message, and this host keeps no runs/);
   });

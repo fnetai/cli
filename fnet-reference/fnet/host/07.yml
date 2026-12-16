@@ -8,20 +8,25 @@ $meta:
     - program
     - mcp
     - elicitation
+    - a2a
+    - input-required
   queries:
     - "How do I answer a receive with ask in the terminal without an Atom?"
     - "How does a receive with ask work as an MCP tool?"
-    - "How do I play a receive with ask locally with entry: program and entry: mcp?"
+    - "How does a receive with ask work as an A2A skill?"
+    - "How do I play a receive with ask locally with entry: program, entry: mcp, and entry: a2a?"
   notes:
     - |
-      The same receive: { ask } step runs without an Atom (since 1.52.0,
-      fnetai/cli#221): in a terminal (fnet cli / built bin, with @fnet/prompt)
-      and as MCP elicitation (cli.mcp, both 2025-06-18 and 2026-07-28).
+      The same receive: { ask } step runs without an Atom (fnetai/cli#221):
+      in a terminal (fnet cli / built bin, with @fnet/prompt) and as MCP
+      elicitation (cli.mcp, both 2025-06-18 and 2026-07-28) since 1.52.0, and
+      as A2A input-required (cli.a2a) since 1.53.0.
     - |
       Multiple answers with a form ask in two steps (answer first, then form
       only when the chosen answer does not say form: false). Single answer with
-      a form asks in one step. until: returns null when expired; decline or
-      cancel fails the run.
+      a form asks in one step. until: returns null when expired (including a
+      live timer while waiting); decline or cancel ends the run cleanly
+      (CancelTask -> canceled in A2A).
 
 $play:
   terminal:
@@ -66,12 +71,62 @@ $play:
         answers: [{ text: "Approved for Q4" }]
       - returns: { name: submit, by: mcp, asked: true, text: "Approved for Q4" }
 
+  a2a:
+    entry: a2a
+    port: 8791
+    steps:
+      - skills: [main, note]
+      - send: { data: { amount: 120 }, skill: main }
+      - state: input-required
+      - says: "Approve this expense?"
+      - send: { text: approve }
+        continue: true
+      - state: input-required
+      - says: "Approve: Approve this expense?"
+      - send: { data: { category: travel, refund: -5 } }
+        continue: true
+      - state: input-required
+      - send: { data: { category: travel, refund: 120, receipt: true } }
+        continue: true
+      - state: completed
+      - artifact: { approved: true, by: a2a, asked: true, category: travel, refund: 120 }
+      - send: { data: { amount: 120 }, skill: main }
+      - state: input-required
+      - send: { data: { answer: reject } }
+        continue: true
+      - state: completed
+      - artifact: { approved: false, by: a2a, asked: true, rejected: true }
+      - send: { data: { expired: true }, skill: main }
+      - state: completed
+      - artifact: { approved: false, expired: true }
+      - send: { data: { amount: 120, ttl_ms: 150 }, skill: main }
+      - state: input-required
+      - pause: 350
+      - get: true
+      - state: completed
+      - artifact: { approved: false, expired: true }
+      - send: { data: { amount: 120 }, skill: main }
+      - state: input-required
+      - cancel: true
+      - state: canceled
+      - send: { data: {}, skill: note }
+      - state: input-required
+      - says: "Add an approval note"
+      - send: { data: { text: "Approved for Q4" } }
+        continue: true
+      - state: completed
+      - artifact: { name: submit, by: a2a, asked: true, text: "Approved for Q4" }
+
 main:
   tool:
-    description: Approve or reject an expense without an Atom (terminal or MCP elicitation)
+    description: Approve or reject an expense without an Atom (terminal, MCP elicitation, or A2A input-required)
+  skill:
+    description: Approve or reject an expense via A2A input-required
+    tags: [approval, ask]
   params:
     - amount: 0
     - expired: false
+    - ttl_ms: 60000
   steps:
     - approval:
         receive:
@@ -98,7 +153,7 @@ main:
             answers:
               - { name: approve, label: Approve }
               - { name: reject, label: Reject, form: false }
-          until: "e::v.expired ? new Date(Date.now() - 1000) : new Date(Date.now() + 60000)"
+          until: "e::v.expired ? new Date(Date.now() - 1000) : new Date(Date.now() + Number(v.ttl_ms))"
           as: decision
     - expired:
         if::e::v.decision === null:
@@ -117,6 +172,9 @@ main:
 note:
   tool:
     description: Single-answer ask with a form (one elicitation step)
+  skill:
+    description: Single-answer ask with a form via A2A input-required
+    tags: [approval, ask]
   steps:
     - ask-note:
         receive:
