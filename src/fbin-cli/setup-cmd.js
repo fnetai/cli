@@ -2,7 +2,7 @@
  * Setup command for the bin system: makes ~/.fnet/bin and its record, and offers to put it on
  * the PATH (path-flow.js).
  */
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import fnetPrompt from '@fnet/prompt';
 import binSystem from '../utils/bin-system.js';
 import { putBinOnPath } from './path-flow.js';

@@ -1,7 +1,7 @@
 /**
  * Path command for the bin system: puts ~/.fnet/bin on the PATH (path-flow.js).
  */
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import binSystem from '../utils/bin-system.js';
 import { putBinOnPath } from './path-flow.js';
 

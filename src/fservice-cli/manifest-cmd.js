@@ -2,7 +2,7 @@
  * Definition command for fservice CLI
  * This module provides commands for managing service manifests
  */
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import fnetObjectFromSchema from '@fnet/object-from-schema';
 import fnetPrompt from '@fnet/prompt';
 import { createContext } from './context.js';

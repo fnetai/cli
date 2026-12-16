@@ -3,7 +3,7 @@
  * This file provides a CLI for managing fnet projects
  */
 import yargs from 'yargs';
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import { ProcessManager } from '@fnet/shell-flow';
 import {
   bindSimpleContextCommand,

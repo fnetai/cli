@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import fs from 'node:fs';
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import fnetPrompt from '@fnet/prompt';
 import binSystem from '../utils/bin-system.js';
 import promptUtils from '../utils/prompt-utils.js';

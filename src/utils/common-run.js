@@ -1,4 +1,4 @@
-import chalk from 'chalk';
+import chalk from './color.js';
 import fnetYaml from '@fnet/yaml';
 import fnetShellFlow, { ProcessManager } from '@fnet/shell-flow';
 import { withSystemTags } from './auto-tags.js';

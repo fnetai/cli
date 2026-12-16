@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import chalk from 'chalk';
+import chalk from '../color.js';
 import { compileBinary } from './compile.js';
 import { checkName, installBinary } from './install.js';
 import { confirmReplace } from '../../fbin-cli/install-cmd.js';

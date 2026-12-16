@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import fs from 'node:fs';
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import fnetPrompt from '@fnet/prompt';
 import { compileBinary } from '../utils/fbin/compile.js';
 import { resolveTargets } from '../utils/fbin/targets.js';
