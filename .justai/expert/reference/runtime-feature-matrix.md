@@ -59,10 +59,10 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Bun** | Primary JS/TS runtime (reference target for full parity) | 33 | 1 | 2 | 0 | 28 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 18 | 0 | 16 | 2 | 27 | 7 |
-| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 11 | 0 | 22 | 3 | 27 | 6 |
-| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 22 | 5 | 5 | 4 | 1 | 31 |
+| **Bun** | Primary JS/TS runtime (reference target for full parity) | 33 | 1 | 2 | 1 | 28 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 19 | 0 | 16 | 2 | 27 | 8 |
+| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 12 | 0 | 22 | 3 | 27 | 7 |
+| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 22 | 5 | 5 | 5 | 1 | 31 |
 
 Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.
 
@@ -129,7 +129,8 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | --- | --- | --- | --- | --- | --- | --- |
 | Native registry deploy (`npm` / `crates.io` / `pypi`, `dryRun: true`) | `deploy-native-dryrun` | **yes** *(run)* | no *(run)* | **yes** *(run)* | partial *(file)* | **Bun:** type: npm dryRun stages valid package.json with dist/* · **Rust:** Legacy type: rust embeds JS dist/app/esm in warp server (unrelated to Rust runtime); no crates.io publish · **Py:** type: pypi dryRun stages .workspace/.out/<name>/setup.py without uploading or bumping version · **Node:** Deprecated; uses npm deployer after full build |
 | Atom deploy target (`type: atom`, `dryRun: true`) | `deploy-atom-dryrun` | **yes** *(run)* | no *(run)* | no *(run)* | partial *(file)* | **Bun:** Packs archive and passes dry-run against Atom registry · **Rust:** Refused: cannot publish a rust node yet · **Py:** Refused: cannot publish a python node yet · **Node:** Deprecated; JS archive accepted by atom deployer |
-| Flow projects (`fnet build --mode file` with native runtime output) | `fnet-flow-build` | **yes** *(file)* | no *(file)* | no *(file)* | **yes** *(file)* | **Bun:** Generates native Bun flow (build.js, no rollup.config.mjs) · **Rust:** Refused: rust runtime does not support flow projects (fnet) yet · **Py:** Bug: silently falls back to deprecated Node/Rollup JS flow (rollup.config.mjs) · **Node:** Deprecated Rollup JS flow |
+| Flow projects (`fnet build --mode file` with native runtime output) | `fnet-flow-build` | **yes** *(file)* | no *(file)* | no *(file)* | **yes** *(file)* | **Bun:** Generates native Bun flow (build.js, no rollup.config.mjs) · **Rust:** Refused: rust runtime does not support flow projects (fnet) yet · **Py:** Deprecated fallback to Node/Rollup JS (warns on stderr; refusal is a 2.0 decision) · **Node:** Deprecated Rollup JS flow |
+| Flow runtime guard (`fnet build` refuses or warns on non-JS runtime) | `fnet-unsupported-runtime-guard` | n/a | **yes** *(file)* | **yes** *(file)* | n/a | **Bun:** Native Bun flow runtime is supported · **Rust:** Refuses fnet build explicitly with clear error (strict runtime isolation) · **Py:** Warns on stderr (deprecated fallback to Node/Rollup JS); keeps building until 2.0 · **Node:** Deprecated JS flow runtime (emits node deprecation warning) |
 | Cross-runtime process orchestration (`pipeline:` calling compiled binary) | `cross-runtime-pipeline` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json) · **Rust:** Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow · **Py:** Python node has no standalone binary or pipeline JSON mode yet · **Node:** Deprecated runtime |
 
 ## Running and updating the matrix

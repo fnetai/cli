@@ -63,6 +63,14 @@ class RuntimeFactory {
     if (kind === 'fnet' && runtime === 'rust') {
       throw new Error('The rust runtime does not support flow projects (fnet) yet; use fnode for Rust nodes.');
     }
+    // Python flows do not have a native flow builder yet: warn on stderr while preserving
+    // the existing fallback to the deprecated node (JavaScript/Rollup) flow builder (refusal is a 2.0 decision, #253).
+    if (kind === 'fnet' && runtime === 'python') {
+      process.stderr.write(
+        `Warning: flow projects (fnet) with features.runtime.type: python do not have a native Python flow builder yet; building with the deprecated node (JavaScript/Rollup) runtime for now.\n` +
+        `  This fallback is deprecated and may be refused in Flownet 2.0 (fnetai/cli#253). Set \`features.runtime.type: bun\` for JS flows or use \`fnode\` for Python nodes.\n`
+      );
+    }
     // A flow project has always been built by the JavaScript flow builder whatever its
     // runtime.type said: as bun when it said bun, otherwise as node. That stays; a runtime that
     // builds flows its own way adds its flow-builder.js above.
