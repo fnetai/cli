@@ -32,7 +32,7 @@ afterAll(() => {
 });
 
 describe('fnet flow with runtime.type: python deprecation warning (fnetai/cli#253 Phase 1.4)', () => {
-  test('emits deprecation warning on stderr and still builds as node (backward compatible)', () => {
+  test('emits a single deprecation warning on stderr (without node migrate advice) and still builds as node', () => {
     const dir = makeFlowProject('python');
     const r = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
       cwd: dir,
@@ -44,6 +44,23 @@ describe('fnet flow with runtime.type: python deprecation warning (fnetai/cli#25
     expect(r.stderr).toMatch(/Warning:.*features\.runtime\.type: python/i);
     expect(r.stderr).toMatch(/deprecated/i);
     expect(r.stderr).toMatch(/Flownet 2\.0/i);
+    // Shared deprecation `said` flag must prevent the second node-runtime `fnet migrate` warning
+    expect(r.stderr).not.toContain('fnet migrate');
+    expect((r.stderr.match(/^Warning:/gm) || []).length).toBe(1);
+    expect(fs.existsSync(path.join(dir, '.workspace', 'rollup.config.mjs'))).toBe(true);
+  });
+
+  test('honours FNET_NODE_RUNTIME_QUIET=1', () => {
+    const dir = makeFlowProject('python');
+    const r = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
+      cwd: dir,
+      env: { ...process.env, FNET_NODE_RUNTIME_QUIET: '1' },
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+
+    expect(r.status).toBe(0);
+    expect(r.stderr).not.toMatch(/Warning:.*features\.runtime\.type: python/i);
     expect(fs.existsSync(path.join(dir, '.workspace', 'rollup.config.mjs'))).toBe(true);
   });
 
