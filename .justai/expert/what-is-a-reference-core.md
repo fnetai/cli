@@ -22,6 +22,7 @@ queries:
   - "Can the same node exist in JavaScript and in Python?"
   - "Does Flownet support Rust?"
   - "Can a flow be built as Python?"
+  - "Can a Bun flow use a Rust node?"
 
   # Noun/keyword phrases
   - "Reference core"
@@ -66,14 +67,22 @@ sitting, with the original beside it as the reference.
 
 | Project | Can be written in |
 | --- | --- |
-| node (`fnode`) | JavaScript (runtime `node` or `bun`), Python (runtime `python`) |
-| flow (`fnet`) | YAML, built to JavaScript (runtime `node` or `bun`) |
+| node (`fnode`) | JavaScript (runtime `bun`, or the deprecated `node`), Python (runtime `python`), Rust (runtime `rust`, since 1.47.0) |
+| flow (`fnet`) | YAML, built to JavaScript (runtime `bun`, or the deprecated `node`); `rust` is refused |
 
-There is no Rust runtime in the CLI, and a flow cannot be built as Python. A language becomes
-available to nodes when its templates exist in the CLI.
+A language becomes available to nodes when its templates exist in the CLI. The Layers each
+runtime generates today are not the same yet: a Rust node has the command line program
+(flags from `input:`, pipeline mode) but not the HTTP or MCP modes; see `reference/rust.md`.
 
 One node can hold a JavaScript Core and a Python Core side by side; see
 `keep-a-javascript-and-a-python-core-in-one-node.md`.
+
+## Runtimes do not mix
+
+Each runtime is a space of its own. A Bun flow cannot import a Rust or a Python node, and a
+Rust node cannot import a Bun one. The only bridge is a process: the node is built into a
+binary (beforehand, or by the build) and the other side runs that binary. Without that, a
+Core is used only inside its own runtime.
 
 ## Related
 

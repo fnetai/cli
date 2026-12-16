@@ -182,7 +182,7 @@ printf '{"name":"Ada"}\n{"name":"Grace"}\n' | fnode cli --cli-mode pipeline
 
 ## Profiles, `fnode cargo`, and `fnode install`
 
-- `fnode build` compiles the `release` profile by default (`fnode build --dev` or `fnode build:dev` compiles `debug`). A custom Cargo profile set in `features.runtime.profile` is passed via `--profile <name>` and must be defined in a project-root `.cargo/config.toml` (or in `Cargo.toml`).
+- `fnode build` compiles the `release` profile by default (`fnode build --dev` or `fnode build:dev` compiles `debug`). A custom Cargo profile set in `features.runtime.profile` is passed via `--profile <name>` and must be defined in a project-root `.cargo/config.toml`. Not in `Cargo.toml`: `.workspace/Cargo.toml` is generated again on every build, so a `[profile]` written there is lost.
 - Cargo's `--message-format=json-render-diagnostics` output is used to locate the compiled executable, so `CARGO_TARGET_DIR` and `.cargo/config.toml` `target-dir` work without staging stale binaries.
 - `.workspace/target/` and `.workspace/Cargo.lock` are preserved across builds and across Bun/Rust runtime switches.
 - Run Cargo directly inside `.workspace/` with `fnode cargo check`, `fnode cargo test`, etc.
