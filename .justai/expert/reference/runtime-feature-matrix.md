@@ -60,7 +60,7 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Bun** | Primary JS/TS runtime (reference target for full parity) | 33 | 1 | 2 | 0 | 28 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 17 | 0 | 17 | 2 | 27 | 7 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 18 | 0 | 16 | 2 | 27 | 7 |
 | **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 11 | 0 | 22 | 3 | 27 | 6 |
 | **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 22 | 5 | 5 | 4 | 1 | 31 |
 
@@ -77,7 +77,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | Async Core (`async` entry function) | `async-core` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Awaits export default async natively · **Rust:** Auto-detects pub async fn default and wires tokio · **Py:** Awaits async def Core via asyncio.run when result is awaitable · **Node:** Generated CLI awaits async default |
 | Error handling: non-zero exit + message on stderr | `error-exit-message` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Exits 1 with error message on stderr · **Rust:** Exits 1 with Error: <message> on stderr · **Py:** Exits 1 with error message in stderr traceback · **Node:** Generated CLI catches and exits 1 |
 | Structured error output (clean stderr, no raw traceback / `FlowError`) | `structured-error-format` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Clean error message without raw runtime traceback · **Rust:** crate::FlowError (name/code/status) + clean stderr line · **Py:** Dumps raw Python Traceback; no FlowError type yet · **Node:** Generated CLI formats Error message |
-| Generated `.workspace/README.md` with project title | `readme-generation` | **yes** *(file)* | no *(file)* | **yes** *(file)* | **yes** *(file)* | **Bun:** Renders # fnode-reference · **Rust:** Bug: H1 renders blank '# ' in template/fnode/rust/readme.md.njk · **Py:** Renders # fnode-reference · **Node:** Renders # fnode-reference |
+| Generated `.workspace/README.md` with project title | `readme-generation` | **yes** *(file)* | **yes** *(file)* | **yes** *(file)* | **yes** *(file)* | **Bun:** Renders # fnode-reference · **Rust:** Renders # fnode-reference (matches Bun content/howto/input/output with fallback) · **Py:** Renders # fnode-reference · **Node:** Renders # fnode-reference |
 
 ## Schema, Validation & Output
 
@@ -118,7 +118,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 
 | Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `fnode cli:compile` (standalone executable) | `cli-compile` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** bun build --compile -> runnable .workspace/.bin/<name> · **Rust:** cargo build --release -> runnable .workspace/.bin/<name> · **Py:** Script not found 'cli:compile' · **Node:** Deprecated runtime; use bun for standalone JS binaries |
+| `fnode cli:compile` (standalone executable) | `cli-compile` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** bun build --compile -> runnable .workspace/.bin/<name> · **Rust:** cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug) · **Py:** Script not found 'cli:compile' · **Node:** Deprecated runtime; use bun for standalone JS binaries |
 | `fnode install` / `fbin` installation | `fnode-install-fbin` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** Installs runnable compiled binary into ~/.fnet/bin · **Rust:** Installs runnable native release binary into ~/.fnet/bin · **Py:** Fails: CLI entry point dist/cli/esm/index.js not found · **Node:** Deprecated runtime |
 | Runtime test/CLI pass-through (`bun` / `cargo test` / `python`) | `unit-test-passthrough` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | n/a | **Bun:** fnode bun runs inside .workspace · **Rust:** fnode cargo test runs inside .workspace · **Py:** fnode python uses .workspace/.conda/bin/python · **Node:** Deprecated runtime |
 | `fnode migrate --dry-run` (node -> bun) | `migrate-cmd` | **yes** *(run)* | n/a | n/a | **yes** *(run)* | **Bun:** Reports project already uses bun · **Rust:** migrate only moves deprecated node runtime projects to bun · **Py:** migrate only moves deprecated node runtime projects to bun · **Node:** Plans rewrite from node runtime to bun + cjs: true |

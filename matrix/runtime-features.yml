@@ -112,7 +112,7 @@ features:
     probe: readme-generation
     cells:
       bun:    { status: yes, level: file, note: "Renders # fnode-reference" }
-      rust:   { status: no, level: file, note: "Bug: H1 renders blank '# ' in template/fnode/rust/readme.md.njk" }
+      rust:   { status: yes, level: file, note: "Renders # fnode-reference (matches Bun content/howto/input/output with fallback)" }
       python: { status: yes, level: file, note: "Renders # fnode-reference" }
       node:   { status: yes, level: file, note: "Renders # fnode-reference" }
 
@@ -334,7 +334,7 @@ features:
     probe: cli-compile
     cells:
       bun:    { status: yes, level: run, note: "bun build --compile -> runnable .workspace/.bin/<name>" }
-      rust:   { status: yes, level: run, note: "cargo build --release -> runnable .workspace/.bin/<name>" }
+      rust:   { status: yes, level: run, note: "cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug)" }
       python: { status: no, level: run, note: "Script not found 'cli:compile'" }
       node:   { status: n/a, note: "Deprecated runtime; use bun for standalone JS binaries" }
 

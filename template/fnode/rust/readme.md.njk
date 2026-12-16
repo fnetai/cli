@@ -1,7 +1,27 @@
-# {{ atom.doc.title or atom.doc.name }}
-
+{% if content and (content | trim) %}{{content | safe}}{% else %}# {{ atom.doc.title or atom.doc.name }}
 {% if atom.doc.description %}
+
 {{ atom.doc.description }}
 {% endif %}
 
-Built with Flownet (`@fnet/cli`, Rust runtime).
+Built with Flownet (`@fnet/cli`, Rust runtime).{% endif %}
+{%- if howto %}
+
+{{howto | safe}}
+{%- endif %}
+{%- if input %}
+
+# Input Schema
+
+```yaml
+{{ input | safe}}
+```
+{%- endif %}
+{%- if output %}
+
+# Output Schema
+
+```yaml
+{{ output | safe}}
+```
+{%- endif %}

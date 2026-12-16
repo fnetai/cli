@@ -543,9 +543,11 @@ export const PROBES = {
   // === Binaries, Tooling & Lifecycle ===
   'cli-compile': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
+    const binPath = wsPath('.bin', 'fnode-reference');
+    fs.rmSync(binPath, { force: true });
+    fs.rmSync(`${binPath}.fbin.json`, { force: true });
     const r = runCmd('fnode', ['cli:compile']);
     assert(r.status === 0, r.stderr || r.stdout);
-    const binPath = wsPath('.bin', 'fnode-reference');
     assert(fs.existsSync(binPath), 'missing .workspace/.bin/fnode-reference');
     const rv = runCmd(binPath, ['--version']);
     assert(rv.status === 0, `compiled binary --version failed: ${rv.stderr || rv.stdout}`);

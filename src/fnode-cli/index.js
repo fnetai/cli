@@ -11,6 +11,7 @@ import {
   bindCondaBinCommand,
   bindWithContextCommand,
   bindRunContextCommand,
+  bindCompileCommand,
   bindInstallCommand
 } from '../utils/cli-utils.js';
 import { createContext } from './context.js';
@@ -64,8 +65,8 @@ async function main() {
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "app", bin: 'bun', preArgs: ['run', 'app', '--'], createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "cli", bin: 'bun', preArgs: ['run', 'cli', '--'], createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "cli:dev", bin: 'bun', preArgs: ['run', 'cli:dev', '--'], createContext, processManager });
-    cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "cli:compile", bin: 'bun', preArgs: ['run', 'cli:compile', '--'], createContext, processManager });
-    cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "cli:compile:dev", bin: 'bun', preArgs: ['run', 'cli:compile:dev', '--'], createContext, processManager });
+    cmdBuilder = bindCompileCommand(cmdBuilder, { name: "cli:compile", dev: false, createContext, processManager });
+    cmdBuilder = bindCompileCommand(cmdBuilder, { name: "cli:compile:dev", dev: true, createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "cli:install", bin: 'bun', preArgs: ['run', 'cli:install', '--'], createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "compile", bin: 'bun', preArgs: ['run', 'compile', '--'], createContext, processManager });
     cmdBuilder = bindInstallCommand(cmdBuilder, { name: "install", createContext, processManager });
