@@ -206,19 +206,26 @@ describe('deepMerge (lodash.merge parity)', () => {
     expect(source.nested.list[0].a).toBe(1);
   });
 
-  test('assigns non-plain objects (RegExp, function) directly and skips prototype-pollution keys', () => {
+  test('assigns non-plain objects (RegExp, function) directly and skips __proto__/constructor/prototype (stricter than lodash.merge)', () => {
     const fn = () => 42;
     const re = /\.jsx?$/;
     const target = { pattern: /\.js$/ };
-    const poisoned = JSON.parse('{"__proto__":{"polluted":true},"safe":1}');
+    const poisoned = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"polluted":true},"prototype":{"polluted":true},"safe":1}');
     deepMerge(target, { pattern: re, transform: fn }, poisoned);
     expect(target.pattern).toBe(re);
     expect(target.transform).toBe(fn);
     expect(target.safe).toBe(1);
+    expect(Object.prototype.hasOwnProperty.call(target, 'constructor')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(target, 'prototype')).toBe(false);
     expect(({}).polluted).toBeUndefined();
   });
 
-  test('records undefined only when key is absent on target, matching lodash.merge', () => {
+  test('replaces a non-plain target with a plain-object source (instead of mutating properties onto an array)', () => {
+    const out = deepMerge({ a: [1, 2] }, { a: { x: 1 } });
+    expect(out).toEqual({ a: { x: 1 } });
+  });
+
+  test('records undefined only when key is absent on target', () => {
     const out = deepMerge({ kept: 1 }, { kept: undefined, added: undefined });
     expect(out.kept).toBe(1);
     expect(Object.prototype.hasOwnProperty.call(out, 'added')).toBe(true);

@@ -3,9 +3,16 @@
  * - Mutates and returns the first argument (`target`).
  * - Merges multiple sources left-to-right.
  * - Merges arrays index-wise (recursing into nested arrays and plain objects).
- * - Skips `undefined` source values when the key already exists on `target`.
+ * - Skips `undefined` source values when the key already exists on `target`
+ *   (records `undefined` when the key is absent).
  * - Recurses into plain objects (cloning nested plain objects/arrays so sources are never mutated).
  * - Assigns all other values (primitives, `null`, RegExp, functions, etc.) directly.
+ *
+ * Intentional differences from `lodash.merge`:
+ * - A plain-object source replaces a non-plain target (lodash merges into it, e.g. adding
+ *   named properties onto an array).
+ * - `__proto__`, `constructor`, and `prototype` keys are always skipped for prototype-pollution
+ *   safety (lodash keeps `constructor`/`prototype` when not a function).
  */
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
