@@ -63,6 +63,7 @@ examples were run with the Flownet CLI 1.55.0, in projects made with `fnode crea
 | Document | Holds |
 | --- | --- |
 | `what-is-a-node.md` | one function as a project |
+| `why-are-some-flownet-nodes-so-small.md` | Flownet is a Lego framework: a small node is a deliberate piece with a contract, never merged away for its size; npm is one channel, Atom another |
 | `what-is-a-flow.md` | steps in YAML |
 | `node-or-flow-which-one-do-i-make.md` | choosing between the two |
 | `which-runtimes-does-flownet-support.md` | node, bun, python, rust |
