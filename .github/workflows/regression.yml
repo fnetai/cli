@@ -152,3 +152,106 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --ignore-scripts
       - run: bun test test
+
+  install-no-node:
+    # Proves the CLI itself runs without Node.js (#229):
+    #   1. `bun install -g` from the packed PR tarball inside oven/bun (no `node` binary at all)
+    #      exercises the `#!/usr/bin/env bun` JS fallback, checks all 5 commands, and builds/runs
+    #      a real Bun flow project.
+    #   2. The 5 compiled standalone binaries (`bun build --compile`) run inside debian-slim
+    #      with neither `node` nor `bun`.
+    name: install & binaries without node
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+      - run: bun run build
+      - name: Pack tarball and compile binaries
+        id: pack
+        run: |
+          EXPECTED=$(bun -e 'console.log((await Bun.file("package.json").json()).version)')
+          echo "version=$EXPECTED" >> "$GITHUB_OUTPUT"
+          mkdir -p /tmp/fnet-pack /tmp/fnet-compiled
+          bun pm pack --destination /tmp/fnet-pack
+          for CLI in frun fbin fservice fnode fnet; do
+            bun build "./dist/$CLI/index.js" --compile --outfile="/tmp/fnet-compiled/$CLI"
+          done
+      - name: Verify bun install -g and real fnet build without node
+        env:
+          EXPECTED: ${{ steps.pack.outputs.version }}
+        run: |
+          docker run --rm -i \
+            -e EXPECTED="$EXPECTED" \
+            -v /tmp/fnet-pack:/pack:ro \
+            oven/bun:1.4.5 bash -euo pipefail <<'SCRIPT'
+          # oven/bun ships a node symlink/binary; remove every node on PATH so nothing can hide behind it
+          while NODE_BIN=$(command -v node 2>/dev/null); do rm -f "$NODE_BIN"; done
+          if command -v node >/dev/null 2>&1; then
+            echo "✗ node must not be present in oven/bun container"
+            exit 1
+          fi
+          echo "✓ confirmed: no node binary in container"
+          bun install -g /pack/*.tgz
+          export PATH="$HOME/.bun/bin:$PATH"
+          FIRST_LINE=$(head -n 1 "$(command -v fnet)")
+          if [ "$FIRST_LINE" != "#!/usr/bin/env bun" ]; then
+            echo "✗ expected #!/usr/bin/env bun shebang on fnet, got: $FIRST_LINE"
+            exit 1
+          fi
+          for CLI in frun fbin fservice fnode fnet; do
+            ACTUAL=$($CLI --version 2>&1 | tr -d '[:space:]')
+            if [ "$ACTUAL" != "$EXPECTED" ]; then
+              echo "✗ $CLI: expected $EXPECTED, got $ACTUAL"
+              exit 1
+            fi
+            echo "✓ $CLI $ACTUAL (bun install -g, no node)"
+          done
+          mkdir -p /tmp/demo
+          printf 'name: demo-no-node\nfeatures:\n  print_steps: false\n  runtime:\n    type: bun\n  cli:\n    enabled: true\nflows: g::file://./flows.yml\n' > /tmp/demo/fnet.yml
+          printf 'main:\n  steps:\n    - hi:\n        return: { ok: true, runtime: bun }\n' > /tmp/demo/flows.yml
+          cd /tmp/demo
+          fnet build
+          OUT=$(fnet cli --stdout-format json)
+          echo "fnet cli output: $OUT"
+          bun -e 'const o = JSON.parse(process.argv[1]); if (o.ok !== true || o.runtime !== "bun") process.exit(1);' "$OUT"
+          echo "✓ real fnet build + fnet cli succeeded without node"
+          SCRIPT
+      - name: Verify compiled standalone binaries without node or bun
+        env:
+          EXPECTED: ${{ steps.pack.outputs.version }}
+        run: |
+          docker run --rm \
+            -e EXPECTED="$EXPECTED" \
+            -v /tmp/fnet-compiled:/opt/fnet-bin:ro \
+            debian:bookworm-slim bash -euo pipefail -c '
+              if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
+                echo "✗ neither node nor bun may be present in debian-slim container"
+                exit 1
+              fi
+              echo "✓ confirmed: neither node nor bun in container"
+              export PATH="/opt/fnet-bin:$PATH"
+              for CLI in frun fbin fservice fnode fnet; do
+                ACTUAL=$($CLI --version 2>&1 | tr -d "[:space:]")
+                if [ "$ACTUAL" != "$EXPECTED" ]; then
+                  echo "✗ compiled $CLI: expected $EXPECTED, got $ACTUAL"
+                  exit 1
+                fi
+                echo "✓ compiled $CLI $ACTUAL (no node, no bun)"
+              done
+            '
+      - name: Verify scripts/postinstall.js syntax under Node (no Bun required for npm i -g)
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/scripts:/scripts:ro" \
+            node:22-slim bash -euo pipefail -c '
+              if command -v bun >/dev/null 2>&1; then
+                echo "✗ bun must not be present in node-slim container"
+                exit 1
+              fi
+              node --check /scripts/postinstall.js
+              echo "✓ scripts/postinstall.js valid under Node 22 without Bun"
+            '

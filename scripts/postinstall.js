@@ -6,14 +6,14 @@
  * Downloads pre-compiled native binaries from GitHub Releases
  * and installs them to the package's own bin/ directory.
  *
- * Fail-safe: if download fails (offline, CI, etc.), silently continues.
- * The JS-based CLI commands will still work as fallback.
+ * Fail-safe: if download fails (offline, CI, unsupported platform, etc.),
+ * installation still succeeds and falls back to the Bun JS entrypoint (bin/*).
  */
 
-import { createWriteStream, mkdirSync, chmodSync, existsSync, unlinkSync } from 'fs';
+import { createWriteStream, mkdirSync, chmodSync, unlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { platform, arch } from 'os';
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -66,11 +66,26 @@ async function extractZip(archive, destDir) {
   execSync(`unzip -o "${archive}" -d "${destDir}"`, { stdio: 'ignore' });
 }
 
+function hasBun() {
+  try {
+    return spawnSync('bun', ['--version'], { stdio: 'ignore' }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function warnIfNoBun() {
+  if (!hasBun()) {
+    console.warn('\n  Flownet CLI: native binaries could not be installed and `bun` is not on PATH. Install Bun (https://bun.sh) or download the standalone release binaries from https://github.com/fnetai/cli/releases.\n');
+  }
+}
+
 async function main() {
   const os = getPlatform();
   const architecture = getArch();
 
   if (!os || !architecture) {
+    warnIfNoBun();
     return;
   }
 
@@ -82,6 +97,7 @@ async function main() {
     const pkg = require('../package.json');
     version = pkg.version;
   } catch {
+    warnIfNoBun();
     return;
   }
 
@@ -121,7 +137,7 @@ async function main() {
       console.log(`    ✓ ${bin}`);
       installed++;
     } catch {
-      // Fail silently — JS fallback will work
+      // Download failed — fall back to Bun JS entrypoint (warn below if bun is missing)
       try { unlinkSync(tmpFile); } catch {}
     }
   }
@@ -129,8 +145,12 @@ async function main() {
   if (installed > 0) {
     console.log(`\n  ${installed} binaries installed.\n`);
   }
+  // On Windows, npm's cmd-shim runs bin/* via #!/usr/bin/env bun rather than the extracted .exe.
+  if (installed < BINARIES.length || os === 'windows') {
+    warnIfNoBun();
+  }
 }
 
 main().catch(() => {
-  // Fail completely silently — JS fallback always works
+  warnIfNoBun();
 });
