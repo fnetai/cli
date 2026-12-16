@@ -2,6 +2,7 @@ import fs from "node:fs";
 import fnetShellJs from "@fnet/shelljs";
 import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 
 export default async ({
@@ -11,8 +12,6 @@ export default async ({
   src,
   dest,
 }) => {
-
-  const { nanoid } = await import('nanoid');
 
   params.name = params.name || "docker";
   params.id = params.id || "com.example.docker";
@@ -70,7 +69,7 @@ export default async ({
           throw new Error('Each file must have a "path" property.');
         }
 
-        const uniqueFileName = `${nanoid()}-${path.basename(file.path)}`;
+        const uniqueFileName = `${randomUUID()}-${path.basename(file.path)}`;
         const filePathInRenderDir = path.resolve(filesDir, uniqueFileName);
 
         if (file.srcfile) {

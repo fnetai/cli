@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
 import { readStepItem, stepPath } from '../../common/report.js';
@@ -43,7 +42,7 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
   // Parallel steps don't have a single "next" child
   // They all execute concurrently
 
-  node.context.transform = node.context.transform || cloneDeep(node.definition);
+  node.context.transform = node.context.transform || structuredClone(node.definition);
 
   await initCommonResolve({ node, transformExpression });
 

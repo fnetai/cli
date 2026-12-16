@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import hasEndModifiers from '../common/end-modifiers.js';
@@ -72,12 +71,12 @@ async function init({ node, initNode }) {
 }
 
 async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExpression }) {
-  node.context.transform = node.context.transform || cloneDeep(node.definition);
+  node.context.transform = node.context.transform || structuredClone(node.definition);
 
   const transform = node.context.transform;
 
   for (const child of node.childs) {
-    child.context.transform = child.context.transform || cloneDeep(child.definition);
+    child.context.transform = child.context.transform || structuredClone(child.definition);
 
     if (child.definition.hasOwnProperty('condition'))
       child.context.transform.condition = await transformExpression(child.definition.condition);

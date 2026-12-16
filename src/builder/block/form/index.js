@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import { isExportName } from '../../../utils/export-name.js';
@@ -73,7 +72,7 @@ function transitionOf(node) {
 
 async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExpression }) {
 
-  node.context.transform = node.context.transform || cloneDeep(node.definition);
+  node.context.transform = node.context.transform || structuredClone(node.definition);
   const transform = node.context.transform;
 
   if (transform.props)

@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
 import { stepPath } from '../../common/report.js';
 
@@ -75,7 +74,7 @@ async function init({ node, initNode }) {
 }
 
 async function resolve({ node, transformExpression, resolveNextBlock }) {
-  node.context.transform = node.context.transform || cloneDeep(node.definition);
+  node.context.transform = node.context.transform || structuredClone(node.definition);
   const transform = node.context.transform;
 
   // Transform expressions in retry config if they exist

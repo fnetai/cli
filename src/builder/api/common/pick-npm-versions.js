@@ -1,14 +1,20 @@
 import fnetPickNpmVersions from '@fnet/npm-pick-versions';
-import hash from 'object-hash';
 import fs from 'node:fs';
 import path from 'node:path';
+
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`;
+}
 
 export default async function pickNpmVersions({ projectDir, name, setProgress, count = 1 }) {
 
   let npmVersions;
 
   const key = ['npm-pick-versions', name, count];
-  const cacheKey = hash(key);
+  const cacheKey = new Bun.CryptoHasher('sha256').update(stableStringify(key)).digest('hex');
   const cacheDir = path.join(projectDir, '.cache');
   const cacheFile = path.join(cacheDir, cacheKey + '.json');
 

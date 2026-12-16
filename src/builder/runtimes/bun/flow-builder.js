@@ -4,8 +4,6 @@ import path from 'node:path';
 import yaml from "yaml";
 import fnetShellJs from '@fnet/shelljs';
 import nunjucks from "nunjucks";
-import cloneDeep from 'lodash.clonedeep';
-import isObject from 'isobject';
 // import createRedisClient from '../../../redisClient.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { treeLogger, bpmnLogger, isLogEnabled } from '../../common/logger.js';
@@ -286,7 +284,7 @@ class Builder {
 
     this.#blockBuilderContext = {
       initNode: this.initNode.bind(this),
-      cloneDeep: cloneDeep,
+      cloneDeep: structuredClone,
       resolveTypeCommon: this.resolveTypeCommon.bind(this),
       resolveNextBlock: resolveNextBlock,
       transformExpression: this.transformExpression.bind(this),
@@ -340,7 +338,7 @@ class Builder {
       this.checkMainFlow({ workflow: this.#workflow });
       this.#flowsAsWritten = Object.fromEntries(Object.entries(this.#workflow || {})
         .filter(([key, flow]) => !key.startsWith('$') && !(flow && typeof flow === 'object' && flow.enabled === false))
-        .map(([key, flow]) => [key, cloneDeep(flow)]));
+        .map(([key, flow]) => [key, structuredClone(flow)]));
       this.transformWorkflow({ workflow: this.#workflow });
 
       const root = await this.initNodeTree({ workflow: this.#workflow });
@@ -628,7 +626,7 @@ class Builder {
       }
 
       workflow[name] = flow;
-      this.#flowsAsWritten[name] = cloneDeep(flow);
+      this.#flowsAsWritten[name] = structuredClone(flow);
       this.transformWorkflow({ workflow: { [name]: flow } });
 
       const flowNode = {
@@ -2063,7 +2061,7 @@ class Builder {
   }
 
   async resolveTypeWorkflow({ node }) {
-    node.context.transform = node.context.transform || cloneDeep(node.definition);
+    node.context.transform = node.context.transform || structuredClone(node.definition);
     const transform = node.context.transform;
     // console.log('params', transform.params);
     for (let i = 0; i < transform.params?.length; i++) {
@@ -2396,7 +2394,7 @@ class Builder {
         value[i] = await this.transformValue(value[i]);
       }
     }
-    else if (isObject(value)) {
+    else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       const keys = Object.keys(value);
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];

@@ -1,6 +1,5 @@
 import BpmnModdle from 'bpmn-moddle';
 import dagre from 'dagre';
-import cloneDeep from 'lodash.clonedeep';
 import atomJson from './atom.json' with { type: 'json' };
 import { bpmnLogger, isLogEnabled } from '../common/logger.js';
 
@@ -1053,6 +1052,28 @@ async function modelA(context) {
   }
 }
 
+// Deep-clone a cyclic flow node graph (nodes carry block-builder functions on
+// blockType that structuredClone refuses). Preserves shared/circular references.
+function cloneGraph(value, seen = new Map()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) return seen.get(value);
+  if (Array.isArray(value)) {
+    const out = [];
+    seen.set(value, out);
+    for (let i = 0; i < value.length; i++) out[i] = cloneGraph(value[i], seen);
+    return out;
+  }
+  if (value instanceof Date) return new Date(value.getTime());
+  if (value instanceof RegExp) return new RegExp(value.source, value.flags);
+  const out = {};
+  seen.set(value, out);
+  for (const key of Object.keys(value)) {
+    const v = value[key];
+    out[key] = typeof v === 'function' ? v : cloneGraph(v, seen);
+  }
+  return out;
+}
+
 /**
  * Generate BPMN model for a single flow
  * @param {Object} context - Context with root and flowName
@@ -1062,7 +1083,7 @@ async function generateBpmnModelForSingleFlow(context) {
   const { root, flowName } = context;
 
   // Clone the root to avoid modifying the original
-  const clonedRoot = cloneDeep(root);
+  const clonedRoot = cloneGraph(root);
 
   // Filter to only include the specific flow
   const flow = clonedRoot.childs.find(f => f.name === flowName);
@@ -1144,7 +1165,7 @@ async function generateBpmnModelForSingleFlow(context) {
  * @returns {Promise<Object>} Object with diagramXML
  */
 export default async function generateBpmnModel(context = {}) {
-  return await modelA(cloneDeep(context));
+  return await modelA(cloneGraph(context));
 }
 
 /**
@@ -1153,7 +1174,7 @@ export default async function generateBpmnModel(context = {}) {
  * @returns {Promise<Array>} Array of objects with diagramXML and flowName
  */
 export async function generateBpmnModelsPerFlow(context = {}) {
-  const clonedContext = cloneDeep(context);
+  const clonedContext = cloneGraph(context);
   const { root } = clonedContext;
 
   const results = [];
