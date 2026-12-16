@@ -11,7 +11,8 @@
     "build:dev": "cargo build"{% if atom.doc.features.cli.enabled === true %},
     "cli": "./.bin/{{ atom.doc.features.rust.binName }}{{ exeExt }}",
     "cli:dev": "cargo run --quiet --bin {{ atom.doc.features.rust.binName }} --",
-    "cli:compile": "cargo build --release --bin {{ atom.doc.features.rust.binName }}",
+    "cli:compile": {{ cliCompileScript | dump | safe }},
+    "cli:compile:dev": {{ cliCompileDevScript | dump | safe }},
     "cli:install": "fbin install ./.bin/{{ atom.doc.features.rust.binName }}{{ exeExt }} --yes",
     "cli:uninstall": "fbin uninstall {{ atom.doc.features.rust.binName }} --yes"{% endif %}
   }

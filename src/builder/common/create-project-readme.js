@@ -9,11 +9,12 @@ import { renderTemplate } from './render-template.js';
 // The template keeps its name; the file it becomes is README.md (see utils/readme-file.js).
 const TEMPLATE = 'readme.md.njk';
 
-export default async function createProjectReadme({ context, setProgress }) {
+export default async function createProjectReadme({ atom, context, setProgress }) {
 
   if (context.project?.readme) {
 
     const templateContext = {
+      atom,
       content: context.project.readme.doc.content
     }
 

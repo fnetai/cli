@@ -319,6 +319,75 @@ export function bindRunContextCommand(builder, { name, projectType = 'auto', pro
 }
 
 /**
+ * Bind `cli:compile` / `cli:compile:dev` to a yargs builder.
+ * For a built Rust workspace (`.workspace/package.json` with `flownet.runtime === 'rust'`),
+ * compiles with Cargo and stages the binary + `.fbin.json` sidecar into `.workspace/.bin/`
+ * via `buildRustBinary`. For all other runtimes, delegates to `bun run <name> --` as before.
+ */
+export function bindCompileCommand(builder, { name, dev = false, createContext, processManager }) {
+  const preArgs = ['run', name, '--'];
+  return builder.command(
+    `${name} [commands..]`, `bun ${preArgs.join(' ')}`,
+    (yargs) => {
+      return yargs
+        .help(false)
+        .version(false);
+    },
+    async (argv) => {
+      try {
+        const context = await createContext(argv);
+        const { projectDir } = context;
+
+        const { readRustWorkspaceMeta, buildRustBinary } = await import('../builder/runtimes/rust/api/run-cargo-build.js');
+        const rustMeta = readRustWorkspaceMeta(projectDir);
+        if (rustMeta) {
+          if (!rustMeta.cliEnabled) {
+            throw new Error('CLI is disabled for this Rust workspace (features.cli: false).');
+          }
+          const profile = dev ? 'debug' : 'release';
+          console.log(chalk.blue(`Compiling Rust CLI (${profile})...`));
+          const staged = await buildRustBinary({
+            workspaceDir: projectDir,
+            binName: rustMeta.binName,
+            profile,
+            projectName: rustMeta.projectName,
+            projectVersion: rustMeta.projectVersion,
+            projectDir: context.project?.projectDir,
+            entry: context.project?.entryPath,
+            cliEnabled: true,
+            inherit: true
+          });
+          if (staged) {
+            console.log(chalk.green(`Rust binary ready: ${path.relative(projectDir, staged.file)}`));
+          }
+          return;
+        }
+
+        const rawArgs = process.argv.slice(3);
+        const env = { ...process.env };
+        env.NODE_PATH = path.join(projectDir, 'node_modules');
+        env.NODE_PRESERVE_SYMLINKS = 1;
+
+        const subprocess = spawn('bun', [...preArgs, ...rawArgs], {
+          cwd: projectDir,
+          stdio: 'inherit',
+          shell: false,
+          env
+        });
+        if (processManager) processManager.track(subprocess);
+        const exitCode = await new Promise((resolve) => {
+          subprocess.on('close', (code) => resolve(code));
+        });
+        passExitCode(exitCode);
+      } catch (error) {
+        console.error(error.message);
+        process.exit(1);
+      }
+    }
+  );
+}
+
+/**
  * Bind an install command to a yargs builder
  *
  * @param {Object} builder - Yargs builder

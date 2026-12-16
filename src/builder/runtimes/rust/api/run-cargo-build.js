@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import yaml from 'yaml';
 import which from '../../../common/which.js';
 import { sha256 } from '../../../../utils/fbin/compile.js';
+import { toCrateName } from './init-features.js';
 
 const runProcess = (cmd, args, { cwd, inherit = false, streamStderr = false } = {}) =>
   new Promise((resolve) => {
@@ -145,6 +147,42 @@ export async function buildRustBinary({
 
   fs.writeFileSync(`${stagedPath}.fbin.json`, `${JSON.stringify(record, null, 2)}\n`);
   return { file: stagedPath, record };
+}
+
+/**
+ * Inspect a built `.workspace/` directory and return Rust compile metadata if it is a
+ * Rust fnode workspace (based on `.workspace/package.json` `flownet.runtime === 'rust'`),
+ * or `null` otherwise. Works even when the root `fnode.yml` defaults to another runtime
+ * (e.g. multi-runtime `--ftag` projects like `fnode-reference`).
+ */
+export function readRustWorkspaceMeta(workspaceDir) {
+  const pkgPath = path.join(workspaceDir, 'package.json');
+  const cargoTomlPath = path.join(workspaceDir, 'Cargo.toml');
+  if (!fs.existsSync(pkgPath) || !fs.existsSync(cargoTomlPath)) return null;
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (pkg?.flownet?.runtime !== 'rust') return null;
+
+  let doc = {};
+  const ymlPath = path.join(workspaceDir, 'fnode.yml');
+  if (fs.existsSync(ymlPath)) {
+    try {
+      doc = yaml.parse(fs.readFileSync(ymlPath, 'utf8')) || {};
+    } catch {
+      doc = {};
+    }
+  }
+
+  const crateName = doc?.features?.rust?.crateName || toCrateName(doc?.['cargo::name'] || doc?.name || pkg?.name);
+  const binName = doc?.features?.rust?.binName || doc?.features?.cli?.bin || crateName;
+  const cliEnabled = doc?.features?.cli?.enabled !== false;
+  const projectName = doc?.name || pkg?.name || crateName;
+  const projectVersion = String(doc?.features?.rust?.version || pkg?.version || '0.1.0');
+  return { crateName, binName, cliEnabled, projectName, projectVersion };
 }
 
 export default async function runCargoBuild({ atom, context, setProgress }) {
