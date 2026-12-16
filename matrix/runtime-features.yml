@@ -176,7 +176,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Prints usage/schema on --help and version on --version" }
       rust:   { status: yes, level: run, note: "Prints usage on --help and <name> <version> on --version" }
-      python: { status: yes, level: run, note: "argparse prints help on --help and <name> <version> on -V/--version without running Core" }
+      python: { status: yes, level: run, note: "CLI handles --help and --version (unless Core declares version) without running Core" }
       node:   { status: yes, level: file, note: "Generated CLI wires @fnet/args (--help/--version)" }
 
   # =========================================================================

@@ -22,41 +22,77 @@ import json
 NAME = {{ (atom.doc.name or 'fnode') | dump | safe }}
 VERSION = {{ (atom.doc['pypi::version'] or atom.doc.version or '0.1.0') | dump | safe }}
 
+def _declared_params(fn):
+    try:
+        return {
+            p.name
+            for p in inspect.signature(fn).parameters.values()
+            if p.kind in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            )
+        }
+    except (TypeError, ValueError):
+        return set()
+
 def main():
-    # Create an argument parser to handle CLI options without abbreviating user flags
-    parser = argparse.ArgumentParser(description=NAME, allow_abbrev=False)
-    parser.add_argument(
-        "-V", "--version",
-        action="version",
-        version=f"{NAME} {VERSION}",
-    )
-    parser.add_argument(
-        "--stdout-format",
-        dest="_stdout_format",
-        default="default",
-        choices=["default", "json", "pretty"],
-        help="Output format: default, json, or pretty",
+    declared = _declared_params(default)
+    cli_handles_version = "version" not in declared
+    cli_handles_stdout_format = "stdout_format" not in declared
+
+    # Create an argument parser to handle --help without abbreviating user flags
+    parser = argparse.ArgumentParser(
+        description=NAME,
+        allow_abbrev=False,
+        epilog="CLI options: --version, --stdout-format json|pretty",
     )
 
-    # Parse known CLI flags and pass remaining arguments through as kwargs
-    known, unknown_args = parser.parse_known_args()
+    # Parse known (--help) and unknown arguments.
+    _, unknown_args = parser.parse_known_args()
 
-    # Convert unknown arguments into a kwargs dictionary
+    # Walk key/value pairs in order so flag-like values (e.g. --name --version, --name -V)
+    # stay values rather than being hijacked as CLI flags.
     kwargs = {}
-    for i in range(0, len(unknown_args), 2):
-        key = unknown_args[i].lstrip("--")  # Remove the leading "--" from the argument name
-        value = unknown_args[i + 1] if i + 1 < len(unknown_args) else None  # Handle key-value pairs
-        kwargs[key] = value  # Add the key-value pair to the kwargs dictionary
+    stdout_format = None
+    i = 0
+    while i < len(unknown_args):
+        arg = unknown_args[i]
+        if cli_handles_version and arg == "--version":
+            print(f"{NAME} {VERSION}")
+            return
+        if cli_handles_stdout_format and arg == "--stdout-format":
+            if i + 1 < len(unknown_args):
+                stdout_format = unknown_args[i + 1]
+                i += 2
+            else:
+                i += 1
+            continue
+        if cli_handles_stdout_format and arg.startswith("--stdout-format="):
+            stdout_format = arg.split("=", 1)[1]
+            i += 1
+            continue
+        if not cli_handles_version and arg.startswith("--version="):
+            kwargs["version"] = arg.split("=", 1)[1]
+            i += 1
+            continue
+        if not cli_handles_stdout_format and arg.startswith("--stdout-format="):
+            kwargs["stdout_format"] = arg.split("=", 1)[1]
+            i += 1
+            continue
+        key = arg.lstrip("--")
+        if not cli_handles_stdout_format and arg == "--stdout-format":
+            key = "stdout_format"
+        value = unknown_args[i + 1] if i + 1 < len(unknown_args) else None
+        kwargs[key] = value
+        i += 2
 
     # Pass the kwargs to the default function (awaiting async def Cores via asyncio.run)
     result = default(**kwargs)
     if inspect.isawaitable(result):
         result = asyncio.run(result)
 
-    if known._stdout_format == "json":
-        print(json.dumps(result, default=str))
-    elif known._stdout_format == "pretty":
-        print(json.dumps(result, indent=2, default=str))
+    if stdout_format in ("json", "pretty"):
+        print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
     else:
         print(result)
 
