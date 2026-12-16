@@ -7,16 +7,19 @@ import { renderMatrixDoc } from '../scripts/matrix/generate-doc.mjs';
 const ROOT = path.resolve(import.meta.dir, '..');
 const DOC_PATH = path.join(ROOT, '.justai', 'expert', 'reference', 'runtime-feature-matrix.md');
 const VALID_STATUSES = new Set(['yes', 'partial', 'no', 'n/a']);
+const VALID_LEVELS = new Set(['run', 'file']);
 
 describe('RUNTIME x FEATURE MATRIX integrity', () => {
   const matrix = loadMatrix();
 
-  test('has expected runtimes (bun, rust, python, node) and non-empty features', () => {
+  test('has expected runtimes (bun, rust, python, node), last_verified metadata, and non-empty features', () => {
     expect(matrix.runtimes.map((r) => r.id)).toEqual(['bun', 'rust', 'python', 'node']);
-    expect(matrix.features.length).toBeGreaterThanOrEqual(30);
+    expect(typeof matrix.last_verified?.date).toBe('string');
+    expect(typeof matrix.last_verified?.commit).toBe('string');
+    expect(matrix.features.length).toBeGreaterThanOrEqual(35);
   });
 
-  test('every feature has unique id, valid status per runtime, registered probe for non-n/a cells, and note for n/a cells', () => {
+  test('every feature declares a registered shared probe; every cell has valid status, level, and note (override requires reason)', () => {
     const seen = new Set();
     const runtimeIds = matrix.runtimes.map((r) => r.id);
 
@@ -24,6 +27,9 @@ describe('RUNTIME x FEATURE MATRIX integrity', () => {
       expect(typeof feat.id).toBe('string');
       expect(seen.has(feat.id)).toBe(false);
       seen.add(feat.id);
+
+      expect(typeof feat.probe).toBe('string');
+      expect(typeof PROBES[feat.probe]).toBe('function');
 
       for (const rt of runtimeIds) {
         const cell = feat.cells?.[rt];
@@ -33,8 +39,12 @@ describe('RUNTIME x FEATURE MATRIX integrity', () => {
           expect(typeof cell.note).toBe('string');
           expect(cell.note.length).toBeGreaterThan(0);
         } else {
-          expect(typeof cell.probe).toBe('string');
-          expect(typeof PROBES[cell.probe]).toBe('function');
+          expect(VALID_LEVELS.has(cell.level)).toBe(true);
+          if (cell.probe) {
+            expect(typeof PROBES[cell.probe]).toBe('function');
+            expect(typeof cell.override_reason).toBe('string');
+            expect(cell.override_reason.length).toBeGreaterThan(0);
+          }
         }
       }
     }

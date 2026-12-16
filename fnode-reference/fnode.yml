@@ -99,7 +99,7 @@ t::mx-rust-core::s::features.host: true
 t::mx-rust-core::s::features.app: true
 
 t::mx-rust-secrets::s::features.runtime.type: rust
-t::mx-rust-secrets::entry: ./src/rust/hello.rs
+t::mx-rust-secrets::entry: ./src/rust/secrets.rs
 t::mx-rust-secrets::secrets:
   api_key:
     description: Test API key
@@ -130,7 +130,7 @@ t::mx-py-async::s::features.runtime.type: python
 t::mx-py-async::entry: ./src/python/async_core.py
 
 t::mx-py-secrets::s::features.runtime.type: python
-t::mx-py-secrets::entry: ./src/python/hello.py
+t::mx-py-secrets::entry: ./src/python/secrets.py
 t::mx-py-secrets::secrets:
   api_key:
     description: Test API key

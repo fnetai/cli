@@ -25,19 +25,19 @@ export function renderMatrixDoc(matrix) {
   const runtimes = matrix.runtimes;
   const runtimeIds = runtimes.map((r) => r.id);
 
-  // Tally counts per runtime
   const counts = {};
   for (const rt of runtimeIds) {
-    counts[rt] = { yes: 0, partial: 0, no: 0, 'n/a': 0 };
+    counts[rt] = { yes: 0, partial: 0, no: 0, 'n/a': 0, run: 0, file: 0 };
   }
   for (const feat of matrix.features) {
     for (const rt of runtimeIds) {
-      const s = feat.cells[rt].status;
-      counts[rt][s] = (counts[rt][s] || 0) + 1;
+      const cell = feat.cells[rt];
+      counts[rt][cell.status] = (counts[rt][cell.status] || 0) + 1;
+      if (cell.level === 'run') counts[rt].run++;
+      if (cell.level === 'file') counts[rt].file++;
     }
   }
 
-  // Group features preserving YAML order
   const groups = [];
   const byGroup = new Map();
   for (const feat of matrix.features) {
@@ -47,6 +47,10 @@ export function renderMatrixDoc(matrix) {
     }
     byGroup.get(feat.group).push(feat);
   }
+
+  const lastVerified = matrix.last_verified
+    ? `${matrix.last_verified.date} (\`${matrix.last_verified.commit}\`)`
+    : 'unrecorded';
 
   const lines = [];
   lines.push('---');
@@ -63,10 +67,11 @@ export function renderMatrixDoc(matrix) {
   lines.push('summary: |');
   lines.push('  The permanent, CI-verified Runtime x Feature Matrix for `@fnet/cli` across Bun, Rust,');
   lines.push('  Python, and Node (deprecated). Generated directly from `matrix/runtime-features.yml` and');
-  lines.push('  checked on every pull request by `scripts/matrix/run.mjs` so no cell can go stale. Covers');
-  lines.push('  the runtime-isolation principle (Bun, Rust, and Python do not mix in-process; cross-runtime');
-  lines.push('  composition happens through process orchestration), current parity status per feature,');
-  lines.push('  and how to run the matrix probes locally.');
+  lines.push('  checked on every pull request by `scripts/matrix/run.mjs` using shared per-feature');
+  lines.push('  behavioural probes parameterised by runtime so no cell can go stale. Covers the');
+  lines.push('  runtime-isolation principle (Bun, Rust, and Python do not mix in-process; cross-runtime');
+  lines.push('  composition happens through process orchestration), per-cell verification level (run vs');
+  lines.push('  file), and how to run the matrix probes locally.');
   lines.push('');
   lines.push('queries:');
   lines.push('  # Questions');
@@ -93,38 +98,42 @@ export function renderMatrixDoc(matrix) {
   lines.push('');
   lines.push('# Runtime × Feature Matrix');
   lines.push('');
+  lines.push(`Last verified baseline: **${lastVerified}** (re-verified on every push and pull request by the \`runtime x feature matrix\` CI job).`);
+  lines.push('');
   lines.push('Flownet treats each runtime (**Bun**, **Rust**, **Python**, and the deprecated **Node** runtime) as an **isolated space**:');
   lines.push('');
   lines.push('- A Bun flow cannot import a Rust or Python node in-process; cross-runtime orchestration happens only across a process boundary (a compiled/installed binary invoked via `pipeline:` or `shell:`).');
   lines.push('- **Bun** and **Rust** target full parity inside their own spaces.');
   lines.push('- **Python** targets full parity for every non-UX capability (browser/React/form features are `n/a` by design).');
-  lines.push('- **Node** is deprecated (`fnetai/cli#196`) and kept for backward-compatibility maintenance only.');
+  lines.push('- **Node** is deprecated (`fnetai/cli#196`) and kept for backward-compatibility maintenance only (checked offline at the generated-file level).');
   lines.push('');
-  lines.push('Every `yes`, `partial`, and `no` cell below is backed by an automated probe in `scripts/matrix/run.mjs` and verified in CI:');
+  lines.push('Every feature row has **one shared behavioural probe** parameterised by runtime (`scripts/matrix/run.mjs`):');
   lines.push('if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until `matrix/runtime-features.yml` and this page are updated together.');
   lines.push('');
   lines.push('## Summary');
   lines.push('');
-  lines.push('| Runtime | Role | yes | partial | no | n/a |');
-  lines.push('| --- | --- | ---: | ---: | ---: | ---: |');
+  lines.push('| Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |');
+  lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const rt of runtimes) {
     const c = counts[rt.id];
-    lines.push(`| **${rt.label}** | ${rt.role} | ${c.yes} | ${c.partial} | ${c.no} | ${c['n/a']} |`);
+    lines.push(`| **${rt.label}** | ${rt.role} | ${c.yes} | ${c.partial} | ${c.no} | ${c['n/a']} | ${c.run} | ${c.file} |`);
   }
   lines.push('');
-  lines.push('Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope for this runtime.');
+  lines.push('Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.');
   lines.push('');
 
   for (const group of groups) {
     lines.push(`## ${group}`);
     lines.push('');
-    lines.push('| Feature | Bun | Rust | Python | Node (deprecated) | Notes |');
-    lines.push('| --- | --- | --- | --- | --- | --- |');
+    lines.push('| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- |');
     for (const feat of byGroup.get(group)) {
       const cells = runtimeIds.map((rt) => {
         const cell = feat.cells[rt];
         const badge = STATUS_BADGE[cell.status] || cell.status;
-        return cell.probe ? `${badge} (\`${cell.probe}\`)` : badge;
+        if (cell.status === 'n/a') return badge;
+        const lvl = cell.level || 'run';
+        return `${badge} *(${lvl})*`;
       });
       const notes = runtimeIds
         .map((rt) => {
@@ -135,7 +144,7 @@ export function renderMatrixDoc(matrix) {
         })
         .filter(Boolean)
         .join(' · ');
-      lines.push(`| ${feat.feature} | ${cells.join(' | ')} | ${notes} |`);
+      lines.push(`| ${feat.feature} | \`${feat.probe}\` | ${cells.join(' | ')} | ${notes} |`);
     }
     lines.push('');
   }
@@ -148,6 +157,7 @@ export function renderMatrixDoc(matrix) {
   lines.push('');
   lines.push('# Verify a single runtime or feature (or via frun inside fnode-reference/)');
   lines.push('bun scripts/matrix/run.mjs --runtime rust');
+  lines.push('bun scripts/matrix/run.mjs --feature cli-mode-http');
   lines.push('cd fnode-reference && frun matrix-rust');
   lines.push('');
   lines.push('# Regenerate this page after editing matrix/runtime-features.yml');
