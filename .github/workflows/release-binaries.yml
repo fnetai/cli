@@ -180,7 +180,7 @@ jobs:
       - name: Verify bin/ contains shims (not compiled binaries)
         run: |
           for CLI in frun fbin fservice fnode fnet; do
-            if ! head -1 "bin/$CLI" | grep -q '^#!/usr/bin/env node'; then
+            if ! head -1 "bin/$CLI" | grep -q '^#!/usr/bin/env bun'; then
               echo "ERROR: bin/$CLI is not a JS shim"
               exit 1
             fi
