@@ -34,6 +34,7 @@
     "@fnet/object-from-schema": "^0.1.26",
     "@fnet/parse-imports-js": "0.4.9",
     "@fnet/parse-node-url": "^0.1.19",
+    "@fnet/parse-npm-path": "^0.1.10",
     "@fnet/prompt": "^0.2.17",
     "@fnet/render-templates-dir": "^0.1.20",
     "@fnet/service": "^0.2.0",

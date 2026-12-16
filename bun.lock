@@ -17,6 +17,7 @@
         "@fnet/object-from-schema": "^0.1.26",
         "@fnet/parse-imports-js": "0.4.9",
         "@fnet/parse-node-url": "^0.1.19",
+        "@fnet/parse-npm-path": "^0.1.10",
         "@fnet/prompt": "^0.2.17",
         "@fnet/render-templates-dir": "^0.1.20",
         "@fnet/service": "^0.2.0",
@@ -169,6 +170,8 @@
     "@fnet/parse-imports-js": ["@fnet/parse-imports-js@0.4.9", "", { "dependencies": { "@babel/parser": "^7.28", "@babel/traverse": "^7.28", "@flownet/lib-node-path-resolve": "^0.1", "@flownet/lib-parse-npm-path": "^0.1", "@fnet/args": "^0.1" }, "bin": { "fnet-parse-imports-js": "dist/cli/esm/index.js" } }, "sha512-PymuVD9rGhtxtJOpXzWF5LK9i7celwAOQEqvL1ptH80RefWQU3Szh9UC5GU2LTuatWkz5I7DRAnxCqTXCKpntg=="],
 
     "@fnet/parse-node-url": ["@fnet/parse-node-url@0.1.19", "", { "dependencies": { "url-parse": "^1.5" } }, "sha512-rRxCLr652GEHJVQCUtKyIF45xN/AL31fA1Km44hCuWDVeUliZyGbsWxk1ML1H0CFLHt2Y5g/RWNdRnuFCjBK9Q=="],
+
+    "@fnet/parse-npm-path": ["@fnet/parse-npm-path@0.1.10", "", {}, "sha512-XvRS37mPzqF82Q6GN0Yey7qJE2hUr/0S/uMMc50qrBLjHW3qm2edVPHEz4tU4j0gmrj2q7ZPmBGkiy5XYsoLfw=="],
 
     "@fnet/prompt": ["@fnet/prompt@0.2.17", "", { "dependencies": { "@fnet/args": "^0.1", "enquirer": "^2.4" }, "bin": { "prompt": "dist/cli/esm/index.js" } }, "sha512-NN8ExVkcSUUSFOBAe9WW3YaIphsBg4YRQslzjre+CvSS3kimMjxh8A8NtvUxMMZWDIlTJ9fMr8WeeoRwXp8waQ=="],
 
