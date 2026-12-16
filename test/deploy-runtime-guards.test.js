@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { assertTargetsCanRun } from '../src/builder/deploy/deploy-to/index.js';
 import deployToRust from '../src/builder/deploy/rust/deployer.js';
 import deployToPypi from '../src/builder/deploy/pypi/index.js';
+import deployToNpm from '../src/builder/deploy/npm/index.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
@@ -79,6 +80,36 @@ describe('deploy runtime guards and pypi dryRun (fnetai/cli#253 Phase 1.2)', () 
     expect(setupContent).toContain('name="sample_pkg"');
     expect(setupContent).toContain('version="0.1.1"');
     expect(fs.existsSync(path.join(dir, '.out', 'sample_pkg', 'sample_pkg', 'lib', 'index.py'))).toBe(true);
+  });
+
+  test('fnet flow project with runtime.type: python + npm target still passes assertTargetsCanRun and deployToNpm dryRun', async () => {
+    // flow-builder calls assertTargetsCanRun without a runtime guard so python-tagged JS flows keep deploying.
+    expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'npm' } })).not.toThrow();
+
+    const dir = makeTempDir('fnet-py-flow-npm-', {
+      'package.json': JSON.stringify({ name: 'py-flow', version: '0.1.0', main: 'dist/default/esm/index.js' }),
+      '.fnet/npm.fnet': 'env:\n  NPM_TOKEN: dry-token\n',
+    });
+
+    await deployToNpm({
+      atom: { type: 'workflow', doc: { name: 'py-flow', features: { runtime: { type: 'python' } } } },
+      setProgress: () => {},
+      context: { projectDir: dir, tags: [], project: { projectDir: dir } },
+      deploymentProject: { isDirty: false },
+      deploymentProjectTarget: {
+        name: 'pub',
+        type: 'npm',
+        enabled: true,
+        dryRun: true,
+        version: '0.1.0',
+        params: { name: '@fnet/py-flow' },
+      },
+      yamlTarget: { set: () => {} },
+    });
+
+    const stagedPkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    expect(stagedPkg.name).toBe('@fnet/py-flow');
+    expect(stagedPkg.version).toBe('0.1.1');
   });
 
   test('legacy type: rust missing-dist error clarifies it is a JS warp wrapper unrelated to Rust runtime', async () => {

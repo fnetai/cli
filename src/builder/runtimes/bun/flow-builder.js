@@ -2597,7 +2597,7 @@ class Builder {
     const targetKeys = Object.keys(deploymentProject.doc || {});
     const yamlTargets = yamlDocument || {};
     // Before any target runs: one that cannot run stops the deploy with nothing published.
-    assertTargetsCanRun(deploymentProject.doc, { runtime: this.#atom?.doc?.features?.runtime?.type });
+    assertTargetsCanRun(deploymentProject.doc);
     for (let i = 0; i < targetKeys.length; i++) {
       const deploymentProjectTarget = deploymentProject.doc[targetKeys[i]];
       deploymentProjectTarget.name = targetKeys[i];
