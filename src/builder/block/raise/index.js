@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 
 async function hits({ node }) {
     return node.definition.hasOwnProperty('raise');
@@ -11,7 +10,7 @@ async function init({ node, initNode }) {
 }
 
 async function resolve({ node, resolveTypeCommon, transformExpression }) {
-    node.context.transform = node.context.transform || cloneDeep(node.definition);
+    node.context.transform = node.context.transform || structuredClone(node.definition);
     const transform = node.context.transform;
 
     // Written in the step as a map (raise: { message, name, code, status }), not given by an

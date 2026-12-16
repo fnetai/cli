@@ -1,4 +1,4 @@
-import merge from 'lodash.merge';
+import merge from '../../../utils/deep-merge.js';
 import featureTemplate from './feature-template.js';
 
 const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);

@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
 import hasEndModifiers from '../common/end-modifiers.js';
@@ -43,7 +42,7 @@ async function init({ node, initNode }) {
 async function resolve({ node, transformExpression, resolveTypeCommon }) {
   node.context.next = node.childs[0];
 
-  node.context.transform = node.context.transform || cloneDeep(node.definition);
+  node.context.transform = node.context.transform || structuredClone(node.definition);
 
   await initCommonResolve({ node, transformExpression });
 

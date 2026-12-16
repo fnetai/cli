@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
 
 async function hits({ node }) {
@@ -21,7 +20,7 @@ async function init({ node }) {
 }
 
 async function resolve({ node, transformExpression, resolveNextBlock, resolveTypeCommon }) {
-  node.context.transform = node.context.transform || cloneDeep(node.definition);
+  node.context.transform = node.context.transform || structuredClone(node.definition);
   const transform = node.context.transform;
 
   // Transform input expression

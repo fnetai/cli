@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 import initCommonResolve from '../common/init-common-resolve.js';
 import initModules from '../common/init-modules.js';
 
@@ -15,7 +14,7 @@ async function init({ node, initNode }) {
 }
 
 async function resolve({ node, resolveTypeCommon, transformExpression }) {
-    node.context.transform = node.context.transform || cloneDeep(node.definition);
+    node.context.transform = node.context.transform || structuredClone(node.definition);
     // Same common keys as every other block: return, and export when the
     // step is the body of a module.
     await initCommonResolve({ node, transformExpression });

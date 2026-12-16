@@ -1,4 +1,4 @@
-import merge from 'lodash.merge';
+import merge from '../../../utils/deep-merge.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import fnetParseImports from '@fnet/parse-imports-js';

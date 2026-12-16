@@ -1,4 +1,3 @@
-import cloneDeep from 'lodash.clonedeep';
 import { stepPath } from '../../common/report.js';
 
 // RECEIVE: BPMN's Receive Task. The run waits here for a message (or a time), in a host that
@@ -167,7 +166,7 @@ function checkAsk(where, ask, message) {
 }
 
 async function resolve({ node, transformExpression, resolveNextBlock }) {
-  node.context.transform = node.context.transform || cloneDeep(node.definition);
+  node.context.transform = node.context.transform || structuredClone(node.definition);
   const transform = node.context.transform;
   const receive = transform.receive;
 

@@ -1,6 +1,5 @@
 import fnetConfig from '@fnet/config';
 import fnetDeploy from './deployer.js';
-import cloneDeep from "lodash.clonedeep";
 import semver from 'semver';
 
 export default async function deployToPypi({
@@ -38,9 +37,9 @@ export default async function deployToPypi({
   target.version = nextVersion;
   yamlTarget.set('version', nextVersion);
 
-  const params = cloneDeep(target.params);
+  const params = structuredClone(target.params);
 
-  params.dependencies = cloneDeep(dependencies);
+  params.dependencies = structuredClone(dependencies);
 
   const args = {
     atom,

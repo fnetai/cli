@@ -1,4 +1,4 @@
-import merge from 'lodash.merge';
+import merge from '../../../utils/deep-merge.js';
 
 export default function featureTemplate({ feature, features, packageDevDependencies }) {
 
