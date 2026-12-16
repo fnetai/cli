@@ -7,7 +7,7 @@ import { askedOf } from '../atom/asked.js';
 //   never in the CLI (fnetai/cli#141).
 const EARLIER_ATOM = (type) => `which published to the earlier Atom and is no longer in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to publish a package, use type: npm, and to publish into an Atom, type: atom.`;
 // - nextjs, webos, electron, ios, macos (gone since 1.54.0): app shells for platforms Flownet no
-//   longer builds for; they brought in packages nothing else used (fnetai/cli#231). Deploy is to
+//   longer builds for; they brought in packages nothing else used (fnetai/cli#232). Deploy is to
 //   be designed again, templates and agents together.
 const PLATFORM_APP = { nextjs: 'a Next.js app', webos: 'a webOS app', electron: 'an Electron app', ios: 'an iOS app', macos: 'a macOS app' };
 const PLATFORM = (type) => `which built ${PLATFORM_APP[type]} and is no longer in the Flownet CLI (since 1.54.0). Remove the target or turn it off (enabled: false).`;
