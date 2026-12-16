@@ -45,8 +45,7 @@ queries:
 | node (`fnode`) | `bun` (default), `node`, `python`, `rust` |
 | flow (`fnet`) | `bun` (default), `node` (`rust` is refused) |
 
-Bun is where Flownet goes: the node runtime (bundled with rollup) stays for the projects
-that have it and gets no new features. Choose another when you create the project:
+Bun is where Flownet goes: the CLI itself runs on Bun (or as standalone compiled binaries, with no Node.js required — see `install-the-flownet-cli.md`), while the project-level `node` runtime (bundled with rollup) stays only for the projects that have it and gets no new features. Choose another when you create the project:
 
 ```bash
 fnode create --name hello --runtime node
