@@ -180,6 +180,37 @@ jobs:
           for CLI in frun fbin fservice fnode fnet; do
             bun build "./dist/$CLI/index.js" --compile --outfile="/tmp/fnet-compiled/$CLI"
           done
+      - name: Pull verification images
+        run: |
+          # Pull via mirror.gcr.io first to avoid Docker Hub anonymous 429s (auth.docker.io/token)
+          # on shared GitHub Actions runner IPs; fall back to public.ecr.aws / anonymous docker.io
+          # with retries and backoff. Tag under the canonical name so the docker run steps stay unchanged.
+          docker logout >/dev/null 2>&1 || true
+          pull_image() {
+            local target="$1"; shift
+            for attempt in 1 2 3; do
+              for candidate in "$@"; do
+                if docker pull "$candidate"; then
+                  [ "$candidate" = "$target" ] || docker tag "$candidate" "$target"
+                  return 0
+                fi
+              done
+              sleep $((attempt * 5))
+            done
+            echo "✗ failed to pull $target from: $*" >&2
+            return 1
+          }
+          pull_image oven/bun:1.4.5 \
+            mirror.gcr.io/oven/bun:1.4.5 \
+            oven/bun:1.4.5
+          pull_image debian:bookworm-slim \
+            mirror.gcr.io/library/debian:bookworm-slim \
+            public.ecr.aws/docker/library/debian:bookworm-slim \
+            debian:bookworm-slim
+          pull_image node:22-slim \
+            mirror.gcr.io/library/node:22-slim \
+            public.ecr.aws/docker/library/node:22-slim \
+            node:22-slim
       - name: Verify bun install -g and real fnet build without node
         env:
           EXPECTED: ${{ steps.pack.outputs.version }}
