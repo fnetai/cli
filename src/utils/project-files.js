@@ -5,7 +5,7 @@
 // --vscode-files: a project is mostly run from the command line, by people and by agents, and
 // does not need them (fnetai/cli#11).
 
-import fnetRender from '@flownet/lib-render-templates-dir';
+import fnetRender from '@fnet/render-templates-dir';
 import resolveTemplatePath from './resolve-template-path.js';
 
 // WRITE THE EDITOR FILES: .vscode/launch.json and .vscode/tasks.json. A file that exists is

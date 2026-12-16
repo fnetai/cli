@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import fnetShellJs from "@fnet/shelljs";
-import fnetRenderTemplatesDir from "@flownet/lib-render-templates-dir";
+import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 

@@ -501,7 +501,7 @@ const createConfigs = async () => {
 
 {% if atom.doc.features.render and atom.doc.features.render.enabled !== false  %}
 async function render(){
-  const { default:fnetRender } = await import('@flownet/lib-render-templates-dir');
+  const { default:fnetRender } = await import('@fnet/render-templates-dir');
 
   const dirs={{atom.doc.features.render.dirs | default([]) | dump | safe}};
 

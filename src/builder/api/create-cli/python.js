@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import fnetRender from '@flownet/lib-render-templates-dir';
+import fnetRender from '@fnet/render-templates-dir';
 
 export default async function createCliPython({ atom, setProgress, context, packageDependencies }) {
 

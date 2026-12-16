@@ -69,7 +69,7 @@ export default async function initDependenciesBun(apiContext) {
   }
 
   if (atom.doc.features.render && atom.doc.features.render.enabled !== false) {
-    packageDevDependencies.push({ package: "@flownet/lib-render-templates-dir", version: "0.1.19" });
+    packageDevDependencies.push({ package: "@fnet/render-templates-dir", version: "0.1.20" });
   }
 
   // dts: true: tsc writes the declarations, and the build brings them into the package.

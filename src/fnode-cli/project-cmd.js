@@ -2,7 +2,7 @@
  * Project command for fnode CLI
  */
 import os from 'node:os';
-import fnetRender from '@flownet/lib-render-templates-dir';
+import fnetRender from '@fnet/render-templates-dir';
 import fnetShellJs from '@fnet/shelljs';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { renderVscodeFiles } from '../utils/project-files.js';
