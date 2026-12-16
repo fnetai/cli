@@ -2,7 +2,7 @@
  * Main entry point for the fbin command
  * This file provides a standalone CLI for managing the bin system
  */
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 

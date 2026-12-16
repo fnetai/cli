@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import fnetPrompt from '@fnet/prompt';
 import binSystem from '../utils/bin-system.js';
 import { addToWindowsUserPath } from '../utils/fbin/windows-path.js';

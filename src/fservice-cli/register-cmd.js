@@ -2,7 +2,7 @@
  * Register command for fservice CLI
  * This module provides the register command for registering service manifests as system services
  */
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import { createContext } from './context.js';
 import serviceSystem from '../utils/service-system.js';
 import promptUtils from '../utils/prompt-utils.js';

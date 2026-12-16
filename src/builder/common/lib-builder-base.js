@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 import yaml from "yaml";
 import nunjucks from "nunjucks";
-import chalk from 'chalk';
+import chalk from '../../utils/color.js';
 
 import fnetListFiles from '@fnet/list-files';
 

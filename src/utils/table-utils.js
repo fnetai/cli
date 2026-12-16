@@ -3,7 +3,7 @@
  * This module provides utilities for creating consistent table outputs
  */
 import Table from 'cli-table3';
-import chalk from 'chalk';
+import chalk from './color.js';
 
 /**
  * Create a standardized CLI table

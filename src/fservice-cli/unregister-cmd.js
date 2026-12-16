@@ -2,7 +2,7 @@
  * Unregister command for fservice CLI
  * This module provides the unregister command for removing services from the system
  */
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import fnetPrompt from '@fnet/prompt';
 import { createContext } from './context.js';
 import serviceSystem from '../utils/service-system.js';

@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 // import { createContext } from './context.js';
 import fnetPrompt from '@fnet/prompt';
 import promptUtils from '../utils/prompt-utils.js';

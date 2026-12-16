@@ -2,7 +2,7 @@
  * Prompt utilities for CLI tools
  * This module provides utility functions for prompting users in CLI tools
  */
-import chalk from 'chalk';
+import chalk from './color.js';
 import fnetPrompt from '@fnet/prompt';
 
 /**

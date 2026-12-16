@@ -3,7 +3,7 @@
  */
 import path from 'node:path';
 import fs from 'node:fs';
-import chalk from 'chalk';
+import chalk from '../utils/color.js';
 import { createContext } from './context.js';
 import { installProject } from '../utils/fbin/install-project.js';
 

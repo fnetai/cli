@@ -38,7 +38,7 @@ import { warn, stepPath, checkStepItem, warnExtraKeys, closestName } from '../..
 import { parseFlowExpression } from '../../expression/index.js';  // ← Flow-specific parser (build-time only)
 import restoreExpression from '../../expression/restore.js';
 import fnetYaml from '@fnet/yaml';
-import chalk from 'chalk';
+import chalk from '../../../utils/color.js';
 import fnetListFiles from '@fnet/list-files';
 import ifBlock from '../../block/if/index.js';
 import tryExceptBlock from '../../block/try-except/index.js';
