@@ -23,8 +23,6 @@
   "license": "MIT",
   "dependencies": {
     "@babel/parser": "^7.28.4",
-    "@flownet/lib-create-ios-icons": "^0.2.3",
-    "@flownet/lib-create-ios-launch-screens": "^0.2.3",
     "@flownet/lib-is-redis-online": "^0.1.15",
     "@flownet/lib-parse-imports-js": "0.4.6",
     "@flownet/lib-parse-node-url": "^0.1.18",
@@ -42,7 +40,6 @@
     "@fnet/shell-flow": "^0.4.3",
     "@fnet/shelljs": "^0.2.4",
     "@fnet/up-list-files": "^0.1.14",
-    "@fnet/xcode-cert-inspector": "^0.1.10",
     "@fnet/yaml": "^0.1.52",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",

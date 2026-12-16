@@ -63,6 +63,10 @@ queries:
   - "type: fnet-node"
   - "type: fnet-flow"
   - "type: red"
+  - "type: ios"
+  - "type: electron"
+  - "type: nextjs"
+  - "which built an iOS app and is no longer in the Flownet CLI"
   - "type: atom"
   - "How do I publish a flow or a node into an Atom?"
   - "What does the atom deploy target send?"
@@ -388,14 +392,15 @@ Each case with its message: `let-a-deploy-run-a-flow-and-write-its-address-in-an
 
 ## The other types
 
-The CLI has a deployer for these types: `npm`, `atom`, `pypi`, `rust`, `docker`, `gcs`,
-`gitlab`, `nextjs`, `electron`, `webos`, `ios` and `macos`. `npm` and `atom` were run for this
-document; the others are named from the source (`src/builder/deploy/`).
+The CLI has a deployer for these types: `npm`, `atom`, `pypi`, `rust`, `docker`, `gcs` and
+`gitlab`. `npm` and `atom` were run for this document; the others are named from the source
+(`src/builder/deploy/`). Deploy is to be designed again, as templates and agents together; until
+then these stay as they are.
 
 A type the CLI does not know is passed over, and the deploy goes on:
 `No deployer found for type: nowhere`.
 
-## The types that are gone: the earlier Atom, and `red`
+## The types that are gone: the earlier Atom, `red`, and the platform apps
 
 Up to 1.35.0 the CLI had five more types: `lib`, `fnet-package`, `fnet-node`, `fnet-flow` and
 `fnet-form`. They published to the earlier Atom, the platform Flownet ran on before. That Atom
@@ -424,6 +429,16 @@ The target 'flow' has type: red, which is no longer in the Flownet CLI (since 1.
 deployed a Node-RED flow and could not run. Remove the target or turn it off (enabled: false).
 ```
 
+`nextjs`, `webos`, `electron`, `ios` and `macos` are gone since 1.54.0. Each built an app shell
+for its platform from templates written years before, with packages nothing else in the CLI
+used; they were not flexible and had fallen out of date. A deploy with one of them turned on
+stops before any target runs:
+
+```text
+The target 'phone' has type: ios, which built an iOS app and is no longer in the Flownet CLI
+(since 1.54.0). Remove the target or turn it off (enabled: false).
+```
+
 ## Symptoms
 
 | Symptom | Cause | Do |
@@ -432,6 +447,7 @@ deployed a Node-RED flow and could not run. Remove the target or turn it off (en
 | `No deployer found for type: <type>` | the type is not one of the list above | correct `type:` |
 | `The target '<name>' has type: fnet-package, which published to the earlier Atom ...` | the type was removed in 1.36.0 (`lib`, `fnet-package`, `fnet-node`, `fnet-flow`, `fnet-form`) | remove the target or turn it off; publish with `type: npm`, or into an Atom with `type: atom` |
 | `The target '<name>' has type: red, which is no longer in the Flownet CLI ...` | the type was removed in 1.37.0; it could not run | remove the target or turn it off |
+| `The target '<name>' has type: ios, which built an iOS app and is no longer in the Flownet CLI ...` (also `macos`, `electron`, `webos`, `nextjs`) | the type was removed in 1.54.0 | remove the target or turn it off |
 | the deploy stops and waits | it found no config file and asks for the token | answer, or write `.fnet/npm.fnet` |
 | `The target '<name>' (atom) does not know which Atom to publish into, or as whom` | no `.fnet/atom.fnet` with both `ATOM_URL` and `ATOM_TOKEN`, and not both in the environment | write the file, or set both variables |
 | `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |

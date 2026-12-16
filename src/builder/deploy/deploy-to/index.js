@@ -6,6 +6,11 @@ import { askedOf } from '../atom/asked.js';
 // - red (a Node-RED flow, gone since 1.37.0): it could not run, the templates it read were
 //   never in the CLI (fnetai/cli#141).
 const EARLIER_ATOM = (type) => `which published to the earlier Atom and is no longer in the Flownet CLI (since 1.36.0). Remove the target or turn it off (enabled: false); to publish a package, use type: npm, and to publish into an Atom, type: atom.`;
+// - nextjs, webos, electron, ios, macos (gone since 1.54.0): app shells for platforms Flownet no
+//   longer builds for; they brought in packages nothing else used (fnetai/cli#232). Deploy is to
+//   be designed again, templates and agents together.
+const PLATFORM_APP = { nextjs: 'a Next.js app', webos: 'a webOS app', electron: 'an Electron app', ios: 'an iOS app', macos: 'a macOS app' };
+const PLATFORM = (type) => `which built ${PLATFORM_APP[type]} and is no longer in the Flownet CLI (since 1.54.0). Remove the target or turn it off (enabled: false).`;
 const REMOVED_TYPES = {
   'lib': EARLIER_ATOM,
   'fnet-package': EARLIER_ATOM,
@@ -13,6 +18,11 @@ const REMOVED_TYPES = {
   'fnet-node': EARLIER_ATOM,
   'fnet-flow': EARLIER_ATOM,
   'red': () => `which is no longer in the Flownet CLI (since 1.37.0): it deployed a Node-RED flow and could not run. Remove the target or turn it off (enabled: false).`,
+  'nextjs': PLATFORM,
+  'webos': PLATFORM,
+  'electron': PLATFORM,
+  'ios': PLATFORM,
+  'macos': PLATFORM,
 };
 
 /**
@@ -66,63 +76,8 @@ export default async (apiContext) => {
       await (await import('../gitlab/index.js')).default({ ...apiContext });
     }
     // Handle the second set of deployment types
-    else if (type === 'nextjs') {
-      await (await import('../nextjs/index.js')).default({
-        atom,
-        target: deploymentProjectTarget,
-        onProgress: setProgress,
-        projectDir: context.projectDir,
-        dependencies: packageDependencies,
-        context,
-        yamlTarget
-      });
-      deploymentProject.isDirty = true;
-    } else if (type === 'webos') {
-      await (await import('../webos/index.js')).default({
-        atom,
-        target: deploymentProjectTarget,
-        onProgress: setProgress,
-        projectDir: context.projectDir,
-        dependencies: packageDependencies,
-        context,
-        yamlTarget
-      });
-      deploymentProject.isDirty = true;
-    } else if (type === 'electron') {
-      await (await import('../electron/index.js')).default({
-        atom,
-        target: deploymentProjectTarget,
-        onProgress: setProgress,
-        projectDir: context.projectDir,
-        dependencies: packageDependencies,
-        context,
-        yamlTarget
-      });
-      deploymentProject.isDirty = true;
-    } else if (type === 'docker') {
+    else if (type === 'docker') {
       await (await import('../docker/index.js')).default({
-        atom,
-        target: deploymentProjectTarget,
-        onProgress: setProgress,
-        projectDir: context.projectDir,
-        dependencies: packageDependencies,
-        context,
-        yamlTarget
-      });
-      deploymentProject.isDirty = true;
-    } else if (type === 'ios') {
-      await (await import('../ios-app/index.js')).default({
-        atom,
-        target: deploymentProjectTarget,
-        onProgress: setProgress,
-        projectDir: context.projectDir,
-        dependencies: packageDependencies,
-        context,
-        yamlTarget
-      });
-      deploymentProject.isDirty = true;
-    } else if (type === 'macos') {
-      await (await import('../macos-app/index.js')).default({
         atom,
         target: deploymentProjectTarget,
         onProgress: setProgress,
