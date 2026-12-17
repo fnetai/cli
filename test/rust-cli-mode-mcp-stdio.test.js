@@ -27,7 +27,12 @@ function makeTempDir(prefix, files = {}) {
 function runFnode(cwd, args, envExtra = {}) {
   return spawnSync(process.execPath, [FNODE_CLI, ...args], {
     cwd,
-    env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR, ...envExtra },
+    env: {
+      ...process.env,
+      CARGO_TARGET_DIR: SHARED_TARGET_DIR,
+      RUSTFLAGS: '-Dwarnings',
+      ...envExtra,
+    },
     encoding: 'utf8',
     timeout: 240_000,
   });
@@ -307,7 +312,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         }
         _ => {
             let name = input.get("name").and_then(Value::as_str).unwrap_or("world");
-            let count = input.get("count").and_then(Value::as_i64).unwrap_or(1);
+            let count = input.get("count").and_then(Value::as_i64).unwrap_or(0);
             Ok(json!({ "greeting": format!("Hello, {name}!"), "count": count }))
         }
     }
@@ -360,7 +365,8 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       { jsonrpc: '2.0', method: 'notifications/initialized' },
       { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
       { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada' }, _meta: { progressToken: 'tok-1' } } },
-      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', email: 'not-an-email' } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'greet_user', arguments: { count: 0 } } },
+      { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', email: 'not-an-email' } } },
       { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'unknown_tool', arguments: {} } },
       { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', mode: 'non_object' } } },
       { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', mode: 'bad_output_schema' } } },
@@ -374,12 +380,12 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     expect(res.status).toBe(0);
     const byId = (id) => res.messages.find((m) => m.id === id);
 
-    // 1. initialize
+    // 1. initialize (advertises listChanged: true on tools and resources)
     const init = byId(1)?.result;
     expect(init.protocolVersion).toBe('2025-06-18');
     expect(init.serverInfo).toMatchObject({ name: 'custom-sync-server', version: '1.2.3' });
-    expect(init.capabilities.tools).toBeDefined();
-    expect(init.capabilities.resources).toBeDefined();
+    expect(init.capabilities.tools).toEqual({ listChanged: true });
+    expect(init.capabilities.resources).toEqual({ listChanged: true });
 
     // 2. tools/list
     const tools = byId(2)?.result?.tools;
@@ -393,16 +399,23 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     expect(tools[0].inputSchema.required).toEqual(['name']);
     expect(tools[0].outputSchema.required).toEqual(['greeting', 'count']);
 
-    // 3. valid tools/call with default count=2 & progressToken accepted
+    // 3. valid tools/call: schema defaults are NOT injected (count stays absent -> 0 in Core), progressToken accepted
     const ok = byId(3)?.result;
     expect(ok.isError).toBeUndefined();
-    expect(ok.structuredContent).toEqual({ greeting: 'Hello, Ada!', count: 2 });
-    expect(JSON.parse(ok.content[0].text)).toEqual({ greeting: 'Hello, Ada!', count: 2 });
+    expect(ok.structuredContent).toEqual({ greeting: 'Hello, Ada!', count: 0 });
+    expect(JSON.parse(ok.content[0].text)).toEqual({ greeting: 'Hello, Ada!', count: 0 });
 
-    // 4. invalid email format -> isError: true
-    const invalid = byId(4)?.result;
-    expect(invalid.isError).toBe(true);
-    expect(invalid.content[0].text).toContain('Input validation error');
+    // 4. invalid args (missing name & count < 1) -> Bun Ajv text format ("data<path> <msg>, ...")
+    const invalidMulti = byId(4)?.result;
+    expect(invalidMulti.isError).toBe(true);
+    expect(invalidMulti.content[0].text).toContain('Input validation error: Invalid arguments for tool greet_user: ');
+    expect(invalidMulti.content[0].text).toContain('data/count must be >= 1');
+    expect(invalidMulti.content[0].text).toContain("data must have required property 'name'");
+
+    // 13. invalid email format -> isError: true with Bun format
+    const invalidEmail = byId(13)?.result;
+    expect(invalidEmail.isError).toBe(true);
+    expect(invalidEmail.content[0].text).toBe('Input validation error: Invalid arguments for tool greet_user: data/email must match format "email"');
 
     // 5. unknown tool -> JSON-RPC -32602
     const unk = byId(5)?.error;
@@ -414,10 +427,10 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     expect(nonObj.isError).toBe(true);
     expect(nonObj.content[0].text).toContain('and its output is an object');
 
-    // 7. output violating outputSchema -> isError: true
+    // 7. output violating outputSchema -> isError: true with Bun format
     const badOut = byId(7)?.result;
     expect(badOut.isError).toBe(true);
-    expect(badOut.content[0].text).toContain('Output validation error');
+    expect(badOut.content[0].text).toBe("Output validation error: Invalid structured content for tool greet_user: data must have required property 'count'");
 
     // 8. FlowError with full facts -> _meta['ai.flownet/error']
     const feFull = byId(8)?.result;
@@ -448,7 +461,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     // 12. Noisy println! went to stderr (Unix) and stdout remained clean JSON-RPC
     const noisy = byId(12)?.result;
     expect(noisy.isError).toBeUndefined();
-    expect(noisy.structuredContent).toEqual({ greeting: 'Hi, Grace!', count: 2 });
+    expect(noisy.structuredContent).toEqual({ greeting: 'Hi, Grace!', count: 1 });
     if (process.platform !== 'win32') {
       expect(res.stderr).toContain('NOISY_STDOUT_LINE_SHOULD_GO_TO_STDERR');
       expect(res.stdout).not.toContain('NOISY_STDOUT_LINE_SHOULD_GO_TO_STDERR');
@@ -487,11 +500,12 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     expect(JSON.parse(inputRes.text).required).toEqual(['name']);
 
     const missing = byId(5)?.error;
-    expect(missing.code).toBe(-32002);
-    expect(missing.message).toContain('does-not-exist');
+    expect(missing.code).toBe(-32602);
+    expect(missing.message).toBe('Resource not found: flownet://mcp-sync-demo/does-not-exist');
+    expect(missing.data).toEqual({ uri: 'flownet://mcp-sync-demo/does-not-exist' });
   });
 
-  test('malformed JSON-RPC lines do not tear down the stdio session', async () => {
+  test('malformed JSON-RPC lines, batches, non-2.0, and invalid params are silently dropped (matching Bun)', async () => {
     const sess = openMcpSession(syncBin);
     try {
       sess.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'malformed', version: '1.0' } } });
@@ -499,22 +513,73 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       expect(init.id).toBe(1);
       sess.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
 
-      // Invalid JSON syntax (ignored per official MCP SDKs)
+      // All of these must be silently dropped (no -32600 without id)
       sess.sendRaw('{not valid json');
-      // Well-formed JSON that is not a valid JSON-RPC message (-32600)
       sess.sendRaw('{"foo":"bar"}');
-      const protoErr = await sess.nextMessage();
-      expect(protoErr.error?.code).toBe(-32600);
+      sess.sendRaw('[{"jsonrpc":"2.0","id":99,"method":"ping"}]');
+      sess.sendRaw('{"jsonrpc":"1.0","id":10,"method":"ping"}');
+      sess.sendRaw('{"jsonrpc":"2.0","id":11}');
+      sess.sendRaw('{"jsonrpc":"2.0","id":14,"method":"tools/list","params":"x"}');
+      sess.sendRaw('{"jsonrpc":"2.0","id":null,"method":"ping"}');
 
-      // Subsequent valid request still succeeds on the same session
+      // The very next message on stdout must be the reply to id: 2 (nothing leaked from bad lines)
       sess.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'AfterBad' } } });
       const reply = await sess.nextMessage();
       expect(reply.id).toBe(2);
-      expect(reply.result?.structuredContent).toEqual({ greeting: 'Hello, AfterBad!', count: 2 });
+      expect(reply.result?.structuredContent).toEqual({ greeting: 'Hello, AfterBad!', count: 0 });
     } finally {
       await sess.close();
     }
   });
+
+  test('node without input: compiles with zero warnings, serves default inputSchema with required:[], and readme-only resources compiles warning-free', () => {
+    // 1. No input:, resources: true (checks inputSchema required:[] & /input text & zero warnings with -Dwarnings)
+    const noInputDir = makeTempDir('fnet-rust-mcp-noinput-', {
+      'fnode.yml': `name: noinput-mcp
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+      resources: true
+`,
+      'readme.md': `# noinput-mcp\n`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
+    });
+    const noInputBuild = runFnode(noInputDir, ['build', '--dev']);
+    if (noInputBuild.status !== 0) {
+      throw new Error(`noinput-mcp build failed (RUSTFLAGS=-Dwarnings):\n${noInputBuild.stdout}\n${noInputBuild.stderr}`);
+    }
+    const noInputBin = path.join(noInputDir, '.workspace', '.bin', `noinput-mcp${EXE_EXT}`);
+    const res = runMcpBatch(noInputBin, [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'flownet://noinput-mcp/input' } },
+    ]);
+    expect(res.status).toBe(0);
+    const byId = (id) => res.messages.find((m) => m.id === id);
+    expect(byId(2)?.result?.tools?.[0]?.inputSchema).toEqual({ type: 'object', properties: {}, required: [] });
+    expect(JSON.parse(byId(3)?.result?.contents?.[0]?.text)).toEqual({ type: 'object', properties: {}, required: [] });
+
+    // 2. resources: [readme] only (verifies MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON is not emitted/unused with -Dwarnings)
+    const readmeOnlyDir = makeTempDir('fnet-rust-mcp-readmeonly-', {
+      'fnode.yml': `name: readmeonly-mcp
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+      resources: [readme]
+`,
+      'readme.md': `# readmeonly-mcp\n`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
+    });
+    const readmeOnlyBuild = runFnode(readmeOnlyDir, ['build', '--dev']);
+    if (readmeOnlyBuild.status !== 0) {
+      throw new Error(`readmeonly-mcp build failed (RUSTFLAGS=-Dwarnings):\n${readmeOnlyBuild.stdout}\n${readmeOnlyBuild.stderr}`);
+    }
+  }, 240_000);
 
   test('builds async MCP node (without resources) and tests async call, panic recovery, and notifications/cancelled', async () => {
     const dir = makeTempDir('fnet-rust-mcp-async-', {

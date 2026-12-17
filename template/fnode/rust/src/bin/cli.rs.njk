@@ -10,8 +10,6 @@ const DESCRIPTION: &str = {{ atom.doc.features.rust.description | dump | safe }}
 {%- if atom.doc.features.rust.validateInput or (atom.doc.features.rust.mcpEnabled and (atom.doc.features.rust.mcpToolHasInputSchema or atom.doc.features.rust.mcpToolOutputSchemaJson)) %}
 {%- if atom.doc.features.rust.validateInput %}
 const INPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.inputSchemaJson | dump | safe }};
-{%- endif %}
-{%- if atom.doc.features.rust.validateInput or (atom.doc.features.rust.mcpEnabled and atom.doc.features.rust.mcpToolHasInputSchema) %}
 
 fn resolve_local_ref<'a>(root: &'a Value, schema: &'a Value, depth: usize) -> &'a Value {
     if depth >= 16 {
@@ -265,6 +263,7 @@ fn ajv_format_int64(n: &serde_json::Number) -> bool {
         false
     }
 }
+{%- if atom.doc.features.rust.validateInput %}
 
 fn format_ajv_error(err: &jsonschema::ValidationError<'_>) -> String {
     use jsonschema::error::{TypeKind, ValidationErrorKind};
@@ -374,7 +373,6 @@ fn format_ajv_error(err: &jsonschema::ValidationError<'_>) -> String {
     out.push_str(&format!("\n  message: {message}"));
     out
 }
-{%- if atom.doc.features.rust.validateInput %}
 
 fn cached_validator() -> &'static Result<(Value, jsonschema::Validator), String> {
     static CACHE: std::sync::OnceLock<Result<(Value, jsonschema::Validator), String>> =
@@ -2329,7 +2327,11 @@ const MCP_TOOL_TITLE: &str = {{ atom.doc.features.rust.mcpToolTitleLiteral | saf
 {%- endif %}
 const MCP_TOOL_DESCRIPTION: &str = {{ atom.doc.features.rust.mcpToolDescriptionLiteral | safe }};
 const MCP_TOOL_INPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.mcpToolInputSchemaJson | dump | safe }};
-{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+{%- set mcp_has_input_resource = false -%}
+{%- if atom.doc.features.mcp_project_resources -%}
+{%- for r in atom.doc.features.mcp_project_resources %}{% if r.kind === 'input' %}{% set mcp_has_input_resource = true %}{% endif %}{% endfor -%}
+{%- endif -%}
+{%- if mcp_has_input_resource %}
 const MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON: &str = {{ atom.doc.features.rust.mcpToolInputSchemaPrettyJson | dump | safe }};
 {%- endif %}
 {%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
@@ -2340,10 +2342,79 @@ const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ atom.doc.features.rust.mcpToolAnnotat
 {%- endif %}
 {%- if atom.doc.features.rust.mcpToolHasInputSchema or atom.doc.features.rust.mcpToolOutputSchemaJson %}
 
-fn compile_mcp_schema_validator(schema_json: &str, label: &str) -> Result<(Value, jsonschema::Validator), String> {
+fn format_mcp_validation_error(err: &jsonschema::ValidationError<'_>) -> String {
+    use jsonschema::error::{TypeKind, ValidationErrorKind};
+
+    let instance_path = err.instance_path().to_string();
+    let message = match err.kind() {
+        ValidationErrorKind::Required { property } => {
+            let prop = property
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| property.to_string());
+            format!("must have required property '{prop}'")
+        }
+        ValidationErrorKind::Type { kind } => {
+            let t = match kind {
+                TypeKind::Single(single) => single.to_string(),
+                TypeKind::Multiple(set) => set
+                    .into_iter()
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            };
+            format!("must be {t}")
+        }
+        ValidationErrorKind::Minimum { limit } => format!("must be >= {limit}"),
+        ValidationErrorKind::Maximum { limit } => format!("must be <= {limit}"),
+        ValidationErrorKind::ExclusiveMinimum { limit } => format!("must be > {limit}"),
+        ValidationErrorKind::ExclusiveMaximum { limit } => format!("must be < {limit}"),
+        ValidationErrorKind::MinLength { limit } => {
+            format!("must NOT have fewer than {limit} characters")
+        }
+        ValidationErrorKind::MaxLength { limit } => {
+            format!("must NOT have more than {limit} characters")
+        }
+        ValidationErrorKind::Pattern { pattern } => format!("must match pattern \"{pattern}\""),
+        ValidationErrorKind::Format { format } => format!("must match format \"{format}\""),
+        ValidationErrorKind::Enum { .. } => {
+            "must be equal to one of the allowed values".to_string()
+        }
+        ValidationErrorKind::Constant { .. } => "must be equal to constant".to_string(),
+        ValidationErrorKind::MultipleOf { multiple_of } => {
+            format!("must be multiple of {multiple_of}")
+        }
+        ValidationErrorKind::MinItems { limit } => {
+            format!("must NOT have fewer than {limit} items")
+        }
+        ValidationErrorKind::MaxItems { limit } => {
+            format!("must NOT have more than {limit} items")
+        }
+        ValidationErrorKind::UniqueItems => "must NOT have duplicate items".to_string(),
+        ValidationErrorKind::MinProperties { limit } => {
+            format!("must NOT have fewer than {limit} properties")
+        }
+        ValidationErrorKind::MaxProperties { limit } => {
+            format!("must NOT have more than {limit} properties")
+        }
+        ValidationErrorKind::AdditionalProperties { .. } => {
+            "must NOT have additional properties".to_string()
+        }
+        ValidationErrorKind::AnyOf { .. } => "must match a schema in anyOf".to_string(),
+        ValidationErrorKind::OneOfNotValid { .. }
+        | ValidationErrorKind::OneOfMultipleValid { .. } => {
+            "must match exactly one schema in oneOf".to_string()
+        }
+        ValidationErrorKind::Not { .. } => "must NOT be valid".to_string(),
+        _ => err.to_string(),
+    };
+    format!("data{instance_path} {message}")
+}
+
+fn compile_mcp_schema_validator(schema_json: &str, label: &str) -> Result<jsonschema::Validator, String> {
     let schema: Value = serde_json::from_str(schema_json)
         .map_err(|e| format!("Invalid {label}: {e}"))?;
-    let validator = jsonschema::options()
+    jsonschema::options()
         .should_validate_formats(true)
         .should_ignore_unknown_formats(true)
         .with_format("email", ajv_format_email)
@@ -2372,8 +2443,7 @@ fn compile_mcp_schema_validator(schema_json: &str, label: &str) -> Result<(Value
         .with_format("iri", |_| true)
         .with_format("iri-reference", |_| true)
         .build(&schema)
-        .map_err(|e| format!("Invalid {label}: {e}"))?;
-    Ok((schema, validator))
+        .map_err(|e| format!("Invalid {label}: {e}"))
 }
 {%- endif %}
 
@@ -2448,7 +2518,6 @@ const MCP_PROJECT_RESOURCES: &[McpProjectResource] = &[
 struct FlownetMcpServer {
     tool: rmcp::model::Tool,
 {%- if atom.doc.features.rust.mcpToolHasInputSchema %}
-    input_schema: Value,
     input_validator: jsonschema::Validator,
 {%- endif %}
 {%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
@@ -2461,7 +2530,7 @@ impl FlownetMcpServer {
         let input_schema_map: rmcp::model::JsonObject =
             serde_json::from_str(MCP_TOOL_INPUT_SCHEMA_JSON)
                 .map_err(|e| format!("Invalid input schema: {e}"))?;
-        let mut tool = rmcp::model::Tool::new(
+        let{% if atom.doc.features.rust.mcpToolTitleLiteral or atom.doc.features.rust.mcpToolOutputSchemaJson or atom.doc.features.rust.mcpToolAnnotationsJson %} mut{% endif %} tool = rmcp::model::Tool::new(
             MCP_TOOL_NAME,
             MCP_TOOL_DESCRIPTION,
             std::sync::Arc::new(input_schema_map),
@@ -2482,17 +2551,16 @@ impl FlownetMcpServer {
         tool = tool.with_annotations(annotations);
 {%- endif %}
 {%- if atom.doc.features.rust.mcpToolHasInputSchema %}
-        let (input_schema, input_validator) =
+        let input_validator =
             compile_mcp_schema_validator(MCP_TOOL_INPUT_SCHEMA_JSON, "input schema")?;
 {%- endif %}
 {%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
-        let (_, output_validator) =
+        let output_validator =
             compile_mcp_schema_validator(MCP_TOOL_OUTPUT_SCHEMA_JSON, "output schema")?;
 {%- endif %}
         Ok(Self {
             tool,
 {%- if atom.doc.features.rust.mcpToolHasInputSchema %}
-            input_schema,
             input_validator,
 {%- endif %}
 {%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
@@ -2506,8 +2574,10 @@ impl rmcp::ServerHandler for FlownetMcpServer {
     fn get_info(&self) -> rmcp::model::ServerConfig {
         let caps = rmcp::model::ServerCapabilities::builder()
             .enable_tools()
+            .enable_tool_list_changed()
 {%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
             .enable_resources()
+            .enable_resources_list_changed()
 {%- endif %}
             .build();
         rmcp::model::ServerConfig::new(caps).with_server_info(
@@ -2538,20 +2608,19 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                 ));
             }
 
-            let{% if atom.doc.features.rust.mcpToolHasInputSchema %} mut{% endif %} input =
-                Value::Object(request.arguments.unwrap_or_default());
+            let input = Value::Object(request.arguments.unwrap_or_default());
 
 {%- if atom.doc.features.rust.mcpToolHasInputSchema %}
-            apply_defaults(&self.input_schema, &self.input_schema, &mut input, 0);
-            let errors: Vec<_> = self.input_validator.iter_errors(&input).collect();
+            let errors: Vec<String> = self
+                .input_validator
+                .iter_errors(&input)
+                .map(|e| format_mcp_validation_error(&e))
+                .collect();
             if !errors.is_empty() {
-                let mut formatted = String::from("Validation Errors:");
-                for err in errors {
-                    formatted.push_str(&format_ajv_error(&err));
-                }
                 let res = rmcp::model::CallToolResult::error(vec![
                     rmcp::model::ContentBlock::text(format!(
-                        "Input validation error: Invalid arguments for tool {MCP_TOOL_NAME}: {formatted}"
+                        "Input validation error: Invalid arguments for tool {MCP_TOOL_NAME}: {}",
+                        errors.join(", ")
                     )),
                 ]);
                 return Ok(rmcp::model::CallToolResponse::from(res));
@@ -2638,15 +2707,16 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                         ]);
                         return Ok(rmcp::model::CallToolResponse::from(res));
                     }
-                    let out_errors: Vec<_> = self.output_validator.iter_errors(&val).collect();
+                    let out_errors: Vec<String> = self
+                        .output_validator
+                        .iter_errors(&val)
+                        .map(|e| format_mcp_validation_error(&e))
+                        .collect();
                     if !out_errors.is_empty() {
-                        let mut formatted = String::from("Validation Errors:");
-                        for err in out_errors {
-                            formatted.push_str(&format_ajv_error(&err));
-                        }
                         let res = rmcp::model::CallToolResult::error(vec![
                             rmcp::model::ContentBlock::text(format!(
-                                "Output validation error: Invalid structured content for tool {MCP_TOOL_NAME}: {formatted}"
+                                "Output validation error: Invalid structured content for tool {MCP_TOOL_NAME}: {}",
+                                out_errors.join(", ")
                             )),
                         ]);
                         return Ok(rmcp::model::CallToolResponse::from(res));
@@ -2710,14 +2780,172 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                     rmcp::model::ResourceContents::text(r.text, r.uri).with_mime_type(r.mime_type),
                 ]),
             )),
-            None => Err(rmcp::ErrorData::resource_not_found(
-                format!("Resource {} not found", request.uri),
-                None,
+            None => Err(rmcp::ErrorData::invalid_params(
+                format!("Resource not found: {}", request.uri),
+                Some(serde_json::json!({ "uri": request.uri })),
             )),
         };
         std::future::ready(result)
     }
 {%- endif %}
+}
+
+#[derive(Default)]
+enum McpEnvelopeId {
+    #[default]
+    Absent,
+    Valid,
+}
+
+impl<'de> serde::Deserialize<'de> for McpEnvelopeId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct IdVisitor;
+        impl<'de> serde::de::Visitor<'de> for IdVisitor {
+            type Value = McpEnvelopeId;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string or integer JSON-RPC id")
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                if v.is_finite() && v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
+                    Ok(McpEnvelopeId::Valid)
+                } else {
+                    Err(E::custom("non-integer id"))
+                }
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+            fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+        }
+        deserializer.deserialize_any(IdVisitor)
+    }
+}
+
+#[derive(Default)]
+enum McpEnvelopeObject {
+    #[default]
+    Absent,
+    Valid,
+}
+
+impl<'de> serde::Deserialize<'de> for McpEnvelopeObject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MapVisitor;
+        impl<'de> serde::de::Visitor<'de> for MapVisitor {
+            type Value = McpEnvelopeObject;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(McpEnvelopeObject::Valid)
+            }
+        }
+        deserializer.deserialize_map(MapVisitor)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct McpJsonRpcEnvelope {
+    jsonrpc: String,
+    #[serde(default)]
+    id: McpEnvelopeId,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    params: McpEnvelopeObject,
+    #[serde(default)]
+    result: McpEnvelopeObject,
+    #[serde(default)]
+    error: McpEnvelopeObject,
+}
+
+fn is_valid_mcp_jsonrpc_line(line: &[u8]) -> bool {
+    let Ok(env) = serde_json::from_slice::<McpJsonRpcEnvelope>(line) else {
+        return false;
+    };
+    if env.jsonrpc != "2.0" {
+        return false;
+    }
+    let _ = &env.params;
+    match (&env.method, &env.id, &env.result, &env.error) {
+        (Some(_), _, McpEnvelopeObject::Absent, McpEnvelopeObject::Absent) => true,
+        (None, McpEnvelopeId::Valid, McpEnvelopeObject::Valid, McpEnvelopeObject::Absent)
+        | (None, McpEnvelopeId::Valid, McpEnvelopeObject::Absent, McpEnvelopeObject::Valid) => true,
+        _ => false,
+    }
+}
+
+fn spawn_filtered_mcp_stdin() -> tokio::io::DuplexStream {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    const MAX_LINE_LEN: usize = 16 * 1024 * 1024;
+    let (mut writer, reader) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
+        let mut buf: Vec<u8> = Vec::new();
+        let mut discarding = false;
+        loop {
+            let available = match stdin.fill_buf().await {
+                Ok(b) if b.is_empty() => break,
+                Ok(b) => b,
+                Err(_) => break,
+            };
+            if let Some(nl) = available.iter().position(|&b| b == b'\n') {
+                if !discarding {
+                    let take = &available[..nl];
+                    if buf.len() + take.len() <= MAX_LINE_LEN {
+                        buf.extend_from_slice(take);
+                        let line = buf.strip_suffix(b"\r").unwrap_or(&buf);
+                        if !line.is_empty() && is_valid_mcp_jsonrpc_line(line) {
+                            if writer.write_all(line).await.is_err()
+                                || writer.write_all(b"\n").await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+                buf.clear();
+                buf.shrink_to(64 * 1024);
+                discarding = false;
+                stdin.consume(nl + 1);
+            } else {
+                let len = available.len();
+                if !discarding {
+                    if buf.len() + len > MAX_LINE_LEN {
+                        buf.clear();
+                        buf.shrink_to(64 * 1024);
+                        discarding = true;
+                    } else {
+                        buf.extend_from_slice(available);
+                    }
+                }
+                stdin.consume(len);
+            }
+        }
+        if !discarding && !buf.is_empty() {
+            let line = buf.strip_suffix(b"\r").unwrap_or(&buf);
+            if !line.is_empty() && is_valid_mcp_jsonrpc_line(line) {
+                let _ = writer.write_all(line).await;
+                let _ = writer.write_all(b"\n").await;
+            }
+        }
+    });
+    reader
 }
 
 async fn run_mcp_stdio_server() {
@@ -2731,6 +2959,8 @@ async fn run_mcp_stdio_server() {
         }
     };
 
+    let filtered_stdin = spawn_filtered_mcp_stdin();
+
     #[cfg(unix)]
     let serve_result = {
         let writer = match take_mcp_stdio_writer() {
@@ -2740,11 +2970,11 @@ async fn run_mcp_stdio_server() {
                 std::process::exit(1);
             }
         };
-        server.serve((tokio::io::stdin(), writer)).await
+        server.serve((filtered_stdin, writer)).await
     };
 
     #[cfg(not(unix))]
-    let serve_result = server.serve(rmcp::transport::stdio()).await;
+    let serve_result = server.serve((filtered_stdin, tokio::io::stdout())).await;
 
     match serve_result {
         Ok(running) => {

@@ -476,19 +476,24 @@ export default async function initFeaturesRust(apiContext) {
     ...(webhookEnabled ? { webhookEnabled: true } : {}),
     ...(websocketEnabled ? { websocketEnabled: true } : {}),
     ...(httpServerEnabled ? { httpServerEnabled: true } : {}),
-    ...(mcpEnabled ? {
-      mcpEnabled: true,
-      mcpServerNameLiteral: toRustStringLiteral(features.cli.mcp.name || atom.doc.name || crateName),
-      mcpServerVersionLiteral: toRustStringLiteral(atom.doc.version || '0.0.1'),
-      mcpToolNameLiteral: toRustStringLiteral(mcpToolConfig.name || atom.doc.name || crateName),
-      ...(mcpToolConfig.title ? { mcpToolTitleLiteral: toRustStringLiteral(mcpToolConfig.title) } : {}),
-      mcpToolDescriptionLiteral: toRustStringLiteral(mcpToolConfig.description || atom.doc.description || ''),
-      mcpToolInputSchemaJson: JSON.stringify(hasInputSchema ? atom.doc.input : { type: 'object', properties: {} }),
-      mcpToolInputSchemaPrettyJson: JSON.stringify(hasInputSchema ? atom.doc.input : {}, null, 2),
-      mcpToolHasInputSchema: hasInputSchema,
-      ...(mcpToolConfig.output ? { mcpToolOutputSchemaJson: JSON.stringify(mcpToolConfig.output) } : {}),
-      ...(mcpToolConfig.annotations ? { mcpToolAnnotationsJson: JSON.stringify(mcpToolConfig.annotations) } : {}),
-    } : {}),
+    ...(mcpEnabled ? (() => {
+      const mcpInputSchema = hasInputSchema
+        ? atom.doc.input
+        : { type: 'object', properties: {}, required: [] };
+      return {
+        mcpEnabled: true,
+        mcpServerNameLiteral: toRustStringLiteral(features.cli.mcp.name || atom.doc.name || crateName),
+        mcpServerVersionLiteral: toRustStringLiteral(atom.doc.version || '0.0.1'),
+        mcpToolNameLiteral: toRustStringLiteral(mcpToolConfig.name || atom.doc.name || crateName),
+        ...(mcpToolConfig.title ? { mcpToolTitleLiteral: toRustStringLiteral(mcpToolConfig.title) } : {}),
+        mcpToolDescriptionLiteral: toRustStringLiteral(mcpToolConfig.description || atom.doc.description || ''),
+        mcpToolInputSchemaJson: JSON.stringify(mcpInputSchema),
+        mcpToolInputSchemaPrettyJson: JSON.stringify(mcpInputSchema, null, 2),
+        mcpToolHasInputSchema: hasInputSchema,
+        ...(mcpToolConfig.output ? { mcpToolOutputSchemaJson: JSON.stringify(mcpToolConfig.output) } : {}),
+        ...(mcpToolConfig.annotations ? { mcpToolAnnotationsJson: JSON.stringify(mcpToolConfig.annotations) } : {}),
+      };
+    })() : {}),
     ...(anyServerEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),
     ...(anyServerEnabled && features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
     ...(anyServerEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
