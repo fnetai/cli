@@ -71,7 +71,7 @@ features:
     expect(libRs).not.toContain('SECRETS');
     expect(libRs).not.toContain('OUTPUT_SCHEMA_JSON');
     expect(cliRs).not.toContain('install_redacting_panic_hook');
-    expect(cargo).not.toContain('yaml');
+    expect(cargo).not.toContain('saphyr');
   });
 
   test('refuses invalid secrets: declarations identically to Bun', () => {
@@ -129,9 +129,28 @@ properties:
     expect(libRs).toContain('...');
   });
 
-  test('falls back to fnet/output.yaml when inline output: is absent (including MCP cli.mcp.tool.output: true)', () => {
+  test('falls back to fnet/output.yaml for OUTPUT_SCHEMA_JSON, while cli.mcp.tool.output: true requires inline output: (matching Bun)', () => {
     const dir = makeTempDir('fnet-rust-p4-outyaml-', {
       'fnode.yml': `name: outyaml-node
+features:
+  s::runtime.type: rust
+`,
+      'fnet/output.yaml': `type: object
+required: [from_file]
+properties:
+  from_file: { type: integer }
+`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
+    });
+    const r = runFnode(dir, ['build', '--mode', 'file']);
+    expect(r.status).toBe(0);
+    const libRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'lib.rs'), 'utf8');
+    expect(libRs).toContain('pub const OUTPUT_SCHEMA_JSON: &str');
+    expect(libRs).toContain('from_file');
+
+    // cli.mcp.tool.output: true with ONLY fnet/output.yaml (no inline output:) must be refused, matching Bun
+    const mcpDir = makeTempDir('fnet-rust-p4-mcp-outyaml-refused-', {
+      'fnode.yml': `name: mcp-outyaml-refused
 features:
   s::runtime.type: rust
   cli:
@@ -147,14 +166,11 @@ properties:
 `,
       'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
     });
-    const r = runFnode(dir, ['build', '--mode', 'file']);
-    expect(r.status).toBe(0);
-    const libRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'lib.rs'), 'utf8');
-    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
-    expect(libRs).toContain('pub const OUTPUT_SCHEMA_JSON: &str');
-    expect(libRs).toContain('from_file');
-    expect(cliRs).toContain('MCP_TOOL_OUTPUT_SCHEMA_JSON');
-    expect(cliRs).toContain('from_file');
+    const rMcp = runFnode(mcpDir, ['build', '--mode', 'file']);
+    expect(rMcp.status).not.toBe(0);
+    expect(`${rMcp.stdout}\n${rMcp.stderr}`).toContain(
+      "cli.mcp.tool.output: true takes the project's output: schema, and the project file has none.",
+    );
   });
 });
 
@@ -355,53 +371,87 @@ mod tests {
     );
   });
 
-  test('ports every plainYaml case from test/secrets.test.js plus null fallthrough and corrupt file handling', () => {
-    const cases = [
-      ['payment_key: "my-secret #123"  # a note', { value: 'my-secret #123' }],
-      ["payment_key: 'pass #word ''x'''", { value: "pass #word 'x'" }],
-      ['payment_key: "a\\"b\\\\c-d"', { value: 'a"b\\c-d' }],
-      ['payment_key: abcd #note', { value: 'abcd' }],
-      ['payment_key: abcd#note', { value: 'abcd#note' }],
-      ['payment_key: -0x1F', { refused: 'a number' }],
-      ['payment_key: +0o17', { refused: 'a number' }],
-      ['payment_key: 012345', { refused: 'a number' }],
-      ['payment_key: 1.5e3', { refused: 'a number' }],
-      ['payment_key: true', { refused: 'true or false' }],
-      ['payment_key: [abcd]', { refused: 'a list or a map' }],
-      ['payment_key: {a: abcd}', { refused: 'a list or a map' }],
+  test('matches live Bun YAML 1.2 secrets.fnet lookup across all edge cases (saphyr parity)', () => {
+    // Build a live Bun node with the exact same secrets: to diff Rust vs Bun directly on every case
+    const bunDir = makeTempDir('fnet-bun-p4-yaml-ref-', {
+      'fnode.yml': `name: bun-yaml-ref
+features:
+  s::runtime.type: bun
+secrets:
+  payment_key:
+    description: The key the payment provider gave us
+  mail_password:
+    description: For the outgoing mail account
+`,
+      'src/index.js': `export default async (input = {}, ctx = {}) => ({ value: await ctx.secret(input.which || 'payment_key') });\n`,
+    });
+    const bunBuild = runFnode(bunDir, ['build'], {
+      BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun', 'install', 'cache'),
+    });
+    if (bunBuild.status !== 0) {
+      throw new Error(`Bun reference build failed:\n${bunBuild.stdout}\n${bunBuild.stderr}`);
+    }
+    const bunCli = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+
+    const yamlCases = [
+      ['double quoted + comment', 'payment_key: "my-secret #123"  # a note\n'],
+      ['single quoted + escaped quote', "payment_key: 'pass #word ''x'''\n"],
+      ['double quoted json escapes', 'payment_key: "a\\"b\\\\c-d"\n'],
+      ['unquoted + inline comment', 'payment_key: abcd #note\n'],
+      ['unquoted hash no space', 'payment_key: abcd#note\n'],
+      ['other key with hyphen', 'other-key: 1\npayment_key: "ok1234"\n'],
+      ['other key nested map', 'nested:\n  a: b\npayment_key: "ok1234"\n'],
+      ['doc start marker', '---\npayment_key: "ok1234"\n'],
+      ['leading space', '  payment_key: "ok1234"\n'],
+      ['quoted key', '"payment_key": "ok1234"\n'],
+      ['block scalar strip', 'payment_key: |-\n  line1\n  line2\n'],
+      ['anchor and alias', 'base: &b "from-anchor"\npayment_key: *b\n'],
+      ['explicit !!str tag', 'payment_key: !!str 012345\n'],
+      ['explicit !!str signed hex', 'payment_key: !!str -0x1F\n'],
+      ['quoted signed hex', 'payment_key: "-0x1F"\n'],
+      ['hex escape \\x41', 'payment_key: "\\x41bcd"\n'],
+      ['raw tab in quotes', 'payment_key: "a\tb1"\n'],
+      ['unquoted signed hex', 'payment_key: -0x1F\nmail_password: "012345"\n'],
+      ['unquoted signed octal', 'payment_key: +0o17\nmail_password: "012345"\n'],
+      ['unquoted leading zero int', 'payment_key: 012345\nmail_password: "012345"\n'],
+      ['unquoted sci float', 'payment_key: 1.5e3\n'],
+      ['unquoted huge int', 'payment_key: 999999999999999999999999999\n'],
+      ['unquoted inf', 'payment_key: -.inf\n'],
+      ['unquoted nan', 'payment_key: .nan\n'],
+      ['unquoted bool', 'payment_key: true\n'],
+      ['yaml 1.1 yes stays string', 'payment_key: yes\n'],
+      ['iso date stays string', 'payment_key: 2025-05-01\n'],
+      ['list value', 'payment_key: [abcd]\n'],
+      ['map value', 'payment_key: {a: abcd}\n'],
+      ['root list (not a map)', '- a\n- b\n'],
+      ['root scalar (not a map)', 'just-text\n'],
+      ['multi doc (not a map)', '---\npayment_key: "a111"\n---\npayment_key: "b222"\n'],
+      ['syntax error', 'payment_key: "unterminated TOPSECRET999\n'],
     ];
-    for (const [line, expected] of cases) {
+
+    for (const [label, content] of yamlCases) {
       const dir = makeTempDir('fnet-rust-p4-yaml-');
       const home = path.join(dir, 'home');
       const work = path.join(dir, 'work');
       fs.mkdirSync(home, { recursive: true });
       fs.mkdirSync(path.join(work, '.fnet'), { recursive: true });
-      const secFile = path.join(work, '.fnet', 'secrets.fnet');
-      fs.writeFileSync(secFile, `${line}\nmail_password: "012345"\nnowhere: 1\n`, 'utf8');
+      fs.writeFileSync(path.join(work, '.fnet', 'secrets.fnet'), content, 'utf8');
 
-      const r = runBin(syncBin, ['--stdout-format', 'json'], {
-        cwd: work,
-        env: { HOME: home, PAYMENT_KEY: '', MAIL_PASSWORD: '' },
-      });
-      if (expected.value !== undefined) {
-        expect(r.status).toBe(0);
-        expect(JSON.parse(r.stdout).value).toBe(expected.value);
+      const env = { HOME: home, PAYMENT_KEY: '', MAIL_PASSWORD: '' };
+      const rRust = runBin(syncBin, ['--stdout-format', 'json'], { cwd: work, env });
+      const rBun = runBin('bun', [bunCli, '--stdout-format', 'json'], { cwd: work, env });
+
+      expect([label, rRust.status]).toEqual([label, rBun.status]);
+      if (rBun.status === 0) {
+        expect([label, JSON.parse(rRust.stdout).value]).toEqual([label, JSON.parse(rBun.stdout).value]);
       } else {
-        expect(r.status).toBe(1);
-        expect(r.stderr.trim()).toBe(
-          `Error: The secret payment_key in ${secFile} is not text: YAML reads it as ${expected.refused}. Quote it: payment_key: "...".`,
-        );
-        // Other quoted secret in the same file still reads cleanly
-        const rOther = runBin(syncBin, ['--which', 'mail_password', '--stdout-format', 'json'], {
-          cwd: work,
-          env: { HOME: home, PAYMENT_KEY: '', MAIL_PASSWORD: '' },
-        });
-        expect(rOther.status).toBe(0);
-        expect(JSON.parse(rOther.stdout).value).toBe('012345');
+        // Rust prefixes CLI errors with "Error: ", Bun prints raw error.message
+        expect([label, rRust.stderr.trim().replace(/^Error:\s*/, '')]).toEqual([label, rBun.stderr.trim()]);
+        expect(rRust.stderr).not.toContain('TOPSECRET999');
       }
     }
 
-    // Null / ~ / empty string in cwd falls through to HOME
+    // Null / ~ / empty string / comment-only doc in cwd falls through to HOME
     const fallDir = makeTempDir('fnet-rust-p4-null-');
     const fallHome = path.join(fallDir, 'home');
     const fallWork = path.join(fallDir, 'work');
@@ -413,31 +463,19 @@ mod tests {
     const rf2 = runBin(syncBin, ['--which', 'mail_password', '--stdout-format', 'json'], { cwd: fallWork, env: { HOME: fallHome, PAYMENT_KEY: '', MAIL_PASSWORD: '' } });
     expect(JSON.parse(rf1.stdout).value).toBe('from-home-1');
     expect(JSON.parse(rf2.stdout).value).toBe('from-home-2');
-
-    // Corrupt file refuses naming ONLY the file, never its contents
-    const badDir = makeTempDir('fnet-rust-p4-corrupt-');
-    const badHome = path.join(badDir, 'home');
-    const badWork = path.join(badDir, 'work');
-    fs.mkdirSync(badHome, { recursive: true });
-    fs.mkdirSync(path.join(badWork, '.fnet'), { recursive: true });
-    const badFile = path.join(badWork, '.fnet', 'secrets.fnet');
-    fs.writeFileSync(badFile, 'not a valid yaml secret TOPSECRET999\n');
-    const rBad = runBin(syncBin, ['--stdout-format', 'json'], { cwd: badWork, env: { HOME: badHome, PAYMENT_KEY: '' } });
-    expect(rBad.status).toBe(1);
-    expect(rBad.stderr).toContain(`${badFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`);
-    expect(rBad.stderr).not.toContain('TOPSECRET999');
-  });
+  }, 120_000);
 
   test('redacts 4+ char secrets (raw & JSON-escaped) in errors, MCP _meta, and panics; skips <4 char, return values, and println!', () => {
     const iso = makeTempDir('fnet-rust-p4-redact-');
 
-    // <4 chars NOT redacted
+    // <4 UTF-16 code units ("abc" = 3, "😀a" = 3) NOT redacted; 4 UTF-16 code units ("😀😀" = 4) IS redacted (matching Bun .length)
     const rShort = runBin(syncBin, ['--mode', 'read_both_and_fail'], {
       cwd: iso,
-      env: { HOME: iso, PAYMENT_KEY: 'abc', MAIL_PASSWORD: 'xyz' },
+      env: { HOME: iso, PAYMENT_KEY: '😀a', MAIL_PASSWORD: '😀😀' },
     });
     expect(rShort.status).toBe(1);
-    expect(rShort.stderr).toContain('failed with abc and xyz');
+    expect(rShort.stderr).toContain('failed with 😀a and [secret mail_password]');
+    expect(rShort.stderr).not.toContain('😀😀');
 
     // 4+ chars with quotes/backslashes redacted raw AND JSON-escaped
     const s1 = 'pa"ss\\word-1';
@@ -462,13 +500,14 @@ mod tests {
     expect(rPrint.stdout).toContain('core-printed:sk-print-visible-1');
     expect(rPrint.stdout).toContain('"echo":"sk-print-visible-1"');
 
-    // Panic in default mode is redacted on stderr via panic hook
+    // Panic in default mode is redacted on stderr via panic hook AND preserves RUST_BACKTRACE
     const rPanic = runBin(syncBin, ['--mode', 'panic_secret'], {
       cwd: iso,
-      env: { HOME: iso, PAYMENT_KEY: 'sk-panic-secret-9' },
+      env: { HOME: iso, PAYMENT_KEY: 'sk-panic-secret-9', RUST_BACKTRACE: '1' },
     });
     expect(rPanic.status).not.toBe(0);
     expect(rPanic.stderr).toContain('exploded with secret [secret payment_key]');
+    expect(rPanic.stderr).toContain('stack backtrace:');
     expect(rPanic.stderr).not.toContain('sk-panic-secret-9');
 
     // Default & pipeline modes do NOT validate output: (matching Bun)
@@ -520,20 +559,40 @@ mod tests {
     expect(badOutCall.content[0].text).toContain('Output validation error: Invalid structured content for tool sec-sync:');
   });
 
-  test('compiles all Core arity & error shapes with secrets: (1-arg sync, 1-arg async, 2-arg async FlowError) under -Dwarnings', () => {
+  test('compiles all Core arity & error shapes with secrets: + server modes (http/webhook/ws/mcp) under -Dwarnings, and emits clear diagnostic on bad signature', () => {
     const shapes = [
       [
         'sync-1arg-boxerr',
+        '',
         `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
         { ok: 1 },
       ],
       [
-        'async-1arg-boxerr',
-        `pub async fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
+        'async-1arg-boxerr-servers',
+        `  cli:\n    http: { enabled: true }\n    webhook: { enabled: true }\n    websocket: { enabled: true }\n    mcp: { enabled: true }\n`,
+        `pub async fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    tokio::task::yield_now().await;
+    Ok(input)
+}
+`,
         { ok: 2 },
       ],
       [
+        'async-2arg-boxerr-servers',
+        `  cli:\n    http: { enabled: true }\n    mcp: { enabled: true }\n`,
+        `use crate::Context;
+use serde_json::{json, Value};
+pub async fn default(_input: Value, ctx: &Context) -> Result<Value, Box<dyn std::error::Error>> {
+    let k = ctx.secret("api_key")?;
+    tokio::task::yield_now().await;
+    Ok(json!({ "len": k.len() }))
+}
+`,
+        { len: 10 },
+      ],
+      [
         'async-2arg-flowerr',
+        '',
         `use crate::{Context, FlowError};
 use serde_json::{json, Value};
 pub async fn default(_input: Value, ctx: &Context) -> Result<Value, FlowError> {
@@ -545,12 +604,12 @@ pub async fn default(_input: Value, ctx: &Context) -> Result<Value, FlowError> {
       ],
     ];
 
-    for (const [label, src, expected] of shapes) {
+    for (const [label, extraFeatures, src, expected] of shapes) {
       const dir = makeTempDir(`fnet-rust-p4-${label}-`, {
         'fnode.yml': `name: shape-${label}
 features:
   s::runtime.type: rust
-secrets:
+${extraFeatures}secrets:
   api_key:
     description: Shape test secret
 `,
@@ -568,5 +627,23 @@ secrets:
       expect(r.status).toBe(0);
       expect(JSON.parse(r.stdout)).toEqual(expected);
     }
+
+    // Wrong Core signature with secrets: produces #[diagnostic::on_unimplemented] message listing both accepted signatures
+    const badSigDir = makeTempDir('fnet-rust-p4-badsig-', {
+      'fnode.yml': `name: bad-sig
+features:
+  s::runtime.type: rust
+secrets:
+  api_key:
+    description: Shape test secret
+`,
+      'src/index.rs': `pub fn default(_a: i32, _b: i32, _c: i32) -> Result<i32, Box<dyn std::error::Error>> { Ok(0) }\n`,
+    });
+    const bBad = runFnode(badSigDir, ['build', '--dev']);
+    expect(bBad.status).not.toBe(0);
+    const diag = `${bBad.stdout}\n${bBad.stderr}`;
+    expect(diag).toContain('unsupported signature for a Flownet Rust node');
+    expect(diag).toContain('pub fn default(input: I) -> Result<O, E>');
+    expect(diag).toContain('pub fn default(input: I, ctx: &crate::Context) -> Result<O, E>');
   }, 240_000);
 });

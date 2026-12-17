@@ -76,6 +76,16 @@ t::rust-secrets-async::entry: ./src/rust/secrets_async.rs
 t::rust-secrets-async::secrets:
   api_key:
     description: Test API key for async FlowError Core
+t::rust-secrets-async-http::entry: ./src/rust/async.rs
+t::rust-secrets-async-http::s::features.cli.http.enabled: true
+t::rust-secrets-async-http::secrets:
+  api_key:
+    description: Test API key for async Box<dyn Error> Core in HTTP mode
+t::rust-secrets-async-mcp::entry: ./src/rust/async.rs
+t::rust-secrets-async-mcp::s::features.cli.mcp.enabled: true
+t::rust-secrets-async-mcp::secrets:
+  api_key:
+    description: Test API key for async Box<dyn Error> Core in MCP mode
 t::rust-output::entry: ./src/rust/hello.rs
 t::rust-output::output:
   type: object

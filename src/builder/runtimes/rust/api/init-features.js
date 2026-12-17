@@ -455,10 +455,10 @@ export default async function initFeaturesRust(apiContext) {
         throw new Error("The annotations of the project's tool (cli.mcp.tool.annotations) must be a map, such as readOnlyHint: true.");
       }
       if (rawTool.output === true) {
-        if (!resolvedOutputSchema) {
+        if (!atom.doc.output) {
           throw new Error("cli.mcp.tool.output: true takes the project's output: schema, and the project file has none.");
         }
-        rawTool.output = resolvedOutputSchema;
+        rawTool.output = atom.doc.output;
       }
       if (rawTool.output === false || rawTool.output === null) delete rawTool.output;
       if (rawTool.output !== undefined && (typeof rawTool.output !== 'object' || Array.isArray(rawTool.output) || rawTool.output.type !== 'object')) {

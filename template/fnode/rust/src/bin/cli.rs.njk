@@ -4582,6 +4582,14 @@ fn install_redacting_panic_hook() {
         } else {
             let _ = writeln!(io::stderr(), "thread '{name}' panicked:\n{redacted}");
         }
+        let bt = std::backtrace::Backtrace::capture();
+        if bt.status() == std::backtrace::BacktraceStatus::Captured {
+            let _ = writeln!(
+                io::stderr(),
+                "stack backtrace:\n{}",
+                {{ atom.doc.features.rust.libIdent }}::redact(&bt.to_string())
+            );
+        }
     }));
 }
 {%- endif %}

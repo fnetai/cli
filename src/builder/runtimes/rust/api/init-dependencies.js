@@ -139,6 +139,10 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('regex', '1');
   }
 
+  if (rust.secretsEnabled) {
+    depMap.set('saphyr', '0.0.6');
+  }
+
   // Merge user-declared dependencies from fnode.yml (supports map or array form)
   const rawDeps = atom.doc.dependencies;
   if (Array.isArray(rawDeps)) {
