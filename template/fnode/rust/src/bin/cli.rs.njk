@@ -472,7 +472,7 @@ fn print_help() {
 {%- if atom.doc.features.rust.httpEnabled and not atom.doc.features.rust.webhookEnabled and not atom.doc.features.rust.websocketEnabled %}
     println!("  --cli-port <port>           HTTP server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
     println!("  --cli-host <host>           HTTP server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
-{%- elif atom.doc.features.rust.serverEnabled %}
+{%- elif atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
     println!("  --cli-port <port>           Server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
     println!("  --cli-host <host>           Server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
 {%- endif %}
@@ -666,7 +666,7 @@ struct CliOptions {
     cli_mode: String,
     pipeline_mode: String,
     pipeline_format: String,
-{%- if atom.doc.features.rust.serverEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
     cli_port: u16,
     cli_host: Option<String>,
 {%- endif %}
@@ -686,7 +686,7 @@ struct CliOptions {
 
 const HTTP_PATH: &str = {{ atom.doc.features.rust.httpPath | dump | safe }};
 {%- endif %}
-{%- if atom.doc.features.rust.serverEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
 
 fn extract_raw_opt(
     raw_map: &Map<String, Value>,
@@ -849,7 +849,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             i += 1;
             continue;
         }
-{%- if atom.doc.features.rust.serverEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
         if arg == "--cli_mode" {
             i += 1;
             if i >= args.len() {
@@ -964,16 +964,13 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     } else {
         (String::from("lines"), String::from("json"))
     };
-{%- if atom.doc.features.rust.serverEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
+{%- set srv_conds = [] -%}
+{%- if atom.doc.features.rust.httpEnabled %}{% set srv_conds = (srv_conds.push('cli_mode == "http"'), srv_conds) %}{% endif -%}
+{%- if atom.doc.features.rust.webhookEnabled %}{% set srv_conds = (srv_conds.push('cli_mode == "webhook"'), srv_conds) %}{% endif -%}
+{%- if atom.doc.features.rust.websocketEnabled %}{% set srv_conds = (srv_conds.push('cli_mode == "websocket"'), srv_conds) %}{% endif %}
 
-    let (cli_port, cli_host) = if matches!(
-        cli_mode.as_str(),
-        {%- set srv_modes = [] -%}
-        {%- if atom.doc.features.rust.httpEnabled %}{% set srv_modes = (srv_modes.push('"http"'), srv_modes) %}{% endif -%}
-        {%- if atom.doc.features.rust.webhookEnabled %}{% set srv_modes = (srv_modes.push('"webhook"'), srv_modes) %}{% endif -%}
-        {%- if atom.doc.features.rust.websocketEnabled %}{% set srv_modes = (srv_modes.push('"websocket"'), srv_modes) %}{% endif -%}
-        {{ srv_modes | join(' | ') | safe }}
-    ) {
+    let (cli_port, cli_host) = if {{ srv_conds | join(' || ') | safe }} {
         extract_http_bind_opts(&raw_flag_map)?
     } else {
         (3000u16, None)
@@ -1007,7 +1004,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         cli_mode,
         pipeline_mode,
         pipeline_format,
-{%- if atom.doc.features.rust.serverEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
         cli_port,
         cli_host,
 {%- endif %}
@@ -1089,79 +1086,6 @@ fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &s
         },
     }
 }
-{%- if atom.doc.features.rust.serverEnabled %}
-
-async fn invoke_server_core(parsed: Value) -> Result<Value, String> {
-{% if atom.doc.features.rust.isAsync %}    match tokio::spawn(async move {
-        {{ atom.doc.features.rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string())
-    })
-    .await
-    {
-        Ok(res) => res,
-        Err(e) => Err(e.to_string()),
-    }
-{% else %}    match tokio::task::spawn_blocking(move || {
-        {{ atom.doc.features.rust.libIdent }}::call(parsed).map_err(|e| e.to_string())
-    })
-    .await
-    {
-        Ok(res) => res,
-        Err(e) => Err(e.to_string()),
-    }
-{% endif %}}
-
-fn bind_dual_stack(port: u16) -> io::Result<tokio::net::TcpListener> {
-    let v6 = (|| -> io::Result<tokio::net::TcpListener> {
-        let sock = socket2::Socket::new(
-            socket2::Domain::IPV6,
-            socket2::Type::STREAM,
-            Some(socket2::Protocol::TCP),
-        )?;
-        #[cfg(unix)]
-        let _ = sock.set_reuse_address(true);
-        sock.set_only_v6(false)?;
-        sock.set_nonblocking(true)?;
-        let addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port));
-        sock.bind(&addr.into())?;
-        sock.listen(1024)?;
-        let std_listener: std::net::TcpListener = sock.into();
-        tokio::net::TcpListener::from_std(std_listener)
-    })();
-    match v6 {
-        Ok(listener) => Ok(listener),
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
-        Err(_) => {
-            let sock = socket2::Socket::new(
-                socket2::Domain::IPV4,
-                socket2::Type::STREAM,
-                Some(socket2::Protocol::TCP),
-            )?;
-            #[cfg(unix)]
-            let _ = sock.set_reuse_address(true);
-            sock.set_nonblocking(true)?;
-            let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port));
-            sock.bind(&addr.into())?;
-            sock.listen(1024)?;
-            let std_listener: std::net::TcpListener = sock.into();
-            tokio::net::TcpListener::from_std(std_listener)
-        }
-    }
-}
-
-async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::net::TcpListener> {
-    match host {
-        Some(raw_host) => {
-            let trimmed = raw_host.trim();
-            let normalized = trimmed
-                .strip_prefix('[')
-                .and_then(|s| s.strip_suffix(']'))
-                .unwrap_or(trimmed);
-            tokio::net::TcpListener::bind((normalized, port)).await
-        }
-        None => bind_dual_stack(port),
-    }
-}
-{%- endif %}
 {%- if atom.doc.features.rust.httpServerEnabled %}
 
 enum Http1ScanState {
@@ -1462,6 +1386,82 @@ fn cors_response(
         .body(http_body_util::Full::new(hyper::body::Bytes::from(body)))
         .expect("valid HTTP response")
 }
+
+fn write_server_log_line(s: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{s}").and_then(|()| out.flush());
+}
+
+async fn invoke_server_core(parsed: Value) -> Result<Value, String> {
+{% if atom.doc.features.rust.isAsync %}    match tokio::spawn(async move {
+        {{ atom.doc.features.rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string())
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(e) => Err(e.to_string()),
+    }
+{% else %}    match tokio::task::spawn_blocking(move || {
+        {{ atom.doc.features.rust.libIdent }}::call(parsed).map_err(|e| e.to_string())
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(e) => Err(e.to_string()),
+    }
+{% endif %}}
+
+fn bind_dual_stack(port: u16) -> io::Result<tokio::net::TcpListener> {
+    let v6 = (|| -> io::Result<tokio::net::TcpListener> {
+        let sock = socket2::Socket::new(
+            socket2::Domain::IPV6,
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )?;
+        #[cfg(unix)]
+        let _ = sock.set_reuse_address(true);
+        sock.set_only_v6(false)?;
+        sock.set_nonblocking(true)?;
+        let addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port));
+        sock.bind(&addr.into())?;
+        sock.listen(1024)?;
+        let std_listener: std::net::TcpListener = sock.into();
+        tokio::net::TcpListener::from_std(std_listener)
+    })();
+    match v6 {
+        Ok(listener) => Ok(listener),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
+        Err(_) => {
+            let sock = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )?;
+            #[cfg(unix)]
+            let _ = sock.set_reuse_address(true);
+            sock.set_nonblocking(true)?;
+            let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port));
+            sock.bind(&addr.into())?;
+            sock.listen(1024)?;
+            let std_listener: std::net::TcpListener = sock.into();
+            tokio::net::TcpListener::from_std(std_listener)
+        }
+    }
+}
+
+async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::net::TcpListener> {
+    match host {
+        Some(raw_host) => {
+            let trimmed = raw_host.trim();
+            let normalized = trimmed
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(trimmed);
+            tokio::net::TcpListener::bind((normalized, port)).await
+        }
+        None => bind_dual_stack(port),
+    }
+}
 {%- if atom.doc.features.rust.httpEnabled %}
 
 async fn handle_http_request(
@@ -1552,7 +1552,7 @@ async fn run_http_server(host: Option<&str>, port: u16) {
         }
     };
     let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
-    write_stdout_line(&format!("HTTP server started on port {bound_port} (native http)"));
+    write_server_log_line(&format!("HTTP server started on port {bound_port} (native http)"));
 
     loop {
         match listener.accept().await {
@@ -1562,6 +1562,8 @@ async fn run_http_server(host: Option<&str>, port: u16) {
                     let _ = hyper::server::conn::http1::Builder::new()
                         .keep_alive(true)
                         .max_buf_size(16 * 1024)
+                        .timer(hyper_util::rt::TokioTimer::new())
+                        .header_read_timeout(std::time::Duration::from_secs(12))
                         .serve_connection(io, hyper::service::service_fn(handle_http_request))
                         .await;
                 });
@@ -1755,15 +1757,15 @@ async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
         }
     };
     let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
-    write_stdout_line(&format!("Webhook server started on port {bound_port}"));
-    write_stdout_line(&format!("Webhook endpoint: {}", cfg.path));
+    write_server_log_line(&format!("Webhook server started on port {bound_port}"));
+    write_server_log_line(&format!("Webhook endpoint: {}", cfg.path));
     if cfg.secret.is_some() {
-        write_stdout_line(&format!(
+        write_server_log_line(&format!(
             "Signature verification: enabled (header: {})",
             cfg.signature_header
         ));
     } else {
-        write_stdout_line("Signature verification: disabled (no secret provided)");
+        write_server_log_line("Signature verification: disabled (no secret provided)");
     }
 
     let cfg = std::sync::Arc::new(cfg);
@@ -1776,6 +1778,8 @@ async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
                     let _ = hyper::server::conn::http1::Builder::new()
                         .keep_alive(true)
                         .max_buf_size(16 * 1024)
+                        .timer(hyper_util::rt::TokioTimer::new())
+                        .header_read_timeout(std::time::Duration::from_secs(12))
                         .serve_connection(
                             io,
                             hyper::service::service_fn(move |req| {
@@ -1794,6 +1798,84 @@ async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
 {%- endif %}
 {%- endif %}
 {%- if atom.doc.features.rust.websocketEnabled %}
+{%- if not atom.doc.features.rust.httpServerEnabled %}
+
+fn write_server_log_line(s: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{s}").and_then(|()| out.flush());
+}
+
+async fn invoke_server_core(parsed: Value) -> Result<Value, String> {
+{% if atom.doc.features.rust.isAsync %}    match tokio::spawn(async move {
+        {{ atom.doc.features.rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string())
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(e) => Err(e.to_string()),
+    }
+{% else %}    match tokio::task::spawn_blocking(move || {
+        {{ atom.doc.features.rust.libIdent }}::call(parsed).map_err(|e| e.to_string())
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(e) => Err(e.to_string()),
+    }
+{% endif %}}
+
+fn bind_dual_stack(port: u16) -> io::Result<tokio::net::TcpListener> {
+    let v6 = (|| -> io::Result<tokio::net::TcpListener> {
+        let sock = socket2::Socket::new(
+            socket2::Domain::IPV6,
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )?;
+        #[cfg(unix)]
+        let _ = sock.set_reuse_address(true);
+        sock.set_only_v6(false)?;
+        sock.set_nonblocking(true)?;
+        let addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port));
+        sock.bind(&addr.into())?;
+        sock.listen(1024)?;
+        let std_listener: std::net::TcpListener = sock.into();
+        tokio::net::TcpListener::from_std(std_listener)
+    })();
+    match v6 {
+        Ok(listener) => Ok(listener),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
+        Err(_) => {
+            let sock = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )?;
+            #[cfg(unix)]
+            let _ = sock.set_reuse_address(true);
+            sock.set_nonblocking(true)?;
+            let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port));
+            sock.bind(&addr.into())?;
+            sock.listen(1024)?;
+            let std_listener: std::net::TcpListener = sock.into();
+            tokio::net::TcpListener::from_std(std_listener)
+        }
+    }
+}
+
+async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::net::TcpListener> {
+    match host {
+        Some(raw_host) => {
+            let trimmed = raw_host.trim();
+            let normalized = trimmed
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(trimmed);
+            tokio::net::TcpListener::bind((normalized, port)).await
+        }
+        None => bind_dual_stack(port),
+    }
+}
+{%- endif %}
 
 async fn process_ws_text(msg: &str) -> String {
     let parsed: Value = match serde_json::from_str(msg) {
@@ -1864,14 +1946,27 @@ impl tokio::io::AsyncWrite for WsPrefixedStream {
     }
 }
 
+fn is_valid_ws_key(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.len() == 24
+        && trimmed.ends_with("==")
+        && trimmed[..22]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
 async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbeat_ms: u64) {
     use futures_util::{SinkExt, StreamExt};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::error::{CapacityError, ProtocolError};
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
+    use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-    // Inspect the initial HTTP request head so plain HTTP requests (such as health/readiness
-    // probes) receive 426 Upgrade Required matching Bun's ws server instead of a bare TCP reset,
-    // and oversized handshake headers (>16 KiB) receive 431.
+    // Cap the entire HTTP upgrade handshake (head read + accept) at 12s to match Bun's
+    // Slowloris/idle timeout on silent or dripping connections.
+    let handshake_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(12);
+
     const MAX_WS_HEADER_BYTES: usize = 16 * 1024;
     let mut head_buf: Vec<u8> = Vec::with_capacity(1024);
     let mut tmp = [0u8; 2048];
@@ -1887,43 +1982,98 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
             return;
         }
         let room = (MAX_WS_HEADER_BYTES - head_buf.len()).min(tmp.len());
-        match stream.read(&mut tmp[..room]).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => head_buf.extend_from_slice(&tmp[..n]),
+        match tokio::time::timeout_at(handshake_deadline, stream.read(&mut tmp[..room])).await {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
+            Ok(Ok(n)) => head_buf.extend_from_slice(&tmp[..n]),
         }
     };
 
     if let Some(pos) = head_end {
+        let mut lines = head_buf[..pos].split(|&b| b == b'\n');
+        let req_line = lines.next().unwrap_or(&[]);
+        let req_line = req_line.strip_suffix(b"\r").unwrap_or(req_line);
+        let req_parts: Vec<&str> = std::str::from_utf8(req_line)
+            .unwrap_or("")
+            .split(' ')
+            .collect();
+        let method = req_parts.first().copied().unwrap_or("");
+        let http_ver = req_parts.get(2).copied().unwrap_or("");
+
         let mut has_upgrade_ws = false;
-        let mut has_ws_key = false;
-        for raw_line in head_buf[..pos].split(|&b| b == b'\n').skip(1) {
+        let mut has_conn_upgrade = false;
+        let mut ws_key: Option<String> = None;
+        let mut ws_version: Option<String> = None;
+
+        for raw_line in lines {
             let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
             if let Some(colon) = line.iter().position(|&b| b == b':') {
                 let name = &line[..colon];
                 let val = &line[colon + 1..];
                 if name.eq_ignore_ascii_case(b"upgrade") {
                     if let Ok(s) = std::str::from_utf8(val) {
-                        if s.trim().eq_ignore_ascii_case("websocket") {
+                        if s.split(',').any(|t| t.trim().eq_ignore_ascii_case("websocket")) {
                             has_upgrade_ws = true;
                         }
                     }
+                } else if name.eq_ignore_ascii_case(b"connection") {
+                    if let Ok(s) = std::str::from_utf8(val) {
+                        if s.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade")) {
+                            has_conn_upgrade = true;
+                        }
+                    }
                 } else if name.eq_ignore_ascii_case(b"sec-websocket-key") {
-                    has_ws_key = true;
+                    if let Ok(s) = std::str::from_utf8(val) {
+                        ws_key = Some(s.trim().to_string());
+                    }
+                } else if name.eq_ignore_ascii_case(b"sec-websocket-version") {
+                    if let Ok(s) = std::str::from_utf8(val) {
+                        ws_version = Some(s.trim().to_string());
+                    }
                 }
             }
         }
-        if !has_upgrade_ws {
+
+        if !has_upgrade_ws || !has_conn_upgrade {
             let _ = stream
                 .write_all(
-                    b"HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 16\r\n\r\nUpgrade Required",
+                    b"HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nContent-Type: text/plain\r\nContent-Length: 16\r\n\r\nUpgrade Required",
                 )
                 .await;
             let _ = stream.shutdown().await;
             return;
         }
-        if !has_ws_key {
+        if method != "GET" {
             let _ = stream
-                .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 19\r\nAllow: GET\r\n\r\nInvalid HTTP method",
+                )
+                .await;
+            let _ = stream.shutdown().await;
+            return;
+        }
+        if http_ver != "HTTP/1.1" {
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 20\r\n\r\nInvalid HTTP version",
+                )
+                .await;
+            let _ = stream.shutdown().await;
+            return;
+        }
+        if !ws_key.as_deref().is_some_and(is_valid_ws_key) {
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 43\r\n\r\nMissing or invalid Sec-WebSocket-Key header",
+                )
+                .await;
+            let _ = stream.shutdown().await;
+            return;
+        }
+        if ws_version.as_deref() != Some("13") {
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 47\r\nSec-WebSocket-Version: 13\r\n\r\nMissing or invalid Sec-WebSocket-Version header",
+                )
                 .await;
             let _ = stream.shutdown().await;
             return;
@@ -1935,15 +2085,42 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
         pos: 0,
         inner: stream,
     };
-    let ws_stream = match tokio_tungstenite::accept_async(prefixed).await {
-        Ok(ws) => ws,
-        Err(_) => return,
+    let mut ws_config = WebSocketConfig::default();
+    ws_config.max_message_size = Some(100 * 1024 * 1024);
+    ws_config.max_frame_size = Some(100 * 1024 * 1024);
+
+    let accept_cb = |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                     mut resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
+        if let Some(proto) = req
+            .headers()
+            .get_all("sec-websocket-protocol")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|s| s.split(','))
+            .map(|p| p.trim())
+            .find(|p| !p.is_empty())
+        {
+            if let Ok(hv) = tokio_tungstenite::tungstenite::http::HeaderValue::from_str(proto) {
+                resp.headers_mut().insert("Sec-WebSocket-Protocol", hv);
+            }
+        }
+        Ok(resp)
     };
 
-    write_stdout_line("WebSocket client connected");
+    let ws_stream = match tokio::time::timeout_at(
+        handshake_deadline,
+        tokio_tungstenite::accept_hdr_async_with_config(prefixed, accept_cb, Some(ws_config)),
+    )
+    .await
+    {
+        Ok(Ok(ws)) => ws,
+        Ok(Err(_)) | Err(_) => return,
+    };
+
+    write_server_log_line("WebSocket client connected");
     let (mut ws_sink, mut ws_reader) = ws_stream.split();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
-    let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<Option<Option<tokio_tungstenite::tungstenite::protocol::CloseFrame>>>();
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<Option<Option<CloseFrame>>>();
 
     let writer_handle = tokio::spawn(async move {
         loop {
@@ -1952,6 +2129,7 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
                 stop = &mut shutdown_rx => {
                     if let Ok(Some(frame)) = stop {
                         let _ = ws_sink.send(Message::Close(frame)).await;
+                        let _ = ws_sink.flush().await;
                         let _ = ws_sink.close().await;
                     }
                     break;
@@ -1980,7 +2158,7 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
         None
     };
 
-    let mut close_reply: Option<Option<tokio_tungstenite::tungstenite::protocol::CloseFrame>> = None;
+    let mut close_reply: Option<Option<CloseFrame>> = None;
     let mut terminated = false;
 
     loop {
@@ -1993,7 +2171,7 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
                 }
             } => {
                 if !is_alive {
-                    write_stdout_line("Terminating inactive client");
+                    write_server_log_line("Terminating inactive client");
                     terminated = true;
                     break;
                 }
@@ -2019,8 +2197,8 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
                             let _ = tx.send(Message::Text(reply.into()));
                         });
                     }
-                    Some(Ok(Message::Ping(payload))) => {
-                        let _ = out_tx.send(Message::Pong(payload));
+                    Some(Ok(Message::Ping(_))) => {
+                        // tungstenite queues the Pong reply automatically.
                     }
                     Some(Ok(Message::Pong(_))) => {
                         is_alive = true;
@@ -2031,7 +2209,37 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
                     }
                     Some(Ok(Message::Frame(_))) => {}
                     Some(Err(e)) => {
-                        eprintln!("WebSocket error: {e}");
+                        match &e {
+                            WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake)
+                            | WsError::ConnectionClosed
+                            | WsError::AlreadyClosed => {
+                                // Abrupt TCP disconnect: silent like Bun's ws.
+                            }
+                            WsError::Capacity(CapacityError::MessageTooLong { .. }) => {
+                                eprintln!("WebSocket error: {e}");
+                                close_reply = Some(Some(CloseFrame {
+                                    code: CloseCode::Size,
+                                    reason: "".into(),
+                                }));
+                            }
+                            WsError::Utf8(_) => {
+                                eprintln!("WebSocket error: {e}");
+                                close_reply = Some(Some(CloseFrame {
+                                    code: CloseCode::Invalid,
+                                    reason: "".into(),
+                                }));
+                            }
+                            WsError::Protocol(_) => {
+                                eprintln!("WebSocket error: {e}");
+                                close_reply = Some(Some(CloseFrame {
+                                    code: CloseCode::Protocol,
+                                    reason: "".into(),
+                                }));
+                            }
+                            _ => {
+                                eprintln!("WebSocket error: {e}");
+                            }
+                        }
                         break;
                     }
                     None => break,
@@ -2048,7 +2256,7 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
         let _ = writer_handle.await;
     }
     drop(ws_reader);
-    write_stdout_line("WebSocket client disconnected");
+    write_server_log_line("WebSocket client disconnected");
 }
 
 async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) {
@@ -2061,9 +2269,9 @@ async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) 
         }
     };
     let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
-    write_stdout_line(&format!("WebSocket server started on port {bound_port}"));
+    write_server_log_line(&format!("WebSocket server started on port {bound_port}"));
     if heartbeat_ms > 0 {
-        write_stdout_line(&format!("Heartbeat interval: {heartbeat_ms}ms"));
+        write_server_log_line(&format!("Heartbeat interval: {heartbeat_ms}ms"));
     }
 
     loop {

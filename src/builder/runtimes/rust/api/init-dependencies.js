@@ -94,9 +94,9 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros'] });
   }
 
-  if (rust.serverEnabled) {
-    const tokioFeatures = ['rt-multi-thread', 'macros', 'net', 'io-util'];
-    if (rust.websocketEnabled) tokioFeatures.push('time', 'sync');
+  if (rust.httpServerEnabled || rust.websocketEnabled) {
+    const tokioFeatures = ['rt-multi-thread', 'macros', 'net', 'io-util', 'time'];
+    if (rust.websocketEnabled) tokioFeatures.push('sync');
     const tokioServerSpec = { version: '1', features: tokioFeatures };
     depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioServerSpec) : tokioServerSpec);
     depMap.set('socket2', '0.6');

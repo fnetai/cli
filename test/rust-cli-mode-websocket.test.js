@@ -85,12 +85,80 @@ async function startWsServer(binPath, args, { env = process.env, expectHeartbeat
   return { child, port, stop, getLogs: () => ({ stdout, stderr }) };
 }
 
-function openWs(url) {
+function openWs(url, protocols) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
+    const ws = protocols ? new WebSocket(url, protocols) : new WebSocket(url);
     const timer = setTimeout(() => reject(new Error(`WS open timeout: ${url}`)), 4000);
     ws.onopen = () => { clearTimeout(timer); resolve(ws); };
     ws.onerror = () => { clearTimeout(timer); reject(new Error(`WS open error: ${url}`)); };
+  });
+}
+
+function rawTcpReq(port, payload) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, '127.0.0.1', () => sock.write(payload));
+    let out = '';
+    sock.on('data', (d) => { out += d.toString('utf8'); });
+    sock.on('close', () => resolve(out));
+    sock.on('error', (err) => { if (out) resolve(out); else reject(err); });
+    setTimeout(() => { sock.destroy(); resolve(out); }, 2000);
+  });
+}
+
+function makeClientFrame(opcode, payloadBuf, { masked = true } = {}) {
+  const len = payloadBuf.length;
+  const maskBit = masked ? 0x80 : 0x00;
+  let header;
+  if (len < 126) {
+    header = Buffer.from([0x80 | opcode, maskBit | len]);
+  } else {
+    header = Buffer.from([0x80 | opcode, maskBit | 126, (len >> 8) & 0xff, len & 0xff]);
+  }
+  if (!masked) return Buffer.concat([header, payloadBuf]);
+  const mask = Buffer.from([0x12, 0x34, 0x56, 0x78]);
+  const body = Buffer.alloc(len);
+  for (let i = 0; i < len; i++) body[i] = payloadBuf[i] ^ mask[i & 3];
+  return Buffer.concat([header, mask, body]);
+}
+
+function rawWsExchange(port, framesToSend, { waitMs = 250, destroyAfterUpgrade = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const key = crypto.randomBytes(16).toString('base64');
+    const sock = net.connect(port, '127.0.0.1', () => {
+      sock.write(
+        `GET /raw HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`
+      );
+    });
+    let buf = Buffer.alloc(0);
+    let upgraded = false;
+    let bodyBuf = Buffer.alloc(0);
+    let timer = null;
+    const finish = () => {
+      if (timer) clearTimeout(timer);
+      sock.destroy();
+      resolve(bodyBuf);
+    };
+    sock.on('data', (chunk) => {
+      if (!upgraded) {
+        buf = Buffer.concat([buf, chunk]);
+        const idx = buf.indexOf('\r\n\r\n');
+        if (idx !== -1) {
+          upgraded = true;
+          bodyBuf = Buffer.concat([bodyBuf, buf.subarray(idx + 4)]);
+          if (destroyAfterUpgrade) {
+            sock.destroy();
+            resolve(bodyBuf);
+            return;
+          }
+          for (const f of framesToSend) sock.write(f);
+          timer = setTimeout(finish, waitMs);
+        }
+      } else {
+        bodyBuf = Buffer.concat([bodyBuf, chunk]);
+      }
+    });
+    sock.on('close', () => { if (timer) clearTimeout(timer); resolve(bodyBuf); });
+    sock.on('error', () => { if (timer) clearTimeout(timer); resolve(bodyBuf); });
   });
 }
 
@@ -238,10 +306,73 @@ input:
       expect(srv.getLogs().stdout).toContain(`WebSocket server started on port ${srv.port}`);
       expect(srv.getLogs().stdout).toContain('Heartbeat interval: 30000ms');
 
-      // Plain HTTP GET receives 426 Upgrade Required (matching Bun ws) without firing client connected log
+      // Plain HTTP GET & handshake failure responses match Bun ws
       const rPlain = await fetch(`http://127.0.0.1:${srv.port}/`);
       expect(rPlain.status).toBe(426);
       expect(await rPlain.text()).toBe('Upgrade Required');
+
+      const noConn = await rawTcpReq(
+        srv.port,
+        'GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
+      );
+      expect(noConn.startsWith('HTTP/1.1 426')).toBe(true);
+
+      const postUpgrade = await rawTcpReq(
+        srv.port,
+        'POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
+      );
+      expect(postUpgrade.startsWith('HTTP/1.1 405')).toBe(true);
+      expect(postUpgrade).toContain('Invalid HTTP method');
+
+      const missingKey = await rawTcpReq(
+        srv.port,
+        'GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n'
+      );
+      expect(missingKey.startsWith('HTTP/1.1 400')).toBe(true);
+      expect(missingKey).toContain('Missing or invalid Sec-WebSocket-Key header');
+
+      const badKey = await rawTcpReq(
+        srv.port,
+        'GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: bad\r\nSec-WebSocket-Version: 13\r\n\r\n'
+      );
+      expect(badKey.startsWith('HTTP/1.1 400')).toBe(true);
+      expect(badKey).toContain('Missing or invalid Sec-WebSocket-Key header');
+
+      const missingVer = await rawTcpReq(
+        srv.port,
+        'GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
+      );
+      expect(missingVer.startsWith('HTTP/1.1 400')).toBe(true);
+      expect(missingVer).toContain('Missing or invalid Sec-WebSocket-Version header');
+
+      // Subprotocol negotiation: echoes first requested protocol
+      const wsSub = await openWs(`ws://127.0.0.1:${srv.port}/sub`, ['chat', 'superchat']);
+      expect(wsSub.protocol).toBe('chat');
+      expect(JSON.parse(await sendRecv(wsSub, JSON.stringify({ sub: true })))).toEqual({ got: { sub: true } });
+      wsSub.close();
+
+      // Single Pong (no double pong) on client Ping
+      const pongBytes = await rawWsExchange(srv.port, [makeClientFrame(0x9, Buffer.from('hi'))], { waitMs: 200 });
+      // Exact single Pong frame: 0x8a (FIN+Pong), 0x02 (len 2), 'h', 'i'
+      expect(pongBytes.equals(Buffer.from([0x8a, 0x02, 0x68, 0x69]))).toBe(true);
+
+      // Invalid UTF-8 in Text frame -> Close frame with code 1007 (0x03ef)
+      const invalidUtf8Reply = await rawWsExchange(srv.port, [makeClientFrame(0x1, Buffer.from([0x80, 0xff]))], { waitMs: 250 });
+      expect(invalidUtf8Reply.length).toBeGreaterThanOrEqual(4);
+      expect(invalidUtf8Reply[0]).toBe(0x88);
+      expect(invalidUtf8Reply.readUInt16BE(2)).toBe(1007);
+
+      // Unmasked client frame -> Close frame with code 1002 (0x03ea)
+      const unmaskedReply = await rawWsExchange(srv.port, [makeClientFrame(0x1, Buffer.from('{}'), { masked: false })], { waitMs: 250 });
+      expect(unmaskedReply.length).toBeGreaterThanOrEqual(4);
+      expect(unmaskedReply[0]).toBe(0x88);
+      expect(unmaskedReply.readUInt16BE(2)).toBe(1002);
+
+      // Abrupt disconnect without close handshake -> silent on stderr (no ResetWithoutClosingHandshake error log)
+      const stderrBeforeAbrupt = srv.getLogs().stderr;
+      await rawWsExchange(srv.port, [], { destroyAfterUpgrade: true });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(srv.getLogs().stderr).toBe(stderrBeforeAbrupt);
 
       const ws1 = await openWs(`ws://127.0.0.1:${srv.port}/any/custom/path`);
       const ws2 = await openWs(`ws://127.0.0.1:${srv.port}/`);
@@ -367,6 +498,31 @@ input:
       expect(await waitForLog(srvHb.getLogs, 'WebSocket client disconnected')).toBe(true);
     } finally {
       await srvHb.stop('SIGTERM');
+    }
+
+    // 4. EPIPE resilience: closing stdout pipe reader must NOT kill the server
+    const srvPipe = await startWsServer(
+      binPath,
+      ['--cli-mode', 'websocket', '--cli-host', '127.0.0.1', '--cli-port', '0', '--ws-heartbeat', '0'],
+      { expectHeartbeat: false }
+    );
+    try {
+      srvPipe.child.stdout.destroy();
+      await new Promise((r) => setTimeout(r, 50));
+      const wsPipe = await openWs(`ws://127.0.0.1:${srvPipe.port}/pipe`);
+      expect(JSON.parse(await sendRecv(wsPipe, JSON.stringify({ epipe: 'survived' })))).toEqual({
+        got: { epipe: 'survived' },
+      });
+      wsPipe.close();
+      await new Promise((r) => setTimeout(r, 80));
+      // Still running and answering another connection even after disconnect log hit EPIPE
+      const wsPipe2 = await openWs(`ws://127.0.0.1:${srvPipe.port}/pipe2`);
+      expect(JSON.parse(await sendRecv(wsPipe2, JSON.stringify({ still: 'alive' })))).toEqual({
+        got: { still: 'alive' },
+      });
+      wsPipe2.close();
+    } finally {
+      await srvPipe.stop('SIGTERM');
     }
   }, 180_000);
 

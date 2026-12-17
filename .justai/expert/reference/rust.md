@@ -276,13 +276,14 @@ features:
   - `--ws-heartbeat` / `--ws_heartbeat`: ping interval in milliseconds (default `30000`; pass `0` to disable heartbeat pings).
   - `--cli-port` / `--cli-host`, `cli.port` / `cli.host`, `<BIN>_PORT` / `<BIN>_HOST`, dual-stack `[::]` default bind + `[::1]` brackets, `--cli-port 0`, and default OS signal disposition are shared with HTTP and webhook modes.
 - Startup & lifecycle stdout (matching Bun): prints `WebSocket server started on port <bound>`, followed by `Heartbeat interval: <N>ms` (omitted when `--ws-heartbeat 0`), and logs `WebSocket client connected`, `Terminating inactive client` (on missed pong), and `WebSocket client disconnected`.
-- Accepts WebSocket upgrades on any path and from any origin with no authentication (place behind a reverse proxy or bind `--cli-host 127.0.0.1`).
-- Text and Binary frames are decoded lossily as UTF-8; valid JSON payloads are passed directly to Core (skipping `input:` schema validation, matching Bun), while non-JSON payloads (including empty `""`) are wrapped as `{"data":"<text>"}`.
+- Accepts WebSocket upgrades on any path and from any origin with no authentication (place behind a reverse proxy or bind `--cli-host 127.0.0.1`). Echoes the first requested `Sec-WebSocket-Protocol` subprotocol when provided (matching Bun's `ws`). Caps handshake headers at 16 KiB (`431`) with a 12-second handshake timeout (shared with HTTP/webhook `header_read_timeout`), replies `426 Upgrade Required` to plain HTTP / non-upgrade requests, `405` to non-`GET` upgrade requests, and `400` to missing/invalid `Sec-WebSocket-Key` or `Sec-WebSocket-Version`.
+- `Text` frames must be valid UTF-8 (invalid UTF-8 closes with code `1007`, matching Bun); `Binary` frames are decoded lossily as UTF-8. Valid JSON payloads are passed directly to Core (skipping `input:` schema validation, matching Bun), while non-JSON payloads (including empty `""`) are wrapped as `{"data":"<text>"}`.
+- Accepts frames and messages up to 100 MiB (matching `ws`), closing with RFC 6455 close codes `1009` (message too big), `1007` (invalid UTF-8 in text), or `1002` (protocol error). Abrupt TCP disconnects without a close handshake are silent on stderr. Server modes ignore stdout write errors (`EPIPE`) so closing a downstream pipe reader (`| head -2`) does not stop the server.
 - Runs messages concurrently across clients and across multiple in-flight messages on the same connection (sync and async Cores, with panics caught): replies on a single connection are sent as each run finishes and can arrive out of order (include a correlation `id` if pairing is needed). A Core error or panic sends `{"error":"<message>","type":"processing_error"}` and keeps the connection open.
 - Known differences vs Bun in WebSocket mode:
   - JSON number formatting and `serde_json` recursion limit (128 levels) match HTTP/webhook mode.
-  - Rust validates `--ws-heartbeat` strictly as a non-negative integer (`u64`) and exits `1` on invalid values such as `abc` or `-5`, whereas Bun coerces non-numeric/negative values to `NaN`/`<= 0` and disables heartbeat.
-  - Default maximum frame/message sizes follow `tungstenite` defaults (16 MiB frame / 64 MiB message) vs `ws` (100 MiB).
+  - Rust requires `HTTP/1.1` and `Sec-WebSocket-Version: 13` per RFC 6455 (`tungstenite`), returning `400` for `HTTP/1.0` or `Sec-WebSocket-Version: 8` upgrades (whereas `ws` accepts them).
+  - Rust validates `--ws-heartbeat` strictly as a non-negative integer (`u64`) and exits `1` on invalid or bare values (such as `abc`, `-5`, or bare `--ws-heartbeat`), whereas Bun coerces non-numeric/negative values to disable heartbeat (and currently treats a bare `--ws-heartbeat` flag as `1ms`).
 
 ## Profiles, `fnode cargo`, and `fnode install`
 
