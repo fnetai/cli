@@ -138,7 +138,7 @@ Catch errors with `try:` / `except:` and inspect `error.name`, `error.code`, `er
 | `BinaryNotCallable` | *(none)* | Binary is not in `~/.fnet/metadata/binaries.json`; lacks `"protocols": ["call/1"]`; registry path is missing or not a file; non-symlink record is missing `sha256` or has a non-boolean `isSymlink`; file `sha256` changed since install; unsafe `%` in a Windows `.cmd`/`.bat` path; or host runtime cannot spawn binaries (e.g. browser bundle). |
 | `InputError` | *(none)* | Computed `args:` is not a plain object or cannot be serialized to JSON; invalid computed `timeout:` or `maxBytes:`; non-object or non-scalar `env:`; NUL byte in `env:` (value is never echoed); missing or non-directory `cwd:`; or the callee rejected stdin with an `InputError` envelope. |
 | `BinaryCallError` | `"TIMEOUT"` | Step exceeded `timeout:`. Child process group is sent `SIGTERM`, then escalated to `SIGKILL` after 5 s (or `taskkill /T /F` on Windows). |
-| `BinaryCallError` | `"CANCELLED"` | Engine `AbortSignal` fired or parent received `SIGINT` / `SIGTERM`. |
+| `BinaryCallError` | `"CANCELLED"` | Engine or MCP `AbortSignal` cancelled the step (not parent `SIGINT`/`SIGTERM`, which terminate the flow without settling). |
 | `BinaryCallError` | `"OUTPUT_TOO_LARGE"` | Callee stdout exceeded `maxBytes:` (default 128 MiB). |
 | `BinaryCallError` | `"INVALID_OUTPUT"` | Callee exited `0` but stdout was not valid UTF-8 or valid JSON. |
 | `BinaryCallError` | `"SPAWN_ERROR"` (or OS code) | Spawning the binary failed. |
@@ -163,8 +163,8 @@ For every non-symlink record (`isSymlink !== true`), `callBin` requires a non-em
 ## Process lifecycle and signals
 
 - **Process groups:** On Unix, each child is spawned in its own process group (`detached: true`) so `timeout:`, cancellation, and parent signals terminate the child and any grandchildren together (`SIGTERM` → 5 s ref'd grace → `SIGKILL`). A synchronous `exit` hook also `SIGKILL`s any still-live groups if the flow process exits abruptly.
-- **Parent `SIGINT` / `SIGTERM`:** The first signal marks every active `call: bin:` as `BinaryCallError` (`code: "CANCELLED"`), refuses any new `call: bin:` calls from then on, sends `SIGTERM` to every active group, waits at most 5 s (then `SIGKILL`s survivors), removes its signal handlers, and re-raises the signal with default OS disposition so the flow exits `130` / `143`. A second signal skips the 5 s wait, `SIGKILL`s immediately, and re-raises at once.
-- **Post-exit stream grace:** After the child exits, both stdout and stderr get a 5 s close grace period before both streams are destroyed when the step settles, so a detached grandchild holding stdout or stderr (which share fd 2 in `call/1` mode) cannot keep the flow process alive indefinitely.
+- **Parent `SIGINT` / `SIGTERM`:** On the first signal, active (and any subsequent) `call: bin:` promises stay pending so no `except:` handler or further flow step runs; every active process group receives `SIGTERM`, waits up to 5 s (ref'd), then `SIGKILL`s any survivors, removes its signal handlers, and re-raises the signal with default OS disposition so the flow exits `130` / `143` (in both default mode and `--cli-mode call`). A second signal skips the 5 s wait, `SIGKILL`s immediately, and re-raises at once. Engine / MCP cancellation (`AbortSignal`, without a process signal) continues to settle the step with `BinaryCallError` (`code: "CANCELLED"`).
+- **Post-exit stream grace:** On exit `0`, the step resolves as soon as the child exits and stdout closes (with a brief ≤50 ms drain for already-buffered stderr) and destroys the child's stdio streams so a grandchild holding stderr (which shares fd 2 in `call/1` mode) neither delays the step by 5 s nor keeps the flow process alive. If a grandchild holds stdout open (or holds stderr open after a non-zero exit), a 5 s post-exit grace period applies before both streams are destroyed.
 
 ## Windows notes
 

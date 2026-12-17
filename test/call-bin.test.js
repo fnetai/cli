@@ -981,7 +981,7 @@ process.stdout.write(JSON.stringify({ ok: true, tag }) + '\\n');`
     expect(stderr).not.toContain('[fetch_retried_retryable]');
   }, 60000);
 
-  test('M1: grandchild holding stderr open after exit 0 settles after 5 s grace and flow exits promptly (not 15 s)', () => {
+  test('M1/N1: grandchild holding stderr open after exit 0 resolves promptly without 5 s delay and flow exits immediately (not 15 s)', () => {
     const homeDir = path.join(ROOT, 'home-m1');
     fs.mkdirSync(homeDir, { recursive: true });
     const holderPidFile = path.join(ROOT, 'm1-stderr-holder.pid');
@@ -1031,12 +1031,12 @@ process.exit(0);`
     expect(run.exitCode).toBe(0);
     expect(JSON.parse(run.stdout.toString('utf8').trim())).toEqual({ ok: 'm1' });
     expect(run.stderr.toString('utf8')).toContain('[call_holder] before-exit');
-    // Must settle after ~5 s grace on Unix and let the flow exit immediately, NOT hang 15 s!
-    if (!IS_WIN) expect(elapsed).toBeGreaterThanOrEqual(4500);
-    expect(elapsed).toBeLessThan(11000);
+    // N1/M1: On exit 0, step resolves on exit + stdout closed (<= 50 ms stderr drain) and
+    // destroys stderr so the flow exits promptly — neither 5 s nor 15 s!
+    expect(elapsed).toBeLessThan(2500);
   }, 30000);
 
-  test.skipIf(IS_WIN)('H1 & H2: parent SIGINT cancels with CANCELLED, refuses new calls, re-raises 130; 2nd SIGINT skips 5s wait; refd SIGKILL kills TERM-trapping grandchild', async () => {
+  test.skipIf(IS_WIN)('H1/H2/N2/N3: parent SIGINT leaves call pending (no except:/next steps), re-raises 130 in default and --cli-mode call; 2nd SIGINT skips 5s wait; refd SIGKILL kills TERM-trapping grandchild', async () => {
     const homeDir = path.join(ROOT, 'home-sig');
     fs.mkdirSync(homeDir, { recursive: true });
 
@@ -1131,7 +1131,8 @@ await new Promise((r) => setTimeout(r, 30000));
     const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
     const cliDist = path.join(flowDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
 
-    // H1a: SIGINT during try/except marks active call CANCELLED, refuses 2nd call in except:, and re-raises SIGINT (never rc=0!)
+    // H1a / N2: SIGINT during try/except leaves call pending so neither except: nor any further step runs,
+    // even while waiting for a TERM-trapping child/grandchild, and re-raises SIGINT (never rc=0!)
     const readyA = path.join(ROOT, 'h1a.ready');
     const logA = path.join(ROOT, 'h1a.log.json');
     const runnerA = `
@@ -1151,9 +1152,7 @@ await new Promise((r) => setTimeout(r, 30000));
     await childA.exited;
     expect(childA.signalCode === 'SIGINT' || childA.exitCode === 130).toBe(true);
     expect(await waitForPidDead(workerPidA)).toBe(true);
-    const loggedA = JSON.parse(fs.readFileSync(logA, 'utf8'));
-    expect(loggedA.first).toEqual({ name: 'BinaryCallError', code: 'CANCELLED' });
-    expect(loggedA.second).toEqual({ name: 'BinaryCallError', code: 'CANCELLED' });
+    expect(fs.existsSync(logA)).toBe(false);
 
     // H1b: SIGINT on flow CLI WITHOUT except: exits with SIGINT (130), NOT exit 1
     const readyB = path.join(ROOT, 'h1b.ready');
@@ -1168,6 +1167,25 @@ await new Promise((r) => setTimeout(r, 30000));
     process.kill(childB.pid, 'SIGINT');
     await childB.exited;
     expect(childB.signalCode === 'SIGINT' || childB.exitCode === 130).toBe(true);
+
+    // N3: SIGINT on flow CLI in `--cli-mode call` re-raises SIGINT (130) with NO CANCELLED error envelope
+    const readyCall = path.join(ROOT, 'n3-call.ready');
+    const childCall = Bun.spawn([process.execPath, cliDist, '--cli-mode', 'call'], {
+      env: makeEnv(homeDir),
+      stdin: Buffer.from(JSON.stringify({ mode: 'no-except', readyFile: readyCall }) + '\n'),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const waitCall = Date.now() + 5000;
+    while (Date.now() < waitCall && !fs.existsSync(readyCall)) await new Promise((r) => setTimeout(r, 25));
+    expect(fs.existsSync(readyCall)).toBe(true);
+    const workerPidCall = Number(fs.readFileSync(readyCall, 'utf8').trim());
+    process.kill(childCall.pid, 'SIGINT');
+    await childCall.exited;
+    const callStdout = await new Response(childCall.stdout).text();
+    expect(childCall.signalCode === 'SIGINT' || childCall.exitCode === 130).toBe(true);
+    expect(callStdout.trim()).toBe('');
+    expect(await waitForPidDead(workerPidCall)).toBe(true);
 
     // H1c: 2nd SIGINT during 5 s grace (child traps SIGTERM) skips wait, SIGKILLs immediately, exits SIGINT in < 2 s
     const readyC = path.join(ROOT, 'h1c.ready');
@@ -1231,11 +1249,23 @@ await new Promise((r) => setTimeout(r, 30000));
 process.stdout.write(JSON.stringify({ via: 'cmd', got: JSON.parse(txt) }) + '\\n');`
     );
 
-    // 2. .exe takes precedence over .cmd when both exist (verify lookup order <name> -> .exe -> .cmd)
+    // 2. Real compiled .exe takes precedence over .cmd when both exist (<name> -> .exe -> .cmd)
     const binDir = path.join(homeDir, '.fnet', 'bin');
-    const exeDummy = path.join(binDir, 'prio-tool.exe');
+    const exeSrc = path.join(ROOT, 'prio-tool-src.js');
+    fs.writeFileSync(
+      exeSrc,
+      `const txt = await new Response(Bun.stdin.stream()).text();
+process.stdout.write(JSON.stringify({ via: 'exe', got: JSON.parse(txt) }) + '\\n');\n`,
+      'utf8'
+    );
+    const exeReal = path.join(binDir, 'prio-tool.exe');
+    const compExe = Bun.spawnSync([process.execPath, 'build', '--compile', exeSrc, '--outfile', exeReal], {
+      env: makeEnv(homeDir),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect({ code: compExe.exitCode, err: compExe.stderr.toString('utf8') }).toMatchObject({ code: 0 });
     const cmdDummy = path.join(binDir, 'prio-tool.cmd');
-    fs.writeFileSync(exeDummy, 'not-a-real-exe', 'utf8');
     fs.writeFileSync(cmdDummy, '@echo {"via":"cmd"}\r\n', 'utf8');
 
     // 3. Non-Python .cmd path containing '%' must be refused with BinaryNotCallable (L6)
@@ -1275,7 +1305,7 @@ await new Promise((r) => setTimeout(r, 30000));`
 
     const metaFile = path.join(homeDir, '.fnet', 'metadata', 'binaries.json');
     const reg = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-    reg.binaries['prio-tool.exe'] = { path: exeDummy, sha256: 'bad-exe-sha', protocols: ['call/1'], isSymlink: false };
+    reg.binaries['prio-tool.exe'] = { path: exeReal, sha256: sha256File(exeReal), protocols: ['call/1'], isSymlink: false };
     reg.binaries['prio-tool.cmd'] = { path: cmdDummy, sha256: sha256File(cmdDummy), protocols: ['call/1'], isSymlink: false };
     reg.binaries['pct-cmd.cmd'] = { path: pctCmd, sha256: sha256File(pctCmd), protocols: ['call/1'], isSymlink: false };
     reg.binaries['py-direct.cmd'] = {
@@ -1297,10 +1327,10 @@ await new Promise((r) => setTimeout(r, 30000));`
       }
       const out = {};
       out.cmdOk = await cap(() => callBin({ name: 'win-cmd-tool', step: 'w', hasArgs: true, args: { x: 7 } }));
-      out.exeFirst = await cap(() => callBin({ name: 'prio-tool', step: 'w' }));
+      out.exeFirst = await cap(() => callBin({ name: 'prio-tool', step: 'w', hasArgs: true, args: { k: 9 } }));
       out.pctRefused = await cap(() => callBin({ name: 'pct-cmd', step: 'w' }));
       out.pyDirect = await cap(() => callBin({ name: 'py-direct', step: 'w', hasArgs: true, args: { ok: 1 } }));
-      out.timeout = await cap(() => callBin({ name: 'win-slow-tree', step: 'w', timeout: '1500ms' }));
+      out.timeout = await cap(() => callBin({ name: 'win-slow-tree', step: 'w', timeout: '2500ms' }));
       console.log(JSON.stringify(out));
     `;
     const run = Bun.spawnSync([process.execPath, '-e', probeCode], {
@@ -1312,9 +1342,8 @@ await new Promise((r) => setTimeout(r, 30000));`
     const out = JSON.parse(run.stdout.toString('utf8'));
 
     expect(out.cmdOk).toEqual({ ok: true, value: { via: 'cmd', got: { x: 7 } } });
-    // Lookup chose prio-tool.exe before prio-tool.cmd (proved by hitting prio-tool.exe's sha256 mismatch)
-    expect(out.exeFirst).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
-    expect(out.exeFirst.message).toContain('prio-tool.exe');
+    // Real compiled prio-tool.exe was selected before prio-tool.cmd and executed cleanly
+    expect(out.exeFirst).toEqual({ ok: true, value: { via: 'exe', got: { k: 9 } } });
     expect(out.pctRefused).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
     expect(out.pctRefused.message).toContain('%');
     expect(out.pyDirect).toEqual({
@@ -1322,9 +1351,10 @@ await new Promise((r) => setTimeout(r, 30000));`
       value: { direct: true, pythonpath: path.join(pyWs, 'src'), got: { ok: 1 } },
     });
     expect(out.timeout).toMatchObject({ ok: false, name: 'BinaryCallError', code: 'TIMEOUT' });
-    if (fs.existsSync(winGpidFile)) {
-      const wgpid = Number(fs.readFileSync(winGpidFile, 'utf8').trim());
-      if (wgpid > 0) expect(await waitForPidDead(wgpid, 5000)).toBe(true);
-    }
+    // Unconditional: prove the grandchild actually spawned AND was killed by taskkill /T /F
+    expect(fs.existsSync(winGpidFile)).toBe(true);
+    const wgpid = Number(fs.readFileSync(winGpidFile, 'utf8').trim());
+    expect(wgpid).toBeGreaterThan(0);
+    expect(await waitForPidDead(wgpid, 5000)).toBe(true);
   }, 60000);
 });

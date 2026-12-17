@@ -40,6 +40,7 @@ const STDERR_TAIL_CAP = 4096;
 const STDIN_CHUNK_SIZE = 64 * 1024;
 const KILL_GRACE_MS = 5000;
 const POST_EXIT_GRACE_MS = 5000;
+const STDERR_EXIT0_DRAIN_MS = 50;
 const SHA256_CACHE_MAX = 256;
 
 const DURATION_RE = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)\s*$/;
@@ -620,13 +621,10 @@ export async function callBin({
   cwd,
   signal,
 }) {
-  // 0. Refuse any new call once parent SIGINT/SIGTERM shutdown has started (H1).
-  if (shutdownSignal) {
-    throw makeFlowError(`bin:${name} cancelled by ${shutdownSignal}`, {
-      name: 'BinaryCallError',
-      code: 'CANCELLED',
-      signalShutdown: true,
-    });
+  // 0. Once parent SIGINT/SIGTERM shutdown has started, leave any new call pending so
+  // no except: handler or further flow step runs before the signal is re-raised (N2).
+  if (shutdownSignal !== null) {
+    return new Promise(() => {});
   }
 
   // 1. Validate inputs before touching the registry or spawning.
@@ -715,12 +713,8 @@ export async function callBin({
 
   const record = await resolveCallableBinary(name, mods);
 
-  if (shutdownSignal) {
-    throw makeFlowError(`bin:${name} cancelled by ${shutdownSignal}`, {
-      name: 'BinaryCallError',
-      code: 'CANCELLED',
-      signalShutdown: true,
-    });
+  if (shutdownSignal !== null) {
+    return new Promise(() => {});
   }
   if (signal?.aborted) {
     throw makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' });
@@ -760,9 +754,11 @@ export async function callBin({
     let stdoutClosed = false;
     let stderrClosed = false;
     let abortError = null;
+    let signalCancelled = false;
     let terminating = false;
     let timeoutTimer = null;
     let postExitGraceTimer = null;
+    let stderrDrainTimer = null;
 
     const stdoutChunks = [];
     let stdoutBytes = 0;
@@ -778,7 +774,7 @@ export async function callBin({
     };
 
     const failAbort = (err) => {
-      if (abortError) return;
+      if (abortError || signalCancelled) return;
       abortError = err;
       try { proc.stdin?.destroy(); } catch {}
       try { proc.stdout?.destroy(); } catch {}
@@ -790,12 +786,14 @@ export async function callBin({
     const activeEntry = {
       pid,
       terminate: terminateGroup,
-      cancelBySignal: (sig) => {
-        failAbort(makeFlowError(`bin:${name} cancelled by ${sig}`, {
-          name: 'BinaryCallError',
-          code: 'CANCELLED',
-          signalShutdown: true,
-        }));
+      cancelBySignal: () => {
+        if (signalCancelled) return;
+        signalCancelled = true;
+        try { proc.stdin?.destroy(); } catch {}
+        try { proc.stdout?.destroy(); } catch {}
+        try { proc.stderr?.destroy(); } catch {}
+        terminateGroup();
+        if (exited) finish();
       },
     };
     if (pid) {
@@ -812,6 +810,10 @@ export async function callBin({
       if (postExitGraceTimer) {
         clearTimeout(postExitGraceTimer);
         postExitGraceTimer = null;
+      }
+      if (stderrDrainTimer) {
+        clearTimeout(stderrDrainTimer);
+        stderrDrainTimer = null;
       }
       if (signal && onAbort) {
         signal.removeEventListener('abort', onAbort);
@@ -866,6 +868,12 @@ export async function callBin({
       try { proc.stdin?.destroy(); } catch {}
       try { proc.stdout?.destroy(); } catch {}
       try { proc.stderr?.destroy(); } catch {}
+
+      // Once the parent received SIGINT/SIGTERM, leave the step promise pending so no
+      // except: block or further step runs before the signal is re-raised (N2).
+      if (signalCancelled || shutdownSignal !== null) {
+        return;
+      }
 
       if (abortError) {
         reject(abortError);
@@ -953,12 +961,33 @@ export async function callBin({
 
     const maybeFinishAfterExit = () => {
       if (settled || !exited) return;
-      if (abortError) {
+      if (signalCancelled || abortError) {
         finish();
         return;
       }
-      if (stdoutClosed && stderrClosed) {
+      if (!stdoutClosed) return;
+      if (stderrClosed) {
         finish();
+        return;
+      }
+      // On exit 0, resolve on exit + stdout closed after a short <= 50 ms drain window for
+      // already-buffered stderr, then destroy stderr so a grandchild holding stderr (e.g. via
+      // call/1 dup2(2,1)) neither delays resolution by 5 s nor keeps the flow alive (N1, M1).
+      if (exitCode === 0 && !exitSignal) {
+        if (!stderrDrainTimer) {
+          stderrDrainTimer = setTimeout(() => {
+            stderrDrainTimer = null;
+            finish();
+          }, STDERR_EXIT0_DRAIN_MS);
+        }
+        return;
+      }
+      // On non-zero exit / signal, give stderr up to 5 s grace so crash tail is complete.
+      if (!postExitGraceTimer) {
+        postExitGraceTimer = setTimeout(() => {
+          postExitGraceTimer = null;
+          finish();
+        }, POST_EXIT_GRACE_MS);
       }
     };
 
@@ -988,12 +1017,11 @@ export async function callBin({
       exited = true;
       exitCode = code;
       exitSignal = sig;
-      if (abortError || (stdoutClosed && stderrClosed)) {
+      if (signalCancelled || abortError || stdoutClosed) {
         maybeFinishAfterExit();
         return;
       }
-      // Give both stdout and stderr 5 s post-exit grace, then destroy both streams on settle
-      // so a grandchild holding stdout or stderr (dup2(2,1) in call/1) cannot hang the flow (M1).
+      // Give stdout up to 5 s post-exit grace if a grandchild holds stdout open (M1).
       postExitGraceTimer = setTimeout(() => {
         postExitGraceTimer = null;
         finish();
