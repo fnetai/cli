@@ -5,10 +5,12 @@ import {
   extractInputSchemaFields,
   extractInputSchemaHelpLines,
 } from '../../common/input-schema.js';
+import { readProjectResources } from '../project-resources/index.js';
 
 export const PYTHON_JSONSCHEMA_VERSION = '4.26.0';
 export const PYTHON_H11_VERSION = '0.16.0';
 export const PYTHON_WEBSOCKETS_VERSION = '15.0.1';
+export const PYTHON_MCP_VERSION = '2.3.0';
 
 function parsePep440Tuple(raw) {
   const cleaned = String(raw || '').trim().replace(/\.\*$/, '');
@@ -33,6 +35,7 @@ function cmpVersion(a, b) {
 
 const MIN_H11 = { major: 0, minor: 16, patch: 0, isPrerelease: false };
 const MIN_WEBSOCKETS = { major: 14, minor: 0, patch: 0, isPrerelease: false };
+const MIN_MCP = { major: 2, minor: 0, patch: 0, isPrerelease: false };
 
 function assertSafePythonPackagePin(dependencies, { pkgName, minVersion, minLabel, defaultVersion, reason }) {
   if (!dependencies) return;
@@ -126,6 +129,19 @@ export function assertSafePythonWebsocketsPin(dependencies) {
 }
 
 /**
+ * Refuse any user-declared `mcp` pin below 2.0.0 (official MCP Python SDK v2 API).
+ */
+export function assertSafePythonMcpPin(dependencies) {
+  return assertSafePythonPackagePin(dependencies, {
+    pkgName: 'mcp',
+    minVersion: MIN_MCP,
+    minLabel: '2.0.0',
+    defaultVersion: PYTHON_MCP_VERSION,
+    reason: 'Python MCP server (mcp SDK v2)',
+  });
+}
+
+/**
  * Compute Python CLI metadata from `atom.doc` without mutating `atom.doc.features`,
  * so `.workspace/fnode.yml` stays byte-identical on existing Python projects.
  */
@@ -145,8 +161,59 @@ export function computePythonCliMeta(doc = {}) {
   const httpEnabled = cli.http?.enabled === true;
   const webhookEnabled = cli.webhook?.enabled === true;
   const wsEnabled = cli.websocket?.enabled === true;
+  const mcpResourcesOpt = cli.mcp?.resources;
+  const mcpImpliedByResources =
+    cli.enabled !== false &&
+    cli.mcp !== false &&
+    cli.mcp?.enabled !== false &&
+    (mcpResourcesOpt === true ||
+      (Array.isArray(mcpResourcesOpt) &&
+        mcpResourcesOpt.some((one) => String(one) === 'readme' || String(one) === 'input')));
+  const mcpEnabled = cli.mcp?.enabled === true || mcpImpliedByResources;
   const httpServerEnabled = httpEnabled || webhookEnabled;
   const anyServerEnabled = httpServerEnabled || wsEnabled;
+
+  let mcpToolConfig = {};
+  if (mcpEnabled) {
+    const rawTool = cli.mcp?.tool;
+    if (rawTool && typeof rawTool === 'object' && !Array.isArray(rawTool)) {
+      mcpToolConfig = { ...rawTool };
+      if (mcpToolConfig.title !== undefined) {
+        mcpToolConfig.title = String(mcpToolConfig.title);
+      }
+      if (
+        mcpToolConfig.annotations !== undefined &&
+        (mcpToolConfig.annotations === null ||
+          typeof mcpToolConfig.annotations !== 'object' ||
+          Array.isArray(mcpToolConfig.annotations))
+      ) {
+        throw new Error(
+          "The annotations of the project's tool (cli.mcp.tool.annotations) must be a map, such as readOnlyHint: true."
+        );
+      }
+      if (mcpToolConfig.output === true) {
+        if (!doc.output) {
+          throw new Error(
+            "cli.mcp.tool.output: true takes the project's output: schema, and the project file has none."
+          );
+        }
+        mcpToolConfig.output = doc.output;
+      }
+      if (mcpToolConfig.output === false || mcpToolConfig.output === null) {
+        delete mcpToolConfig.output;
+      }
+      if (
+        mcpToolConfig.output !== undefined &&
+        (typeof mcpToolConfig.output !== 'object' ||
+          Array.isArray(mcpToolConfig.output) ||
+          mcpToolConfig.output.type !== 'object')
+      ) {
+        throw new Error(
+          "The output of the project's tool (cli.mcp.tool.output) must be a JSON schema of an object (type: object), as MCP takes it."
+        );
+      }
+    }
+  }
 
   let cliServes = null;
   let cliPort = null;
@@ -181,9 +248,13 @@ export function computePythonCliMeta(doc = {}) {
   if (httpEnabled) availableModes.push('http');
   if (webhookEnabled) availableModes.push('webhook');
   if (wsEnabled) availableModes.push('websocket');
+  if (mcpEnabled) availableModes.push('mcp');
+
+  const mcpInputSchema = inputSchema || { type: 'object', properties: {}, required: [] };
+  const mcpNeedsValidation = Boolean(mcpEnabled && (inputSchema || mcpToolConfig.output));
 
   const requiredPackages = [];
-  if (validateInput) {
+  if (validateInput || mcpNeedsValidation) {
     requiredPackages.push({ package: 'jsonschema', version: PYTHON_JSONSCHEMA_VERSION });
   }
   if (httpServerEnabled) {
@@ -194,6 +265,10 @@ export function computePythonCliMeta(doc = {}) {
     assertSafePythonWebsocketsPin(doc.dependencies);
     requiredPackages.push({ package: 'websockets', version: PYTHON_WEBSOCKETS_VERSION });
   }
+  if (mcpEnabled) {
+    assertSafePythonMcpPin(doc.dependencies);
+    requiredPackages.push({ package: 'mcp', version: PYTHON_MCP_VERSION });
+  }
 
   return {
     typedFlags,
@@ -202,6 +277,8 @@ export function computePythonCliMeta(doc = {}) {
     httpEnabled,
     webhookEnabled,
     wsEnabled,
+    mcpEnabled,
+    mcpNeedsValidation,
     httpServerEnabled,
     anyServerEnabled,
     httpPath,
@@ -215,6 +292,18 @@ export function computePythonCliMeta(doc = {}) {
     inputSchemaHelpLines,
     inputHasJsonProp,
     requiredPackages,
+    ...(mcpEnabled ? {
+      mcpServerName: String(cli.mcp?.name || doc.name || 'fnode'),
+      mcpServerVersion: String(doc.version || '0.0.1'),
+      mcpToolName: String(mcpToolConfig.name || doc.name || 'fnode'),
+      mcpToolTitle: mcpToolConfig.title !== undefined ? mcpToolConfig.title : null,
+      mcpToolDescription: String(mcpToolConfig.description || doc.description || ''),
+      mcpToolHasInputSchema: Boolean(inputSchema),
+      mcpToolInputSchemaJson: JSON.stringify(mcpInputSchema),
+      mcpToolInputSchemaPrettyJson: JSON.stringify(mcpInputSchema, null, 2),
+      mcpToolOutputSchemaJson: mcpToolConfig.output ? JSON.stringify(mcpToolConfig.output) : null,
+      mcpToolAnnotationsJson: mcpToolConfig.annotations ? JSON.stringify(mcpToolConfig.annotations) : null,
+    } : {}),
   };
 }
 
@@ -249,6 +338,13 @@ export default async function initPythonFeature(apiContext) {
   }
 
   features.cli.enabled = features.cli.enabled === true && (atom.doc.features.form_enabled === false || features.cli.extend === true || features.cli.enabled === true);
+
+  // Project resources (cli.mcp.resources): only invoke when declared so non-MCP Python projects
+  // keep byte-identical `.workspace/fnode.yml`.
+  const mcpResourcesOpt = features.cli?.mcp?.resources;
+  if (mcpResourcesOpt !== undefined && mcpResourcesOpt !== null && mcpResourcesOpt !== false) {
+    readProjectResources({ features, name: atom.doc.name, kind: 'node' });
+  }
 
   atom.pythonCli = computePythonCliMeta(atom.doc);
 }

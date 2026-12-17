@@ -624,7 +624,7 @@ export const PROBES = {
     });
   },
 
-  'mcp-tools': async (rt, { level }) => {
+  'mcp-tools': async (rt, { level, status }) => {
     if (level === 'file') {
       assert(readNodeCli().includes('@modelcontextprotocol/sdk'), 'missing MCP SDK v1 in node CLI');
       return;
@@ -648,10 +648,12 @@ export const PROBES = {
     assert(tools.some((t) => t.name === 'fnode-reference') && JSON.stringify(callOk || '').includes('McpAda'), `MCP tools/call failed: ${r.stdout.slice(0, 200)}`);
     assert(callInvalid?.isError === true, `MCP invalid input should return isError: ${JSON.stringify(callInvalid)}`);
     assert(callFail?.isError === true && JSON.stringify(callFail).includes('The counter has no matcha'), `MCP Core error should return isError: ${JSON.stringify(callFail)}`);
-    if (rt === 'rust') {
+    if (rt === 'rust' || rt === 'python') {
       const facts = callFail?._meta?.['ai.flownet/error'];
-      assert(facts?.name === 'item.unknown' && facts?.code === 'NOT_ON_MENU' && facts?.status === 404, `MCP Rust FlowError _meta mismatch: ${JSON.stringify(callFail)}`);
+      assert(facts?.name === 'item.unknown' && facts?.code === 'NOT_ON_MENU' && facts?.status === 404, `MCP ${rt} FlowError _meta mismatch: ${JSON.stringify(callFail)}`);
     }
+
+    if (status === 'partial') return;
 
     // Streamable HTTP transport (`--mcp-transport http`): initialize -> tools/call -> DELETE -> 404
     const port = allocPort();
@@ -1135,7 +1137,7 @@ async function main() {
       let ok = false;
       let errMsg = null;
       try {
-        await PROBES[c.probe](c.runtime, { level: c.level });
+        await PROBES[c.probe](c.runtime, { level: c.level, status: c.status });
         ok = true;
       } catch (err) {
         ok = false;
