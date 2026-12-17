@@ -15,8 +15,10 @@ export function computePythonCliMeta(doc = {}) {
   const inputSchema = (doc.input && typeof doc.input === 'object' && !Array.isArray(doc.input))
     ? doc.input
     : null;
-  const typedFlags = runtime.typed_flags === true;
   const validateInput = runtime.validate_input === true && Boolean(inputSchema);
+  // Input schema validation requires typed CLI flags (--count 5 -> 5, --flag -> True),
+  // so enabling validate_input: true implies typed_flags automatically.
+  const typedFlags = runtime.typed_flags === true || runtime.validate_input === true;
   const pipelineEnabled = doc.features?.cli?.pipeline?.enabled === true;
   const inputSchemaFields = ((typedFlags || validateInput) && inputSchema)
     ? extractInputSchemaFields(inputSchema, { resolveRefs: true })

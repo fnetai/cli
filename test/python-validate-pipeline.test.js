@@ -82,6 +82,7 @@ describe('Phase 6.1b: Python validate_input (jsonschema + 26 ajv-formats) and --
       input: { type: 'object', properties: { name: { type: 'string' } } },
     });
     expect(valOn.validateInput).toBe(true);
+    expect(valOn.typedFlags).toBe(true); // validate_input: true implies typed parsing
     expect(valOn.requiredPackages).toEqual([{ package: 'jsonschema', version: PYTHON_JSONSCHEMA_VERSION }]);
 
     // User-declared jsonschema version is respected (not duplicated/overwritten)
@@ -207,6 +208,8 @@ assert mod._ajv_format_ipv6("2001:db8::1") is True
 assert mod._ajv_format_ipv6("fe80::1%eth0") is False
 assert mod._ajv_format_regex("^[a-z]+$") is True
 assert mod._ajv_format_regex("[unclosed") is False
+assert mod._ajv_format_regex("(?i)abc") is False
+assert mod._ajv_format_regex("(?P<x>a)") is False
 assert bool(mod._FMT_UUID_RE.fullmatch("550e8400-e29b-41d4-a716-446655440000")) is True
 assert bool(mod._FMT_UUID_RE.fullmatch("not-a-uuid")) is False
 assert bool(mod._FMT_JSON_PTR_RE.fullmatch("/a/b~0c/d~1e")) is True
@@ -224,7 +227,9 @@ assert mod._ajv_format_int32(2147483648) is False
 assert mod._ajv_format_int32(True) is True  # bool skipped as non-number per JSON Schema format spec
 assert mod._ajv_format_int32(1.5) is False
 assert mod._ajv_format_int64(9223372036854775807) is True
-assert mod._ajv_format_int64(9223372036854775808) is False
+assert mod._ajv_format_int64(2 ** 63) is True
+assert mod._ajv_format_int64(1e30) is True
+assert mod._ajv_format_int64(1.5) is False
 assert mod._ajv_format_float(3.14) is True
 assert mod._ajv_format_float(float("inf")) is False
 
@@ -248,24 +253,29 @@ print("OK")
     expect(run.stdout.trim()).toBe('OK');
   });
 
-  test.if(HAS_JSONSCHEMA || HAS_CONDA)('end-to-end validate_input: required, minimum, format, unknown format, allOf defaults, raw-string fallback, and pipeline validation', () => {
+  test.if(HAS_JSONSCHEMA || HAS_CONDA)('end-to-end validate_input: required, minimum, $ref schemaPath, enum compact JSON, format, unknown format, allOf defaults, implied typed_flags, raw-string fallback, and pipeline validation', () => {
     const dir = makeTempDir('fnet-py61b-val-e2e-', {
+      // Deliberately omits typed_flags to prove validate_input: true implies typed parsing!
       'fnode.yml': `name: py-val-e2e
 features:
   s::runtime.type: python
-  s::runtime.typed_flags: true
   s::runtime.validate_input: true
   s::cli.pipeline.enabled: true
 input:
   type: object
+  $defs:
+    Email:
+      type: string
+      format: email
   required: [name]
   allOf:
     - properties:
-        role: { type: string, default: "user" }
+        role: { type: string, enum: [user, admin], default: "user" }
   properties:
     name: { type: string }
     count: { type: integer, minimum: 1, default: 1 }
-    email: { type: string, format: email }
+    flag: { type: boolean }
+    email: { $ref: "#/$defs/Email" }
     custom: { type: string, format: x-unknown-format }
 `,
       'src/index.py': 'def default(**kwargs):\n    return kwargs\n',
@@ -275,10 +285,10 @@ input:
     expect(build.status).toBe(0);
     const pyBin = HAS_JSONSCHEMA ? PYTHON_BIN : path.join(dir, '.workspace', '.conda', 'bin', 'python');
 
-    // Valid input with defaults + unknown format passes
-    const rOk = runPyCli(dir, ['--name', 'Ada', '--email', 'ada@example.com', '--custom', 'anything', '--stdout-format', 'json'], { pythonBin: pyBin });
+    // Valid input with defaults + implied typed parsing (--count 5 --flag) + unknown format passes
+    const rOk = runPyCli(dir, ['--name', 'Ada', '--count', '5', '--flag', '--email', 'ada@example.com', '--custom', 'anything', '--stdout-format', 'json'], { pythonBin: pyBin });
     expect(rOk.status).toBe(0);
-    expect(JSON.parse(rOk.stdout)).toEqual({ name: 'Ada', count: 1, role: 'user', email: 'ada@example.com', custom: 'anything' });
+    expect(JSON.parse(rOk.stdout)).toEqual({ name: 'Ada', count: 5, flag: true, role: 'user', email: 'ada@example.com', custom: 'anything' });
 
     // Missing required -> Ajv-shaped Validation Errors: on stderr
     const rMissing = runPyCli(dir, ['--count', '2'], { pythonBin: pyBin });
@@ -294,12 +304,18 @@ input:
     expect(rBadType.stderr).toContain('keyword: type');
     expect(rBadType.stderr).toContain('must be integer');
 
-    // Format violation
+    // $ref format violation reports target schemaPath (#/$defs/Email/format), matching Ajv & Rust
     const rBadEmail = runPyCli(dir, ['--name', 'Ada', '--email', 'not-email'], { pythonBin: pyBin });
     expect(rBadEmail.status).toBe(1);
     expect(rBadEmail.stderr).toContain('Validation Errors:');
+    expect(rBadEmail.stderr).toContain('schemaPath: #/$defs/Email/format');
     expect(rBadEmail.stderr).toContain('keyword: format');
     expect(rBadEmail.stderr).toContain('must match format "email"');
+
+    // Enum violation formats allowedValues as compact JSON ["user","admin"] matching Rust
+    const rBadRole = runPyCli(dir, ['--name', 'Ada', '--role', 'guest'], { pythonBin: pyBin });
+    expect(rBadRole.status).toBe(1);
+    expect(rBadRole.stderr).toContain('allowedValues: ["user","admin"]');
 
     // Pipeline lines validates JSON + fills defaults, continues on schema error, exits 0
     const rPipeVal = runPyCli(dir, ['--cli-mode', 'pipeline'], {
@@ -322,13 +338,13 @@ input:
     expect(rPipeFullBad.status).toBe(1);
     expect(rPipeFullBad.stderr).toContain('Error processing input: Validation Errors:');
 
-    // Pipeline text skips schema validation (passes {"data": ...} even though `name` is required)
+    // Pipeline text skips schema validation (passes {"data": ...} even though `name` is required) and prints pretty JSON
     const rPipeText = runPyCli(dir, ['--cli-mode', 'pipeline', '--pipeline-format', 'text'], {
       pythonBin: pyBin,
       input: 'plain-text\n',
     });
     expect(rPipeText.status).toBe(0);
-    expect(rPipeText.stdout).toContain('plain-text');
+    expect(JSON.parse(rPipeText.stdout)).toEqual({ data: 'plain-text' });
   }, 60000);
 
   test('--cli-mode pipeline (lines, full, text, underscore flags, errors, lossy UTF-8, async Core, default passthrough, BrokenPipe, legacy mode)', () => {
@@ -380,7 +396,7 @@ features:
     expect(rFullErr.status).toBe(1);
     expect(rFullErr.stderr).toContain('Error processing input:');
 
-    // 4. lines + text with CRLF and invalid UTF-8 bytes (lossy decode into U+FFFD)
+    // 4. lines + text with CRLF and invalid UTF-8 bytes (lossy decode into U+FFFD): non-string outputs as pretty JSON (matching Rust)
     const wsSrc = path.join(dir, '.workspace', 'src');
     const cliFile = path.join(wsSrc, 'cli', 'index.py');
     const rText = spawnSync(PYTHON_BIN, [cliFile, '--cli-mode', 'pipeline', '--pipeline-format', 'text'], {
@@ -389,16 +405,27 @@ features:
       env: { ...process.env, PYTHONPATH: wsSrc },
     });
     expect(rText.status).toBe(0);
-    const textOut = rText.stdout.toString('utf8');
-    expect(textOut).toContain('hello-text');
-    expect(textOut).toContain('\ufffd');
+    const textObjs = rText.stdout.toString('utf8').trim().split('\n}\n').map((chunk, idx, arr) => JSON.parse(idx < arr.length - 1 ? `${chunk}\n}` : chunk));
+    expect(textObjs).toEqual([
+      { name: 'world', extra: {}, data: 'hello-text' },
+      { name: 'world', extra: {}, data: '\ufffd\ufffd' },
+    ]);
 
-    // 5. full + text
+    // 5. full + text -> pretty JSON for objects; raw string for string-returning Core (matching Rust)
     const rFullText = runPyCli(dir, ['--cli-mode', 'pipeline', '--pipeline-mode', 'full', '--pipeline-format', 'text'], {
       input: 'line1\nline2',
     });
     expect(rFullText.status).toBe(0);
-    expect(rFullText.stdout).toContain('line1\\nline2');
+    expect(JSON.parse(rFullText.stdout)).toEqual({ name: 'world', extra: {}, data: 'line1\nline2' });
+
+    const strDir = makeTempDir('fnet-py61b-pipe-str-', {
+      'fnode.yml': 'name: py-pipe-str\nfeatures:\n  s::runtime.type: python\n  s::runtime.typed_flags: true\n  s::cli.pipeline.enabled: true\n',
+      'src/index.py': 'def default(data=""):\n    return f"echo:{data}"\n',
+    });
+    expect(spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], { cwd: strDir }).status).toBe(0);
+    const rStrText = runPyCli(strDir, ['--cli-mode', 'pipeline', '--pipeline-format', 'text'], { input: 'hi\n' });
+    expect(rStrText.status).toBe(0);
+    expect(rStrText.stdout).toBe('echo:hi\n');
 
     // 6. Default mode passes --pipeline-mode / --pipeline-format through untouched
     const rDefaultPass = runPyCli(dir, ['--name', 'Ada', '--pipeline-mode', 'custom', '--pipeline-format', 'csv', '--stdout-format', 'json']);
@@ -407,7 +434,7 @@ features:
     expect(oPass.extra['pipeline-mode']).toBe('custom');
     expect(oPass.extra['pipeline-format']).toBe('csv');
 
-    // 7. Unknown --cli-mode, --pipeline-mode, --pipeline-format exit 1 cleanly
+    // 7. Unknown --cli-mode and --pipeline-mode exit 1; unknown --pipeline-format falls through to text (matching Bun & Rust)
     const rBadCli = runPyCli(dir, ['--cli-mode', 'http']);
     expect(rBadCli.status).toBe(1);
     expect(rBadCli.stderr).toContain('Unknown CLI mode: http');
@@ -417,9 +444,9 @@ features:
     expect(rBadPipeMode.status).toBe(1);
     expect(rBadPipeMode.stderr).toContain('Unknown pipeline mode: stream');
 
-    const rBadPipeFmt = runPyCli(dir, ['--cli-mode', 'pipeline', '--pipeline-format', 'xml']);
-    expect(rBadPipeFmt.status).toBe(1);
-    expect(rBadPipeFmt.stderr).toContain('Unknown pipeline format: xml');
+    const rFallbackFmt = runPyCli(dir, ['--cli-mode', 'pipeline', '--pipeline-format', 'xml'], { input: '<tag/>\n' });
+    expect(rFallbackFmt.status).toBe(0);
+    expect(JSON.parse(rFallbackFmt.stdout)).toEqual({ name: 'world', extra: {}, data: '<tag/>' });
 
     // 8. --help includes pipeline options and wins even with --cli-mode pipeline
     const rHelp = runPyCli(dir, ['--cli-mode', 'pipeline', '--help']);

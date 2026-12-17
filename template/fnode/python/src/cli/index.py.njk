@@ -200,9 +200,14 @@ def _ajv_format_ipv6(val):
         return False
 
 
+_FMT_PY_ONLY_REGEX_RE = re.compile(r"(?<!\\)(?:\\\\)*\(\?(?:[aiLmsux-]+[:)]|P[<=>])")
+
+
 def _ajv_format_regex(val):
     if not isinstance(val, str):
         return True
+    if _FMT_PY_ONLY_REGEX_RE.search(val):
+        return False
     try:
         re.compile(val)
         return True
@@ -227,7 +232,7 @@ def _ajv_format_int64(val):
         return False
     if isinstance(val, float) and not val.is_integer():
         return False
-    return -9223372036854775808 <= int(val) <= 9223372036854775807
+    return True
 
 
 def _ajv_format_float(val):
@@ -329,9 +334,48 @@ def _escape_json_ptr(seg):
     return str(seg).replace("~", "~0").replace("/", "~1")
 
 
-def _format_ajv_error(err):
+def _resolve_schema_path(root, abs_schema_path):
+    cur = root
+    resolved = []
+    for seg in abs_schema_path:
+        hops = 0
+        while hops < 16 and isinstance(cur, dict) and isinstance(cur.get("$ref"), str) and cur["$ref"].startswith("#"):
+            pointer = cur["$ref"][1:]
+            ref_segs = []
+            target = root
+            ok = True
+            if pointer:
+                for part in pointer.lstrip("/").split("/"):
+                    key = part.replace("~1", "/").replace("~0", "~")
+                    if isinstance(target, dict) and key in target:
+                        target = target[key]
+                        ref_segs.append(key)
+                    elif isinstance(target, list) and key.isdigit() and int(key) < len(target):
+                        idx = int(key)
+                        target = target[idx]
+                        ref_segs.append(idx)
+                    else:
+                        ok = False
+                        break
+            if not ok:
+                break
+            cur = target
+            resolved = ref_segs
+            hops += 1
+        resolved.append(seg)
+        if isinstance(cur, dict) and seg in cur:
+            cur = cur[seg]
+        elif isinstance(cur, list) and isinstance(seg, int) and 0 <= seg < len(cur):
+            cur = cur[seg]
+        else:
+            cur = None
+    return resolved
+
+
+def _format_ajv_error(err, schema=None):
     inst_path = "".join(f"/{_escape_json_ptr(p)}" for p in err.absolute_path)
-    schema_path = "#" + "".join(f"/{_escape_json_ptr(p)}" for p in err.absolute_schema_path)
+    schema_segs = _resolve_schema_path(schema, err.absolute_schema_path) if isinstance(schema, dict) else err.absolute_schema_path
+    schema_path = "#" + "".join(f"/{_escape_json_ptr(p)}" for p in schema_segs)
     kw = err.validator
     vv = err.validator_value
     params = []
@@ -369,10 +413,10 @@ def _format_ajv_error(err):
         params.append(("format", str(vv)))
         msg = f'must match format "{vv}"'
     elif kw == "enum":
-        params.append(("allowedValues", json.dumps(vv)))
+        params.append(("allowedValues", json.dumps(vv, separators=(",", ":"))))
         msg = "must be equal to one of the allowed values"
     elif kw == "const":
-        params.append(("allowedValue", json.dumps(vv)))
+        params.append(("allowedValue", json.dumps(vv, separators=(",", ":"))))
         msg = "must be equal to constant"
     elif kw == "multipleOf":
         params.append(("multipleOf", str(vv)))
@@ -421,7 +465,7 @@ def _validate_input_value(data):
         return None
     out = "Validation Errors:"
     for err in errors:
-        out += _format_ajv_error(err)
+        out += _format_ajv_error(err, schema)
     return out
 {%- endif %}
 
@@ -822,14 +866,23 @@ def _invoke_core(kwargs):
     return result
 
 
+def _write_pipeline_output(result, pipeline_mode, pipeline_format):
+    if pipeline_format == "json":
+        if pipeline_mode == "full":
+            _write_stdout(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+        else:
+            _write_stdout(json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str))
+        return
+    if isinstance(result, str):
+        _write_stdout(result)
+    else:
+        _write_stdout(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+
+
 def _run_pipeline(pipeline_mode, pipeline_format):
     if pipeline_mode not in ("lines", "full"):
         sys.stderr.write(f"Unknown pipeline mode: {pipeline_mode}\n")
         sys.stderr.write("Supported modes: lines, full\n")
-        sys.exit(1)
-    if pipeline_format not in ("json", "text"):
-        sys.stderr.write(f"Unknown pipeline format: {pipeline_format}\n")
-        sys.stderr.write("Supported formats: json, text\n")
         sys.exit(1)
 
     if pipeline_mode == "lines":
@@ -860,10 +913,7 @@ def _run_pipeline(pipeline_mode, pipeline_format):
                 msg = err.message if isinstance(err, FlowError) else str(err)
                 sys.stderr.write(f"Error processing line: {msg}\n")
                 continue
-            if pipeline_format == "json":
-                _write_stdout(json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str))
-            else:
-                _write_stdout(result)
+            _write_pipeline_output(result, "lines", pipeline_format)
         return
 
     raw_all = sys.stdin.buffer.read()
@@ -886,10 +936,7 @@ def _run_pipeline(pipeline_mode, pipeline_format):
         msg = err.message if isinstance(err, FlowError) else str(err)
         sys.stderr.write(f"Error processing input: {msg}\n")
         sys.exit(1)
-    if pipeline_format == "json":
-        _write_stdout(json.dumps(result, indent=2, ensure_ascii=False, default=str))
-    else:
-        _write_stdout(result)
+    _write_pipeline_output(result, "full", pipeline_format)
 {%- endif %}
 
 
