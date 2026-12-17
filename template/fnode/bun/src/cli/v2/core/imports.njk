@@ -5,10 +5,16 @@
    Supports both ESM and CJS formats, standard and extend modes
    ============================================================================ #}
 
-{# ESM Format — divert.js MUST be imported first so import-time prints from Core are diverted in call / MCP stdio modes (#317, #286) #}
+{# ESM Format #}
+{%- if atom.doc.features.runtime.type === 'bun' %}
 import { divertStdoutToStderr } from './divert.js';
+{%- endif %}
 import argv,{argsParser} from '../default/input.args.js';
+{%- if atom.doc.features.runtime.type === 'bun' %}
 import validateInput, { schema as inputSchema } from '../default/validate_input.js';
+{%- else %}
+import { schema as inputSchema } from '../default/validate_input.js';
+{%- endif %}
 {% if atom.doc.features.secrets_enabled === true %}
 {# secrets: in the project file (fnetai/cli#215): every mode of the program calls the function
    of the node with secret(name) in its second argument, as a host: true file gives it. #}

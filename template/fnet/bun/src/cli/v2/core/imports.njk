@@ -9,10 +9,16 @@
    - Extend mode: Imports runExtended and passes { Engine } as context
    ============================================================================ #}
 
-{# ESM Format — divert.js MUST be imported first so import-time prints from Core are diverted in call / MCP stdio modes (#317, #286) #}
+{# ESM Format #}
+{%- if atom.doc.features.runtime.type === 'bun' %}
 import { divertStdoutToStderr } from './divert.js';
+{%- endif %}
 import argv,{argsParser} from '../default/input.args.js';
+{%- if atom.doc.features.runtime.type === 'bun' %}
 import validateInput, { schema as inputSchema } from '../default/validate_input.js';
+{%- else %}
+import { schema as inputSchema } from '../default/validate_input.js';
+{%- endif %}
 import { default as Engine } from '../default/{{atom.doc.features.cli_default_entry_file or atom.doc.features.main_default_entry_file}}';
 {% if atom.doc.features.cli.extend===true %}
 import * as extendedModule from '../../../cli/index.js';

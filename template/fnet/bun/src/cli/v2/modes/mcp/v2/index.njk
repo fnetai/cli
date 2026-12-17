@@ -160,6 +160,7 @@ if (cliMode === 'mcp') {
   const transportType = args['mcp-transport'] || args.mcp_transport || 'stdio';
 
   if (transportType === 'stdio') {
+{% if atom.doc.features.runtime.type === 'bun' %}
     // Standard output carries only MCP messages: what the program would print there
     // (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
     const protocolStdout = divertStdoutToStderr();
@@ -167,6 +168,15 @@ if (cliMode === 'mcp') {
     await startUpdates();
     {% endif %}
     serveStdio(createMcpServer, { transport: new StdioServerTransport(process.stdin, protocolStdout) });
+{% else %}
+    // Standard output carries only MCP messages: what the program would print there
+    // (print_steps, a console.log of a step) goes to standard error instead.
+    for (const method of ['log', 'info', 'debug']) console[method] = (...values) => console.error(...values);
+    {% if atom.doc.features.mcp_updates %}
+    await startUpdates();
+    {% endif %}
+    serveStdio(createMcpServer);
+{% endif %}
     return;
   }
 

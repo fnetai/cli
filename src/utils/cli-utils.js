@@ -389,7 +389,8 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
         const { resolveProjectBinName } = await import('./fbin/install-project.js');
         const { compileBinary } = await import('./fbin/compile.js');
         const { checkName } = await import('./fbin/install.js');
-        const { binaryName, parsed } = resolveProjectBinName(context);
+        const { binaryName, runtimeType, parsed } = resolveProjectBinName(context);
+        const isBun = runtimeType === 'bun';
         const relEntry = dev
           ? (parsed?.features?.cli?.input?.file || 'src/cli/index.js')
           : (parsed?.features?.cli?.output?.file || 'dist/cli/esm/index.js');
@@ -404,8 +405,7 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           outfile: path.join(projectDir, '.bin', binaryName),
           cwd: projectDir,
           inherit: true,
-          protocols: ['call/1'],
-          runtime: 'bun',
+          ...(isBun ? { protocols: ['call/1'], runtime: 'bun' } : {}),
         });
         console.log(chalk.green(`Binary compiled successfully: ${path.relative(projectDir, compiled.file)}`));
       } catch (error) {

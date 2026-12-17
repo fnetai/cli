@@ -90,8 +90,7 @@ export const installProject = async (context, argv) => {
       outfile: path.join(projectDir, '.bin', binaryName),
       cwd: projectDir,
       inherit: true,
-      protocols: ['call/1'],
-      runtime: 'bun',
+      ...(runtimeType === 'bun' ? { protocols: ['call/1'], runtime: 'bun' } : {}),
     });
     compiledFile = compiled.file;
   }
