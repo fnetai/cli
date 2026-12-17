@@ -1,0 +1,108 @@
+$meta:
+  subject: pipeline
+  tags:
+    - pipeline
+    - subprocess
+    - stdin
+    - stdout
+    - timeout
+    - stderr
+  queries:
+    - "How do I run an external program with a pipeline step?"
+    - "How do I pass JSON input to a pipeline step?"
+    - "How do I set a timeout on a pipeline step?"
+    - "How do I forward stderr from a pipeline step?"
+    - "How do I catch PipelineError in except?"
+  notes:
+    - |
+      A pipeline: step spawns a static literal executable, writes input: to its
+      stdin, and parses stdout as JSON (default) or text (format: text).
+    - |
+      Opt-in options: timeout: (positive ms number or duration string such as
+      "500ms" or "30s"), stderr: forward (forwards child stderr live prefixed
+      with [<step>] instead of discarding on success), and isolate: true (runs
+      the child in its own process group instead of keeping the controlling
+      terminal).
+
+$play:
+  entry: program
+  steps:
+    - run: [--mode, json, --stdout-format, json]
+    - prints: { doubled: 42, ok: true }
+    - complains: ""
+    - exit: 0
+
+    - run: [--mode, text, --stdout-format, json]
+    - prints: { text: "hello pipeline" }
+    - complains: "[echo-text] HELLO_STDERR"
+    - exit: 0
+
+    - run: [--mode, fail, --stdout-format, json]
+    - prints:
+        caught: true
+        name: PipelineError
+        code: 3
+        has_stderr_tail: true
+    - exit: 0
+
+main:
+  params:
+    - mode: json
+  steps:
+    - run-text:
+        if::e::v.mode === 'text':
+          call: text-with-stderr
+          return: e::result?.value
+
+    - run-fail:
+        if::e::v.mode === 'fail':
+          call: guarded-fail
+          return: e::result?.value
+
+    - compute:
+        pipeline: bun
+        args:
+          - -e
+          - |
+            const chunks = [];
+            for await (const c of process.stdin) chunks.push(c);
+            const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            console.error('SILENT_ON_SUCCESS_BY_DEFAULT');
+            process.stdout.write(JSON.stringify({ doubled: data.n * 2, ok: true }) + '\n');
+        input:
+          n: 21
+        timeout: 10s
+        result: out
+    - done:
+        return: v::out
+
+text-with-stderr:
+  steps:
+    - echo-text:
+        pipeline: bun
+        args:
+          - -e
+          - 'console.error("HELLO_STDERR"); process.stdout.write("hello pipeline\n");'
+        format: text
+        stderr: forward
+        timeout: 10s
+        result: text
+    - done:
+        return:
+          text: v::text
+
+guarded-fail:
+  steps:
+    - try-step:
+        try:
+          pipeline: bun
+          args:
+            - -e
+            - 'console.error("BOOM_DETAIL"); process.exit(3);'
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            name: e::error.name
+            code: e::error.code
+            has_stderr_tail: e::Boolean(error.stderrTail && error.stderrTail.includes('BOOM_DETAIL'))

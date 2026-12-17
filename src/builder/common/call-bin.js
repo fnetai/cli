@@ -72,14 +72,15 @@ export function parseDurationMs(value) {
 }
 
 /**
- * Writes src/default/call-bin.js for a project that has at least one call: bin:<name> step.
- * Nothing is written when call_bin_enabled is not true.
+ * Writes src/default/call-bin.js for a project that has at least one call: bin:<name>
+ * or pipeline: step (both share the same process-group lifecycle and signal handlers).
+ * Nothing is written when neither call_bin_enabled nor pipeline_enabled is true.
  * @param {Object} options
  * @param {Object} options.atom - The project.
  * @param {string} options.projectDir - The workspace.
  */
 export async function createCallBin({ atom, projectDir }) {
-  if (atom.doc.features?.call_bin_enabled !== true) return;
+  if (atom.doc.features?.call_bin_enabled !== true && atom.doc.features?.pipeline_enabled !== true) return;
   const from = resolveTemplatePath('./template/common/call-bin.js.njk');
   const template = nunjucks.compile(
     fs.readFileSync(from, 'utf8'),
