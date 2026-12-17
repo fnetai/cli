@@ -59,10 +59,10 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Bun** | Primary JS/TS runtime (reference target for full parity) | 33 | 1 | 2 | 1 | 28 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 20 | 0 | 15 | 2 | 27 | 8 |
-| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 12 | 0 | 22 | 3 | 27 | 7 |
-| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 22 | 5 | 5 | 5 | 1 | 31 |
+| **Bun** | Primary JS/TS runtime (reference target for full parity) | 34 | 1 | 2 | 1 | 29 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 21 | 0 | 15 | 2 | 28 | 8 |
+| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 12 | 0 | 23 | 3 | 28 | 7 |
+| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 23 | 5 | 5 | 5 | 1 | 32 |
 
 Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.
 
@@ -88,7 +88,8 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | `output:` JSON Schema carried into build/CLI metadata | `output-schema` | partial *(file)* | no *(file)* | no *(file)* | partial *(file)* | **Bun:** Used for MCP outputSchema & Atom metadata; no default CLI validator · **Rust:** output: ignored in generated lib.rs and cli.rs · **Py:** output: ignored in generated index.py · **Node:** Carried in generated CLI/MCP metadata |
 | `--stdout-format json` (valid JSON on stdout) | `stdout-format-json` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Prints valid JSON (indented) on stdout · **Rust:** Prints compact single-line JSON on stdout · **Py:** CLI handles --stdout-format json/pretty without leaking into **kwargs · **Node:** Generated CLI includes --stdout-format handling |
 | `--json '<object>'` CLI input flag | `json-input-flag` | no *(run)* | **yes** *(run)* | no *(run)* | no *(file)* | **Bun:** Reverse parity gap: Bun CLI does not parse --json '<object>' · **Rust:** Merges --json '<object>' with CLI flags · **Py:** Leaks --json into **kwargs · **Node:** Not present in generated CLI |
-| `fnode cli --help` & `--version` | `cli-help-version` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Prints usage/schema on --help and version on --version · **Rust:** Prints usage on --help and <name> <version> on --version · **Py:** CLI handles --help and --version (unless Core declares version) without running Core · **Node:** Generated CLI wires @fnet/args (--help/--version) |
+| `fnode cli --help` & `--version` | `cli-help-version` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Prints usage/schema on --help and version on --version · **Rust:** Prints usage + curated input schema on --help and <name> <version> on --version · **Py:** CLI handles --help and --version (unless Core declares version) without running Core · **Node:** Generated CLI wires @fnet/args (--help/--version) |
+| `fnode cli --help` generated from `input:` schema (names, types, descriptions, defaults, required) | `cli-help-from-schema` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** @fnet/args prints raw input: schema as YAML (names, types, descriptions, defaults, enums, required) · **Rust:** print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref · **Py:** argparse prints generic usage/epilog only (schema-driven help is Phase 6) · **Node:** Generated CLI passes inputSchema to @fnet/args |
 
 ## CLI Modes & Protocols
 

@@ -339,6 +339,32 @@ export const PROBES = {
     assert(/\d+\.\d+\.\d+/.test(rv.stdout) && !rv.stdout.includes('runtime'), `--version did not print version cleanly: ${rv.stdout}`);
   },
 
+  'cli-help-from-schema': async (rt, { level }) => {
+    if (level === 'file') {
+      ensureRuntimeBuilt(rt, 'core', ['--mode', 'file']);
+      const argsJs = fs.readFileSync(wsPath('src', 'default', 'input.args.js'), 'utf8');
+      assert(argsJs.includes('@fnet/args') && argsJs.includes('inputSchema'), 'missing schema help wiring in node CLI');
+      return;
+    }
+    ensureRuntimeBuilt(rt, 'core');
+    const rh = runCmd('fnode', ['cli', '--help']);
+    assert(rh.status === 0, `help failed: ${rh.stderr || rh.stdout}`);
+    const out = rh.stdout.replace(/\x1b\[[0-9;]*m/g, '');
+    assert(out.includes('Caller name') && out.includes('Item count'), `help missing descriptions: ${out}`);
+    assert(out.includes('required') && out.includes('user') && out.includes('admin'), `help missing required/enum: ${out}`);
+    assert(out.includes('User id'), `help missing nested user.id description: ${out}`);
+    if (rt === 'rust') {
+      const countLine = out.split('\n').find((l) => l.includes('--count '));
+      assert(countLine && countLine.includes('[default: 1]'), `expected [default: 1] on --count line, got: ${out}`);
+      assert(out.includes('--user.id <integer>'), `expected dotted --user.id line: ${out}`);
+      assert(out.includes('--email <string>') && out.includes('Contact email address'), `expected resolved $ref email description: ${out}`);
+      assert(out.includes('[enum: "user", "admin"]'), `expected enum values on --role line: ${out}`);
+    } else {
+      assert(/default:\s*1/.test(out), `expected 'default: 1' in Bun YAML help: ${out}`);
+      assert(out.includes('Contact email address'), `expected $defs Email description in Bun YAML help: ${out}`);
+    }
+  },
+
   // === CLI Modes & Protocols (identical behavioral assertions across runtimes!) ===
   'pipeline-lines': async (rt, { level }) => {
     if (level === 'file') {

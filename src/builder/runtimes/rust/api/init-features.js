@@ -243,6 +243,131 @@ function extractInputSchemaFields(
 }
 
 /**
+ * Format a JavaScript string as a valid Rust string literal (`"..."`), escaping `\` / `"`
+ * and converting C0/C1 control characters to Rust `\u{hex}` syntax (JSON `\u0007` is invalid Rust).
+ */
+function toRustStringLiteral(str) {
+  let out = '"';
+  for (const ch of String(str)) {
+    const code = ch.codePointAt(0);
+    if (ch === '\\') out += '\\\\';
+    else if (ch === '"') out += '\\"';
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
+      out += `\\u{${code.toString(16)}}`;
+    } else {
+      out += ch;
+    }
+  }
+  out += '"';
+  return out;
+}
+
+/**
+ * Strip ASCII/C1 control characters from human-readable help text and collapse whitespace.
+ */
+function sanitizeHelpText(str) {
+  return String(str)
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Build formatted `--help` Rust string literals from `input:` JSON Schema properties
+ * (flag name, type, required, description, default, enum).
+ * Resolves local `#/...` `$ref` pointers with a visited-set + depth cycle guard so
+ * recursive `$ref` schemas never overflow the stack.
+ */
+function extractInputSchemaHelpLines(
+  schema,
+  { prefix = '', entries = [], rootSchema = schema, visitedRefs = new Set(), depth = 0 } = {}
+) {
+  if (!schema || typeof schema !== 'object' || depth > MAX_SCHEMA_DEPTH) return [];
+  let activeVisited = visitedRefs;
+  let resolved = schema;
+  if (typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
+    if (visitedRefs.has(schema.$ref)) return [];
+    activeVisited = new Set(visitedRefs);
+    activeVisited.add(schema.$ref);
+    resolved = resolveLocalRef(rootSchema, schema, visitedRefs);
+  }
+  if (!resolved || typeof resolved !== 'object') return [];
+  const props = resolved.properties;
+  if (!props || typeof props !== 'object') return [];
+
+  const requiredSet = new Set(Array.isArray(resolved.required) ? resolved.required : []);
+
+  for (const [key, rawProp] of Object.entries(props)) {
+    if (!rawProp || typeof rawProp !== 'object') continue;
+    let propVisited = activeVisited;
+    let prop = rawProp;
+    let isCycleRef = false;
+    if (typeof rawProp.$ref === 'string' && rawProp.$ref.startsWith('#/')) {
+      if (activeVisited.has(rawProp.$ref)) {
+        isCycleRef = true;
+      } else {
+        propVisited = new Set(activeVisited);
+        propVisited.add(rawProp.$ref);
+        prop = resolveLocalRef(rootSchema, rawProp, activeVisited);
+      }
+    }
+    if (!prop || typeof prop !== 'object') continue;
+    const fullKey = prefix ? `${prefix}.${key}` : key;
+    const rawType = Array.isArray(prop.type)
+      ? prop.type.join('|')
+      : (prop.type || (isCycleRef ? 'object' : 'any'));
+
+    let typeLabel = rawType;
+    if (rawType === 'array' && prop.items && typeof prop.items === 'object') {
+      const resolvedItems = resolveLocalRef(rootSchema, prop.items, propVisited);
+      const it = Array.isArray(resolvedItems?.type)
+        ? resolvedItems.type.join('|')
+        : resolvedItems?.type;
+      if (it) typeLabel = `${it}[]`;
+    }
+
+    const reqTag = requiredSet.has(key) ? ' (required)' : '';
+    const left = `  --${fullKey} <${typeLabel}>${reqTag}`;
+
+    const details = [];
+    const descRaw = (typeof rawProp.description === 'string' && rawProp.description)
+      || (typeof prop.description === 'string' && prop.description)
+      || '';
+    const desc = sanitizeHelpText(descRaw);
+    if (desc) details.push(desc);
+    const defVal = rawProp.default !== undefined ? rawProp.default : prop.default;
+    if (defVal !== undefined) details.push(`[default: ${sanitizeHelpText(JSON.stringify(defVal))}]`);
+    const enumVals = Array.isArray(rawProp.enum) ? rawProp.enum : (Array.isArray(prop.enum) ? prop.enum : null);
+    if (enumVals && enumVals.length > 0) {
+      details.push(`[enum: ${enumVals.map(v => sanitizeHelpText(JSON.stringify(v))).join(', ')}]`);
+    }
+
+    entries.push({ left, right: details.join(' ') });
+
+    if (!isCycleRef && prop.properties && typeof prop.properties === 'object') {
+      extractInputSchemaHelpLines(prop, {
+        prefix: fullKey,
+        entries,
+        rootSchema,
+        visitedRefs: propVisited,
+        depth: depth + 1,
+      });
+    }
+  }
+
+  if (prefix !== '') return [];
+  if (entries.length === 0) return [];
+  const padWidth = Math.min(42, Math.max(...entries.map(e => e.left.length)) + 2);
+  return entries.map(({ left, right }) => {
+    const line = right ? `${left}${' '.repeat(Math.max(2, padWidth - left.length))}${right}` : left;
+    return toRustStringLiteral(line);
+  });
+}
+
+/**
  * Normalize Rust runtime features on `atom.doc.features`.
  */
 export default async function initFeaturesRust(apiContext) {
@@ -284,6 +409,7 @@ export default async function initFeaturesRust(apiContext) {
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
   const validateInput = features.runtime.validate_input === true && hasInputSchema;
   const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
+  const inputSchemaHelpLiterals = extractInputSchemaHelpLines(atom.doc.input);
 
   features.rust = {
     crateName,
@@ -296,6 +422,7 @@ export default async function initFeaturesRust(apiContext) {
     profile,
     isAsync,
     inputSchemaFields,
+    ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {})
   };
 }
