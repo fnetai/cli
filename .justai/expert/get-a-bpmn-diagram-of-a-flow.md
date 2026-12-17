@@ -89,10 +89,10 @@ command whenever the flow changes; it is not edited by hand.
 
 | In the flow | In the diagram |
 | --- | --- |
-| a step that calls a function | a service task; a call to a flow of the file is a call activity |
+| a step that calls a function | a service task (`flownet:call="bin:<name>"` for `call: bin:<name>`); a call to a flow of the file is a call activity |
 | a `form:` step | a user task |
 | `return:` | an end event |
-| a step that contains steps (`steps`, `if`, `switch`, `try`, `for`, `parallel`) | a sub-process, with gateways for `if`/`switch` and `parallel`, a loop marker for `for` |
+| a step that contains steps (`steps`, `if`, `switch`, `try`, `for`, `parallel`) | a sub-process, with gateways for `if`/`switch` and `parallel`, a loop marker for `for`, and an error boundary event on `try` leading to `except`. A single-step `try:` or `except:` (including `onerror:`) is a sub-process containing its one task or event (keeping its real BPMN type, `name`, `calledElement`, and `flownet:call`) |
 | `next: <step>` out of a group | an end event in the group named with the path it goes to |
 | `next: end` (`stop`, `none`) | an end event after the step, named by what it ends: `end: flow`, `end: round` (a `for` loop goes on), `end: branch` (a `parallel` branch). Ending the flow from inside a group is a terminate end event |
 | `raise:` | the event of the step, and after it an end event named `ERROR` with an error event definition (a `try` that is one raise: an intermediate throw event with it). A raise that names its error (`raise: { name: drink.unknown, code: NOT_ON_MENU }`, written as it is, not as an expression) refers to an error of the diagram: `<bpmn:error id="error_drink.unknown" name="drink.unknown" errorCode="NOT_ON_MENU" />`, one root element for each name (since 1.38.0); two raises of one name are one error, with the code of the first |
