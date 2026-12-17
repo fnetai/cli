@@ -434,10 +434,12 @@ designed again, as templates and agents together; until then the older ones stay
   stages `.workspace/.out/<name>` (`setup.py`, `pyproject.toml`, `<package_name>/`) without
   running `twine upload` or raising `version:` in `targets.yaml`.
 - **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template)
-  and runs `build.sh`. Its `CMD` invokes `npm run cli -- --cli-host 0.0.0.0` explicitly so a
-  server inside the container is reachable from outside even when the project sets
-  `cli.host: 127.0.0.1` (written by `fnode create` / `fnet create`, and the built-in default in
-  Flownet 2.0).
+  and runs `build.sh` (with `dryRun: true`, it stages `.out/<name>` without running `build.sh`
+  or bumping `version:`). When the project declares `cli.host` (such as `cli.host: 127.0.0.1`,
+  written by `fnode create` / `fnet create`), the generated `Dockerfile` emits
+  `ENV <BIN>_HOST=0.0.0.0` so a server inside the container is reachable from outside without
+  injecting CLI flags into default-mode runs; projects without `cli.host` keep their generated
+  `Dockerfile` unchanged (Flownet 2.0 flips the built-in default to loopback).
 - **`type: rust-warp`** (deprecated alias **`type: rust`**) is a **legacy JS web-app wrapper**
   that embeds a JavaScript app bundle (`dist/app/esm`) inside a Rust `warp` static-file HTTP
   server. It is **unrelated** to the Rust `fnode` runtime (`features.runtime.type: rust`) and

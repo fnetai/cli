@@ -116,18 +116,148 @@ describe('#288: loopback default on create, all-interface stderr notice, and doc
     expect(fs.readFileSync(path.join(parent, 'flow-new', 'fnet.yml'), 'utf8')).toContain('s::cli.host: 127.0.0.1');
   });
 
-  test('all docker deploy templates pass --cli-host 0.0.0.0 explicitly in CMD', () => {
+  test('docker deploy dryRun keeps Dockerfile identical without cli.host, emits ENV <BIN>_HOST=0.0.0.0 with cli.host, and keeps default-mode Core clean', async () => {
+    // 1. All 4 variants emit no host ENV and keep CMD unchanged when cli.host is unset, and emit ENV <BIN>_HOST=0.0.0.0 when cli.host is set
     for (const variant of ['docker', 'gcloud', 'podman', 'aws']) {
       const tplPath = path.join(REPO_ROOT, 'template', 'deploy', 'to-docker', variant, 'Dockerfile.njk');
       const raw = fs.readFileSync(tplPath, 'utf8');
-      const rendered = nunjucks.renderString(raw, {
+      const baseCtx = {
         params: { image_base: 'node:22-alpine', scripts: {} },
         config: { scripts: {} },
-        atom: { doc: {} },
+        atom: { doc: { features: { cli: { enabled: true } } } },
+      };
+      const renderedNoHost = nunjucks.renderString(raw, baseCtx);
+      expect(renderedNoHost).toContain('CMD ["npm", "run", "cli" ]');
+      expect(renderedNoHost).not.toContain('_HOST=');
+      expect(renderedNoHost).not.toContain('--cli-host');
+
+      // When stripped of the conditional block, the template produces the exact same bytes as no-host render
+      const mainEquivalent = raw.replace(
+        /\{% if atom\.doc\.features\.cli\.host and atom\.doc\.features\.cli\.serves\.host_env %\}[\s\S]*?\{% endif %\}/,
+        ''
+      );
+      expect(renderedNoHost).toBe(nunjucks.renderString(mainEquivalent, baseCtx));
+
+      const renderedWithHost = nunjucks.renderString(raw, {
+        params: { image_base: 'node:22-alpine', scripts: {} },
+        config: { scripts: {} },
+        atom: { doc: { features: { cli: { enabled: true, host: '127.0.0.1', serves: { host_env: 'MY_APP_HOST', port_env: 'MY_APP_PORT' } } } } },
       });
-      expect(rendered).toContain('CMD ["npm", "run", "cli", "--", "--cli-host", "0.0.0.0"]');
+      expect(renderedWithHost).toContain('ENV MY_APP_HOST=0.0.0.0');
+      expect(renderedWithHost).toContain('CMD ["npm", "run", "cli" ]');
+      expect(renderedWithHost).not.toContain('--cli-host');
     }
-  });
+
+    // 2. Real fnode deploy --ftag docker (dryRun: true) WITHOUT cli.host -> Dockerfile identical to main, version not bumped
+    const legacyDir = makeTempDir('fnet-288-docker-legacy-', {
+      'fnode.yml': `name: dock-legacy
+features:
+  s::runtime.type: bun
+  app: false
+`,
+      'fnet/targets.yaml': `docker-img:
+  type: docker
+  enabled: true
+  dryRun: true
+  version: "0.1.0"
+  params:
+    name: dock-legacy
+`,
+      'src/index.js': 'export default async (args = {}) => ({ ok: true, args });\n',
+    });
+    const dLegacy = spawnSync(process.execPath, [FNODE_CLI, 'deploy'], { cwd: legacyDir, encoding: 'utf8' });
+    if (dLegacy.status !== 0) throw new Error(`docker legacy deploy failed:\n${dLegacy.stdout}\n${dLegacy.stderr}`);
+    const legacyDockerfile = fs.readFileSync(path.join(legacyDir, '.workspace', '.out', 'dock-legacy', 'Dockerfile'), 'utf8');
+    expect(legacyDockerfile).not.toContain('DOCK_LEGACY_HOST');
+    expect(legacyDockerfile).toContain('CMD ["npm", "run", "cli" ]');
+    expect(fs.readFileSync(path.join(legacyDir, 'fnet', 'targets.yaml'), 'utf8')).toContain('version: "0.1.0"');
+
+    // 3. Real fnode deploy (dryRun: true) WITH cli.host: 127.0.0.1 -> Dockerfile has ENV DOCK_NEW_HOST=0.0.0.0, CMD unchanged
+    const newDir = makeTempDir('fnet-288-docker-new-', {
+      'fnode.yml': `name: dock-new
+features:
+  s::runtime.type: bun
+  s::cli.host: 127.0.0.1
+  app: false
+input:
+  type: object
+  additionalProperties: false
+  properties:
+    name:
+      type: string
+`,
+      'fnet/targets.yaml': `docker-img:
+  type: docker
+  enabled: true
+  dryRun: true
+  version: "0.1.0"
+  params:
+    name: dock-new
+`,
+      'src/index.js': 'export default async (args = {}) => JSON.stringify({ keys: Object.keys(args), args });\n',
+    });
+    const dNew = spawnSync(process.execPath, [FNODE_CLI, 'deploy'], { cwd: newDir, encoding: 'utf8' });
+    if (dNew.status !== 0) throw new Error(`docker new deploy failed:\n${dNew.stdout}\n${dNew.stderr}`);
+    const newDockerfile = fs.readFileSync(path.join(newDir, '.workspace', '.out', 'dock-new', 'Dockerfile'), 'utf8');
+    expect(newDockerfile).toContain('ENV DOCK_NEW_HOST=0.0.0.0');
+    expect(newDockerfile).toContain('CMD ["npm", "run", "cli" ]');
+    expect(newDockerfile).not.toContain('--cli-host');
+    expect(fs.readFileSync(path.join(newDir, 'fnet', 'targets.yaml'), 'utf8')).toContain('version: "0.1.0"');
+
+    // 4. Default mode with DOCK_NEW_HOST=0.0.0.0 in env + additionalProperties: false -> Core receives NO cli-host key and passes validation
+    const cliEntry = path.join(newDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const rDefault = spawnSync(process.execPath, [cliEntry, '--name', 'Ada'], {
+      cwd: newDir,
+      encoding: 'utf8',
+      env: { ...process.env, DOCK_NEW_HOST: '0.0.0.0' },
+    });
+    expect(rDefault.status).toBe(0);
+    const out = JSON.parse(rDefault.stdout.trim());
+    expect(out.args).toEqual({ name: 'Ada' });
+    expect(out.keys).not.toContain('cli-host');
+    expect(out.keys).not.toContain('cli_host');
+  }, 60000);
+
+  test('fnet flow project with cli.host: 127.0.0.1 reads <BIN>_HOST env override identically', async () => {
+    const dir = makeTempDir('fnet-288-flow-host-', {
+      'fnet.yml': `name: flow-host-test
+flows: g::file://./src/index.yml
+features:
+  s::runtime.type: bun
+  s::cli.host: 127.0.0.1
+  app: false
+  cli:
+    mcp:
+      enabled: true
+`,
+      'src/index.yml': `main:
+  steps:
+    - done:
+        return:
+          ok: true
+`,
+    });
+    const build = spawnSync(process.execPath, [FNET_CLI, 'build'], { cwd: dir, encoding: 'utf8' });
+    if (build.status !== 0) throw new Error(`fnet build failed:\n${build.stdout}\n${build.stderr}`);
+    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+
+    // Default uses cli.host: 127.0.0.1 silently
+    const srvLo = await startServer(process.execPath, [cliEntry, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0'], {
+      cwd: dir,
+      readyRegex: /Listening on 127\.0\.0\.1:(\d+)/,
+    });
+    const logsLo = await srvLo.stop();
+    expect(logsLo.stderr).not.toContain(NOTICE);
+
+    // FLOW_HOST_TEST_HOST=0.0.0.0 overrides cli.host: 127.0.0.1 silently
+    const srvEnv = await startServer(process.execPath, [cliEntry, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0'], {
+      cwd: dir,
+      env: { FLOW_HOST_TEST_HOST: '0.0.0.0' },
+      readyRegex: /Listening on 0\.0\.0\.0:(\d+)/,
+    });
+    const logsEnv = await srvEnv.stop();
+    expect(logsEnv.stderr).not.toContain(NOTICE);
+  }, 60000);
 
   test('Bun existing project without cli.host prints one stderr notice across http, webhook, websocket, and mcp http; silent when host is set', async () => {
     const dir = makeTempDir('fnet-288-bun-legacy-', {
