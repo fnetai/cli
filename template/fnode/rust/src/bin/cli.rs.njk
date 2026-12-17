@@ -1030,8 +1030,11 @@ impl StrictHttp1Stream {
     }
 
     fn process_bytes(&mut self, mut slice: &[u8]) {
-        const MAX_HEADER_SCAN: usize = 65_536;
-        const MAX_LINE_SCAN: usize = 16_384;
+        // Strictly larger than hyper's max_buf_size (16 KiB), so hyper always rejects
+        // any oversized header/trailer with 431 and closes the connection before
+        // StrictHttp1Stream can ever fall through to Passthrough on size.
+        const MAX_HEADER_SCAN: usize = 17 * 1024;
+        const MAX_LINE_SCAN: usize = 17 * 1024;
 
         while !slice.is_empty() {
             match &mut self.state {
@@ -1451,6 +1454,7 @@ async fn run_http_server(host: Option<&str>, port: u16) {
                     let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new(stream));
                     let _ = hyper::server::conn::http1::Builder::new()
                         .keep_alive(true)
+                        .max_buf_size(16 * 1024)
                         .serve_connection(io, hyper::service::service_fn(handle_http_request))
                         .await;
                 });

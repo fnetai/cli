@@ -397,6 +397,24 @@ input:
       );
       expect(absFormRaw.startsWith('HTTP/1.1 404')).toBe(true);
       expect(absFormRaw).toContain('{"error":"Not found"}');
+
+      // 12b. Oversized headers (>16 KiB) -> 431 and closes connection (no smuggling bypass for pipelined CL+TE)
+      const bigHeader20k = `X-Pad: ${'a'.repeat(20 * 1024)}\r\n`;
+      const oversizedRaw = await rawHttpRequest(
+        srv.port,
+        `POST /http-demo HTTP/1.1\r\nHost: 127.0.0.1\r\n${bigHeader20k}Content-Length: 2\r\nConnection: close\r\n\r\n{}`
+      );
+      expect(oversizedRaw.startsWith('HTTP/1.1 431')).toBe(true);
+
+      const bigHeader70k = `X-Pad: ${'b'.repeat(70 * 1024)}\r\n`;
+      const oversizedThenClTe = await rawHttpRequest(
+        srv.port,
+        `POST /http-demo HTTP/1.1\r\nHost: 127.0.0.1\r\n${bigHeader70k}Content-Length: 2\r\nConnection: keep-alive\r\n\r\n{}` +
+        'POST /http-demo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n'
+      );
+      expect(oversizedThenClTe.startsWith('HTTP/1.1 431')).toBe(true);
+      expect(oversizedThenClTe).not.toContain('HTTP/1.1 200');
+      expect((oversizedThenClTe.match(/HTTP\/1\.1 \d{3}/g) || [])).toEqual(['HTTP/1.1 431']);
     } finally {
       const stopRes = await srv.stop('SIGTERM');
       if (process.platform !== 'win32') {
