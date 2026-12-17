@@ -128,7 +128,7 @@ import json
 {%- if _wsEnabled or _mcpEnabled %}
 import logging
 {%- endif %}
-{%- if _typedFlags or _validateInput or _anyServerEnabled or _mcpEnabled %}
+{%- if _typedFlags or _validateInput or _pipelineEnabled or _anyServerEnabled or _mcpEnabled %}
 import math
 {%- endif %}
 import os
@@ -1036,17 +1036,32 @@ def _invoke_core(kwargs):
 {%- endif %}
 
 
+def _pipeline_reject_json_constant(token):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _pipeline_sanitize_json(value):
+    if isinstance(value, float):
+        return None if not math.isfinite(value) else value
+    if isinstance(value, dict):
+        return {k: _pipeline_sanitize_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_pipeline_sanitize_json(v) for v in value]
+    return value
+
+
 def _write_pipeline_output(result, pipeline_mode, pipeline_format):
     if pipeline_format == "json":
+        sanitized = _pipeline_sanitize_json(result)
         if pipeline_mode == "full":
-            _write_stdout(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+            _write_stdout(json.dumps(sanitized, indent=2, ensure_ascii=False, allow_nan=False, default=str))
         else:
-            _write_stdout(json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str))
+            _write_stdout(json.dumps(sanitized, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str))
         return
     if isinstance(result, str):
         _write_stdout(result)
     else:
-        _write_stdout(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+        _write_stdout(json.dumps(_pipeline_sanitize_json(result), indent=2, ensure_ascii=False, allow_nan=False, default=str))
 
 
 def _run_pipeline(pipeline_mode, pipeline_format):
@@ -1067,7 +1082,7 @@ def _run_pipeline(pipeline_mode, pipeline_format):
                     trimmed = line.strip()
                     if not trimmed:
                         continue
-                    parsed = json.loads(trimmed)
+                    parsed = json.loads(trimmed, parse_constant=_pipeline_reject_json_constant)
                     if not isinstance(parsed, dict):
                         raise ValueError("expected a JSON object")
 {%- if _validateInput %}
@@ -1095,7 +1110,7 @@ def _run_pipeline(pipeline_mode, pipeline_format):
     input_data = raw_all.decode("utf-8", errors="replace")
     if pipeline_format == "json":
         try:
-            parsed = json.loads(input_data)
+            parsed = json.loads(input_data, parse_constant=_pipeline_reject_json_constant)
             if not isinstance(parsed, dict):
                 raise ValueError("expected a JSON object")
         except Exception as err:

@@ -478,4 +478,91 @@ features:
     expect(rLeg.status).toBe(0);
     expect(JSON.parse(rLeg.stdout.trim())).toEqual({ name: 'Legacy' });
   }, 30000);
+
+  test('--cli-mode pipeline strict JSON refuses NaN/Infinity input and sanitizes non-finite output (#320)', () => {
+    if (!PYTHON_BIN) return;
+
+    // Deliberately omit typed_flags/validate/servers so `import math` is tested under _pipelineEnabled alone.
+    const dir = makeTempDir('fnet-py320-pipe-nan-', {
+      'fnode.yml': `name: py-pipe-nan
+version: "1.0.0"
+features:
+  s::runtime.type: python
+  s::cli.pipeline.enabled: true
+`,
+      'src/index.py': `def default(emit_non_finite=False, name="ok", **kwargs):
+    if emit_non_finite:
+        return {
+            "nan": float("nan"),
+            "pos_inf": float("inf"),
+            "neg_inf": float("-inf"),
+            "nested": [1.5, float("nan"), (float("inf"), {"inner": float("-inf")})],
+            "ok": True,
+        }
+    return {"name": name}
+`,
+    });
+    expect(spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], { cwd: dir }).status).toBe(0);
+
+    // 1. full + json refuses NaN, Infinity, -Infinity with exit 1
+    for (const bad of ['{"n":NaN}', '{"n":Infinity}', '{"n":-Infinity}']) {
+      const r = runPyCli(dir, ['--cli-mode', 'pipeline', '--pipeline-mode', 'full', '--pipeline-format', 'json'], {
+        input: bad,
+      });
+      expect(r.status).toBe(1);
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toContain('Error processing input:');
+      expect(r.stderr).toContain('Invalid JSON constant');
+    }
+
+    // 2. lines + json refuses NaN/Infinity/-Infinity per line and continues
+    const rLines = runPyCli(dir, ['--cli-mode', 'pipeline', '--pipeline-mode', 'lines', '--pipeline-format', 'json'], {
+      input: '{"name":"first"}\n{"n":NaN}\n{"n":Infinity}\n{"n":-Infinity}\n{"name":"last"}\n',
+    });
+    expect(rLines.status).toBe(0);
+    const outLines = rLines.stdout.trim().split('\n').map((l) => JSON.parse(l));
+    expect(outLines).toEqual([{ name: 'first' }, { name: 'last' }]);
+    expect(rLines.stderr).toContain('Invalid JSON constant: NaN');
+    expect(rLines.stderr).toContain('Invalid JSON constant: Infinity');
+    expect(rLines.stderr).toContain('Invalid JSON constant: -Infinity');
+
+    // 3. Non-finite floats in Core return value serialize as null (valid JSON) in full, lines, and text-object modes
+    const expectedNulls = {
+      nan: null,
+      pos_inf: null,
+      neg_inf: null,
+      nested: [1.5, null, [null, { inner: null }]],
+      ok: true,
+    };
+
+    const rFullOut = runPyCli(dir, ['--cli-mode', 'pipeline', '--pipeline-mode', 'full', '--pipeline-format', 'json'], {
+      input: '{"emit_non_finite":true}',
+    });
+    expect(rFullOut.status).toBe(0);
+    expect(JSON.parse(rFullOut.stdout)).toEqual(expectedNulls);
+
+    const rLinesOut = runPyCli(dir, ['--cli-mode', 'pipeline', '--pipeline-mode', 'lines', '--pipeline-format', 'json'], {
+      input: '{"emit_non_finite":true}\n',
+    });
+    expect(rLinesOut.status).toBe(0);
+    expect(JSON.parse(rLinesOut.stdout.trim())).toEqual(expectedNulls);
+
+    // Also text format when Core returns a non-string dict with non-finite floats
+    const dirText = makeTempDir('fnet-py320-pipe-nan-text-', {
+      'fnode.yml': `name: py-pipe-nan-text
+features:
+  s::runtime.type: python
+  s::cli.pipeline.enabled: true
+`,
+      'src/index.py': `def default(data=""):
+    return {"data": data, "v": float("nan")}
+`,
+    });
+    expect(spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], { cwd: dirText }).status).toBe(0);
+    const rTextOut = runPyCli(dirText, ['--cli-mode', 'pipeline', '--pipeline-mode', 'full', '--pipeline-format', 'text'], {
+      input: 'hello',
+    });
+    expect(rTextOut.status).toBe(0);
+    expect(JSON.parse(rTextOut.stdout)).toEqual({ data: 'hello', v: null });
+  }, 30000);
 });

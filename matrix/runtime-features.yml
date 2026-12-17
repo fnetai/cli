@@ -428,5 +428,5 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json)" }
       rust:   { status: yes, level: run, note: "Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow" }
-      python: { status: no, level: run, note: "Python node has no standalone binary or pipeline JSON mode yet" }
+      python: { status: no, level: run, note: "Python node has no standalone binary yet (pipeline JSON mode is supported)" }
       node:   { status: n/a, note: "Deprecated runtime" }
