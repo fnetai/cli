@@ -66,15 +66,22 @@ if (cliMode === 'pipeline') {
     });
 
   } else if (pipelineMode === 'full') {
-    // Full input processing
-    let inputData = '';
+    // Full input processing: collect raw bytes and decode once so multibyte
+    // UTF-8 sequences straddling chunk boundaries are never corrupted (#318).
+    const inputChunks = [];
 
     process.stdin.on('data', (chunk) => {
-      inputData += chunk;
+      inputChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+
+    process.stdin.on('error', (error) => {
+      console.error(`Error processing input: ${error.message}`);
+      process.exit(1);
     });
 
     process.stdin.on('end', async () => {
       try {
+        const inputData = Buffer.concat(inputChunks).toString('utf8');
         // Parse input based on format
         let input;
         if (pipelineFormat === 'json') {
@@ -101,7 +108,8 @@ if (cliMode === 'pipeline') {
           console.log(result);
         }
 
-        process.exit(0);
+        // Ends when what was printed is written: a slow reader of a pipe gets the whole output.
+        process.stdout.write('', () => process.exit(0));
       } catch (error) {
         console.error(`Error processing input: ${error.message}`);
         process.exit(1);
