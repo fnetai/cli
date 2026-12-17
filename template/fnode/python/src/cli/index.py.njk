@@ -33,19 +33,35 @@ try:
 except ImportError:
     from _flownet import FlowError
 {%- endif %}
+{%- if not _typedFlags %}
+import argparse
+{%- endif %}
 import asyncio
 import inspect
 import json
+{%- if _typedFlags %}
 import math
+{%- endif %}
 import os
+{%- if _typedFlags %}
 import re
+{%- endif %}
 import signal
 import sys
 import traceback
 
 NAME = {{ _name | dump | safe }}
 VERSION = {{ _version | dump | safe }}
-TYPED_FLAGS = {{ 'True' if _typedFlags else 'False' }}
+{%- if _helpLines.length > 0 %}
+INPUT_SCHEMA_HELP = [
+{%- for line in _helpLines %}
+    {{ line | dump | safe }},
+{%- endfor %}
+]
+{%- else %}
+INPUT_SCHEMA_HELP = []
+{%- endif %}
+{%- if _typedFlags %}
 INPUT_HAS_JSON_PROP = {{ 'True' if _inputHasJsonProp else 'False' }}
 {%- if _schemaFields.length > 0 %}
 INPUT_SCHEMA_FIELDS = {
@@ -56,17 +72,10 @@ INPUT_SCHEMA_FIELDS = {
 {%- else %}
 INPUT_SCHEMA_FIELDS = {}
 {%- endif %}
-{%- if _helpLines.length > 0 %}
-INPUT_SCHEMA_HELP = [
-{%- for line in _helpLines %}
-    {{ line | dump | safe }},
-{%- endfor %}
-]
-{%- else %}
-INPUT_SCHEMA_HELP = []
-{%- endif %}
 
-_INT_RE = re.compile(r"^[+-]?\d+$")
+_STRICT_INT_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)$", re.ASCII)
+_STRICT_NUM_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$", re.ASCII)
+{%- endif %}
 
 
 def _declared_params(fn):
@@ -83,6 +92,31 @@ def _declared_params(fn):
         return set()
 
 
+def _exit_broken_pipe():
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+    except OSError:
+        pass
+    os._exit(0)
+
+
+def _write_stdout(text):
+    try:
+        print(text)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _exit_broken_pipe()
+
+
+def _format_output(result, stdout_format):
+    if stdout_format in ("json", "pretty"):
+        return json.dumps(result, indent=2, ensure_ascii=False, default=str)
+    return result
+{%- if _typedFlags %}
+
+
 def _print_help(cli_handles_version, cli_handles_json, cli_handles_stdout_format):
     lines = [f"Usage: {NAME} [options]", ""]
     if INPUT_SCHEMA_HELP:
@@ -91,67 +125,86 @@ def _print_help(cli_handles_version, cli_handles_json, cli_handles_stdout_format
         lines.append("")
     lines.append("Options:")
     if cli_handles_json:
-        lines.append("  --json <object>             JSON object input (deep-merged with CLI flags)")
+        lines.append("  --json <object>             JSON input (deep-merged with CLI flags)")
     if cli_handles_stdout_format:
         lines.append("  --stdout-format <format>    Output format: json | pretty")
     if cli_handles_version:
-        lines.append("  -V, --version               Print version")
+        lines.append("  --version                   Print version")
     lines.append("  -h, --help                  Show this help message")
-    print("\n".join(lines))
+    _write_stdout("\n".join(lines))
 
 
-def _coerce_typed_scalar(key, raw, schema_type):
-    if schema_type == "string":
-        return raw
-    if schema_type == "integer":
-        if _INT_RE.match(raw):
-            return int(raw)
-        raise ValueError(f"Invalid integer value for --{key}: {raw!r}")
-    if schema_type == "number":
-        try:
-            num = float(raw)
-        except ValueError as exc:
-            raise ValueError(f"Invalid number value for --{key}: {raw!r}") from exc
-        if not math.isfinite(num):
-            raise ValueError(f"Invalid number value for --{key}: {raw!r}")
-        return num
-    if schema_type == "boolean":
-        low = raw.lower()
-        if low in ("true", "1"):
-            return True
-        if low in ("false", "0"):
-            return False
-        raise ValueError(f"Invalid boolean value for --{key}: {raw!r}")
-    if schema_type == "object":
-        if raw.startswith("{"):
-            try:
-                parsed = json.loads(raw)
-                if isinstance(parsed, dict):
-                    return parsed
-            except ValueError:
-                pass
-        return raw
-    if schema_type == "null":
-        return None if raw.lower() == "null" else raw
-    # Untyped / dynamic field when typed_flags is enabled
-    low = raw.lower()
-    if low == "true":
+def _parse_untyped(raw):
+    if raw == "true":
         return True
-    if low == "false":
+    if raw == "false":
         return False
-    if _INT_RE.match(raw):
+    if raw == "null":
+        return None
+    if raw.startswith("{") or raw.startswith("[") or raw.startswith('"'):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            pass
+    if _STRICT_INT_RE.match(raw):
         return int(raw)
-    try:
+    if _STRICT_NUM_RE.match(raw):
         num = float(raw)
         if math.isfinite(num):
-            return num
-    except ValueError:
-        pass
+            return int(num) if num.is_integer() else num
     return raw
 
 
+def _coerce_typed_value(key, raw, schema_type, item_type=None):
+    if schema_type == "string":
+        return raw
+    if schema_type == "boolean":
+        if raw in ("true", "1"):
+            return True
+        if raw in ("false", "0"):
+            return False
+        raise ValueError(f"Invalid boolean value for --{key}: {raw}")
+    if schema_type == "integer":
+        if _STRICT_INT_RE.match(raw):
+            return int(raw)
+        raise ValueError(f"Invalid integer value for --{key}: {raw}")
+    if schema_type == "number":
+        if _STRICT_NUM_RE.match(raw):
+            num = float(raw)
+            if math.isfinite(num):
+                return int(num) if num.is_integer() else num
+        raise ValueError(f"Invalid number value for --{key}: {raw}")
+    if schema_type == "array":
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+            except ValueError as exc:
+                raise ValueError(f"Invalid JSON array for --{key}: {exc}") from exc
+            if not isinstance(parsed, list):
+                raise ValueError(f"Invalid JSON array for --{key}: expected array")
+            return parsed
+        if item_type is not None:
+            return _coerce_typed_value(key, raw, item_type)
+        return _parse_untyped(raw)
+    if schema_type == "object":
+        try:
+            parsed = json.loads(raw)
+        except ValueError as exc:
+            raise ValueError(f"Invalid JSON object for --{key}: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Invalid JSON object for --{key}: expected object")
+        return parsed
+    if schema_type == "null":
+        if raw == "null":
+            return None
+        raise ValueError(f"Invalid null value for --{key}: {raw}")
+    return _parse_untyped(raw)
+
+
 def _set_nested(target, dotted_key, value, *, as_array=False):
-    parts = dotted_key.split(".")
+    parts = [p for p in dotted_key.split(".") if p]
+    if not parts:
+        return
     cur = target
     for part in parts[:-1]:
         existing = cur.get(part)
@@ -160,20 +213,20 @@ def _set_nested(target, dotted_key, value, *, as_array=False):
             cur[part] = existing
         cur = existing
     leaf = parts[-1]
-    if as_array:
-        prev = cur.get(leaf)
-        if isinstance(prev, list):
-            prev.append(value)
-        elif leaf in cur:
-            cur[leaf] = [prev, value]
-        else:
-            cur[leaf] = [value]
-    elif leaf in cur:
+    if leaf in cur:
         prev = cur[leaf]
         if isinstance(prev, list):
-            prev.append(value)
+            if isinstance(value, list) and as_array:
+                prev.extend(value)
+            else:
+                prev.append(value)
         else:
-            cur[leaf] = [prev, value]
+            if isinstance(value, list) and as_array:
+                cur[leaf] = [prev, *value]
+            else:
+                cur[leaf] = [prev, value]
+    elif as_array and not isinstance(value, list):
+        cur[leaf] = [value]
     else:
         cur[leaf] = value
 
@@ -188,11 +241,7 @@ def _deep_merge(base, overrides):
     return merged
 
 
-def _looks_like_bool_literal(val):
-    return val.lower() in ("true", "false", "1", "0")
-
-
-def _parse_args(argv, *, cli_handles_version, cli_handles_json, cli_handles_stdout_format):
+def _parse_typed_args(argv, *, cli_handles_version, cli_handles_json, cli_handles_stdout_format):
     flags_obj = {}
     json_raw = None
     stdout_format = None
@@ -201,17 +250,20 @@ def _parse_args(argv, *, cli_handles_version, cli_handles_json, cli_handles_stdo
 
     while i < n:
         arg = argv[i]
+        if arg == "--":
+            if i + 1 < n:
+                raise ValueError(f"Unexpected positional argument: {argv[i + 1]}")
+            break
         if arg in ("-h", "--help"):
             return {"action": "help"}
-        if cli_handles_version and arg in ("-V", "--version"):
+        if cli_handles_version and arg == "--version":
             return {"action": "version"}
 
         if cli_handles_stdout_format and arg == "--stdout-format":
-            if i + 1 < n:
-                stdout_format = argv[i + 1]
-                i += 2
-            else:
-                i += 1
+            if i + 1 >= n:
+                raise ValueError("Missing value for --stdout-format")
+            stdout_format = argv[i + 1]
+            i += 2
             continue
         if cli_handles_stdout_format and arg.startswith("--stdout-format="):
             stdout_format = arg.split("=", 1)[1]
@@ -220,7 +272,7 @@ def _parse_args(argv, *, cli_handles_version, cli_handles_json, cli_handles_stdo
 
         if cli_handles_json and arg == "--json":
             if i + 1 >= n:
-                raise ValueError("--json requires a JSON object value")
+                raise ValueError("Missing value for --json")
             json_raw = argv[i + 1]
             i += 2
             continue
@@ -229,15 +281,8 @@ def _parse_args(argv, *, cli_handles_version, cli_handles_json, cli_handles_stdo
             i += 1
             continue
 
-        if not arg.startswith("--"):
-            if TYPED_FLAGS:
-                raise ValueError(f"Unexpected positional argument: {arg}")
-            # Legacy untyped mode: preserve raw pair walking
-            key = arg.lstrip("-")
-            value = argv[i + 1] if i + 1 < n else None
-            flags_obj[key] = value
-            i += 2
-            continue
+        if not arg.startswith("--") or arg == "---":
+            raise ValueError(f"Unexpected positional argument: {arg}")
 
         body = arg[2:]
         if "=" in body:
@@ -247,30 +292,19 @@ def _parse_args(argv, *, cli_handles_version, cli_handles_json, cli_handles_stdo
             raw_key, raw_val = body, None
             has_eq = False
 
+        if not raw_key:
+            raise ValueError(f"Invalid flag: {arg}")
+
         if not cli_handles_stdout_format and raw_key == "stdout-format":
             raw_key = "stdout_format"
 
-        if not TYPED_FLAGS:
-            if has_eq:
-                val = raw_val
-                i += 1
-            else:
-                val = argv[i + 1] if i + 1 < n else None
-                i += 2
-            if "." in raw_key and json_raw is not None:
-                _set_nested(flags_obj, raw_key, val)
-            else:
-                flags_obj[raw_key] = val
-            continue
-
-        # Typed-flags mode (features.runtime.typed_flags: true)
-        if not has_eq and raw_key.startswith("no-"):
+        # --no-<key> sets <key> = False unless <no-key> itself is declared in input: schema
+        if not has_eq and raw_key.startswith("no-") and len(raw_key) > 3 and raw_key not in INPUT_SCHEMA_FIELDS:
             pos_key = raw_key[3:]
             pos_meta = INPUT_SCHEMA_FIELDS.get(pos_key)
-            if pos_meta and pos_meta[0] == "boolean" and raw_key not in INPUT_SCHEMA_FIELDS:
-                _set_nested(flags_obj, pos_key, False)
-                i += 1
-                continue
+            _set_nested(flags_obj, pos_key, False, as_array=bool(pos_meta and pos_meta[0] == "array"))
+            i += 1
+            continue
 
         meta = INPUT_SCHEMA_FIELDS.get(raw_key)
         schema_type = meta[0] if meta else None
@@ -278,17 +312,15 @@ def _parse_args(argv, *, cli_handles_version, cli_handles_json, cli_handles_stdo
         as_array = schema_type == "array"
 
         if has_eq:
-            val_type = item_type if as_array else schema_type
-            coerced = _coerce_typed_scalar(raw_key, raw_val, val_type)
+            coerced = _coerce_typed_value(raw_key, raw_val, schema_type, item_type)
             _set_nested(flags_obj, raw_key, coerced, as_array=as_array)
             i += 1
             continue
 
-        # No '=': determine whether a following token is the value or a bare boolean flag
         next_arg = argv[i + 1] if i + 1 < n else None
         if schema_type == "boolean":
-            if next_arg is not None and _looks_like_bool_literal(next_arg):
-                coerced = _coerce_typed_scalar(raw_key, next_arg, "boolean")
+            if next_arg is not None and not next_arg.startswith("--"):
+                coerced = _coerce_typed_value(raw_key, next_arg, "boolean")
                 _set_nested(flags_obj, raw_key, coerced)
                 i += 2
             else:
@@ -303,43 +335,38 @@ def _parse_args(argv, *, cli_handles_version, cli_handles_json, cli_handles_stdo
                 continue
             raise ValueError(f"Missing value for --{raw_key}")
 
-        val_type = item_type if as_array else schema_type
-        coerced = _coerce_typed_scalar(raw_key, next_arg, val_type)
+        coerced = _coerce_typed_value(raw_key, next_arg, schema_type, item_type)
         _set_nested(flags_obj, raw_key, coerced, as_array=as_array)
         i += 2
 
-    kwargs = flags_obj
     if json_raw is not None:
         try:
             parsed_json = json.loads(json_raw)
         except ValueError as exc:
             raise ValueError(f"Invalid JSON for --json: {exc}") from exc
         if isinstance(parsed_json, dict):
-            # Support dotted flag keys merging cleanly onto --json even when typed_flags is off
-            expanded_flags = {}
-            for k, v in flags_obj.items():
-                if "." in k:
-                    _set_nested(expanded_flags, k, v)
-                else:
-                    expanded_flags[k] = v
-            kwargs = _deep_merge(parsed_json, expanded_flags)
-        elif flags_obj:
-            sys.stderr.write("Warning: --json value is not a JSON object; ignoring it and using CLI flags.\n")
-            kwargs = flags_obj
-        else:
-            raise ValueError("--json value must be a JSON object")
+            return {
+                "action": "run",
+                "kwargs": _deep_merge(parsed_json, flags_obj),
+                "positional": None,
+                "stdout_format": stdout_format,
+            }
+        if flags_obj:
+            sys.stderr.write("Warning: non-object --json value ignored because CLI flags were also provided\n")
+            return {"action": "run", "kwargs": flags_obj, "positional": None, "stdout_format": stdout_format}
+        return {"action": "run", "kwargs": None, "positional": parsed_json, "stdout_format": stdout_format}
 
-    return {"action": "run", "kwargs": kwargs, "stdout_format": stdout_format}
+    return {"action": "run", "kwargs": flags_obj, "positional": None, "stdout_format": stdout_format}
+{%- else %}
 
 
-def _exit_broken_pipe():
-    try:
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stdout.fileno())
-        os.close(devnull)
-    except OSError:
-        pass
-    os._exit(0)
+def _build_legacy_epilog():
+    parts = []
+    if INPUT_SCHEMA_HELP:
+        parts.append("Input:\n" + "\n".join(INPUT_SCHEMA_HELP))
+    parts.append("CLI options: --version, --stdout-format json|pretty")
+    return "\n\n".join(parts)
+{%- endif %}
 
 
 def main():
@@ -347,9 +374,10 @@ def main():
         declared = _declared_params(default)
         cli_handles_version = "version" not in declared
         cli_handles_stdout_format = "stdout_format" not in declared
+{%- if _typedFlags %}
         cli_handles_json = (not INPUT_HAS_JSON_PROP) and ("json" not in declared)
 
-        parsed = _parse_args(
+        parsed = _parse_typed_args(
             sys.argv[1:],
             cli_handles_version=cli_handles_version,
             cli_handles_json=cli_handles_json,
@@ -361,23 +389,69 @@ def main():
             _print_help(cli_handles_version, cli_handles_json, cli_handles_stdout_format)
             return
         if action == "version":
-            print(f"{NAME} {VERSION}")
+            _write_stdout(f"{NAME} {VERSION}")
             return
 
-        result = default(**parsed["kwargs"])
+        if parsed["kwargs"] is not None:
+            result = default(**parsed["kwargs"])
+        else:
+            result = default(parsed["positional"])
         if inspect.isawaitable(result):
             result = asyncio.run(result)
 
-        stdout_format = parsed["stdout_format"]
-        if stdout_format == "json":
-            print(json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str))
-        elif stdout_format == "pretty":
-            print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
-        else:
-            print(result)
-        sys.stdout.flush()
-    except BrokenPipeError:
-        _exit_broken_pipe()
+        _write_stdout(_format_output(result, parsed["stdout_format"]))
+{%- else %}
+
+        # Legacy untyped mode: preserve exact argument walking for existing projects.
+        parser = argparse.ArgumentParser(
+            description=NAME,
+            allow_abbrev=False,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog=_build_legacy_epilog(),
+        )
+
+        _, unknown_args = parser.parse_known_args()
+
+        kwargs = {}
+        stdout_format = None
+        i = 0
+        while i < len(unknown_args):
+            arg = unknown_args[i]
+            if cli_handles_version and arg == "--version":
+                _write_stdout(f"{NAME} {VERSION}")
+                return
+            if cli_handles_stdout_format and arg == "--stdout-format":
+                if i + 1 < len(unknown_args):
+                    stdout_format = unknown_args[i + 1]
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if cli_handles_stdout_format and arg.startswith("--stdout-format="):
+                stdout_format = arg.split("=", 1)[1]
+                i += 1
+                continue
+            if not cli_handles_version and arg.startswith("--version="):
+                kwargs["version"] = arg.split("=", 1)[1]
+                i += 1
+                continue
+            if not cli_handles_stdout_format and arg.startswith("--stdout-format="):
+                kwargs["stdout_format"] = arg.split("=", 1)[1]
+                i += 1
+                continue
+            key = arg.lstrip("--")
+            if not cli_handles_stdout_format and arg == "--stdout-format":
+                key = "stdout_format"
+            value = unknown_args[i + 1] if i + 1 < len(unknown_args) else None
+            kwargs[key] = value
+            i += 2
+
+        result = default(**kwargs)
+        if inspect.isawaitable(result):
+            result = asyncio.run(result)
+
+        _write_stdout(_format_output(result, stdout_format))
+{%- endif %}
     except KeyboardInterrupt:
         if hasattr(signal, "SIG_DFL") and hasattr(os, "kill"):
             signal.signal(signal.SIGINT, signal.SIG_DFL)
