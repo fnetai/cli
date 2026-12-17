@@ -2,6 +2,7 @@ import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dir, '..');
@@ -23,13 +24,30 @@ function makeTempDir(prefix, files = {}) {
   return dir;
 }
 
+function makeEnv(extraEnv = {}) {
+  const baseEnv = { ...process.env };
+  const existingPath = baseEnv.PATH || baseEnv.Path || '';
+  if (IS_WIN) delete baseEnv.Path;
+  const bunBinDir = path.dirname(process.execPath);
+  const fullPath = [path.join(ROOT, 'node_modules', '.bin'), bunBinDir, existingPath]
+    .filter(Boolean)
+    .join(path.delimiter);
+  return {
+    ...baseEnv,
+    PATH: fullPath,
+    NO_COLOR: '1',
+    BUN_INSTALL_CACHE_DIR,
+    ...extraEnv,
+  };
+}
+
 function buildFlow(files, { mode = 'build', bpmn = false } = {}) {
   const dir = makeTempDir('fnet-319-flow-', files);
-  const env = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR };
+  const env = makeEnv();
   const args = [FNET_CLI, 'build'];
   if (mode === 'file') args.push('--mode', 'file');
   if (bpmn) args.push('--bpmn');
-  const res = spawnSync('bun', args, { cwd: dir, env, encoding: 'utf8', timeout: 120_000 });
+  const res = spawnSync(process.execPath, args, { cwd: dir, env, encoding: 'utf8', timeout: 120_000 });
   return { dir, res, env };
 }
 
@@ -740,7 +758,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
     });
     expect({ status: cancelFlow.res.status, err: cancelFlow.res.stderr }).toMatchObject({ status: 0 });
     const cancelEntry = path.join(cancelFlow.dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
-    const { default: CancelEngine } = await import(`file://${cancelEntry}`);
+    const { default: CancelEngine } = await import(pathToFileURL(cancelEntry).href);
     const ac = new AbortController();
     const cancelPromise = new CancelEngine({ signal: ac.signal }).run({});
     const waitDeadline = Date.now() + 5000;
@@ -776,7 +794,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
     expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
 
     const callBinPath = path.join(dir, '.workspace', 'src', 'default', 'call-bin.js');
-    const { __processTreeInternals } = await import(`file://${callBinPath.replace(/\\/g, '/')}`);
+    const { __processTreeInternals } = await import(pathToFileURL(callBinPath).href);
     const { parseProcStat, parsePsOutput, reconcileTrackedTree } = __processTreeInternals;
 
     // 1. Linux /proc/<pid>/stat parser handles spaces and nested parentheses inside comm
@@ -852,6 +870,25 @@ sys.exit(os.waitstatus_to_exitcode(status))
     const nopsGcPid = path.join(markerDir, 'nops-gc.pid');
     const stubbornPid = path.join(markerDir, 'stubborn.pid');
 
+    const forkGcScript = path.join(markerDir, 'fork-gc.mjs');
+    fs.writeFileSync(
+      forkGcScript,
+      `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+let forked = false;
+process.on('SIGTERM', () => {
+  if (forked) return;
+  forked = true;
+  const ggc = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+  fs.writeFileSync(${JSON.stringify(forkGgcPid)}, String(ggc.pid));
+});
+fs.writeFileSync(${JSON.stringify(forkGcPid)}, String(process.pid));
+process.stderr.write('READY\\n');
+setTimeout(() => {}, 30000);
+`,
+      'utf8'
+    );
+
     const { dir, res, env } = buildFlow({
       'fnet.yml': 'name: pipe-338\nfeatures:\n  print_steps: false\n  s::runtime.type: bun\n',
       'fnet/flows.yaml': `main:
@@ -898,11 +935,9 @@ catch-fork-in-term:
           pipeline: sh
           args:
             - -c
-            - |
-              sh -c 'trap "sleep 30 >/dev/null 2>&1 & echo \\$! > ${forkGgcPid}; sleep 30" TERM; echo $$ > ${forkGcPid}; echo READY >&2; sleep 30' &
-              wait
+            - '${process.execPath} ${forkGcScript} & wait'
           stderr: forward
-          timeout: 450ms
+          timeout: 500ms
           return: e::result?.value
         except:
           return:
@@ -1095,7 +1130,7 @@ fi
     // Item 5: Async non-blocking escalation keeps the event loop responsive while waiting on a
     // SIGTERM-ignoring process (no 14 ms sync `ps` stalls every 50 ms).
     const engineEntry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
-    const { default: Pipe338Engine } = await import(`file://${engineEntry}`);
+    const { default: Pipe338Engine } = await import(pathToFileURL(engineEntry).href);
     const ticks = [];
     let lastTick = performance.now();
     const ticker = setInterval(() => {
@@ -1201,7 +1236,7 @@ catch-win-timeout:
 
     // 3. AbortController cancellation kills child + grandchild via taskkill /T /F
     const engineEntry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
-    const { default: WinEngine } = await import(`file://${engineEntry.replace(/\\/g, '/')}`);
+    const { default: WinEngine } = await import(pathToFileURL(engineEntry).href);
     const ac = new AbortController();
     const cancelPromise = new WinEngine({ signal: ac.signal }).run({ mode: 'cancel' });
     const waitDeadline = Date.now() + 8000;
