@@ -21,6 +21,34 @@ t::python-04::entry: ./src/python/hello.py
 t::python-04::s::features.cli.port: 3000
 t::python-04::s::features.cli.host: 127.0.0.1
 t::python-04::s::features.cli.bin: py-tool
+t::python-05::s::features.runtime.type: python
+t::python-05::s::features.runtime.typed_flags: true
+t::python-05::entry: ./src/python/matrix.py
+t::python-05::input:
+  type: object
+  $defs:
+    Tag:
+      type: string
+      description: "Optional tag label"
+  required: [name]
+  properties:
+    name:
+      type: string
+      description: "Person to greet"
+    count:
+      type: integer
+      default: 1
+      description: "Item count"
+    flag:
+      type: boolean
+    tag:
+      $ref: "#/$defs/Tag"
+    user:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: "User id"
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
@@ -213,6 +241,7 @@ t::mx-rust-secrets::secrets:
     description: Test API key
 
 t::mx-py-core::s::features.runtime.type: python
+t::mx-py-core::s::features.runtime.typed_flags: true
 t::mx-py-core::entry: ./src/python/matrix.py
 t::mx-py-core::input:
   type: object

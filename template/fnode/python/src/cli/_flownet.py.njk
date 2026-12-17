@@ -1,0 +1,27 @@
+"""Flownet Python runtime primitives (package-local; no top-level module collision)."""
+
+
+class FlowError(Exception):
+    """Structured Flownet error carrying optional name, code, and HTTP status."""
+
+    def __init__(self, message, *, name=None, code=None, status=None):
+        super().__init__(str(message))
+        self.message = str(message)
+        self.name = name
+        self.code = code
+        self.status = status
+
+
+def error_facts(err):
+    """Extract optional structured error facts from a FlowError or duck-typed Exception."""
+    facts = {}
+    name = getattr(err, "name", None)
+    if isinstance(name, str) and name and name != "Error":
+        facts["name"] = name
+    code = getattr(err, "code", None)
+    if isinstance(code, (str, int)) and str(code):
+        facts["code"] = str(code)
+    status = getattr(err, "status", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        facts["status"] = status
+    return facts

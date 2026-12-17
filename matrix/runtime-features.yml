@@ -103,7 +103,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Clean error message without raw runtime traceback" }
       rust:   { status: yes, level: run, note: "crate::FlowError (name/code/status) + clean stderr line" }
-      python: { status: no, level: run, note: "Dumps raw Python Traceback; no FlowError type yet" }
+      python: { status: yes, level: run, note: "Package-local FlowError (name/code/status) + clean Error: <msg> stderr (FLOWNET_TRACEBACK=1 for debug traceback)" }
       node:   { status: yes, level: file, note: "Generated CLI formats Error message" }
 
   - id: readme-generation
@@ -126,7 +126,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "@fnet/args keeps --name 007 as string, parses int/bool/dots/repeats" }
       rust:   { status: yes, level: run, note: "cli.rs types flags from input: schema (string/i64/bool/dots/repeats)" }
-      python: { status: no, level: run, note: "index.py parses raw string pairs only; count stays str" }
+      python: { status: yes, level: run, note: "index.py types flags from input: schema (string/int/float/bool/dots/repeats); ON in fnode create, opt-in via features.runtime.typed_flags: true" }
       node:   { status: yes, level: file, note: "Generates src/default/input.args.js from input: schema" }
 
   - id: input-schema-validation
@@ -166,7 +166,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (Ajv-validated); skipped if no input/params or json is declared" }
       rust:   { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (warns on stderr when non-object is dropped)" }
-      python: { status: no, level: run, note: "Leaks --json into **kwargs" }
+      python: { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (skipped when Core/schema declares json; warns on stderr when non-object is ignored)" }
       node:   { status: no, level: file, note: "Not present in generated CLI" }
 
   - id: cli-help-version
@@ -186,7 +186,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "@fnet/args prints raw input: schema as YAML (names, types, descriptions, defaults, enums, required)" }
       rust:   { status: yes, level: run, note: "print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref" }
-      python: { status: no, level: run, note: "argparse prints generic usage/epilog only (schema-driven help is Phase 6)" }
+      python: { status: yes, level: run, note: "_print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref" }
       node:   { status: yes, level: file, note: "Generated CLI passes inputSchema to @fnet/args" }
 
   # =========================================================================
