@@ -537,7 +537,10 @@ def default(name="world", fail=False, **kwargs):
       expect(discResp.status).toBe(200);
       expect(discResp.headers.get('content-type')).toContain('application/json');
       expect(discResp.headers.get('mcp-session-id')).toBeNull();
-      expect((await discResp.json()).result.supportedVersions).toContain('2026-07-28');
+      const discJson = await discResp.json();
+      expect(discJson.result.supportedVersions).toContain('2026-07-28');
+      expect(discJson.result.capabilities.tools).toEqual({ listChanged: true });
+      expect(discJson.result.capabilities.resources).toMatchObject({ listChanged: true });
 
       const call26Resp = await fetch(mcpUrl, {
         method: 'POST',
@@ -616,7 +619,16 @@ def default(name="world", fail=False, **kwargs):
       );
       expect(over128MiBInput).toContain('HTTP/1.1 413');
 
-      expect((await fetch(`${baseUrl}/wrong`, { method: 'POST' })).status).toBe(404);
+      const wrong404 = await fetch(`${baseUrl}/wrong`, { method: 'POST' });
+      expect(wrong404.status).toBe(404);
+      expect(wrong404.headers.get('content-type')).toContain('text/plain');
+      expect(await wrong404.text()).toBe('Not found');
+
+      // Non-upgraded GET /<path>/ws also returns 404 text/plain "Not found"
+      const ws404 = await fetch(`${baseUrl}/custom-mcp/ws`, { method: 'GET' });
+      expect(ws404.status).toBe(404);
+      expect(ws404.headers.get('content-type')).toContain('text/plain');
+      expect(await ws404.text()).toBe('Not found');
 
       // 4. Pre-body Host & Origin DNS-rebinding guards (huge Content-Length + no body!)
       for (const ep of ['/custom-mcp', '/custom-mcp/input', '/custom-mcp/ws']) {
@@ -657,29 +669,55 @@ def default(name="world", fail=False, **kwargs):
       expect(caseHostRaw).toContain('HTTP/1.1 403');
       expect(caseHostRaw).toContain('Invalid Host: casehost.example');
 
-      // Allowed custom Host (proxy.example.com) and Origins (app.example.com, moz-extension://*)
+      // Allowed custom Host (proxy.example.com) and Origins (app.example.com, moz-extension://*),
+      // with case-insensitive incoming scheme & host matching Bun, plus empty Origin passing,
+      // userinfo Origin refused like Rust, and Missing Host header wording.
       const okProxyRaw = await rawHttp(
         port,
-        `POST /custom-mcp/input HTTP/1.1\r\nHost: proxy.example.com:${port}\r\nOrigin: https://app.example.com:8443\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{"name":"Prox"}`,
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: PROXY.EXAMPLE.COM:${port}\r\nOrigin: HTTPS://APP.EXAMPLE.COM:8443\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{"name":"Prox"}`,
       );
       expect(okProxyRaw).toContain('HTTP/1.1 200');
       expect(okProxyRaw).toContain('"hello":"Prox"');
 
       const okExtOrigin = await fetch(inputUrl, {
         method: 'POST',
-        headers: { 'Origin': 'moz-extension://1234-5678', 'Content-Type': 'application/json' },
+        headers: { 'Origin': 'MOZ-EXTENSION://1234-5678', 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: 'ExtAda' }),
       });
       expect(okExtOrigin.status).toBe(200);
       expect((await okExtOrigin.json()).hello).toBe('ExtAda');
 
-      // 5. Companion /<path>/input error & non-POST 404
+      const emptyOrigin = await rawHttp(
+        port,
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: \r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{"name":"Empt"}`,
+      );
+      expect(emptyOrigin).toContain('HTTP/1.1 200');
+      expect(emptyOrigin).toContain('"hello":"Empt"');
+
+      const userinfoOrigin = await rawHttp(
+        port,
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://user@localhost\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{"name":"User"}`,
+      );
+      expect(userinfoOrigin).toContain('HTTP/1.1 403');
+      expect(userinfoOrigin).toContain('Invalid Origin header: http://user@localhost');
+
+      const missingHostHttp10 = await rawHttp(
+        port,
+        `POST /custom-mcp/input HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}`,
+      );
+      expect(missingHostHttp10).toContain('403');
+      expect(missingHostHttp10).toContain('Missing Host header');
+
+      // 5. Companion /<path>/input error & non-POST 404 (text/plain "Not found")
       const inputErr = await fetch(inputUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Ada', fail: true }) });
       expect(inputErr.status).toBe(500);
       expect((await inputErr.json()).error).toContain('No matcha left');
-      expect((await fetch(inputUrl)).status).toBe(404);
+      const getInput404 = await fetch(inputUrl);
+      expect(getInput404.status).toBe(404);
+      expect(getInput404.headers.get('content-type')).toContain('text/plain');
+      expect(await getInput404.text()).toBe('Not found');
 
-      // 6. Companion /<path>/ws (JSON + Core error keeping socket open + 16 MiB cap 1009 + HTTP/1.0 400)
+      // 6. Companion /<path>/ws (JSON + invalid JSON parse error + non-object + Core error without type:processing_error + 16 MiB cap 1009 + HTTP/1.0 400)
       await new Promise((resolve, reject) => {
         const ws = new WebSocket(`ws://127.0.0.1:${port}/custom-mcp/ws`);
         const replies = [];
@@ -687,14 +725,20 @@ def default(name="world", fail=False, **kwargs):
         ws.onopen = () => {
           ws.send(JSON.stringify({ name: 'WsAda' }));
           ws.send(JSON.stringify({ name: 'WsFail', fail: true }));
+          ws.send('{bad');
         };
         ws.onmessage = (ev) => {
           replies.push(JSON.parse(String(ev.data)));
-          if (replies.length === 2) {
+          if (replies.length === 3) {
             clearTimeout(timer);
             ws.close();
             expect(replies.some((r) => r.hello === 'WsAda')).toBe(true);
-            expect(replies.some((r) => typeof r.error === 'string' && r.error.includes('No matcha left'))).toBe(true);
+            const failReply = replies.find((r) => typeof r.error === 'string' && r.error.includes('No matcha left'));
+            expect(failReply).toBeTruthy();
+            expect(failReply.type).toBeUndefined();
+            const badJsonReply = replies.find((r) => typeof r.error === 'string' && r.error.startsWith('JSON Parse error'));
+            expect(badJsonReply).toBeTruthy();
+            expect(badJsonReply.type).toBeUndefined();
             resolve();
           }
         };
@@ -959,4 +1003,187 @@ features:
       await v6Srv.stop();
     }
   }, 30_000);
+
+  test('#312 review regressions: origin wildcards refused, independent hosts/origins on non-loopback, 20/20 413 without TCP RST, /ws non-object passthrough & kwargs-only TypeError', async () => {
+    const pyBin = path.join(syncDir, '.workspace', '.conda', process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python'));
+
+    // 1. Origin wildcards: http://*, https://*, and https://app.example.com* MUST NOT allow evil origins
+    const wildDir = makeTempDir('fnet-py64b-wild-', {
+      'fnode.yml': `name: wild-origins
+features:
+  s::runtime.type: python
+  cli:
+    mcp:
+      enabled: true
+      http: true
+      origins: ["http://*", "https://*", "https://app.example.com*"]
+`,
+      'src/index.py': `def default(**kwargs):\n    return {"ok": True}\n`,
+    });
+    expect(runFnode(wildDir, ['build', '--mode', 'file']).status).toBe(0);
+    const wildWsSrc = path.join(wildDir, '.workspace', 'src');
+    const wildCliFile = path.join(wildWsSrc, 'cli', 'index.py');
+    const wildSrv = await startMcpHttpServer(
+      pyBin,
+      wildCliFile,
+      wildWsSrc,
+      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '0.0.0.0', '--cli-port', '0'],
+      { cwd: wildDir }
+    );
+    try {
+      for (const badOrigin of ['http://evil.com', 'https://evil.com', 'https://app.example.com.evil.net']) {
+        const resp = await fetch(`http://127.0.0.1:${wildSrv.port}/mcp/input`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Origin': badOrigin },
+          body: '{}',
+        });
+        expect([badOrigin, resp.status]).toEqual([badOrigin, 403]);
+      }
+
+      // Non-loopback origins-only: Host is NOT checked (arbitrary Host allowed when Origin is absent)
+      const anyHost = await rawHttp(
+        wildSrv.port,
+        `POST /mcp/input HTTP/1.1\r\nHost: random-proxy.internal:${wildSrv.port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+      );
+      expect(anyHost).toContain('HTTP/1.1 200');
+      expect(anyHost).toContain('"ok":true');
+    } finally {
+      await wildSrv.stop();
+    }
+
+    // 2. Non-loopback hosts-only: Host IS checked, Origin is NOT checked (browsers not locked out)
+    const hostsOnlyDir = makeTempDir('fnet-py64b-hostsonly-', {
+      'fnode.yml': `name: hosts-only
+features:
+  s::runtime.type: python
+  cli:
+    mcp:
+      enabled: true
+      http: true
+      hosts: ["api.internal"]
+`,
+      'src/index.py': `def default(**kwargs):\n    return {"ok": True}\n`,
+    });
+    expect(runFnode(hostsOnlyDir, ['build', '--mode', 'file']).status).toBe(0);
+    const hoWsSrc = path.join(hostsOnlyDir, '.workspace', 'src');
+    const hoCliFile = path.join(hoWsSrc, 'cli', 'index.py');
+    const hoSrv = await startMcpHttpServer(
+      pyBin,
+      hoCliFile,
+      hoWsSrc,
+      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '0.0.0.0', '--cli-port', '0'],
+      { cwd: hostsOnlyDir }
+    );
+    try {
+      const okBrowser = await rawHttp(
+        hoSrv.port,
+        `POST /mcp/input HTTP/1.1\r\nHost: api.internal:${hoSrv.port}\r\nOrigin: https://any-browser.example\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+      );
+      expect(okBrowser).toContain('HTTP/1.1 200');
+      expect(okBrowser).toContain('"ok":true');
+
+      const badHost = await rawHttp(
+        hoSrv.port,
+        `POST /mcp/input HTTP/1.1\r\nHost: evil.example:${hoSrv.port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+      );
+      expect(badHost).toContain('HTTP/1.1 403');
+      expect(badHost).toContain('Invalid Host: evil.example');
+    } finally {
+      await hoSrv.stop();
+    }
+
+    // 3. 20/20 consecutive 5 MiB 413 uploads without TCP RST on async Core + /ws positional vs kwargs-only non-object
+    const wsPosDir = makeTempDir('fnet-py64b-wspos-', {
+      'fnode.yml': `name: ws-pos
+features:
+  s::runtime.type: python
+  cli:
+    mcp:
+      enabled: true
+      ws: true
+`,
+      'src/index.py': `async def default(data=None):\n    return {"got": data}\n`,
+    });
+    expect(runFnode(wsPosDir, ['build', '--mode', 'file']).status).toBe(0);
+    const wpWsSrc = path.join(wsPosDir, '.workspace', 'src');
+    const wpCliFile = path.join(wpWsSrc, 'cli', 'index.py');
+    const wpSrv = await startMcpHttpServer(
+      pyBin,
+      wpCliFile,
+      wpWsSrc,
+      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'],
+      { cwd: wsPosDir }
+    );
+    try {
+      const bigBody = JSON.stringify({ data: 'x'.repeat(5 * 1024 * 1024) });
+      for (let i = 0; i < 20; i++) {
+        const r = await fetch(`http://127.0.0.1:${wpSrv.port}/mcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' },
+          body: bigBody,
+        });
+        expect([i, r.status]).toEqual([i, 413]);
+        const j = await r.json();
+        expect(j.error.code).toBe(-32000);
+      }
+
+      // Positional Core receives non-object [1, 2] directly on /ws
+      await new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${wpSrv.port}/mcp/ws`);
+        const timer = setTimeout(() => { ws.close(); reject(new Error('WS pos timeout')); }, 5000);
+        ws.onopen = () => { ws.send('[1, 2]'); };
+        ws.onmessage = (ev) => {
+          clearTimeout(timer);
+          ws.close();
+          expect(JSON.parse(String(ev.data))).toEqual({ got: [1, 2] });
+          resolve();
+        };
+        ws.onerror = (e) => { clearTimeout(timer); reject(e); };
+      });
+    } finally {
+      await wpSrv.stop();
+    }
+
+    // kwargs-only Core on /ws reports TypeError as {"error": "..."} (no type: "processing_error")
+    const wsKwDir = makeTempDir('fnet-py64b-wskw-', {
+      'fnode.yml': `name: ws-kw
+features:
+  s::runtime.type: python
+  cli:
+    mcp:
+      enabled: true
+      ws: true
+`,
+      'src/index.py': `def default(**kwargs):\n    return kwargs\n`,
+    });
+    expect(runFnode(wsKwDir, ['build', '--mode', 'file']).status).toBe(0);
+    const wkWsSrc = path.join(wsKwDir, '.workspace', 'src');
+    const wkCliFile = path.join(wkWsSrc, 'cli', 'index.py');
+    const wkSrv = await startMcpHttpServer(
+      pyBin,
+      wkCliFile,
+      wkWsSrc,
+      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'],
+      { cwd: wsKwDir }
+    );
+    try {
+      await new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${wkSrv.port}/mcp/ws`);
+        const timer = setTimeout(() => { ws.close(); reject(new Error('WS kw timeout')); }, 5000);
+        ws.onopen = () => { ws.send('[1, 2]'); };
+        ws.onmessage = (ev) => {
+          clearTimeout(timer);
+          ws.close();
+          const msg = JSON.parse(String(ev.data));
+          expect(typeof msg.error).toBe('string');
+          expect(msg.error).toContain('positional');
+          expect(msg.type).toBeUndefined();
+          resolve();
+        };
+        ws.onerror = (e) => { clearTimeout(timer); reject(e); };
+      });
+    } finally {
+      await wkSrv.stop();
+    }
+  }, 60_000);
 });

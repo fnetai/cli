@@ -2716,6 +2716,34 @@ def _build_mcp_server():
         server_kwargs["on_read_resource"] = on_read_resource
 
     class _FlownetMcpServer(Server):
+        def get_capabilities(
+            self,
+            notification_options=None,
+            experimental_capabilities=None,
+            extensions=None,
+            *,
+            protocol_version=None,
+        ):
+            if notification_options is None:
+                notification_options = NotificationOptions(
+                    tools_changed=True,
+                    resources_changed=bool(_MCP_PROJECT_RESOURCES),
+                )
+            caps = super().get_capabilities(
+                notification_options=notification_options,
+                experimental_capabilities=experimental_capabilities,
+                extensions=extensions,
+                protocol_version=protocol_version,
+            )
+            if caps.tools is not None:
+                caps.tools = types.ToolsCapability(list_changed=True)
+            if caps.resources is not None and _MCP_PROJECT_RESOURCES:
+                caps.resources = types.ResourcesCapability(
+                    subscribe=bool(caps.resources.subscribe),
+                    list_changed=True,
+                )
+            return caps
+
         def create_initialization_options(
             self,
             notification_options=None,
@@ -2761,9 +2789,61 @@ def _mcp_jsonrpc_error_bytes(code, message):
     })
 
 
+def _mcp_parse_host_header(raw):
+    if not raw or any(ch in raw for ch in ("@", "/", "?", "#")) or any(ch.isspace() for ch in raw):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(f"http://{raw}")
+        _ = parsed.port
+    except ValueError:
+        return None
+    netloc = parsed.netloc
+    if not netloc or "@" in netloc:
+        return None
+    if netloc.startswith("["):
+        rb = netloc.find("]")
+        if rb == -1:
+            return None
+        rest = netloc[rb + 1:]
+        if rest and not rest.startswith(":"):
+            return None
+        host = netloc[:rb + 1].lower()
+    else:
+        host = netloc.split(":", 1)[0].lower()
+    return host if host else None
+
+
+def _mcp_parse_origin_header(raw):
+    if not raw or any(ch.isspace() for ch in raw):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        _ = parsed.port
+    except ValueError:
+        return None
+    scheme = (parsed.scheme or "").lower()
+    netloc = parsed.netloc or ""
+    if not scheme or not netloc or "@" in netloc:
+        return None
+    if netloc.startswith("["):
+        rb = netloc.find("]")
+        if rb == -1:
+            return None
+        rest = netloc[rb + 1:]
+        if rest and not rest.startswith(":"):
+            return None
+        host = netloc[:rb + 1].lower()
+    else:
+        host = netloc.split(":", 1)[0].lower()
+    if not host:
+        return None
+    return scheme, host
+
+
 def _mcp_check_host_origin(raw_headers, is_loopback_bind):
-    guard_active = is_loopback_bind or (_MCP_HOSTS is not None) or (_MCP_ORIGINS is not None)
-    if not guard_active:
+    allowed_hosts = (["localhost", "127.0.0.1", "[::1]"] + (_MCP_HOSTS or [])) if is_loopback_bind else _MCP_HOSTS
+    allowed_origins = (["localhost", "127.0.0.1", "[::1]"] + (_MCP_ORIGINS or [])) if is_loopback_bind else _MCP_ORIGINS
+    if allowed_hosts is None and allowed_origins is None:
         return None
 
     host_vals = []
@@ -2775,61 +2855,36 @@ def _mcp_check_host_origin(raw_headers, is_loopback_bind):
         elif k == "origin":
             origin_vals.append(v_b.decode("latin1"))
 
-    if len(host_vals) > 1:
-        return "Invalid Host header: duplicate Host headers"
-    if len(host_vals) == 0 or not host_vals[0].strip():
-        return "Invalid Host header: missing"
+    if allowed_hosts is not None:
+        if len(host_vals) > 1:
+            return "Invalid Host header: duplicate Host headers"
+        if len(host_vals) == 0 or not host_vals[0].strip():
+            return "Missing Host header"
+        raw_host = host_vals[0].strip()
+        hostname = _mcp_parse_host_header(raw_host)
+        if hostname is None:
+            return f"Invalid Host header: {raw_host}"
+        if hostname not in allowed_hosts:
+            return f"Invalid Host: {hostname}"
 
-    raw_host = host_vals[0].strip()
-    if raw_host.startswith("["):
-        rb = raw_host.find("]")
-        host_no_port = raw_host[:rb + 1] if rb != -1 else raw_host
-    else:
-        host_no_port = raw_host.split(":", 1)[0]
-
-    host_allowed = False
-    if is_loopback_bind and host_no_port.lower() in ("localhost", "127.0.0.1", "[::1]"):
-        host_allowed = True
-    if not host_allowed and _MCP_HOSTS is not None and host_no_port in _MCP_HOSTS:
-        host_allowed = True
-    if not host_allowed:
-        return f"Invalid Host: {host_no_port}"
-
-    if len(origin_vals) > 1:
-        return "Invalid Origin header: duplicate Origin headers"
-    if len(origin_vals) == 1:
-        raw_origin = origin_vals[0].strip()
-        if not raw_origin or raw_origin == "null":
-            return f"Invalid Origin header: {raw_origin}"
-        if _MCP_ORIGINS is not None:
-            for pat in _MCP_ORIGINS:
-                if pat.endswith("*") and raw_origin.startswith(pat[:-1]):
-                    return None
-                if raw_origin == pat:
-                    return None
-        parsed_origin = urllib.parse.urlsplit(raw_origin)
-        if not parsed_origin.scheme or not parsed_origin.netloc:
-            return f"Invalid Origin header: {raw_origin}"
-        netloc = parsed_origin.netloc
-        if "@" in netloc:
-            netloc = netloc.rsplit("@", 1)[1]
-        if netloc.startswith("["):
-            rb = netloc.find("]")
-            origin_host = netloc[:rb + 1] if rb != -1 else netloc
-        else:
-            origin_host = netloc.split(":", 1)[0]
-        if not origin_host:
-            return f"Invalid Origin header: {raw_origin}"
-        origin_allowed = False
-        if is_loopback_bind and origin_host.lower() in ("localhost", "127.0.0.1", "[::1]"):
-            origin_allowed = True
-        if not origin_allowed and _MCP_ORIGINS is not None:
-            for pat in _MCP_ORIGINS:
-                if "://" not in pat and not pat.endswith("*") and origin_host == pat:
-                    origin_allowed = True
-                    break
-        if not origin_allowed:
-            return f"Invalid Origin: {origin_host}"
+    if allowed_origins is not None:
+        if len(origin_vals) > 1:
+            return "Invalid Origin header: duplicate Origin headers"
+        if len(origin_vals) == 1:
+            raw_origin = origin_vals[0].strip()
+            if raw_origin:
+                parsed_origin = _mcp_parse_origin_header(raw_origin)
+                if parsed_origin is None:
+                    return f"Invalid Origin header: {raw_origin}"
+                scheme, origin_host = parsed_origin
+                scheme_wildcard = f"{scheme}://*"
+                allowed_by_scheme = (
+                    scheme not in ("http", "https")
+                    and scheme_wildcard in allowed_origins
+                )
+                allowed_by_host = origin_host in allowed_origins
+                if not allowed_by_scheme and not allowed_by_host:
+                    return f"Invalid Origin: {origin_host}"
 
     return None
 
@@ -2855,6 +2910,29 @@ async def _mcp_send_h11_simple(conn, writer, status, headers, body, *, head_only
         writer.write(conn.send(h11.Data(data=body)))
     writer.write(conn.send(h11.EndOfMessage()))
     await writer.drain()
+
+
+async def _mcp_graceful_abort(reader, writer, *, drain_timeout=1.0, max_drain_bytes=8 * 1024 * 1024):
+    """Half-close and drain unread request body so an early 413/403 is not lost to TCP RST."""
+    try:
+        if writer.can_write_eof():
+            writer.write_eof()
+    except OSError:
+        pass
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + drain_timeout
+    drained = 0
+    while drained < max_drain_bytes:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            break
+        try:
+            chunk = await asyncio.wait_for(reader.read(65536), timeout=remaining)
+        except (asyncio.TimeoutError, OSError, BrokenPipeError, ConnectionResetError):
+            break
+        if not chunk:
+            break
+        drained += len(chunk)
 
 
 async def _mcp_asgi_collect(mgr, scope, body_bytes):
@@ -3016,28 +3094,31 @@ async def _serve_mcp_ws_upgraded(raw_head, reader, writer):
         text = payload_bytes.decode("utf-8", errors="replace") if not is_text else payload_bytes.decode("utf-8")
         try:
             parsed = _loads_strict_json(text)
-        except ValueError:
-            payload = {"data": text}
-        else:
-            if not isinstance(parsed, dict):
-                reply = _encode_json_error({
-                    "error": "Message must be a JSON object",
-                    "type": "processing_error",
-                }).decode("ascii")
-                async with send_lock:
-                    try:
-                        proto.send_text(reply.encode("utf-8"))
-                        await flush_proto()
-                    except Exception:
-                        pass
-                return
-            payload = parsed
+        except ValueError as err:
+            reply = _encode_json_error({"error": f"JSON Parse error: {err}"}).decode("ascii")
+            async with send_lock:
+                try:
+                    proto.send_text(reply.encode("utf-8"))
+                    await flush_proto()
+                except Exception:
+                    pass
+            return
         try:
-            result = await _invoke_server_core(payload)
+            if isinstance(parsed, dict):
+                result = await _invoke_server_core(parsed)
+            else:
+                if inspect.iscoroutinefunction(default):
+                    result = await default(parsed)
+                else:
+                    result = await asyncio.to_thread(default, parsed)
+                    if inspect.isawaitable(result):
+                        result = await result
             reply = _encode_json_success(result).decode("utf-8")
-        except Exception as err:
-            msg = err.message if isinstance(err, FlowError) else str(err)
-            reply = _encode_json_error({"error": msg, "type": "processing_error"}).decode("ascii")
+        except BaseException as err:
+            if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+                raise
+            msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+            reply = _encode_json_error({"error": msg}).decode("ascii")
         async with send_lock:
             try:
                 proto.send_text(reply.encode("utf-8"))
@@ -3387,7 +3468,7 @@ async def _serve_mcp_http(host, port, verbose):
                     except h11.RemoteProtocolError as err:
                         err_lower = str(err).lower()
                         if (
-                            (is_loopback_bind or _MCP_HOSTS is not None or _MCP_ORIGINS is not None)
+                            (is_loopback_bind or _MCP_HOSTS is not None)
                             and "host" in err_lower
                             and ("multiple" in err_lower or "duplicate" in err_lower)
                         ):
@@ -3401,6 +3482,7 @@ async def _serve_mcp_http(host, port, verbose):
                                     + err_body
                                 )
                                 await writer.drain()
+                                await _mcp_graceful_abort(reader, writer)
                             except OSError:
                                 pass
                             return
@@ -3504,6 +3586,7 @@ async def _serve_mcp_http(host, port, verbose):
                                 err_body,
                                 head_only=(req.method == b"HEAD"),
                             )
+                            await _mcp_graceful_abort(reader, writer)
                             return
 
                         # Pre-body optional /<path>/ws upgrade (only on _MCP_WS_PATH with WS upgrade headers)
@@ -3580,6 +3663,7 @@ async def _serve_mcp_http(host, port, verbose):
                                     err_body,
                                     head_only=(req.method == b"HEAD"),
                                 )
+                                await _mcp_graceful_abort(reader, writer)
                                 return
 
                         exp_val = header_first(req.headers, "expect")
@@ -3616,6 +3700,7 @@ async def _serve_mcp_http(host, port, verbose):
                                 err_body,
                                 head_only=(req.method == b"HEAD"),
                             )
+                            await _mcp_graceful_abort(reader, writer)
                             return
                         body_chunks.extend(event.data)
                         continue
@@ -3719,8 +3804,8 @@ async def _serve_mcp_http(host, port, verbose):
 {%- if _mcpHttpEndpointEnabled %}
                 elif pathname == _MCP_HTTP_INPUT_PATH:
                     if method != "POST":
-                        err_body = _encode_json_error({"error": "Not found"})
-                        hdrs = [("Content-Type", "application/json")]
+                        err_body = b"Not found"
+                        hdrs = [("Content-Type", "text/plain")]
                         if close_conn:
                             hdrs.append(("Connection", "close"))
                         await _mcp_send_h11_simple(conn, writer, 404, hdrs, err_body, head_only=(method == "HEAD"))
@@ -3744,8 +3829,8 @@ async def _serve_mcp_http(host, port, verbose):
                             await _mcp_send_h11_simple(conn, writer, 500, hdrs, err_body)
 {%- endif %}
                 else:
-                    err_body = _encode_json_error({"error": "Not found"})
-                    hdrs = [("Content-Type", "application/json")]
+                    err_body = b"Not found"
+                    hdrs = [("Content-Type", "text/plain")]
                     if close_conn:
                         hdrs.append(("Connection", "close"))
                     await _mcp_send_h11_simple(conn, writer, 404, hdrs, err_body, head_only=(method == "HEAD"))
