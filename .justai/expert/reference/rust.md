@@ -176,7 +176,9 @@ When `fnode.yml` defines an `input:` JSON Schema, the CLI parses each flag accor
 
 When `features.runtime.validate_input: true` is set (written automatically by `fnode create --runtime rust`; opt-in for existing projects so rebuilds stay byte-identical), Flownet adds the `jsonschema` crate (Draft 2020-12 / Draft 7, `$ref`/`$defs`, `pattern`, combinators, and custom format validators aligned with Bun's `ajv-formats` `"full"` mode) to `.workspace/Cargo.toml`, applies property-level and `allOf` schema `default` values (matching Ajv `useDefaults` — defaults only on a `$ref` target are not filled), and validates CLI inputs before calling `core::default`. Type-coercion failures on CLI flags (e.g. `--count abc`) flow into schema validation as `type` errors rather than aborting early. Violations are printed to stderr in Ajv's `Validation Errors:` shape (`instancePath`, `schemaPath`, `keyword`, `params`, `message`) with exit code `1`.
 
-Known CLI difference vs Bun: passing a single value for an `array`-typed flag (`--tags x`) wraps it as `["x"]` in Rust (matching repeated `--tags x --tags y`), whereas Bun's `@fnet/args` leaves a single `--tags x` as `"x"`.
+Known CLI differences vs Bun:
+- Passing a single value for an `array`-typed flag (`--tags x`) wraps it as `["x"]` in Rust (matching repeated `--tags x --tags y`), whereas Bun's `@fnet/args` leaves a single `--tags x` as `"x"`.
+- Validation errors are always printed to stderr in Rust. Common keywords match Ajv's `params` and message wording; rarer keyword details differ slightly (`type` array order, inline `const`/`enum` params, `uniqueItems` `i`/`j` indices, `anyOf`/`if`/`contains` sub-errors, `oneOf` `passingSchemas`, `dependentRequired`, `propertyNames`).
 
 ### Pipeline mode (`--cli-mode pipeline`)
 

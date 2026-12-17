@@ -188,7 +188,7 @@ function extractInputSchemaFields(
   schema,
   { prefix = '', out = [], rootSchema = schema, resolveRefs = false, visitedRefs = new Set(), depth = 0 } = {}
 ) {
-  if (!schema || typeof schema !== 'object' || depth > MAX_SCHEMA_DEPTH) return out;
+  if (!schema || typeof schema !== 'object' || (resolveRefs && depth > MAX_SCHEMA_DEPTH)) return out;
   let activeVisited = visitedRefs;
   let resolved = schema;
   if (resolveRefs && typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {

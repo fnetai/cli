@@ -58,6 +58,9 @@ input:
     Node:
       type: object
       properties:
+        tag:
+          type: string
+          default: leaf
         child:
           $ref: "#/$defs/Node"
   required: [name]
@@ -87,6 +90,27 @@ input:
       $ref: "#/$defs/WithTargetDefault"
     tree:
       $ref: "#/$defs/Node"
+    ts:
+      type: string
+      format: date-time
+    homepage:
+      type: string
+      format: url
+    payload:
+      type: string
+      format: byte
+    smallInt:
+      type: number
+      format: int32
+    bigInt:
+      type: number
+      format: int64
+    idnEmail:
+      type: string
+      format: idn-email
+    iriVal:
+      type: string
+      format: iri
 `;
 
 describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
@@ -114,6 +138,23 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(cargoToml).not.toContain('jsonschema');
     expect(cliRs).not.toContain('validate_input_value');
     expect(cliRs).not.toContain('"tag" => Some("string")');
+  });
+
+  test('existing Rust project without validate_input keeps >16 levels of non-$ref nested schema_type entries', () => {
+    let nested = { type: 'string' };
+    for (let i = 19; i >= 1; i--) {
+      nested = { type: 'object', properties: { [`l${i}`]: nested } };
+    }
+    const dir = makeTempDir('fnet-rust-deep-', {
+      'fnode.yml': `name: rust-deep\nfeatures:\n  s::runtime.type: rust\ninput: ${JSON.stringify(nested)}\n`,
+      'src/index.rs': ECHO_CORE_RS,
+    });
+
+    const r = runFnode(dir, ['build', '--mode', 'file']);
+    expect(r.status).toBe(0);
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const deepKey = Array.from({ length: 19 }, (_, idx) => `l${idx + 1}`).join('.');
+    expect(cliRs).toContain(`"${deepKey}" => Some("string")`);
   });
 
   test.if(HAS_CARGO)('validates Ajv-parity formats, defaults (sibling + allOf, not $ref target), coercion type errors, cyclic $ref, and Ajv params/messages', () => {
@@ -177,5 +218,62 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(multi.stderr).toContain('message: must be >= 1');
     expect(multi.stderr).toContain('message: must be equal to one of the allowed values');
     expect(multi.stderr).toContain('message: must match format "email"');
+
+    // 6. Deep recursive defaults (21 nested Node levels all receive default tag)
+    let deepTree = {};
+    for (let i = 0; i < 21; i++) deepTree = { child: deepTree };
+    const deepRes = spawnSync(
+      binPath,
+      ['--json', JSON.stringify({ name: 'Ada', tree: deepTree }), '--stdout-format', 'json'],
+      { encoding: 'utf8' }
+    );
+    expect(deepRes.status).toBe(0);
+    let cur = JSON.parse(deepRes.stdout).tree;
+    for (let i = 0; i <= 21; i++) {
+      expect(cur.tag).toBe('leaf');
+      cur = cur.child;
+    }
+
+    // 7. ajv-formats "full" parity: tab date-time, url, byte, int32/int64, unknown-to-Ajv formats (idn-email, iri)
+    const fmtOk = spawnSync(
+      binPath,
+      [
+        '--json',
+        JSON.stringify({
+          name: 'Ada',
+          ts: '2025-05-01\t12:00:00Z',
+          homepage: 'https://example.com/a',
+          payload: 'SGVsbG8=',
+          smallInt: 42,
+          bigInt: 2147483648,
+          idnEmail: 'not-even-an-email',
+          iriVal: 'not an iri',
+        }),
+        '--stdout-format',
+        'json',
+      ],
+      { encoding: 'utf8' }
+    );
+    expect(fmtOk.status).toBe(0);
+
+    const badUrl = spawnSync(binPath, ['--name', 'Ada', '--homepage', 'notaurl'], { encoding: 'utf8' });
+    expect(badUrl.status).toBe(1);
+    expect(badUrl.stderr).toContain('format: url');
+
+    const loopbackUrl = spawnSync(binPath, ['--name', 'Ada', '--homepage', 'http://127.0.0.1'], { encoding: 'utf8' });
+    expect(loopbackUrl.status).toBe(1);
+    expect(loopbackUrl.stderr).toContain('format: url');
+
+    const badByte = spawnSync(binPath, ['--name', 'Ada', '--payload', 'not base64!'], { encoding: 'utf8' });
+    expect(badByte.status).toBe(1);
+    expect(badByte.stderr).toContain('format: byte');
+
+    const badInt32 = spawnSync(binPath, ['--json', '{"name":"Ada","smallInt":2147483648}'], { encoding: 'utf8' });
+    expect(badInt32.status).toBe(1);
+    expect(badInt32.stderr).toContain('format: int32');
+
+    const badInt64 = spawnSync(binPath, ['--json', '{"name":"Ada","bigInt":1.5}'], { encoding: 'utf8' });
+    expect(badInt64.status).toBe(1);
+    expect(badInt64.stderr).toContain('format: int64');
   }, 180_000);
 });

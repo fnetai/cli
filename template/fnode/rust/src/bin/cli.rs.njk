@@ -28,14 +28,14 @@ fn resolve_local_ref<'a>(root: &'a Value, schema: &'a Value, depth: usize) -> &'
 /// - Reads `default` from the property schema itself (including `{$ref, default}` siblings),
 ///   NOT from a `$ref` target's own `default`.
 /// - Recurses into `allOf` subschemas, nested objects, and array `items`.
-fn apply_defaults(root: &Value, schema: &Value, value: &mut Value, depth: usize) {
-    if depth >= 16 {
+fn apply_defaults(root: &Value, schema: &Value, value: &mut Value, allof_depth: usize) {
+    if allof_depth >= 32 {
         return;
     }
     let resolved = resolve_local_ref(root, schema, 0);
     if let Some(all_of) = resolved.get("allOf").and_then(Value::as_array) {
         for sub in all_of {
-            apply_defaults(root, sub, value, depth + 1);
+            apply_defaults(root, sub, value, allof_depth + 1);
         }
     }
     if let Some(obj) = value.as_object_mut() {
@@ -47,7 +47,7 @@ fn apply_defaults(root: &Value, schema: &Value, value: &mut Value, depth: usize)
                     }
                 }
                 if let Some(existing) = obj.get_mut(key) {
-                    apply_defaults(root, prop_schema, existing, depth + 1);
+                    apply_defaults(root, prop_schema, existing, 0);
                 }
             }
         }
@@ -55,7 +55,7 @@ fn apply_defaults(root: &Value, schema: &Value, value: &mut Value, depth: usize)
         if let Some(items_schema) = resolved.get("items") {
             if items_schema.is_object() {
                 for item in arr.iter_mut() {
-                    apply_defaults(root, items_schema, item, depth + 1);
+                    apply_defaults(root, items_schema, item, 0);
                 }
             }
         }
@@ -115,7 +115,7 @@ fn ajv_format_time(s: &str, strict_tz: bool) -> bool {
 }
 
 fn ajv_format_date_time(s: &str, strict_tz: bool) -> bool {
-    let mut parts = s.splitn(3, |c| c == 'T' || c == 't' || c == ' ');
+    let mut parts = s.splitn(3, |c: char| c == 'T' || c == 't' || c.is_whitespace());
     match (parts.next(), parts.next(), parts.next()) {
         (Some(d), Some(t), None) => ajv_format_date(d) && ajv_format_time(t, strict_tz),
         _ => false,
@@ -202,6 +202,64 @@ fn ajv_format_duration(s: &str) -> bool {
 fn ajv_format_json_pointer(s: &str) -> bool {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     ajv_regex_match(&RE, r"^(?:/(?:[^~/]|~0|~1)*)*$", s)
+}
+
+fn ajv_format_json_pointer_uri_fragment(s: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    ajv_regex_match(&RE, r"(?i)^#(?:/(?:[a-z0-9_\-.!$&'()*+,;:=@]|%[0-9a-f]{2}|~0|~1)*)*$", s)
+}
+
+fn ajv_format_url(s: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)^(?:https?|ftp)://(?:\S+(?::\S*)?@)?(?:(?P<ip>(?:[1-9]\d?|1\d\d|2[01]\d|22[0-3])(?:\.(?:1?\d{1,2}|2[0-4]\d|25[0-5])){2}\.(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-4]))|(?:(?:[a-z0-9\u{00a1}-\u{ffff}]+-)*[a-z0-9\u{00a1}-\u{ffff}]+)(?:\.(?:[a-z0-9\u{00a1}-\u{ffff}]+-)*[a-z0-9\u{00a1}-\u{ffff}]+)*\.(?:[a-z\u{00a1}-\u{ffff}]{2,}))(?::\d{2,5})?(?:/\S*)?$",
+        )
+        .unwrap()
+    });
+    let Some(caps) = re.captures(s) else { return false };
+    if let Some(ip) = caps.name("ip") {
+        let octets: Vec<u8> = ip.as_str().split('.').filter_map(|p| p.parse().ok()).collect();
+        if octets.len() == 4 {
+            let (a, b) = (octets[0], octets[1]);
+            if a == 10
+                || a == 127
+                || (a == 169 && b == 254)
+                || (a == 192 && b == 168)
+                || (a == 172 && (16..=31).contains(&b))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn ajv_format_byte(s: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    ajv_regex_match(&RE, r"(?m)^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", s)
+}
+
+fn ajv_format_int32(n: &serde_json::Number) -> bool {
+    if let Some(i) = n.as_i64() {
+        i >= i32::MIN as i64 && i <= i32::MAX as i64
+    } else if let Some(u) = n.as_u64() {
+        u <= i32::MAX as u64
+    } else if let Some(f) = n.as_f64() {
+        f.is_finite() && f.fract() == 0.0 && f >= i32::MIN as f64 && f <= i32::MAX as f64
+    } else {
+        false
+    }
+}
+
+fn ajv_format_int64(n: &serde_json::Number) -> bool {
+    if n.as_i64().is_some() || n.as_u64().is_some() {
+        true
+    } else if let Some(f) = n.as_f64() {
+        f.is_finite() && f.fract() == 0.0
+    } else {
+        false
+    }
 }
 
 fn format_ajv_error(err: &jsonschema::ValidationError<'_>) -> String {
@@ -334,6 +392,17 @@ fn validate_input_value(input: &mut Value) -> Result<(), String> {
         .with_format("iso-date-time", |s| ajv_format_date_time(s, false))
         .with_format("duration", ajv_format_duration)
         .with_format("json-pointer", ajv_format_json_pointer)
+        .with_format("json-pointer-uri-fragment", ajv_format_json_pointer_uri_fragment)
+        .with_format("url", ajv_format_url)
+        .with_format("byte", ajv_format_byte)
+        .with_number_format("int32", ajv_format_int32)
+        .with_number_format("int64", ajv_format_int64)
+        .with_number_format("float", |_| true)
+        .with_number_format("double", |_| true)
+        .with_format("idn-email", |_| true)
+        .with_format("idn-hostname", |_| true)
+        .with_format("iri", |_| true)
+        .with_format("iri-reference", |_| true)
         .build(&schema)
         .map_err(|e| format!("Invalid input schema: {e}"))?;
     let errors: Vec<_> = validator.iter_errors(input).collect();
