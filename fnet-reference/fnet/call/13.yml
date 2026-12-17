@@ -1,0 +1,332 @@
+$meta:
+  subject: call
+  tags:
+    - call
+    - bin
+    - rust
+    - python
+    - bun
+    - parallel
+    - cross-runtime
+    - fbin
+    - error-handling
+  queries:
+    - "How do I call a Rust node from a Bun flow?"
+    - "How do I call a Python node from a Bun flow?"
+    - "Can a flow use Python and Rust nodes together?"
+    - "How do I run Rust and Python nodes in parallel from a flow?"
+    - "How do I compose Bun, Rust, and Python nodes in one flow?"
+    - "How do I catch FlowError and ValidationError from call: bin:?"
+    - "How does call: bin: forward stderr from an installed binary?"
+    - "call: bin:"
+  notes:
+    - |
+      A Bun flow calling three standalone fbin-installed node binaries over the
+      call/1 protocol — one Bun (fnet-reference/nodes/quote-bun -> ref-quote-bun),
+      one Rust (fnet-reference/nodes/tax-rust -> ref-tax-rust), and one Python
+      (fnet-reference/nodes/format-python -> ref-format-python).
+    - |
+      The default main flow chains them sequentially (Bun -> Rust -> Python) and
+      the parallel-order flow fans out Rust and Python concurrently after the Bun
+      quote inside a parallel: step. Each binary's stdout in --cli-mode call is
+      diverted to stderr and forwarded live by the caller flow prefixed with
+      [<step>] ([quote], [tax], [receipt]).
+    - |
+      The guarded-order flow wraps binary calls in try:/except: and demonstrates
+      structured error reconstruction across all three runtimes: a Bun FlowError
+      (OrderError / INVALID_QTY / 400), a Rust FlowError (TaxError /
+      UNKNOWN_REGION / 404), and a Python schema ValidationError.
+    - |
+      Run the complete end-to-end showcase (which builds and installs all three
+      nodes into a temporary HOME and runs this play list) with `frun call-13`
+      from fnet-reference/.
+
+$play:
+  entry: program
+  steps:
+    # 1. Sequential Bun -> Rust -> Python chain with live prefixed stderr
+    - run: [--item, espresso, --qty, "2", --unit_price, "4.5", --region, EU, --stdout-format, json]
+    - prints:
+        mode: sequential
+        chain: [bun, rust, python]
+        quote:
+          item: espresso
+          qty: 2
+          unit_price: 4.5
+          subtotal: 9
+          runtime: bun
+        tax:
+          region: EU
+          rate: 0.2
+          tax: 1.8
+          total: 10.8
+          runtime: rust
+        receipt:
+          summary: "2x espresso: 10.80 EUR (subtotal 9.00, tax 1.80)"
+          total_formatted: "10.80 EUR"
+          runtime: python
+    - complains: |-
+        [quote] quoted 2x espresso = 9
+        [tax] taxed 9 in EU (20%)
+        [receipt] formatted receipt for espresso
+    - exit: 0
+
+    # 2. Parallel fan-out: Rust tax and Python pre-tax receipt run concurrently after Bun quote
+    - run: [--mode, parallel, --item, espresso, --qty, "2", --unit_price, "4.5", --region, EU, --stdout-format, json]
+    - prints:
+        mode: parallel
+        chain: [bun, [rust, python]]
+        quote:
+          item: espresso
+          qty: 2
+          unit_price: 4.5
+          subtotal: 9
+          runtime: bun
+        tax:
+          region: EU
+          rate: 0.2
+          tax: 1.8
+          total: 10.8
+          runtime: rust
+        receipt:
+          summary: "2x espresso: 9.00 EUR (subtotal 9.00, tax 0.00)"
+          total_formatted: "9.00 EUR"
+          runtime: python
+    - exit: 0
+
+    # 3. Bun FlowError caught in except: (name, code, status preserved)
+    - run: [--mode, guarded, --qty, "0", --stdout-format, json]
+    - prints:
+        caught: true
+        name: OrderError
+        code: INVALID_QTY
+        status: 400
+        message: Quantity must be positive
+    - exit: 0
+
+    # 4. Rust FlowError caught in except: (name, code, status preserved)
+    - run: [--mode, guarded, --region, MARS, --stdout-format, json]
+    - prints:
+        caught: true
+        name: TaxError
+        code: UNKNOWN_REGION
+        status: 404
+        message: "Unknown tax region: MARS"
+    - exit: 0
+
+    # 5. Python ValidationError caught in except: (validate_input: true rejects qty: "x")
+    - run: [--mode, guarded, --bad_py, "true", --qty, x, --stdout-format, json]
+    - prints:
+        caught: true
+        name: ValidationError
+        code: null
+        status: null
+        message: "Validation Errors:"
+    - exit: 0
+
+main:
+  params:
+    - item: espresso
+    - qty: 2
+    - unit_price: 4.5
+    - region: EU
+    - currency: EUR
+    - mode: sequential
+    - bad_py: false
+  steps:
+    - route-parallel:
+        if::e::v.mode === 'parallel':
+          call: parallel-order
+          args:
+            item: v::item
+            qty: v::qty
+            unit_price: v::unit_price
+            region: v::region
+            currency: v::currency
+          return: e::result?.value
+
+    - route-guarded:
+        if::e::v.mode === 'guarded':
+          call: guarded-order
+          args:
+            item: v::item
+            qty: v::qty
+            unit_price: v::unit_price
+            region: v::region
+            currency: v::currency
+            bad_py: v::bad_py
+          return: e::result?.value
+
+    # Sequential Bun -> Rust -> Python pipeline
+    - quote:
+        call: bin:ref-quote-bun
+        timeout: 10s
+        args:
+          item: v::item
+          qty: v::qty
+          unit_price: v::unit_price
+        result: quote
+
+    - tax:
+        call: bin:ref-tax-rust
+        timeout: 10s
+        args:
+          subtotal: v::quote.subtotal
+          region: v::region
+        result: tax
+
+    - receipt:
+        call: bin:ref-format-python
+        timeout: 10s
+        args:
+          item: v::quote.item
+          qty: v::quote.qty
+          subtotal: v::quote.subtotal
+          tax: v::tax.tax
+          total: v::tax.total
+          currency: v::currency
+        result: receipt
+
+    - done:
+        return:
+          mode: sequential
+          chain: [bun, rust, python]
+          quote: v::quote
+          tax: v::tax
+          receipt: v::receipt
+
+# Parallel fan-out: Bun quote, then Rust tax and Python pre-tax receipt concurrently
+parallel-order:
+  params:
+    - item: espresso
+    - qty: 2
+    - unit_price: 4.5
+    - region: EU
+    - currency: EUR
+  steps:
+    - quote:
+        call: bin:ref-quote-bun
+        timeout: 10s
+        args:
+          item: v::item
+          qty: v::qty
+          unit_price: v::unit_price
+        result: quote
+
+    - fan-out:
+        parallel:
+          - tax:
+              call: bin:ref-tax-rust
+              timeout: 10s
+              args:
+                subtotal: v::quote.subtotal
+                region: v::region
+              result: tax
+          - receipt:
+              call: bin:ref-format-python
+              timeout: 10s
+              args:
+                item: v::quote.item
+                qty: v::quote.qty
+                subtotal: v::quote.subtotal
+                tax: 0
+                total: v::quote.subtotal
+                currency: v::currency
+              result: receipt
+
+    - done:
+        return:
+          mode: parallel
+          chain:
+            - bun
+            - [rust, python]
+          quote: v::quote
+          tax: v::tax
+          receipt: v::receipt
+
+# Error handling: catches Bun FlowError, Rust FlowError, and Python ValidationError
+guarded-order:
+  params:
+    - item: espresso
+    - qty: 2
+    - unit_price: 4.5
+    - region: EU
+    - currency: EUR
+    - bad_py: false
+  steps:
+    - run-guarded:
+        try:
+          call: guarded-run
+          args:
+            item: v::item
+            qty: v::qty
+            unit_price: v::unit_price
+            region: v::region
+            currency: v::currency
+            bad_py: v::bad_py
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            name: e::error.name
+            code: e::error.code ?? null
+            status: e::error.status ?? null
+            message: e::String(error.message || '').split('\n')[0]
+
+guarded-run:
+  params:
+    - item: espresso
+    - qty: 2
+    - unit_price: 4.5
+    - region: EU
+    - currency: EUR
+    - bad_py: false
+  steps:
+    - python-validation:
+        if::e::v.bad_py === true || v.bad_py === 'true':
+          call: bin:ref-format-python
+          timeout: 10s
+          args:
+            item: v::item
+            qty: v::qty
+            subtotal: 9
+            tax: 1.8
+            total: 10.8
+            currency: v::currency
+          return: e::result?.value
+
+    - quote:
+        call: bin:ref-quote-bun
+        timeout: 10s
+        args:
+          item: v::item
+          qty: v::qty
+          unit_price: v::unit_price
+        result: quote
+
+    - tax:
+        call: bin:ref-tax-rust
+        timeout: 10s
+        args:
+          subtotal: v::quote.subtotal
+          region: v::region
+        result: tax
+
+    - receipt:
+        call: bin:ref-format-python
+        timeout: 10s
+        args:
+          item: v::quote.item
+          qty: v::quote.qty
+          subtotal: v::quote.subtotal
+          tax: v::tax.tax
+          total: v::tax.total
+          currency: v::currency
+        result: receipt
+
+    - done:
+        return:
+          caught: false
+          quote: v::quote
+          tax: v::tax
+          receipt: v::receipt

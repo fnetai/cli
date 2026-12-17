@@ -173,6 +173,21 @@ For every non-symlink record (`isSymlink !== true`), `callBin` requires a non-em
 - **Other `.cmd` / `.bat` binaries:** Non-Python `.cmd`/`.bat` targets are invoked via `cmd.exe /d /s /c`. If the target path contains `%`, `callBin` refuses with `BinaryNotCallable` rather than risking `%VAR%` expansion.
 - **Termination:** Timeouts, cancellations, and parent shutdown terminate the entire process tree with `taskkill /PID <pid> /T /F`.
 
+## Working example (Bun + Rust + Python)
+
+See `fnet-reference/fnet/call/13.yml` together with the three standalone showcase nodes under `fnet-reference/nodes/`:
+
+- `fnet-reference/nodes/quote-bun/` (`ref-quote-bun`, Bun runtime) — calculates order subtotal and raises a structured `OrderError` (`INVALID_QTY`, `400`) on non-positive quantities.
+- `fnet-reference/nodes/tax-rust/` (`ref-tax-rust`, Rust runtime) — computes regional tax and raises a structured `TaxError` (`UNKNOWN_REGION`, `404`) on unknown regions.
+- `fnet-reference/nodes/format-python/` (`ref-format-python`, Python runtime with `typed_flags: true` and `validate_input: true`) — formats the receipt and enforces schema validation (`ValidationError`).
+
+The flow demonstrates both a sequential Bun → Rust → Python pipeline and a `parallel:` fan-out running Rust and Python concurrently after the Bun quote, plus live `[<step>]` stderr forwarding and `try:`/`except:` error handling for all three runtimes. Run it end-to-end in an isolated temporary `HOME` (requiring `cargo` and `conda`) with:
+
+```bash
+cd fnet-reference
+frun call-13
+```
+
 ## Related
 
 - `reference/call-mode.md` — wire format and per-runtime limits of the `call/1` protocol

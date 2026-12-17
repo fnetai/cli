@@ -1,0 +1,30 @@
+name: ref-format-python
+version: "0.1.0"
+description: "Python showcase node for call: bin: cross-runtime composition (fnet-reference/fnet/call/13.yml)"
+
+input:
+  type: object
+  required: [item, qty, subtotal, tax, total]
+  properties:
+    item:
+      type: string
+    qty:
+      type: integer
+      minimum: 1
+    subtotal:
+      type: number
+    tax:
+      type: number
+    total:
+      type: number
+    currency:
+      type: string
+      default: EUR
+
+features:
+  runtime:
+    type: python
+    typed_flags: true
+    validate_input: true
+  cli:
+    enabled: true
