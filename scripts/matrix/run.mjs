@@ -301,8 +301,9 @@ export const PROBES = {
       const src = fs.readFileSync(wsPath('src', 'lib.rs'), 'utf8') + fs.readFileSync(wsPath('src', 'bin', 'cli.rs'), 'utf8');
       assert(/output_schema|validate_output/i.test(src), 'output: schema absent from Rust lib.rs/cli.rs');
     } else if (rt === 'python') {
-      const src = fs.readFileSync(wsPath('src', 'cli', 'index.py'), 'utf8');
-      assert(/output_schema|validate_output/i.test(src), 'output: schema absent from Python index.py');
+      const flownetPy = fs.existsSync(wsPath('src', '_flownet.py')) ? fs.readFileSync(wsPath('src', '_flownet.py'), 'utf8') : '';
+      const src = flownetPy + fs.readFileSync(wsPath('src', 'cli', 'index.py'), 'utf8');
+      assert(/output_schema|validate_output/i.test(src), 'output: schema absent from Python _flownet.py/index.py');
     } else {
       const cli = fs.readFileSync(wsPath('src', 'cli', 'index.js'), 'utf8');
       assert(cli.includes('output'), 'output schema absent from generated CLI');
@@ -769,6 +770,13 @@ export const PROBES = {
       if (rt === 'rust') {
         return runCmd(wsPath('.bin', 'fnode-reference'), args, { cwd, env });
       }
+      if (rt === 'python') {
+        const pyBin = wsPath('.conda', process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python'));
+        return runCmd(pyBin, [wsPath('src', 'cli', 'index.py'), ...args], {
+          cwd,
+          env: { ...env, PYTHONPATH: wsPath('src') },
+        });
+      }
       return runCmd('fnode', ['cli', ...args], { cwd: FNODE_REF, env });
     };
 
@@ -832,6 +840,17 @@ export const PROBES = {
         { cwd: FNODE_REF, env: { ...BASE_ENV, API_KEY: 'env-must-not-be-used' } },
       );
       assert(rHost.status === 0, `expected Rust host-empty unit test to pass: ${rHost.stderr || rHost.stdout}`);
+    } else if (rt === 'python') {
+      const pyBin = wsPath('.conda', process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python'));
+      const rHost = runCmd(
+        pyBin,
+        ['-c', 'import _flownet; _flownet.Context(secret_provider=lambda n: None).secret("api_key")'],
+        { cwd: fileCwd, env: { ...cleanEnv, PYTHONPATH: wsPath('src'), API_KEY: 'env-must-not-be-used' } },
+      );
+      assert(
+        rHost.status !== 0 && `${rHost.stdout}\n${rHost.stderr}`.includes('The secret api_key is declared, and the host gave none when it was asked (context.secret).'),
+        `expected Python host-empty refusal, got status=${rHost.status}: ${rHost.stdout} ${rHost.stderr}`,
+      );
     }
   },
 
@@ -859,7 +878,7 @@ export const PROBES = {
       const lib = fs.readFileSync(wsPath('src', 'lib.rs'), 'utf8');
       assert(lib.includes('pub mod core') && lib.includes('pub struct FlowError'), 'missing Rust public API');
     } else if (rt === 'python') {
-      assert(fs.existsSync(wsPath('src', 'py.typed')) || fs.existsSync(wsPath('src', 'default', 'index.pyi')), 'missing Python type stubs');
+      assert(fs.existsSync(wsPath('src', 'py.typed')) && fs.existsSync(wsPath('src', 'index.pyi')), 'missing Python PEP 561 py.typed / index.pyi stubs');
     } else {
       assert(fs.readFileSync(wsPath('package.json'), 'utf8').includes('types'), 'missing types in node package.json');
     }

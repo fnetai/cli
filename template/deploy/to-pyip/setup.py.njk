@@ -5,6 +5,7 @@ setup(
     version="{{params.version}}",
     packages=["{{params.package_name}}","{{params.package_name}}/lib","{{params.package_name}}/cli"],
     package_dir={"": "."},
+    package_data={"{{params.package_name}}": ["py.typed", "*.pyi"]},
     entry_points={
         "console_scripts": [
             "{{params.bin_name}}={{params.package_name}}.cli:main",

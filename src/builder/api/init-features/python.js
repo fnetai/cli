@@ -1,4 +1,7 @@
-import { initSecrets } from '../../common/secrets.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import fnetYaml from '@fnet/yaml';
+import { initSecrets, secretsSaidOf } from '../../common/secrets.js';
 import { normalizeCliServes } from '../../common/cli-serves.js';
 import { formatPythonRequirement, normalizePythonDependencies } from '../../common/python-requirements.js';
 import {
@@ -11,6 +14,7 @@ export const PYTHON_JSONSCHEMA_VERSION = '4.26.0';
 export const PYTHON_H11_VERSION = '0.16.0';
 export const PYTHON_WEBSOCKETS_VERSION = '15.0.1';
 export const PYTHON_MCP_VERSION = '2.3.0';
+export const PYTHON_PYYAML_VERSION = '6.0.3';
 
 function parsePep440Tuple(raw) {
   const cleaned = String(raw || '').trim().replace(/\.\*$/, '');
@@ -36,6 +40,7 @@ function cmpVersion(a, b) {
 const MIN_H11 = { major: 0, minor: 16, patch: 0, isPrerelease: false };
 const MIN_WEBSOCKETS = { major: 14, minor: 0, patch: 0, isPrerelease: false };
 const MIN_MCP = { major: 2, minor: 0, patch: 0, isPrerelease: false };
+const MIN_PYYAML = { major: 6, minor: 0, patch: 0, isPrerelease: false };
 
 function assertSafePythonPackagePin(dependencies, { pkgName, minVersion, minLabel, defaultVersion, reason }) {
   if (!dependencies) return;
@@ -142,10 +147,23 @@ export function assertSafePythonMcpPin(dependencies) {
 }
 
 /**
+ * Refuse any user-declared `pyyaml` pin below 6.0 (SafeLoader / CSafeLoader event API).
+ */
+export function assertSafePythonPyyamlPin(dependencies) {
+  return assertSafePythonPackagePin(dependencies, {
+    pkgName: 'pyyaml',
+    minVersion: MIN_PYYAML,
+    minLabel: '6.0',
+    defaultVersion: PYTHON_PYYAML_VERSION,
+    reason: 'Python secrets: YAML 1.2 reader (PyYAML)',
+  });
+}
+
+/**
  * Compute Python CLI metadata from `atom.doc` without mutating `atom.doc.features`,
  * so `.workspace/fnode.yml` stays byte-identical on existing Python projects.
  */
-export function computePythonCliMeta(doc = {}) {
+export function computePythonCliMeta(doc = {}, { resolvedOutputSchema = undefined } = {}) {
   const runtime = doc.features?.runtime || {};
   const cli = (doc.features?.cli && typeof doc.features.cli === 'object' && !Array.isArray(doc.features.cli))
     ? doc.features.cli
@@ -153,6 +171,22 @@ export function computePythonCliMeta(doc = {}) {
   const inputSchema = (doc.input && typeof doc.input === 'object' && !Array.isArray(doc.input))
     ? doc.input
     : null;
+  const outputSchema = resolvedOutputSchema !== undefined
+    ? resolvedOutputSchema
+    : ((doc.output && typeof doc.output === 'object' && !Array.isArray(doc.output)) ? doc.output : null);
+  const secretsEnabled = Boolean(
+    doc.features?.secrets_enabled === true ||
+    (Object.hasOwn(doc, 'secrets') && doc.secrets && typeof doc.secrets === 'object' && !Array.isArray(doc.secrets))
+  );
+  const secretNames = secretsEnabled
+    ? (Array.isArray(doc.features?.secret_names) ? doc.features.secret_names : Object.keys(doc.secrets || {}))
+    : [];
+  const secretEntries = secretsEnabled
+    ? (() => {
+        const said = secretsSaidOf({ doc });
+        return secretNames.map((name) => ({ name, said: said[name] || '' }));
+      })()
+    : [];
   const validateInput = runtime.validate_input === true && Boolean(inputSchema);
   // Input schema validation requires typed CLI flags (--count 5 -> 5, --flag -> True),
   // so enabling validate_input: true implies typed_flags automatically.
@@ -274,6 +308,10 @@ export function computePythonCliMeta(doc = {}) {
     assertSafePythonMcpPin(doc.dependencies);
     requiredPackages.push({ package: 'mcp', version: PYTHON_MCP_VERSION });
   }
+  if (secretsEnabled) {
+    assertSafePythonPyyamlPin(doc.dependencies);
+    requiredPackages.push({ package: 'PyYAML', version: PYTHON_PYYAML_VERSION });
+  }
 
   const rawMcpPath = String(cli.mcp?.path || 'mcp').replace(/^\/+/, '');
   const mcpPath = rawMcpPath ? `/${rawMcpPath}` : '/mcp';
@@ -308,6 +346,10 @@ export function computePythonCliMeta(doc = {}) {
     inputSchemaHelpLines,
     inputHasJsonProp,
     requiredPackages,
+    secretsEnabled,
+    secretEntries,
+    outputSchemaJson: outputSchema ? JSON.stringify(outputSchema) : null,
+    resolvedOutputSchema: outputSchema,
     ...(mcpEnabled ? {
       mcpServerName: String(cli.mcp?.name || doc.name || 'fnode'),
       mcpServerVersion: String(doc.version || '0.0.1'),
@@ -330,14 +372,29 @@ export function computePythonCliMeta(doc = {}) {
 }
 
 export default async function initPythonFeature(apiContext) {
-  const { atom, setProgress } = apiContext;
+  const { atom, context, setProgress } = apiContext;
   setProgress('Initializing features...');
 
   atom.doc.features = atom.doc.features || {};
   const features = atom.doc.features;
 
-  // secrets: is not read by a python node yet: refused, not dropped (fnetai/cli#215).
+  // secrets: in fnode.yml (fnetai/cli#215 / #253 Phase 6.5).
   initSecrets({ atom, runtime: 'python' });
+
+  // Resolve output: schema identically to Bun & Rust: inline `output:` first, then `fnet/output.yaml`.
+  let resolvedOutputSchema = null;
+  if (atom.doc.output !== undefined && atom.doc.output !== null && typeof atom.doc.output === 'object' && !Array.isArray(atom.doc.output)) {
+    resolvedOutputSchema = atom.doc.output;
+  } else {
+    const projectDir = context?.project?.projectDir;
+    const outputYamlPath = projectDir && path.resolve(projectDir, 'fnet', 'output.yaml');
+    if (outputYamlPath && fs.existsSync(outputYamlPath)) {
+      const parsed = (await fnetYaml({ file: outputYamlPath, tags: context?.tags })).parsed;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        resolvedOutputSchema = parsed;
+      }
+    }
+  }
 
   // CLI PROPS (preserve nested cli.* config such as port, host, bin, http, webhook, websocket, mcp)
   if (features.cli === false) {
@@ -368,5 +425,5 @@ export default async function initPythonFeature(apiContext) {
     readProjectResources({ features, name: atom.doc.name, kind: 'node' });
   }
 
-  atom.pythonCli = computePythonCliMeta(atom.doc);
+  atom.pythonCli = computePythonCliMeta(atom.doc, { resolvedOutputSchema });
 }

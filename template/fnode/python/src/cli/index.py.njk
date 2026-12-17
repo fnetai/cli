@@ -13,6 +13,8 @@
 {%- set _mcpNeedsValidation = _pyCli.mcpNeedsValidation === true -%}
 {%- set _mcpHttpEndpointEnabled = _pyCli.mcpHttpEndpointEnabled === true -%}
 {%- set _mcpWsEndpointEnabled = _pyCli.mcpWsEndpointEnabled === true -%}
+{%- set _secretsEnabled = _pyCli.secretsEnabled === true -%}
+{%- set _outputSchemaJson = _pyCli.outputSchemaJson -%}
 {%- set _mcpResources = atom.doc.features.mcp_project_resources or [] -%}
 {%- set _httpServerEnabled = _pyCli.httpServerEnabled === true -%}
 {%- set _anyServerEnabled = _pyCli.anyServerEnabled === true -%}
@@ -63,6 +65,12 @@ if any(_a in ("--cli-mode=mcp", "--cli_mode=mcp") or (_i > 0 and _preload_sys.ar
 {%- if isPypiPackage %}
 from {{ packageName }}.lib import default
 from {{ packageName }}._flownet import FlowError
+{%- if _outputSchemaJson %}
+from {{ packageName }}._flownet import OUTPUT_SCHEMA_JSON, output_schema
+{%- endif %}
+{%- if _secretsEnabled %}
+from {{ packageName }}._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
+{%- endif %}
 {%- elif atom.entryRelativePath %}
 import importlib.util
 import os
@@ -77,14 +85,38 @@ _spec.loader.exec_module(_mod)
 default = _mod.default
 try:
     from cli._flownet import FlowError
+{%- if _outputSchemaJson %}
+    from cli._flownet import OUTPUT_SCHEMA_JSON, output_schema
+{%- endif %}
+{%- if _secretsEnabled %}
+    from cli._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
+{%- endif %}
 except ImportError:
     from _flownet import FlowError
+{%- if _outputSchemaJson %}
+    from _flownet import OUTPUT_SCHEMA_JSON, output_schema
+{%- endif %}
+{%- if _secretsEnabled %}
+    from _flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
+{%- endif %}
 {%- else %}
 from default.index import default
 try:
     from cli._flownet import FlowError
+{%- if _outputSchemaJson %}
+    from cli._flownet import OUTPUT_SCHEMA_JSON, output_schema
+{%- endif %}
+{%- if _secretsEnabled %}
+    from cli._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
+{%- endif %}
 except ImportError:
     from _flownet import FlowError
+{%- if _outputSchemaJson %}
+    from _flownet import OUTPUT_SCHEMA_JSON, output_schema
+{%- endif %}
+{%- if _secretsEnabled %}
+    from _flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
+{%- endif %}
 {%- endif %}
 {%- if not _typedFlags %}
 import argparse
@@ -575,6 +607,43 @@ def _declared_params(fn):
         }
     except (TypeError, ValueError):
         return set()
+{%- if _secretsEnabled %}
+
+
+_CORE_ACCEPTS_CONTEXT = "context" in _declared_params(default)
+
+
+def _call_core_with_secrets_sync(kwargs):
+    ctx = _FlownetSecretContext()
+    token = _FLOWNET_SECRET_CTX_VAR.set(ctx)
+    try:
+        call_kwargs = dict(kwargs)
+        if _CORE_ACCEPTS_CONTEXT and "context" not in call_kwargs:
+            call_kwargs["context"] = ctx
+        result = default(**call_kwargs)
+        if inspect.isawaitable(result):
+            result = asyncio.run(result)
+        return result
+    finally:
+        _FLOWNET_SECRET_CTX_VAR.reset(token)
+
+
+async def _call_core_with_secrets_async(kwargs):
+    ctx = _FlownetSecretContext()
+    token = _FLOWNET_SECRET_CTX_VAR.set(ctx)
+    try:
+        call_kwargs = dict(kwargs)
+        if _CORE_ACCEPTS_CONTEXT and "context" not in call_kwargs:
+            call_kwargs["context"] = ctx
+        if inspect.iscoroutinefunction(default):
+            return await default(**call_kwargs)
+        result = await asyncio.to_thread(default, **call_kwargs)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+    finally:
+        _FLOWNET_SECRET_CTX_VAR.reset(token)
+{%- endif %}
 
 
 def _exit_broken_pipe():
@@ -973,10 +1042,14 @@ def _parse_pipeline_args(argv):
 
 
 def _invoke_core(kwargs):
+{%- if _secretsEnabled %}
+    return _call_core_with_secrets_sync(kwargs)
+{%- else %}
     result = default(**kwargs)
     if inspect.isawaitable(result):
         result = asyncio.run(result)
     return result
+{%- endif %}
 
 
 def _write_pipeline_output(result, pipeline_mode, pipeline_format):
@@ -1024,6 +1097,9 @@ def _run_pipeline(pipeline_mode, pipeline_format):
                 result = _invoke_core(parsed)
             except Exception as err:
                 msg = err.message if isinstance(err, FlowError) else str(err)
+{%- if _secretsEnabled %}
+                msg = _redact_secret(msg)
+{%- endif %}
                 sys.stderr.write(f"Error processing line: {msg}\n")
                 continue
             _write_pipeline_output(result, "lines", pipeline_format)
@@ -1047,6 +1123,9 @@ def _run_pipeline(pipeline_mode, pipeline_format):
         result = _invoke_core(parsed)
     except Exception as err:
         msg = err.message if isinstance(err, FlowError) else str(err)
+{%- if _secretsEnabled %}
+        msg = _redact_secret(msg)
+{%- endif %}
         sys.stderr.write(f"Error processing input: {msg}\n")
         sys.exit(1)
     _write_pipeline_output(result, "full", pipeline_format)
@@ -1250,12 +1329,16 @@ def _bind_explicit_host_socket(host, port):
 
 
 async def _invoke_server_core(payload):
+{%- if _secretsEnabled %}
+    return await _call_core_with_secrets_async(payload)
+{%- else %}
     if inspect.iscoroutinefunction(default):
         return await default(**payload)
     result = await asyncio.to_thread(default, **payload)
     if inspect.isawaitable(result):
         result = await result
     return result
+{%- endif %}
 {%- if _httpServerEnabled %}
 
 
@@ -1468,6 +1551,9 @@ async def _handle_http_request(method, target, req_headers, raw_body):
         return 200, _cors_headers(allow_headers, "application/json", len(body)), body
     except Exception as err:
         msg = err.message if isinstance(err, FlowError) else str(err)
+{%- if _secretsEnabled %}
+        msg = _redact_secret(msg)
+{%- endif %}
         body = _encode_json_error({"error": msg})
         return 500, _cors_headers(allow_headers, "application/json", len(body)), body
 
@@ -1554,6 +1640,9 @@ def _run_webhook_server(argv):
             return 200, _cors_headers(allow_headers, "application/json", len(body)), body
         except Exception as err:
             msg = err.message if isinstance(err, FlowError) else str(err)
+{%- if _secretsEnabled %}
+            msg = _redact_secret(msg)
+{%- endif %}
             body = _encode_json_error({"error": msg, "type": "processing_error"})
             return 500, _cors_headers(allow_headers, "application/json", len(body)), body
 
@@ -1659,6 +1748,9 @@ async def _handle_ws_message(ws, raw_msg):
         reply = _encode_json_success(result).decode("utf-8")
     except Exception as err:
         msg = err.message if isinstance(err, FlowError) else str(err)
+{%- if _secretsEnabled %}
+        msg = _redact_secret(msg)
+{%- endif %}
         reply = _encode_json_error({"error": msg, "type": "processing_error"}).decode("ascii")
 
     try:
@@ -2616,22 +2708,49 @@ def _build_mcp_server():
                     "resultType": "complete",
                 }
         try:
+{%- if _secretsEnabled %}
+            _mcp_ctx = _FlownetSecretContext()
+            _mcp_tok = _FLOWNET_SECRET_CTX_VAR.set(_mcp_ctx)
+            try:
+                _mcp_args = dict(args)
+                if _CORE_ACCEPTS_CONTEXT and "context" not in _mcp_args:
+                    _mcp_args["context"] = _mcp_ctx
+                if inspect.iscoroutinefunction(default):
+                    val = await default(**_mcp_args)
+                else:
+                    val = await anyio.to_thread.run_sync(lambda: default(**_mcp_args), abandon_on_cancel=True)
+                    if inspect.isawaitable(val):
+                        val = await val
+            finally:
+                _FLOWNET_SECRET_CTX_VAR.reset(_mcp_tok)
+{%- else %}
             if inspect.iscoroutinefunction(default):
                 val = await default(**args)
             else:
                 val = await anyio.to_thread.run_sync(lambda: default(**args), abandon_on_cancel=True)
                 if inspect.isawaitable(val):
                     val = await val
+{%- endif %}
         except BaseException as err:
             if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError, anyio.get_cancelled_exc_class())):
                 raise
             msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+{%- if _secretsEnabled %}
+            msg = _redact_secret(msg)
+{%- endif %}
             res = {
                 "content": [{"type": "text", "text": f"Error: {msg}"}],
                 "isError": True,
                 "resultType": "complete",
             }
             facts = _mcp_error_facts(err)
+{%- if _secretsEnabled %}
+            if facts:
+                facts = {
+                    k: (_redact_secret(v) if isinstance(v, str) else v)
+                    for k, v in facts.items()
+                }
+{%- endif %}
             if facts:
                 res["_meta"] = {"ai.flownet/error": facts}
             return res
@@ -3114,6 +3233,9 @@ async def _serve_mcp_ws_upgraded(raw_head, reader, writer):
             if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
                 raise
             msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+{%- if _secretsEnabled %}
+            msg = _redact_secret(msg)
+{%- endif %}
             reply = _encode_json_error({"error": msg}).decode("ascii")
         async with send_lock:
             try:
@@ -3818,6 +3940,9 @@ async def _serve_mcp_http(host, port, verbose):
                             await _mcp_send_h11_simple(conn, writer, 200, hdrs, resp_body)
                         except Exception as err:
                             msg = err.message if isinstance(err, FlowError) else str(err)
+{%- if _secretsEnabled %}
+                            msg = _redact_secret(msg)
+{%- endif %}
                             err_body = _encode_json_error({"error": msg})
                             hdrs = [("Content-Type", "application/json")]
                             if close_conn:
@@ -3992,9 +4117,15 @@ def main():
             sys.exit(1)
 {%- endif %}
 
+{%- if _secretsEnabled %}
+
+        result = _call_core_with_secrets_sync(parsed["kwargs"])
+{%- else %}
+
         result = default(**parsed["kwargs"])
         if inspect.isawaitable(result):
             result = asyncio.run(result)
+{%- endif %}
 
         _write_stdout(_format_output(result, parsed["stdout_format"]))
 {%- else %}
@@ -4086,9 +4217,15 @@ def main():
             sys.exit(1)
 {%- endif %}
 
+{%- if _secretsEnabled %}
+
+        result = _call_core_with_secrets_sync(kwargs)
+{%- else %}
+
         result = default(**kwargs)
         if inspect.isawaitable(result):
             result = asyncio.run(result)
+{%- endif %}
 
         _write_stdout(_format_output(result, stdout_format))
 {%- endif %}
@@ -4099,9 +4236,16 @@ def main():
         raise
     except Exception as err:
         if os.environ.get("FLOWNET_TRACEBACK") == "1":
+{%- if _secretsEnabled %}
+            sys.stderr.write(_redact_secret(traceback.format_exc()))
+{%- else %}
             traceback.print_exc(file=sys.stderr)
+{%- endif %}
         else:
             msg = err.message if isinstance(err, FlowError) else str(err)
+{%- if _secretsEnabled %}
+            msg = _redact_secret(msg)
+{%- endif %}
             sys.stderr.write(f"Error: {msg}\n")
         sys.exit(1)
 
