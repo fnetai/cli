@@ -343,10 +343,10 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     expect(JSON.parse(passthrough.stdout)).toEqual({ greeting: 'custom-val', count: 1 });
 
     // Unsupported MCP transport exits 1 with Bun-compatible message.
-    const badTransport = spawnSync(syncBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http'], { encoding: 'utf8' });
+    const badTransport = spawnSync(syncBin, ['--cli-mode', 'mcp', '--mcp-transport', 'grpc'], { encoding: 'utf8' });
     expect(badTransport.status).toBe(1);
-    expect(badTransport.stderr).toContain('Unknown MCP transport type: http');
-    expect(badTransport.stderr).toContain('Supported types: stdio');
+    expect(badTransport.stderr).toContain('Unknown MCP transport type: grpc');
+    expect(badTransport.stderr).toContain('Supported types: stdio, http');
 
     // Bare --mcp-transport fails cleanly.
     const bareTransport = spawnSync(syncBin, ['--cli-mode', 'mcp', '--mcp-transport'], { encoding: 'utf8' });

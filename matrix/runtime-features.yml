@@ -258,7 +258,7 @@ features:
     probe: mcp-tools
     cells:
       bun:    { status: yes, level: run, note: "MCP SDK v2 stdio server lists and invokes tool" }
-      rust:   { status: yes, level: run, note: "MCP stdio server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']" }
+      rust:   { status: yes, level: run, note: "MCP stdio + Streamable HTTP server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']" }
       python: { status: no, level: run, note: "No MCP server mode" }
       node:   { status: partial, level: file, note: "Deprecated MCP SDK v1 server" }
 

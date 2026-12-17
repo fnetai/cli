@@ -287,16 +287,24 @@ features:
 
 ### MCP server mode (`--cli-mode mcp`)
 
-Enable MCP mode in `fnode.yml` with `features.cli.mcp.enabled: true` (or by setting `features.cli.mcp.resources: true`, which also turns MCP mode on). When enabled, Flownet pins the official Rust MCP SDK (`rmcp = "=3.15.0"`, requiring Rust `1.88+`) along with `tokio` (`rt-multi-thread`, `macros`, `io-std`, `io-util`, `fs`, `sync`), `libc`, and — when `input:` or `cli.mcp.tool.output` is present — `jsonschema` + `regex`, only in MCP-enabled projects:
+Enable MCP mode in `fnode.yml` with `features.cli.mcp.enabled: true` (or by setting `features.cli.mcp.resources: true`, which also turns MCP mode on). When enabled, Flownet pins the official Rust MCP SDK (`rmcp = "=3.15.0"`, requiring Rust `1.88+`) with both `transport-io` and `transport-streamable-http-server` along with `tokio`, `libc`, `socket2`, `hyper`, `hyper-util`, `http-body-util`, and — when needed — `jsonschema` + `regex` (when `input:` or `cli.mcp.tool.output` is set) and `tokio-tungstenite` + `futures-util` (only when `cli.mcp.ws: true`), strictly in MCP-enabled projects:
 
 ```yaml
 name: quote-node
 features:
   s::runtime.type: rust
   cli:
+    host: 127.0.0.1
+    port: 3000
     mcp:
       enabled: true
       resources: true   # serves flownet://<name>/readme & flownet://<name>/input
+      # path: mcp       # optional; defaults to /mcp
+      # hosts: [tools.example.com]
+      # origins: [app.example.com]
+      # session_idle: 1800
+      # http: true      # optional POST /<path>/input
+      # ws: true        # optional WS /<path>/ws
       tool:
         title: "Quote lookup"
         annotations:
@@ -304,18 +312,31 @@ features:
         output: true    # uses project output: schema and returns structuredContent
 ```
 
-- **Transport:** supports `--mcp-transport stdio` (default; also `--mcp_transport`). In `default` mode `--mcp-transport` passes through to Core input unchanged. Streamable HTTP (`--mcp-transport http`) is tracked as a follow-up; passing any unsupported transport prints `Unknown MCP transport type: <name>` / `Supported types: stdio` and exits `1`.
+- **Transports:** supports `--mcp-transport stdio` (default) and `--mcp-transport http` (also `--mcp_transport`). In `default` mode `--mcp-transport`, `--cli-port`, `--cli-host`, and `--cli-verbose` pass through to Core input unchanged. Any unsupported transport prints `Unknown MCP transport type: <name>` / `Supported types: stdio, http` and exits `1`.
+- **Streamable HTTP (`--mcp-transport http`):**
+  - Serves both MCP protocol eras at `/<path>` (default `/mcp`, configured via `cli.mcp.path`): `2025` stateful sessions (`Mcp-Session-Id` issued on `POST initialize` or `[initialize]` batch, echoed on `200` responses, reused on `POST`/`GET`/`DELETE`, re-initialize on an existing session → `400` `-32600`, unknown/expired session → `404` `-32001`, missing session → `400` `-32000`, notifications → `202`, `GET` with `Accept: text/event-stream` opens a standalone SSE stream, `DELETE` closes the session, atomic JSON-RPC batches on an active 2025 session return `200 text/event-stream` or `202` for notification-only batches and reject empty/malformed/2026 batches with `400` `-32600` before executing any element, idle sessions evicted after `cli.mcp.session_idle` seconds, default `1800`) and `2026-07-28` stateless requests (`server/discover` and `tools/call` with `MCP-Protocol-Version` + `Mcp-Method`/`Mcp-Name` headers returning `200 application/json`).
+  - `Accept`, `Content-Type` & methods: `POST` requires both `application/json` and `text/event-stream` (`406` `-32000` otherwise) and `Content-Type: application/json` (`415` `-32000` otherwise); `GET` requires `Accept: text/event-stream` (`406` `-32000` otherwise); `OPTIONS` and other methods return `405 Method Not Allowed` (`Allow: GET, POST, DELETE`, JSON-RPC `-32000`) with no CORS headers, matching Bun.
+  - **DNS-rebinding protection (Host & Origin guards):** applied to **every** endpoint (`/<path>`, `/<path>/input`, `/<path>/ws`) before any request body is read; duplicate `Host` headers and disallowed Host/Origin values return `403` JSON-RPC `-32000`. On loopback (`127.0.0.1`, `localhost`, `::1`, `[::1]`), only loopback hosts/origins plus any entries in `cli.mcp.hosts` / `cli.mcp.origins` (matched case-sensitively, matching Bun; non-`http`/`https` `<scheme>://*` origin wildcards are supported) are allowed. **Security note:** when bound to all interfaces (the default when `--cli-host` / `cli.host` is unset) with neither `cli.mcp.hosts` nor `cli.mcp.origins` set, Host and Origin checks are disabled (matching Bun's current behavior), which exposes a local MCP server to DNS-rebinding attacks from a browser — always pass `--cli-host 127.0.0.1` (or set `cli.host: 127.0.0.1`) or configure `cli.mcp.hosts` / `cli.mcp.origins`.
+  - **Companion endpoints:** `cli.mcp.http: true` enables `POST /<path>/input` (raw JSON up to 128 MiB, `413` above, matching `Bun.serve`'s default `maxRequestBodySize`, → Core → `200 application/json` or `500 {"error":"..."}`); `cli.mcp.ws: true` enables WebSocket upgrades at `/<path>/ws` (payloads up to 16 MiB, closing with `1009` above, matching `Bun.serve`'s default `maxPayloadLength`; JSON message → Core → JSON reply or `{"error":"..."}`), both behind the same Host/Origin guards.
+  - **Shared HTTP server hardening & flags:** shares port/host precedence (`--cli-port`/`--cli-host` > `<BIN>_PORT`/`<BIN>_HOST` > `cli.port`/`cli.host` > `3000` / dual-stack `[::]`), `--cli-port 0`, `--cli-verbose` (logs `[MCP] <METHOD> <path>`, `[MCP] session <id>`, and `[MCP] session closed <id>`), `StrictHttp1Stream` `Content-Length`+`Transfer-Encoding` rejection (`400`) and pipelined-after-upgrade rejection (`400`), 16 KiB header cap (`431`), 4 MiB MCP request body cap (`413` JSON-RPC `-32000`, matching Bun; `/<path>/input` capped at 128 MiB like `Bun.serve`), 12 s request-header timeout (does **not** cut open `GET` SSE streams), default OS signal disposition, and EPIPE-safe stdout startup logs (`MCP server started with Streamable HTTP transport`, `MCP endpoint: ...`, optional `HTTP endpoint:` / `WebSocket endpoint:`, `Listening on ...`).
 - **Protocol & lifecycle:** `rmcp` handles `initialize` protocol version negotiation (`2024-11-05` through `2026-07-28`) as well as `2026-07-28` `server/discover`, draining in-flight calls on stdin EOF.
 - **Stdout isolation:** on Unix (`#[cfg(unix)]`), before the MCP transport starts, the CLI flushes stdout, duplicates fd 1 with `FD_CLOEXEC` for the MCP writer, and redirects fd 1 to fd 2 (`dup2(2, 1)`), so any `println!` in a Rust Core or child process goes to stderr and never corrupts the JSON-RPC stream on stdout. On Windows (`#[cfg(not(unix))]`), fd redirection is not performed — avoid `println!` in Cores served over stdio on Windows.
 - **Tool execution & validation:** exposes one tool (`cli.mcp.tool.name` > `name` > crate name) with optional `title`, `description`, `annotations`, `inputSchema` (from `input:`, or `{"type":"object","properties":{},"required":[]}` when absent), and `outputSchema` (from `cli.mcp.tool.output` or `output:` when `output: true`), advertising `listChanged: true` on `tools` (and `resources` when enabled). Unknown tool names return JSON-RPC `-32602` (`InvalidParams`). Tool arguments are validated via `jsonschema` (same Ajv format set as `validate_input`, without injecting schema defaults, matching Bun); validation failures return `isError: true` formatted as `Input validation error: Invalid arguments for tool <name>: data<path> <message>, ...`. When `cli.mcp.tool.output` is set, non-object Core results or outputs violating the output schema return `isError: true`, while valid object results return both `content` text and `structuredContent`.
 - **Structured error facts:** when a Core returns `FlowError`, non-empty facts (`name` if not `"Error"`, `code`, `status`) are attached to the tool error result under `_meta["ai.flownet/error"]` (matching Bun's `errorFactsOf`). Plain errors and `FlowError` with no structured facts omit `_meta`. Sync and async panics are caught and returned as `isError: true`.
 - **Project resources (`cli.mcp.resources`):** supports `true` or a list of `readme` / `input`, advertising the `resources` capability (`listChanged: true`) and serving `flownet://<name>/readme` (`text/markdown`) and `flownet://<name>/input` (`application/schema+json`) over `resources/list` and `resources/read`. Unknown URIs return JSON-RPC `-32602` (`Resource not found: <uri>`) with `data: { "uri": "<uri>" }`, matching Bun.
 - **Cancellation, progress tokens & malformed JSON:** `notifications/cancelled` aborts in-flight async Cores immediately (`tokio::task::JoinHandle::abort`); sync Cores run on `spawn_blocking` and finish in the background while the cancelled MCP call returns. `_meta.progressToken` is accepted cleanly on tool calls (single-node projects emit no step progress). Invalid UTF-8 bytes in incoming lines are decoded lossily (`U+FFFD`, matching Bun). Malformed JSON lines, JSON-RPC batches, non-`2.0` versions, and invalid JSON-RPC envelopes (missing `jsonrpc`/`method`, non-object `params`, invalid or out-of-`i64`-range `id`) are dropped before reaching `rmcp` without closing the stream, matching Bun. Lines exceeding 16 MiB are discarded with a single stderr notice (and answered with JSON-RPC `-32600` `"Request too large"` whenever a valid top-level `"id"` appears anywhere in the line) so clients fail fast instead of timing out.
-- Known differences vs Bun in MCP stdio mode:
+- Known differences vs Bun in MCP mode:
   - Requires Rust `1.88+` for MCP-enabled projects (`rmcp 3.15.0` MSRV).
   - Windows stdio builds do not redirect `println!` away from stdout.
-  - Only `stdio` transport is supported so far (`--mcp-transport http` is a separate follow-up).
   - Incoming stdio line cap: Rust caps lines at 16 MiB (discards, logs stderr, replies `-32600` `"Request too large"` when a valid top-level `"id"` is seen anywhere in the line, and stays open), whereas Bun's SDK caps at 10 MiB and exits.
+  - Streamable HTTP (`--mcp-transport http`):
+    - `DELETE` with a valid session returns `202` empty body in Rust (`rmcp`) vs `200` in Bun.
+    - Session eviction: `rmcp`'s `LocalSessionManager` keeps sessions alive while a standalone `GET` SSE stream or long tool call is open, whereas Bun evicts after `session_idle` regardless.
+    - `2026-07-28` details: `rmcp` accepts `initialize` with `2026-07-28`, omits Bun's `serverInfo` `_meta`, lists `2024-11-05`..`2026-07-28` in `server/discover` `supportedVersions` (vs Bun `["2026-07-28"]`), and differs in `-32020` `data.mismatch` shape.
+    - `--cli-host ::1` startup URLs print bracketed IPv6 (`http://[::1]:<port>/mcp`) in Rust vs unbracketed (`http://::1:<port>/mcp`) in Bun.
+    - Host/Origin URL normalization: Bun's `new URL()` normalizes non-canonical IP literals (`127.1` → `127.0.0.1`, `[0:0:0:0:0:0:0:1]` → `[::1]`), whereas Rust's `hyper::Uri` does not.
+    - Idle HTTP/1.1 keep-alive connections close at 12 s (`header_read_timeout`; open `GET` SSE streams are unaffected); `rmcp` prepends an SSE priming frame (`id: 0`, `retry: 3000`) and sends 15 s keep-alive comments.
+    - Companion `/<path>/ws` upgrade edge cases: a `Sec-WebSocket-Version: 8` upgrade returns `404` in Rust vs `426` in Bun; an HTTP/1.0 upgrade returns `400` in Rust (matching `--cli-mode websocket`); and an upgrade with WebSocket frame data sent in the same TCP segment returns `400` in Rust vs `101` in Bun.
   - `2024-10-07` is not echoed during `initialize` (`rmcp` negotiates against `2024-11-05`..`2026-07-28`).
   - A request arriving before `initialize` (without `2026-07-28` inline lifecycle metadata) receives an `rmcp` error.
   - Unknown method (`-32601`) error message wording comes from `rmcp` rather than `@modelcontextprotocol/server`.
