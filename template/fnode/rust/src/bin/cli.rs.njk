@@ -7,6 +7,79 @@ use std::io::{self, BufRead};
 const NAME: &str = {{ (atom.doc.name or atom.doc.features.rust.crateName) | dump | safe }};
 const VERSION: &str = {{ atom.doc.features.rust.version | dump | safe }};
 const DESCRIPTION: &str = {{ atom.doc.features.rust.description | dump | safe }};
+{%- if atom.doc.features.rust.validateInput %}
+const INPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.inputSchemaJson | dump | safe }};
+
+fn resolve_local_ref<'a>(root: &'a Value, schema: &'a Value, depth: usize) -> &'a Value {
+    if depth >= 16 {
+        return schema;
+    }
+    if let Some(ref_str) = schema.get("$ref").and_then(Value::as_str) {
+        if let Some(pointer) = ref_str.strip_prefix('#') {
+            if let Some(target) = root.pointer(pointer) {
+                return resolve_local_ref(root, target, depth + 1);
+            }
+        }
+    }
+    schema
+}
+
+/// Apply JSON Schema `default` values to missing object properties (matching Ajv `useDefaults: true`).
+fn apply_defaults(root: &Value, schema: &Value, value: &mut Value, depth: usize) {
+    if depth >= 16 {
+        return;
+    }
+    let resolved = resolve_local_ref(root, schema, 0);
+    if let Some(obj) = value.as_object_mut() {
+        if let Some(props) = resolved.get("properties").and_then(Value::as_object) {
+            for (key, prop_schema) in props {
+                let prop_resolved = resolve_local_ref(root, prop_schema, 0);
+                if !obj.contains_key(key) {
+                    if let Some(def) = prop_resolved.get("default") {
+                        obj.insert(key.clone(), def.clone());
+                    }
+                }
+                if let Some(existing) = obj.get_mut(key) {
+                    apply_defaults(root, prop_resolved, existing, depth + 1);
+                }
+            }
+        }
+    } else if let Some(arr) = value.as_array_mut() {
+        if let Some(items_schema) = resolved.get("items") {
+            if items_schema.is_object() {
+                for item in arr.iter_mut() {
+                    apply_defaults(root, items_schema, item, depth + 1);
+                }
+            }
+        }
+    }
+}
+
+fn validate_input_value(input: &mut Value) -> Result<(), String> {
+    let schema: Value = serde_json::from_str(INPUT_SCHEMA_JSON)
+        .map_err(|e| format!("Invalid input schema: {e}"))?;
+    apply_defaults(&schema, &schema, input, 0);
+    let validator = jsonschema::options()
+        .should_validate_formats(true)
+        .should_ignore_unknown_formats(true)
+        .build(&schema)
+        .map_err(|e| format!("Invalid input schema: {e}"))?;
+    let errors: Vec<_> = validator.iter_errors(input).collect();
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let mut out = String::from("Validation Errors:");
+    for err in errors {
+        let instance_path = err.instance_path().to_string();
+        let schema_path = format!("#{}", err.schema_path());
+        let keyword = err.kind().keyword();
+        out.push_str(&format!(
+            "\n- instancePath: {instance_path}\n  schemaPath: {schema_path}\n  keyword: {keyword}\n  message: {err}"
+        ));
+    }
+    Err(out)
+}
+{%- endif %}
 
 fn schema_type(key: &str) -> Option<&'static str> {
     match key {
@@ -391,7 +464,7 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
 
 #[tokio::main]
 async fn main() {
-    let opts = match parse_cli_args() {
+    let{% if atom.doc.features.rust.validateInput %} mut{% endif %} opts = match parse_cli_args() {
         Ok(o) => o,
         Err(e) => {
             eprintln!("Error: {e}");
@@ -400,14 +473,27 @@ async fn main() {
     };
 
     match opts.cli_mode.as_str() {
-        "default" => match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
+{% if atom.doc.features.rust.validateInput %}        "default" => {
+            if let Err(e) = validate_input_value(&mut opts.input) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
+                Ok(result) => write_output(&result, &opts.stdout_format),
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+{% else %}        "default" => match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
             Ok(result) => write_output(&result, &opts.stdout_format),
             Err(e) => {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
             }
         },
-        "pipeline" => {
+{% endif %}        "pipeline" => {
             let stdin = io::stdin();
             for line in stdin.lock().lines() {
                 let line = match line {
@@ -421,14 +507,18 @@ async fn main() {
                 if trimmed.is_empty() {
                     continue;
                 }
-                let parsed: Value = match serde_json::from_str(trimmed) {
+                let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed: Value = match serde_json::from_str(trimmed) {
                     Ok(v) => v,
                     Err(e) => {
                         eprintln!("Error: Invalid JSON line on stdin: {e}");
                         std::process::exit(1);
                     }
                 };
-                match {{ atom.doc.features.rust.libIdent }}::call(parsed).await {
+{% if atom.doc.features.rust.validateInput %}                if let Err(e) = validate_input_value(&mut parsed) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+{% endif %}                match {{ atom.doc.features.rust.libIdent }}::call(parsed).await {
                     Ok(result) => write_output(&result, "json"),
                     Err(e) => {
                         eprintln!("Error: {e}");
@@ -463,7 +553,7 @@ fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<Value, 
 }
 
 fn main() {
-    let opts = match parse_cli_args() {
+    let{% if atom.doc.features.rust.validateInput %} mut{% endif %} opts = match parse_cli_args() {
         Ok(o) => o,
         Err(e) => {
             eprintln!("Error: {e}");
@@ -472,14 +562,27 @@ fn main() {
     };
 
     match opts.cli_mode.as_str() {
-        "default" => match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
+{% if atom.doc.features.rust.validateInput %}        "default" => {
+            if let Err(e) = validate_input_value(&mut opts.input) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
+                Ok(result) => write_output(&result, &opts.stdout_format),
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+{% else %}        "default" => match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
             Ok(result) => write_output(&result, &opts.stdout_format),
             Err(e) => {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
             }
         },
-        "pipeline" => {
+{% endif %}        "pipeline" => {
             let stdin = io::stdin();
             for line in stdin.lock().lines() {
                 let line = match line {
@@ -493,14 +596,18 @@ fn main() {
                 if trimmed.is_empty() {
                     continue;
                 }
-                let parsed: Value = match serde_json::from_str(trimmed) {
+                let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed: Value = match serde_json::from_str(trimmed) {
                     Ok(v) => v,
                     Err(e) => {
                         eprintln!("Error: Invalid JSON line on stdin: {e}");
                         std::process::exit(1);
                     }
                 };
-                match {{ atom.doc.features.rust.libIdent }}::call(parsed) {
+{% if atom.doc.features.rust.validateInput %}                if let Err(e) = validate_input_value(&mut parsed) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+{% endif %}                match {{ atom.doc.features.rust.libIdent }}::call(parsed) {
                     Ok(result) => write_output(&result, "json"),
                     Err(e) => {
                         eprintln!("Error: {e}");

@@ -156,15 +156,38 @@ function detectAsyncCore(coreFilePath) {
 }
 
 /**
+ * Resolve a local JSON Pointer `#/...` within `rootSchema` (with cycle guard).
+ */
+function resolveLocalRef(rootSchema, schema, seen = new Set()) {
+  if (!schema || typeof schema !== 'object' || typeof schema.$ref !== 'string') return schema;
+  const ref = schema.$ref;
+  if (!ref.startsWith('#/') || seen.has(ref)) return schema;
+  seen.add(ref);
+  let cur = rootSchema;
+  for (const rawSeg of ref.slice(2).split('/')) {
+    const seg = rawSeg.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (cur && typeof cur === 'object' && Object.hasOwn(cur, seg)) {
+      cur = cur[seg];
+    } else {
+      return schema;
+    }
+  }
+  return resolveLocalRef(rootSchema, cur, seen);
+}
+
+/**
  * Flatten JSON Schema `properties` into a lookup list of `(dottedKey, type, itemType)`
  * so the generated Rust CLI parses flag values according to the project's `input:` schema.
+ * Resolves local `#/...` `$ref` pointers.
  */
-function extractInputSchemaFields(schema, prefix = '', out = []) {
-  if (!schema || typeof schema !== 'object') return out;
-  const props = schema.properties;
+function extractInputSchemaFields(schema, prefix = '', out = [], rootSchema = schema) {
+  const resolved = resolveLocalRef(rootSchema, schema);
+  if (!resolved || typeof resolved !== 'object') return out;
+  const props = resolved.properties;
   if (!props || typeof props !== 'object') return out;
 
-  for (const [key, prop] of Object.entries(props)) {
+  for (const [key, rawProp] of Object.entries(props)) {
+    const prop = resolveLocalRef(rootSchema, rawProp);
     if (!prop || typeof prop !== 'object') continue;
     const fullKey = prefix ? `${prefix}.${key}` : key;
     const rawType = Array.isArray(prop.type)
@@ -173,16 +196,17 @@ function extractInputSchemaFields(schema, prefix = '', out = []) {
 
     let itemType = null;
     if (rawType === 'array' && prop.items && typeof prop.items === 'object') {
-      itemType = Array.isArray(prop.items.type)
-        ? prop.items.type.find(t => t !== 'null') || prop.items.type[0]
-        : (prop.items.type || null);
+      const resolvedItems = resolveLocalRef(rootSchema, prop.items);
+      itemType = Array.isArray(resolvedItems?.type)
+        ? resolvedItems.type.find(t => t !== 'null') || resolvedItems.type[0]
+        : (resolvedItems?.type || null);
     }
 
     if (typeof rawType === 'string') {
       out.push({ key: fullKey, type: rawType, itemType });
     }
     if (prop.properties && typeof prop.properties === 'object') {
-      extractInputSchemaFields(prop, fullKey, out);
+      extractInputSchemaFields(prop, fullKey, out, rootSchema);
     }
   }
   return out;
@@ -228,6 +252,8 @@ export default async function initFeaturesRust(apiContext) {
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const inputSchemaFields = extractInputSchemaFields(atom.doc.input);
+  const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
+  const validateInput = features.runtime.validate_input === true && hasInputSchema;
 
   features.rust = {
     crateName,
@@ -239,6 +265,7 @@ export default async function initFeaturesRust(apiContext) {
     edition,
     profile,
     isAsync,
-    inputSchemaFields
+    inputSchemaFields,
+    ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {})
   };
 }

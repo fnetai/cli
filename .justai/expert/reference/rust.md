@@ -168,9 +168,11 @@ The generated binary supports:
 - `--stdout-format json` (compact single-line JSON, unlike Bun which indents it) or `pretty` (default)
 - `-V` / `--version` and `-h` / `--help`
 
-### Typing from `input:` schema
+### Typing and JSON Schema validation from `input:` schema
 
 When `fnode.yml` defines an `input:` JSON Schema, the CLI parses each flag according to its declared property type — for example, a `string` property always stays a string (`--name 007` → `"007"`, `--name true` → `"true"`), and an `integer` property parses directly as `i64`/`u64` without floating-point precision loss. Without an `input:` schema, the raw-string fallback retries all CLI flags as strings at once (so mixed typed structs like `{ name: String, count: i64 }` should declare `input:` to type each field individually). Unexpected positional arguments fail with an error rather than being ignored.
+
+When `features.runtime.validate_input: true` is set (written automatically by `fnode create --runtime rust`; opt-in for existing projects so rebuilds stay backward-compatible), Flownet adds the `jsonschema` crate (Draft 2020-12 / Draft 7, `$ref`/`$defs`, `format`, `pattern`, combinators, etc.) to `.workspace/Cargo.toml`, applies schema `default` values to missing properties (matching Bun's Ajv `useDefaults`), and validates CLI inputs before calling `core::default`. Violations print `Validation Errors:` (`instancePath` / `schemaPath` / `keyword` / `message`) to stderr and exit with code `1`.
 
 ### Pipeline mode (`--cli-mode pipeline`)
 

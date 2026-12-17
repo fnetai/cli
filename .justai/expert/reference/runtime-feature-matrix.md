@@ -43,7 +43,7 @@ queries:
 
 # Runtime × Feature Matrix
 
-Last verified baseline: **2026-12-16 (`3c95ae2`)** (re-verified on every push and pull request by the `runtime x feature matrix` CI job).
+Last verified baseline: **2026-12-17 (`d53c131`)** (re-verified on every push and pull request by the `runtime x feature matrix` CI job).
 
 Flownet treats each runtime (**Bun**, **Rust**, **Python**, and the deprecated **Node** runtime) as an **isolated space**:
 
@@ -60,7 +60,7 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Bun** | Primary JS/TS runtime (reference target for full parity) | 33 | 1 | 2 | 1 | 28 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 19 | 0 | 16 | 2 | 27 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 20 | 0 | 15 | 2 | 27 | 8 |
 | **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 12 | 0 | 22 | 3 | 27 | 7 |
 | **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 22 | 5 | 5 | 5 | 1 | 31 |
 
@@ -84,7 +84,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `input:` schema -> typed CLI flags (`string`/`integer`/`boolean`) | `input-schema-flags` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** @fnet/args keeps --name 007 as string, parses int/bool/dots/repeats · **Rust:** cli.rs types flags from input: schema (string/i64/bool/dots/repeats) · **Py:** index.py parses raw string pairs only; count stays str · **Node:** Generates src/default/input.args.js from input: schema |
-| `input:` JSON Schema keyword validation (`required`, `minimum`, ...) | `input-schema-validation` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Ajv rejects missing required fields and minimum: 1 violations · **Rust:** serde checks struct fields only; JSON Schema keywords like minimum: 1 pass · **Py:** No input schema validation · **Node:** Generates Ajv src/default/validate_input.js |
+| `input:` JSON Schema keyword validation (`required`, `minimum`, ...) | `input-schema-validation` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Ajv (draft 2020-12 + formats) rejects required, minimum, $ref + format violations · **Rust:** jsonschema crate (draft 2020-12/7, $ref, format) + defaults pass; ON in fnode create, opt-in via features.runtime.validate_input: true · **Py:** No input schema validation · **Node:** Generates Ajv src/default/validate_input.js |
 | `output:` JSON Schema carried into build/CLI metadata | `output-schema` | partial *(file)* | no *(file)* | no *(file)* | partial *(file)* | **Bun:** Used for MCP outputSchema & Atom metadata; no default CLI validator · **Rust:** output: ignored in generated lib.rs and cli.rs · **Py:** output: ignored in generated index.py · **Node:** Carried in generated CLI/MCP metadata |
 | `--stdout-format json` (valid JSON on stdout) | `stdout-format-json` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | **yes** *(file)* | **Bun:** Prints valid JSON (indented) on stdout · **Rust:** Prints compact single-line JSON on stdout · **Py:** CLI handles --stdout-format json/pretty without leaking into **kwargs · **Node:** Generated CLI includes --stdout-format handling |
 | `--json '<object>'` CLI input flag | `json-input-flag` | no *(run)* | **yes** *(run)* | no *(run)* | no *(file)* | **Bun:** Reverse parity gap: Bun CLI does not parse --json '<object>' · **Rust:** Merges --json '<object>' with CLI flags · **Py:** Leaks --json into **kwargs · **Node:** Not present in generated CLI |

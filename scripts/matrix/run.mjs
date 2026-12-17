@@ -281,7 +281,12 @@ export const PROBES = {
     ensureRuntimeBuilt(rt, 'core');
     const rMissing = runCmd('fnode', ['cli', '--count', '2']);
     const rMin = runCmd('fnode', ['cli', '--name', 'Ada', '--count', '0', '--stdout-format', 'json']);
-    assert(rMissing.status !== 0 && rMin.status !== 0, `expected both missing-required (${rMissing.status}) and minimum:1 (${rMin.status}) to fail`);
+    const rRefFormatBad = runCmd('fnode', ['cli', '--name', 'Ada', '--email', 'not-an-email', '--stdout-format', 'json']);
+    const rRefFormatOk = runCmd('fnode', ['cli', '--name', 'Ada', '--count', '2', '--email', 'ada@example.com', '--stdout-format', 'json']);
+    assert(rMissing.status !== 0 && rMin.status !== 0, `expected missing-required (${rMissing.status}) and minimum:1 (${rMin.status}) to fail`);
+    assert(rRefFormatBad.status !== 0, `expected $ref + format:email violation to fail (got status=${rRefFormatBad.status})`);
+    assert(`${rMin.stderr}\n${rMin.stdout}`.includes('Validation Errors:'), `expected Validation Errors: shape on stderr/stdout`);
+    assert(rRefFormatOk.status === 0 && JSON.parse(rRefFormatOk.stdout).name === 'Ada', `expected valid $ref + format:email input to succeed: ${rRefFormatOk.stderr || rRefFormatOk.stdout}`);
   },
 
   'output-schema': async (rt) => {
