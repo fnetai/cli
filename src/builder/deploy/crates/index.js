@@ -863,7 +863,7 @@ export default async function deployToCrates({
   const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
 
   // Always verify `cargo package --list` on the staged crate so the exact file manifest is known.
-  const listArgs = ['package', '--list', '--allow-dirty'];
+  const listArgs = ['package', '--list', '--allow-dirty', '--target-dir', sharedTargetDir];
   if (registry) listArgs.push('--registry', registry);
   const listRes = await runCargo(listArgs, { cwd: staged.outDir, env: cargoEnv });
   if (listRes.code !== 0) {
@@ -875,8 +875,80 @@ export default async function deployToCrates({
     .map(line => line.trim())
     .filter(Boolean);
 
-  const publishArgs = ['publish', '--allow-dirty'];
-  if (dryRun) publishArgs.push('--dry-run');
+  const crateFileName = `${staged.crateName}-${staged.version}.crate`;
+  const locateBuiltCrate = () => {
+    const candidates = [
+      path.join(sharedTargetDir, 'package', crateFileName),
+      path.join(staged.outDir, 'target', 'package', crateFileName),
+    ];
+    return candidates.find(p => fs.existsSync(p)) || null;
+  };
+
+  if (dryRun) {
+    // 1. Assemble and verify the `.crate` archive with `cargo package` (guaranteed to emit
+    //    `<target-dir>/package/<name>-<version>.crate` across all Cargo versions, including
+    //    Cargo 1.95+/1.100 where `cargo publish --dry-run` no longer keeps the `.crate` file).
+    const pkgArgs = ['package', '--allow-dirty', '--target-dir', sharedTargetDir];
+    if (noVerify) pkgArgs.push('--no-verify');
+    if (registry) pkgArgs.push('--registry', registry);
+    const pkgRes = await runCargo(pkgArgs, {
+      cwd: staged.outDir,
+      env: cargoEnv,
+      streamStderr: true,
+    });
+    if (pkgRes.code !== 0) {
+      const detail = (pkgRes.stderr || pkgRes.stdout || '').trim();
+      throw new Error(
+        `cargo package failed for '${staged.crateName}' (exit ${pkgRes.code})${detail ? `:\n${detail}` : '.'}`
+      );
+    }
+
+    const builtCratePath = locateBuiltCrate();
+    if (!builtCratePath) {
+      throw new Error(
+        `cargo package succeeded for '${staged.crateName}' but produced no archive '${crateFileName}' under ${path.join(sharedTargetDir, 'package')}.`
+      );
+    }
+
+    const crateArchivePath = path.join(staged.outDir, crateFileName);
+    fs.copyFileSync(builtCratePath, crateArchivePath);
+    const crateArchiveSize = fs.statSync(crateArchivePath).size;
+
+    // 2. Run `cargo publish --dry-run --no-verify` for Cargo's publish-specific metadata/registry checks
+    //    (skipping a redundant second compile since `cargo package` already verified the crate).
+    const pubDryArgs = ['publish', '--dry-run', '--no-verify', '--allow-dirty', '--target-dir', sharedTargetDir];
+    if (registry) pubDryArgs.push('--registry', registry);
+    const pubDryRes = await runCargo(pubDryArgs, {
+      cwd: staged.outDir,
+      env: cargoEnv,
+      streamStderr: true,
+    });
+    if (pubDryRes.code !== 0) {
+      const detail = (pubDryRes.stderr || pubDryRes.stdout || '').trim();
+      throw new Error(
+        `cargo publish --dry-run failed for '${staged.crateName}' (exit ${pubDryRes.code})${detail ? `:\n${detail}` : '.'}`
+      );
+    }
+
+    const fileLines = packagedFiles.map(f => `  - ${f}`).join('\n');
+    console.log(
+      `Dry run: crate ${staged.crateName} ${staged.version} verified (${registry ? `registry ${registry}` : 'crates.io'}).` +
+      `\n  Archive: ${crateArchivePath} (${crateArchiveSize} bytes)` +
+      `\n  Packaged files (${packagedFiles.length}):\n${fileLines}` +
+      `\n  Nothing was uploaded and no version was bumped.`
+    );
+    return {
+      dryRun: true,
+      crateName: staged.crateName,
+      version: staged.version,
+      outDir: staged.outDir,
+      crateArchive: crateArchivePath,
+      crateArchiveSize,
+      packagedFiles,
+    };
+  }
+
+  const publishArgs = ['publish', '--allow-dirty', '--target-dir', sharedTargetDir];
   if (noVerify) publishArgs.push('--no-verify');
   if (registry) publishArgs.push('--registry', registry);
 
@@ -892,37 +964,17 @@ export default async function deployToCrates({
   if (pubRes.code !== 0) {
     const detail = (pubRes.stderr || pubRes.stdout || '').trim();
     throw new Error(
-      `cargo publish${dryRun ? ' --dry-run' : ''} failed for '${staged.crateName}' (exit ${pubRes.code})${detail ? `:\n${detail}` : '.'}`
+      `cargo publish failed for '${staged.crateName}' (exit ${pubRes.code})${detail ? `:\n${detail}` : '.'}`
     );
   }
 
-  // Copy the built .crate archive into the staged directory for inspection.
-  const builtCratePath = path.join(sharedTargetDir, 'package', `${staged.crateName}-${staged.version}.crate`);
+  const builtCratePath = locateBuiltCrate();
   let crateArchivePath = null;
   let crateArchiveSize = null;
-  if (fs.existsSync(builtCratePath)) {
-    crateArchivePath = path.join(staged.outDir, `${staged.crateName}-${staged.version}.crate`);
+  if (builtCratePath) {
+    crateArchivePath = path.join(staged.outDir, crateFileName);
     fs.copyFileSync(builtCratePath, crateArchivePath);
     crateArchiveSize = fs.statSync(crateArchivePath).size;
-  }
-
-  if (dryRun) {
-    const fileLines = packagedFiles.map(f => `  - ${f}`).join('\n');
-    console.log(
-      `Dry run: crate ${staged.crateName} ${staged.version} verified (${registry ? `registry ${registry}` : 'crates.io'}).` +
-      (crateArchivePath ? `\n  Archive: ${crateArchivePath} (${crateArchiveSize} bytes)` : '') +
-      `\n  Packaged files (${packagedFiles.length}):\n${fileLines}` +
-      `\n  Nothing was uploaded and no version was bumped.`
-    );
-    return {
-      dryRun: true,
-      crateName: staged.crateName,
-      version: staged.version,
-      outDir: staged.outDir,
-      crateArchive: crateArchivePath,
-      crateArchiveSize,
-      packagedFiles,
-    };
   }
 
   console.log(

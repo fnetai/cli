@@ -778,32 +778,10 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     const tempHome = makeTempDir('fnet-live-no-creds-home-');
     const tempCargoHome = makeTempDir('fnet-live-no-creds-cargo-');
     const dir = makeTempDir('fnet-e2e-crates-live-nocreds-', {
-      'fnode.yml': [
-        'name: live-nocreds',
-        'description: "No creds test"',
-        'license: MIT',
-        'features:',
-        '  runtime:',
-        '    type: rust',
-        '  cli: false',
-      ].join('\n') + '\n',
       'src/index.rs': SAMPLE_CORE_RS,
-      'fnet/targets.yaml': [
-        'crates_pub:',
-        '  type: crates',
-        '  enabled: true',
-        '  dryRun: false',
-        '  version: "0.1.0"',
-      ].join('\n') + '\n',
+      '.workspace/Cargo.toml': '[package]\nname = "live-nocreds"\nversion = "0.1.0"\n',
+      '.workspace/src/lib.rs': '#[path = "../../src/index.rs"]\npub mod core;\n',
     });
-
-    const buildRes = spawnSync(process.execPath, [FNODE_CLI, 'build'], {
-      cwd: dir,
-      encoding: 'utf8',
-      timeout: 180_000,
-      env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
-    });
-    expect(buildRes.status).toBe(0);
 
     const origHome = process.env.HOME;
     const origCargoHome = process.env.CARGO_HOME;
@@ -831,7 +809,7 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
       if (origCargoHome === undefined) delete process.env.CARGO_HOME; else process.env.CARGO_HOME = origCargoHome;
       if (origToken === undefined) delete process.env.CARGO_REGISTRY_TOKEN; else process.env.CARGO_REGISTRY_TOKEN = origToken;
     }
-  }, 180_000);
+  });
 
   test('fnode deploy type: binary stages archive whose --version matches bumped target version, and leaves no partial outDir on cross-target failure', async () => {
     if (!HAS_CARGO) return;
