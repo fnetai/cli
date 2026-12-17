@@ -25,6 +25,8 @@ t::rust-01::input:
     tag:
       $ref: "#/$defs/Tag"
 t::rust-02::entry: ./src/rust/dynamic.rs
+# Guard: cli.port on a non-server Rust node is ignored (matches main, #274).
+t::rust-02::s::features.cli.port: abc
 t::rust-03::entry: ./src/rust/error.rs
 t::rust-04::entry: ./src/rust/async.rs
 t::rust-05::entry: ./src/rust/deps.rs

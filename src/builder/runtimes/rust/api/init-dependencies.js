@@ -94,6 +94,15 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros'] });
   }
 
+  if (rust.httpEnabled) {
+    const tokioHttpSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'net', 'io-util'] };
+    depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioHttpSpec) : tokioHttpSpec);
+    depMap.set('hyper', { version: '1', features: ['http1', 'server'] });
+    depMap.set('hyper-util', { version: '0.1', features: ['tokio'] });
+    depMap.set('http-body-util', '0.1');
+    depMap.set('socket2', '0.6');
+  }
+
   if (rust.validateInput) {
     depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
     depMap.set('regex', '1');

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { initSecrets } from '../../../common/secrets.js';
+import { normalizeCliServes } from '../../../common/cli-serves.js';
 
 /**
  * Convert an arbitrary project/package name (e.g. `@fnet/my-node`) into a valid Cargo crate name.
@@ -392,8 +393,18 @@ export default async function initFeaturesRust(apiContext) {
 
   const crateName = toCrateName(atom.doc['cargo::name'] || atom.doc.name || atom.id);
   const libIdent = crateName.replace(/-/g, '_');
-  const binName = features.cli.bin || crateName;
+  const explicitCliBin = features.cli.bin;
+  const binName = explicitCliBin || crateName;
   features.cli.bin = binName;
+
+  const httpEnabled = features.cli?.http?.enabled === true;
+  if (httpEnabled) {
+    // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
+    // explicit cli.bin or atom.doc.name so switching runtimes reads the same env vars.
+    normalizeCliServes(features.cli, explicitCliBin || atom.doc.name || crateName);
+  }
+  const rawHttpPath = String(features.cli?.http?.path || atom.doc.name || crateName).replace(/^\/+/, '');
+  const httpPath = `/${rawHttpPath}`;
 
   const edition = String(features.runtime.edition || '2021');
   const profile = context.dev ? 'debug' : (features.runtime.profile || 'release');
@@ -423,6 +434,10 @@ export default async function initFeaturesRust(apiContext) {
     isAsync,
     inputSchemaFields,
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
-    ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {})
+    ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
+    ...(httpEnabled ? { httpEnabled: true, httpPath } : {}),
+    ...(httpEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),
+    ...(httpEnabled && features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
+    ...(httpEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
   };
 }
