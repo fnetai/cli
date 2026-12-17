@@ -4,7 +4,7 @@ description: "Python showcase node for call: bin: cross-runtime composition (fne
 
 input:
   type: object
-  required: [item, qty, subtotal, tax, total]
+  required: [item, qty, subtotal]
   properties:
     item:
       type: string
