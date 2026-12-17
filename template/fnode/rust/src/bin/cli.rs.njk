@@ -1165,16 +1165,37 @@ struct StrictHttp1Stream {
     inner: tokio::net::TcpStream,
     state: Http1ScanState,
     pending_out: std::collections::VecDeque<u8>,
+{%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
+    upgrade_armed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+{%- endif %}
 }
 
 impl StrictHttp1Stream {
+{%- if atom.doc.features.rust.httpServerEnabled or not atom.doc.features.rust.mcpWsEndpointEnabled %}
     fn new(inner: tokio::net::TcpStream) -> Self {
         Self {
             inner,
             state: Http1ScanState::Headers { buf: Vec::new() },
             pending_out: std::collections::VecDeque::new(),
+{%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
+            upgrade_armed: None,
+{%- endif %}
         }
     }
+{%- endif %}
+{%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
+    fn new_for_mcp_ws(
+        inner: tokio::net::TcpStream,
+        upgrade_armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self {
+            inner,
+            state: Http1ScanState::Headers { buf: Vec::new() },
+            pending_out: std::collections::VecDeque::new(),
+            upgrade_armed: Some(upgrade_armed),
+        }
+    }
+{%- endif %}
 
     fn process_bytes(&mut self, mut slice: &[u8]) {
         // Strictly larger than hyper's max_buf_size (16 KiB), so hyper always rejects
@@ -1204,7 +1225,8 @@ impl StrictHttp1Stream {
                         let mut has_cl = false;
                         let mut has_te = false;
 {%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
-                        let mut has_upgrade = false;
+                        let mut has_ws_upgrade = false;
+                        let mut has_conn_upgrade = false;
 {%- endif %}
                         let mut cl_val: Option<u64> = None;
                         let mut cl_bad = false;
@@ -1233,13 +1255,46 @@ impl StrictHttp1Stream {
                                     has_te = true;
 {%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
                                 } else if name.eq_ignore_ascii_case(b"upgrade") {
-                                    has_upgrade = true;
+                                    if std::str::from_utf8(val)
+                                        .ok()
+                                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("websocket"))
+                                    {
+                                        has_ws_upgrade = true;
+                                    }
+                                } else if name.eq_ignore_ascii_case(b"connection") {
+                                    if std::str::from_utf8(val).ok().is_some_and(|s| {
+                                        s.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade"))
+                                    }) {
+                                        has_conn_upgrade = true;
+                                    }
 {%- endif %}
                                 }
                             }
                         }
+{%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
 
-                        if has_cl && has_te {
+                        let pipelined_after_ws_upgrade = if self.upgrade_armed.is_some()
+                            && has_ws_upgrade
+                            && has_conn_upgrade
+                            && !slice[consumed..].is_empty()
+                        {
+                            let req_line = buf[..pos]
+                                .split(|&b| b == b'\n')
+                                .next()
+                                .unwrap_or(&[]);
+                            let req_line = req_line.strip_suffix(b"\r").unwrap_or(req_line);
+                            let mut parts = req_line.split(|&b| b == b' ');
+                            let is_get = parts.next() == Some(b"GET");
+                            let target_path = parts
+                                .next()
+                                .map(|t| t.split(|&b| b == b'?').next().unwrap_or(t));
+                            is_get && target_path == Some(MCP_WS_PATH.as_bytes())
+                        } else {
+                            false
+                        };
+{%- endif %}
+
+                        if has_cl && has_te{% if atom.doc.features.rust.mcpWsEndpointEnabled %} || pipelined_after_ws_upgrade{% endif %} {
                             // Inject an invalid header name right before the terminating CRLF so
                             // hyper answers 400 Bad Request + Connection: close in wire order.
                             self.pending_out.extend(&buf[..end - 2]);
@@ -1251,7 +1306,7 @@ impl StrictHttp1Stream {
 
                         self.pending_out.extend(buf.iter().copied());
                         slice = &slice[consumed..];
-                        self.state = if cl_bad{% if atom.doc.features.rust.mcpWsEndpointEnabled %} || has_upgrade{% endif %} {
+                        self.state = if cl_bad {
                             Http1ScanState::Passthrough
                         } else if has_te {
                             Http1ScanState::ChunkSizeLine { line: Vec::new() }
@@ -1409,7 +1464,27 @@ impl tokio::io::AsyncWrite for StrictHttp1Stream {
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<io::Result<usize>> {
+{%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
+        let this = self.get_mut();
+        if this
+            .upgrade_armed
+            .as_ref()
+            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
+            && buf.starts_with(b"HTTP/1.1 101 ")
+        {
+            if let Http1ScanState::Headers { buf: leftover } =
+                std::mem::replace(&mut this.state, Http1ScanState::Passthrough)
+            {
+                this.pending_out.extend(leftover);
+            }
+            if let Some(flag) = this.upgrade_armed.as_ref() {
+                flag.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+        std::pin::Pin::new(&mut this.inner).poll_write(cx, buf)
+{%- else %}
         std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+{%- endif %}
     }
 
     fn poll_flush(
@@ -3435,7 +3510,7 @@ async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::
 
 const MCP_HTTP_PATH: &str = {{ atom.doc.features.rust.mcpPathLiteral | safe }};
 const MCP_SESSION_IDLE_MS: u64 = {{ atom.doc.features.rust.mcpSessionIdleMs }};
-const MCP_MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
+const MCP_MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 {%- if atom.doc.features.rust.mcpHostLiterals is defined %}
 const MCP_NAMED_HOSTS: Option<&[&str]> = Some(&[{% for h in atom.doc.features.rust.mcpHostLiterals %}{{ h | safe }}, {% endfor %}]);
 {%- else %}
@@ -3484,15 +3559,6 @@ fn mcp_jsonrpc_error_response(
     mcp_box_response(status, Some("application/json"), body)
 }
 
-fn normalize_mcp_host_entry(raw: &str) -> String {
-    let lower = raw.trim().to_ascii_lowercase();
-    if lower.contains(':') && !lower.starts_with('[') && lower.parse::<std::net::Ipv6Addr>().is_ok() {
-        format!("[{lower}]")
-    } else {
-        lower
-    }
-}
-
 fn parse_mcp_host_header(raw: &str) -> Option<String> {
     if raw.is_empty()
         || raw.contains('@')
@@ -3531,16 +3597,35 @@ fn validate_mcp_host_and_origin(
     allowed_origins: Option<&[String]>,
 ) -> Option<hyper::Response<McpBoxBody>> {
     if let Some(allowed) = allowed_hosts {
-        let host_header = headers
-            .get(hyper::header::HOST)
-            .and_then(|v| v.to_str().ok());
-        let Some(raw_host) = host_header.filter(|s| !s.is_empty()) else {
+        let mut host_iter = headers.get_all(hyper::header::HOST).iter();
+        let Some(first_host) = host_iter.next() else {
             return Some(mcp_jsonrpc_error_response(
                 hyper::StatusCode::FORBIDDEN,
                 -32000,
                 "Missing Host header",
             ));
         };
+        if host_iter.next().is_some() {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Invalid Host header: duplicate Host headers",
+            ));
+        }
+        let Ok(raw_host) = first_host.to_str() else {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Invalid Host header",
+            ));
+        };
+        if raw_host.is_empty() {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Missing Host header",
+            ));
+        }
         let Some(hostname) = parse_mcp_host_header(raw_host) else {
             return Some(mcp_jsonrpc_error_response(
                 hyper::StatusCode::FORBIDDEN,
@@ -3593,22 +3678,32 @@ fn validate_mcp_host_and_origin(
     None
 }
 
-fn header_accepts_mcp_post(headers: &hyper::HeaderMap) -> bool {
-    let mut has_json = false;
-    let mut has_sse = false;
+fn header_accepts_media_type(headers: &hyper::HeaderMap, target: &str) -> bool {
     for val in headers.get_all(hyper::header::ACCEPT) {
         if let Ok(s) = val.to_str() {
             for part in s.split(',') {
-                let essence = part.split(';').next().unwrap_or("").trim();
-                if essence.eq_ignore_ascii_case("application/json") {
-                    has_json = true;
-                } else if essence.eq_ignore_ascii_case("text/event-stream") {
-                    has_sse = true;
+                let mut segs = part.split(';');
+                let essence = segs.next().unwrap_or("").trim();
+                if essence.eq_ignore_ascii_case(target) {
+                    let zero_q = segs.any(|p| {
+                        p.split_once('=').is_some_and(|(k, v)| {
+                            k.trim().eq_ignore_ascii_case("q")
+                                && v.trim().parse::<f64>().ok() == Some(0.0)
+                        })
+                    });
+                    if !zero_q {
+                        return true;
+                    }
                 }
             }
         }
     }
-    has_json && has_sse
+    false
+}
+
+fn header_accepts_mcp_post(headers: &hyper::HeaderMap) -> bool {
+    header_accepts_media_type(headers, "application/json")
+        && header_accepts_media_type(headers, "text/event-stream")
 }
 
 fn header_is_json_content_type(headers: &hyper::HeaderMap) -> bool {
@@ -3632,25 +3727,152 @@ async fn collect_mcp_body_limited(
         Ok(collected) => Ok(collected.to_bytes()),
         Err(err) => {
             if err.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
-                Err(mcp_box_response(
+                Err(mcp_jsonrpc_error_response(
                     hyper::StatusCode::PAYLOAD_TOO_LARGE,
-                    Some("text/plain; charset=utf-8"),
-                    "Payload Too Large",
+                    -32000,
+                    "Payload Too Large: Request body must not exceed 4194304 bytes",
                 ))
             } else {
-                Err(mcp_box_response(
+                Err(mcp_jsonrpc_error_response(
                     hyper::StatusCode::BAD_REQUEST,
-                    Some("text/plain; charset=utf-8"),
-                    format!("Bad Request: {err}"),
+                    -32000,
+                    &format!("Bad Request: {err}"),
                 ))
             }
         }
     }
 }
 
+async fn map_rmcp_http_response(
+    mut resp: hyper::Response<McpBoxBody>,
+    req_session_id: Option<&str>,
+) -> hyper::Response<McpBoxBody> {
+    use http_body_util::BodyExt;
+    let status = resp.status();
+    if status.is_success() {
+        if status == hyper::StatusCode::OK {
+            if let Some(sid) = req_session_id {
+                if !resp.headers().contains_key("mcp-session-id") {
+                    if let Ok(hv) = hyper::header::HeaderValue::from_str(sid) {
+                        resp.headers_mut().insert("mcp-session-id", hv);
+                    }
+                }
+            }
+        }
+        return resp;
+    }
+
+    let already_json = resp
+        .headers()
+        .get(hyper::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| {
+            ct.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+        });
+    if already_json {
+        return resp;
+    }
+
+    let allow_header = resp.headers().get(hyper::header::ALLOW).cloned();
+    let Ok(collected) = resp.into_body().collect().await;
+    let raw_text = String::from_utf8_lossy(&collected.to_bytes()).trim().to_string();
+
+    let (out_status, code, message) = match status {
+        hyper::StatusCode::NOT_FOUND => (
+            hyper::StatusCode::NOT_FOUND,
+            -32001,
+            String::from("Session not found"),
+        ),
+        hyper::StatusCode::METHOD_NOT_ALLOWED => (
+            hyper::StatusCode::METHOD_NOT_ALLOWED,
+            -32000,
+            String::from("Method not allowed."),
+        ),
+        hyper::StatusCode::NOT_ACCEPTABLE => (
+            hyper::StatusCode::NOT_ACCEPTABLE,
+            -32000,
+            if raw_text.is_empty() {
+                String::from("Not Acceptable")
+            } else {
+                raw_text
+            },
+        ),
+        hyper::StatusCode::UNSUPPORTED_MEDIA_TYPE => (
+            hyper::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            -32000,
+            if raw_text.is_empty() {
+                String::from("Unsupported Media Type: Content-Type must be application/json")
+            } else {
+                raw_text
+            },
+        ),
+        hyper::StatusCode::PAYLOAD_TOO_LARGE => (
+            hyper::StatusCode::PAYLOAD_TOO_LARGE,
+            -32000,
+            String::from("Payload Too Large: Request body must not exceed 4194304 bytes"),
+        ),
+        hyper::StatusCode::UNPROCESSABLE_ENTITY => (
+            hyper::StatusCode::BAD_REQUEST,
+            -32600,
+            if raw_text.is_empty() {
+                String::from("Invalid Request")
+            } else {
+                raw_text
+            },
+        ),
+        hyper::StatusCode::BAD_REQUEST => {
+            if raw_text.contains("Session ID is required") {
+                (
+                    hyper::StatusCode::BAD_REQUEST,
+                    -32000,
+                    String::from("Bad Request: Server not initialized"),
+                )
+            } else if let Some(ver) = raw_text.strip_prefix("Bad Request: Unsupported MCP-Protocol-Version: ") {
+                (
+                    hyper::StatusCode::BAD_REQUEST,
+                    -32000,
+                    format!("Bad Request: Unsupported protocol version: {ver}"),
+                )
+            } else {
+                (
+                    hyper::StatusCode::BAD_REQUEST,
+                    -32000,
+                    if raw_text.is_empty() {
+                        String::from("Bad Request")
+                    } else {
+                        raw_text
+                    },
+                )
+            }
+        }
+        other => (
+            other,
+            -32000,
+            if raw_text.is_empty() {
+                other.canonical_reason().unwrap_or("Error").to_string()
+            } else {
+                raw_text
+            },
+        ),
+    };
+
+    let mut mapped = mcp_jsonrpc_error_response(out_status, code, &message);
+    if let Some(allow) = allow_header {
+        mapped.headers_mut().insert(hyper::header::ALLOW, allow);
+    }
+    mapped
+}
+
 struct McpHttpState {
     mcp_service: rmcp::transport::streamable_http_server::tower::StreamableHttpService<
         std::sync::Arc<FlownetMcpServer>,
+        rmcp::transport::streamable_http_server::session::local::LocalSessionManager,
+    >,
+    session_manager: std::sync::Arc<
         rmcp::transport::streamable_http_server::session::local::LocalSessionManager,
     >,
     allowed_hosts: Option<Vec<String>>,
@@ -3716,6 +3938,7 @@ async fn handle_mcp_ws_stream(
 
 fn try_upgrade_mcp_ws(
     req: hyper::Request<hyper::body::Incoming>,
+    upgrade_armed: &std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Option<hyper::Response<McpBoxBody>> {
     if req.method() != hyper::Method::GET {
         return None;
@@ -3772,6 +3995,8 @@ fn try_upgrade_mcp_ws(
         }
     });
 
+    upgrade_armed.store(true, std::sync::atomic::Ordering::Release);
+
     use http_body_util::BodyExt;
     let mut builder = hyper::Response::builder()
         .status(hyper::StatusCode::SWITCHING_PROTOCOLS)
@@ -3792,8 +4017,12 @@ fn try_upgrade_mcp_ws(
 async fn handle_mcp_http_request(
     req: hyper::Request<hyper::body::Incoming>,
     state: std::sync::Arc<McpHttpState>,
+{%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
+    upgrade_armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+{%- endif %}
 ) -> Result<hyper::Response<McpBoxBody>, std::convert::Infallible> {
     use http_body_util::BodyExt;
+    use rmcp::transport::streamable_http_server::session::SessionManager;
 
     if state.verbose {
         write_server_log_line(&format!("[MCP] {} {}", req.method(), req.uri().path()));
@@ -3817,59 +4046,182 @@ async fn handle_mcp_http_request(
         return Ok(refused);
     }
 
+    if req.headers().get_all(hyper::header::HOST).iter().count() > 1 {
+        return Ok(hyper::Response::builder()
+            .status(hyper::StatusCode::BAD_REQUEST)
+            .header(hyper::header::CONNECTION, "close")
+            .body(http_body_util::Full::new(hyper::body::Bytes::new()).boxed())
+            .expect("valid HTTP response"));
+    }
+
     let path = req.uri().path();
 
     if path == MCP_HTTP_PATH {
-        if req.method() == hyper::Method::POST
-            && header_accepts_mcp_post(req.headers())
-            && header_is_json_content_type(req.headers())
-        {
+        let req_session_id = req
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+
+        if req.method() == hyper::Method::GET || req.method() == hyper::Method::DELETE {
+            if req.method() == hyper::Method::GET
+                && !header_accepts_media_type(req.headers(), "text/event-stream")
+            {
+                return Ok(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::NOT_ACCEPTABLE,
+                    -32000,
+                    "Not Acceptable: Client must accept text/event-stream",
+                ));
+            }
+            if req_session_id.is_none() {
+                return Ok(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::BAD_REQUEST,
+                    -32000,
+                    "Bad Request: Server not initialized",
+                ));
+            }
+            let is_delete = req.method() == hyper::Method::DELETE;
+            let resp = state.mcp_service.handle(req).await;
+            let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
+            if is_delete && mapped.status().is_success() && state.verbose {
+                if let Some(ref sid) = req_session_id {
+                    write_server_log_line(&format!("[MCP] session closed {sid}"));
+                }
+            }
+            return Ok(mapped);
+        }
+
+        if req.method() == hyper::Method::POST {
+            if !header_accepts_mcp_post(req.headers()) {
+                return Ok(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::NOT_ACCEPTABLE,
+                    -32000,
+                    "Not Acceptable: Client must accept both application/json and text/event-stream",
+                ));
+            }
+            if !header_is_json_content_type(req.headers()) {
+                return Ok(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    -32000,
+                    "Unsupported Media Type: Content-Type must be application/json",
+                ));
+            }
             let (parts, body) = req.into_parts();
             let bytes = match collect_mcp_body_limited(body).await {
                 Ok(b) => b,
                 Err(resp) => return Ok(resp),
             };
-            let first_non_ws = bytes.iter().find(|b| !b.is_ascii_whitespace()).copied();
-            if first_non_ws == Some(b'[') {
-                let Some(session_id) = parts
+            let parsed_json: Value = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(_) => {
+                    return Ok(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::BAD_REQUEST,
+                        -32700,
+                        "Parse error: Invalid JSON",
+                    ));
+                }
+            };
+
+            if let Value::Array(items) = parsed_json {
+                if items.is_empty() {
+                    return Ok(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::BAD_REQUEST,
+                        -32600,
+                        "Bad Request: empty JSON-RPC batch",
+                    ));
+                }
+
+                let header_is_2026 = parts
                     .headers
-                    .get("mcp-session-id")
+                    .get("mcp-protocol-version")
                     .and_then(|v| v.to_str().ok())
-                    .filter(|s| !s.is_empty())
-                    .map(String::from)
-                else {
+                    .is_some_and(|v| v >= "2026-07-28");
+                let body_has_2026 = items.iter().any(|item| {
+                    item.get("params")
+                        .and_then(|p| p.get("_meta"))
+                        .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| v >= "2026-07-28")
+                });
+                if header_is_2026 || body_has_2026 {
+                    return Ok(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::BAD_REQUEST,
+                        -32600,
+                        "Bad Request: batches may not contain 2026-07-28 requests",
+                    ));
+                }
+
+                // Atomic validation: verify every element before dispatching any.
+                let mut serialized_items: Vec<Vec<u8>> = Vec::with_capacity(items.len());
+                let mut has_init = false;
+                for item in &items {
+                    let Ok(item_bytes) = serde_json::to_vec(item) else {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::BAD_REQUEST,
+                            -32600,
+                            "Bad Request: JSON-RPC batch contains an invalid message",
+                        ));
+                    };
+                    if !is_valid_mcp_jsonrpc_line(&item_bytes)
+                        || serde_json::from_slice::<rmcp::model::ClientJsonRpcMessage>(&item_bytes)
+                            .is_err()
+                    {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::BAD_REQUEST,
+                            -32600,
+                            "Bad Request: JSON-RPC batch contains an invalid message",
+                        ));
+                    }
+                    if item.get("method").and_then(Value::as_str) == Some("initialize") {
+                        has_init = true;
+                    }
+                    serialized_items.push(item_bytes);
+                }
+
+                if let Some(ref sid) = req_session_id {
+                    let sid_arc: std::sync::Arc<str> = sid.as_str().into();
+                    if !state.session_manager.has_session(&sid_arc).await.unwrap_or(false) {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::NOT_FOUND,
+                            -32001,
+                            "Session not found",
+                        ));
+                    }
+                    if has_init {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::BAD_REQUEST,
+                            -32600,
+                            "Invalid Request: Server already initialized",
+                        ));
+                    }
+                } else if serialized_items.len() == 1 && has_init {
+                    let single = serialized_items.pop().unwrap();
+                    let rebuilt =
+                        hyper::Request::from_parts(parts, http_body_util::Full::new(hyper::body::Bytes::from(single)));
+                    let resp = state.mcp_service.handle(rebuilt).await;
+                    let mapped = map_rmcp_http_response(resp, None).await;
+                    if mapped.status().is_success() && state.verbose {
+                        if let Some(new_sid) = mapped
+                            .headers()
+                            .get("mcp-session-id")
+                            .and_then(|v| v.to_str().ok())
+                        {
+                            write_server_log_line(&format!("[MCP] session {new_sid}"));
+                        }
+                    }
+                    return Ok(mapped);
+                } else {
                     return Ok(mcp_jsonrpc_error_response(
                         hyper::StatusCode::BAD_REQUEST,
                         -32000,
                         "Bad Request: Server not initialized",
                     ));
-                };
-                let items: Vec<Value> = match serde_json::from_slice(&bytes) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        return Ok(mcp_jsonrpc_error_response(
-                            hyper::StatusCode::BAD_REQUEST,
-                            -32700,
-                            "Parse error: Invalid JSON",
-                        ));
-                    }
-                };
-                if items.is_empty() {
-                    return Ok(mcp_jsonrpc_error_response(
-                        hyper::StatusCode::BAD_REQUEST,
-                        -32600,
-                        "Invalid Request: Empty batch",
-                    ));
                 }
+
+                let session_id = req_session_id.as_deref().unwrap();
                 let mut combined_sse: Vec<u8> = Vec::new();
-                for item in items {
-                    let Ok(item_bytes) = serde_json::to_vec(&item) else {
-                        return Ok(mcp_jsonrpc_error_response(
-                            hyper::StatusCode::BAD_REQUEST,
-                            -32700,
-                            "Parse error",
-                        ));
-                    };
+                for item_bytes in serialized_items {
                     let mut item_req = hyper::Request::builder()
                         .method(parts.method.clone())
                         .uri(parts.uri.clone())
@@ -3883,7 +4235,7 @@ async fn handle_mcp_http_request(
                     let resp = state.mcp_service.handle(item_req).await;
                     let status = resp.status();
                     if !status.is_success() {
-                        return Ok(resp);
+                        return Ok(map_rmcp_http_response(resp, Some(session_id)).await);
                     }
                     if status == hyper::StatusCode::ACCEPTED {
                         continue;
@@ -3903,17 +4255,53 @@ async fn handle_mcp_http_request(
                     .expect("valid SSE response");
                 return Ok(resp);
             }
+
+            // Reject re-initialize on an existing session (matching Bun).
+            if let Some(ref sid) = req_session_id {
+                if parsed_json.get("method").and_then(Value::as_str) == Some("initialize") {
+                    let sid_arc: std::sync::Arc<str> = sid.as_str().into();
+                    if state.session_manager.has_session(&sid_arc).await.unwrap_or(false) {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::BAD_REQUEST,
+                            -32600,
+                            "Invalid Request: Server already initialized",
+                        ));
+                    }
+                }
+            }
+
+            let is_init = parsed_json.get("method").and_then(Value::as_str) == Some("initialize");
             let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
-            return Ok(state.mcp_service.handle(rebuilt).await);
+            let resp = state.mcp_service.handle(rebuilt).await;
+            let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
+            if is_init && req_session_id.is_none() && mapped.status().is_success() && state.verbose {
+                if let Some(new_sid) = mapped
+                    .headers()
+                    .get("mcp-session-id")
+                    .and_then(|v| v.to_str().ok())
+                {
+                    write_server_log_line(&format!("[MCP] session {new_sid}"));
+                }
+            }
+            return Ok(mapped);
         }
-        return Ok(state.mcp_service.handle(req).await);
+
+        let resp = state.mcp_service.handle(req).await;
+        return Ok(map_rmcp_http_response(resp, req_session_id.as_deref()).await);
     }
 {%- if atom.doc.features.rust.mcpHttpEndpointEnabled %}
 
     if path == MCP_HTTP_INPUT_PATH && req.method() == hyper::Method::POST {
-        let bytes = match collect_mcp_body_limited(req.into_body()).await {
-            Ok(b) => b,
-            Err(resp) => return Ok(resp),
+        let bytes = match req.into_body().collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(e) => {
+                let body = serde_json::json!({ "error": e.to_string() }).to_string();
+                return Ok(mcp_box_response(
+                    hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                    Some("application/json"),
+                    body,
+                ));
+            }
         };
         let parsed: Value = match serde_json::from_slice(&bytes) {
             Ok(v) => v,
@@ -3949,7 +4337,7 @@ async fn handle_mcp_http_request(
 {%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
 
     if path == MCP_WS_PATH {
-        if let Some(upgrade_resp) = try_upgrade_mcp_ws(req) {
+        if let Some(upgrade_resp) = try_upgrade_mcp_ws(req, &upgrade_armed) {
             return Ok(upgrade_resp);
         }
     }
@@ -3982,11 +4370,11 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
             String::from("[::1]"),
         ];
         if let Some(named) = MCP_NAMED_HOSTS {
-            list.extend(named.iter().map(|h| normalize_mcp_host_entry(h)));
+            list.extend(named.iter().map(|h| (*h).to_string()));
         }
         Some(list)
     } else {
-        MCP_NAMED_HOSTS.map(|named| named.iter().map(|h| normalize_mcp_host_entry(h)).collect())
+        MCP_NAMED_HOSTS.map(|named| named.iter().map(|h| (*h).to_string()).collect())
     };
     let allowed_origins: Option<Vec<String>> = if is_loopback {
         let mut list = vec![
@@ -3995,17 +4383,18 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
             String::from("[::1]"),
         ];
         if let Some(named) = MCP_NAMED_ORIGINS {
-            list.extend(named.iter().map(|o| normalize_mcp_host_entry(o)));
+            list.extend(named.iter().map(|o| (*o).to_string()));
         }
         Some(list)
     } else {
-        MCP_NAMED_ORIGINS.map(|named| named.iter().map(|o| normalize_mcp_host_entry(o)).collect())
+        MCP_NAMED_ORIGINS.map(|named| named.iter().map(|o| (*o).to_string()).collect())
     };
 
     let mut session_manager =
         rmcp::transport::streamable_http_server::session::local::LocalSessionManager::default();
     session_manager.session_config.keep_alive =
         Some(std::time::Duration::from_millis(MCP_SESSION_IDLE_MS));
+    let session_manager = std::sync::Arc::new(session_manager);
 
     let mcp_config = rmcp::transport::streamable_http_server::tower::StreamableHttpServerConfig::default()
         .disable_allowed_hosts()
@@ -4017,7 +4406,7 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
     let factory_server = std::sync::Arc::clone(&server);
     let mcp_service = rmcp::transport::streamable_http_server::tower::StreamableHttpService::new(
         move || Ok(std::sync::Arc::clone(&factory_server)),
-        std::sync::Arc::new(session_manager),
+        std::sync::Arc::clone(&session_manager),
         mcp_config,
     );
 
@@ -4049,6 +4438,7 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
 
     let state = std::sync::Arc::new(McpHttpState {
         mcp_service,
+        session_manager,
         allowed_hosts,
         allowed_origins,
         verbose,
@@ -4059,7 +4449,16 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
             Ok((stream, _)) => {
                 let state = std::sync::Arc::clone(&state);
                 tokio::spawn(async move {
+{%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
+                    let upgrade_armed =
+                        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new_for_mcp_ws(
+                        stream,
+                        std::sync::Arc::clone(&upgrade_armed),
+                    ));
+{%- else %}
                     let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new(stream));
+{%- endif %}
                     let conn = hyper::server::conn::http1::Builder::new()
                         .keep_alive(true)
                         .max_buf_size(16 * 1024)
@@ -4068,7 +4467,13 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
                         .serve_connection(
                             io,
                             hyper::service::service_fn(move |req| {
-                                handle_mcp_http_request(req, std::sync::Arc::clone(&state))
+                                handle_mcp_http_request(
+                                    req,
+                                    std::sync::Arc::clone(&state),
+{%- if atom.doc.features.rust.mcpWsEndpointEnabled %}
+                                    std::sync::Arc::clone(&upgrade_armed),
+{%- endif %}
+                                )
                             }),
                         );
 {%- if atom.doc.features.rust.mcpWsEndpointEnabled %}

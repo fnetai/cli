@@ -304,6 +304,50 @@ commands:
       - fnode build --ftag rust-05 --dev
       - fnode cli --text flownet --stdout-format json
 
+  rust-mcp-http:
+    description: Rust MCP Streamable HTTP server with companion /input and /ws endpoints
+    usage: frun rust-mcp-http
+    steps:
+      - fnode build --ftag rust-mcp-http --dev
+      - >-
+        bun -e '
+        const srv = Bun.spawn(["fnode", "cli", "--cli-mode", "mcp", "--mcp-transport", "http", "--cli-port", "0"], { stdout: "pipe", stderr: "pipe" });
+        const reader = srv.stdout.getReader();
+        const dec = new TextDecoder();
+        let out = "", port = null;
+        while (!port) {
+          const { value, done } = await reader.read();
+          if (done) throw new Error("server exited early: " + out);
+          out += dec.decode(value, { stream: true });
+          const m = out.match(/Listening on [^:\s]+:(\d+)/);
+          if (m) port = Number(m[1]);
+        }
+        try {
+          const url = `http://127.0.0.1:${port}/custom-mcp`;
+          const init = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "frun", version: "1.0" } } }),
+          });
+          const sid = init.headers.get("mcp-session-id");
+          if (init.status !== 200 || !sid) throw new Error(`init failed: ${init.status}`);
+          await init.text();
+          const call = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-session-id": sid },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "fnode-reference", arguments: { name: "Ada" } } }),
+          });
+          const body = await call.text();
+          if (call.status !== 200 || !body.includes("Ada")) throw new Error(`call failed: ${call.status} ${body}`);
+          const del = await fetch(url, { method: "DELETE", headers: { "mcp-session-id": sid } });
+          if (del.status !== 200 && del.status !== 202) throw new Error(`delete failed: ${del.status}`);
+          console.log("rust-mcp-http OK on port", port);
+        } finally {
+          srv.kill("SIGTERM");
+          await srv.exited;
+        }
+        '
+
   rust:
     description: Run all Rust reference node examples
     usage: frun rust

@@ -652,6 +652,61 @@ export const PROBES = {
       const facts = callFail?._meta?.['ai.flownet/error'];
       assert(facts?.name === 'item.unknown' && facts?.code === 'NOT_ON_MENU' && facts?.status === 404, `MCP Rust FlowError _meta mismatch: ${JSON.stringify(callFail)}`);
     }
+
+    // Streamable HTTP transport (`--mcp-transport http`): initialize -> tools/call -> DELETE -> 404
+    const port = allocPort();
+    const parseSse = (txt) => txt
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trim())
+      .filter(Boolean)
+      .map((s) => JSON.parse(s));
+    await withCliServer(['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
+      probeUrl: `http://127.0.0.1:${port}/mcp`,
+      testFn: async () => {
+        const url = `http://127.0.0.1:${port}/mcp`;
+        const initResp = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0', id: 1, method: 'initialize',
+            params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'matrix', version: '1.0' } },
+          }),
+        });
+        const initText = await initResp.text();
+        assert(initResp.status === 200, `MCP HTTP initialize failed (${initResp.status}): ${initText}`);
+        const sid = initResp.headers.get('mcp-session-id');
+        assert(sid, 'MCP HTTP initialize missing Mcp-Session-Id header');
+
+        const notifResp = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': sid },
+          body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+        });
+        assert(notifResp.status === 202, `MCP HTTP notifications/initialized expected 202, got ${notifResp.status}`);
+
+        const callResp = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': sid },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'fnode-reference', arguments: { name: 'McpHttpAda' } } }),
+        });
+        const callText = await callResp.text();
+        assert(callResp.status === 200, `MCP HTTP tools/call failed (${callResp.status}): ${callText}`);
+        const callMsgs = parseSse(callText);
+        assert(JSON.stringify(callMsgs).includes('McpHttpAda'), `MCP HTTP tools/call reply missing McpHttpAda: ${callText}`);
+
+        const delResp = await fetch(url, { method: 'DELETE', headers: { 'mcp-session-id': sid } });
+        assert(delResp.status === 200 || delResp.status === 202, `MCP HTTP DELETE expected 200/202, got ${delResp.status}`);
+
+        const afterDel = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': sid },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }),
+        });
+        const afterDelBody = await afterDel.text();
+        assert(afterDel.status === 404 && JSON.parse(afterDelBody).error?.code === -32001, `MCP HTTP post-DELETE expected 404 -32001, got ${afterDel.status}: ${afterDelBody}`);
+      },
+    });
   },
 
   'mcp-resources': async (rt, { level }) => {

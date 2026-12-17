@@ -174,7 +174,7 @@ features:
       enabled: true
       resources: true
       path: custom-mcp
-      hosts: [proxy.example.com]
+      hosts: [proxy.example.com, CaseHost.Example]
       origins: [app.example.com, "moz-extension://*"]
       session_idle: 2
       http: true
@@ -183,8 +183,12 @@ features:
       'readme.md': `# mcp-http-demo\n\nStreamable HTTP test node.\n`,
       'src/index.rs': `use crate::FlowError;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static CALL_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn default(input: Value) -> Result<Value, FlowError> {
+    let calls = CALL_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
     if input.get("fail").and_then(Value::as_bool) == Some(true) {
         return Err(FlowError::new("No matcha left")
             .with_name("item.unknown")
@@ -192,7 +196,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
             .with_status(404));
     }
     let name = input.get("name").and_then(Value::as_str).unwrap_or("world");
-    Ok(json!({ "hello": name }))
+    Ok(json!({ "hello": name, "calls": calls, "len": name.len() }))
 }
 `,
     });
@@ -246,15 +250,34 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       });
       expect(notifResp.status).toBe(202);
 
-      // Query string on MCP path works (matching Bun url.pathname === mcpEndpoint)
+      // Query string on MCP path works (matching Bun url.pathname === mcpEndpoint) and echoes mcp-session-id header
       const callResp = await fetch(`${mcpUrl}?foo=1`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Mcp-Session-Id': sid },
         body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mcp-http-demo', arguments: { name: 'HttpAda' } } }),
       });
       expect(callResp.status).toBe(200);
+      expect(callResp.headers.get('mcp-session-id')).toBe(sid);
       const callMsgs = parseSseDataMessages(await callResp.text());
-      expect(JSON.parse(callMsgs[0].result.content[0].text)).toEqual({ hello: 'HttpAda' });
+      const callData = JSON.parse(callMsgs[0].result.content[0].text);
+      expect(callData.hello).toBe('HttpAda');
+
+      // Re-initialize on existing session -> 400 JSON-RPC -32600 (matching Bun)
+      const reInitResp = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Mcp-Session-Id': sid },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 201, method: 'initialize',
+          params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+        }),
+      });
+      expect(reInitResp.status).toBe(400);
+      const reInitJson = await reInitResp.json();
+      expect(reInitJson).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32600, message: 'Invalid Request: Server already initialized' },
+        id: null,
+      });
 
       // FlowError _meta over Streamable HTTP
       const failResp = await fetch(mcpUrl, {
@@ -280,9 +303,93 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       });
       expect(batchResp.status).toBe(200);
       expect(batchResp.headers.get('content-type')).toContain('text/event-stream');
+      expect(batchResp.headers.get('mcp-session-id')).toBe(sid);
       const batchMsgs = parseSseDataMessages(await batchResp.text());
       expect(batchMsgs.find((m) => m.id === 10)?.result).toEqual({});
-      expect(JSON.parse(batchMsgs.find((m) => m.id === 11)?.result?.content?.[0]?.text)).toEqual({ hello: 'BatchAda' });
+      const batchCallData = JSON.parse(batchMsgs.find((m) => m.id === 11)?.result?.content?.[0]?.text);
+      expect(batchCallData.hello).toBe('BatchAda');
+      const callsBeforeBadBatch = batchCallData.calls;
+
+      // Atomic batch validation: [valid tools/call, invalid element] rejects entire batch with 400 -32600 and runs NOTHING
+      const atomicBadBatch = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Mcp-Session-Id': sid },
+        body: JSON.stringify([
+          { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'mcp-http-demo', arguments: { name: 'MustNotRun' } } },
+          { foo: 'bar' },
+        ]),
+      });
+      expect(atomicBadBatch.status).toBe(400);
+      expect(await atomicBadBatch.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32600, message: 'Bad Request: JSON-RPC batch contains an invalid message' },
+        id: null,
+      });
+
+      // Verify Core was NOT executed by the rejected batch
+      const verifyCountResp = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Mcp-Session-Id': sid },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'mcp-http-demo', arguments: { name: 'AfterBadBatch' } } }),
+      });
+      expect(verifyCountResp.status).toBe(200);
+      const verifyMsgs = parseSseDataMessages(await verifyCountResp.text());
+      expect(JSON.parse(verifyMsgs[0].result.content[0].text).calls).toBe(callsBeforeBadBatch + 1);
+
+      // Empty batch [] -> 400 -32600
+      const emptyBatch = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Mcp-Session-Id': sid },
+        body: '[]',
+      });
+      expect(emptyBatch.status).toBe(400);
+      expect(await emptyBatch.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32600, message: 'Bad Request: empty JSON-RPC batch' },
+        id: null,
+      });
+
+      // Batch containing initialize on existing session -> 400 -32600
+      const reInitBatch = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Mcp-Session-Id': sid },
+        body: JSON.stringify([
+          { jsonrpc: '2.0', id: 14, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'b', version: '1.0' } } },
+        ]),
+      });
+      expect(reInitBatch.status).toBe(400);
+      expect((await reInitBatch.json()).error).toEqual({ code: -32600, message: 'Invalid Request: Server already initialized' });
+
+      // [initialize] batch without session opens a new session (200 + Mcp-Session-Id)
+      const initBatchResp = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' },
+        body: JSON.stringify([
+          { jsonrpc: '2.0', id: 15, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'binit', version: '1.0' } } },
+        ]),
+      });
+      expect(initBatchResp.status).toBe(200);
+      const batchSid = initBatchResp.headers.get('mcp-session-id');
+      expect(batchSid).toBeTruthy();
+      const initBatchMsgs = parseSseDataMessages(await initBatchResp.text());
+      expect(initBatchMsgs.find((m) => m.id === 15)?.result?.protocolVersion).toBe('2025-06-18');
+      await fetch(mcpUrl, { method: 'DELETE', headers: { 'Mcp-Session-Id': batchSid } });
+
+      // 2026-07-28 batch -> 400 -32600
+      const batch26 = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json, text/event-stream',
+          'MCP-Protocol-Version': '2026-07-28',
+        },
+        body: JSON.stringify([{ jsonrpc: '2.0', id: 16, method: 'ping' }]),
+      });
+      expect(batch26.status).toBe(400);
+      expect((await batch26.json()).error).toEqual({
+        code: -32600,
+        message: 'Bad Request: batches may not contain 2026-07-28 requests',
+      });
 
       const notifBatch = await fetch(mcpUrl, {
         method: 'POST',
@@ -297,14 +404,20 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'ping' }]),
       });
       expect(batchNoSid.status).toBe(400);
+      expect((await batchNoSid.json()).error).toEqual({ code: -32000, message: 'Bad Request: Server not initialized' });
 
-      // Bad session id -> 404; missing session id -> 400
+      // Bad session id -> 404 JSON-RPC -32001; missing session id -> 400 JSON-RPC -32000; bad protocol version -> 400 -32000
       const badSidPost = await fetch(mcpUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Mcp-Session-Id': 'unknown-sid' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: {} }),
       });
       expect(badSidPost.status).toBe(404);
+      expect(await badSidPost.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32001, message: 'Session not found' },
+        id: null,
+      });
 
       const noSidPost = await fetch(mcpUrl, {
         method: 'POST',
@@ -312,20 +425,72 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/list', params: {} }),
       });
       expect(noSidPost.status).toBe(400);
+      expect(await noSidPost.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Bad Request: Server not initialized' },
+        id: null,
+      });
+
+      const badProtoPost = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json, text/event-stream',
+          'Mcp-Session-Id': sid,
+          'MCP-Protocol-Version': '1999-01-01',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 55, method: 'tools/list', params: {} }),
+      });
+      expect(badProtoPost.status).toBe(400);
+      const badProtoJson = await badProtoPost.json();
+      expect(badProtoJson.jsonrpc).toBe('2.0');
+      expect(badProtoJson.error.code).toBe(-32000);
+      expect(badProtoJson.error.message).toContain('Unsupported protocol version: 1999-01-01');
+      expect(badProtoJson.id).toBeNull();
+
+      // Invalid JSON -> 400 JSON-RPC -32700 Parse error
+      const invalidJsonPost = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Mcp-Session-Id': sid },
+        body: '{not-valid-json',
+      });
+      expect(invalidJsonPost.status).toBe(400);
+      expect(await invalidJsonPost.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32700, message: 'Parse error: Invalid JSON' },
+        id: null,
+      });
 
       const badSidGet = await fetch(mcpUrl, {
         method: 'GET',
         headers: { 'Accept': 'text/event-stream', 'Mcp-Session-Id': 'unknown-sid' },
       });
       expect(badSidGet.status).toBe(404);
+      expect((await badSidGet.json()).error).toEqual({ code: -32001, message: 'Session not found' });
 
       const noSidGet = await fetch(mcpUrl, {
         method: 'GET',
         headers: { 'Accept': 'text/event-stream' },
       });
       expect(noSidGet.status).toBe(400);
+      expect((await noSidGet.json()).error).toEqual({ code: -32000, message: 'Bad Request: Server not initialized' });
 
-      // DELETE ends session -> subsequent POST gets 404
+      // GET / DELETE with MCP-Protocol-Version: 2026-07-28 and no session -> 400 -32000 (matching Bun)
+      const get26NoSid = await fetch(mcpUrl, {
+        method: 'GET',
+        headers: { 'Accept': 'text/event-stream', 'MCP-Protocol-Version': '2026-07-28' },
+      });
+      expect(get26NoSid.status).toBe(400);
+      expect((await get26NoSid.json()).error).toEqual({ code: -32000, message: 'Bad Request: Server not initialized' });
+
+      const del26NoSid = await fetch(mcpUrl, {
+        method: 'DELETE',
+        headers: { 'MCP-Protocol-Version': '2026-07-28' },
+      });
+      expect(del26NoSid.status).toBe(400);
+      expect((await del26NoSid.json()).error).toEqual({ code: -32000, message: 'Bad Request: Server not initialized' });
+
+      // DELETE ends session -> subsequent POST gets 404 -32001
       const delResp = await fetch(mcpUrl, { method: 'DELETE', headers: { 'Mcp-Session-Id': sid } });
       expect([200, 202]).toContain(delResp.status);
       const afterDel = await fetch(mcpUrl, {
@@ -334,6 +499,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         body: JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/list', params: {} }),
       });
       expect(afterDel.status).toBe(404);
+      expect((await afterDel.json()).error).toEqual({ code: -32001, message: 'Session not found' });
 
       // 2. 2026-07-28 stateless discover & tools/call
       const meta26 = {
@@ -373,14 +539,18 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       });
       expect(call26Resp.status).toBe(200);
       const call26Json = await call26Resp.json();
-      expect(JSON.parse(call26Json.result.content[0].text)).toEqual({ hello: 'Stateless26' });
+      expect(JSON.parse(call26Json.result.content[0].text).hello).toBe('Stateless26');
 
-      // 3. Accept / Content-Type / OPTIONS 405 / 404
+      // 3. Accept / Content-Type / OPTIONS 405 / 404 / 413 body cap (4 MiB on MCP, uncapped on /input)
       for (const acc of ['application/json', 'text/event-stream', '*/*', null]) {
         const hdrs = { 'Content-Type': 'application/json' };
         if (acc) hdrs['Accept'] = acc;
         const r = await fetch(mcpUrl, { method: 'POST', headers: hdrs, body: '{}' });
         expect(r.status).toBe(406);
+        const j = await r.json();
+        expect(j.jsonrpc).toBe('2.0');
+        expect(j.error.code).toBe(-32000);
+        expect(j.id).toBeNull();
       }
       const badCt = await fetch(mcpUrl, {
         method: 'POST',
@@ -388,11 +558,48 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         body: '{}',
       });
       expect(badCt.status).toBe(415);
+      expect(await badCt.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Unsupported Media Type: Content-Type must be application/json' },
+        id: null,
+      });
 
       const optResp = await fetch(mcpUrl, { method: 'OPTIONS', headers: { 'Origin': 'http://localhost:3000' } });
       expect(optResp.status).toBe(405);
       expect(optResp.headers.get('allow')).toBe('GET, POST, DELETE');
       expect(optResp.headers.get('access-control-allow-origin')).toBeNull();
+      expect(await optResp.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Method not allowed.' },
+        id: null,
+      });
+
+      // > 4 MiB on MCP endpoint -> 413 JSON-RPC -32000 (matching Bun)
+      const over4MiB = JSON.stringify({
+        jsonrpc: '2.0', id: 99, method: 'tools/call',
+        params: { name: 'mcp-http-demo', arguments: { name: 'x'.repeat(4 * 1024 * 1024 + 128) } },
+      });
+      const tooBigMcp = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' },
+        body: over4MiB,
+      });
+      expect(tooBigMcp.status).toBe(413);
+      expect(await tooBigMcp.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Payload Too Large: Request body must not exceed 4194304 bytes' },
+        id: null,
+      });
+
+      // > 4 MiB on /<path>/input is allowed (uncapped, matching Bun)
+      const bigInputName = 'y'.repeat(4 * 1024 * 1024 + 128);
+      const bigInputResp = await fetch(inputUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: bigInputName }),
+      });
+      expect(bigInputResp.status).toBe(200);
+      expect((await bigInputResp.json()).len).toBe(bigInputName.length);
 
       const notFound = await fetch(`${baseUrl}/wrong`, { method: 'POST' });
       expect(notFound.status).toBe(404);
@@ -420,13 +627,29 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       expect(nullOrigin.status).toBe(403);
       expect((await nullOrigin.json()).error.message).toContain('Invalid Origin header: null');
 
+      // Duplicate Host headers -> 403 JSON-RPC -32000 (matching Bun)
+      const dupHostRaw = await rawHttp(
+        port,
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nHost: evil.com\r\nContent-Type: application/json\r\nContent-Length: 14\r\nConnection: close\r\n\r\n{"name":"Dup"}`,
+      );
+      expect(dupHostRaw).toContain('HTTP/1.1 403 Forbidden');
+      expect(dupHostRaw).toContain('duplicate Host headers');
+
+      // Case-sensitive configured cli.mcp.hosts (CaseHost.Example does NOT match lowercased hostname)
+      const caseHostRaw = await rawHttp(
+        port,
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: casehost.example:${port}\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{"name":"Case"}`,
+      );
+      expect(caseHostRaw).toContain('HTTP/1.1 403 Forbidden');
+      expect(caseHostRaw).toContain('Invalid Host: casehost.example');
+
       // Allowed custom Host (proxy.example.com) and custom Origins (app.example.com, moz-extension://*)
       const okProxyRaw = await rawHttp(
         port,
         `POST /custom-mcp/input HTTP/1.1\r\nHost: proxy.example.com:${port}\r\nOrigin: https://app.example.com:8443\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{"name":"Prox"}`,
       );
       expect(okProxyRaw).toContain('HTTP/1.1 200 OK');
-      expect(okProxyRaw).toContain('{"hello":"Prox"}');
+      expect(okProxyRaw).toContain('"hello":"Prox"');
 
       const okExtOrigin = await fetch(inputUrl, {
         method: 'POST',
@@ -434,7 +657,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         body: JSON.stringify({ name: 'ExtAda' }),
       });
       expect(okExtOrigin.status).toBe(200);
-      expect(await okExtOrigin.json()).toEqual({ hello: 'ExtAda' });
+      expect((await okExtOrigin.json()).hello).toBe('ExtAda');
 
       // 5. Companion /<path>/input error & non-POST 404
       const inputErr = await fetch(inputUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Ada', fail: true }) });
@@ -456,7 +679,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
           if (replies.length === 2) {
             clearTimeout(timer);
             ws.close();
-            expect(replies).toContainEqual({ hello: 'WsAda' });
+            expect(replies.some((r) => r.hello === 'WsAda')).toBe(true);
             expect(replies.some((r) => typeof r.error === 'string' && r.error.includes('No matcha left'))).toBe(true);
             resolve();
           }
@@ -464,12 +687,49 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         ws.onerror = (e) => { clearTimeout(timer); reject(e); };
       });
 
-      // 7. Shared HTTP hardening: CL+TE smuggling (400), >16 KiB header (431), HTTP/1.1 missing Host (400)
+      // 7. Shared HTTP hardening & StrictHttp1Stream Upgrade-bypass regression tests
       const smuggle = await rawHttp(
         port,
         `POST /custom-mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n`,
       );
       expect(smuggle).toContain('HTTP/1.1 400');
+
+      // Security repro #1: Upgrade: foo on GET /other + pipelined CL+TE MUST still reject second request with 400
+      const upgBypass1 = await rawHttp(
+        port,
+        `GET /other HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: foo\r\n\r\n` +
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 13\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nd\r\n{"name":"ok"}\r\n0\r\n\r\n`,
+      );
+      expect(upgBypass1).toContain('HTTP/1.1 400');
+      expect(upgBypass1).not.toContain('"hello":"ok"');
+
+      // Security repro #2: POST /custom-mcp/input with Upgrade: websocket + pipelined CL+TE MUST still reject with 400
+      const upgBypass2 = await rawHttp(
+        port,
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n{"name":"one"}` +
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 13\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nd\r\n{"name":"sm"}\r\n0\r\n\r\n`,
+      );
+      expect(upgBypass2).toContain('HTTP/1.1 400');
+      expect(upgBypass2).not.toContain('"hello":"sm"');
+
+      // Security repro #3: GET /custom-mcp with Upgrade: h2c + pipelined CL+TE MUST still reject with 400
+      const upgBypass3 = await rawHttp(
+        port,
+        `GET /custom-mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: h2c\r\n\r\n` +
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 13\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nd\r\n{"name":"h2"}\r\n0\r\n\r\n`,
+      );
+      expect(upgBypass3).toContain('HTTP/1.1 400');
+      expect(upgBypass3).not.toContain('"hello":"h2"');
+
+      // Security repro #4: Pipelined request after GET /custom-mcp/ws upgrade MUST be rejected with 400 + close
+      const upgBypass4 = await rawHttp(
+        port,
+        `GET /custom-mcp/ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n` +
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 14\r\nConnection: close\r\n\r\n{"name":"pip"}`,
+      );
+      expect(upgBypass4).toContain('HTTP/1.1 400');
+      expect(upgBypass4).not.toContain('HTTP/1.1 101');
+      expect(upgBypass4).not.toContain('"hello":"pip"');
 
       const hugeHdr = await rawHttp(
         port,
@@ -499,9 +759,13 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         body: JSON.stringify({ jsonrpc: '2.0', id: 51, method: 'tools/list', params: {} }),
       });
       expect(evicted.status).toBe(404);
+      expect((await evicted.json()).error).toEqual({ code: -32001, message: 'Session not found' });
 
-      // Verbose log recorded requests
-      expect(srv.getLogs().stdout).toContain('[MCP] POST /custom-mcp');
+      // Verbose log recorded requests AND session open/close lifecycle
+      const finalLogs = srv.getLogs().stdout;
+      expect(finalLogs).toContain('[MCP] POST /custom-mcp');
+      expect(finalLogs).toContain(`[MCP] session ${sid}`);
+      expect(finalLogs).toContain(`[MCP] session closed ${sid}`);
     } finally {
       await srv.stop();
     }
@@ -634,6 +898,108 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
       expect(JSON.parse(aliveMsgs[0].result.content[0].text)).toEqual({ async_hello: 'StillUp' });
     } finally {
       await srv.stop();
+    }
+  }, 240_000);
+
+  test('combined http + webhook + mcp.ws build: Upgrade+CL+TE rejected on http & webhook, bare ::1 in cli.mcp.hosts does not match [::1]', async () => {
+    const dir = makeTempDir('fnet-rust-mcp-combined-sec-', {
+      'fnode.yml': `name: combined-sec
+features:
+  s::runtime.type: rust
+  cli:
+    http:
+      enabled: true
+    webhook:
+      enabled: true
+    mcp:
+      enabled: true
+      hosts: ["::1"]
+      ws: true
+`,
+      'src/index.rs': `use serde_json::{json, Value};
+
+pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(json!({ "ok": input }))
+}
+`,
+    });
+    const build = runFnode(dir, ['build', '--dev']);
+    if (build.status !== 0) {
+      throw new Error(`Combined build failed:\n${build.stdout}\n${build.stderr}`);
+    }
+    const bin = path.join(dir, '.workspace', '.bin', `combined-sec${EXE_EXT}`);
+
+    const startGenericServer = async (args, portRegex) => {
+      const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      let exited = false;
+      const exitPromise = new Promise((resolve) => child.once('exit', () => { exited = true; resolve(); }));
+      const port = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timed out starting ${args.join(' ')}: ${stdout} ${stderr}`)), 8000);
+        child.stdout.on('data', (d) => {
+          stdout += d.toString('utf8');
+          const m = stdout.match(portRegex);
+          if (m) { clearTimeout(timer); resolve(Number(m[1])); }
+        });
+        child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+        child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`Exited early (${code}): ${stderr || stdout}`)); });
+      });
+      return {
+        port,
+        stop: async () => {
+          if (!exited) child.kill('SIGTERM');
+          await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 2000))]);
+          if (!exited) { child.kill('SIGKILL'); await exitPromise; }
+        },
+      };
+    };
+
+    // 1. --cli-mode http MUST still reject pipelined CL+TE after Upgrade: foo
+    const httpSrv = await startGenericServer(
+      ['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'],
+      /HTTP server started on port (\d+)/,
+    );
+    try {
+      const res = await rawHttp(
+        httpSrv.port,
+        `GET /other HTTP/1.1\r\nHost: 127.0.0.1:${httpSrv.port}\r\nUpgrade: foo\r\n\r\n` +
+        `POST /combined-sec HTTP/1.1\r\nHost: 127.0.0.1:${httpSrv.port}\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\na\r\n{"a":"sm"}\r\n0\r\n\r\n`,
+      );
+      expect(res).toContain('HTTP/1.1 400');
+      expect(res).not.toContain('"sm"');
+    } finally {
+      await httpSrv.stop();
+    }
+
+    // 2. --cli-mode webhook MUST still reject pipelined CL+TE after Upgrade: foo
+    const hookSrv = await startGenericServer(
+      ['--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', '0'],
+      /Webhook server started on port (\d+)/,
+    );
+    try {
+      const res = await rawHttp(
+        hookSrv.port,
+        `GET /other HTTP/1.1\r\nHost: 127.0.0.1:${hookSrv.port}\r\nUpgrade: foo\r\n\r\n` +
+        `POST /webhook HTTP/1.1\r\nHost: 127.0.0.1:${hookSrv.port}\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\na\r\n{"a":"sm"}\r\n0\r\n\r\n`,
+      );
+      expect(res).toContain('HTTP/1.1 400');
+      expect(res).not.toContain('"sm"');
+    } finally {
+      await hookSrv.stop();
+    }
+
+    // 3. --cli-mode mcp on non-loopback 0.0.0.0 with cli.mcp.hosts: ["::1"] MUST NOT allow Host: [::1] (matches Bun)
+    const mcpSrv = await startMcpHttpServer(bin, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '0.0.0.0', '--cli-port', '0']);
+    try {
+      const res = await rawHttp(
+        mcpSrv.port,
+        `POST /mcp HTTP/1.1\r\nHost: [::1]:${mcpSrv.port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+      );
+      expect(res).toContain('HTTP/1.1 403 Forbidden');
+      expect(res).toContain('Invalid Host: [::1]');
+    } finally {
+      await mcpSrv.stop();
     }
   }, 240_000);
 });
