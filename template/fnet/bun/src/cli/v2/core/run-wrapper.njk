@@ -12,12 +12,18 @@ run()
     {# process.exit(0); #}
   })
   .catch((error) => {
+{% if atom.doc.features.call_bin_enabled === true %}
+    if (error?.__signalShutdown) return;
+{% endif %}
     console.error(error.message);
     process.exit(1);
   });
 {% else %}
 {# Standard mode - simple catch #}
 run().catch((error) => {
+{% if atom.doc.features.call_bin_enabled === true %}
+  if (error?.__signalShutdown) return;
+{% endif %}
   console.error(error.message);
   process.exit(1);
 });

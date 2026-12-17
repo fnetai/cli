@@ -226,7 +226,7 @@ flows: g::file://./flows.yml
       status: 404,
       message: 'no matcha',
     });
-    expect(rFlowRun.stderr).toContain('[try] CORE_STDOUT_NOISE');
+    expect(rFlowRun.stderr).toContain('[try_rust] CORE_STDOUT_NOISE');
   }, 240_000);
 
   test('async Rust node compiles under -Dwarnings and passes full conformance suite (including async panic containment)', () => {

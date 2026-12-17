@@ -16,6 +16,22 @@ async function init({ node, initNode }) {
   node.resolve = resolve;
 }
 
+function resolveBinStepLabel(node) {
+  let cur = node;
+  while (cur && cur.parent) {
+    if (cur.parent.type === 'retry' && cur.name === `${cur.parent.name}_retryable`) {
+      cur = cur.parent;
+      continue;
+    }
+    if (cur.parent.type === 'tryexcept' && (cur.name === 'try' || cur.name === 'except')) {
+      cur = cur.parent;
+      continue;
+    }
+    break;
+  }
+  return cur?.name || node.indexKey;
+}
+
 async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExpression }) {
 
   node.context.transform = node.context.transform || structuredClone(node.definition);
@@ -29,8 +45,13 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
     throw new Error(`Step ${where} cannot use bin: with from: or import:. Write call: bin:<name> directly.`);
   }
   if (isBinTarget(called)) {
-    if (Reflect.has(node.definition, 'new') || Reflect.has(node.definition, 'from') || Reflect.has(node.definition, 'import')) {
-      throw new Error(`Step ${where} cannot combine call: ${called} with new:, from:, or import:. call: bin:<name> invokes an fbin-installed binary directly.`);
+    if (
+      Reflect.has(node.definition, 'new') ||
+      Reflect.has(node.definition, 'from') ||
+      Reflect.has(node.definition, 'import') ||
+      Reflect.has(node.definition, 'context')
+    ) {
+      throw new Error(`Step ${where} cannot combine call: ${called} with new:, from:, import:, or context:. call: bin:<name> invokes an fbin-installed binary directly.`);
     }
     const binName = parseBinTarget(called, where);
 
@@ -88,6 +109,7 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
     node.context.lib = root.context.libs.find(w => w.name === called);
     node.context.isBinCall = true;
     node.context.binName = binName;
+    node.context.binStepLabel = resolveBinStepLabel(node);
 
     await initCommonResolve({ node, transformExpression });
     await resolveTypeCommon({ node });

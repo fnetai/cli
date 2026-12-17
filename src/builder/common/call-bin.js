@@ -6,11 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import nunjucks from 'nunjucks';
 
-import pkg from '../../../package.json' with { type: 'json' };
 import resolveTemplatePath from '../../utils/resolve-template-path.js';
 import { renderTemplate } from './render-template.js';
-
-const CLI_MINOR = String(pkg.version || '1.66').split('.').slice(0, 2).join('.');
 
 // Valid binary names: static, single filename segment, no path separators, traversal, whitespace,
 // control characters, or Flownet expression syntax (::).
@@ -88,7 +85,7 @@ export async function createCallBin({ atom, projectDir }) {
     fs.readFileSync(from, 'utf8'),
     new nunjucks.Environment(new nunjucks.FileSystemLoader(path.dirname(from)))
   );
-  const text = await renderTemplate(template, { cliMinor: CLI_MINOR }, 'template/common/call-bin.js.njk');
+  const text = await renderTemplate(template, {}, 'template/common/call-bin.js.njk');
   const to = path.resolve(projectDir, 'src', 'default', 'call-bin.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(to, text, 'utf8');

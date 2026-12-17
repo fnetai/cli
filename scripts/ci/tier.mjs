@@ -7,7 +7,7 @@ const GENERATED_DOC_PATHS = new Set([
   '.justai/expert/reference/runtime-feature-matrix.md',
 ]);
 
-export const FAST_LEGS = ['unit', 'matrix-doc'];
+export const FAST_LEGS = ['unit', 'unit-call-bin-windows', 'matrix-doc'];
 export const FAST_COMPARE_LEGS = ['compare-generated-rust', 'compare-generated-python'];
 // Note: `fbin` (macOS/Ubuntu/Windows) intentionally does NOT gate `ci` / `merge_group` so a
 // self-hosted macOS lane outage cannot stall the merge queue; it runs on main push & nightly.

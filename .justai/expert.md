@@ -138,6 +138,7 @@ examples were run with the Flownet CLI 1.66.0, in projects made with `fnode crea
 | `create-your-first-flow.md` | `fnet create`, the `main` flow, `fnet cli` |
 | `call-a-function-from-a-flow.md` | `call`, `args`, `result`, `params` |
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
+| `call-a-node-binary-from-a-flow.md` | `call: bin:<name>`: call a Rust, Python, or Bun node binary from a Bun flow (`timeout:`, `maxBytes:`, `env:`, `cwd:`, `BinaryNotCallable`, `BinaryCallError`, Windows notes) |
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
 | `run-a-flow-of-a-package-from-a-program.md` | `engine.flow(name).run(params)`: any flow of the file from a program that imports the package; `Engine.flows`; a project with several operations as flows |
 | `give-a-flow-project-more-than-one-mcp-tool.md` | `tool:` on a flow: a tool of the MCP server for each flow |

@@ -14,7 +14,7 @@
   {% if context.isBinCall %}
     const result = await callBin({
       name: {{ context.binName | dump | safe }},
-      step: {{ (name or indexKey) | dump | safe }},
+      step: {{ (context.binStepLabel or name or indexKey) | dump | safe }},
       hasArgs: {{ 'true' if context.binHasArgs else 'false' }},
       {% if context.binHasArgs %}args: {{ context.transform.args | safe }},{% endif %}
       {% if context.transform.timeout !== undefined %}timeout: {{ context.transform.timeout | safe }},{% endif %}

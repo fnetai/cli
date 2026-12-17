@@ -17,12 +17,19 @@ const CACHE = process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun
 afterAll(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 function makeEnv(homeDir, extraEnv = {}) {
+  const baseEnv = { ...process.env };
+  const existingPath = baseEnv.PATH || baseEnv.Path || '';
+  if (IS_WIN) delete baseEnv.Path;
+  const bunBinDir = path.dirname(process.execPath);
+  const fullPath = [path.join(REPO, 'node_modules', '.bin'), bunBinDir, existingPath]
+    .filter(Boolean)
+    .join(path.delimiter);
   return {
-    ...process.env,
+    ...baseEnv,
     HOME: homeDir,
     USERPROFILE: homeDir,
     BUN_INSTALL_CACHE_DIR: CACHE,
-    PATH: `${path.join(REPO, 'node_modules', '.bin')}${path.delimiter}${process.env.PATH}`,
+    PATH: fullPath,
     ...extraEnv,
   };
 }
@@ -158,6 +165,7 @@ describe('Phase 7.2: call: bin:<name> build-time validation & BPMN (#317)', () =
     ['new: next to call: bin: when another step validly calls same bin', 'main:\n  steps:\n    - ok:\n        call: bin:fx-rate\n    - bad:\n        call: bin:fx-rate\n        new: {}\n', 'cannot combine'],
     ['from: next to call: bin:', 'main:\n  steps:\n    - s:\n        from: node:fs\n        call: bin:fx-rate\n', 'cannot combine'],
     ['import: next to call: bin:', 'main:\n  steps:\n    - s:\n        import: node:fs\n        call: bin:fx-rate\n', 'cannot combine'],
+    ['context: next to call: bin:', 'main:\n  steps:\n    - s:\n        context: {}\n        call: bin:fx-rate\n', 'cannot combine'],
     ['from: bin:foo', 'main:\n  steps:\n    - s:\n        from: bin:fx-rate\n        call: run\n', 'cannot combine'],
     ['import: bin:foo', 'main:\n  steps:\n    - s:\n        import: bin:fx-rate\n        call: run\n', 'cannot combine'],
     ['form: bin:foo', 'main:\n  steps:\n    - s:\n        form: bin:fx-rate\n', 'cannot be used as a form'],
@@ -335,12 +343,29 @@ process.stdout.write(JSON.stringify({ ok: true, got: JSON.parse(txt) }) + '\\n')
     }
 
     // Add symlink records (one with call/1 + bogus sha256 to prove sha256 is skipped for symlinks, one without protocols)
+    // plus L5 records (missing sha256 on non-symlink, string "false" / "true" for isSymlink)
     const metaFile = path.join(homeDir, '.fnet', 'metadata', 'binaries.json');
     const reg = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
     reg.binaries['sym-ok'] = { path: targetScript, isSymlink: true, sha256: '000000', protocols: ['call/1'] };
     reg.binaries['sym-no-proto'] = { path: targetScript, isSymlink: true };
     reg.binaries['gone-tool'] = { path: path.join(ROOT, 'does-not-exist-bin'), sha256: 'abc', protocols: ['call/1'] };
+    reg.binaries['no-sha'] = { path: capPath, isSymlink: false, protocols: ['call/1'] };
+    reg.binaries['str-false-sym'] = { path: capPath, isSymlink: 'false', protocols: ['call/1'] };
+    reg.binaries['str-true-sym'] = { path: capPath, isSymlink: 'true', protocols: ['call/1'] };
     fs.writeFileSync(metaFile, JSON.stringify(reg, null, 2), 'utf8');
+
+    // L3: separate binary for same-size in-place swap with restored mtime (ctimeMs changes)
+    // and atomic rename onto a new inode (ino changes)
+    const { binPath: swapPath } = installMockBinary(
+      homeDir,
+      'swap-tool',
+      `process.stdout.write(JSON.stringify({ v: "AAAA" }) + '\\n');`
+    );
+    const { binPath: renamePath } = installMockBinary(
+      homeDir,
+      'rename-tool',
+      `process.stdout.write(JSON.stringify({ v: "BBBB" }) + '\\n');`
+    );
 
     const probeCode = `
       import fs from 'node:fs';
@@ -355,16 +380,47 @@ process.stdout.write(JSON.stringify({ ok: true, got: JSON.parse(txt) }) + '\\n')
       out.gone = await cap(() => callBin({ name: 'gone-tool', step: 's' }));
       out.symNoProto = await cap(() => callBin({ name: 'sym-no-proto', step: 's' }));
       out.symOk = await cap(() => callBin({ name: 'sym-ok', step: 's' }));
+      out.noSha = await cap(() => callBin({ name: 'no-sha', step: 's' }));
+      out.strFalseSym = await cap(() => callBin({ name: 'str-false-sym', step: 's' }));
+      out.strTrueSym = await cap(() => callBin({ name: 'str-true-sym', step: 's' }));
       // First call hashes & caches; second call hits cache
       out.cap1 = await cap(() => callBin({ name: 'cap-tool', step: 's', hasArgs: true, args: { a: 1 } }));
       out.cap2 = await cap(() => callBin({ name: 'cap-tool', step: 's', hasArgs: true, args: { a: 2 } }));
       // Modify file on disk (size + mtime change) -> cache invalidates -> BinaryNotCallable changed
       fs.appendFileSync(${JSON.stringify(capPath)}, '\\n// tampered\\n');
       out.capTampered = await cap(() => callBin({ name: 'cap-tool', step: 's' }));
+
+      // L3a: same-size in-place overwrite with mtime restored (ctimeMs still advances)
+      out.swap1 = await cap(() => callBin({ name: 'swap-tool', step: 's' }));
+      const swapStat = fs.statSync(${JSON.stringify(swapPath)});
+      const origText = fs.readFileSync(${JSON.stringify(swapPath)}, 'utf8');
+      const swappedText = origText.replace('AAAA', 'XXXX');
+      if (Buffer.byteLength(swappedText) === Buffer.byteLength(origText)) {
+        fs.writeFileSync(${JSON.stringify(swapPath)}, swappedText, 'utf8');
+        fs.utimesSync(${JSON.stringify(swapPath)}, swapStat.atime, swapStat.mtime);
+      }
+      out.swap2 = await cap(() => callBin({ name: 'swap-tool', step: 's' }));
+
+      // L3b: atomic rename onto a new inode with identical size and mtime
+      out.ren1 = await cap(() => callBin({ name: 'rename-tool', step: 's' }));
+      const renStat = fs.statSync(${JSON.stringify(renamePath)});
+      const renOrig = fs.readFileSync(${JSON.stringify(renamePath)}, 'utf8');
+      const renTmp = ${JSON.stringify(renamePath)} + '.new';
+      fs.writeFileSync(renTmp, renOrig.replace('BBBB', 'YYYY'), 'utf8');
+      if (process.platform !== 'win32') fs.chmodSync(renTmp, 0o755);
+      fs.utimesSync(renTmp, renStat.atime, renStat.mtime);
+      fs.renameSync(renTmp, ${JSON.stringify(renamePath)});
+      out.ren2 = await cap(() => callBin({ name: 'rename-tool', step: 's' }));
+
+      // L7: missing cwd, non-scalar env, NUL in env (must NOT echo secret value)
+      out.badCwd = await cap(() => callBin({ name: 'sym-ok', step: 's', cwd: ${JSON.stringify(path.join(ROOT, 'no-such-cwd-dir'))} }));
+      out.badEnvObj = await cap(() => callBin({ name: 'sym-ok', step: 's', env: { BAD: { nested: 1 } } }));
+      out.badEnvNull = await cap(() => callBin({ name: 'sym-ok', step: 's', env: { BAD: null } }));
+      out.badEnvNul = await cap(() => callBin({ name: 'sym-ok', step: 's', env: { SECRET_KEY: 'topsecret-value\\0tail' } }));
       console.log(JSON.stringify(out));
     `;
     const run = Bun.spawnSync([process.execPath, '-e', probeCode], {
-      env: makeEnv(homeDir, { PATH: `${decoyDir}${path.delimiter}${process.env.PATH}` }),
+      env: makeEnv(homeDir, { PATH: `${decoyDir}${path.delimiter}${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH || process.env.Path || ''}` }),
       stdout: 'pipe',
       stderr: 'pipe',
     });
@@ -375,15 +431,19 @@ process.stdout.write(JSON.stringify({ ok: true, got: JSON.parse(txt) }) + '\\n')
     expect(out.missing.message).toContain('bin:missing-tool is not installed with fbin');
 
     expect(out.legacy).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
-    expect(out.legacy.message).toContain('was built before Flownet');
-    expect(out.legacy.message).toContain('rebuild and reinstall it');
+    expect(out.legacy.message).toContain('was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall');
     expect(fs.existsSync(legacyMarker)).toBe(false); // NEVER spawned!
 
     expect(out.gone).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
     expect(out.gone.message).toContain('missing');
 
     expect(out.symNoProto).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
-    expect(out.symNoProto.message).toContain('rebuild and reinstall it');
+    expect(out.symNoProto.message).toContain('was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall');
+
+    expect(out.noSha).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
+    expect(out.noSha.message).toContain('missing sha256');
+    expect(out.strFalseSym).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
+    expect(out.strTrueSym).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
 
     expect(out.symOk).toEqual({ ok: true, value: { sym: true } });
     expect(out.cap1).toEqual({ ok: true, value: { ok: true, got: { a: 1 } } });
@@ -391,6 +451,24 @@ process.stdout.write(JSON.stringify({ ok: true, got: JSON.parse(txt) }) + '\\n')
 
     expect(out.capTampered).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
     expect(out.capTampered.message).toContain('changed');
+
+    if (!IS_WIN) {
+      // On Unix, swapPath is the executable itself so same-size overwrite changes ctimeMs and rename changes ino
+      expect(out.swap1).toEqual({ ok: true, value: { v: 'AAAA' } });
+      expect(out.swap2).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
+      expect(out.swap2.message).toContain('sha256 mismatch');
+      expect(out.ren1).toEqual({ ok: true, value: { v: 'BBBB' } });
+      expect(out.ren2).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
+      expect(out.ren2.message).toContain('sha256 mismatch');
+    }
+
+    expect(out.badCwd).toMatchObject({ ok: false, name: 'InputError' });
+    expect(out.badCwd.message).toContain('cwd does not exist');
+    expect(out.badEnvObj).toMatchObject({ ok: false, name: 'InputError' });
+    expect(out.badEnvNull).toMatchObject({ ok: false, name: 'InputError' });
+    expect(out.badEnvNul).toMatchObject({ ok: false, name: 'InputError' });
+    expect(out.badEnvNul.message).toContain('NUL');
+    expect(out.badEnvNul.message).not.toContain('topsecret-value');
   }, 60000);
 
   test('computed non-object args refused with InputError before spawning; omitted args sends {}', async () => {
@@ -638,9 +716,9 @@ process.exit(0);
       message: 'rejected early',
     });
 
-    // Grandchild holding stdout open: resolved cleanly via 5 s post-exit grace (not hung for 20s)
+    // Grandchild holding stdout open: resolved cleanly via 5 s post-exit grace on Unix (not hung for 20s)
     expect(out.held).toEqual({ ok: true, value: { held: true } });
-    expect(out.heldMs).toBeGreaterThanOrEqual(4500);
+    if (!IS_WIN) expect(out.heldMs).toBeGreaterThanOrEqual(4500);
     expect(out.heldMs).toBeLessThan(15000);
     // Clean up background holder process if still alive
     if (fs.existsSync(holderPidFile)) {
@@ -855,4 +933,398 @@ features:
     expect(valOut.caught).toBe(true);
     expect(valOut.name).toBe('ValidationError');
   }, 180000);
+
+  test('L1: stderr prefix inside try: and retry: uses the call step own key', () => {
+    const homeDir = path.join(ROOT, 'home-l1');
+    fs.mkdirSync(homeDir, { recursive: true });
+    installMockBinary(
+      homeDir,
+      'noisy-l1',
+      `const txt = await new Response(Bun.stdin.stream()).text();
+const { tag } = JSON.parse(txt);
+process.stderr.write('hello-' + tag + '\\n');
+process.stdout.write(JSON.stringify({ ok: true, tag }) + '\\n');`
+    );
+
+    const flowDir = makeFlowProject(
+      'l1-prefix-flow',
+      `main:
+  steps:
+    - fetch_guarded:
+        try:
+          call: bin:noisy-l1
+          args: { tag: from-try }
+          result: a
+        except:
+          return: { err: true }
+    - fetch_retried:
+        retry: 2
+        call: bin:noisy-l1
+        args: { tag: from-retry }
+        result: b
+        return: { a: v::a, b: v::b }
+`
+    );
+    const built = buildFlow(flowDir, homeDir);
+    expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
+
+    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+    const run = Bun.spawnSync(
+      [process.execPath, '-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run()));`],
+      { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' }
+    );
+    expect(run.exitCode).toBe(0);
+    const stderr = run.stderr.toString('utf8');
+    expect(stderr).toContain('[fetch_guarded] hello-from-try\n');
+    expect(stderr).not.toContain('[try] hello-from-try');
+    expect(stderr).toContain('[fetch_retried] hello-from-retry\n');
+    expect(stderr).not.toContain('[fetch_retried_retryable]');
+  }, 60000);
+
+  test('M1: grandchild holding stderr open after exit 0 settles after 5 s grace and flow exits promptly (not 15 s)', () => {
+    const homeDir = path.join(ROOT, 'home-m1');
+    fs.mkdirSync(homeDir, { recursive: true });
+    const holderPidFile = path.join(ROOT, 'm1-stderr-holder.pid');
+    installMockBinary(
+      homeDir,
+      'stderr-holder',
+      `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+const holder = spawn(${JSON.stringify(process.execPath)}, ['-e', 'setTimeout(() => {}, 15000)'], {
+  stdio: ['ignore', 'ignore', 'inherit'],
+  detached: false,
+});
+fs.writeFileSync(${JSON.stringify(holderPidFile)}, String(holder.pid), 'utf8');
+process.stderr.write('before-exit\\n');
+process.stdout.write(JSON.stringify({ ok: 'm1' }) + '\\n');
+process.exit(0);`
+    );
+
+    const flowDir = makeFlowProject(
+      'm1-flow',
+      `main:
+  steps:
+    - call_holder:
+        call: bin:stderr-holder
+        result: out
+        return: v::out
+`
+    );
+    const built = buildFlow(flowDir, homeDir);
+    expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
+    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+
+    const t0 = Date.now();
+    const run = Bun.spawnSync(
+      [process.execPath, '-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run()));`],
+      { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' }
+    );
+    const elapsed = Date.now() - t0;
+
+    if (fs.existsSync(holderPidFile)) {
+      const hpid = Number(fs.readFileSync(holderPidFile, 'utf8').trim());
+      if (hpid > 0) {
+        try { process.kill(hpid, 'SIGKILL'); } catch {}
+      }
+    }
+
+    expect(run.exitCode).toBe(0);
+    expect(JSON.parse(run.stdout.toString('utf8').trim())).toEqual({ ok: 'm1' });
+    expect(run.stderr.toString('utf8')).toContain('[call_holder] before-exit');
+    // Must settle after ~5 s grace on Unix and let the flow exit immediately, NOT hang 15 s!
+    if (!IS_WIN) expect(elapsed).toBeGreaterThanOrEqual(4500);
+    expect(elapsed).toBeLessThan(11000);
+  }, 30000);
+
+  test.skipIf(IS_WIN)('H1 & H2: parent SIGINT cancels with CANCELLED, refuses new calls, re-raises 130; 2nd SIGINT skips 5s wait; refd SIGKILL kills TERM-trapping grandchild', async () => {
+    const homeDir = path.join(ROOT, 'home-sig');
+    fs.mkdirSync(homeDir, { recursive: true });
+
+    // Binary that traps SIGTERM if requested, writes readyFile + grandchildPidFile
+    installMockBinary(
+      homeDir,
+      'sig-worker',
+      `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+const txt = await new Response(Bun.stdin.stream()).text();
+const cfg = JSON.parse(txt);
+if (cfg.trapTerm) {
+  process.on('SIGTERM', () => {});
+}
+let gpid = 0;
+if (cfg.spawnTrappingGrandchild) {
+  const g = spawn(${JSON.stringify(process.execPath)}, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+  gpid = g.pid;
+  if (cfg.grandchildPidFile) fs.writeFileSync(cfg.grandchildPidFile, String(gpid), 'utf8');
+}
+if (cfg.readyFile) fs.writeFileSync(cfg.readyFile, String(process.pid), 'utf8');
+await new Promise((r) => setTimeout(r, 30000));
+`
+    );
+
+    const flowDir = makeFlowProject(
+      'sig-flow',
+      `main:
+  params:
+    - readyFile: ""
+    - secondLog: ""
+    - trapTerm: false
+    - spawnTrappingGrandchild: false
+    - grandchildPidFile: ""
+    - mode: try-except
+  steps:
+    - pick:
+        switch:
+          - condition: e::v.mode === 'no-except'
+            steps:
+              - bare_call:
+                  call: bin:sig-worker
+                  args:
+                    readyFile: v::readyFile
+                    trapTerm: v::trapTerm
+                    spawnTrappingGrandchild: v::spawnTrappingGrandchild
+                    grandchildPidFile: v::grandchildPidFile
+                  return: v::x
+          - condition: e::v.mode === 'timeout-trapping'
+            steps:
+              - timed_call:
+                  try:
+                    call: bin:sig-worker
+                    args:
+                      readyFile: v::readyFile
+                      spawnTrappingGrandchild: true
+                      grandchildPidFile: v::grandchildPidFile
+                    timeout: 400ms
+                    return: { never: true }
+                  except:
+                    return: { caught: e::error.code }
+    - guarded_call:
+        try:
+          call: bin:sig-worker
+          args:
+            readyFile: v::readyFile
+            trapTerm: v::trapTerm
+          return: { ok: true }
+        except:
+          steps:
+            - record_err:
+                call: use:e::globalThis.__recordExcept
+                args:
+                  name: e::error.name
+                  code: e::error.code
+            - try_second:
+                try:
+                  call: bin:sig-worker
+                  args: {}
+                  return: { secondRan: true }
+                except:
+                  call: use:e::globalThis.__recordSecond
+                  args:
+                    name: e::error.name
+                    code: e::error.code
+                  return: { swallowed: true }
+`,
+      '  cli:\n    enabled: true\n'
+    );
+    const built = buildFlow(flowDir, homeDir, ['--mode', 'build']);
+    expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
+    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+    const cliDist = path.join(flowDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+
+    // H1a: SIGINT during try/except marks active call CANCELLED, refuses 2nd call in except:, and re-raises SIGINT (never rc=0!)
+    const readyA = path.join(ROOT, 'h1a.ready');
+    const logA = path.join(ROOT, 'h1a.log.json');
+    const runnerA = `
+      import fs from 'node:fs';
+      import Engine from ${JSON.stringify(enginePath)};
+      const log = {};
+      globalThis.__recordExcept = (x) => { log.first = x; fs.writeFileSync(${JSON.stringify(logA)}, JSON.stringify(log)); };
+      globalThis.__recordSecond = (x) => { log.second = x; fs.writeFileSync(${JSON.stringify(logA)}, JSON.stringify(log)); };
+      await new Engine().run({ mode: 'try-except', readyFile: ${JSON.stringify(readyA)} });
+    `;
+    const childA = Bun.spawn([process.execPath, '-e', runnerA], { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' });
+    const waitA = Date.now() + 5000;
+    while (Date.now() < waitA && !fs.existsSync(readyA)) await new Promise((r) => setTimeout(r, 25));
+    expect(fs.existsSync(readyA)).toBe(true);
+    const workerPidA = Number(fs.readFileSync(readyA, 'utf8').trim());
+    process.kill(childA.pid, 'SIGINT');
+    await childA.exited;
+    expect(childA.signalCode === 'SIGINT' || childA.exitCode === 130).toBe(true);
+    expect(await waitForPidDead(workerPidA)).toBe(true);
+    const loggedA = JSON.parse(fs.readFileSync(logA, 'utf8'));
+    expect(loggedA.first).toEqual({ name: 'BinaryCallError', code: 'CANCELLED' });
+    expect(loggedA.second).toEqual({ name: 'BinaryCallError', code: 'CANCELLED' });
+
+    // H1b: SIGINT on flow CLI WITHOUT except: exits with SIGINT (130), NOT exit 1
+    const readyB = path.join(ROOT, 'h1b.ready');
+    const childB = Bun.spawn([process.execPath, cliDist, '--mode', 'no-except', '--readyFile', readyB], {
+      env: makeEnv(homeDir),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const waitB = Date.now() + 5000;
+    while (Date.now() < waitB && !fs.existsSync(readyB)) await new Promise((r) => setTimeout(r, 25));
+    expect(fs.existsSync(readyB)).toBe(true);
+    process.kill(childB.pid, 'SIGINT');
+    await childB.exited;
+    expect(childB.signalCode === 'SIGINT' || childB.exitCode === 130).toBe(true);
+
+    // H1c: 2nd SIGINT during 5 s grace (child traps SIGTERM) skips wait, SIGKILLs immediately, exits SIGINT in < 2 s
+    const readyC = path.join(ROOT, 'h1c.ready');
+    const childC = Bun.spawn([process.execPath, cliDist, '--mode', 'no-except', '--trapTerm', 'true', '--readyFile', readyC], {
+      env: makeEnv(homeDir),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const waitC = Date.now() + 5000;
+    while (Date.now() < waitC && !fs.existsSync(readyC)) await new Promise((r) => setTimeout(r, 25));
+    expect(fs.existsSync(readyC)).toBe(true);
+    const workerPidC = Number(fs.readFileSync(readyC, 'utf8').trim());
+    const tSig2 = Date.now();
+    process.kill(childC.pid, 'SIGINT');
+    await new Promise((r) => setTimeout(r, 150));
+    process.kill(childC.pid, 'SIGINT');
+    await childC.exited;
+    const sig2Elapsed = Date.now() - tSig2;
+    expect(childC.signalCode === 'SIGINT' || childC.exitCode === 130).toBe(true);
+    expect(sig2Elapsed).toBeLessThan(2500);
+    expect(await waitForPidDead(workerPidC)).toBe(true);
+
+    // H2: Timeout with SIGTERM-trapping grandchild -> ref'd escalation kills grandchild even though flow catches TIMEOUT and finishes immediately
+    const readyD = path.join(ROOT, 'h2.ready');
+    const gpidFileD = path.join(ROOT, 'h2.gpid');
+    const runD = Bun.spawnSync(
+      [process.execPath, '-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run({ mode: 'timeout-trapping', readyFile: ${JSON.stringify(readyD)}, grandchildPidFile: ${JSON.stringify(gpidFileD)} })));`],
+      { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' }
+    );
+    expect(runD.exitCode).toBe(0);
+    expect(JSON.parse(runD.stdout.toString('utf8').trim())).toEqual({ caught: 'TIMEOUT' });
+    expect(fs.existsSync(gpidFileD)).toBe(true);
+    const gpidD = Number(fs.readFileSync(gpidFileD, 'utf8').trim());
+    expect(gpidD).toBeGreaterThan(0);
+    // Grandchild must ALREADY be dead by the time the flow process exited!
+    expect(await waitForPidDead(gpidD, 1500)).toBe(true);
+  }, 60000);
+
+  test.skipIf(!IS_WIN)('H3/L6 (Windows): <name>/.exe/.cmd lookup, .cmd invocation, % refusal, Python direct spawn bypassing cmd.exe, and taskkill /T /F on timeout', async () => {
+    const homeDir = path.join(ROOT, 'home-win');
+    fs.mkdirSync(homeDir, { recursive: true });
+
+    const flowDir = makeFlowProject(
+      'win-flow',
+      `main:
+  steps:
+    - s:
+        call: bin:win-cmd-tool
+        return: v::out
+`
+    );
+    const built = buildFlow(flowDir, homeDir);
+    expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
+    const callBinPath = path.join(flowDir, '.workspace', 'src', 'default', 'call-bin.js');
+
+    // 1. Plain .cmd invocation + <name>.cmd fallback lookup
+    installMockBinary(
+      homeDir,
+      'win-cmd-tool',
+      `const txt = await new Response(Bun.stdin.stream()).text();
+process.stdout.write(JSON.stringify({ via: 'cmd', got: JSON.parse(txt) }) + '\\n');`
+    );
+
+    // 2. .exe takes precedence over .cmd when both exist (verify lookup order <name> -> .exe -> .cmd)
+    const binDir = path.join(homeDir, '.fnet', 'bin');
+    const exeDummy = path.join(binDir, 'prio-tool.exe');
+    const cmdDummy = path.join(binDir, 'prio-tool.cmd');
+    fs.writeFileSync(exeDummy, 'not-a-real-exe', 'utf8');
+    fs.writeFileSync(cmdDummy, '@echo {"via":"cmd"}\r\n', 'utf8');
+
+    // 3. Non-Python .cmd path containing '%' must be refused with BinaryNotCallable (L6)
+    const pctDir = path.join(ROOT, 'dir%TEMP%win');
+    fs.mkdirSync(pctDir, { recursive: true });
+    const pctCmd = path.join(pctDir, 'unsafe.cmd');
+    fs.writeFileSync(pctCmd, '@echo {"bad":true}\r\n', 'utf8');
+
+    // 4. Python record whose .cmd path contains '%' bypasses cmd.exe and spawns record.python directly (L6)
+    const pyWs = path.join(ROOT, 'py%TEMP%ws', '.workspace');
+    const pyCliIndex = path.join(pyWs, 'src', 'cli', 'index.py');
+    fs.mkdirSync(path.dirname(pyCliIndex), { recursive: true });
+    fs.mkdirSync(path.join(pyWs, '.bin'), { recursive: true });
+    // Use Bun as the recorded "python" executable so this runs cleanly even if python.exe is not installed
+    fs.writeFileSync(
+      pyCliIndex,
+      `const txt = await new Response(Bun.stdin.stream()).text();
+process.stdout.write(JSON.stringify({ direct: true, pythonpath: process.env.PYTHONPATH, got: JSON.parse(txt) }) + '\\n');\n`,
+      'utf8'
+    );
+    const pyCmdSource = path.join(pyWs, '.bin', 'py-direct.cmd');
+    fs.writeFileSync(pyCmdSource, '@echo SHOULD_NOT_USE_CMD\r\n', 'utf8');
+    const pyInstalledCmd = path.join(pctDir, 'py-direct.cmd');
+    fs.copyFileSync(pyCmdSource, pyInstalledCmd);
+
+    // 5. Slow Windows binary spawning a grandchild to verify taskkill /T /F kills both on timeout
+    const winGpidFile = path.join(ROOT, 'win-grandchild.pid');
+    installMockBinary(
+      homeDir,
+      'win-slow-tree',
+      `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+const child = spawn(${JSON.stringify(process.execPath)}, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+fs.writeFileSync(${JSON.stringify(winGpidFile)}, String(child.pid), 'utf8');
+await new Promise((r) => setTimeout(r, 30000));`
+    );
+
+    const metaFile = path.join(homeDir, '.fnet', 'metadata', 'binaries.json');
+    const reg = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+    reg.binaries['prio-tool.exe'] = { path: exeDummy, sha256: 'bad-exe-sha', protocols: ['call/1'], isSymlink: false };
+    reg.binaries['prio-tool.cmd'] = { path: cmdDummy, sha256: sha256File(cmdDummy), protocols: ['call/1'], isSymlink: false };
+    reg.binaries['pct-cmd.cmd'] = { path: pctCmd, sha256: sha256File(pctCmd), protocols: ['call/1'], isSymlink: false };
+    reg.binaries['py-direct.cmd'] = {
+      path: pyInstalledCmd,
+      source: pyCmdSource,
+      sha256: sha256File(pyInstalledCmd),
+      protocols: ['call/1'],
+      runtime: 'python',
+      python: process.execPath,
+      isSymlink: false,
+    };
+    fs.writeFileSync(metaFile, JSON.stringify(reg, null, 2), 'utf8');
+
+    const probeCode = `
+      import { callBin } from ${JSON.stringify(callBinPath)};
+      async function cap(fn) {
+        try { return { ok: true, value: await fn() }; }
+        catch (e) { return { ok: false, name: e.name, code: e.code, message: e.message }; }
+      }
+      const out = {};
+      out.cmdOk = await cap(() => callBin({ name: 'win-cmd-tool', step: 'w', hasArgs: true, args: { x: 7 } }));
+      out.exeFirst = await cap(() => callBin({ name: 'prio-tool', step: 'w' }));
+      out.pctRefused = await cap(() => callBin({ name: 'pct-cmd', step: 'w' }));
+      out.pyDirect = await cap(() => callBin({ name: 'py-direct', step: 'w', hasArgs: true, args: { ok: 1 } }));
+      out.timeout = await cap(() => callBin({ name: 'win-slow-tree', step: 'w', timeout: '1500ms' }));
+      console.log(JSON.stringify(out));
+    `;
+    const run = Bun.spawnSync([process.execPath, '-e', probeCode], {
+      env: makeEnv(homeDir),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect({ code: run.exitCode, stderr: run.stderr.toString('utf8') }).toEqual({ code: 0, stderr: '' });
+    const out = JSON.parse(run.stdout.toString('utf8'));
+
+    expect(out.cmdOk).toEqual({ ok: true, value: { via: 'cmd', got: { x: 7 } } });
+    // Lookup chose prio-tool.exe before prio-tool.cmd (proved by hitting prio-tool.exe's sha256 mismatch)
+    expect(out.exeFirst).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
+    expect(out.exeFirst.message).toContain('prio-tool.exe');
+    expect(out.pctRefused).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
+    expect(out.pctRefused.message).toContain('%');
+    expect(out.pyDirect).toEqual({
+      ok: true,
+      value: { direct: true, pythonpath: path.join(pyWs, 'src'), got: { ok: 1 } },
+    });
+    expect(out.timeout).toMatchObject({ ok: false, name: 'BinaryCallError', code: 'TIMEOUT' });
+    if (fs.existsSync(winGpidFile)) {
+      const wgpid = Number(fs.readFileSync(winGpidFile, 'utf8').trim());
+      if (wgpid > 0) expect(await waitForPidDead(wgpid, 5000)).toBe(true);
+    }
+  }, 60000);
 });

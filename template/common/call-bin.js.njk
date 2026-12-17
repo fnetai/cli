@@ -24,38 +24,53 @@ function requireBuiltins(binName) {
       { name: 'BinaryNotCallable' }
     );
   }
-  _mods = { spawn: child_process.spawn, crypto, fs, os, path };
+  _mods = {
+    spawn: child_process.spawn,
+    spawnSync: child_process.spawnSync,
+    crypto,
+    fs,
+    os,
+    path,
+  };
   return _mods;
 }
 
-const CLI_MINOR = {{ cliMinor | dump | safe }};
 const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
 const STDERR_TAIL_CAP = 4096;
 const STDIN_CHUNK_SIZE = 64 * 1024;
 const KILL_GRACE_MS = 5000;
-const STDOUT_CLOSE_GRACE_MS = 5000;
+const POST_EXIT_GRACE_MS = 5000;
 const SHA256_CACHE_MAX = 256;
 
 const DURATION_RE = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)\s*$/;
 const DURATION_UNITS = { ms: 1, s: 1000, m: 60000, h: 3600000 };
 const MAX_TIMEOUT_MS = 2147483647;
 
-// Per-process sha256 cache keyed by `${path}\0${size}\0${mtimeMs}` so loops calling the same
-// compiled binary avoid re-hashing ~90 MB executables on every iteration.
+// Per-process sha256 cache keyed by `${path}\0${size}\0${mtimeMs}\0${ino}\0${ctimeMs}` so loops
+// calling the same compiled binary avoid re-hashing ~90 MB executables while detecting same-size
+// in-place swaps (ctimeMs changes) and renames onto a new inode (ino changes).
 const sha256Cache = new Map();
 
-// Active child processes for SIGINT/SIGTERM cleanup of process groups.
+// Active calls and process groups awaiting SIGKILL escalation.
 const activeChildren = new Set();
+const lingeringGroups = new Map(); // pid -> timer | null
 let signalHooksInstalled = false;
-let forwardingSignal = false;
+let exitHookInstalled = false;
+let shutdownSignal = null;
+let shutdownEntries = [];
+let shutdownTimer = null;
+let rejectionGuardInstalled = false;
 
-function makeFlowError(message, { name, code, status } = {}) {
+function makeFlowError(message, { name, code, status, signalShutdown = false } = {}) {
   const err = new Error(message);
   if (typeof name === 'string' && name) err.name = name;
   if ((typeof code === 'string' || typeof code === 'number') && code !== 'RUN_STOPPED') {
     err.code = code;
   }
   if (typeof status === 'number' && Number.isFinite(status)) err.status = status;
+  if (signalShutdown) {
+    Object.defineProperty(err, '__signalShutdown', { value: true, enumerable: false });
+  }
   return err;
 }
 
@@ -99,7 +114,7 @@ function computeFileSha256(filePath, { crypto, fs }) {
 }
 
 async function cachedFileSha256(filePath, stat, mods) {
-  const key = `${filePath}\0${stat.size}\0${stat.mtimeMs}`;
+  const key = `${filePath}\0${stat.size}\0${stat.mtimeMs}\0${stat.ino}\0${stat.ctimeMs}`;
   const hit = sha256Cache.get(key);
   if (hit !== undefined) return hit;
   const digest = await computeFileSha256(filePath, mods);
@@ -160,7 +175,7 @@ async function resolveCallableBinary(name, mods) {
   const protocols = record.protocols;
   if (!Array.isArray(protocols) || !protocols.includes('call/1')) {
     throw makeFlowError(
-      `bin:${name} was built before Flownet ${CLI_MINOR}; rebuild and reinstall it`,
+      `bin:${name} was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall`,
       { name: 'BinaryNotCallable' }
     );
   }
@@ -185,7 +200,23 @@ async function resolveCallableBinary(name, mods) {
       { name: 'BinaryNotCallable' }
     );
   }
-  if (!record.isSymlink && typeof record.sha256 === 'string' && record.sha256) {
+
+  // Strict integrity check: only boolean `isSymlink === true` may skip sha256 verification,
+  // and every non-symlink record must carry a non-empty sha256 string.
+  const isSymlink = record.isSymlink === true;
+  if (!isSymlink) {
+    if (record.isSymlink !== undefined && record.isSymlink !== false) {
+      throw makeFlowError(
+        `bin:${name} has invalid isSymlink value in fbin registry; reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+    if (typeof record.sha256 !== 'string' || !record.sha256.trim()) {
+      throw makeFlowError(
+        `bin:${name} is missing sha256 in fbin registry; reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
     let actual;
     try {
       actual = await cachedFileSha256(record.path, stat, mods);
@@ -258,41 +289,158 @@ function signalProcessGroup(pid, sig) {
   }
 }
 
-function handleParentSignal(sig) {
-  if (forwardingSignal) return;
-  forwardingSignal = true;
-  const entries = [...activeChildren];
-  for (const entry of entries) {
-    entry.terminate();
-  }
-  const soleListener = process.listenerCount(sig) === 1;
-  removeSignalHooks();
-  if (!soleListener) {
-    forwardingSignal = false;
+function clearLingeringGroup(pid) {
+  const timer = lingeringGroups.get(pid);
+  if (timer) clearTimeout(timer);
+  lingeringGroups.delete(pid);
+}
+
+// Track a terminating process group with a REF'd poll timer while it stays alive so
+// SIGKILL escalation at 5 s is never lost if the flow exits first (H2).
+function beginGroupTermination(pid) {
+  if (!pid || lingeringGroups.has(pid)) return;
+  if (process.platform === 'win32') {
+    lingeringGroups.set(pid, null);
+    try {
+      const cp = getBuiltin('node:child_process');
+      if (!cp) {
+        lingeringGroups.delete(pid);
+        return;
+      }
+      const killer = cp.spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      const done = () => lingeringGroups.delete(pid);
+      killer.once('close', done);
+      killer.once('error', done);
+    } catch {
+      lingeringGroups.delete(pid);
+    }
     return;
   }
-  // Wait briefly for child groups to terminate (escalating to SIGKILL after 5s), then re-deliver signal.
-  const deadline = Date.now() + KILL_GRACE_MS + 100;
+
+  signalProcessGroup(pid, 'SIGTERM');
+  const deadline = Date.now() + KILL_GRACE_MS;
   const poll = () => {
-    const anyAlive = entries.some((entry) => isGroupAlive(entry.pid));
-    if (!anyAlive || Date.now() >= deadline) {
-      for (const entry of entries) {
-        if (isGroupAlive(entry.pid)) signalProcessGroup(entry.pid, 'SIGKILL');
-      }
-      if (process.platform === 'win32') {
-        process.exit(sig === 'SIGINT' ? 130 : 143);
-      } else {
-        try {
-          process.kill(process.pid, sig);
-        } catch {
-          process.exit(sig === 'SIGINT' ? 130 : 143);
-        }
-      }
+    if (!lingeringGroups.has(pid)) return;
+    if (!isGroupAlive(pid)) {
+      lingeringGroups.delete(pid);
       return;
     }
-    setTimeout(poll, 25);
+    if (Date.now() >= deadline) {
+      signalProcessGroup(pid, 'SIGKILL');
+      lingeringGroups.delete(pid);
+      return;
+    }
+    // Intentionally ref'd while the process group is still alive so escalation is never dropped.
+    const t = setTimeout(poll, 50);
+    lingeringGroups.set(pid, t);
   };
+  lingeringGroups.set(pid, null);
   poll();
+}
+
+function killAllTrackedGroupsNow() {
+  const pids = new Set(lingeringGroups.keys());
+  for (const entry of activeChildren) {
+    if (entry.pid) pids.add(entry.pid);
+  }
+  for (const entry of shutdownEntries) {
+    if (entry.pid) pids.add(entry.pid);
+  }
+  for (const pid of pids) {
+    clearLingeringGroup(pid);
+    if (process.platform === 'win32') {
+      try {
+        const cp = getBuiltin('node:child_process');
+        cp?.spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {
+        // ignore
+      }
+    } else if (isGroupAlive(pid)) {
+      signalProcessGroup(pid, 'SIGKILL');
+    }
+  }
+}
+
+function onProcessExit() {
+  killAllTrackedGroupsNow();
+}
+
+function ensureExitHook() {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.on('exit', onProcessExit);
+}
+
+function installShutdownRejectionGuard() {
+  if (rejectionGuardInstalled) return;
+  rejectionGuardInstalled = true;
+  process.on('unhandledRejection', (reason) => {
+    // Only absorb our own signal-shutdown cancellations while waiting to re-raise SIGINT/SIGTERM;
+    // re-throw anything else so normal unhandled rejections behave identically.
+    if (shutdownSignal && reason?.__signalShutdown) return;
+    throw reason;
+  });
+}
+
+function reRaiseSignal(sig) {
+  if (shutdownTimer) {
+    clearTimeout(shutdownTimer);
+    shutdownTimer = null;
+  }
+  removeSignalHooks();
+  if (process.platform === 'win32') {
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+    return;
+  }
+  // If another signal handler (e.g. an embedder) owns this signal, let it handle exit;
+  // otherwise re-raise with default OS disposition so the flow exits 130/143.
+  if (process.listenerCount(sig) === 0) {
+    try {
+      process.kill(process.pid, sig);
+    } catch {
+      process.exit(sig === 'SIGINT' ? 130 : 143);
+    }
+  }
+}
+
+function handleParentSignal(sig) {
+  // Second signal during shutdown: skip the 5 s wait, SIGKILL every group, and re-raise immediately.
+  if (shutdownSignal !== null) {
+    killAllTrackedGroupsNow();
+    reRaiseSignal(sig);
+    return;
+  }
+
+  shutdownSignal = sig;
+  installShutdownRejectionGuard();
+  shutdownEntries = [...activeChildren];
+
+  // Mark every active call CANCELLED and SIGTERM every process group.
+  for (const entry of shutdownEntries) {
+    entry.cancelBySignal(sig);
+  }
+
+  // Wait up to 5 s (ref'd) for all groups to terminate, escalate to SIGKILL, then re-raise sig.
+  const deadline = Date.now() + KILL_GRACE_MS;
+  const poll = () => {
+    shutdownTimer = null;
+    const anyAlive =
+      shutdownEntries.some((entry) => isGroupAlive(entry.pid)) ||
+      [...lingeringGroups.keys()].some((pid) => isGroupAlive(pid));
+    if (!anyAlive || Date.now() >= deadline) {
+      killAllTrackedGroupsNow();
+      reRaiseSignal(sig);
+      return;
+    }
+    shutdownTimer = setTimeout(poll, 25);
+  };
+  shutdownTimer = setTimeout(poll, 25);
 }
 
 const onSigInt = () => handleParentSignal('SIGINT');
@@ -372,18 +520,85 @@ function createStderrForwarder(stepLabel) {
   };
 }
 
-function spawnCallBinary(record, spawnOpts, { spawn }) {
-  const isWinCmd =
-    process.platform === 'win32' &&
-    /\.(cmd|bat)$/i.test(record.path);
+function validateAndMergeEnv(name, env) {
+  if (env === undefined) return process.env;
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) {
+    throw makeFlowError(
+      `call: bin:${name} env must be an object`,
+      { name: 'InputError' }
+    );
+  }
+  const merged = { ...process.env };
+  for (const [k, v] of Object.entries(env)) {
+    if (!k || k.includes('=') || k.includes('\0')) {
+      throw makeFlowError(
+        `call: bin:${name} env contains an invalid variable name`,
+        { name: 'InputError' }
+      );
+    }
+    const isScalar =
+      typeof v === 'string' ||
+      (typeof v === 'number' && Number.isFinite(v)) ||
+      typeof v === 'boolean';
+    if (!isScalar) {
+      throw makeFlowError(
+        `call: bin:${name} env.${k} must be a string, finite number, or boolean`,
+        { name: 'InputError' }
+      );
+    }
+    const strVal = String(v);
+    if (strVal.includes('\0')) {
+      // Never echo the value (may be a secret).
+      throw makeFlowError(
+        `call: bin:${name} env.${k} contains a NUL byte`,
+        { name: 'InputError' }
+      );
+    }
+    merged[k] = strVal;
+  }
+  return merged;
+}
 
-  if (isWinCmd) {
-    const cmdExe = process.env.COMSPEC || 'cmd.exe';
-    const quoted = `"${record.path.replace(/"/g, '""')}"`;
-    return spawn(cmdExe, ['/d', '/s', '/c', `"${quoted} --cli-mode call"`], {
-      ...spawnOpts,
-      windowsVerbatimArguments: true,
-    });
+function spawnCallBinary(name, record, spawnOpts, { spawn, fs, path }) {
+  if (process.platform === 'win32') {
+    // Avoid cmd.exe for Python records (cmd.exe expands %VAR% even inside quotes, and % is legal
+    // in Windows user names): spawn the recorded Python executable with cli/index.py directly.
+    if (record.runtime === 'python' && typeof record.python === 'string' && record.python) {
+      const wsSrc =
+        typeof record.source === 'string' && record.source
+          ? path.resolve(path.dirname(record.source), '..', 'src')
+          : typeof record.projectDir === 'string' && record.projectDir
+            ? path.join(record.projectDir, '.workspace', 'src')
+            : null;
+      const cliIndex = wsSrc ? path.join(wsSrc, 'cli', 'index.py') : null;
+      if (cliIndex && fs.existsSync(cliIndex)) {
+        if (!fs.existsSync(record.python)) {
+          throw makeFlowError(
+            `bin:${name} Python environment not found at ${record.python}; run \`fnode build\``,
+            { name: 'BinaryCallError', code: 126 }
+          );
+        }
+        return spawn(record.python, [cliIndex, '--cli-mode', 'call'], {
+          ...spawnOpts,
+          env: { ...spawnOpts.env, PYTHONPATH: wsSrc },
+        });
+      }
+    }
+
+    if (/\.(cmd|bat)$/i.test(record.path)) {
+      if (record.path.includes('%')) {
+        throw makeFlowError(
+          `bin:${name} at ${record.path} cannot be invoked safely through cmd.exe because its path contains '%' (cmd.exe expands %VAR% even inside quotes); reinstall it under a path without '%'`,
+          { name: 'BinaryNotCallable' }
+        );
+      }
+      const cmdExe = process.env.COMSPEC || 'cmd.exe';
+      const quoted = `"${record.path.replace(/"/g, '""')}"`;
+      return spawn(cmdExe, ['/d', '/s', '/c', `"${quoted} --cli-mode call"`], {
+        ...spawnOpts,
+        windowsVerbatimArguments: true,
+      });
+    }
   }
 
   return spawn(record.path, ['--cli-mode', 'call'], spawnOpts);
@@ -405,6 +620,15 @@ export async function callBin({
   cwd,
   signal,
 }) {
+  // 0. Refuse any new call once parent SIGINT/SIGTERM shutdown has started (H1).
+  if (shutdownSignal) {
+    throw makeFlowError(`bin:${name} cancelled by ${shutdownSignal}`, {
+      name: 'BinaryCallError',
+      code: 'CANCELLED',
+      signalShutdown: true,
+    });
+  }
+
   // 1. Validate inputs before touching the registry or spawning.
   let payloadObj;
   if (!hasArgs) {
@@ -455,15 +679,11 @@ export async function callBin({
     );
   }
 
-  if (env !== undefined && (env === null || typeof env !== 'object' || Array.isArray(env))) {
+  const mergedEnv = validateAndMergeEnv(name, env);
+
+  if (cwd !== undefined && (typeof cwd !== 'string' || !cwd || cwd.includes('\0'))) {
     throw makeFlowError(
-      `call: bin:${name} env must be an object`,
-      { name: 'InputError' }
-    );
-  }
-  if (cwd !== undefined && typeof cwd !== 'string') {
-    throw makeFlowError(
-      `call: bin:${name} cwd must be a string`,
+      `call: bin:${name} cwd must be a non-empty string without NUL bytes`,
       { name: 'InputError' }
     );
   }
@@ -472,10 +692,36 @@ export async function callBin({
     throw makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' });
   }
 
-  // 2. Load runtime builtins, resolve binary record & verify capability + integrity.
+  // 2. Load runtime builtins, validate cwd existence, resolve binary record & verify capability + integrity.
   const mods = requireBuiltins(name);
+
+  if (cwd !== undefined) {
+    let cwdStat;
+    try {
+      cwdStat = mods.fs.statSync(cwd);
+    } catch {
+      throw makeFlowError(
+        `call: bin:${name} cwd does not exist: ${cwd}`,
+        { name: 'InputError' }
+      );
+    }
+    if (!cwdStat.isDirectory()) {
+      throw makeFlowError(
+        `call: bin:${name} cwd is not a directory: ${cwd}`,
+        { name: 'InputError' }
+      );
+    }
+  }
+
   const record = await resolveCallableBinary(name, mods);
 
+  if (shutdownSignal) {
+    throw makeFlowError(`bin:${name} cancelled by ${shutdownSignal}`, {
+      name: 'BinaryCallError',
+      code: 'CANCELLED',
+      signalShutdown: true,
+    });
+  }
   if (signal?.aborted) {
     throw makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' });
   }
@@ -486,15 +732,19 @@ export async function callBin({
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,
-    env: env ? { ...process.env, ...env } : process.env,
+    env: mergedEnv,
     ...(cwd !== undefined ? { cwd } : {}),
   };
 
   return new Promise((resolve, reject) => {
     let proc;
     try {
-      proc = spawnCallBinary(record, spawnOpts, mods);
+      proc = spawnCallBinary(name, record, spawnOpts, mods);
     } catch (err) {
+      if (err && (err.name === 'BinaryNotCallable' || err.name === 'BinaryCallError')) {
+        reject(err);
+        return;
+      }
       reject(makeFlowError(`Failed to spawn bin:${name}: ${err.message}`, {
         name: 'BinaryCallError',
         code: err?.code || 'SPAWN_ERROR',
@@ -511,10 +761,8 @@ export async function callBin({
     let stderrClosed = false;
     let abortError = null;
     let terminating = false;
-    let killTimer = null;
     let timeoutTimer = null;
-    let stdoutGraceTimer = null;
-    let stderrGraceTimer = null;
+    let postExitGraceTimer = null;
 
     const stdoutChunks = [];
     let stdoutBytes = 0;
@@ -525,21 +773,33 @@ export async function callBin({
       if (terminating) return;
       terminating = true;
       if (pid) {
-        signalProcessGroup(pid, 'SIGTERM');
-        if (process.platform !== 'win32') {
-          killTimer = setTimeout(() => {
-            killTimer = null;
-            if (isGroupAlive(pid)) {
-              signalProcessGroup(pid, 'SIGKILL');
-            }
-          }, KILL_GRACE_MS);
-          killTimer.unref?.();
-        }
+        beginGroupTermination(pid);
       }
     };
 
-    const activeEntry = { pid, terminate: terminateGroup };
+    const failAbort = (err) => {
+      if (abortError) return;
+      abortError = err;
+      try { proc.stdin?.destroy(); } catch {}
+      try { proc.stdout?.destroy(); } catch {}
+      try { proc.stderr?.destroy(); } catch {}
+      terminateGroup();
+      if (exited) finish();
+    };
+
+    const activeEntry = {
+      pid,
+      terminate: terminateGroup,
+      cancelBySignal: (sig) => {
+        failAbort(makeFlowError(`bin:${name} cancelled by ${sig}`, {
+          name: 'BinaryCallError',
+          code: 'CANCELLED',
+          signalShutdown: true,
+        }));
+      },
+    };
     if (pid) {
+      ensureExitHook();
       activeChildren.add(activeEntry);
       ensureSignalHooks();
     }
@@ -549,35 +809,20 @@ export async function callBin({
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
       }
-      if (stdoutGraceTimer) {
-        clearTimeout(stdoutGraceTimer);
-        stdoutGraceTimer = null;
-      }
-      if (stderrGraceTimer) {
-        clearTimeout(stderrGraceTimer);
-        stderrGraceTimer = null;
+      if (postExitGraceTimer) {
+        clearTimeout(postExitGraceTimer);
+        postExitGraceTimer = null;
       }
       if (signal && onAbort) {
         signal.removeEventListener('abort', onAbort);
       }
       activeChildren.delete(activeEntry);
-      if (activeChildren.size === 0) {
+      if (activeChildren.size === 0 && shutdownSignal === null) {
         removeSignalHooks();
       }
-      // If we are not waiting for a lingering process group to die on SIGKILL, clear killTimer.
-      if (killTimer && (!pid || !isGroupAlive(pid))) {
-        clearTimeout(killTimer);
-        killTimer = null;
+      if (pid && lingeringGroups.has(pid) && !isGroupAlive(pid)) {
+        clearLingeringGroup(pid);
       }
-    };
-
-    const failAbort = (err) => {
-      if (abortError) return;
-      abortError = err;
-      try { proc.stdin?.destroy(); } catch {}
-      try { proc.stdout?.destroy(); } catch {}
-      terminateGroup();
-      if (exited) finish();
     };
 
     const onAbort = () => {
@@ -616,6 +861,11 @@ export async function callBin({
       settled = true;
       cleanup();
       stderrForwarder.flush();
+      // Destroy all child stdio handles so a grandchild holding stdout or stderr
+      // cannot keep the flow process alive after this step settles (M1).
+      try { proc.stdin?.destroy(); } catch {}
+      try { proc.stdout?.destroy(); } catch {}
+      try { proc.stderr?.destroy(); } catch {}
 
       if (abortError) {
         reject(abortError);
@@ -680,6 +930,7 @@ export async function callBin({
     proc.on('error', (err) => {
       exited = true;
       stdoutClosed = true;
+      stderrClosed = true;
       abortError = makeFlowError(`Failed to spawn bin:${name}: ${err.message}`, {
         name: 'BinaryCallError',
         code: err?.code || 'SPAWN_ERROR',
@@ -706,33 +957,14 @@ export async function callBin({
         finish();
         return;
       }
-      if (!stdoutClosed) return;
-      // On exit 0, resolve as soon as exit + stdout close (never wait for stderr).
-      if (exitCode === 0 && !exitSignal) {
+      if (stdoutClosed && stderrClosed) {
         finish();
-        return;
-      }
-      // On non-zero exit / signal, wait briefly for stderr to flush so crash tail is complete.
-      if (stderrClosed) {
-        finish();
-        return;
-      }
-      if (!stderrGraceTimer) {
-        stderrGraceTimer = setTimeout(() => {
-          stderrGraceTimer = null;
-          finish();
-        }, 500);
-        stderrGraceTimer.unref?.();
       }
     };
 
     const markStdoutClosed = () => {
       if (stdoutClosed) return;
       stdoutClosed = true;
-      if (stdoutGraceTimer) {
-        clearTimeout(stdoutGraceTimer);
-        stdoutGraceTimer = null;
-      }
       maybeFinishAfterExit();
     };
     proc.stdout.on('end', markStdoutClosed);
@@ -741,16 +973,13 @@ export async function callBin({
     const markStderrClosed = () => {
       if (stderrClosed) return;
       stderrClosed = true;
-      if (stderrGraceTimer) {
-        clearTimeout(stderrGraceTimer);
-        stderrGraceTimer = null;
-      }
       maybeFinishAfterExit();
     };
     proc.stderr.on('end', markStderrClosed);
     proc.stderr.on('close', markStderrClosed);
 
     proc.stderr.on('data', (chunk) => {
+      if (settled) return;
       stderrTail = appendStderrTail(stderrTail, chunk);
       stderrForwarder.push(chunk);
     });
@@ -759,21 +988,22 @@ export async function callBin({
       exited = true;
       exitCode = code;
       exitSignal = sig;
-      if (abortError || stdoutClosed) {
+      if (abortError || (stdoutClosed && stderrClosed)) {
         maybeFinishAfterExit();
         return;
       }
-      // Stop waiting for stdout 5 s after child exit so a grandchild holding the pipe cannot hang the flow.
-      stdoutGraceTimer = setTimeout(() => {
-        stdoutGraceTimer = null;
-        try { proc.stdout?.destroy(); } catch {}
+      // Give both stdout and stderr 5 s post-exit grace, then destroy both streams on settle
+      // so a grandchild holding stdout or stderr (dup2(2,1) in call/1) cannot hang the flow (M1).
+      postExitGraceTimer = setTimeout(() => {
+        postExitGraceTimer = null;
         finish();
-      }, STDOUT_CLOSE_GRACE_MS);
-      stdoutGraceTimer.unref?.();
+      }, POST_EXIT_GRACE_MS);
     });
 
     // Write stdin with backpressure; EPIPE or early exit is not an error by itself.
     proc.stdin.on('error', () => {});
+    proc.stdout.on('error', () => {});
+    proc.stderr.on('error', () => {});
     (async () => {
       try {
         for (let offset = 0; offset < inputBuf.length; offset += STDIN_CHUNK_SIZE) {

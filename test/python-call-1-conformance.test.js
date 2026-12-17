@@ -313,7 +313,7 @@ flows: g::file://./flows.yml
       status: 404,
       message: 'no matcha',
     });
-    expect(rFlowRun.stderr).toContain('[try] CORE_STDOUT_NOISE');
+    expect(rFlowRun.stderr).toContain('[try_py] CORE_STDOUT_NOISE');
   }, 180_000);
 
   test('async Python node passes full conformance suite via installed launcher', async () => {
