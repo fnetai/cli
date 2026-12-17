@@ -37,14 +37,15 @@ if (cliMode === 'webhook') {
       return;
     }
     
-    // Read request body
-    let body = '';
+    // Read request body as raw bytes so HMAC-SHA256 verifies exact wire bytes
+    const chunks = [];
     req.on('data', chunk => {
-      body += chunk.toString();
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     });
     
     req.on('end', async () => {
       try {
+        const rawBody = Buffer.concat(chunks);
         // Verify signature if secret is provided
         if (webhookSecret) {
           const signature = req.headers[signatureHeader.toLowerCase()];
@@ -55,13 +56,13 @@ if (cliMode === 'webhook') {
             return;
           }
           
-          // Calculate expected signature (HMAC-SHA256)
+          // Calculate expected signature (HMAC-SHA256 over raw bytes)
           const hmac = crypto.createHmac('sha256', webhookSecret);
-          hmac.update(body);
+          hmac.update(rawBody);
           const expectedSignature = 'sha256=' + hmac.digest('hex');
           
           // Compare signatures (timing-safe)
-          const signatureBuffer = Buffer.from(signature);
+          const signatureBuffer = Buffer.from(String(signature));
           const expectedBuffer = Buffer.from(expectedSignature);
           
           if (signatureBuffer.length !== expectedBuffer.length || 
@@ -75,7 +76,7 @@ if (cliMode === 'webhook') {
         // Parse JSON payload
         let payload;
         try {
-          payload = JSON.parse(body);
+          payload = JSON.parse(rawBody.toString('utf8'));
         } catch (e) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Invalid JSON payload' }));

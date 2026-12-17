@@ -191,8 +191,8 @@ WEBHOOK_SECRET=... fnet cli --cli-mode webhook --cli-port 3000
 | | |
 | --- | --- |
 | The address | `POST /webhook`; `--webhook-path` names another |
-| The secret | `--webhook-secret`, or `WEBHOOK_SECRET` in the environment. With one, every body must be signed; without one nothing is checked, and the program says so when it starts |
-| The signature | the header `x-hub-signature-256` (`--webhook-signature-header` names another): `sha256=` and the HMAC-SHA256 of the body with the secret, in hex, as GitHub signs its webhooks. It is compared in constant time |
+| The secret | `--webhook-secret`, or `WEBHOOK_SECRET` in the environment (prefer `WEBHOOK_SECRET` or `secrets:` over `--webhook-secret`, because command-line arguments are visible in process listings such as `ps`). With one, every body must be signed; without one nothing is checked, and the program says so when it starts |
+| The signature | the header `x-hub-signature-256` (`--webhook-signature-header` names another): `sha256=` and the HMAC-SHA256 of the raw request body bytes with the secret, in hex, as GitHub signs its webhooks. It is compared in constant time |
 | No header | `401` and `{ "error": "Missing signature header: x-hub-signature-256" }`; the flow does not run |
 | Another signature | `401` and `{ "error": "Invalid signature" }`; the flow does not run |
 | The answer | `200` and what the run returned; `400` for a body that is not JSON; `500` and `{ error, type: "processing_error" }` for a run that fails |
@@ -209,9 +209,13 @@ fnet cli --cli-mode websocket --cli-port 3000
 - Every message a client sends is one run. A message that is JSON is the params; any other
   text is the param `data`.
 - The answer is one message: the JSON of what the run returned. A run that fails answers
-  `{ "error": "<message>", "type": "processing_error" }`.
+  `{ "error": "<message>", "type": "processing_error" }` and keeps the connection open.
+- Messages run concurrently, including multiple in-flight messages on the same connection:
+  replies are sent as each run finishes and can arrive out of order (include a correlation `id`
+  in the payload if your client needs to pair replies with requests).
+- Accepts WebSocket upgrades on any path and from any origin with no authentication.
 - The server pings its clients every `--ws-heartbeat` milliseconds (30000) and drops one that
-  does not answer.
+  does not answer; pass `--ws-heartbeat 0` to disable heartbeat pings.
 - `--cli-port`, `--cli-host` as for `http`. The build adds the package `ws` to the project.
 
 Reference: `program/05.yml`.
