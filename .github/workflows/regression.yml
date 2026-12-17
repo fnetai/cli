@@ -173,6 +173,7 @@ jobs:
         working-directory: base
       - run: bash pr/.github/scripts/compare-generated-packages.sh base pr >> "$GITHUB_STEP_SUMMARY"
       - run: bash pr/.github/scripts/compare-generated-rust.sh base pr >> "$GITHUB_STEP_SUMMARY"
+      - run: bash pr/.github/scripts/compare-generated-python.sh base pr >> "$GITHUB_STEP_SUMMARY"
 
   unit:
     # The tests of the CLI's own modules (test/*.test.js), such as how fnode/fnet migrate edits a

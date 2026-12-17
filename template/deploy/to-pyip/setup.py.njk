@@ -13,7 +13,7 @@ setup(
     python_requires="{{params.python_requires | default('>=3.12') | safe}}",
     install_requires=[
       {% for dep in params.dependencies %}
-      "{{dep.package}}" {% if not loop.last%},{%endif%}
+      {{ (dep.requirement or dep.package) | dump | safe }}{% if not loop.last %},{% endif %}
       {% endfor %}
     ],
     # Optional metadata, to be added later:

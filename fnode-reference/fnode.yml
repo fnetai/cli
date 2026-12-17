@@ -10,6 +10,17 @@ features:
 entry: ./src/rust/hello.rs
 t::bun-01::entry: ./src/bun/hello.js
 t::python-01::entry: ./src/python/hello.py
+# Guards for compare-generated-python.sh (Phase 6, #253)
+t::python-02::s::features.runtime.type: python
+t::python-02::entry: ./src/python/async_core.py
+t::python-03::s::features.runtime.type: python
+t::python-03::entry: ./src/python/hello.py
+t::python-03::s::features.cli: false
+t::python-04::s::features.runtime.type: python
+t::python-04::entry: ./src/python/hello.py
+t::python-04::s::features.cli.port: 3000
+t::python-04::s::features.cli.host: 127.0.0.1
+t::python-04::s::features.cli.bin: py-tool
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
@@ -290,6 +301,13 @@ commands:
       - fnode build --ftag python-01
       - fnode cli --name Ada
 
+  python-02:
+    description: Async Reference Core in Python
+    usage: frun python-02
+    steps:
+      - fnode build --ftag python-02
+      - fnode cli --name Ada --stdout-format json
+
   rust-01:
     description: Typed serde Input/Output Rust Core with input schema
     usage: frun rust-01
@@ -481,6 +499,7 @@ commands:
     usage: frun python
     steps:
       - frun python-01
+      - frun python-02
 
   switch:
     description: Verify switching between Bun and Rust in one workspace
