@@ -198,7 +198,7 @@ features:
     probe: pipeline-lines
     cells:
       bun:    { status: yes, level: run, note: "Processes NDJSON lines from stdin and writes JSON lines" }
-      rust:   { status: yes, level: run, note: "Processes NDJSON lines from stdin and writes JSON lines" }
+      rust:   { status: yes, level: run, note: "Processes NDJSON lines from stdin, reports failed lines on stderr and continues" }
       python: { status: no, level: run, note: "No pipeline mode; --cli-mode leaks into **kwargs" }
       node:   { status: yes, level: file, note: "Generated CLI includes pipeline lines mode" }
 
@@ -208,7 +208,7 @@ features:
     probe: pipeline-full
     cells:
       bun:    { status: yes, level: run, note: "Reads full multiline JSON payload from stdin" }
-      rust:   { status: no, level: run, note: "NDJSON lines only; multiline JSON fails" }
+      rust:   { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full)" }
       python: { status: no, level: run, note: "No pipeline mode" }
       node:   { status: yes, level: file, note: "Generated CLI includes --pipeline-mode full" }
 
@@ -218,7 +218,7 @@ features:
     probe: pipeline-text
     cells:
       bun:    { status: yes, level: run, note: "Reads plain text lines from stdin as { data }" }
-      rust:   { status: no, level: run, note: "NDJSON lines only; plain text fails JSON parse" }
+      rust:   { status: yes, level: run, note: "Reads plain text from stdin as { data } (--pipeline-format text)" }
       python: { status: no, level: run, note: "No pipeline mode" }
       node:   { status: yes, level: file, note: "Generated CLI includes --pipeline-format text" }
 

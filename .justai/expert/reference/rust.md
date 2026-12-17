@@ -182,10 +182,22 @@ Known CLI differences vs Bun:
 
 ### Pipeline mode (`--cli-mode pipeline`)
 
-In `default` mode the CLI never reads stdin, so it never blocks when invoked under a parent process with an open pipe. To process newline-delimited JSON from stdin, pass `--cli-mode pipeline`:
+In `default` mode the CLI never reads stdin, so it never blocks when invoked under a parent process with an open pipe. To process stdin in pipeline mode, pass `--cli-mode pipeline`:
+
+- `--pipeline-mode lines` (default, also `--pipeline_mode`): processes stdin line by line, reporting any failed line on stderr (`Error processing line: ...`) and continuing with subsequent lines (exiting `0` once stdin ends — note this changed from earlier Rust builds that aborted on the first failing line with `Error: ...` and exit `1`, aligning with Bun). Real stdin read errors (e.g. `EISDIR`/`EIO`) exit `1`; downstream `EPIPE` (e.g. `| head -1`) stops quietly with exit `0`.
+- `--pipeline-mode full`: reads the entire stdin payload (e.g. multiline JSON or full text) as one input; prints pretty JSON when `--pipeline-format json` and exits `1` on error (`Error processing input: ...`).
+- `--pipeline-format json` (default) or `text` (also `--pipeline_format`): in `text` format, passes each line or full payload as `{ "data": "..." }`; invalid UTF-8 bytes are decoded lossily to `U+FFFD` like Bun. When `features.runtime.validate_input: true` is set, JSON payloads are validated against `input:` (reporting `Error processing line: ...` and continuing in `lines` mode, or `Error processing input: ...` and exiting `1` in `full` mode), while `text` format skips `input:` schema validation.
+- In `default` mode, `--pipeline-mode` / `--pipeline-format` (and their underscore forms) are still passed through to Core input unchanged.
+
+Known differences vs Bun in pipeline mode:
+- Empty lines are skipped in Rust JSON `lines` mode (Bun reports a JSON parse error on empty lines).
+- Non-string results in `text` format are printed as pretty JSON in Rust (Bun prints a JS `console.log` object).
+- Rust processes lines sequentially in input order (Bun runs lines concurrently and prints in completion order).
 
 ```bash
 printf '{"name":"Ada"}\n{"name":"Grace"}\n' | fnode cli --cli-mode pipeline
+printf '{\n  "name": "Full"\n}\n' | fnode cli --cli-mode pipeline --pipeline-mode full
+printf 'hello\n' | fnode cli --cli-mode pipeline --pipeline-format text
 ```
 
 ## Profiles, `fnode cargo`, and `fnode install`

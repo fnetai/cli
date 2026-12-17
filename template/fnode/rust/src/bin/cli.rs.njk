@@ -2,7 +2,7 @@
 
 use {{ atom.doc.features.rust.libIdent }}::CallError;
 use serde_json::{Map, Value};
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Read, Write};
 
 const NAME: &str = {{ (atom.doc.name or atom.doc.features.rust.crateName) | dump | safe }};
 const VERSION: &str = {{ atom.doc.features.rust.version | dump | safe }};
@@ -448,6 +448,8 @@ fn print_help() {
 {%- endif %}
     println!("Options:");
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
+    println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
+    println!("  --pipeline-format <format>  Pipeline format: json (default) or text");
     println!("  --json <json>               Pass raw JSON object as input");
     println!("  --stdout-format <format>    Output format: pretty (default) or json");
     println!("  -V, --version               Print version");
@@ -612,9 +614,36 @@ fn merge_into(base: &Option<Value>, flags: Map<String, Value>) -> Value {
 
 struct CliOptions {
     cli_mode: String,
+    pipeline_mode: String,
+    pipeline_format: String,
     input: Value,
     raw_fallback_input: Option<Value>,
     stdout_format: String,
+}
+
+fn extract_pipeline_opt(
+    raw_map: &Map<String, Value>,
+    hyphen_key: &str,
+    underscore_key: &str,
+    default_val: &str,
+) -> Result<String, String> {
+    for key in [hyphen_key, underscore_key] {
+        if let Some(val) = raw_map.get(key) {
+            return match val {
+                Value::String(s) if !s.is_empty() => Ok(s.clone()),
+                Value::String(_) => Ok(default_val.to_string()),
+                Value::Array(arr) => match arr.last() {
+                    Some(Value::String(s)) if !s.is_empty() => Ok(s.clone()),
+                    Some(Value::String(_)) => Ok(default_val.to_string()),
+                    Some(other) => Ok(other.to_string()),
+                    None => Ok(default_val.to_string()),
+                },
+                Value::Bool(true) => Err(format!("Missing value for --{key}")),
+                other => Ok(other.to_string()),
+            };
+        }
+    }
+    Ok(default_val.to_string())
 }
 
 fn parse_cli_args() -> Result<CliOptions, String> {
@@ -746,6 +775,15 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         return Err(format!("Unexpected positional argument: {arg}"));
     }
 
+    let (pipeline_mode, pipeline_format) = if cli_mode == "pipeline" {
+        (
+            extract_pipeline_opt(&raw_flag_map, "pipeline-mode", "pipeline_mode", "lines")?,
+            extract_pipeline_opt(&raw_flag_map, "pipeline-format", "pipeline_format", "json")?,
+        )
+    } else {
+        (String::from("lines"), String::from("json"))
+    };
+
     let input = merge_into(&json_override, flag_map);
     let raw_fallback_input = if has_untyped_coercion {
         Some(merge_into(&json_override, raw_flag_map))
@@ -755,16 +793,29 @@ fn parse_cli_args() -> Result<CliOptions, String> {
 
     Ok(CliOptions {
         cli_mode,
+        pipeline_mode,
+        pipeline_format,
         input,
         raw_fallback_input,
         stdout_format,
     })
 }
 
+fn write_stdout_line(s: &str) {
+    let mut out = io::stdout().lock();
+    if let Err(e) = writeln!(out, "{s}").and_then(|()| out.flush()) {
+        if e.kind() == io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+        eprintln!("Error writing stdout: {e}");
+        std::process::exit(1);
+    }
+}
+
 fn write_output(value: &Value, format: &str) {
     if format == "json" {
         match serde_json::to_string(value) {
-            Ok(s) => println!("{s}"),
+            Ok(s) => write_stdout_line(&s),
             Err(e) => {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
@@ -775,9 +826,38 @@ fn write_output(value: &Value, format: &str) {
 
     match value {
         Value::Null => {}
-        Value::String(s) => println!("{s}"),
+        Value::String(s) => write_stdout_line(s),
         other => match serde_json::to_string_pretty(other) {
-            Ok(s) => println!("{s}"),
+            Ok(s) => write_stdout_line(&s),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        },
+    }
+}
+
+fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &str) {
+    if pipeline_format == "json" {
+        let serialized = if pipeline_mode == "full" {
+            serde_json::to_string_pretty(value)
+        } else {
+            serde_json::to_string(value)
+        };
+        match serialized {
+            Ok(s) => write_stdout_line(&s),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    match value {
+        Value::String(s) => write_stdout_line(s),
+        other => match serde_json::to_string_pretty(other) {
+            Ok(s) => write_stdout_line(&s),
             Err(e) => {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
@@ -835,40 +915,96 @@ async fn main() {
                 std::process::exit(1);
             }
         },
-{% endif %}        "pipeline" => {
-            let stdin = io::stdin();
-            for line in stdin.lock().lines() {
-                let line = match line {
-                    Ok(l) => l,
-                    Err(e) => {
-                        eprintln!("Error: {e}");
-                        std::process::exit(1);
+{% endif %}        "pipeline" => match opts.pipeline_mode.as_str() {
+            "lines" => {
+                let stdin = io::stdin();
+                let mut reader = stdin.lock();
+                let mut buf = Vec::new();
+                loop {
+                    buf.clear();
+                    match reader.read_until(b'\n', &mut buf) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            if buf.ends_with(b"\n") {
+                                buf.pop();
+                                if buf.ends_with(b"\r") {
+                                    buf.pop();
+                                }
+                            }
+                            let line = String::from_utf8_lossy(&buf);
+                            let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed: Value = if opts.pipeline_format == "json" {
+                                let trimmed = line.trim();
+                                if trimmed.is_empty() {
+                                    continue;
+                                }
+                                match serde_json::from_str(trimmed) {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        eprintln!("Error processing line: {e}");
+                                        continue;
+                                    }
+                                }
+                            } else {
+                                serde_json::json!({ "data": line.as_ref() })
+                            };
+{% if atom.doc.features.rust.validateInput %}                            if opts.pipeline_format == "json" {
+                                if let Err(e) = validate_input_value(&mut parsed) {
+                                    eprintln!("Error processing line: {e}");
+                                    continue;
+                                }
+                            }
+{% endif %}                            match {{ atom.doc.features.rust.libIdent }}::call(parsed).await {
+                                Ok(result) => write_pipeline_output(&result, "lines", &opts.pipeline_format),
+                                Err(e) => {
+                                    eprintln!("Error processing line: {e}");
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Error reading stdin: {e}");
+                            std::process::exit(1);
+                        }
                     }
-                };
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
                 }
-                let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed: Value = match serde_json::from_str(trimmed) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        eprintln!("Error: Invalid JSON line on stdin: {e}");
-                        std::process::exit(1);
-                    }
-                };
-{% if atom.doc.features.rust.validateInput %}                if let Err(e) = validate_input_value(&mut parsed) {
-                    eprintln!("{e}");
+            }
+            "full" => {
+                let mut buf = Vec::new();
+                if let Err(e) = io::stdin().read_to_end(&mut buf) {
+                    eprintln!("Error processing input: {e}");
                     std::process::exit(1);
                 }
+                let input_data = String::from_utf8_lossy(&buf);
+                let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed: Value = if opts.pipeline_format == "json" {
+                    match serde_json::from_str(input_data.as_ref()) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            eprintln!("Error processing input: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                } else {
+                    serde_json::json!({ "data": input_data.as_ref() })
+                };
+{% if atom.doc.features.rust.validateInput %}                if opts.pipeline_format == "json" {
+                    if let Err(e) = validate_input_value(&mut parsed) {
+                        eprintln!("Error processing input: {e}");
+                        std::process::exit(1);
+                    }
+                }
 {% endif %}                match {{ atom.doc.features.rust.libIdent }}::call(parsed).await {
-                    Ok(result) => write_output(&result, "json"),
+                    Ok(result) => write_pipeline_output(&result, "full", &opts.pipeline_format),
                     Err(e) => {
-                        eprintln!("Error: {e}");
+                        eprintln!("Error processing input: {e}");
                         std::process::exit(1);
                     }
                 }
             }
-        }
+            other => {
+                eprintln!("Unknown pipeline mode: {other}");
+                eprintln!("Supported modes: lines, full");
+                std::process::exit(1);
+            }
+        },
         other => {
             eprintln!("Unknown CLI mode: {other}");
             eprintln!("Available modes: default, pipeline");
@@ -924,40 +1060,96 @@ fn main() {
                 std::process::exit(1);
             }
         },
-{% endif %}        "pipeline" => {
-            let stdin = io::stdin();
-            for line in stdin.lock().lines() {
-                let line = match line {
-                    Ok(l) => l,
-                    Err(e) => {
-                        eprintln!("Error: {e}");
-                        std::process::exit(1);
+{% endif %}        "pipeline" => match opts.pipeline_mode.as_str() {
+            "lines" => {
+                let stdin = io::stdin();
+                let mut reader = stdin.lock();
+                let mut buf = Vec::new();
+                loop {
+                    buf.clear();
+                    match reader.read_until(b'\n', &mut buf) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            if buf.ends_with(b"\n") {
+                                buf.pop();
+                                if buf.ends_with(b"\r") {
+                                    buf.pop();
+                                }
+                            }
+                            let line = String::from_utf8_lossy(&buf);
+                            let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed: Value = if opts.pipeline_format == "json" {
+                                let trimmed = line.trim();
+                                if trimmed.is_empty() {
+                                    continue;
+                                }
+                                match serde_json::from_str(trimmed) {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        eprintln!("Error processing line: {e}");
+                                        continue;
+                                    }
+                                }
+                            } else {
+                                serde_json::json!({ "data": line.as_ref() })
+                            };
+{% if atom.doc.features.rust.validateInput %}                            if opts.pipeline_format == "json" {
+                                if let Err(e) = validate_input_value(&mut parsed) {
+                                    eprintln!("Error processing line: {e}");
+                                    continue;
+                                }
+                            }
+{% endif %}                            match {{ atom.doc.features.rust.libIdent }}::call(parsed) {
+                                Ok(result) => write_pipeline_output(&result, "lines", &opts.pipeline_format),
+                                Err(e) => {
+                                    eprintln!("Error processing line: {e}");
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Error reading stdin: {e}");
+                            std::process::exit(1);
+                        }
                     }
-                };
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
                 }
-                let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed: Value = match serde_json::from_str(trimmed) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        eprintln!("Error: Invalid JSON line on stdin: {e}");
-                        std::process::exit(1);
-                    }
-                };
-{% if atom.doc.features.rust.validateInput %}                if let Err(e) = validate_input_value(&mut parsed) {
-                    eprintln!("{e}");
+            }
+            "full" => {
+                let mut buf = Vec::new();
+                if let Err(e) = io::stdin().read_to_end(&mut buf) {
+                    eprintln!("Error processing input: {e}");
                     std::process::exit(1);
                 }
+                let input_data = String::from_utf8_lossy(&buf);
+                let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed: Value = if opts.pipeline_format == "json" {
+                    match serde_json::from_str(input_data.as_ref()) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            eprintln!("Error processing input: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                } else {
+                    serde_json::json!({ "data": input_data.as_ref() })
+                };
+{% if atom.doc.features.rust.validateInput %}                if opts.pipeline_format == "json" {
+                    if let Err(e) = validate_input_value(&mut parsed) {
+                        eprintln!("Error processing input: {e}");
+                        std::process::exit(1);
+                    }
+                }
 {% endif %}                match {{ atom.doc.features.rust.libIdent }}::call(parsed) {
-                    Ok(result) => write_output(&result, "json"),
+                    Ok(result) => write_pipeline_output(&result, "full", &opts.pipeline_format),
                     Err(e) => {
-                        eprintln!("Error: {e}");
+                        eprintln!("Error processing input: {e}");
                         std::process::exit(1);
                     }
                 }
             }
-        }
+            other => {
+                eprintln!("Unknown pipeline mode: {other}");
+                eprintln!("Supported modes: lines, full");
+                std::process::exit(1);
+            }
+        },
         other => {
             eprintln!("Unknown CLI mode: {other}");
             eprintln!("Available modes: default, pipeline");

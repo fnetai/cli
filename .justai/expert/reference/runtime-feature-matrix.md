@@ -60,7 +60,7 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Bun** | Primary JS/TS runtime (reference target for full parity) | 35 | 1 | 1 | 1 | 29 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 21 | 0 | 15 | 2 | 28 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 23 | 0 | 13 | 2 | 28 | 8 |
 | **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 12 | 0 | 23 | 3 | 28 | 7 |
 | **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 23 | 5 | 5 | 5 | 1 | 32 |
 
@@ -95,9 +95,9 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 
 | Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `--cli-mode pipeline` (NDJSON lines) | `pipeline-lines` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Processes NDJSON lines from stdin and writes JSON lines · **Rust:** Processes NDJSON lines from stdin and writes JSON lines · **Py:** No pipeline mode; --cli-mode leaks into **kwargs · **Node:** Generated CLI includes pipeline lines mode |
-| `--cli-mode pipeline --pipeline-mode full` (multiline JSON) | `pipeline-full` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Reads full multiline JSON payload from stdin · **Rust:** NDJSON lines only; multiline JSON fails · **Py:** No pipeline mode · **Node:** Generated CLI includes --pipeline-mode full |
-| `--cli-mode pipeline --pipeline-format text` | `pipeline-text` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Reads plain text lines from stdin as { data } · **Rust:** NDJSON lines only; plain text fails JSON parse · **Py:** No pipeline mode · **Node:** Generated CLI includes --pipeline-format text |
+| `--cli-mode pipeline` (NDJSON lines) | `pipeline-lines` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Processes NDJSON lines from stdin and writes JSON lines · **Rust:** Processes NDJSON lines from stdin, reports failed lines on stderr and continues · **Py:** No pipeline mode; --cli-mode leaks into **kwargs · **Node:** Generated CLI includes pipeline lines mode |
+| `--cli-mode pipeline --pipeline-mode full` (multiline JSON) | `pipeline-full` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Reads full multiline JSON payload from stdin · **Rust:** Reads full multiline JSON payload from stdin (--pipeline-mode full) · **Py:** No pipeline mode · **Node:** Generated CLI includes --pipeline-mode full |
+| `--cli-mode pipeline --pipeline-format text` | `pipeline-text` | **yes** *(run)* | **yes** *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Reads plain text lines from stdin as { data } · **Rust:** Reads plain text from stdin as { data } (--pipeline-format text) · **Py:** No pipeline mode · **Node:** Generated CLI includes --pipeline-format text |
 | `--cli-mode http` (`POST /<name>`, `--cli-port`/`--cli-host`) | `http` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Serves POST /<name> returning 200 JSON · **Rust:** Unknown CLI mode: http (only default, pipeline exist) · **Py:** No HTTP server mode · **Node:** Generated CLI includes HTTP server mode |
 | `--cli-mode webhook` (HMAC-SHA256 `x-hub-signature-256`) | `webhook` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** 401 unsigned, 200 with valid HMAC-SHA256 signature · **Rust:** Unknown CLI mode: webhook · **Py:** No webhook server mode · **Node:** Generated CLI includes webhook mode |
 | `--cli-mode websocket` | `websocket` | **yes** *(run)* | no *(run)* | no *(run)* | **yes** *(file)* | **Bun:** Answers JSON messages over WebSocket · **Rust:** Unknown CLI mode: websocket · **Py:** No WebSocket server mode · **Node:** Generated CLI includes WebSocketServer |

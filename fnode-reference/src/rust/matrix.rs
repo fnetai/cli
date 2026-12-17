@@ -3,13 +3,20 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 pub struct Input {
+    #[serde(default = "default_name")]
     pub name: String,
     #[serde(default = "default_count")]
     pub count: i64,
     #[serde(default)]
     pub flag: bool,
     #[serde(default)]
+    pub data: Option<String>,
+    #[serde(default)]
     pub fail: bool,
+}
+
+fn default_name() -> String {
+    "world".to_string()
 }
 
 fn default_count() -> i64 {
@@ -21,6 +28,8 @@ pub struct Output {
     pub name: String,
     pub count: i64,
     pub flag: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
     pub runtime: String,
 }
 
@@ -35,6 +44,7 @@ pub fn default(input: Input) -> Result<Output, FlowError> {
         name: input.name,
         count: input.count,
         flag: input.flag,
+        data: input.data,
         runtime: "rust".to_string(),
     })
 }
