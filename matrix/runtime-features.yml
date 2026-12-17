@@ -146,7 +146,7 @@ features:
     cells:
       bun:    { status: partial, level: file, note: "Used for MCP outputSchema & Atom metadata; no default CLI validator" }
       rust:   { status: partial, level: file, note: "Emits OUTPUT_SCHEMA_JSON / output_schema() in lib.rs + MCP outputSchema; no default CLI validator (matches Bun)" }
-      python: { status: no, level: file, note: "output: ignored in generated index.py" }
+      python: { status: partial, level: file, note: "Emits OUTPUT_SCHEMA_JSON / output_schema() in _flownet.py + MCP outputSchema; no default CLI validator (matches Bun & Rust)" }
       node:   { status: partial, level: file, note: "Carried in generated CLI/MCP metadata" }
 
   - id: stdout-format-json
@@ -292,7 +292,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Generates src/default/secrets.js and reads env/.fnet/secrets.fnet/host provider" }
       rust:   { status: yes, level: run, note: "Generates Context::secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/panic redaction" }
-      python: { status: no, level: run, note: "Refused at build (bun/rust runtimes only)" }
+      python: { status: yes, level: run, note: "Generates Context.secret() / secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/traceback redaction" }
       node:   { status: no, level: file, note: "Refused at build (bun/rust runtimes only)" }
 
   - id: host-bundle
@@ -322,7 +322,7 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Emits .d.ts files under dist/default/types/" }
       rust:   { status: yes, level: file, note: "Natively typed Rust crate (pub mod core, FlowError, call)" }
-      python: { status: no, level: file, note: "No .pyi stubs or py.typed generated" }
+      python: { status: yes, level: file, note: "Emits PEP 561 py.typed + __init__.pyi in the PyPI package (to-pyip), with real Core signature parsed via ast" }
       node:   { status: yes, level: file, note: "Configured for tsc .d.ts generation" }
 
   - id: cjs-json-bundler

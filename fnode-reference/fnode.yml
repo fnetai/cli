@@ -98,6 +98,18 @@ t::python-mcp-http::s::features.cli.mcp.resources: true
 t::python-mcp-http::s::features.cli.mcp.http: true
 t::python-mcp-http::s::features.cli.mcp.ws: true
 t::python-mcp-http::s::features.cli.mcp.session_idle: 60
+t::python-secrets::s::features.runtime.type: python
+t::python-secrets::entry: ./src/python/secrets.py
+t::python-secrets::secrets:
+  api_key:
+    description: Test API key
+t::python-secrets::output:
+  type: object
+  required: [name, hasSecret, tail]
+  properties:
+    name: { type: string }
+    hasSecret: { type: boolean }
+    tail: { type: string }
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:

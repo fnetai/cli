@@ -11,6 +11,7 @@ import createGitIgnore from "../../common/create-git-ignore.js";
 import createProjectReadme from "../../common/create-project-readme.js";
 import installPythonPackages from '../../api/install-python-packages/index.js';
 import { fillProjectResources } from "../../api/project-resources/index.js";
+import fnetRender from "@fnet/render-templates-dir";
 
 /**
  * Python-specific builder class
@@ -153,6 +154,18 @@ class PythonBuilder extends BuilderBase {
         }
         await createGitIgnore(this.apiContext);
         await createCliPython(this.apiContext);
+
+        // When `secrets:` or `output:` is declared, render the library module `_flownet.py`
+        // directly under `.workspace/src/_flownet.py` so it is importable even with `cli: false`.
+        const pyCli = this.atom.pythonCli || {};
+        if (pyCli.secretsEnabled === true || Boolean(pyCli.outputSchemaJson)) {
+          await fnetRender({
+            pattern: ['_flownet.py.njk'],
+            dir: path.join(this.context.templateDir, 'src', 'cli'),
+            outDir: path.join(this.context.projectDir, 'src'),
+            context: { atom: this.atom },
+          });
+        }
 
         if (this.buildMode) {
           await installPythonPackages(this.apiContext);

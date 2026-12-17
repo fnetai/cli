@@ -1,4 +1,7 @@
-import os
-
-def default(name="world", **kwargs):
-    return {"name": name, "hasSecret": bool(os.environ.get("API_KEY"))}
+def default(name="world", context=None, **kwargs):
+    val = context.secret("api_key")
+    return {
+        "name": name,
+        "hasSecret": True,
+        "tail": val[-4:],
+    }

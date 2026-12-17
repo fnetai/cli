@@ -7,6 +7,7 @@ import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { computePythonCliMeta } from '../../api/init-features/python.js';
 import { renderTemplate } from '../../common/render-template.js';
+import { generatePythonStub } from '../../common/python-types.js';
 
 function redactSecrets(text, credentialsEnv, baseEnv) {
   let out = String(text || '');
@@ -109,7 +110,8 @@ export default async ({
   const packageDir = path.resolve(src, params.package_dir);
   if (!fs.existsSync(packageDir)) fs.mkdirSync(packageDir, { recursive: true });
 
-  const context = { atom, params, config };
+  const pythonCli = atom?.pythonCli || computePythonCliMeta(atom?.doc || {});
+  const context = { atom, params, config, pythonCli };
 
   await fnetRenderTemplatesDir({ dir: templateDir, outDir: outDir, context, unmatched: true });
 
@@ -126,7 +128,6 @@ export default async ({
   // from `template/fnode/python/src/cli/` so PyPI packages match workspace CLI behavior.
   const sharedCliDir = resolveTemplatePath('./template/fnode/python/src/cli');
   const njEnv = nunjucks.configure(sharedCliDir, { watch: false });
-  const pythonCli = atom?.pythonCli || computePythonCliMeta(atom?.doc || {});
   const cliCtx = {
     atom: atom || { doc: {} },
     pythonCli,
@@ -140,6 +141,21 @@ export default async ({
   fs.writeFileSync(
     path.join(destPackageDir, '_flownet.py'),
     await renderTemplate(flownetTpl, cliCtx, '_flownet.py.njk'),
+    'utf8'
+  );
+
+  // PEP 561 py.typed marker & package-level __init__.pyi stub for PyPI consumers.
+  fs.writeFileSync(path.join(destPackageDir, 'py.typed'), '', 'utf8');
+  fs.writeFileSync(
+    path.join(destPackageDir, '__init__.pyi'),
+    generatePythonStub({
+      inputSchema: atom?.doc?.input,
+      outputSchema: pythonCli.resolvedOutputSchema,
+      coreFilePath: path.join(destPackageDir, 'lib', 'index.py'),
+      includeFlownetExports: true,
+      secretsEnabled: pythonCli.secretsEnabled === true,
+      hasOutputSchema: Boolean(pythonCli.outputSchemaJson),
+    }),
     'utf8'
   );
 
