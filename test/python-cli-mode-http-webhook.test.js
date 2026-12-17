@@ -5,7 +5,7 @@ import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { computePythonCliMeta, PYTHON_H11_VERSION } from '../src/builder/api/init-features/python.js';
+import { computePythonCliMeta, assertSafePythonH11Pin, PYTHON_H11_VERSION } from '../src/builder/api/init-features/python.js';
 import { mergePythonDependencies } from '../src/builder/common/python-requirements.js';
 import deployToPypi from '../src/builder/deploy/pypi/index.js';
 
@@ -569,6 +569,264 @@ features:
       expect(await r.json()).toEqual({ event: 'unsigned', extra: {} });
     } finally {
       await srvNoSec.stop();
+    }
+  }, 60000);
+
+  test('h11 pin floor refuses user pins below 0.16.0 (CVE-2025-43859) when HTTP/webhook is enabled', () => {
+    for (const bad of [
+      [{ package: 'h11', version: '0.14.0' }],
+      [{ package: 'h11', version: '==0.15.9' }],
+      [{ package: 'h11', version: '<0.16' }],
+      [{ package: 'h11', version: '<=0.15.0' }],
+      [{ package: 'h11', version: '~=0.14.0' }],
+      [{ package: 'h11', version: '>=0.14.0,<0.17' }],
+      [{ package: 'h11', version: '0.16.0a1' }],
+      [{ package: 'h11' }],
+      ['h11==0.14.0'],
+      { h11: '0.15.0' },
+    ]) {
+      expect(() => assertSafePythonH11Pin(bad)).toThrow(/CVE-2025-43859/);
+      expect(() => computePythonCliMeta({
+        name: 'bad-h11',
+        dependencies: bad,
+        features: { runtime: { type: 'python' }, cli: { http: { enabled: true } } },
+      })).toThrow(/CVE-2025-43859/);
+    }
+
+    // Safe pins (>=0.16.0) are accepted
+    for (const ok of [
+      [{ package: 'h11', version: '0.16.0' }],
+      [{ package: 'h11', version: '==0.16.0' }],
+      [{ package: 'h11', version: '>=0.16.0,<1.0' }],
+      [{ package: 'h11', version: '~=0.16.0' }],
+      ['h11==0.17.0'],
+      { h11: '>=0.16.0' },
+    ]) {
+      expect(() => assertSafePythonH11Pin(ok)).not.toThrow();
+    }
+
+    // Non-HTTP Python projects are untouched even if they pin an older h11
+    expect(() => computePythonCliMeta({
+      name: 'plain-py',
+      dependencies: [{ package: 'h11', version: '0.14.0' }],
+      features: { runtime: { type: 'python' } },
+    })).not.toThrow();
+  });
+
+  test.if(HAS_H11 || HAS_CONDA)('Review hardening: HEAD 405+pipelining, NaN/Infinity rejection & null serialization, lone surrogate error, closed stderr, Expect: 100-continue, --cli-host :: dual-stack and localhost single bind', async () => {
+    const dir = makeTempDir('fnet-py62-review-', {
+      'fnode.yml': `name: rev-demo
+features:
+  s::runtime.type: python
+  s::runtime.typed_flags: true
+  cli:
+    http:
+      enabled: true
+    webhook:
+      enabled: true
+`,
+      'src/index.py': `def default(mode="ok", a=None, msg=None, **kwargs):
+    if mode == "nan":
+        return {"n": float("nan"), "inf": float("inf"), "ninf": float("-inf"), "nested": [float("nan")]}
+    if mode == "surrogate_err":
+        raise RuntimeError(f"bad \\ud800 surrogate {msg or ''}")
+    return {"mode": mode, "a": a, "msg": msg}
+`,
+    });
+
+    const b = spawnSync('bun', [FNODE_CLI, 'build', ...(HAS_H11 ? ['--mode', 'file'] : [])], { cwd: dir, encoding: 'utf8' });
+    expect(b.status).toBe(0);
+
+    const wsSrc = path.join(dir, '.workspace', 'src');
+    const cliFile = path.join(wsSrc, 'cli', 'index.py');
+    const condaPy = path.join(dir, '.workspace', '.conda', 'bin', 'python');
+    const pyBin = HAS_H11 ? PYTHON_BIN : condaPy;
+
+    // 1. Live HTTP tests: HEAD + pipelining, NaN/Infinity, lone surrogate error, Expect: 100-continue
+    const srv = await startPyServer(
+      pyBin,
+      cliFile,
+      wsSrc,
+      ['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'],
+      { cwd: dir, readyRegex: /HTTP server started on port (\d+) \(native http\)/ }
+    );
+    try {
+      // HEAD returns 405 with headers and zero body, and keeps pipelined POST working on same connection
+      const headPipe = await rawTcpExchange(
+        srv.port,
+        'HEAD /rev-demo HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n' +
+        'POST /rev-demo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}'
+      );
+      expect(headPipe.match(/HTTP\/1\.1 \d{3}/g)).toEqual(['HTTP/1.1 405', 'HTTP/1.1 200']);
+
+      // NaN / Infinity / -Infinity literals rejected on parse -> 500
+      for (const badBody of ['{"a":NaN}', '{"a":Infinity}', '{"a":-Infinity}']) {
+        const r = await fetch(`http://127.0.0.1:${srv.port}/rev-demo`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: badBody,
+        });
+        expect(r.status).toBe(500);
+        const j = await r.json();
+        expect(j.error).toContain('Invalid JSON constant');
+      }
+
+      // 1e400 input and Core returning NaN/Infinity -> valid JSON with null (no bare Infinity/NaN)
+      const r1e400 = await fetch(`http://127.0.0.1:${srv.port}/rev-demo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"a":1e400}',
+      });
+      expect(r1e400.status).toBe(200);
+      expect(await r1e400.json()).toEqual({ mode: 'ok', a: null, msg: null });
+
+      const rNanRet = await fetch(`http://127.0.0.1:${srv.port}/rev-demo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"mode":"nan"}',
+      });
+      expect(rNanRet.status).toBe(200);
+      expect(await rNanRet.json()).toEqual({ n: null, inf: null, ninf: null, nested: [null] });
+
+      // Lone surrogate in Core error -> 500 JSON response (no dropped connection, no traceback)
+      const rSurr = await fetch(`http://127.0.0.1:${srv.port}/rev-demo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"mode":"surrogate_err","msg":"\\ud800"}',
+      });
+      expect(rSurr.status).toBe(500);
+      const surrText = await rSurr.text();
+      expect(surrText).toContain('\\ud800');
+      expect(() => JSON.parse(surrText)).not.toThrow();
+
+      // Expect: 100-continue receives HTTP/1.1 100 immediately before body is sent, then 200
+      const expectRes = await new Promise((resolve, reject) => {
+        const sock = net.createConnection({ host: '127.0.0.1', port: srv.port });
+        let buf = '';
+        let sentBody = false;
+        const timer = setTimeout(() => { sock.destroy(); reject(new Error(`100-continue timeout: ${buf}`)); }, 4000);
+        sock.on('connect', () => {
+          sock.write('POST /rev-demo HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: 100-continue\r\nContent-Length: 13\r\nConnection: close\r\n\r\n');
+        });
+        sock.on('data', (d) => {
+          buf += d.toString('latin1');
+          if (!sentBody && buf.includes('HTTP/1.1 100')) {
+            sentBody = true;
+            sock.write('{"mode":"ok"}');
+          }
+        });
+        sock.on('end', () => { clearTimeout(timer); resolve(buf); });
+        sock.on('error', (err) => { clearTimeout(timer); reject(err); });
+      });
+      expect(expectRes.match(/HTTP\/1\.1 \d{3}/g)).toEqual(['HTTP/1.1 100', 'HTTP/1.1 200']);
+    } finally {
+      const stopped = await srv.stop();
+      expect(stopped.stderr).not.toContain('Traceback');
+    }
+
+    // 2. Webhook mode rejects NaN literal with 400 and handles lone surrogate error with 500
+    const wh = await startPyServer(
+      pyBin,
+      cliFile,
+      wsSrc,
+      ['--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', '0'],
+      { cwd: dir, env: { WEBHOOK_SECRET: '' }, readyRegex: /Webhook server started on port (\d+)/ }
+    );
+    try {
+      const rNanWh = await fetch(`http://127.0.0.1:${wh.port}/webhook`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"a":NaN}',
+      });
+      expect(rNanWh.status).toBe(400);
+      expect(await rNanWh.json()).toEqual({ error: 'Invalid JSON payload' });
+
+      const rSurrWh = await fetch(`http://127.0.0.1:${wh.port}/webhook`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"mode":"surrogate_err"}',
+      });
+      expect(rSurrWh.status).toBe(500);
+      const surrWhText = await rSurrWh.text();
+      expect(surrWhText).toContain('"type":"processing_error"');
+      expect(surrWhText).toContain('\\ud800');
+    } finally {
+      await wh.stop();
+    }
+
+    // 3. Closed stderr (fd 2 closed via `2>&-` AND broken stderr pipe) on unbound server must NOT crash
+    const closedStderrChild = spawn(
+      'sh',
+      ['-c', 'exec 2>&-; exec "$1" "$2" --cli-mode http --cli-port 0', '_', pyBin, cliFile],
+      { cwd: dir, env: { ...process.env, PYTHONPATH: wsSrc }, stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    let closedExited = false;
+    closedStderrChild.once('exit', () => { closedExited = true; });
+    try {
+      const port = await new Promise((resolve, reject) => {
+        let out = '';
+        const t = setTimeout(() => { closedStderrChild.kill('SIGKILL'); reject(new Error(`closed-stderr startup timeout: ${out}`)); }, 8000);
+        closedStderrChild.stdout.on('data', (d) => {
+          out += d.toString('utf8');
+          const m = out.match(/HTTP server started on port (\d+)/);
+          if (m) { clearTimeout(t); resolve(Number(m[1])); }
+        });
+        closedStderrChild.once('exit', (code) => { clearTimeout(t); reject(new Error(`closed-stderr exited early (${code}): ${out}`)); });
+      });
+      const r = await fetch(`http://127.0.0.1:${port}/rev-demo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(r.status).toBe(200);
+    } finally {
+      if (!closedExited) {
+        closedStderrChild.kill('SIGTERM');
+        await new Promise((res) => {
+          if (closedExited) return res();
+          closedStderrChild.once('exit', res);
+          setTimeout(() => { if (!closedExited) closedStderrChild.kill('SIGKILL'); res(); }, 2000).unref?.();
+        });
+      }
+    }
+
+    // 4. --cli-host :: binds dual-stack (IPv4 127.0.0.1 connects!) and --cli-host localhost binds cleanly on port 0
+    const dualSrv = await startPyServer(
+      pyBin,
+      cliFile,
+      wsSrc,
+      ['--cli-mode', 'http', '--cli-host', '::', '--cli-port', '0'],
+      { cwd: dir, readyRegex: /HTTP server started on port (\d+) \(native http\)/ }
+    );
+    try {
+      const rV4 = await fetch(`http://127.0.0.1:${dualSrv.port}/rev-demo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"mode":"dual"}',
+      });
+      expect(rV4.status).toBe(200);
+      expect(await rV4.json()).toEqual({ mode: 'dual', a: null, msg: null });
+    } finally {
+      await dualSrv.stop();
+    }
+
+    const locSrv = await startPyServer(
+      pyBin,
+      cliFile,
+      wsSrc,
+      ['--cli-mode', 'http', '--cli-host', 'localhost', '--cli-port', '0'],
+      { cwd: dir, readyRegex: /HTTP server started on port (\d+) \(native http\)/ }
+    );
+    try {
+      const rLoc = await fetch(`http://localhost:${locSrv.port}/rev-demo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"mode":"loc"}',
+      });
+      expect(rLoc.status).toBe(200);
+      expect(await rLoc.json()).toEqual({ mode: 'loc', a: null, msg: null });
+    } finally {
+      await locSrv.stop();
     }
   }, 60000);
 });

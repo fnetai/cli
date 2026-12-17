@@ -56,7 +56,7 @@ import inspect
 import ipaddress
 {%- endif %}
 import json
-{%- if _typedFlags or _validateInput %}
+{%- if _typedFlags or _validateInput or _httpServerEnabled %}
 import math
 {%- endif %}
 import os
@@ -981,10 +981,62 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
 
 
 def _write_server_log_line(text):
+    if sys.stdout is None:
+        return
     try:
         print(text, flush=True)
-    except BrokenPipeError:
+    except (OSError, ValueError):
         pass
+
+
+def _write_server_stderr(text):
+    if sys.stderr is None:
+        return
+    try:
+        sys.stderr.write(text)
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def _reject_json_constant(token):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _loads_strict_json(text):
+    return json.loads(text, parse_constant=_reject_json_constant)
+
+
+def _sanitize_json_value(value):
+    if isinstance(value, float):
+        return None if not math.isfinite(value) else value
+    if isinstance(value, dict):
+        return {k: _sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_json_value(v) for v in value]
+    if isinstance(value, tuple):
+        return [_sanitize_json_value(v) for v in value]
+    return value
+
+
+def _encode_json_success(value):
+    return json.dumps(
+        _sanitize_json_value(value),
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+        default=str,
+    ).encode("utf-8", errors="replace")
+
+
+def _encode_json_error(payload):
+    return json.dumps(
+        _sanitize_json_value(payload),
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+        default=str,
+    ).encode("ascii")
 
 
 def _parse_port_value(raw, label):
@@ -1051,7 +1103,7 @@ def _parse_http_bind_opts(argv):
     return port, host
 
 
-def _bind_dual_stack_socket(port):
+def _bind_dual_stack_socket(port, fallback_ipv4=True):
     try:
         sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1064,12 +1116,39 @@ def _bind_dual_stack_socket(port):
         sock.setblocking(False)
         return sock
     except OSError:
+        if not fallback_ipv4:
+            raise
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("0.0.0.0", port))
         sock.listen(128)
         sock.setblocking(False)
         return sock
+
+
+def _bind_explicit_host_socket(host, port):
+    normalized = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if normalized == "::":
+        return _bind_dual_stack_socket(port, fallback_ipv4=False)
+    infos = socket.getaddrinfo(normalized, port, 0, socket.SOCK_STREAM, 0, socket.AI_PASSIVE)
+    last_err = None
+    for family, socktype, proto, _canonname, sockaddr in infos:
+        sock = None
+        try:
+            sock = socket.socket(family, socktype, proto)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(sockaddr)
+            sock.listen(128)
+            sock.setblocking(False)
+            return sock
+        except OSError as err:
+            last_err = err
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    raise last_err or OSError(f"Cannot resolve host: {host}")
 
 
 async def _invoke_server_core(payload):
@@ -1167,6 +1246,13 @@ async def _handle_h11_connection(reader, writer, request_handler):
                 await _send_raw_error(writer, 400)
                 return
 
+            if conn.they_are_waiting_for_100_continue:
+                try:
+                    writer.write(conn.send(h11.InformationalResponse(status_code=100, headers=[])))
+                    await writer.drain()
+                except (OSError, h11.LocalProtocolError):
+                    return
+
             body_chunks = []
             while True:
                 before_len = len(conn.trailing_data[0])
@@ -1211,7 +1297,7 @@ async def _handle_h11_connection(reader, writer, request_handler):
 
             try:
                 out = conn.send(h11.Response(status_code=status_code, headers=resp_headers))
-                if resp_body:
+                if resp_body and req_event.method != b"HEAD":
                     out += conn.send(h11.Data(data=resp_body))
                 out += conn.send(h11.EndOfMessage())
                 writer.write(out)
@@ -1233,29 +1319,22 @@ async def _handle_h11_connection(reader, writer, request_handler):
 async def _serve_h11(host, port, request_handler, on_started, label):
     try:
         if host is None:
-            sock = _bind_dual_stack_socket(port)
-            server = await asyncio.start_server(
-                lambda r, w: _handle_h11_connection(r, w, request_handler),
-                sock=sock,
-            )
+            sock = _bind_dual_stack_socket(port, fallback_ipv4=True)
         else:
-            normalized = host[1:-1] if host.startswith("[") and host.endswith("]") else host
-            server = await asyncio.start_server(
-                lambda r, w: _handle_h11_connection(r, w, request_handler),
-                host=normalized,
-                port=port,
-                reuse_address=True,
-            )
+            sock = _bind_explicit_host_socket(host, port)
+        server = await asyncio.start_server(
+            lambda r, w: _handle_h11_connection(r, w, request_handler),
+            sock=sock,
+        )
     except OSError as err:
         bind_label = host if host is not None else "*"
-        sys.stderr.write(f"Error: Failed to bind {label} on {bind_label}:{port}: {err}\n")
+        _write_server_stderr(f"Error: Failed to bind {label} on {bind_label}:{port}: {err}\n")
         sys.exit(1)
 
     bound_port = server.sockets[0].getsockname()[1] if server.sockets else port
     on_started(bound_port)
     if host is None:
-        sys.stderr.write("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict\n")
-        sys.stderr.flush()
+        _write_server_stderr("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict\n")
 
     async with server:
         await server.serve_forever()
@@ -1280,15 +1359,15 @@ async def _handle_http_request(method, target, req_headers, raw_body):
         return 404, _cors_headers(allow_headers, "application/json", len(body)), body
 
     try:
-        parsed = json.loads(raw_body.decode("utf-8", errors="replace"))
+        parsed = _loads_strict_json(raw_body.decode("utf-8", errors="replace"))
         if not isinstance(parsed, dict):
             raise ValueError("Request body must be a JSON object")
         result = await _invoke_server_core(parsed)
-        body = json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+        body = _encode_json_success(result)
         return 200, _cors_headers(allow_headers, "application/json", len(body)), body
     except Exception as err:
         msg = err.message if isinstance(err, FlowError) else str(err)
-        body = json.dumps({"error": msg}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        body = _encode_json_error({"error": msg})
         return 500, _cors_headers(allow_headers, "application/json", len(body)), body
 
 
@@ -1361,7 +1440,7 @@ def _run_webhook_server(argv):
                 return 401, _cors_headers(allow_headers, "application/json", len(body)), body
 
         try:
-            parsed = json.loads(raw_body.decode("utf-8", errors="replace"))
+            parsed = _loads_strict_json(raw_body.decode("utf-8", errors="replace"))
         except ValueError:
             body = b'{"error":"Invalid JSON payload"}'
             return 400, _cors_headers(allow_headers, "application/json", len(body)), body
@@ -1370,11 +1449,11 @@ def _run_webhook_server(argv):
             if not isinstance(parsed, dict):
                 raise ValueError("Request body must be a JSON object")
             result = await _invoke_server_core(parsed)
-            body = json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+            body = _encode_json_success(result)
             return 200, _cors_headers(allow_headers, "application/json", len(body)), body
         except Exception as err:
             msg = err.message if isinstance(err, FlowError) else str(err)
-            body = json.dumps({"error": msg, "type": "processing_error"}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            body = _encode_json_error({"error": msg, "type": "processing_error"})
             return 500, _cors_headers(allow_headers, "application/json", len(body)), body
 
     def on_started(bound):
