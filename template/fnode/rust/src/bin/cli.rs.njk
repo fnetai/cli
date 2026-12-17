@@ -468,7 +468,10 @@ fn print_help() {
 {%- else %}
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
 {%- endif %}
-{%- if atom.doc.features.rust.httpServerEnabled %}
+{%- if atom.doc.features.rust.httpEnabled and not atom.doc.features.rust.webhookEnabled %}
+    println!("  --cli-port <port>           HTTP server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
+    println!("  --cli-host <host>           HTTP server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
+{%- elif atom.doc.features.rust.httpServerEnabled %}
     println!("  --cli-port <port>           Server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
     println!("  --cli-host <host>           Server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
 {%- endif %}
@@ -685,17 +688,21 @@ fn extract_raw_opt(
 ) -> Result<Option<String>, String> {
     for key in [hyphen_key, underscore_key] {
         if let Some(val) = raw_map.get(key) {
-            return match val {
-                Value::String(s) if !s.is_empty() => Ok(Some(s.clone())),
-                Value::String(_) => Ok(None),
+            let resolved = match val {
+                Value::String(s) if !s.is_empty() => Some(s.clone()),
+                Value::String(_) | Value::Bool(false) | Value::Null => None,
                 Value::Array(arr) => match arr.last() {
-                    Some(Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
-                    Some(Value::String(_)) | None => Ok(None),
-                    Some(other) => Ok(Some(other.to_string())),
+                    Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+                    Some(Value::String(_)) | Some(Value::Bool(false)) | Some(Value::Null) | None => None,
+                    Some(Value::Bool(true)) => return Err(format!("Missing value for --{key}")),
+                    Some(other) => Some(other.to_string()),
                 },
-                Value::Bool(true) => Err(format!("Missing value for --{key}")),
-                other => Ok(Some(other.to_string())),
+                Value::Bool(true) => return Err(format!("Missing value for --{key}")),
+                other => Some(other.to_string()),
             };
+            if resolved.is_some() {
+                return Ok(resolved);
+            }
         }
     }
     Ok(None)

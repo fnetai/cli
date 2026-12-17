@@ -173,6 +173,8 @@ describe('Rust --cli-mode webhook parity with Bun (fnetai/cli#253 Phase 3.2)', (
     expect(httpCargo).not.toContain('hmac');
     expect(httpCargo).not.toContain('sha2');
     expect(httpCli).not.toContain('run_webhook_server');
+    expect(httpCli).toContain('HTTP server port');
+    expect(httpCli).toContain('HTTP server bind host');
 
     const webhookOnlyDir = makeTempDir('fnet-rust-whonly-', {
       'fnode.yml': 'name: "@scope/my-hook"\nfeatures:\n  s::runtime.type: rust\n  cli:\n    port: 8792\n    webhook: { enabled: true }\n',
@@ -410,6 +412,49 @@ input:
         expect(stopInt.code).toBeNull();
         expect(stopInt.signal).toBe('SIGINT');
       }
+    }
+
+    // 3. --no-* flags are treated as "not given" (falling back to env/defaults, never literal "false")
+    const srvNoFlags = await startWebhookAndReadLines(
+      binPath,
+      ['--cli-mode', 'webhook', '--cli-port', '0', '--no-cli-host', '--no-webhook-path', '--no-webhook-secret', '--no-webhook-signature-header'],
+      { env: { ...process.env, WEBHOOK_SECRET: 'envsec' } }
+    );
+    try {
+      expect(srvNoFlags.lines[1]).toBe('Webhook endpoint: /webhook');
+      expect(srvNoFlags.lines[2]).toBe('Signature verification: enabled (header: x-hub-signature-256)');
+      const body = JSON.stringify({ fallback: true });
+      const rOk = await fetch(`http://127.0.0.1:${srvNoFlags.port}/webhook`, {
+        method: 'POST',
+        headers: { 'x-hub-signature-256': signHmac('envsec', body) },
+        body,
+      });
+      expect(rOk.status).toBe(200);
+      expect(await rOk.json()).toEqual({ got: { fallback: true } });
+    } finally {
+      await srvNoFlags.stop('SIGTERM');
+    }
+
+    // 4. --webhook-secret 0 still enables verification against "0" (not treated as falsy/disabled)
+    const srvZeroSec = await startWebhookAndReadLines(
+      binPath,
+      ['--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', '0', '--webhook-secret', '0'],
+      { env: cleanEnv }
+    );
+    try {
+      expect(srvZeroSec.lines[2]).toBe('Signature verification: enabled (header: x-hub-signature-256)');
+      const body = JSON.stringify({ zero: true });
+      const rMissing = await fetch(`http://127.0.0.1:${srvZeroSec.port}/webhook`, { method: 'POST', body });
+      expect(rMissing.status).toBe(401);
+      const rValid = await fetch(`http://127.0.0.1:${srvZeroSec.port}/webhook`, {
+        method: 'POST',
+        headers: { 'x-hub-signature-256': signHmac('0', body) },
+        body,
+      });
+      expect(rValid.status).toBe(200);
+      expect(await rValid.json()).toEqual({ got: { zero: true } });
+    } finally {
+      await srvZeroSec.stop('SIGTERM');
     }
   }, 180_000);
 

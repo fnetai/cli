@@ -255,7 +255,10 @@ features:
   - `--cli-port` / `--cli-host`, `cli.port` / `cli.host`, `<BIN>_PORT` / `<BIN>_HOST`, dual-stack `[::]` default bind, `--cli-port 0`, default OS signal disposition, HTTP/1.1 `Host` check (`400`), `Content-Length`+`Transfer-Encoding` rejection (`400`), and 16 KiB header cap (`431`) are shared directly with HTTP mode.
 - Startup stdout prints three lines matching Bun: `Webhook server started on port <bound>`, `Webhook endpoint: <path>`, and `Signature verification: enabled (header: <header>)` (or `disabled (no secret provided)`).
 - Dispatch order matches Bun: `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed. Use POST."}`; wrong request target (including query string or absolute-form URL) → `404` `{"error":"Not found. Use <path>"}`; HMAC-SHA256 verification over exact raw wire bytes **before** JSON parsing (strict lowercase `sha256=<64 hex>`, constant-time comparison via `hmac::Mac::verify_slice`) → missing `401` `{"error":"Missing signature header: <header>"}` or mismatch `401` `{"error":"Invalid signature"}`; JSON parse (no `input:` validation) → invalid/empty `400` `{"error":"Invalid JSON payload"}`; parallel Core execution (sync & async, panics caught) → `200` compact JSON or `500` `{"error":"<message>","type":"processing_error"}`.
-- Known differences vs Bun are the same as HTTP mode (JSON number formatting, `[::]` `AddrInUse`, truncated body half-close, strict `u16` `--cli-port`).
+- Known differences vs Bun in webhook mode (in addition to HTTP mode's JSON number formatting, `[::]` `AddrInUse`, truncated body half-close, and strict `u16` `--cli-port`):
+  - Rust refuses a non-ASCII `--webhook-signature-header` at startup (exits `1`).
+  - JSON payloads nested deeper than 128 levels return `400` in Rust (`serde_json`'s recursion limit) vs `200` in Bun.
+  - Numeric (e.g. `--webhook-secret 0`, `123`) and repeated `--webhook-secret` flags are treated as strings (taking the last value on repeat) in Rust; Bun coerces them via a separate follow-up fix.
 
 ## Profiles, `fnode cargo`, and `fnode install`
 
