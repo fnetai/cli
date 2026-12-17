@@ -229,7 +229,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Serves POST /<name> returning 200 JSON" }
       rust:   { status: yes, level: run, note: "Serves POST /<name> (or cli.http.path) returning 200 JSON, CORS, 405/404/500, --cli-port/--cli-host & cli.port/cli.host env" }
-      python: { status: no, level: run, note: "No HTTP server mode" }
+      python: { status: yes, level: run, note: "Serves POST /<name> (or cli.http.path) via asyncio + h11==0.16.0, CORS, 405/404/500, CL+TE/431/12s hardening, --cli-port/--cli-host & cli.port/cli.host env" }
       node:   { status: yes, level: file, note: "Generated CLI includes HTTP server mode" }
 
   - id: cli-mode-webhook
@@ -239,7 +239,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "401 unsigned, 200 with valid HMAC-SHA256 signature" }
       rust:   { status: yes, level: run, note: "Raw-bytes HMAC-SHA256 (x-hub-signature-256), 401/400/404/405/500/200, CORS, --webhook-* & cli.port/cli.host env" }
-      python: { status: no, level: run, note: "No webhook server mode" }
+      python: { status: yes, level: run, note: "Raw-bytes HMAC-SHA256 (x-hub-signature-256) via asyncio + h11==0.16.0, 401/400/404/405/500/200, CORS, --webhook-* & cli.port/cli.host env" }
       node:   { status: yes, level: file, note: "Generated CLI includes webhook mode" }
 
   - id: cli-mode-websocket

@@ -6,6 +6,11 @@
 {%- set _typedFlags = _pyCli.typedFlags === true -%}
 {%- set _validateInput = _pyCli.validateInput === true -%}
 {%- set _pipelineEnabled = _pyCli.pipelineEnabled === true -%}
+{%- set _httpEnabled = _pyCli.httpEnabled === true -%}
+{%- set _webhookEnabled = _pyCli.webhookEnabled === true -%}
+{%- set _httpServerEnabled = _pyCli.httpServerEnabled === true -%}
+{%- set _anyExtraMode = _pipelineEnabled or _httpServerEnabled -%}
+{%- set _availableModes = _pyCli.availableModes or ['default'] -%}
 {%- set _schemaFields = _pyCli.inputSchemaFields or [] -%}
 {%- set _helpLines = _pyCli.inputSchemaHelpLines or [] -%}
 {%- set _inputHasJsonProp = _pyCli.inputHasJsonProp === true -%}
@@ -42,6 +47,10 @@ import asyncio
 {%- if _validateInput %}
 import copy
 {%- endif %}
+{%- if _webhookEnabled %}
+import hashlib
+import hmac
+{%- endif %}
 import inspect
 {%- if _validateInput %}
 import ipaddress
@@ -51,10 +60,13 @@ import json
 import math
 {%- endif %}
 import os
-{%- if _typedFlags or _validateInput %}
+{%- if _typedFlags or _validateInput or _httpServerEnabled %}
 import re
 {%- endif %}
 import signal
+{%- if _httpServerEnabled %}
+import socket
+{%- endif %}
 import sys
 import traceback
 
@@ -516,10 +528,21 @@ def _print_help(cli_handles_version, cli_handles_json, cli_handles_stdout_format
         lines.extend(INPUT_SCHEMA_HELP)
         lines.append("")
     lines.append("Options:")
+{%- if _anyExtraMode %}
+    lines.append("  --cli-mode <mode>           Execution mode: {{ _availableModes | join(' | ') }}")
+{%- endif %}
 {%- if _pipelineEnabled %}
-    lines.append("  --cli-mode <mode>           Execution mode: default | pipeline")
     lines.append("  --pipeline-mode <mode>      Pipeline mode: lines | full")
     lines.append("  --pipeline-format <format>  Pipeline format: json | text")
+{%- endif %}
+{%- if _httpServerEnabled %}
+    lines.append("  --cli-port <port>           Server bind port (default: {{ _pyCli.cliPort or 3000 }})")
+    lines.append("  --cli-host <host>           Server bind host (default: {{ _pyCli.cliHost or 'all interfaces' }})")
+{%- endif %}
+{%- if _webhookEnabled %}
+    lines.append("  --webhook-path <path>       Webhook endpoint path (default: /webhook)")
+    lines.append("  --webhook-secret <secret>   HMAC-SHA256 secret (or WEBHOOK_SECRET env)")
+    lines.append("  --webhook-signature-header <name>  Signature header (default: x-hub-signature-256)")
 {%- endif %}
     if cli_handles_json:
         lines.append("  --json <object>             JSON input (deep-merged with CLI flags)")
@@ -789,14 +812,14 @@ def _build_legacy_epilog():
     parts = []
     if INPUT_SCHEMA_HELP:
         parts.append("Input:\n" + "\n".join(line.replace("%", "%%") for line in INPUT_SCHEMA_HELP))
-{%- if _pipelineEnabled %}
-    parts.append("CLI options: --version, --stdout-format json|pretty, --cli-mode pipeline")
+{%- if _anyExtraMode %}
+    parts.append("CLI options: --version, --stdout-format json|pretty, --cli-mode {{ _availableModes | reject('equalto', 'default') | join('|') }}")
 {%- else %}
     parts.append("CLI options: --version, --stdout-format json|pretty")
 {%- endif %}
     return "\n\n".join(parts)
 {%- endif %}
-{%- if _pipelineEnabled %}
+{%- if _anyExtraMode %}
 
 
 def _extract_cli_mode(argv, *, cli_handles_version):
@@ -826,6 +849,8 @@ def _extract_cli_mode(argv, *, cli_handles_version):
         remaining.append(arg)
         i += 1
     return {"action": "continue", "cli_mode": cli_mode, "remaining": remaining}
+{%- endif %}
+{%- if _pipelineEnabled %}
 
 
 def _parse_pipeline_args(argv):
@@ -938,6 +963,431 @@ def _run_pipeline(pipeline_mode, pipeline_format):
         sys.exit(1)
     _write_pipeline_output(result, "full", pipeline_format)
 {%- endif %}
+{%- if _httpServerEnabled %}
+
+
+_CLI_DEFAULT_PORT = {{ _pyCli.cliPort or 3000 }}
+_CLI_DEFAULT_HOST = {{ (_pyCli.cliHost | dump | safe) if _pyCli.cliHost else 'None' }}
+_CLI_PORT_ENV = {{ (_pyCli.cliServes.port_env | dump | safe) if _pyCli.cliServes else 'None' }}
+_CLI_HOST_ENV = {{ (_pyCli.cliServes.host_env | dump | safe) if _pyCli.cliServes else 'None' }}
+{%- if _httpEnabled %}
+_HTTP_PATH = {{ _pyCli.httpPath | dump | safe }}
+{%- endif %}
+_HTTP_HEADER_CAP = 16 * 1024
+_HTTP_HEADER_TIMEOUT = 12.0
+_PORT_RE = re.compile(r"^[0-9]+$", re.ASCII)
+_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$", re.ASCII)
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
+
+
+def _write_server_log_line(text):
+    try:
+        print(text, flush=True)
+    except BrokenPipeError:
+        pass
+
+
+def _parse_port_value(raw, label):
+    trimmed = str(raw).strip()
+    if not _PORT_RE.fullmatch(trimmed):
+        raise ValueError(f"Invalid value for {label}: {raw}")
+    port = int(trimmed)
+    if port < 0 or port > 65535:
+        raise ValueError(f"Invalid value for {label}: {raw}")
+    return port
+
+
+def _extract_server_flag(argv, hyphen_name, underscore_name):
+    found = None
+    has_val = False
+    i = 0
+    n = len(argv)
+    long_h = f"--{hyphen_name}"
+    long_u = f"--{underscore_name}"
+    eq_h = f"{long_h}="
+    eq_u = f"{long_u}="
+    while i < n:
+        arg = argv[i]
+        if arg == "--":
+            break
+        if arg == long_h or arg == long_u:
+            if i + 1 >= n or argv[i + 1].startswith("--"):
+                raise ValueError(f"Missing value for --{hyphen_name}")
+            found = argv[i + 1]
+            has_val = True
+            i += 2
+            continue
+        if arg.startswith(eq_h):
+            found = arg[len(eq_h):]
+            has_val = True
+            i += 1
+            continue
+        if arg.startswith(eq_u):
+            found = arg[len(eq_u):]
+            has_val = True
+            i += 1
+            continue
+        i += 1
+    return found if has_val else None
+
+
+def _parse_http_bind_opts(argv):
+    raw_port = _extract_server_flag(argv, "cli-port", "cli_port")
+    if raw_port is not None:
+        port = _parse_port_value(raw_port, "--cli-port")
+    elif _CLI_PORT_ENV and os.environ.get(_CLI_PORT_ENV, "").strip():
+        port = _parse_port_value(os.environ[_CLI_PORT_ENV], _CLI_PORT_ENV)
+    else:
+        port = _CLI_DEFAULT_PORT
+
+    raw_host = _extract_server_flag(argv, "cli-host", "cli_host")
+    if raw_host is not None and raw_host.strip():
+        host = raw_host.strip()
+    elif _CLI_HOST_ENV and os.environ.get(_CLI_HOST_ENV, "").strip():
+        host = os.environ[_CLI_HOST_ENV].strip()
+    else:
+        host = _CLI_DEFAULT_HOST
+
+    return port, host
+
+
+def _bind_dual_stack_socket(port):
+    try:
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except OSError:
+            pass
+        sock.bind(("::", port))
+        sock.listen(128)
+        sock.setblocking(False)
+        return sock
+    except OSError:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", port))
+        sock.listen(128)
+        sock.setblocking(False)
+        return sock
+
+
+async def _invoke_server_core(payload):
+    if inspect.iscoroutinefunction(default):
+        return await default(**payload)
+    result = await asyncio.to_thread(default, **payload)
+    if inspect.isawaitable(result):
+        result = await result
+    return result
+
+
+def _cors_headers(allow_headers, content_type=None, content_length=0):
+    hdrs = [
+        (b"Access-Control-Allow-Origin", b"*"),
+        (b"Access-Control-Allow-Methods", b"POST, OPTIONS"),
+        (b"Access-Control-Allow-Headers", allow_headers.encode("latin-1")),
+    ]
+    if content_type is not None:
+        hdrs.append((b"Content-Type", content_type.encode("latin-1")))
+    hdrs.append((b"Content-Length", str(content_length).encode("ascii")))
+    return hdrs
+
+
+async def _send_raw_error(writer, status_code):
+    reason = b"Request Header Fields Too Large" if status_code == 431 else b"Bad Request"
+    payload = b"HTTP/1.1 " + str(status_code).encode("ascii") + b" " + reason + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    try:
+        writer.write(payload)
+        await writer.drain()
+    except OSError:
+        pass
+
+
+def _is_header_too_large_error(err):
+    if getattr(err, "error_status_hint", None) == 431:
+        return True
+    msg = str(err).lower()
+    return "too long" in msg or "max_incomplete_event_size" in msg
+
+
+async def _handle_h11_connection(reader, writer, request_handler):
+    import h11
+
+    conn = h11.Connection(h11.SERVER, max_incomplete_event_size=_HTTP_HEADER_CAP)
+    loop = asyncio.get_running_loop()
+    try:
+        while True:
+            req_event = None
+            header_deadline = loop.time() + _HTTP_HEADER_TIMEOUT
+            while req_event is None:
+                before_len = len(conn.trailing_data[0])
+                try:
+                    event = conn.next_event()
+                except h11.RemoteProtocolError as err:
+                    await _send_raw_error(writer, 431 if _is_header_too_large_error(err) else 400)
+                    return
+                consumed = before_len - len(conn.trailing_data[0])
+
+                if event is h11.NEED_DATA:
+                    remaining = header_deadline - loop.time()
+                    if remaining <= 0:
+                        return
+                    try:
+                        chunk = await asyncio.wait_for(reader.read(4096), timeout=remaining)
+                    except (asyncio.TimeoutError, OSError):
+                        return
+                    if not chunk:
+                        return
+                    conn.receive_data(chunk)
+                elif isinstance(event, h11.Request):
+                    if consumed > _HTTP_HEADER_CAP:
+                        await _send_raw_error(writer, 431)
+                        return
+                    req_event = event
+                elif isinstance(event, h11.ConnectionClosed):
+                    return
+                else:
+                    await _send_raw_error(writer, 400)
+                    return
+
+            # Protocol smuggling & HTTP/1.1 Host guards (#274 / #289)
+            has_cl = False
+            has_te = False
+            has_host = False
+            for hname, _ in req_event.headers:
+                low = hname.lower()
+                if low == b"content-length":
+                    has_cl = True
+                elif low == b"transfer-encoding":
+                    has_te = True
+                elif low == b"host":
+                    has_host = True
+
+            if (has_cl and has_te) or (req_event.http_version == b"1.1" and not has_host):
+                await _send_raw_error(writer, 400)
+                return
+
+            body_chunks = []
+            while True:
+                before_len = len(conn.trailing_data[0])
+                try:
+                    event = conn.next_event()
+                except h11.RemoteProtocolError as err:
+                    await _send_raw_error(writer, 431 if _is_header_too_large_error(err) else 400)
+                    return
+                consumed = before_len - len(conn.trailing_data[0])
+
+                if event is h11.NEED_DATA:
+                    if consumed > _HTTP_HEADER_CAP:
+                        await _send_raw_error(writer, 431)
+                        return
+                    try:
+                        chunk = await reader.read(65536)
+                    except OSError:
+                        return
+                    if not chunk:
+                        return
+                    conn.receive_data(chunk)
+                elif isinstance(event, h11.Data):
+                    if consumed - len(event.data) > _HTTP_HEADER_CAP:
+                        await _send_raw_error(writer, 431)
+                        return
+                    body_chunks.append(bytes(event.data))
+                elif isinstance(event, h11.EndOfMessage):
+                    if consumed > _HTTP_HEADER_CAP:
+                        await _send_raw_error(writer, 431)
+                        return
+                    break
+                elif isinstance(event, h11.ConnectionClosed):
+                    return
+
+            raw_body = b"".join(body_chunks)
+            status_code, resp_headers, resp_body = await request_handler(
+                req_event.method.decode("latin-1"),
+                req_event.target.decode("latin-1"),
+                req_event.headers,
+                raw_body,
+            )
+
+            try:
+                out = conn.send(h11.Response(status_code=status_code, headers=resp_headers))
+                if resp_body:
+                    out += conn.send(h11.Data(data=resp_body))
+                out += conn.send(h11.EndOfMessage())
+                writer.write(out)
+                await writer.drain()
+            except (OSError, h11.LocalProtocolError):
+                return
+
+            if conn.our_state is h11.MUST_CLOSE or conn.their_state is h11.MUST_CLOSE:
+                return
+            conn.start_next_cycle()
+    finally:
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except OSError:
+            pass
+
+
+async def _serve_h11(host, port, request_handler, on_started, label):
+    try:
+        if host is None:
+            sock = _bind_dual_stack_socket(port)
+            server = await asyncio.start_server(
+                lambda r, w: _handle_h11_connection(r, w, request_handler),
+                sock=sock,
+            )
+        else:
+            normalized = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+            server = await asyncio.start_server(
+                lambda r, w: _handle_h11_connection(r, w, request_handler),
+                host=normalized,
+                port=port,
+                reuse_address=True,
+            )
+    except OSError as err:
+        bind_label = host if host is not None else "*"
+        sys.stderr.write(f"Error: Failed to bind {label} on {bind_label}:{port}: {err}\n")
+        sys.exit(1)
+
+    bound_port = server.sockets[0].getsockname()[1] if server.sockets else port
+    on_started(bound_port)
+    if host is None:
+        sys.stderr.write("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict\n")
+        sys.stderr.flush()
+
+    async with server:
+        await server.serve_forever()
+
+
+def _run_server_loop(coro):
+    if hasattr(signal, "SIG_DFL"):
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+    asyncio.run(coro)
+{%- if _httpEnabled %}
+
+
+async def _handle_http_request(method, target, req_headers, raw_body):
+    allow_headers = "Content-Type"
+    if method == "OPTIONS":
+        return 200, _cors_headers(allow_headers, None, 0), b""
+    if method != "POST":
+        body = b'{"error":"Method not allowed"}'
+        return 405, _cors_headers(allow_headers, "application/json", len(body)), body
+    if target != _HTTP_PATH:
+        body = b'{"error":"Not found"}'
+        return 404, _cors_headers(allow_headers, "application/json", len(body)), body
+
+    try:
+        parsed = json.loads(raw_body.decode("utf-8", errors="replace"))
+        if not isinstance(parsed, dict):
+            raise ValueError("Request body must be a JSON object")
+        result = await _invoke_server_core(parsed)
+        body = json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+        return 200, _cors_headers(allow_headers, "application/json", len(body)), body
+    except Exception as err:
+        msg = err.message if isinstance(err, FlowError) else str(err)
+        body = json.dumps({"error": msg}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return 500, _cors_headers(allow_headers, "application/json", len(body)), body
+
+
+def _run_http_server(argv):
+    port, host = _parse_http_bind_opts(argv)
+    _run_server_loop(
+        _serve_h11(
+            host,
+            port,
+            _handle_http_request,
+            lambda bound: _write_server_log_line(f"HTTP server started on port {bound} (native http)"),
+            "HTTP server",
+        )
+    )
+{%- endif %}
+{%- if _webhookEnabled %}
+
+
+def _verify_webhook_signature(secret, raw_body, provided):
+    if not provided.startswith("sha256="):
+        return False
+    hex_part = provided[7:]
+    if not _HEX64_RE.fullmatch(hex_part):
+        return False
+    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, hex_part)
+
+
+def _run_webhook_server(argv):
+    port, host = _parse_http_bind_opts(argv)
+    webhook_path = _extract_server_flag(argv, "webhook-path", "webhook_path") or "/webhook"
+    secret = _extract_server_flag(argv, "webhook-secret", "webhook_secret")
+    if secret is None:
+        env_secret = os.environ.get("WEBHOOK_SECRET", "")
+        secret = env_secret if env_secret else None
+    elif secret == "":
+        secret = None
+    sig_header = _extract_server_flag(argv, "webhook-signature-header", "webhook_signature_header") or "x-hub-signature-256"
+    if not _HEADER_NAME_RE.fullmatch(sig_header):
+        raise ValueError(f"Invalid value for --webhook-signature-header: {sig_header}")
+
+    allow_headers = f"Content-Type, {sig_header}"
+    sig_header_lower = sig_header.lower().encode("latin-1")
+
+    async def handle_webhook(method, target, req_headers, raw_body):
+        if method == "OPTIONS":
+            return 200, _cors_headers(allow_headers, None, 0), b""
+        if method != "POST":
+            body = b'{"error":"Method not allowed. Use POST."}'
+            return 405, _cors_headers(allow_headers, "application/json", len(body)), body
+        if target != webhook_path:
+            body = json.dumps({"error": f"Not found. Use {webhook_path}"}, separators=(",", ":")).encode("utf-8")
+            return 404, _cors_headers(allow_headers, "application/json", len(body)), body
+
+        if secret is not None:
+            matched_vals = [val for name, val in req_headers if name.lower() == sig_header_lower]
+            if not matched_vals:
+                body = json.dumps({"error": f"Missing signature header: {sig_header}"}, separators=(",", ":")).encode("utf-8")
+                return 401, _cors_headers(allow_headers, "application/json", len(body)), body
+            try:
+                joined = ", ".join(v.decode("ascii") for v in matched_vals)
+            except UnicodeDecodeError:
+                body = b'{"error":"Invalid signature"}'
+                return 401, _cors_headers(allow_headers, "application/json", len(body)), body
+            if not joined:
+                body = json.dumps({"error": f"Missing signature header: {sig_header}"}, separators=(",", ":")).encode("utf-8")
+                return 401, _cors_headers(allow_headers, "application/json", len(body)), body
+            if not _verify_webhook_signature(secret, raw_body, joined):
+                body = b'{"error":"Invalid signature"}'
+                return 401, _cors_headers(allow_headers, "application/json", len(body)), body
+
+        try:
+            parsed = json.loads(raw_body.decode("utf-8", errors="replace"))
+        except ValueError:
+            body = b'{"error":"Invalid JSON payload"}'
+            return 400, _cors_headers(allow_headers, "application/json", len(body)), body
+
+        try:
+            if not isinstance(parsed, dict):
+                raise ValueError("Request body must be a JSON object")
+            result = await _invoke_server_core(parsed)
+            body = json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+            return 200, _cors_headers(allow_headers, "application/json", len(body)), body
+        except Exception as err:
+            msg = err.message if isinstance(err, FlowError) else str(err)
+            body = json.dumps({"error": msg, "type": "processing_error"}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            return 500, _cors_headers(allow_headers, "application/json", len(body)), body
+
+    def on_started(bound):
+        _write_server_log_line(f"Webhook server started on port {bound}")
+        _write_server_log_line(f"Webhook endpoint: {webhook_path}")
+        if secret is not None:
+            _write_server_log_line(f"Signature verification: enabled (header: {sig_header})")
+        else:
+            _write_server_log_line("Signature verification: disabled (no secret provided)")
+
+    _run_server_loop(_serve_h11(host, port, handle_webhook, on_started, "webhook server"))
+{%- endif %}
+{%- endif %}
 
 
 def main():
@@ -947,7 +1397,7 @@ def main():
         cli_handles_stdout_format = "stdout_format" not in declared
 {%- if _typedFlags %}
         cli_handles_json = (not INPUT_HAS_JSON_PROP) and ("json" not in declared)
-{%- if _pipelineEnabled %}
+{%- if _anyExtraMode %}
 
         mode_info = _extract_cli_mode(sys.argv[1:], cli_handles_version=cli_handles_version)
         if mode_info["action"] == "help":
@@ -958,18 +1408,30 @@ def main():
             return
         cli_mode = mode_info["cli_mode"]
         if cli_mode is not None and cli_mode != "default":
+{%- if _pipelineEnabled %}
             if cli_mode == "pipeline":
                 pipeline_mode, pipeline_format = _parse_pipeline_args(mode_info["remaining"])
                 _run_pipeline(pipeline_mode, pipeline_format)
                 return
+{%- endif %}
+{%- if _httpEnabled %}
+            if cli_mode == "http":
+                _run_http_server(mode_info["remaining"])
+                return
+{%- endif %}
+{%- if _webhookEnabled %}
+            if cli_mode == "webhook":
+                _run_webhook_server(mode_info["remaining"])
+                return
+{%- endif %}
             sys.stderr.write(f"Unknown CLI mode: {cli_mode}\n")
-            sys.stderr.write("Available modes: default, pipeline\n")
+            sys.stderr.write("Available modes: {{ _availableModes | join(', ') }}\n")
             sys.exit(1)
         default_argv = mode_info["remaining"]
 {%- endif %}
 
         parsed = _parse_typed_args(
-{%- if _pipelineEnabled %}
+{%- if _anyExtraMode %}
             default_argv,
 {%- else %}
             sys.argv[1:],
@@ -1000,18 +1462,30 @@ def main():
 
         _write_stdout(_format_output(result, parsed["stdout_format"]))
 {%- else %}
-{%- if _pipelineEnabled %}
+{%- if _anyExtraMode %}
 
         mode_info = _extract_cli_mode(sys.argv[1:], cli_handles_version=cli_handles_version)
         if mode_info["action"] == "continue":
             cli_mode = mode_info["cli_mode"]
             if cli_mode is not None and cli_mode != "default":
+{%- if _pipelineEnabled %}
                 if cli_mode == "pipeline":
                     pipeline_mode, pipeline_format = _parse_pipeline_args(mode_info["remaining"])
                     _run_pipeline(pipeline_mode, pipeline_format)
                     return
+{%- endif %}
+{%- if _httpEnabled %}
+                if cli_mode == "http":
+                    _run_http_server(mode_info["remaining"])
+                    return
+{%- endif %}
+{%- if _webhookEnabled %}
+                if cli_mode == "webhook":
+                    _run_webhook_server(mode_info["remaining"])
+                    return
+{%- endif %}
                 sys.stderr.write(f"Unknown CLI mode: {cli_mode}\n")
-                sys.stderr.write("Available modes: default, pipeline\n")
+                sys.stderr.write("Available modes: {{ _availableModes | join(', ') }}\n")
                 sys.exit(1)
 {%- endif %}
 
@@ -1023,7 +1497,7 @@ def main():
             epilog=_build_legacy_epilog(),
         )
 
-        {% if _pipelineEnabled %}_, unknown_args = parser.parse_known_args(mode_info["remaining"]){% else %}_, unknown_args = parser.parse_known_args(){% endif %}
+        {% if _anyExtraMode %}_, unknown_args = parser.parse_known_args(mode_info["remaining"]){% else %}_, unknown_args = parser.parse_known_args(){% endif %}
 
         kwargs = {}
         stdout_format = None
