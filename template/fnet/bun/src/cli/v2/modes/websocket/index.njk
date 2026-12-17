@@ -7,7 +7,7 @@
 
 if (cliMode === 'websocket') {
   // WebSocket mode code
-  const port = args['cli-port'] || args.cli_port{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %} || {{ atom.doc.features.cli.port }}{% endif %}{% endif %} || 3000;
+  const port = [args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
   const heartbeat = args['ws-heartbeat'] || args.ws_heartbeat || 30000; // 30 seconds default
   
   // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
@@ -96,10 +96,13 @@ if (cliMode === 'websocket') {
     });
   }
   
-  console.log(`WebSocket server started on port ${port}`);
-  if (heartbeat > 0) {
-    console.log(`Heartbeat interval: ${heartbeat}ms`);
-  }
+  wss.on('listening', () => {
+    const boundPort = wss.address()?.port ?? port;
+    console.log(`WebSocket server started on port ${boundPort}`);
+    if (heartbeat > 0) {
+      console.log(`Heartbeat interval: ${heartbeat}ms`);
+    }
+  });
   
   return;
 }
