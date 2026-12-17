@@ -7,6 +7,7 @@ use std::io::{self, BufRead, Read, Write};
 const NAME: &str = {{ (atom.doc.name or atom.doc.features.rust.crateName) | dump | safe }};
 const VERSION: &str = {{ atom.doc.features.rust.version | dump | safe }};
 const DESCRIPTION: &str = {{ atom.doc.features.rust.description | dump | safe }};
+{%- if atom.doc.features.rust.validateInput or (atom.doc.features.rust.mcpEnabled and (atom.doc.features.rust.mcpToolHasInputSchema or atom.doc.features.rust.mcpToolOutputSchemaJson)) %}
 {%- if atom.doc.features.rust.validateInput %}
 const INPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.inputSchemaJson | dump | safe }};
 
@@ -61,6 +62,7 @@ fn apply_defaults(root: &Value, schema: &Value, value: &mut Value, allof_depth: 
         }
     }
 }
+{%- endif %}
 
 fn ajv_regex_match(cell: &'static std::sync::OnceLock<regex::Regex>, pat: &str, s: &str) -> bool {
     cell.get_or_init(|| regex::Regex::new(pat).expect("valid format regex"))
@@ -261,6 +263,7 @@ fn ajv_format_int64(n: &serde_json::Number) -> bool {
         false
     }
 }
+{%- if atom.doc.features.rust.validateInput %}
 
 fn format_ajv_error(err: &jsonschema::ValidationError<'_>) -> String {
     use jsonschema::error::{TypeKind, ValidationErrorKind};
@@ -428,6 +431,7 @@ fn validate_input_value(input: &mut Value) -> Result<(), String> {
     Err(out)
 }
 {%- endif %}
+{%- endif %}
 
 fn schema_type(key: &str) -> Option<&'static str> {
     match key {
@@ -464,6 +468,7 @@ fn print_help() {
 {%- set avail_modes = (avail_modes.push('pipeline'), avail_modes) -%}
 {%- if atom.doc.features.rust.webhookEnabled %}{% set avail_modes = (avail_modes.push('webhook'), avail_modes) %}{% endif -%}
 {%- if atom.doc.features.rust.websocketEnabled %}{% set avail_modes = (avail_modes.push('websocket'), avail_modes) %}{% endif -%}
+{%- if atom.doc.features.rust.mcpEnabled %}{% set avail_modes = (avail_modes.push('mcp'), avail_modes) %}{% endif -%}
 {%- if avail_modes.length == 2 %}
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
 {%- else %}
@@ -483,6 +488,9 @@ fn print_help() {
 {%- endif %}
 {%- if atom.doc.features.rust.websocketEnabled %}
     println!("  --ws-heartbeat <ms>         WebSocket ping interval in ms (default: 30000; 0 disables)");
+{%- endif %}
+{%- if atom.doc.features.rust.mcpEnabled %}
+    println!("  --mcp-transport <type>      MCP transport: stdio (default)");
 {%- endif %}
     println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
     println!("  --pipeline-format <format>  Pipeline format: json (default) or text");
@@ -678,6 +686,9 @@ struct CliOptions {
 {%- if atom.doc.features.rust.websocketEnabled %}
     ws_heartbeat: u64,
 {%- endif %}
+{%- if atom.doc.features.rust.mcpEnabled %}
+    mcp_transport: String,
+{%- endif %}
     input: Value,
     raw_fallback_input: Option<Value>,
     stdout_format: String,
@@ -686,7 +697,7 @@ struct CliOptions {
 
 const HTTP_PATH: &str = {{ atom.doc.features.rust.httpPath | dump | safe }};
 {%- endif %}
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
 
 fn extract_raw_opt(
     raw_map: &Map<String, Value>,
@@ -714,6 +725,8 @@ fn extract_raw_opt(
     }
     Ok(None)
 }
+{%- endif %}
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
 
 fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<String>), String> {
     let cli_port_opt = extract_raw_opt(raw_map, "cli-port", "cli_port")?;
@@ -785,6 +798,13 @@ fn extract_ws_heartbeat_opt(raw_map: &Map<String, Value>) -> Result<u64, String>
     }
 }
 {%- endif %}
+{%- if atom.doc.features.rust.mcpEnabled %}
+
+fn extract_mcp_transport_opt(raw_map: &Map<String, Value>) -> Result<String, String> {
+    Ok(extract_raw_opt(raw_map, "mcp-transport", "mcp_transport")?
+        .unwrap_or_else(|| String::from("stdio")))
+}
+{%- endif %}
 
 fn extract_pipeline_opt(
     raw_map: &Map<String, Value>,
@@ -849,7 +869,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             i += 1;
             continue;
         }
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
         if arg == "--cli_mode" {
             i += 1;
             if i >= args.len() {
@@ -992,6 +1012,14 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         30_000
     };
 {%- endif %}
+{%- if atom.doc.features.rust.mcpEnabled %}
+
+    let mcp_transport = if cli_mode == "mcp" {
+        extract_mcp_transport_opt(&raw_flag_map)?
+    } else {
+        String::from("stdio")
+    };
+{%- endif %}
 
     let input = merge_into(&json_override, flag_map, cli_mode == "default");
     let raw_fallback_input = if has_untyped_coercion {
@@ -1015,6 +1043,9 @@ fn parse_cli_args() -> Result<CliOptions, String> {
 {%- endif %}
 {%- if atom.doc.features.rust.websocketEnabled %}
         ws_heartbeat,
+{%- endif %}
+{%- if atom.doc.features.rust.mcpEnabled %}
+        mcp_transport,
 {%- endif %}
         input,
         raw_fallback_input,
@@ -2286,6 +2317,1004 @@ async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) 
     }
 }
 {%- endif %}
+{%- if atom.doc.features.rust.mcpEnabled %}
+
+const MCP_SERVER_NAME: &str = {{ atom.doc.features.rust.mcpServerNameLiteral | safe }};
+const MCP_SERVER_VERSION: &str = {{ atom.doc.features.rust.mcpServerVersionLiteral | safe }};
+const MCP_TOOL_NAME: &str = {{ atom.doc.features.rust.mcpToolNameLiteral | safe }};
+{%- if atom.doc.features.rust.mcpToolTitleLiteral %}
+const MCP_TOOL_TITLE: &str = {{ atom.doc.features.rust.mcpToolTitleLiteral | safe }};
+{%- endif %}
+const MCP_TOOL_DESCRIPTION: &str = {{ atom.doc.features.rust.mcpToolDescriptionLiteral | safe }};
+const MCP_TOOL_INPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.mcpToolInputSchemaJson | dump | safe }};
+{%- set mcp_has_input_resource = false -%}
+{%- if atom.doc.features.mcp_project_resources -%}
+{%- for r in atom.doc.features.mcp_project_resources %}{% if r.kind === 'input' %}{% set mcp_has_input_resource = true %}{% endif %}{% endfor -%}
+{%- endif -%}
+{%- if mcp_has_input_resource %}
+const MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON: &str = {{ atom.doc.features.rust.mcpToolInputSchemaPrettyJson | dump | safe }};
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
+const MCP_TOOL_OUTPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.mcpToolOutputSchemaJson | dump | safe }};
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolAnnotationsJson %}
+const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ atom.doc.features.rust.mcpToolAnnotationsJson | dump | safe }};
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolHasInputSchema or atom.doc.features.rust.mcpToolOutputSchemaJson %}
+
+fn format_mcp_validation_error(err: &jsonschema::ValidationError<'_>) -> String {
+    use jsonschema::error::{TypeKind, ValidationErrorKind};
+
+    let instance_path = err.instance_path().to_string();
+    let message = match err.kind() {
+        ValidationErrorKind::Required { property } => {
+            let prop = property
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| property.to_string());
+            format!("must have required property '{prop}'")
+        }
+        ValidationErrorKind::Type { kind } => {
+            let t = match kind {
+                TypeKind::Single(single) => single.to_string(),
+                TypeKind::Multiple(set) => set
+                    .into_iter()
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            };
+            format!("must be {t}")
+        }
+        ValidationErrorKind::Minimum { limit } => format!("must be >= {limit}"),
+        ValidationErrorKind::Maximum { limit } => format!("must be <= {limit}"),
+        ValidationErrorKind::ExclusiveMinimum { limit } => format!("must be > {limit}"),
+        ValidationErrorKind::ExclusiveMaximum { limit } => format!("must be < {limit}"),
+        ValidationErrorKind::MinLength { limit } => {
+            format!("must NOT have fewer than {limit} characters")
+        }
+        ValidationErrorKind::MaxLength { limit } => {
+            format!("must NOT have more than {limit} characters")
+        }
+        ValidationErrorKind::Pattern { pattern } => format!("must match pattern \"{pattern}\""),
+        ValidationErrorKind::Format { format } => format!("must match format \"{format}\""),
+        ValidationErrorKind::Enum { .. } => {
+            "must be equal to one of the allowed values".to_string()
+        }
+        ValidationErrorKind::Constant { .. } => "must be equal to constant".to_string(),
+        ValidationErrorKind::MultipleOf { multiple_of } => {
+            format!("must be multiple of {multiple_of}")
+        }
+        ValidationErrorKind::MinItems { limit } => {
+            format!("must NOT have fewer than {limit} items")
+        }
+        ValidationErrorKind::MaxItems { limit } => {
+            format!("must NOT have more than {limit} items")
+        }
+        ValidationErrorKind::UniqueItems => "must NOT have duplicate items".to_string(),
+        ValidationErrorKind::MinProperties { limit } => {
+            format!("must NOT have fewer than {limit} properties")
+        }
+        ValidationErrorKind::MaxProperties { limit } => {
+            format!("must NOT have more than {limit} properties")
+        }
+        ValidationErrorKind::AdditionalProperties { .. } => {
+            "must NOT have additional properties".to_string()
+        }
+        ValidationErrorKind::AnyOf { .. } => "must match a schema in anyOf".to_string(),
+        ValidationErrorKind::OneOfNotValid { .. }
+        | ValidationErrorKind::OneOfMultipleValid { .. } => {
+            "must match exactly one schema in oneOf".to_string()
+        }
+        ValidationErrorKind::Not { .. } => "must NOT be valid".to_string(),
+        _ => err.to_string(),
+    };
+    format!("data{instance_path} {message}")
+}
+
+fn compile_mcp_schema_validator(schema_json: &str, label: &str) -> Result<jsonschema::Validator, String> {
+    let schema: Value = serde_json::from_str(schema_json)
+        .map_err(|e| format!("Invalid {label}: {e}"))?;
+    jsonschema::options()
+        .should_validate_formats(true)
+        .should_ignore_unknown_formats(true)
+        .with_format("email", ajv_format_email)
+        .with_format("hostname", ajv_format_hostname)
+        .with_format("ipv4", ajv_format_ipv4)
+        .with_format("ipv6", ajv_format_ipv6)
+        .with_format("uuid", ajv_format_uuid)
+        .with_format("uri", ajv_format_uri)
+        .with_format("uri-reference", ajv_format_uri_reference)
+        .with_format("date", ajv_format_date)
+        .with_format("time", |s| ajv_format_time(s, true))
+        .with_format("iso-time", |s| ajv_format_time(s, false))
+        .with_format("date-time", |s| ajv_format_date_time(s, true))
+        .with_format("iso-date-time", |s| ajv_format_date_time(s, false))
+        .with_format("duration", ajv_format_duration)
+        .with_format("json-pointer", ajv_format_json_pointer)
+        .with_format("json-pointer-uri-fragment", ajv_format_json_pointer_uri_fragment)
+        .with_format("url", ajv_format_url)
+        .with_format("byte", ajv_format_byte)
+        .with_number_format("int32", ajv_format_int32)
+        .with_number_format("int64", ajv_format_int64)
+        .with_number_format("float", |_| true)
+        .with_number_format("double", |_| true)
+        .with_format("idn-email", |_| true)
+        .with_format("idn-hostname", |_| true)
+        .with_format("iri", |_| true)
+        .with_format("iri-reference", |_| true)
+        .build(&schema)
+        .map_err(|e| format!("Invalid {label}: {e}"))
+}
+{%- endif %}
+
+fn extract_mcp_call_error(err: &CallError) -> (String, Option<Map<String, Value>>) {
+    let message = err.to_string();
+    let facts = match err {
+        CallError::Core(inner) => inner
+            .downcast_ref::<{{ atom.doc.features.rust.libIdent }}::FlowError>()
+            .and_then(|fe| {
+                let mut m = Map::new();
+                if let Some(ref name) = fe.name {
+                    if !name.is_empty() && name != "Error" {
+                        m.insert(String::from("name"), Value::String(name.clone()));
+                    }
+                }
+                if let Some(ref code) = fe.code {
+                    m.insert(String::from("code"), Value::String(code.clone()));
+                }
+                if let Some(status) = fe.status {
+                    m.insert(String::from("status"), Value::Number(status.into()));
+                }
+                if m.is_empty() { None } else { Some(m) }
+            }),
+        CallError::InvalidInput(_) => None,
+    };
+    (message, facts)
+}
+
+#[cfg(unix)]
+fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
+    use std::os::unix::io::FromRawFd;
+    let _ = io::stdout().flush();
+    let saved_fd = unsafe { libc::dup(1) };
+    if saved_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let flags = unsafe { libc::fcntl(saved_fd, libc::F_GETFD) };
+    if flags >= 0 {
+        let _ = unsafe { libc::fcntl(saved_fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    }
+    if unsafe { libc::dup2(2, 1) } < 0 {
+        let err = io::Error::last_os_error();
+        unsafe { libc::close(saved_fd) };
+        return Err(err);
+    }
+    let std_file = unsafe { std::fs::File::from_raw_fd(saved_fd) };
+    Ok(tokio::fs::File::from_std(std_file))
+}
+{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+
+struct McpProjectResource {
+    name: &'static str,
+    uri: &'static str,
+    title: &'static str,
+    description: &'static str,
+    mime_type: &'static str,
+    text: &'static str,
+}
+
+const MCP_PROJECT_RESOURCES: &[McpProjectResource] = &[
+{% for resource in atom.doc.features.mcp_project_resources %}    McpProjectResource {
+        name: {{ resource.name | dump | safe }},
+        uri: {{ resource.uri | dump | safe }},
+        title: {{ resource.metadata.title | dump | safe }},
+        description: {{ resource.metadata.description | dump | safe }},
+        mime_type: {{ resource.metadata.mimeType | dump | safe }},
+        text: {% if resource.kind === 'input' %}MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON{% else %}{{ resource.rustTextLiteral | safe }}{% endif %},
+    },
+{% endfor %}];
+{%- endif %}
+
+struct FlownetMcpServer {
+    tool: rmcp::model::Tool,
+{%- if atom.doc.features.rust.mcpToolHasInputSchema %}
+    input_validator: jsonschema::Validator,
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
+    output_validator: jsonschema::Validator,
+{%- endif %}
+}
+
+impl FlownetMcpServer {
+    fn new() -> Result<Self, String> {
+        let input_schema_map: rmcp::model::JsonObject =
+            serde_json::from_str(MCP_TOOL_INPUT_SCHEMA_JSON)
+                .map_err(|e| format!("Invalid input schema: {e}"))?;
+        let{% if atom.doc.features.rust.mcpToolTitleLiteral or atom.doc.features.rust.mcpToolOutputSchemaJson or atom.doc.features.rust.mcpToolAnnotationsJson %} mut{% endif %} tool = rmcp::model::Tool::new(
+            MCP_TOOL_NAME,
+            MCP_TOOL_DESCRIPTION,
+            std::sync::Arc::new(input_schema_map),
+        );
+{%- if atom.doc.features.rust.mcpToolTitleLiteral %}
+        tool = tool.with_title(MCP_TOOL_TITLE);
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
+        let output_schema_map: rmcp::model::JsonObject =
+            serde_json::from_str(MCP_TOOL_OUTPUT_SCHEMA_JSON)
+                .map_err(|e| format!("Invalid output schema: {e}"))?;
+        tool = tool.with_raw_output_schema(std::sync::Arc::new(output_schema_map));
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolAnnotationsJson %}
+        let annotations: rmcp::model::ToolAnnotations =
+            serde_json::from_str(MCP_TOOL_ANNOTATIONS_JSON)
+                .map_err(|e| format!("Invalid tool annotations: {e}"))?;
+        tool = tool.with_annotations(annotations);
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolHasInputSchema %}
+        let input_validator =
+            compile_mcp_schema_validator(MCP_TOOL_INPUT_SCHEMA_JSON, "input schema")?;
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
+        let output_validator =
+            compile_mcp_schema_validator(MCP_TOOL_OUTPUT_SCHEMA_JSON, "output schema")?;
+{%- endif %}
+        Ok(Self {
+            tool,
+{%- if atom.doc.features.rust.mcpToolHasInputSchema %}
+            input_validator,
+{%- endif %}
+{%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
+            output_validator,
+{%- endif %}
+        })
+    }
+}
+
+impl rmcp::ServerHandler for FlownetMcpServer {
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        let caps = rmcp::model::ServerCapabilities::builder()
+            .enable_tools()
+            .enable_tool_list_changed()
+{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+            .enable_resources()
+            .enable_resources_list_changed()
+{%- endif %}
+            .build();
+        rmcp::model::ServerConfig::new(caps).with_server_info(
+            rmcp::model::Implementation::new(MCP_SERVER_NAME, MCP_SERVER_VERSION),
+        )
+    }
+
+    fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListToolsResult, rmcp::ErrorData>> + Send + '_ {
+        std::future::ready(Ok(rmcp::model::ListToolsResult::with_all_items(vec![
+            self.tool.clone(),
+        ])))
+    }
+
+    fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::CallToolResponse, rmcp::ErrorData>> + Send + '_ {
+        async move {
+            if request.name.as_ref() != MCP_TOOL_NAME {
+                return Err(rmcp::ErrorData::invalid_params(
+                    format!("Tool {} not found", request.name),
+                    None,
+                ));
+            }
+
+            let input = Value::Object(request.arguments.unwrap_or_default());
+
+{%- if atom.doc.features.rust.mcpToolHasInputSchema %}
+            let errors: Vec<String> = self
+                .input_validator
+                .iter_errors(&input)
+                .map(|e| format_mcp_validation_error(&e))
+                .collect();
+            if !errors.is_empty() {
+                let res = rmcp::model::CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(format!(
+                        "Input validation error: Invalid arguments for tool {MCP_TOOL_NAME}: {}",
+                        errors.join(", ")
+                    )),
+                ]);
+                return Ok(rmcp::model::CallToolResponse::from(res));
+            }
+{%- endif %}
+
+{% if atom.doc.features.rust.isAsync %}            let mut handle = tokio::spawn(async move {
+                match {{ atom.doc.features.rust.libIdent }}::call_checked(input).await {
+                    Ok(val) => Ok(val),
+                    Err(err) => Err(extract_mcp_call_error(&err)),
+                }
+            });
+            let core_result = tokio::select! {
+                biased;
+                _ = context.ct.cancelled() => {
+                    handle.abort();
+                    return Err(rmcp::ErrorData::new(
+                        rmcp::model::ErrorCode(-32800),
+                        "Request cancelled",
+                        None,
+                    ));
+                }
+                join_res = &mut handle => match join_res {
+                    Ok(r) => r,
+                    Err(join_err) => {
+                        let msg = if join_err.is_panic() {
+                            let payload = join_err.into_panic();
+                            if let Some(s) = payload.downcast_ref::<&str>() {
+                                (*s).to_string()
+                            } else if let Some(s) = payload.downcast_ref::<String>() {
+                                s.clone()
+                            } else {
+                                "task panicked".to_string()
+                            }
+                        } else {
+                            join_err.to_string()
+                        };
+                        Err((msg, None))
+                    }
+                },
+            };
+{% else %}            let handle = tokio::task::spawn_blocking(move || {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    {{ atom.doc.features.rust.libIdent }}::call_checked(input)
+                })) {
+                    Ok(Ok(val)) => Ok(val),
+                    Ok(Err(err)) => Err(extract_mcp_call_error(&err)),
+                    Err(payload) => {
+                        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                            (*s).to_string()
+                        } else if let Some(s) = payload.downcast_ref::<String>() {
+                            s.clone()
+                        } else {
+                            "task panicked".to_string()
+                        };
+                        Err((msg, None))
+                    }
+                }
+            });
+            let core_result = tokio::select! {
+                biased;
+                _ = context.ct.cancelled() => {
+                    return Err(rmcp::ErrorData::new(
+                        rmcp::model::ErrorCode(-32800),
+                        "Request cancelled",
+                        None,
+                    ));
+                }
+                join_res = handle => match join_res {
+                    Ok(r) => r,
+                    Err(join_err) => Err((join_err.to_string(), None)),
+                },
+            };
+{% endif %}
+            match core_result {
+                Ok(val) => {
+                    let serialized = serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
+{%- if atom.doc.features.rust.mcpToolOutputSchemaJson %}
+                    if !val.is_object() {
+                        let res = rmcp::model::CallToolResult::error(vec![
+                            rmcp::model::ContentBlock::text(format!(
+                                "Error: {MCP_TOOL_NAME} returned {serialized}, and its output is an object"
+                            )),
+                        ]);
+                        return Ok(rmcp::model::CallToolResponse::from(res));
+                    }
+                    let out_errors: Vec<String> = self
+                        .output_validator
+                        .iter_errors(&val)
+                        .map(|e| format_mcp_validation_error(&e))
+                        .collect();
+                    if !out_errors.is_empty() {
+                        let res = rmcp::model::CallToolResult::error(vec![
+                            rmcp::model::ContentBlock::text(format!(
+                                "Output validation error: Invalid structured content for tool {MCP_TOOL_NAME}: {}",
+                                out_errors.join(", ")
+                            )),
+                        ]);
+                        return Ok(rmcp::model::CallToolResponse::from(res));
+                    }
+                    let mut res = rmcp::model::CallToolResult::success(vec![
+                        rmcp::model::ContentBlock::text(serialized),
+                    ]);
+                    res.structured_content = Some(val);
+                    res.is_error = None;
+                    Ok(rmcp::model::CallToolResponse::from(res))
+{%- else %}
+                    let mut res = rmcp::model::CallToolResult::success(vec![
+                        rmcp::model::ContentBlock::text(serialized),
+                    ]);
+                    res.is_error = None;
+                    Ok(rmcp::model::CallToolResponse::from(res))
+{%- endif %}
+                }
+                Err((msg, facts)) => {
+                    let mut res = rmcp::model::CallToolResult::error(vec![
+                        rmcp::model::ContentBlock::text(format!("Error: {msg}")),
+                    ]);
+                    if let Some(facts_map) = facts {
+                        let mut meta = Map::new();
+                        meta.insert(String::from("ai.flownet/error"), Value::Object(facts_map));
+                        res.meta = Some(rmcp::model::MetaObject(meta));
+                    }
+                    Ok(rmcp::model::CallToolResponse::from(res))
+                }
+            }
+        }
+    }
+{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+
+    fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListResourcesResult, rmcp::ErrorData>> + Send + '_ {
+        let items = MCP_PROJECT_RESOURCES
+            .iter()
+            .map(|r| {
+                rmcp::model::Resource::new(r.uri, r.name)
+                    .with_title(r.title)
+                    .with_description(r.description)
+                    .with_mime_type(r.mime_type)
+            })
+            .collect();
+        std::future::ready(Ok(rmcp::model::ListResourcesResult::with_all_items(items)))
+    }
+
+    fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData>> + Send + '_ {
+        let found = MCP_PROJECT_RESOURCES.iter().find(|r| r.uri == request.uri);
+        let result = match found {
+            Some(r) => Ok(rmcp::model::ReadResourceResponse::from(
+                rmcp::model::ReadResourceResult::new(vec![
+                    rmcp::model::ResourceContents::text(r.text, r.uri).with_mime_type(r.mime_type),
+                ]),
+            )),
+            None => Err(rmcp::ErrorData::invalid_params(
+                format!("Resource not found: {}", request.uri),
+                Some(serde_json::json!({ "uri": request.uri })),
+            )),
+        };
+        std::future::ready(result)
+    }
+{%- endif %}
+}
+
+#[derive(Default)]
+enum McpEnvelopeId {
+    #[default]
+    Absent,
+    Valid,
+}
+
+impl<'de> serde::Deserialize<'de> for McpEnvelopeId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct IdVisitor;
+        impl<'de> serde::de::Visitor<'de> for IdVisitor {
+            type Value = McpEnvelopeId;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string or integer JSON-RPC id")
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                if v <= i64::MAX as u64 {
+                    Ok(McpEnvelopeId::Valid)
+                } else {
+                    Err(E::custom("id out of i64 range"))
+                }
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                if v.is_finite() && v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
+                    Ok(McpEnvelopeId::Valid)
+                } else {
+                    Err(E::custom("non-integer id"))
+                }
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+            fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+        }
+        deserializer.deserialize_any(IdVisitor)
+    }
+}
+
+#[derive(Default)]
+enum McpEnvelopeObject {
+    #[default]
+    Absent,
+    Valid,
+}
+
+impl<'de> serde::Deserialize<'de> for McpEnvelopeObject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MapVisitor;
+        impl<'de> serde::de::Visitor<'de> for MapVisitor {
+            type Value = McpEnvelopeObject;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(McpEnvelopeObject::Valid)
+            }
+        }
+        deserializer.deserialize_map(MapVisitor)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct McpJsonRpcEnvelope {
+    jsonrpc: String,
+    #[serde(default)]
+    id: McpEnvelopeId,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    params: McpEnvelopeObject,
+    #[serde(default)]
+    result: McpEnvelopeObject,
+    #[serde(default)]
+    error: McpEnvelopeObject,
+}
+
+fn is_valid_mcp_jsonrpc_line(line: &[u8]) -> bool {
+    let Ok(env) = serde_json::from_slice::<McpJsonRpcEnvelope>(line) else {
+        return false;
+    };
+    if env.jsonrpc != "2.0" {
+        return false;
+    }
+    let _ = &env.params;
+    match (&env.method, &env.id, &env.result, &env.error) {
+        (Some(_), _, McpEnvelopeObject::Absent, McpEnvelopeObject::Absent) => true,
+        (None, McpEnvelopeId::Valid, McpEnvelopeObject::Valid, McpEnvelopeObject::Absent)
+        | (None, McpEnvelopeId::Valid, McpEnvelopeObject::Absent, McpEnvelopeObject::Valid) => true,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OversizedScanPhase {
+    BeforeRoot,
+    ExpectKeyOrEnd,
+    Key,
+    ExpectColon,
+    Value,
+    Closed,
+    Invalid,
+}
+
+/// Streaming O(1)-memory scanner that finds the last valid top-level `"id"`
+/// anywhere in a discarded over-cap JSON-RPC line (including TS SDK's id-last layout).
+struct OversizedIdScanner {
+    phase: OversizedScanPhase,
+    depth: usize,
+    in_string: bool,
+    escape: bool,
+    key_buf: Vec<u8>,
+    key_overflow: bool,
+    reading_id: bool,
+    id_buf: Vec<u8>,
+    id_overflow: bool,
+    last_id: Option<Value>,
+}
+
+impl OversizedIdScanner {
+    fn new() -> Self {
+        Self {
+            phase: OversizedScanPhase::BeforeRoot,
+            depth: 0,
+            in_string: false,
+            escape: false,
+            key_buf: Vec::new(),
+            key_overflow: false,
+            reading_id: false,
+            id_buf: Vec::new(),
+            id_overflow: false,
+            last_id: None,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        if matches!(
+            self.phase,
+            OversizedScanPhase::Closed | OversizedScanPhase::Invalid
+        ) {
+            return;
+        }
+        for &b in bytes {
+            self.push_byte(b);
+            if matches!(
+                self.phase,
+                OversizedScanPhase::Closed | OversizedScanPhase::Invalid
+            ) {
+                break;
+            }
+        }
+    }
+
+    fn push_byte(&mut self, b: u8) {
+        if self.in_string {
+            if self.phase == OversizedScanPhase::Key && self.depth == 1 {
+                if self.key_buf.len() < 16 {
+                    self.key_buf.push(b);
+                } else {
+                    self.key_overflow = true;
+                }
+            } else if self.phase == OversizedScanPhase::Value
+                && self.depth == 1
+                && self.reading_id
+            {
+                if self.id_buf.len() < 256 {
+                    self.id_buf.push(b);
+                } else {
+                    self.id_overflow = true;
+                }
+            }
+            if self.escape {
+                self.escape = false;
+            } else if b == b'\\' {
+                self.escape = true;
+            } else if b == b'"' {
+                self.in_string = false;
+                if self.phase == OversizedScanPhase::Key && self.depth == 1 {
+                    self.reading_id = !self.key_overflow
+                        && serde_json::from_slice::<String>(&self.key_buf)
+                            .ok()
+                            .as_deref()
+                            == Some("id");
+                    self.phase = OversizedScanPhase::ExpectColon;
+                } else if self.phase == OversizedScanPhase::Value
+                    && self.depth == 1
+                    && self.reading_id
+                {
+                    self.finish_id();
+                }
+            }
+            return;
+        }
+
+        match self.phase {
+            OversizedScanPhase::BeforeRoot => {
+                if b.is_ascii_whitespace() {
+                    return;
+                }
+                if b == b'{' {
+                    self.depth = 1;
+                    self.phase = OversizedScanPhase::ExpectKeyOrEnd;
+                } else {
+                    self.phase = OversizedScanPhase::Invalid;
+                }
+            }
+            OversizedScanPhase::ExpectKeyOrEnd => {
+                if b.is_ascii_whitespace() {
+                    return;
+                }
+                match b {
+                    b'"' => {
+                        self.in_string = true;
+                        self.key_buf.clear();
+                        self.key_buf.push(b'"');
+                        self.key_overflow = false;
+                        self.phase = OversizedScanPhase::Key;
+                    }
+                    b'}' => {
+                        self.depth = 0;
+                        self.phase = OversizedScanPhase::Closed;
+                    }
+                    _ => self.phase = OversizedScanPhase::Invalid,
+                }
+            }
+            OversizedScanPhase::ExpectColon => {
+                if b.is_ascii_whitespace() {
+                    return;
+                }
+                if b == b':' {
+                    self.phase = OversizedScanPhase::Value;
+                    self.id_buf.clear();
+                    self.id_overflow = false;
+                } else {
+                    self.phase = OversizedScanPhase::Invalid;
+                }
+            }
+            OversizedScanPhase::Value => {
+                if self.depth == 1 {
+                    match b {
+                        b'"' => {
+                            self.in_string = true;
+                            if self.reading_id {
+                                if self.id_buf.len() < 256 {
+                                    self.id_buf.push(b'"');
+                                } else {
+                                    self.id_overflow = true;
+                                }
+                            }
+                        }
+                        b'{' | b'[' => {
+                            self.reading_id = false;
+                            self.depth += 1;
+                        }
+                        b',' => {
+                            if self.reading_id {
+                                self.finish_id();
+                            }
+                            self.phase = OversizedScanPhase::ExpectKeyOrEnd;
+                        }
+                        b'}' => {
+                            if self.reading_id {
+                                self.finish_id();
+                            }
+                            self.depth = 0;
+                            self.phase = OversizedScanPhase::Closed;
+                        }
+                        _ => {
+                            if self.reading_id
+                                && (!self.id_buf.is_empty() || !b.is_ascii_whitespace())
+                            {
+                                if self.id_buf.len() < 256 {
+                                    self.id_buf.push(b);
+                                } else {
+                                    self.id_overflow = true;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    match b {
+                        b'"' => self.in_string = true,
+                        b'{' | b'[' => self.depth += 1,
+                        b'}' | b']' => self.depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            OversizedScanPhase::Key | OversizedScanPhase::Closed | OversizedScanPhase::Invalid => {}
+        }
+    }
+
+    fn finish_id(&mut self) {
+        self.reading_id = false;
+        if self.id_overflow || self.id_buf.is_empty() {
+            return;
+        }
+        let decoded = String::from_utf8_lossy(&self.id_buf);
+        let trimmed = decoded.trim();
+        if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+            match &val {
+                Value::String(_) => self.last_id = Some(val),
+                Value::Number(n)
+                    if n.as_i64().is_some()
+                        || n.as_u64().is_some_and(|u| u <= i64::MAX as u64)
+                        || n.as_f64().is_some_and(|f| {
+                            f.is_finite()
+                                && f.fract() == 0.0
+                                && f.abs() < 9_007_199_254_740_992.0
+                        }) =>
+                {
+                    self.last_id = Some(val);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn take_id(mut self) -> Option<Value> {
+        self.last_id.take()
+    }
+}
+
+fn handle_oversized_mcp_line(
+    id: Option<Value>,
+    oversized_err_tx: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+) {
+    eprintln!("MCP stdio message exceeded 16 MiB limit; discarding");
+    if let Some(id) = id {
+        let resp = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32600, "message": "Request too large" }
+        });
+        if let Ok(mut line) = serde_json::to_vec(&resp) {
+            line.push(b'\n');
+            let _ = oversized_err_tx.send(line);
+        }
+    }
+}
+
+fn spawn_filtered_mcp_stdin(
+    oversized_err_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    const MAX_LINE_LEN: usize = 16 * 1024 * 1024;
+    let (mut writer, reader) = tokio::io::duplex(64 * 1024);
+    let handle = tokio::spawn(async move {
+        let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
+        let mut buf: Vec<u8> = Vec::new();
+        let mut oversized_scanner: Option<OversizedIdScanner> = None;
+        loop {
+            let available = match stdin.fill_buf().await {
+                Ok(b) if b.is_empty() => break,
+                Ok(b) => b,
+                Err(_) => break,
+            };
+            if let Some(nl) = available.iter().position(|&b| b == b'\n') {
+                let take = &available[..nl];
+                if let Some(mut scanner) = oversized_scanner.take() {
+                    scanner.feed(take);
+                    handle_oversized_mcp_line(scanner.take_id(), &oversized_err_tx);
+                } else if buf.len() + take.len() <= MAX_LINE_LEN {
+                    buf.extend_from_slice(take);
+                    let raw_line = buf.strip_suffix(b"\r").unwrap_or(&buf);
+                    if !raw_line.is_empty() {
+                        let decoded = String::from_utf8_lossy(raw_line);
+                        let line_bytes = decoded.as_bytes();
+                        if is_valid_mcp_jsonrpc_line(line_bytes) {
+                            if writer.write_all(line_bytes).await.is_err()
+                                || writer.write_all(b"\n").await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    let mut scanner = OversizedIdScanner::new();
+                    scanner.feed(&buf);
+                    scanner.feed(take);
+                    handle_oversized_mcp_line(scanner.take_id(), &oversized_err_tx);
+                }
+                buf.clear();
+                buf.shrink_to(64 * 1024);
+                stdin.consume(nl + 1);
+            } else {
+                let len = available.len();
+                if let Some(ref mut scanner) = oversized_scanner {
+                    scanner.feed(available);
+                } else if buf.len() + len > MAX_LINE_LEN {
+                    let mut scanner = OversizedIdScanner::new();
+                    scanner.feed(&buf);
+                    scanner.feed(available);
+                    oversized_scanner = Some(scanner);
+                    buf.clear();
+                    buf.shrink_to(64 * 1024);
+                } else {
+                    buf.extend_from_slice(available);
+                }
+                stdin.consume(len);
+            }
+        }
+        if let Some(scanner) = oversized_scanner.take() {
+            handle_oversized_mcp_line(scanner.take_id(), &oversized_err_tx);
+        } else if !buf.is_empty() {
+            let raw_line = buf.strip_suffix(b"\r").unwrap_or(&buf);
+            if !raw_line.is_empty() {
+                let decoded = String::from_utf8_lossy(raw_line);
+                let line_bytes = decoded.as_bytes();
+                if is_valid_mcp_jsonrpc_line(line_bytes) {
+                    let _ = writer.write_all(line_bytes).await;
+                    let _ = writer.write_all(b"\n").await;
+                }
+            }
+        }
+    });
+    (reader, handle)
+}
+
+fn spawn_mcp_stdout_mux<W>(
+    mut mcp_stdout: W,
+    mut oversized_err_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<()>)
+where
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let (tx_stream, rx_stream) = tokio::io::duplex(64 * 1024);
+    let handle = tokio::spawn(async move {
+        let mut out_reader = tokio::io::BufReader::new(rx_stream);
+        let mut out_line: Vec<u8> = Vec::new();
+        let mut out_closed = false;
+        let mut err_closed = false;
+        while !out_closed || !err_closed {
+            tokio::select! {
+                res = out_reader.read_until(b'\n', &mut out_line), if !out_closed => {
+                    match res {
+                        Ok(0) | Err(_) => out_closed = true,
+                        Ok(_) => {
+                            let _ = mcp_stdout.write_all(&out_line).await;
+                            let _ = mcp_stdout.flush().await;
+                            out_line.clear();
+                            out_line.shrink_to(64 * 1024);
+                        }
+                    }
+                }
+                msg = oversized_err_rx.recv(), if !err_closed => {
+                    match msg {
+                        Some(bytes) => {
+                            let _ = mcp_stdout.write_all(&bytes).await;
+                            let _ = mcp_stdout.flush().await;
+                        }
+                        None => err_closed = true,
+                    }
+                }
+            }
+        }
+    });
+    (tx_stream, handle)
+}
+
+async fn run_mcp_stdio_server() {
+    use rmcp::ServiceExt;
+
+    let server = match FlownetMcpServer::new() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("The input or output schema of the project's tool cannot be compiled: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let (oversized_err_tx, oversized_err_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (filtered_stdin, stdin_handle) = spawn_filtered_mcp_stdin(oversized_err_tx);
+
+    #[cfg(unix)]
+    let (mcp_out_writer, stdout_mux_handle) = {
+        let writer = match take_mcp_stdio_writer() {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("Error initializing MCP stdio transport: {e}");
+                std::process::exit(1);
+            }
+        };
+        spawn_mcp_stdout_mux(writer, oversized_err_rx)
+    };
+
+    #[cfg(not(unix))]
+    let (mcp_out_writer, stdout_mux_handle) =
+        spawn_mcp_stdout_mux(tokio::io::stdout(), oversized_err_rx);
+
+    let serve_result = server.serve((filtered_stdin, mcp_out_writer)).await;
+
+    let mut exit_code = 0;
+    match serve_result {
+        Ok(running) => {
+            if let Err(e) = running.waiting().await {
+                eprintln!("MCP server error: {e}");
+                exit_code = 1;
+            }
+        }
+        Err(rmcp::service::ServerInitializeError::ConnectionClosed(_)) => {}
+        Err(e) => {
+            eprintln!("MCP server initialization error: {e}");
+            exit_code = 1;
+        }
+    }
+    stdin_handle.abort();
+    let _ = stdout_mux_handle.await;
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
+}
+{%- endif %}
 
 {% if atom.doc.features.rust.isAsync %}
 async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<Value, CallError> {
@@ -2447,6 +3476,18 @@ async fn main() {
         "websocket" => {
             run_websocket_server(opts.cli_host.as_deref(), opts.cli_port, opts.ws_heartbeat).await;
         }
+{%- endif %}
+{%- if atom.doc.features.rust.mcpEnabled %}
+        "mcp" => match opts.mcp_transport.as_str() {
+            "stdio" => {
+                run_mcp_stdio_server().await;
+            }
+            other => {
+                eprintln!("Unknown MCP transport type: {other}");
+                eprintln!("Supported types: stdio");
+                std::process::exit(1);
+            }
+        },
 {%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
@@ -2635,6 +3676,25 @@ fn main() {
             };
             rt.block_on(run_websocket_server(opts.cli_host.as_deref(), opts.cli_port, opts.ws_heartbeat));
         }
+{%- endif %}
+{%- if atom.doc.features.rust.mcpEnabled %}
+        "mcp" => match opts.mcp_transport.as_str() {
+            "stdio" => {
+                let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        eprintln!("Error: Failed to start async runtime for MCP server: {e}");
+                        std::process::exit(1);
+                    }
+                };
+                rt.block_on(run_mcp_stdio_server());
+            }
+            other => {
+                eprintln!("Unknown MCP transport type: {other}");
+                eprintln!("Supported types: stdio");
+                std::process::exit(1);
+            }
+        },
 {%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");

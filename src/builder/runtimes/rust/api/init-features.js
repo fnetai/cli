@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { initSecrets } from '../../../common/secrets.js';
 import { normalizeCliServes } from '../../../common/cli-serves.js';
+import { readProjectResources } from '../../../api/project-resources/index.js';
 
 /**
  * Convert an arbitrary project/package name (e.g. `@fnet/my-node`) into a valid Cargo crate name.
@@ -247,7 +248,7 @@ function extractInputSchemaFields(
  * Format a JavaScript string as a valid Rust string literal (`"..."`), escaping `\` / `"`
  * and converting C0/C1 control characters to Rust `\u{hex}` syntax (JSON `\u0007` is invalid Rust).
  */
-function toRustStringLiteral(str) {
+export function toRustStringLiteral(str) {
   let out = '"';
   for (const ch of String(str)) {
     const code = ch.codePointAt(0);
@@ -410,6 +411,38 @@ export default async function initFeaturesRust(apiContext) {
   const rawHttpPath = String(features.cli?.http?.path || atom.doc.name || crateName).replace(/^\/+/, '');
   const httpPath = `/${rawHttpPath}`;
 
+  // Project resources (cli.mcp.resources): only invoke when declared so non-MCP Rust projects
+  // keep byte-identical `.workspace/fnode.yml`.
+  const mcpResourcesOpt = features.cli?.mcp?.resources;
+  if (mcpResourcesOpt !== undefined && mcpResourcesOpt !== null && mcpResourcesOpt !== false) {
+    readProjectResources({ features, name: atom.doc.name || crateName, kind: 'node' });
+  }
+
+  const mcpEnabled = features.cli?.mcp?.enabled === true;
+  let mcpToolConfig = null;
+  if (mcpEnabled) {
+    const rawTool = features.cli.mcp.tool;
+    if (rawTool && typeof rawTool === 'object' && !Array.isArray(rawTool)) {
+      if (rawTool.title !== undefined) rawTool.title = String(rawTool.title);
+      if (rawTool.annotations !== undefined && (rawTool.annotations === null || typeof rawTool.annotations !== 'object' || Array.isArray(rawTool.annotations))) {
+        throw new Error("The annotations of the project's tool (cli.mcp.tool.annotations) must be a map, such as readOnlyHint: true.");
+      }
+      if (rawTool.output === true) {
+        if (!atom.doc.output) {
+          throw new Error("cli.mcp.tool.output: true takes the project's output: schema, and the project file has none.");
+        }
+        rawTool.output = atom.doc.output;
+      }
+      if (rawTool.output === false || rawTool.output === null) delete rawTool.output;
+      if (rawTool.output !== undefined && (typeof rawTool.output !== 'object' || Array.isArray(rawTool.output) || rawTool.output.type !== 'object')) {
+        throw new Error("The output of the project's tool (cli.mcp.tool.output) must be a JSON schema of an object (type: object), as MCP takes it.");
+      }
+      mcpToolConfig = rawTool;
+    } else {
+      mcpToolConfig = {};
+    }
+  }
+
   const edition = String(features.runtime.edition || '2021');
   const profile = context.dev ? 'debug' : (features.runtime.profile || 'release');
 
@@ -443,6 +476,24 @@ export default async function initFeaturesRust(apiContext) {
     ...(webhookEnabled ? { webhookEnabled: true } : {}),
     ...(websocketEnabled ? { websocketEnabled: true } : {}),
     ...(httpServerEnabled ? { httpServerEnabled: true } : {}),
+    ...(mcpEnabled ? (() => {
+      const mcpInputSchema = hasInputSchema
+        ? atom.doc.input
+        : { type: 'object', properties: {}, required: [] };
+      return {
+        mcpEnabled: true,
+        mcpServerNameLiteral: toRustStringLiteral(features.cli.mcp.name || atom.doc.name || crateName),
+        mcpServerVersionLiteral: toRustStringLiteral(atom.doc.version || '0.0.1'),
+        mcpToolNameLiteral: toRustStringLiteral(mcpToolConfig.name || atom.doc.name || crateName),
+        ...(mcpToolConfig.title ? { mcpToolTitleLiteral: toRustStringLiteral(mcpToolConfig.title) } : {}),
+        mcpToolDescriptionLiteral: toRustStringLiteral(mcpToolConfig.description || atom.doc.description || ''),
+        mcpToolInputSchemaJson: JSON.stringify(mcpInputSchema),
+        mcpToolInputSchemaPrettyJson: JSON.stringify(mcpInputSchema, null, 2),
+        mcpToolHasInputSchema: hasInputSchema,
+        ...(mcpToolConfig.output ? { mcpToolOutputSchemaJson: JSON.stringify(mcpToolConfig.output) } : {}),
+        ...(mcpToolConfig.annotations ? { mcpToolAnnotationsJson: JSON.stringify(mcpToolConfig.annotations) } : {}),
+      };
+    })() : {}),
     ...(anyServerEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),
     ...(anyServerEnabled && features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
     ...(anyServerEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),

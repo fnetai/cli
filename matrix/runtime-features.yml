@@ -258,7 +258,7 @@ features:
     probe: mcp-tools
     cells:
       bun:    { status: yes, level: run, note: "MCP SDK v2 stdio server lists and invokes tool" }
-      rust:   { status: no, level: run, note: "Unknown CLI mode: mcp" }
+      rust:   { status: yes, level: run, note: "MCP stdio server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']" }
       python: { status: no, level: run, note: "No MCP server mode" }
       node:   { status: partial, level: file, note: "Deprecated MCP SDK v1 server" }
 
@@ -267,10 +267,10 @@ features:
     feature: "`--cli-mode mcp` (project resources: `cli.mcp.resources: true`)"
     probe: mcp-resources
     cells:
-      bun:    { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list" }
-      rust:   { status: no, level: run, note: "No MCP server mode" }
+      bun:    { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
+      rust:   { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
       python: { status: no, level: run, note: "No MCP server mode" }
-      node:   { status: no, level: file, note: "Project resources require MCP SDK v2 (bun)" }
+      node:   { status: no, level: file, note: "Project resources require MCP SDK v2 (bun) or rust" }
 
   - id: cli-mode-a2a
     group: CLI Modes & Protocols

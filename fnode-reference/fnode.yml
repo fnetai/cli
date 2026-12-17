@@ -32,11 +32,32 @@ t::rust-04::entry: ./src/rust/async.rs
 t::rust-05::entry: ./src/rust/deps.rs
 t::rust-05::dependencies:
   hex: "0.4"
-# Guards for compare-generated-rust.sh: ensure future changes keep http/webhook builds stable.
+# Guards for compare-generated-rust.sh: ensure future changes keep http/webhook/websocket/mcp builds stable.
 t::rust-http::entry: ./src/rust/hello.rs
 t::rust-http::s::features.cli.http.enabled: true
 t::rust-webhook::entry: ./src/rust/hello.rs
 t::rust-webhook::s::features.cli.webhook.enabled: true
+t::rust-ws::entry: ./src/rust/hello.rs
+t::rust-ws::s::features.cli.websocket.enabled: true
+t::rust-mcp::entry: ./src/rust/hello.rs
+t::rust-mcp::s::features.cli.mcp.enabled: true
+t::rust-mcp::s::features.cli.mcp.resources: true
+t::rust-mcp-full::entry: ./src/rust/hello.rs
+t::rust-mcp-full::input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+t::rust-mcp-full::output:
+  type: object
+  required: [message]
+  properties:
+    message: { type: string }
+t::rust-mcp-full::s::features.cli.mcp.enabled: true
+t::rust-mcp-full::s::features.cli.mcp.resources: true
+t::rust-mcp-full::s::features.cli.mcp.tool.title: "Greet"
+t::rust-mcp-full::s::features.cli.mcp.tool.annotations.readOnlyHint: true
+t::rust-mcp-full::s::features.cli.mcp.tool.output: true
 
 # Matrix probe tags (used by matrix/runtime-features.yml and scripts/matrix/run.mjs).
 t::mx-bun-core::s::features.runtime.type: bun
@@ -135,6 +156,7 @@ t::mx-rust-core::s::features.cli.http.enabled: true
 t::mx-rust-core::s::features.cli.webhook.enabled: true
 t::mx-rust-core::s::features.cli.websocket.enabled: true
 t::mx-rust-core::s::features.cli.mcp.enabled: true
+t::mx-rust-core::s::features.cli.mcp.resources: true
 t::mx-rust-core::s::features.host: true
 t::mx-rust-core::s::features.app: true
 

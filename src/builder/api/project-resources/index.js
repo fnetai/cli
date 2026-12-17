@@ -80,8 +80,8 @@ export function readProjectResources({ features, name, kind = 'flow', taken = []
 export async function fillProjectResources({ features, projectDir, texts = {} }) {
   const resources = features.mcp_project_resources || [];
   if (resources.length === 0) return;
-  // Only a server built with the SDK v2 serves them (the build warns for the SDK v1).
-  if (features.cli?.enabled !== true || features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk !== 2) {
+  // Only a server built with the Bun SDK v2 or Rust runtime serves them (the build warns for SDK v1).
+  if (features.cli?.enabled !== true || features.cli?.mcp?.enabled !== true || (features.cli.mcp.sdk !== 2 && features.runtime?.type !== 'rust')) {
     features.mcp_project_resources = [];
     return;
   }

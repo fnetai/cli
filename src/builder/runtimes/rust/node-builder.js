@@ -5,8 +5,9 @@ import fnetListFiles from '@fnet/list-files';
 import BuilderBase from '../../common/lib-builder-base.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
+import { fillProjectResources } from '../../api/project-resources/index.js';
 
-import initFeaturesRust, { stripRustToTopLevel } from './api/init-features.js';
+import initFeaturesRust, { stripRustToTopLevel, toRustStringLiteral } from './api/init-features.js';
 import initDependenciesRust from './api/init-dependencies.js';
 import createCargoToml from './api/create-cargo-toml.js';
 import createLibRs from './api/create-lib-rs.js';
@@ -140,6 +141,17 @@ class RustNodeBuilder extends BuilderBase {
       if (this.fileMode) {
         await this.createProjectYaml();
         await createProjectReadme(this.apiContext);
+        if (this.atom.doc.features?.mcp_project_resources?.length > 0) {
+          await fillProjectResources({
+            features: this.atom.doc.features,
+            projectDir: this.apiContext.context.projectDir,
+          });
+          for (const resource of this.atom.doc.features.mcp_project_resources) {
+            if (resource.kind !== 'input' && typeof resource.text === 'string') {
+              resource.rustTextLiteral = toRustStringLiteral(resource.text);
+            }
+          }
+        }
         await createGitIgnore(this.apiContext);
         await createCargoToml(this.apiContext);
         await createLibRs(this.apiContext);
