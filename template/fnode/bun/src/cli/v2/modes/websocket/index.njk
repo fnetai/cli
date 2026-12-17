@@ -8,8 +8,21 @@
 if (cliMode === 'websocket') {
   // WebSocket mode code
   const port = [args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
-  const rawHeartbeat = [args['ws-heartbeat'], args.ws_heartbeat, 30000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
-  const heartbeat = Number(rawHeartbeat); // 30 seconds default; 0 disables heartbeat
+  let rawHeartbeat;
+  for (const key of ['ws-heartbeat', 'ws_heartbeat']) {
+    if (!Object.prototype.hasOwnProperty.call(args, key)) continue;
+    let val = args[key];
+    if (Array.isArray(val)) val = val[val.length - 1];
+    if (val === true) {
+      console.error(`Error: Missing value for --${key}`);
+      process.exit(1);
+    }
+    if (val !== undefined && val !== null && val !== false && val !== '') {
+      rawHeartbeat = val;
+      break;
+    }
+  }
+  const heartbeat = Number(rawHeartbeat ?? 30000); // 30 seconds default; 0 disables heartbeat
   
   // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
   const host = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %};

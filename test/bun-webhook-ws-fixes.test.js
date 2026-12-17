@@ -136,7 +136,15 @@ features:
       await wsZero.stop();
     }
 
-    // 3. Omitting --ws-heartbeat keeps the 30000ms default
+    // 3. Omitting --ws-heartbeat keeps the 30000ms default; bare --ws-heartbeat exits 1 instead of 1ms loop
+    const bareHbRes = spawnSync(
+      process.execPath,
+      [cli, '--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1', '--ws-heartbeat'],
+      { encoding: 'utf8', timeout: 10_000 }
+    );
+    expect(bareHbRes.status).toBe(1);
+    expect(bareHbRes.stderr).toContain('Missing value for --ws-heartbeat');
+
     const wsDefault = await startServer(
       cli,
       ['--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'],
