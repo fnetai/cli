@@ -11,7 +11,6 @@ import createGitIgnore from "../../common/create-git-ignore.js";
 import createProjectReadme from "../../common/create-project-readme.js";
 import installPythonPackages from '../../api/install-python-packages/index.js';
 import { fillProjectResources } from "../../api/project-resources/index.js";
-import { generatePythonStub } from "../../common/python-types.js";
 import fnetRender from "@fnet/render-templates-dir";
 
 /**
@@ -156,30 +155,14 @@ class PythonBuilder extends BuilderBase {
         await createGitIgnore(this.apiContext);
         await createCliPython(this.apiContext);
 
-        // Emit PEP 561 py.typed marker & .pyi stub into `.workspace/src/` (never into symlinked user `src/`).
-        const pyCli = this.atom.pythonCli || {};
-        const wsSrcDir = path.join(this.context.projectDir, 'src');
-        fs.writeFileSync(path.join(wsSrcDir, 'py.typed'), '', 'utf8');
-        const corePath = this.atom.entryPath || path.resolve(this.context.projectSrcDir, `${this.atom.fileName || this.atom.name}.py`);
-        fs.writeFileSync(
-          path.join(wsSrcDir, 'index.pyi'),
-          generatePythonStub({
-            inputSchema: this.atom.doc.input,
-            outputSchema: pyCli.resolvedOutputSchema,
-            coreFilePath: corePath,
-            includeFlownetExports: true,
-            secretsEnabled: pyCli.secretsEnabled === true,
-            hasOutputSchema: Boolean(pyCli.outputSchemaJson),
-          }),
-          'utf8'
-        );
-        // When `secrets:` or `output:` is declared, also render the library module `_flownet.py`
+        // When `secrets:` or `output:` is declared, render the library module `_flownet.py`
         // directly under `.workspace/src/_flownet.py` so it is importable even with `cli: false`.
+        const pyCli = this.atom.pythonCli || {};
         if (pyCli.secretsEnabled === true || Boolean(pyCli.outputSchemaJson)) {
           await fnetRender({
             pattern: ['_flownet.py.njk'],
             dir: path.join(this.context.templateDir, 'src', 'cli'),
-            outDir: wsSrcDir,
+            outDir: path.join(this.context.projectDir, 'src'),
             context: { atom: this.atom },
           });
         }

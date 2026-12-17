@@ -9,6 +9,7 @@ import contextvars
 import json
 {%- if _secretsEnabled %}
 import os
+import sys
 import threading
 {%- endif %}
 {%- endif %}
@@ -76,9 +77,17 @@ _MAX_SECRET_YAML_ALIASES = 1_024
 _MAX_SECRET_YAML_ALIAS_EXPANDED = 10_000
 _MAX_SECRET_YAML_MERGE_STEPS = 4_096
 
-_EVER_READ_LOCK = threading.Lock()
-_EVER_READ_SECRETS = {}
-_CURRENT_CONTEXT = contextvars.ContextVar("flownet_secret_context", default=None)
+_FNET_SECRETS_STATE = sys.__dict__.setdefault(
+    "_fnet_secrets_state",
+    {
+        "lock": threading.Lock(),
+        "registry": {},
+        "context_var": contextvars.ContextVar("flownet_secret_context", default=None),
+    },
+)
+_EVER_READ_LOCK = _FNET_SECRETS_STATE["lock"]
+_EVER_READ_SECRETS = _FNET_SECRETS_STATE["registry"]
+_CURRENT_CONTEXT = _FNET_SECRETS_STATE["context_var"]
 
 _NODE_NULL = 0
 _NODE_TEXT = 1
@@ -100,7 +109,7 @@ def _record_secret(name, value):
 
 
 def redact(text):
-    """Replace every read secret value (>=4 UTF-16 code units, raw + JSON-escaped) with `[secret <name>]`."""
+    """Replace every read secret value (>=4 UTF-16 code units; raw, JSON-escaped, repr, and ascii forms) with `[secret <name>]`."""
     if not isinstance(text, str) or not text:
         return text
     with _EVER_READ_LOCK:
@@ -114,17 +123,37 @@ def redact(text):
             kv[0],
         )
     )
-    out = text
+    forms = []
+    seen_forms = set()
     for value, name in entries:
-        marker = f"[secret {name}]"
-        if value in out:
-            out = out.replace(value, marker)
-        try:
-            escaped = json.dumps(value, ensure_ascii=False)[1:-1]
-        except Exception:
-            escaped = value
-        if escaped != value and escaped in out:
-            out = out.replace(escaped, marker)
+        candidates = [value]
+        for fn in (
+            lambda v: json.dumps(v, ensure_ascii=False)[1:-1],
+            lambda v: json.dumps(v, ensure_ascii=True)[1:-1],
+            lambda v: repr(v)[1:-1],
+            lambda v: ascii(v)[1:-1],
+        ):
+            try:
+                cand = fn(value)
+                if isinstance(cand, str) and cand:
+                    candidates.append(cand)
+            except Exception:
+                pass
+        for cand in candidates:
+            if cand and cand not in seen_forms:
+                seen_forms.add(cand)
+                forms.append((cand, name))
+    forms.sort(
+        key=lambda pair: (
+            -len(pair[0]),
+            -_utf16_len(pair[0]),
+            pair[0],
+        )
+    )
+    out = text
+    for form, name in forms:
+        if form in out:
+            out = out.replace(form, f"[secret {name}]")
     return out
 
 
@@ -278,6 +307,8 @@ def _lookup_secret_in_yaml_file(file_path, name):
         raise _yaml_unreadable_error(file_path)
 
     text = raw_bytes.decode("utf-8", errors="replace")
+    if "\u0085" in text or "\u2028" in text or "\u2029" in text:
+        raise _yaml_unreadable_error(file_path)
     if text.startswith("\ufeff"):
         text = text[1:]
 
@@ -330,6 +361,8 @@ def _lookup_secret_in_yaml_file(file_path, name):
                 if len(arena) >= _MAX_SECRET_YAML_NODES:
                     raise _yaml_unreadable_error(file_path)
                 key_str = ev.value if isinstance(ev.value, str) else str(ev.value)
+                if any(0xD800 <= ord(ch) <= 0xDFFF for ch in key_str):
+                    raise _yaml_unreadable_error(file_path)
                 node = _classify_bun_yaml_scalar(key_str, ev.style, ev.tag)
                 node_id = len(arena)
                 arena.append(node)
@@ -398,7 +431,7 @@ def _lookup_secret_in_yaml_file(file_path, name):
                 attach(node_id, frame["weight"], None)
     except FlowError:
         raise
-    except (yaml.YAMLError, RecursionError, MemoryError):
+    except Exception:
         raise _yaml_unreadable_error(file_path)
 
     if not doc_roots:
@@ -455,7 +488,11 @@ def _places_of_secrets():
 
 
 class Context:
-    """Runtime secret context passed when `secrets:` is declared and Core accepts `context`."""
+    """Runtime secret context injected into `default(..., context=...)` when `secrets:` is declared.
+
+    Declaring a `context` parameter on `default` and calling `context.secret(name)` is the
+    portable API across both workspace runs and published PyPI packages.
+    """
 
     def __init__(self, secret_provider=None):
         self._secret_provider = secret_provider
@@ -479,6 +516,7 @@ class Context:
         env_var = name.upper()
         env_val = os.environ.get(env_var)
         if isinstance(env_val, str) and env_val:
+            env_val = env_val.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")
             _record_secret(name, env_val)
             return env_val
 
@@ -506,7 +544,10 @@ class Context:
 
 
 def secret(name):
-    """Read a declared secret from the active request/run Context (ContextVar-backed)."""
+    """Read a declared secret from the active request/run Context (process-global ContextVar).
+
+    Prefer declaring `context` on `default` and calling `context.secret(name)` for portability.
+    """
     ctx = _CURRENT_CONTEXT.get()
     if ctx is None:
         ctx = Context()

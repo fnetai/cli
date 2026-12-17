@@ -14,7 +14,6 @@
 {%- set _mcpHttpEndpointEnabled = _pyCli.mcpHttpEndpointEnabled === true -%}
 {%- set _mcpWsEndpointEnabled = _pyCli.mcpWsEndpointEnabled === true -%}
 {%- set _secretsEnabled = _pyCli.secretsEnabled === true -%}
-{%- set _outputSchemaJson = _pyCli.outputSchemaJson -%}
 {%- set _mcpResources = atom.doc.features.mcp_project_resources or [] -%}
 {%- set _httpServerEnabled = _pyCli.httpServerEnabled === true -%}
 {%- set _anyServerEnabled = _pyCli.anyServerEnabled === true -%}
@@ -65,9 +64,6 @@ if any(_a in ("--cli-mode=mcp", "--cli_mode=mcp") or (_i > 0 and _preload_sys.ar
 {%- if isPypiPackage %}
 from {{ packageName }}.lib import default
 from {{ packageName }}._flownet import FlowError
-{%- if _outputSchemaJson %}
-from {{ packageName }}._flownet import OUTPUT_SCHEMA_JSON, output_schema
-{%- endif %}
 {%- if _secretsEnabled %}
 from {{ packageName }}._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
@@ -85,17 +81,11 @@ _spec.loader.exec_module(_mod)
 default = _mod.default
 try:
     from cli._flownet import FlowError
-{%- if _outputSchemaJson %}
-    from cli._flownet import OUTPUT_SCHEMA_JSON, output_schema
-{%- endif %}
 {%- if _secretsEnabled %}
     from cli._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
 except ImportError:
     from _flownet import FlowError
-{%- if _outputSchemaJson %}
-    from _flownet import OUTPUT_SCHEMA_JSON, output_schema
-{%- endif %}
 {%- if _secretsEnabled %}
     from _flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
@@ -103,17 +93,11 @@ except ImportError:
 from default.index import default
 try:
     from cli._flownet import FlowError
-{%- if _outputSchemaJson %}
-    from cli._flownet import OUTPUT_SCHEMA_JSON, output_schema
-{%- endif %}
 {%- if _secretsEnabled %}
     from cli._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
 except ImportError:
     from _flownet import FlowError
-{%- if _outputSchemaJson %}
-    from _flownet import OUTPUT_SCHEMA_JSON, output_schema
-{%- endif %}
 {%- if _secretsEnabled %}
     from _flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
@@ -618,7 +602,7 @@ def _call_core_with_secrets_sync(kwargs):
     token = _FLOWNET_SECRET_CTX_VAR.set(ctx)
     try:
         call_kwargs = dict(kwargs)
-        if _CORE_ACCEPTS_CONTEXT and "context" not in call_kwargs:
+        if _CORE_ACCEPTS_CONTEXT:
             call_kwargs["context"] = ctx
         result = default(**call_kwargs)
         if inspect.isawaitable(result):
@@ -633,7 +617,7 @@ async def _call_core_with_secrets_async(kwargs):
     token = _FLOWNET_SECRET_CTX_VAR.set(ctx)
     try:
         call_kwargs = dict(kwargs)
-        if _CORE_ACCEPTS_CONTEXT and "context" not in call_kwargs:
+        if _CORE_ACCEPTS_CONTEXT:
             call_kwargs["context"] = ctx
         if inspect.iscoroutinefunction(default):
             return await default(**call_kwargs)
@@ -1095,8 +1079,10 @@ def _run_pipeline(pipeline_mode, pipeline_format):
                 else:
                     parsed = {"data": line}
                 result = _invoke_core(parsed)
-            except Exception as err:
-                msg = err.message if isinstance(err, FlowError) else str(err)
+            except BaseException as err:
+                if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+                    raise
+                msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
 {%- if _secretsEnabled %}
                 msg = _redact_secret(msg)
 {%- endif %}
@@ -1121,8 +1107,10 @@ def _run_pipeline(pipeline_mode, pipeline_format):
         else:
             parsed = {"data": input_data}
         result = _invoke_core(parsed)
-    except Exception as err:
-        msg = err.message if isinstance(err, FlowError) else str(err)
+    except BaseException as err:
+        if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+            raise
+        msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
 {%- if _secretsEnabled %}
         msg = _redact_secret(msg)
 {%- endif %}
@@ -1549,8 +1537,10 @@ async def _handle_http_request(method, target, req_headers, raw_body):
         result = await _invoke_server_core(parsed)
         body = _encode_json_success(result)
         return 200, _cors_headers(allow_headers, "application/json", len(body)), body
-    except Exception as err:
-        msg = err.message if isinstance(err, FlowError) else str(err)
+    except BaseException as err:
+        if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+            raise
+        msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
 {%- if _secretsEnabled %}
         msg = _redact_secret(msg)
 {%- endif %}
@@ -1638,8 +1628,10 @@ def _run_webhook_server(argv):
             result = await _invoke_server_core(parsed)
             body = _encode_json_success(result)
             return 200, _cors_headers(allow_headers, "application/json", len(body)), body
-        except Exception as err:
-            msg = err.message if isinstance(err, FlowError) else str(err)
+        except BaseException as err:
+            if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+                raise
+            msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
 {%- if _secretsEnabled %}
             msg = _redact_secret(msg)
 {%- endif %}
@@ -1746,8 +1738,10 @@ async def _handle_ws_message(ws, raw_msg):
     try:
         result = await _invoke_server_core(payload)
         reply = _encode_json_success(result).decode("utf-8")
-    except Exception as err:
-        msg = err.message if isinstance(err, FlowError) else str(err)
+    except BaseException as err:
+        if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+            raise
+        msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
 {%- if _secretsEnabled %}
         msg = _redact_secret(msg)
 {%- endif %}
@@ -2713,7 +2707,7 @@ def _build_mcp_server():
             _mcp_tok = _FLOWNET_SECRET_CTX_VAR.set(_mcp_ctx)
             try:
                 _mcp_args = dict(args)
-                if _CORE_ACCEPTS_CONTEXT and "context" not in _mcp_args:
+                if _CORE_ACCEPTS_CONTEXT:
                     _mcp_args["context"] = _mcp_ctx
                 if inspect.iscoroutinefunction(default):
                     val = await default(**_mcp_args)
@@ -3938,8 +3932,10 @@ async def _serve_mcp_http(host, port, verbose):
                             if close_conn:
                                 hdrs.append(("Connection", "close"))
                             await _mcp_send_h11_simple(conn, writer, 200, hdrs, resp_body)
-                        except Exception as err:
-                            msg = err.message if isinstance(err, FlowError) else str(err)
+                        except BaseException as err:
+                            if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+                                raise
+                            msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
 {%- if _secretsEnabled %}
                             msg = _redact_secret(msg)
 {%- endif %}
@@ -4234,6 +4230,16 @@ def main():
             signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.kill(os.getpid(), signal.SIGINT)
         raise
+{%- if _secretsEnabled %}
+    except SystemExit as err:
+        if isinstance(err.code, str):
+            sys.stderr.write(f"{_redact_secret(err.code)}\n")
+            sys.exit(1)
+        if err.code is not None and not isinstance(err.code, int):
+            sys.stderr.write(f"{_redact_secret(str(err.code))}\n")
+            sys.exit(1)
+        raise
+{%- endif %}
     except Exception as err:
         if os.environ.get("FLOWNET_TRACEBACK") == "1":
 {%- if _secretsEnabled %}

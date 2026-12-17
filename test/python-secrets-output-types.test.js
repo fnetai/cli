@@ -3,15 +3,30 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import deployToPypi from '../src/builder/deploy/pypi/index.js';
+import { generatePythonStub } from '../src/builder/common/python-types.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
 const TMP_DIRS = [];
 
-const HAS_CONDA =
-  spawnSync('conda', ['--version'], { stdio: 'ignore' }).status === 0 ||
-  fs.existsSync(path.join(os.homedir(), 'miniconda3', 'bin', 'conda')) ||
-  fs.existsSync(path.join(os.homedir(), 'anaconda3', 'bin', 'conda'));
+// Detect conda strictly via PATH (M4)
+const HAS_CONDA = spawnSync('conda', ['--version'], { stdio: 'ignore' }).status === 0;
+
+function findPython() {
+  for (const bin of ['python3', 'python']) {
+    const r = spawnSync(bin, ['--version'], { encoding: 'utf8' });
+    if (r.status === 0) return bin;
+  }
+  return null;
+}
+
+const PYTHON_BIN = findPython();
+const HAS_PREINSTALLED_DEPS = Boolean(
+  PYTHON_BIN &&
+    spawnSync(PYTHON_BIN, ['-c', 'import yaml, mcp, h11, websockets, jsonschema'], { stdio: 'ignore' }).status === 0
+);
+const CAN_RUN_RUNTIME = HAS_CONDA || HAS_PREINSTALLED_DEPS;
 
 function makeTempDir(prefix, files = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -37,12 +52,18 @@ function runFnode(cwd, args, envExtra = {}) {
 }
 
 function pyExeFor(projectDir) {
+  if (HAS_PREINSTALLED_DEPS) return PYTHON_BIN;
   return path.join(
     projectDir,
     '.workspace',
     '.conda',
     process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python'),
   );
+}
+
+function buildRuntimeNode(projectDir) {
+  const args = HAS_PREINSTALLED_DEPS ? ['build', '--mode', 'file'] : ['build', '--dev'];
+  return runFnode(projectDir, args);
 }
 
 function runPyCli(projectDir, args, { cwd, env = {}, input } = {}) {
@@ -69,14 +90,26 @@ function runBin(binPath, args, { cwd, env = {}, input } = {}) {
   });
 }
 
+function assertCompilesPython(code) {
+  if (!PYTHON_BIN) return;
+  const r = spawnSync(
+    PYTHON_BIN,
+    ['-c', 'import sys; compile(sys.stdin.read(), "__init__.pyi", "exec")'],
+    { input: code, encoding: 'utf8' }
+  );
+  if (r.status !== 0) {
+    throw new Error(`Stub failed Python compile():\n${r.stderr}\n---\n${code}`);
+  }
+}
+
 afterAll(() => {
   for (const dir of TMP_DIRS) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-describe('Python secrets:, output:, and PEP 561 types build-time validation and gating', () => {
-  test('plain Python node without secrets: or output: emits zero PyYAML/SECRETS/OUTPUT_SCHEMA_JSON and emits PEP 561 py.typed + index.pyi without modifying user src/', () => {
+describe('Python secrets:, output:, and PEP 561 PyPI stubs build-time validation and gating', () => {
+  test('plain Python node without secrets: or output: emits zero PyYAML/SECRETS/OUTPUT_SCHEMA_JSON and zero workspace stubs (L3)', () => {
     const dir = makeTempDir('fnet-py-p65-plain-', {
       'fnode.yml': `name: plain-py-node
 input:
@@ -101,50 +134,14 @@ features:
     expect(flownetPy).not.toContain('class Context');
     expect(flownetPy).not.toContain('OUTPUT_SCHEMA_JSON');
 
-    // PEP 561 artifacts live in .workspace/src/, never inside user src/
-    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'py.typed'))).toBe(true);
-    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'index.pyi'))).toBe(true);
+    // L3: workspace does NOT emit py.typed or index.pyi (PEP 561 stubs ship in the PyPI package only)
+    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'py.typed'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'index.pyi'))).toBe(false);
     expect(fs.existsSync(path.join(dir, 'src', 'py.typed'))).toBe(false);
     expect(fs.existsSync(path.join(dir, 'src', 'index.pyi'))).toBe(false);
-
-    const pyi = fs.readFileSync(path.join(dir, '.workspace', 'src', 'index.pyi'), 'utf8');
-    expect(pyi).toContain('def default(name: str, count: int = ..., flag: bool = ..., **kwargs: Any) -> Any: ...');
-    expect(pyi).not.toContain('async def default');
-    expect(pyi).not.toContain('OUTPUT_SCHEMA_JSON');
-    expect(pyi).not.toContain('SECRETS');
-
-    // Schema with Python keywords (`from`, `class`), hyphenated names, and optional-before-required
-    // MUST still produce 100% syntactically valid Python `.pyi` stubs (verified via Python ast.parse).
-    const trickyDir = makeTempDir('fnet-py-p65-pyi-tricky-', {
-      'fnode.yml': `name: tricky-pyi
-input:
-  type: object
-  required: [req_last]
-  properties:
-    opt_first: { type: integer }
-    from: { type: string }
-    my-flag: { type: boolean }
-    req_last: { type: string }
-output:
-  type: object
-  properties:
-    class: { type: string }
-features:
-  s::runtime.type: python
-`,
-      'src/index.py': `def default(**kwargs):\n    return {"class": "ok"}\n`,
-    });
-    expect(runFnode(trickyDir, ['build', '--mode', 'file']).status).toBe(0);
-    const trickyPyi = fs.readFileSync(path.join(trickyDir, '.workspace', 'src', 'index.pyi'), 'utf8');
-    expect(trickyPyi).toContain('def default(req_last: str, opt_first: int = ..., **kwargs: Any) -> dict[str, Any]: ...');
-    const astCheck = spawnSync('python3', ['-c', 'import ast, sys; ast.parse(sys.stdin.read())'], {
-      input: trickyPyi,
-      encoding: 'utf8',
-    });
-    expect(astCheck.status).toBe(0);
   });
 
-  test('async Core + output: + secrets: emits async def default in index.pyi, _flownet.py even when cli: false, and to-pyip dry-run exports', () => {
+  test('PyPI stubs (L1/L2/L3): real Core signature via ast, fallback *args/**kwargs, duplicate kwargs safe, compile()-valid, and _flownet.py emitted when cli: false', async () => {
     const dir = makeTempDir('fnet-py-p65-lib-', {
       'fnode.yml': `name: lib-py-node
 input:
@@ -166,13 +163,6 @@ secrets:
 features:
   s::runtime.type: python
   cli: false
-targets:
-  pypi:
-    type: pypi
-    enabled: true
-    dryRun: true
-    params:
-      name: lib_py_node_pkg
 `,
       'src/index.py': `async def default(query: str, context=None):\n    return {"ok": True, "tags": [query]}\n`,
     });
@@ -189,32 +179,89 @@ targets:
     expect(libFlownet).toContain('def secret(');
     expect(libFlownet).toContain('def redact(');
 
-    const pyi = fs.readFileSync(path.join(dir, '.workspace', 'src', 'index.pyi'), 'utf8');
-    expect(pyi).toContain('async def default(query: str, **kwargs: Any) -> Output: ...');
+    // Stage to-pyip dryRun directly (works with or without conda, M4)
+    const wsDir = path.join(dir, '.workspace');
+    await deployToPypi({
+      atom: {
+        doc: {
+          name: 'lib-py-node',
+          input: { type: 'object', required: ['query'], properties: { query: { type: 'string' } } },
+          output: { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' }, tags: { type: 'array', items: { type: 'string' } } } },
+          secrets: { api_key: { description: 'API credential' } },
+          features: { runtime: { type: 'python' }, cli: false },
+        },
+      },
+      target: { name: 'pypi', type: 'pypi', enabled: true, dryRun: true, version: '0.1.0', params: { name: 'lib_py_node_pkg' } },
+      projectDir: wsDir,
+      dependencies: [],
+      context: { project: { projectDir: dir } },
+      yamlTarget: { set() {} },
+    });
+
+    const pypiDir = path.join(wsDir, '.out', 'lib_py_node_pkg');
+    const pkgDir = path.join(pypiDir, 'lib_py_node_pkg');
+    expect(fs.existsSync(path.join(pkgDir, 'py.typed'))).toBe(true);
+    expect(fs.existsSync(path.join(pkgDir, '__init__.pyi'))).toBe(true);
+
+    const pyi = fs.readFileSync(path.join(pkgDir, '__init__.pyi'), 'utf8');
+    expect(pyi).toContain('async def default(query: str, context: Context | None = ...) -> Output: ...');
     expect(pyi).toContain('class Output(TypedDict, total=False):');
     expect(pyi).toContain('ok: bool  # required');
     expect(pyi).toContain('tags: list[str]');
     expect(pyi).toContain('OUTPUT_SCHEMA_JSON: str');
     expect(pyi).toContain('SECRETS: tuple[str, ...]');
+    assertCompilesPython(pyi);
 
-    // Run to-pyip dryRun deployment and verify wheel metadata / PEP 561 files / exports
-    const dep = runFnode(dir, ['deploy']);
-    if (dep.status !== 0) {
-      throw new Error(`to-pyip dryRun deploy failed:\n${dep.stdout}\n${dep.stderr}`);
-    }
-    const pypiDir = path.join(dir, '.workspace', '.out', 'lib_py_node_pkg');
-    const pkgDir = path.join(pypiDir, 'lib_py_node_pkg');
-    expect(fs.existsSync(path.join(pkgDir, 'py.typed'))).toBe(true);
-    expect(fs.existsSync(path.join(pkgDir, '__init__.pyi'))).toBe(true);
     const setupPy = fs.readFileSync(path.join(pypiDir, 'setup.py'), 'utf8');
     expect(setupPy).toContain('"PyYAML==6.0.3"');
     expect(setupPy).toContain('py.typed');
     expect(setupPy).toContain('*.pyi');
+
     const initPy = fs.readFileSync(path.join(pkgDir, '__init__.py'), 'utf8');
     expect(initPy).toContain('OUTPUT_SCHEMA_JSON');
     expect(initPy).toContain('SECRETS');
     expect(initPy).toContain('Context');
-  }, 60_000);
+
+    // L1: Core with positional args and NO input: schema keeps real signature so default("Ada", 2) passes mypy!
+    const posCore = makeTempDir('fnet-py-p65-stub-pos-', {
+      'index.py': 'def default(name, count=1):\n    return {"name": name, "count": count}\n',
+    });
+    const posPyi = generatePythonStub({ coreFilePath: path.join(posCore, 'index.py') });
+    if (PYTHON_BIN) {
+      expect(posPyi).toContain('def default(name: Any, count: Any = ...) -> Any: ...');
+    } else {
+      expect(posPyi).toContain('def default(*args: Any, **kwargs: Any) -> Any: ...');
+    }
+    assertCompilesPython(posPyi);
+
+    // L1 fallback: non-def `default = impl` falls back to `(*args: Any, **kwargs: Any)`
+    const aliasCore = makeTempDir('fnet-py-p65-stub-alias-', {
+      'index.py': 'default = lambda x: x\n',
+    });
+    const aliasPyi = generatePythonStub({ coreFilePath: path.join(aliasCore, 'index.py') });
+    expect(aliasPyi).toContain('def default(*args: Any, **kwargs: Any) -> Any: ...');
+    assertCompilesPython(aliasPyi);
+
+    // L2: input property named `kwargs` and Core with `def default(kwargs="x")` or `def default(**kwargs)`
+    // NEVER produces duplicate `kwargs` parameter and passes Python compile()!
+    const kwCore = makeTempDir('fnet-py-p65-stub-kw-', {
+      'a.py': 'def default(kwargs="x"):\n    return kwargs\n',
+      'b.py': 'def default(**kwargs):\n    return kwargs\n',
+      'c.py': 'def default(a, /, b, c=1, *, d, e=2, **kw):\n    return a\n',
+    });
+    const kwSchema = { type: 'object', properties: { kwargs: { type: 'string' }, a: { type: 'integer' }, d: { type: 'boolean' } } };
+    const pyiA = generatePythonStub({ inputSchema: kwSchema, coreFilePath: path.join(kwCore, 'a.py') });
+    const pyiB = generatePythonStub({ inputSchema: kwSchema, coreFilePath: path.join(kwCore, 'b.py') });
+    const pyiC = generatePythonStub({ inputSchema: kwSchema, outputSchema: { type: 'object', properties: { class: { type: 'string' } } }, coreFilePath: path.join(kwCore, 'c.py') });
+    if (PYTHON_BIN) {
+      expect(pyiA).toContain('def default(kwargs: str = ...) -> Any: ...');
+      expect(pyiB).toContain('def default(**kwargs: Any) -> Any: ...');
+      expect(pyiC).toContain('def default(a: int, /, b: Any, c: Any = ..., *, d: bool, e: Any = ..., **kw: Any) -> dict[str, Any]: ...');
+    }
+    assertCompilesPython(pyiA);
+    assertCompilesPython(pyiB);
+    assertCompilesPython(pyiC);
+  });
 
   test('refuses unsafe PyYAML pins (<6.0, unpinned, or ranges) when secrets: is declared', () => {
     for (const badPin of ['PyYAML==5.4.1', 'PyYAML>=5.0', 'PyYAML', 'pyyaml==5.3']) {
@@ -258,7 +305,7 @@ dependencies:
     }
   });
 
-  test('sanitizes SECRETS_SAID (200 chars, control/bidi stripped) and resolves inline output: over fnet/output.yaml', () => {
+  test('sanitizes SECRETS_SAID (200 chars, control/bidi stripped), resolves inline output: over fnet/output.yaml, and omits unused OUTPUT_SCHEMA_JSON import from cli/index.py', () => {
     const longDesc = 'Line1\nLine2\t\u202e' + 'A key '.repeat(50);
     const dir = makeTempDir('fnet-py-p65-meta-', {
       'fnode.yml': `name: meta-py-node
@@ -289,6 +336,10 @@ properties:
     expect(flownetPy).not.toContain('file_flag');
     expect(flownetPy).not.toContain('\u202e');
     expect(flownetPy).toContain('...');
+
+    // Also #1: generated cli/index.py does not carry unused OUTPUT_SCHEMA_JSON / output_schema imports
+    const cliPy = fs.readFileSync(path.join(dir, '.workspace', 'src', 'cli', 'index.py'), 'utf8');
+    expect(cliPy).not.toContain('import OUTPUT_SCHEMA_JSON');
   });
 
   test('falls back to fnet/output.yaml for OUTPUT_SCHEMA_JSON, while cli.mcp.tool.output: true requires inline output:', () => {
@@ -334,10 +385,10 @@ properties:
   });
 });
 
-describe.skipIf(!HAS_CONDA)('Python secrets: & output: runtime parity with Bun and Rust', () => {
+describe.skipIf(!CAN_RUN_RUNTIME)('Python secrets: & output: runtime parity with Bun and Rust', () => {
   let syncDir;
 
-  test('builds Python Core with secrets:, output:, HTTP, and MCP and passes library metadata/host-provider/redaction/ContextVar checks', () => {
+  test('builds Python Core with secrets:, output:, HTTP, and MCP and passes library metadata/host-provider/redaction/ContextVar/M2-SafeLoader checks', () => {
     syncDir = makeTempDir('fnet-py-p65-sync-', {
       'fnode.yml': `name: sec-py-sync
 input:
@@ -345,6 +396,7 @@ input:
   properties:
     mode: { type: string }
     which: { type: string }
+    context: { type: string }
 output:
   type: object
   required: [ok]
@@ -385,6 +437,13 @@ class DemoFlowError(Exception):
 def default(mode="read", which="payment_key", context=None):
     if mode == "read":
         return {"ok": True, "value": context.secret(which)}
+    if mode == "check_same_ctx":
+        import _flownet
+        return {"ok": True, "same": (_flownet._CURRENT_CONTEXT.get() is context)}
+    if mode == "mod_top_leak":
+        import _flownet
+        v = _flownet.secret("payment_key")
+        raise Exception(f"mod_top {v}")
     if mode == "read_both_and_fail":
         k1 = context.secret("payment_key")
         k2 = context.secret("mail_password")
@@ -395,6 +454,18 @@ def default(mode="read", which="payment_key", context=None):
             code=f"CODE_{k2}",
             status=403,
         )
+    if mode == "key_error_secret":
+        k1 = context.secret("payment_key")
+        raise KeyError(k1)
+    if mode == "exc_tuple_secret":
+        k1 = context.secret("payment_key")
+        raise Exception(k1, 1)
+    if mode == "repr_secret":
+        k1 = context.secret("payment_key")
+        raise RuntimeError(f"r={k1!r} a={k1!a}")
+    if mode == "sysexit_secret":
+        k1 = context.secret("payment_key")
+        raise SystemExit(f"bye {k1}")
     if mode == "url_encoded_not_redacted":
         k1 = context.secret("payment_key")
         enc = urllib.parse.quote(k1, safe="")
@@ -411,16 +482,25 @@ def default(mode="read", which="payment_key", context=None):
     return {"ok": True}
 `,
     });
-    const build = runFnode(syncDir, ['build', '--dev']);
+    const build = buildRuntimeNode(syncDir);
     if (build.status !== 0) {
       throw new Error(`Python sync secrets build failed:\n${build.stdout}\n${build.stderr}`);
     }
-    const setupPy = fs.readFileSync(path.join(syncDir, '.workspace', 'setup.py'), 'utf8');
-    expect(setupPy).toContain('PyYAML==6.0.3');
+    if (!HAS_PREINSTALLED_DEPS) {
+      const setupPy = fs.readFileSync(path.join(syncDir, '.workspace', 'setup.py'), 'utf8');
+      expect(setupPy).toContain('PyYAML==6.0.3');
+    }
 
-    // Verify _flownet library exports, host-provider-only semantics, longest-first redaction, and ContextVar concurrency
+    // Verify _flownet library exports, host-provider-only semantics, longest-first redaction,
+    // ContextVar concurrency, H1 process-global sharing across duplicate imports, M2 SafeLoader catch-all,
+    // and Also #2 invalid-UTF-8 env var lossy decoding!
     const pyCheck = `
-import asyncio, _flownet
+import asyncio, os, tempfile, yaml, _flownet
+import cli._flownet as cli_flownet
+
+# H1: duplicate module copies share the EXACT same process-global registry and ContextVar
+assert _flownet._EVER_READ_SECRETS is cli_flownet._EVER_READ_SECRETS
+assert _flownet._CURRENT_CONTEXT is cli_flownet._CURRENT_CONTEXT
 
 assert _flownet.SECRETS == ("payment_key", "mail_password"), _flownet.SECRETS
 assert _flownet.SECRETS_SAID[0] == ("payment_key", "The key the payment provider gave us"), _flownet.SECRETS_SAID
@@ -466,6 +546,38 @@ async def main():
     assert (r1, r2) == ("secret-alpha", "secret-beta"), (r1, r2)
 
 asyncio.run(main())
+
+# M2: Pure-Python SafeLoader catches lone surrogates and out-of-range escapes cleanly
+saved_c = getattr(yaml, "CSafeLoader", None)
+try:
+    if hasattr(yaml, "CSafeLoader"):
+        delattr(yaml, "CSafeLoader")
+    with tempfile.TemporaryDirectory() as td:
+        for bad_name, content in [
+            ("lone_surr.fnet", 'payment_key: "\\\\uD800abcd"\\n'),
+            ("huge_esc.fnet", 'payment_key: "\\\\UFFFFFFFF"\\n'),
+            ("nel.fnet", "payment_key: 'abc\\u0085def'\\n"),
+            ("ls.fnet", "other: x\\u2028payment_key: ls-key\\n"),
+            ("ps.fnet", "other: x\\u2029payment_key: ps-key\\n"),
+        ]:
+            fp = os.path.join(td, bad_name)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            try:
+                _flownet._lookup_secret_in_yaml_file(fp, "payment_key")
+                raise AssertionError(f"expected refusal for {bad_name}")
+            except _flownet.FlowError as e:
+                assert "cannot be read as YAML of name: value lines" in str(e), (bad_name, str(e))
+finally:
+    if saved_c is not None:
+        yaml.CSafeLoader = saved_c
+
+# Also #2: Invalid UTF-8 bytes in env var decoded lossily to U+FFFD (no surrogateescape)
+if os.name == "posix":
+    os.environb[b"PAYMENT_KEY"] = b"bad-\\xff-sec"
+    got_env = _flownet.Context().secret("payment_key")
+    assert got_env == "bad-\\ufffd-sec", repr(got_env)
+
 print("OK")
 `;
     const rLib = runBin(pyExeFor(syncDir), ['-c', pyCheck], {
@@ -482,13 +594,14 @@ print("OK")
     expect(rLib.stdout.trim()).toBe('OK');
   }, 240_000);
 
-  test('does NOT inject context into **kwargs Core, while module-level _flownet.secret() still works via ContextVar', () => {
+  test('does NOT inject context into **kwargs Core, while module-level _flownet.secret() shares process-global ContextVar AND redacts errors (H1)', () => {
     const kwargsDir = makeTempDir('fnet-py-p65-kwargs-', {
       'fnode.yml': `name: kwargs-sec-node
 input:
   type: object
   properties:
     hello: { type: string }
+    fail: { type: boolean }
 features:
   s::runtime.type: python
 secrets:
@@ -499,10 +612,13 @@ secrets:
     # context MUST NOT be silently passed into **kwargs
     assert "context" not in kwargs, f"unexpected context in kwargs: {kwargs}"
     import _flownet
-    return {"keys": sorted(kwargs.keys()), "secret_len": len(_flownet.secret("api_key"))}
+    v = _flownet.secret("api_key")
+    if kwargs.get("fail"):
+        raise RuntimeError(f"mod_top {v}")
+    return {"keys": sorted(kwargs.keys()), "secret_len": len(v)}
 `,
     });
-    const build = runFnode(kwargsDir, ['build', '--dev']);
+    const build = buildRuntimeNode(kwargsDir);
     if (build.status !== 0) {
       throw new Error(`kwargs build failed:\n${build.stdout}\n${build.stderr}`);
     }
@@ -512,6 +628,15 @@ secrets:
     });
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual({ keys: ['hello'], secret_len: 12 });
+
+    // H1: Error from Core that read secret via `import _flownet` MUST be redacted!
+    const rFail = runPyCli(kwargsDir, ['--fail', 'true'], {
+      cwd: kwargsDir,
+      env: { HOME: kwargsDir, API_KEY: 'sk-fnode-cli-LEAK9' },
+    });
+    expect(rFail.status).toBe(1);
+    expect(rFail.stderr.trim()).toBe('Error: mod_top [secret api_key]');
+    expect(rFail.stderr).not.toContain('sk-fnode-cli-LEAK9');
   }, 180_000);
 
   test('lookup order: env > cwd up 3 parents > HOME; 4 parents up is too far; exact Bun errors', () => {
@@ -584,7 +709,7 @@ secrets:
     );
   });
 
-  test('matches live Bun.YAML 1.2 secrets.fnet lookup across 65+ scalar/tag/merge/keyword/non-UTF-8 cases and resists alias bombs & 6000-deep nesting (< 1s)', async () => {
+  test('matches live Bun.YAML 1.2 secrets.fnet lookup across 70+ scalar/tag/merge/keyword/non-UTF-8 cases and resists NEL/LS/PS, alias bombs & 6000-deep nesting (< 1s)', async () => {
     const bunDir = makeTempDir('fnet-bun-p65-yaml-ref-', {
       'fnode.yml': `name: bun-yaml-ref
 input:
@@ -633,7 +758,7 @@ secrets:
 `,
       'src/index.py': `def default(which="payment_key", context=None):\n    return {"value": context.secret(which)}\n`,
     });
-    const kwBuild = runFnode(kwPyDir, ['build', '--dev']);
+    const kwBuild = buildRuntimeNode(kwPyDir);
     if (kwBuild.status !== 0) {
       throw new Error(`Keyword Python secrets build failed:\n${kwBuild.stdout}\n${kwBuild.stderr}`);
     }
@@ -711,7 +836,6 @@ secrets:
       ['non-UTF-8 lossy decode', Buffer.from([0x70, 0x61, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x5f, 0x6b, 0x65, 0x79, 0x3a, 0x20, 0x22, 0x61, 0xff, 0x62, 0x22, 0x0a])],
     ];
 
-    // Batch-check all 70 cases in a single Python process AND compare against live Bun.YAML CLI
     const caseDirs = [];
     for (const [label, content, which = 'payment_key'] of yamlCases) {
       const dir = makeTempDir('fnet-py-p65-yaml-');
@@ -723,7 +847,6 @@ secrets:
       caseDirs.push({ label, which, home, work });
     }
 
-    // Run Python batch harness (exact same _flownet.Context().secret() code path, fast!)
     const pyBatchScript = `
 import json, os, sys, _flownet
 cases = json.loads(sys.stdin.read())
@@ -763,6 +886,26 @@ print(json.dumps(out))
         expect([label, pyRes.error]).toEqual([label, rBun.stderr.trim()]);
         expect(pyRes.error).not.toContain('TOPSECRET999');
       }
+    }
+
+    // L4: NEL (U+0085), LS (U+2028), PS (U+2029) MUST be refused cleanly
+    for (const [label, body] of [
+      ['NEL', "payment_key: 'abc\u0085def'\n"],
+      ['LS', 'other: x\u2028payment_key: ls-key\n'],
+      ['PS', 'other: x\u2029payment_key: ps-key\n'],
+    ]) {
+      const l4Dir = makeTempDir(`fnet-py-p65-l4-${label}-`);
+      const l4Home = path.join(l4Dir, 'home');
+      const l4Work = path.join(l4Dir, 'work');
+      fs.mkdirSync(l4Home, { recursive: true });
+      fs.mkdirSync(path.join(l4Work, '.fnet'), { recursive: true });
+      fs.writeFileSync(path.join(l4Work, '.fnet', 'secrets.fnet'), body, 'utf8');
+      const rL4 = runPyCli(syncDir, ['--stdout-format', 'json'], {
+        cwd: l4Work,
+        env: { HOME: l4Home, PAYMENT_KEY: '' },
+      });
+      expect([label, rL4.status]).toEqual([label, 1]);
+      expect(rL4.stderr).toContain('cannot be read as YAML of name: value lines');
     }
 
     // Null / Null / NULL / ~ / empty string / !!null null in cwd falls through to HOME
@@ -859,7 +1002,7 @@ print(json.dumps(out))
       `Error: ${deepFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
     );
 
-    // Also prove 6,000-deep block nesting in HTTP server mode does NOT stack-overflow / kill the server
+    // Also prove 6,000-deep block nesting, M3 context hijack defense, and L5 SystemExit containment in HTTP server mode!
     const cliPy = path.join(syncDir, '.workspace', 'src', 'cli', 'index.py');
     const httpChild = spawn(pyExeFor(syncDir), [cliPy, '--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], {
       cwd: deepWork,
@@ -908,8 +1051,104 @@ print(json.dumps(out))
     }
   }, 180_000);
 
-  test('redacts >=4 UTF-16 secrets (raw & JSON-escaped, NOT URL-encoded) in errors, MCP _meta, and tracebacks; skips <4 UTF-16, return values, and print()', () => {
+  test('redacts raw/JSON/repr/ascii forms (M1), H1 same-context & mod_top leak, M3 context hijack defense, L5 SystemExit CLI+HTTP containment, MCP _meta, and tracebacks', async () => {
     const iso = makeTempDir('fnet-py-p65-redact-');
+
+    // H1: `_flownet._CURRENT_CONTEXT.get() is context` is True AND `mod_top_leak` is redacted
+    const rSame = runPyCli(syncDir, ['--mode', 'check_same_ctx', '--stdout-format', 'json'], {
+      cwd: iso,
+      env: { HOME: iso, PAYMENT_KEY: 'sk-same-ctx-1' },
+    });
+    expect(rSame.status).toBe(0);
+    expect(JSON.parse(rSame.stdout).same).toBe(true);
+
+    const rModLeak = runPyCli(syncDir, ['--mode', 'mod_top_leak'], {
+      cwd: iso,
+      env: { HOME: iso, PAYMENT_KEY: 'sk-fnode-cli-LEAK9' },
+    });
+    expect(rModLeak.status).toBe(1);
+    expect(rModLeak.stderr.trim()).toBe('Error: mod_top [secret payment_key]');
+    expect(rModLeak.stderr).not.toContain('sk-fnode-cli-LEAK9');
+
+    // M3: caller passing `--context hijack` CANNOT replace the runtime Context
+    const rHijack = runPyCli(syncDir, ['--mode', 'read', '--context', 'hijack', '--stdout-format', 'json'], {
+      cwd: iso,
+      env: { HOME: iso, PAYMENT_KEY: 'sk-not-hijacked-1' },
+    });
+    expect(rHijack.status).toBe(0);
+    expect(JSON.parse(rHijack.stdout).value).toBe('sk-not-hijacked-1');
+
+    // M1: KeyError(v), Exception(v, 1), and f"{v!r}" / f"{v!a}" redact repr & ascii forms
+    for (const trickySecret of ['q\'d"x-pk', 'nb\u00a0sp-pk', 'ctl\x01-pk']) {
+      for (const m of ['key_error_secret', 'exc_tuple_secret', 'repr_secret']) {
+        const rM1 = runPyCli(syncDir, ['--mode', m], {
+          cwd: iso,
+          env: { HOME: iso, PAYMENT_KEY: trickySecret },
+        });
+        expect([trickySecret, m, rM1.status]).toEqual([trickySecret, m, 1]);
+        expect(rM1.stderr).toContain('[secret payment_key]');
+        expect(rM1.stderr).not.toContain('x-pk');
+        expect(rM1.stderr).not.toContain('sp-pk');
+        expect(rM1.stderr).not.toContain('-pk');
+      }
+    }
+
+    // L5: SystemExit(f"bye {v}") in CLI mode redacts secret and exits 1
+    const rSysExitCli = runPyCli(syncDir, ['--mode', 'sysexit_secret'], {
+      cwd: iso,
+      env: { HOME: iso, PAYMENT_KEY: 'sk-sysexit-cli-9' },
+    });
+    expect(rSysExitCli.status).toBe(1);
+    expect(rSysExitCli.stderr.trim()).toBe('bye [secret payment_key]');
+    expect(rSysExitCli.stderr).not.toContain('sk-sysexit-cli-9');
+
+    // L5 + M3 in HTTP server mode: SystemExit contained & redacted without killing server, and {"context": "hijack"} blocked!
+    const cliPy = path.join(syncDir, '.workspace', 'src', 'cli', 'index.py');
+    const httpChild = spawn(pyExeFor(syncDir), [cliPy, '--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], {
+      cwd: iso,
+      env: { ...process.env, PYTHONPATH: path.join(syncDir, '.workspace', 'src'), HOME: iso, PAYMENT_KEY: 'sk-http-sys-99' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      const port = await new Promise((resolve, reject) => {
+        let out = '';
+        const timer = setTimeout(() => reject(new Error('HTTP start timeout')), 10000);
+        httpChild.stdout.on('data', (chunk) => {
+          out += chunk.toString('utf8');
+          const m = out.match(/HTTP server started on port (\d+)/);
+          if (m) {
+            clearTimeout(timer);
+            resolve(Number(m[1]));
+          }
+        });
+        httpChild.once('exit', (code) => {
+          clearTimeout(timer);
+          reject(new Error(`HTTP exited early: ${code}`));
+        });
+      });
+
+      const rHttpSysExit = await fetch(`http://127.0.0.1:${port}/sec-py-sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'sysexit_secret' }),
+      });
+      expect(rHttpSysExit.status).toBe(500);
+      const sysBody = await rHttpSysExit.json();
+      expect(sysBody.error).toBe('bye [secret payment_key]');
+      expect(JSON.stringify(sysBody)).not.toContain('sk-http-sys-99');
+
+      // Server is STILL alive AND blocks {"context": "hijack"}
+      const rHttpHijack = await fetch(`http://127.0.0.1:${port}/sec-py-sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'read', context: 'hijack' }),
+      });
+      expect(rHttpHijack.status).toBe(200);
+      expect((await rHttpHijack.json()).value).toBe('sk-http-sys-99');
+    } finally {
+      httpChild.kill('SIGTERM');
+      await new Promise((r) => httpChild.once('exit', r));
+    }
 
     // <4 UTF-16 code units ("😀a" = 3) NOT redacted; 4 UTF-16 code units ("😀😀" = 4) IS redacted
     const rShort = runPyCli(syncDir, ['--mode', 'read_both_and_fail'], {
@@ -934,7 +1173,7 @@ print(json.dumps(out))
     expect(rRedacted.stderr).not.toContain('pa\\"ss\\\\word-1');
     expect(rRedacted.stderr).not.toContain(s2);
 
-    // URL-encoded secret is NOT redacted (matching Bun & Rust #291 — raw + JSON-escaped ONLY)
+    // URL-encoded secret is NOT redacted (matching Bun & Rust #291)
     const rUrl = runPyCli(syncDir, ['--mode', 'url_encoded_not_redacted'], {
       cwd: iso,
       env: { HOME: iso, PAYMENT_KEY: 'a/b+c=d' },
@@ -978,7 +1217,7 @@ print(json.dumps(out))
     expect(rPipeOut.status).toBe(0);
     expect(JSON.parse(rPipeOut.stdout.trim())).toEqual({ wrong: 'shape' });
 
-    // MCP stdio: FlowError message + _meta["ai.flownet/error"].{name,code} redacted; crash redacted; outputSchema mismatch isError
+    // MCP stdio: FlowError message + _meta["ai.flownet/error"].{name,code} redacted; M3 context hijack blocked; crash redacted; outputSchema mismatch isError
     const mcpIn =
       [
         JSON.stringify({
@@ -991,6 +1230,7 @@ print(json.dumps(out))
         JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'sec-py-sync', arguments: { mode: 'read_both_and_fail' } } }),
         JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'sec-py-sync', arguments: { mode: 'crash_secret' } } }),
         JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'sec-py-sync', arguments: { mode: 'bad_output' } } }),
+        JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'sec-py-sync', arguments: { mode: 'read', context: 'hijack' } } }),
       ].join('\n') + '\n';
 
     const rMcp = runPyCli(syncDir, ['--cli-mode', 'mcp'], {
@@ -1022,5 +1262,10 @@ print(json.dumps(out))
     const badOutCall = msgs.find((m) => m.id === 4).result;
     expect(badOutCall.isError).toBe(true);
     expect(badOutCall.content[0].text).toContain('Output validation error: Invalid structured content for tool sec-py-sync:');
+
+    // M3: MCP tool call with arguments.context = "hijack" still receives runtime Context!
+    const mcpHijack = msgs.find((m) => m.id === 5).result;
+    expect(mcpHijack.isError).toBeUndefined();
+    expect(mcpHijack.structuredContent.value).toBe(s1);
   }, 120_000);
 });

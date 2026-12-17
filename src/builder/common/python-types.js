@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
 const PY_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PY_KEYWORDS = new Set([
@@ -51,9 +52,133 @@ function detectAsyncPythonCore(coreFilePath) {
   }
 }
 
+const AST_INSPECT_SCRIPT = `
+import ast, json, sys
+src = sys.stdin.read()
+try:
+    tree = ast.parse(src)
+except SyntaxError:
+    print("null")
+    sys.exit(0)
+target = None
+for node in tree.body:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "default":
+        target = node
+if target is None:
+    print("null")
+    sys.exit(0)
+a = target.args
+print(json.dumps({
+    "is_async": isinstance(target, ast.AsyncFunctionDef),
+    "posonlyargs": [x.arg for x in a.posonlyargs],
+    "args": [x.arg for x in a.args],
+    "num_defaults": len(a.defaults),
+    "vararg": a.vararg.arg if a.vararg else None,
+    "kwonlyargs": [x.arg for x in a.kwonlyargs],
+    "kw_defaults": [d is not None for d in a.kw_defaults],
+    "kwarg": a.kwarg.arg if a.kwarg else None,
+}))
+`;
+
 /**
- * Generate a PEP 484 / PEP 561 `.pyi` stub for a Python Flownet node from its
- * `input:` / `output:` schemas and runtime metadata.
+ * Inspect the Core's real top-level `def default(...)` / `async def default(...)`
+ * signature using Python's `ast` module. Returns `null` if Python is unavailable
+ * or the signature cannot be parsed cleanly (caller falls back to `*args, **kwargs`).
+ */
+export function inspectPythonCoreSignature(coreFilePath) {
+  if (!coreFilePath || !fs.existsSync(coreFilePath)) return null;
+  let src;
+  try {
+    src = fs.readFileSync(coreFilePath, 'utf8');
+  } catch {
+    return null;
+  }
+  for (const pyBin of ['python3', 'python']) {
+    const res = spawnSync(pyBin, ['-c', AST_INSPECT_SCRIPT], {
+      input: src,
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    if (res.error) continue;
+    if (res.status !== 0) return null;
+    try {
+      const parsed = JSON.parse((res.stdout || '').trim());
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function buildParamsFromCoreSig(sig, inputSchema, secretsEnabled) {
+  const schemaProps = (
+    inputSchema &&
+    typeof inputSchema === 'object' &&
+    !Array.isArray(inputSchema) &&
+    inputSchema.properties &&
+    typeof inputSchema.properties === 'object'
+  )
+    ? inputSchema.properties
+    : {};
+
+  const typeForParam = (name, hasDefault) => {
+    if (secretsEnabled && name === 'context') {
+      return hasDefault ? 'Context | None' : 'Context';
+    }
+    if (Object.hasOwn(schemaProps, name)) {
+      return jsonSchemaTypeToPython(schemaProps[name]);
+    }
+    return 'Any';
+  };
+
+  const posAll = [...(sig.posonlyargs || []), ...(sig.args || [])];
+  const posonlyCount = (sig.posonlyargs || []).length;
+  const numDefaults = Number(sig.num_defaults || 0);
+  const firstDefaultIdx = posAll.length - numDefaults;
+
+  const params = [];
+  for (let i = 0; i < posAll.length; i++) {
+    if (i === posonlyCount && posonlyCount > 0) {
+      params.push('/');
+    }
+    const name = posAll[i];
+    const hasDefault = i >= firstDefaultIdx;
+    const pyTy = typeForParam(name, hasDefault);
+    params.push(hasDefault ? `${name}: ${pyTy} = ...` : `${name}: ${pyTy}`);
+  }
+  if (posonlyCount > 0 && posonlyCount === posAll.length) {
+    params.push('/');
+  }
+
+  if (sig.vararg) {
+    params.push(`*${sig.vararg}: Any`);
+  } else if ((sig.kwonlyargs || []).length > 0) {
+    params.push('*');
+  }
+
+  const kwOnly = sig.kwonlyargs || [];
+  const kwDefaults = sig.kw_defaults || [];
+  for (let i = 0; i < kwOnly.length; i++) {
+    const name = kwOnly[i];
+    const hasDefault = Boolean(kwDefaults[i]);
+    const pyTy = typeForParam(name, hasDefault);
+    params.push(hasDefault ? `${name}: ${pyTy} = ...` : `${name}: ${pyTy}`);
+  }
+
+  if (sig.kwarg) {
+    params.push(`**${sig.kwarg}: Any`);
+  }
+
+  return params;
+}
+
+/**
+ * Generate a PEP 484 / PEP 561 `.pyi` stub for a Python Flownet PyPI package.
+ * Parameter names/kinds/defaults come from the Core's real `def default` signature
+ * (parsed with Python's `ast`), with parameter/return types refined from `input:` / `output:`.
+ * Falls back to `(*args: Any, **kwargs: Any)` whenever the signature cannot be parsed,
+ * ensuring the stub never rejects a call the real Core accepts.
  */
 export function generatePythonStub({
   inputSchema = null,
@@ -63,7 +188,8 @@ export function generatePythonStub({
   secretsEnabled = false,
   hasOutputSchema = false,
 } = {}) {
-  const isAsync = detectAsyncPythonCore(coreFilePath);
+  const sig = inspectPythonCoreSignature(coreFilePath);
+  const isAsync = sig ? Boolean(sig.is_async) : detectAsyncPythonCore(coreFilePath);
   const hasOutputProps = Boolean(
     outputSchema &&
     typeof outputSchema === 'object' &&
@@ -98,27 +224,9 @@ export function generatePythonStub({
     returnType = jsonSchemaTypeToPython(outputSchema);
   }
 
-  const reqParams = [];
-  const optParams = [];
-  if (
-    inputSchema &&
-    typeof inputSchema === 'object' &&
-    !Array.isArray(inputSchema) &&
-    inputSchema.properties &&
-    typeof inputSchema.properties === 'object'
-  ) {
-    const required = new Set(Array.isArray(inputSchema.required) ? inputSchema.required : []);
-    for (const [k, prop] of Object.entries(inputSchema.properties)) {
-      if (!isValidPyIdent(k)) continue;
-      const pyTy = jsonSchemaTypeToPython(prop);
-      if (required.has(k)) {
-        reqParams.push(`${k}: ${pyTy}`);
-      } else {
-        optParams.push(`${k}: ${pyTy} = ...`);
-      }
-    }
-  }
-  const params = [...reqParams, ...optParams, '**kwargs: Any'];
+  const params = sig
+    ? buildParamsFromCoreSig(sig, inputSchema, secretsEnabled)
+    : ['*args: Any', '**kwargs: Any'];
 
   const prefix = isAsync ? 'async def' : 'def';
   lines.push(`${prefix} default(${params.join(', ')}) -> ${returnType}: ...`);

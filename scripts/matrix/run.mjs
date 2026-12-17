@@ -878,7 +878,21 @@ export const PROBES = {
       const lib = fs.readFileSync(wsPath('src', 'lib.rs'), 'utf8');
       assert(lib.includes('pub mod core') && lib.includes('pub struct FlowError'), 'missing Rust public API');
     } else if (rt === 'python') {
-      assert(fs.existsSync(wsPath('src', 'py.typed')) && fs.existsSync(wsPath('src', 'index.pyi')), 'missing Python PEP 561 py.typed / index.pyi stubs');
+      const { default: deployToPypi } = await import(path.join(CLI_ROOT, 'src', 'builder', 'deploy', 'pypi', 'index.js'));
+      const stageDir = path.join(SCRATCH, 'types-py-pkg');
+      fs.rmSync(stageDir, { recursive: true, force: true });
+      fs.mkdirSync(path.join(stageDir, 'src', 'default'), { recursive: true });
+      fs.copyFileSync(path.join(FNODE_REF, 'src', 'python', 'hello.py'), path.join(stageDir, 'src', 'default', 'index.py'));
+      await deployToPypi({
+        atom: { doc: { name: 'types_probe', version: '0.1.0', features: { runtime: { type: 'python' } } } },
+        target: { name: 'pypi', type: 'pypi', enabled: true, dryRun: true, version: '0.1.0', params: { name: 'types_probe' } },
+        projectDir: stageDir,
+        dependencies: [],
+        context: { project: { projectDir: stageDir } },
+        yamlTarget: { set() {} },
+      });
+      const pkgDir = path.join(stageDir, '.out', 'types_probe', 'types_probe');
+      assert(fs.existsSync(path.join(pkgDir, 'py.typed')) && fs.existsSync(path.join(pkgDir, '__init__.pyi')), 'missing Python PyPI PEP 561 py.typed / __init__.pyi stubs');
     } else {
       assert(fs.readFileSync(wsPath('package.json'), 'utf8').includes('types'), 'missing types in node package.json');
     }

@@ -322,7 +322,7 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Emits .d.ts files under dist/default/types/" }
       rust:   { status: yes, level: file, note: "Natively typed Rust crate (pub mod core, FlowError, call)" }
-      python: { status: yes, level: file, note: "Emits PEP 561 py.typed + .pyi stubs (index.pyi and to-pyip __init__.pyi)" }
+      python: { status: yes, level: file, note: "Emits PEP 561 py.typed + __init__.pyi in the PyPI package (to-pyip), with real Core signature parsed via ast" }
       node:   { status: yes, level: file, note: "Configured for tsc .d.ts generation" }
 
   - id: cjs-json-bundler
