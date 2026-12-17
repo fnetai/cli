@@ -541,6 +541,33 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
       expect([nullForm, JSON.parse(rf.stdout).value]).toEqual([nullForm, 'from-home-fall']);
     }
 
+    // Ordinary large files MUST pass: 5,000-key plain file and 1,000-deep block file
+    const largeDir = makeTempDir('fnet-rust-p4-5k-');
+    const largeHome = path.join(largeDir, 'home');
+    const largeWork = path.join(largeDir, 'work');
+    fs.mkdirSync(largeHome, { recursive: true });
+    fs.mkdirSync(path.join(largeWork, '.fnet'), { recursive: true });
+    let fiveK = '';
+    for (let i = 0; i < 5000; i++) fiveK += `k_${i}: "v_${i}"\n`;
+    fiveK += 'payment_key: "from-5000-keys"\n';
+    fs.writeFileSync(path.join(largeWork, '.fnet', 'secrets.fnet'), fiveK, 'utf8');
+    const r5k = runBin(syncBin, ['--stdout-format', 'json'], { cwd: largeWork, env: { HOME: largeHome, PAYMENT_KEY: '' } });
+    expect(r5k.status).toBe(0);
+    expect(JSON.parse(r5k.stdout).value).toBe('from-5000-keys');
+
+    const deep1kDir = makeTempDir('fnet-rust-p4-1kdeep-');
+    const deep1kHome = path.join(deep1kDir, 'home');
+    const deep1kWork = path.join(deep1kDir, 'work');
+    fs.mkdirSync(deep1kHome, { recursive: true });
+    fs.mkdirSync(path.join(deep1kWork, '.fnet'), { recursive: true });
+    let deep1kYaml = 'nested:\n';
+    for (let i = 0; i < 1000; i++) deep1kYaml += ' '.repeat(i + 1) + 'k:\n';
+    deep1kYaml += ' '.repeat(1001) + 'v\npayment_key: "from-1000-deep"\n';
+    fs.writeFileSync(path.join(deep1kWork, '.fnet', 'secrets.fnet'), deep1kYaml, 'utf8');
+    const r1kDeep = runBin(syncBin, ['--stdout-format', 'json'], { cwd: deep1kWork, env: { HOME: deep1kHome, PAYMENT_KEY: '' } });
+    expect(r1kDeep.status).toBe(0);
+    expect(JSON.parse(r1kDeep.stdout).value).toBe('from-1000-deep');
+
     // Security A: 7-level 10x10 alias bomb (493 bytes) MUST be refused in < 1s with zero memory blowup
     const bombDir = makeTempDir('fnet-rust-p4-bomb-');
     const bombHome = path.join(bombDir, 'home');

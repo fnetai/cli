@@ -362,7 +362,7 @@ secrets:
 ```
 
 - When `secrets:` is omitted, nothing secret-related is generated (`lib.rs`, `cli.rs`, and `Cargo.toml` stay unchanged).
-- When `secrets:` is declared, Flownet pins `saphyr-parser = "=0.4.1"` (`default-features = false`, zero transitive dependencies, MSRV `1.85+`) in `.workspace/Cargo.toml` and generates `pub struct Context` (with private fields, no `Default` derive), `pub const SECRETS: &[&str]`, `pub const SECRETS_SAID: &[(&str, &str)]` (single-line plain text, 200 chars max), `pub fn redact(&str) -> String`, and `call_with_context` / `call_checked_with_context` in `lib.rs`:
+- When `secrets:` is declared, Flownet pins `saphyr-parser = "=0.4.1"` (`default-features = false`, MSRV `1.85+`; pulls `arraydeque` and `thiserror`, omitting `encoding_rs`) in `.workspace/Cargo.toml` and generates `pub struct Context` (with private fields, no `Default` derive), `pub const SECRETS: &[&str]`, `pub const SECRETS_SAID: &[(&str, &str)]` (single-line plain text, 200 chars max), `pub fn redact(&str) -> String`, and `call_with_context` / `call_checked_with_context` in `lib.rs`:
   - **Opt-in second Core parameter:** a Core may accept `ctx: &crate::Context` as a second argument — `pub fn default(input: Input, ctx: &crate::Context) -> Result<Output, E>` (sync or async, returning `FlowError` or `Box<dyn Error>`) — while existing one-argument Cores continue compiling unchanged (including in async server modes).
   - **Lookup order (matches Bun word for word):**
     1. Undeclared name → refused (`The secret <name> is not declared in secrets: of the project file (declared: ...).`).
@@ -372,8 +372,8 @@ secrets:
     5. Found nowhere → refused, listing the environment variable and every file path checked.
   - **Redaction (matches Bun):** every read secret value of 4 or more UTF-16 code units (matching Bun's `.length`) is tracked process-wide and replaced longest-first (both raw and JSON-escaped forms) with `[secret <name>]` in returned errors (`FlowError` `message`, `name`, and `code` — including MCP `_meta["ai.flownet/error"]` — and plain errors) and in caught/hooked panics across all CLI modes (preserving `RUST_BACKTRACE`). Return values (`Ok(...)`) and direct `println!` output from the Core are not redacted.
   - **Known differences vs Bun in `secrets:`:**
-    - `secrets.fnet` enforces hard bounds against YAML bombs and deep nesting (max 16 MiB file size, max 256 nesting depth — including `saphyr-parser`'s 255 flow-nesting limit — max 65,536 nodes, max 1,024 aliases, and max 10,000 logical expanded elements), refusing offending files with `cannot be read as YAML of name: value lines`.
-    - Minimum Rust toolchain per feature: plain sync nodes require Rust `1.71+`; async Cores, `validate_input`, `http`, `webhook`, `websocket`, and `secrets:` require Rust `1.85+`; `mcp` requires Rust `1.89+` (`uuid 1.29.3`).
+    - `secrets.fnet` enforces hard bounds against YAML bombs and deep nesting, refusing offending files with `cannot be read as YAML of name: value lines`: max 16 MiB file size, max 1,024 block nesting depth (Bun reads up to ~4,000), max 255 flow nesting depth (`saphyr-parser` limit), max 1,000,000 nodes, max 1,024 aliases, max 10,000 alias-expanded elements (plain collections without aliases are bounded only by file size and node cap), and max 4,096 merge steps.
+    - Minimum Rust toolchain per feature: plain sync nodes require Rust `1.71+`; async Cores, `http`, `webhook`, `websocket`, and `secrets:` require Rust `1.85+`; `validate_input` requires Rust `1.88+` (`icu_provider 2.4.0`); `mcp` requires Rust `1.89+` (`uuid 1.29.3`).
 
 ## Output schema (`output:`)
 
