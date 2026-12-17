@@ -119,7 +119,14 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('futures-util', { version: '0.3', defaultFeatures: false, features: ['std', 'sink'] });
   }
 
-  if (rust.validateInput) {
+  if (rust.mcpEnabled) {
+    const tokioMcpSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'io-std', 'io-util', 'fs', 'sync'] };
+    depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioMcpSpec) : tokioMcpSpec);
+    depMap.set('rmcp', { version: '=3.15.0', defaultFeatures: false, features: ['server', 'transport-io'] });
+    depMap.set('libc', '0.2');
+  }
+
+  if (rust.validateInput || (rust.mcpEnabled && (rust.mcpToolHasInputSchema || rust.mcpToolOutputSchemaJson))) {
     depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
     depMap.set('regex', '1');
   }

@@ -635,13 +635,23 @@ export const PROBES = {
       JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
       JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
       JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'fnode-reference', arguments: { name: 'McpAda' } } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'fnode-reference', arguments: {} } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'fnode-reference', arguments: { name: 'McpAda', fail: true } } }),
     ].join('\n') + '\n';
     const r = runCmd('fnode', ['cli', '--cli-mode', 'mcp'], { input: reqs, timeout: 15000 });
     assert(r.status === 0, r.stderr || r.stdout);
     const msgs = parseJsonRpcResponses(r.stdout);
     const tools = msgs.find((m) => m.id === 2)?.result?.tools || [];
-    const callRes = JSON.stringify(msgs.find((m) => m.id === 3)?.result || '');
-    assert(tools.some((t) => t.name === 'fnode-reference') && callRes.includes('McpAda'), `MCP tools/call failed: ${r.stdout.slice(0, 200)}`);
+    const callOk = msgs.find((m) => m.id === 3)?.result;
+    const callInvalid = msgs.find((m) => m.id === 4)?.result;
+    const callFail = msgs.find((m) => m.id === 5)?.result;
+    assert(tools.some((t) => t.name === 'fnode-reference') && JSON.stringify(callOk || '').includes('McpAda'), `MCP tools/call failed: ${r.stdout.slice(0, 200)}`);
+    assert(callInvalid?.isError === true, `MCP invalid input should return isError: ${JSON.stringify(callInvalid)}`);
+    assert(callFail?.isError === true && JSON.stringify(callFail).includes('The counter has no matcha'), `MCP Core error should return isError: ${JSON.stringify(callFail)}`);
+    if (rt === 'rust') {
+      const facts = callFail?._meta?.['ai.flownet/error'];
+      assert(facts?.name === 'item.unknown' && facts?.code === 'NOT_ON_MENU' && facts?.status === 404, `MCP Rust FlowError _meta mismatch: ${JSON.stringify(callFail)}`);
+    }
   },
 
   'mcp-resources': async (rt, { level }) => {
@@ -654,12 +664,18 @@ export const PROBES = {
       JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'matrix', version: '1.0' } } }),
       JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
       JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'resources/list', params: {} }),
+      JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'flownet://fnode-reference/readme' } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'flownet://fnode-reference/input' } }),
     ].join('\n') + '\n';
     const r = runCmd('fnode', ['cli', '--cli-mode', 'mcp'], { input: reqs, timeout: 15000 });
     assert(r.status === 0, r.stderr || r.stdout);
     const msgs = parseJsonRpcResponses(r.stdout);
     const uris = (msgs.find((m) => m.id === 2)?.result?.resources || []).map((x) => x.uri);
     assert(uris.includes('flownet://fnode-reference/readme') && uris.includes('flownet://fnode-reference/input'), `missing project resources: ${JSON.stringify(uris)}`);
+    const readmeContents = msgs.find((m) => m.id === 3)?.result?.contents || [];
+    const inputContents = msgs.find((m) => m.id === 4)?.result?.contents || [];
+    assert(readmeContents.length > 0 && readmeContents[0].mimeType === 'text/markdown' && typeof readmeContents[0].text === 'string' && readmeContents[0].text.length > 0, `readme resource read failed: ${JSON.stringify(readmeContents)}`);
+    assert(inputContents.length > 0 && inputContents[0].mimeType === 'application/schema+json' && inputContents[0].text.includes('"name"'), `input resource read failed: ${JSON.stringify(inputContents)}`);
   },
 
   'a2a': async (rt, { level }) => {

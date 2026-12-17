@@ -1,0 +1,586 @@
+import { describe, test, expect, afterAll } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+
+const ROOT = path.resolve(import.meta.dir, '..');
+const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
+const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
+const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
+
+// Share a single CARGO_TARGET_DIR across test builds in this file so rmcp + jsonschema compile once.
+const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-mcp-target-'));
+
+const TMP_DIRS = [SHARED_TARGET_DIR];
+function makeTempDir(prefix, files = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  TMP_DIRS.push(dir);
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, 'utf8');
+  }
+  return dir;
+}
+
+function runFnode(cwd, args, envExtra = {}) {
+  return spawnSync(process.execPath, [FNODE_CLI, ...args], {
+    cwd,
+    env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR, ...envExtra },
+    encoding: 'utf8',
+    timeout: 240_000,
+  });
+}
+
+function runMcpBatch(binPath, lines, { args = ['--cli-mode', 'mcp'], timeout = 15_000 } = {}) {
+  const input = lines.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + (lines.length ? '\n' : '');
+  const res = spawnSync(binPath, args, {
+    input,
+    encoding: 'utf8',
+    timeout,
+  });
+  const messages = (res.stdout || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+  return { status: res.status, stdout: res.stdout || '', stderr: res.stderr || '', messages };
+}
+
+function openMcpSession(binPath, args = ['--cli-mode', 'mcp']) {
+  const child = spawn(binPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  let buf = '';
+  let stderr = '';
+  const queue = [];
+  const waiters = [];
+
+  child.stdout.on('data', (chunk) => {
+    buf += chunk.toString('utf8');
+    let nl;
+    while ((nl = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const parsed = JSON.parse(line);
+      if (waiters.length > 0) {
+        waiters.shift().resolve(parsed);
+      } else {
+        queue.push(parsed);
+      }
+    }
+  });
+  child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+
+  const nextMessage = (timeoutMs = 5000) => {
+    if (queue.length > 0) return Promise.resolve(queue.shift());
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = waiters.findIndex((w) => w.resolve === wrappedResolve);
+        if (idx >= 0) waiters.splice(idx, 1);
+        reject(new Error(`Timed out waiting for MCP message. stderr=${stderr}`));
+      }, timeoutMs);
+      const wrappedResolve = (val) => { clearTimeout(timer); resolve(val); };
+      waiters.push({ resolve: wrappedResolve });
+    });
+  };
+
+  const sendRaw = (line) => { child.stdin.write(line + '\n'); };
+  const send = (obj) => sendRaw(JSON.stringify(obj));
+
+  const close = async () => {
+    try { child.stdin.end(); } catch {}
+    await new Promise((resolve) => {
+      const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(); }, 3000);
+      child.once('exit', () => { clearTimeout(t); resolve(); });
+    });
+    return { stderr };
+  };
+
+  return { child, send, sendRaw, nextMessage, close, getStderr: () => stderr };
+}
+
+afterAll(() => {
+  for (const dir of TMP_DIRS) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('Rust --cli-mode mcp (stdio): crate gating & build-time validation', () => {
+  test('plain Rust node does not include rmcp, libc, jsonschema, regex, or MCP code', () => {
+    const dir = makeTempDir('fnet-rust-mcp-plain-', {
+      'fnode.yml': `name: plain-node
+features:
+  s::runtime.type: rust
+`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    Ok(input)
+}
+`,
+    });
+    const res = runFnode(dir, ['build', '--mode', 'file']);
+    expect(res.status).toBe(0);
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const cli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    expect(cargo).not.toContain('rmcp');
+    expect(cargo).not.toContain('libc');
+    expect(cargo).not.toContain('jsonschema');
+    expect(cargo).not.toContain('regex');
+    expect(cli).not.toContain('run_mcp_stdio_server');
+    expect(cli).not.toContain('--mcp-transport');
+  });
+
+  test('MCP-enabled node without input/output schema gates out jsonschema & regex', () => {
+    const dir = makeTempDir('fnet-rust-mcp-noschema-', {
+      'fnode.yml': `name: noschema-mcp
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    Ok(input)
+}
+`,
+    });
+    const res = runFnode(dir, ['build', '--mode', 'file']);
+    expect(res.status).toBe(0);
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    expect(cargo).toContain('rmcp = { version = "=3.15.0"');
+    expect(cargo).toContain('libc = "0.2"');
+    expect(cargo).not.toContain('jsonschema');
+    expect(cargo).not.toContain('regex');
+  });
+
+  test('cli.mcp.resources: true automatically enables MCP mode and embeds resources', () => {
+    const dir = makeTempDir('fnet-rust-mcp-resauto-', {
+      'fnode.yml': `name: resauto-mcp
+input:
+  type: object
+  properties:
+    name: { type: string }
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      resources: true
+`,
+      'readme.md': `# resauto-mcp\n\nAuto-enabled MCP resources fixture.\f\n`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    Ok(input)
+}
+`,
+    });
+    const res = runFnode(dir, ['build', '--mode', 'file']);
+    expect(res.status).toBe(0);
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const cli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    expect(cargo).toContain('rmcp = { version = "=3.15.0"');
+    expect(cargo).toContain('jsonschema');
+    expect(cli).toContain('MCP_PROJECT_RESOURCES');
+    expect(cli).toContain('flownet://resauto-mcp/readme');
+    expect(cli).toContain('flownet://resauto-mcp/input');
+  });
+
+  test('build-time validation rejects invalid cli.mcp.tool.annotations and cli.mcp.tool.output', () => {
+    const badAnnDir = makeTempDir('fnet-rust-mcp-badann-', {
+      'fnode.yml': `name: bad-ann
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+      tool:
+        annotations: "invalid"
+`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
+    });
+    const badAnnRes = runFnode(badAnnDir, ['build', '--mode', 'file']);
+    expect(badAnnRes.status).not.toBe(0);
+    expect(`${badAnnRes.stdout}${badAnnRes.stderr}`).toContain('must be a map');
+
+    const missingOutDir = makeTempDir('fnet-rust-mcp-noout-', {
+      'fnode.yml': `name: missing-out
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+      tool:
+        output: true
+`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
+    });
+    const missingOutRes = runFnode(missingOutDir, ['build', '--mode', 'file']);
+    expect(missingOutRes.status).not.toBe(0);
+    expect(`${missingOutRes.stdout}${missingOutRes.stderr}`).toContain('project file has none');
+
+    const nonObjOutDir = makeTempDir('fnet-rust-mcp-nonobjout-', {
+      'fnode.yml': `name: nonobj-out
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+      tool:
+        output:
+          type: string
+`,
+      'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
+    });
+    const nonObjOutRes = runFnode(nonObjOutDir, ['build', '--mode', 'file']);
+    expect(nonObjOutRes.status).not.toBe(0);
+    expect(`${nonObjOutRes.stdout}${nonObjOutRes.stderr}`).toContain('must be a JSON schema of an object');
+  });
+});
+
+describe.skipIf(!HAS_CARGO)('Rust --cli-mode mcp (stdio): runtime behavior', () => {
+  let syncBin;
+  let asyncBin;
+
+  test('builds sync MCP node (with schemas, structuredContent, annotations, and resources)', () => {
+    const dir = makeTempDir('fnet-rust-mcp-sync-', {
+      'fnode.yml': `name: mcp-sync-demo
+version: 1.2.3
+description: Sync MCP test node
+input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+    count: { type: integer, minimum: 1, default: 2 }
+    email: { type: string, format: email }
+    mode: { type: string }
+output:
+  type: object
+  required: [greeting, count]
+  properties:
+    greeting: { type: string }
+    count: { type: integer }
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+      name: custom-sync-server
+      resources: true
+      tool:
+        name: greet_user
+        title: "Greet User"
+        description: "Greets a user with structured output"
+        annotations:
+          readOnlyHint: true
+          idempotentHint: true
+        output: true
+`,
+      'readme.md': `# mcp-sync-demo
+
+Sync MCP test node documentation.
+`,
+      'src/index.rs': `use crate::FlowError;
+use serde_json::{json, Value};
+
+pub fn default(input: Value) -> Result<Value, FlowError> {
+    let mode = input.get("mode").and_then(Value::as_str).unwrap_or("ok");
+    match mode {
+        "noisy" => {
+            println!("NOISY_STDOUT_LINE_SHOULD_GO_TO_STDERR");
+            let name = input.get("name").and_then(Value::as_str).unwrap_or("world");
+            let count = input.get("count").and_then(Value::as_i64).unwrap_or(1);
+            Ok(json!({ "greeting": format!("Hi, {name}!"), "count": count }))
+        }
+        "non_object" => Ok(json!("not-an-object")),
+        "bad_output_schema" => Ok(json!({ "greeting": "missing-count" })),
+        "flow_error_full" => Err(FlowError::new("Menu item missing")
+            .with_name("item.unknown")
+            .with_code("NOT_ON_MENU")
+            .with_status(404)),
+        "flow_error_generic_name" => Err(FlowError::new("Generic named error")
+            .with_name("Error")
+            .with_code("E_GENERIC")),
+        "flow_error_plain" => Err(FlowError::new("Plain failure")),
+        "panic" => panic!("sync core exploded"),
+        "echo_transport" => {
+            let t = input.get("mcp-transport").and_then(Value::as_str).unwrap_or("none");
+            Ok(json!({ "greeting": t, "count": 1 }))
+        }
+        _ => {
+            let name = input.get("name").and_then(Value::as_str).unwrap_or("world");
+            let count = input.get("count").and_then(Value::as_i64).unwrap_or(1);
+            Ok(json!({ "greeting": format!("Hello, {name}!"), "count": count }))
+        }
+    }
+}
+`,
+    });
+    const res = runFnode(dir, ['build', '--dev']);
+    if (res.status !== 0) {
+      throw new Error(`Rust sync MCP build failed:\n${res.stdout}\n${res.stderr}`);
+    }
+    syncBin = path.join(dir, '.workspace', '.bin', `mcp-sync-demo${EXE_EXT}`);
+    expect(fs.existsSync(syncBin)).toBe(true);
+  }, 240_000);
+
+  test('--help, default-mode --mcp-transport passthrough, unsupported transport, bare flag, and empty EOF', () => {
+    const help = spawnSync(syncBin, ['--help'], { encoding: 'utf8' });
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain('mcp');
+    expect(help.stdout).toContain('--mcp-transport <type>');
+
+    // In default mode, --mcp-transport passes through to Core input unchanged.
+    const passthrough = spawnSync(
+      syncBin,
+      ['--name', 'Ada', '--mode', 'echo_transport', '--mcp-transport', 'custom-val', '--stdout-format', 'json'],
+      { encoding: 'utf8' }
+    );
+    expect(passthrough.status).toBe(0);
+    expect(JSON.parse(passthrough.stdout)).toEqual({ greeting: 'custom-val', count: 1 });
+
+    // Unsupported MCP transport exits 1 with Bun-compatible message.
+    const badTransport = spawnSync(syncBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http'], { encoding: 'utf8' });
+    expect(badTransport.status).toBe(1);
+    expect(badTransport.stderr).toContain('Unknown MCP transport type: http');
+    expect(badTransport.stderr).toContain('Supported types: stdio');
+
+    // Bare --mcp-transport fails cleanly.
+    const bareTransport = spawnSync(syncBin, ['--cli-mode', 'mcp', '--mcp-transport'], { encoding: 'utf8' });
+    expect(bareTransport.status).toBe(1);
+    expect(bareTransport.stderr).toContain('Missing value for --mcp-transport');
+
+    // Empty stdin EOF exits 0 cleanly.
+    const eof = runMcpBatch(syncBin, []);
+    expect(eof.status).toBe(0);
+    expect(eof.messages).toEqual([]);
+  });
+
+  test('initialize, tools/list, tools/call (valid, defaults, validation, structuredContent, FlowError _meta, panic, stdout redirect, progressToken)', () => {
+    const res = runMcpBatch(syncBin, [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada' }, _meta: { progressToken: 'tok-1' } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', email: 'not-an-email' } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'unknown_tool', arguments: {} } },
+      { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', mode: 'non_object' } } },
+      { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', mode: 'bad_output_schema' } } },
+      { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', mode: 'flow_error_full' } } },
+      { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', mode: 'flow_error_generic_name' } } },
+      { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', mode: 'flow_error_plain' } } },
+      { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Ada', mode: 'panic' } } },
+      { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'Grace', mode: 'noisy' } } },
+    ]);
+
+    expect(res.status).toBe(0);
+    const byId = (id) => res.messages.find((m) => m.id === id);
+
+    // 1. initialize
+    const init = byId(1)?.result;
+    expect(init.protocolVersion).toBe('2025-06-18');
+    expect(init.serverInfo).toMatchObject({ name: 'custom-sync-server', version: '1.2.3' });
+    expect(init.capabilities.tools).toBeDefined();
+    expect(init.capabilities.resources).toBeDefined();
+
+    // 2. tools/list
+    const tools = byId(2)?.result?.tools;
+    expect(tools).toHaveLength(1);
+    expect(tools[0]).toMatchObject({
+      name: 'greet_user',
+      title: 'Greet User',
+      description: 'Greets a user with structured output',
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    });
+    expect(tools[0].inputSchema.required).toEqual(['name']);
+    expect(tools[0].outputSchema.required).toEqual(['greeting', 'count']);
+
+    // 3. valid tools/call with default count=2 & progressToken accepted
+    const ok = byId(3)?.result;
+    expect(ok.isError).toBeUndefined();
+    expect(ok.structuredContent).toEqual({ greeting: 'Hello, Ada!', count: 2 });
+    expect(JSON.parse(ok.content[0].text)).toEqual({ greeting: 'Hello, Ada!', count: 2 });
+
+    // 4. invalid email format -> isError: true
+    const invalid = byId(4)?.result;
+    expect(invalid.isError).toBe(true);
+    expect(invalid.content[0].text).toContain('Input validation error');
+
+    // 5. unknown tool -> JSON-RPC -32602
+    const unk = byId(5)?.error;
+    expect(unk.code).toBe(-32602);
+    expect(unk.message).toContain('unknown_tool');
+
+    // 6. non-object result with outputSchema -> isError: true
+    const nonObj = byId(6)?.result;
+    expect(nonObj.isError).toBe(true);
+    expect(nonObj.content[0].text).toContain('and its output is an object');
+
+    // 7. output violating outputSchema -> isError: true
+    const badOut = byId(7)?.result;
+    expect(badOut.isError).toBe(true);
+    expect(badOut.content[0].text).toContain('Output validation error');
+
+    // 8. FlowError with full facts -> _meta['ai.flownet/error']
+    const feFull = byId(8)?.result;
+    expect(feFull.isError).toBe(true);
+    expect(feFull.content[0].text).toBe('Error: Menu item missing');
+    expect(feFull._meta).toEqual({
+      'ai.flownet/error': { name: 'item.unknown', code: 'NOT_ON_MENU', status: 404 },
+    });
+
+    // 9. FlowError with name: "Error" omits name but keeps code
+    const feGen = byId(9)?.result;
+    expect(feGen.isError).toBe(true);
+    expect(feGen._meta).toEqual({
+      'ai.flownet/error': { code: 'E_GENERIC' },
+    });
+
+    // 10. Plain FlowError without facts omits _meta completely
+    const fePlain = byId(10)?.result;
+    expect(fePlain.isError).toBe(true);
+    expect(fePlain.content[0].text).toBe('Error: Plain failure');
+    expect(fePlain._meta).toBeUndefined();
+
+    // 11. Panic caught and returned as isError: true, server stays alive for #12
+    const panicked = byId(11)?.result;
+    expect(panicked.isError).toBe(true);
+    expect(panicked.content[0].text).toContain('sync core exploded');
+
+    // 12. Noisy println! went to stderr (Unix) and stdout remained clean JSON-RPC
+    const noisy = byId(12)?.result;
+    expect(noisy.isError).toBeUndefined();
+    expect(noisy.structuredContent).toEqual({ greeting: 'Hi, Grace!', count: 2 });
+    if (process.platform !== 'win32') {
+      expect(res.stderr).toContain('NOISY_STDOUT_LINE_SHOULD_GO_TO_STDERR');
+      expect(res.stdout).not.toContain('NOISY_STDOUT_LINE_SHOULD_GO_TO_STDERR');
+    }
+  });
+
+  test('resources/list, resources/read (readme & input), unknown URI error, and protocolVersion 2024-11-05', () => {
+    const res = runMcpBatch(syncBin, [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'old', version: '1.0' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'resources/list', params: {} },
+      { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'flownet://mcp-sync-demo/readme' } },
+      { jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'flownet://mcp-sync-demo/input' } },
+      { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'flownet://mcp-sync-demo/does-not-exist' } },
+    ]);
+
+    expect(res.status).toBe(0);
+    const byId = (id) => res.messages.find((m) => m.id === id);
+
+    expect(byId(1)?.result?.protocolVersion).toBe('2024-11-05');
+
+    const resources = byId(2)?.result?.resources || [];
+    expect(resources.map((r) => r.uri)).toEqual([
+      'flownet://mcp-sync-demo/readme',
+      'flownet://mcp-sync-demo/input',
+    ]);
+
+    const readme = byId(3)?.result?.contents?.[0];
+    expect(readme.uri).toBe('flownet://mcp-sync-demo/readme');
+    expect(readme.mimeType).toBe('text/markdown');
+    expect(readme.text).toContain('mcp-sync-demo');
+
+    const inputRes = byId(4)?.result?.contents?.[0];
+    expect(inputRes.uri).toBe('flownet://mcp-sync-demo/input');
+    expect(inputRes.mimeType).toBe('application/schema+json');
+    expect(JSON.parse(inputRes.text).required).toEqual(['name']);
+
+    const missing = byId(5)?.error;
+    expect(missing.code).toBe(-32002);
+    expect(missing.message).toContain('does-not-exist');
+  });
+
+  test('malformed JSON-RPC lines do not tear down the stdio session', async () => {
+    const sess = openMcpSession(syncBin);
+    try {
+      sess.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'malformed', version: '1.0' } } });
+      const init = await sess.nextMessage();
+      expect(init.id).toBe(1);
+      sess.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+
+      // Invalid JSON syntax (ignored per official MCP SDKs)
+      sess.sendRaw('{not valid json');
+      // Well-formed JSON that is not a valid JSON-RPC message (-32600)
+      sess.sendRaw('{"foo":"bar"}');
+      const protoErr = await sess.nextMessage();
+      expect(protoErr.error?.code).toBe(-32600);
+
+      // Subsequent valid request still succeeds on the same session
+      sess.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'AfterBad' } } });
+      const reply = await sess.nextMessage();
+      expect(reply.id).toBe(2);
+      expect(reply.result?.structuredContent).toEqual({ greeting: 'Hello, AfterBad!', count: 2 });
+    } finally {
+      await sess.close();
+    }
+  });
+
+  test('builds async MCP node (without resources) and tests async call, panic recovery, and notifications/cancelled', async () => {
+    const dir = makeTempDir('fnet-rust-mcp-async-', {
+      'fnode.yml': `name: mcp-async-demo
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+`,
+      'src/index.rs': `use serde_json::{json, Value};
+
+pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    if input.get("panic").and_then(Value::as_bool) == Some(true) {
+        panic!("async core exploded");
+    }
+    if let Some(ms) = input.get("sleep_ms").and_then(Value::as_u64) {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
+    let name = input.get("name").and_then(Value::as_str).unwrap_or("world");
+    Ok(json!({ "ok": true, "name": name }))
+}
+`,
+    });
+    const buildRes = runFnode(dir, ['build', '--dev']);
+    if (buildRes.status !== 0) {
+      throw new Error(`Rust async MCP build failed:\n${buildRes.stdout}\n${buildRes.stderr}`);
+    }
+    asyncBin = path.join(dir, '.workspace', '.bin', `mcp-async-demo${EXE_EXT}`);
+
+    const sess = openMcpSession(asyncBin, ['--cli_mode', 'mcp']);
+    try {
+      sess.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'async-test', version: '1.0' } } });
+      const init = await sess.nextMessage();
+      expect(init.result.capabilities.resources).toBeUndefined();
+      sess.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+
+      // resources/list is -32601 when resources are not configured
+      sess.send({ jsonrpc: '2.0', id: 2, method: 'resources/list', params: {} });
+      const noRes = await sess.nextMessage();
+      expect(noRes.error?.code).toBe(-32601);
+
+      // Start a 10s async call, then cancel it immediately and issue a fast call
+      const t0 = Date.now();
+      sess.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'mcp-async-demo', arguments: { sleep_ms: 10000 } } });
+      await new Promise((r) => setTimeout(r, 80));
+      sess.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 3, reason: 'client cancelled' } });
+      sess.send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'mcp-async-demo', arguments: { name: 'FastAfterCancel' } } });
+      const fast = await sess.nextMessage(4000);
+      expect(fast.id).toBe(4);
+      expect(JSON.parse(fast.result.content[0].text)).toEqual({ ok: true, name: 'FastAfterCancel' });
+      expect(Date.now() - t0).toBeLessThan(3000);
+
+      // Async panic is caught and server stays alive
+      sess.send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'mcp-async-demo', arguments: { panic: true } } });
+      const panicked = await sess.nextMessage();
+      expect(panicked.id).toBe(5);
+      expect(panicked.result.isError).toBe(true);
+      expect(panicked.result.content[0].text).toContain('async core exploded');
+
+      sess.send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'mcp-async-demo', arguments: { name: 'StillAlive' } } });
+      const alive = await sess.nextMessage();
+      expect(alive.id).toBe(6);
+      expect(JSON.parse(alive.result.content[0].text)).toEqual({ ok: true, name: 'StillAlive' });
+    } finally {
+      await sess.close();
+    }
+  }, 240_000);
+});

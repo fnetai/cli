@@ -285,6 +285,38 @@ features:
   - Rust requires `HTTP/1.1` and `Sec-WebSocket-Version: 13` per RFC 6455 (`tungstenite`), returning `400` for `HTTP/1.0` or `Sec-WebSocket-Version: 8` upgrades (whereas `ws` accepts them).
   - Rust validates `--ws-heartbeat` strictly as a non-negative integer (`u64`) and exits `1` on invalid values (such as `abc` or `-5`), whereas Bun coerces non-numeric/negative values to disable heartbeat (both runtimes reject a bare `--ws-heartbeat` flag with exit `1`).
 
+### MCP server mode (`--cli-mode mcp`)
+
+Enable MCP mode in `fnode.yml` with `features.cli.mcp.enabled: true` (or by setting `features.cli.mcp.resources: true`, which also turns MCP mode on). When enabled, Flownet pins the official Rust MCP SDK (`rmcp = "=3.15.0"`, requiring Rust `1.88+`) along with `tokio` (`rt-multi-thread`, `macros`, `io-std`, `io-util`, `fs`, `sync`), `libc`, and — when `input:` or `cli.mcp.tool.output` is present — `jsonschema` + `regex`, only in MCP-enabled projects:
+
+```yaml
+name: quote-node
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+      resources: true   # serves flownet://<name>/readme & flownet://<name>/input
+      tool:
+        title: "Quote lookup"
+        annotations:
+          readOnlyHint: true
+        output: true    # uses project output: schema and returns structuredContent
+```
+
+- **Transport:** supports `--mcp-transport stdio` (default; also `--mcp_transport`). In `default` mode `--mcp-transport` passes through to Core input unchanged. Streamable HTTP (`--mcp-transport http`) is tracked as a follow-up; passing any unsupported transport prints `Unknown MCP transport type: <name>` / `Supported types: stdio` and exits `1`.
+- **Protocol & lifecycle:** `rmcp` handles `initialize` protocol version negotiation (`2024-11-05` through `2026-07-28`) as well as `2026-07-28` `server/discover`, draining in-flight calls on stdin EOF.
+- **Stdout isolation:** on Unix (`#[cfg(unix)]`), before the MCP transport starts, the CLI flushes stdout, duplicates fd 1 with `FD_CLOEXEC` for the MCP writer, and redirects fd 1 to fd 2 (`dup2(2, 1)`), so any `println!` in a Rust Core or child process goes to stderr and never corrupts the JSON-RPC stream on stdout. On Windows (`#[cfg(not(unix))]`), fd redirection is not performed — avoid `println!` in Cores served over stdio on Windows.
+- **Tool execution & validation:** exposes one tool (`cli.mcp.tool.name` > `name` > crate name) with optional `title`, `description`, `annotations`, `inputSchema` (from `input:`), and `outputSchema` (from `cli.mcp.tool.output` or `output:` when `output: true`). Unknown tool names return JSON-RPC `-32602` (`InvalidParams`). Tool arguments have JSON Schema defaults applied and are validated via `jsonschema` (same Ajv format set as `validate_input`); validation failures return `isError: true`. When `cli.mcp.tool.output` is set, non-object Core results or outputs violating the output schema return `isError: true`, while valid object results return both `content` text and `structuredContent`.
+- **Structured error facts:** when a Core returns `FlowError`, non-empty facts (`name` if not `"Error"`, `code`, `status`) are attached to the tool error result under `_meta["ai.flownet/error"]` (matching Bun's `errorFactsOf`). Plain errors and `FlowError` with no structured facts omit `_meta`. Sync and async panics are caught and returned as `isError: true`.
+- **Project resources (`cli.mcp.resources`):** supports `true` or a list of `readme` / `input`, advertising the `resources` capability and serving `flownet://<name>/readme` (`text/markdown`) and `flownet://<name>/input` (`application/schema+json`) over `resources/list` and `resources/read`. Unknown URIs return `RESOURCE_NOT_FOUND` (`-32002` on 2025 peers, mapped to `-32602` on `2026-07-28` peers).
+- **Cancellation, progress tokens & malformed JSON:** `notifications/cancelled` aborts in-flight async Cores immediately (`tokio::task::JoinHandle::abort`); sync Cores run on `spawn_blocking` and finish in the background while the cancelled MCP call returns. `_meta.progressToken` is accepted cleanly on tool calls (single-node projects emit no step progress). Unparseable JSON lines on stdin are ignored without closing the stream, and valid JSON that is not valid JSON-RPC receives `-32600 Invalid Request` (matching the official MCP SDKs).
+- Known differences vs Bun in MCP stdio mode:
+  - Requires Rust `1.88+` for MCP-enabled projects (`rmcp 3.15.0` MSRV).
+  - Windows stdio builds do not redirect `println!` away from stdout.
+  - Only `stdio` transport is supported so far (`--mcp-transport http` is a separate follow-up).
+  - Tool validation error details use Rust `jsonschema` formatting rather than Zod/Ajv.
+
 ## Profiles, `fnode cargo`, and `fnode install`
 
 - `fnode build` compiles the `release` profile by default (`fnode build --dev` or `fnode build:dev` compiles `debug`). A custom Cargo profile set in `features.runtime.profile` is passed via `--profile <name>` and must be defined in a project-root `.cargo/config.toml`. Not in `Cargo.toml`: `.workspace/Cargo.toml` is generated again on every build, so a `[profile]` written there is lost.
