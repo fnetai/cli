@@ -3104,15 +3104,11 @@ async def _serve_mcp_ws_upgraded(raw_head, reader, writer):
                     pass
             return
         try:
-            if isinstance(parsed, dict):
-                result = await _invoke_server_core(parsed)
-            else:
-                if inspect.iscoroutinefunction(default):
-                    result = await default(parsed)
-                else:
-                    result = await asyncio.to_thread(default, parsed)
-                    if inspect.isawaitable(result):
-                        result = await result
+            if not isinstance(parsed, dict):
+                # Python Cores take keyword arguments, so a message that is not a JSON
+                # object is refused the same way /<path>/input and the WebSocket mode refuse it.
+                raise ValueError("Message must be a JSON object")
+            result = await _invoke_server_core(parsed)
             reply = _encode_json_success(result).decode("utf-8")
         except BaseException as err:
             if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):

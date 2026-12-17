@@ -1004,8 +1004,7 @@ features:
     }
   }, 30_000);
 
-  test('#312 review regressions: origin wildcards refused, independent hosts/origins on non-loopback, 20/20 413 without TCP RST, /ws non-object passthrough & kwargs-only TypeError', async () => {
-    const pyBin = path.join(syncDir, '.workspace', '.conda', process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python'));
+  test('#312 review regressions: origin wildcards refused, independent hosts/origins on non-loopback, 20/20 413 without TCP RST, /ws non-object refused on async and sync Cores', async () => {
 
     // 1. Origin wildcards: http://*, https://*, and https://app.example.com* MUST NOT allow evil origins
     const wildDir = makeTempDir('fnet-py64b-wild-', {
@@ -1092,7 +1091,7 @@ features:
       await hoSrv.stop();
     }
 
-    // 3. 20/20 consecutive 5 MiB 413 uploads without TCP RST on async Core + /ws positional vs kwargs-only non-object
+    // 3. 20/20 consecutive 5 MiB 413 uploads without TCP RST on async Core + /ws non-object refused
     const wsPosDir = makeTempDir('fnet-py64b-wspos-', {
       'fnode.yml': `name: ws-pos
 features:
@@ -1102,7 +1101,7 @@ features:
       enabled: true
       ws: true
 `,
-      'src/index.py': `async def default(data=None):\n    return {"got": data}\n`,
+      'src/index.py': `async def default(**kwargs):\n    return {"got": kwargs}\n`,
     });
     expect(runFnode(wsPosDir, ['build', '--mode', 'file']).status).toBe(0);
     const wpWsSrc = path.join(wsPosDir, '.workspace', 'src');
@@ -1127,7 +1126,7 @@ features:
         expect(j.error.code).toBe(-32000);
       }
 
-      // Positional Core receives non-object [1, 2] directly on /ws
+      // A non-object message on /ws is refused (async Core), and the socket stays open
       await new Promise((resolve, reject) => {
         const ws = new WebSocket(`ws://127.0.0.1:${wpSrv.port}/mcp/ws`);
         const timer = setTimeout(() => { ws.close(); reject(new Error('WS pos timeout')); }, 5000);
@@ -1135,7 +1134,7 @@ features:
         ws.onmessage = (ev) => {
           clearTimeout(timer);
           ws.close();
-          expect(JSON.parse(String(ev.data))).toEqual({ got: [1, 2] });
+          expect(JSON.parse(String(ev.data))).toEqual({ error: 'Message must be a JSON object' });
           resolve();
         };
         ws.onerror = (e) => { clearTimeout(timer); reject(e); };
@@ -1144,7 +1143,7 @@ features:
       await wpSrv.stop();
     }
 
-    // kwargs-only Core on /ws reports TypeError as {"error": "..."} (no type: "processing_error")
+    // The same refusal on a sync Core (no type: "processing_error")
     const wsKwDir = makeTempDir('fnet-py64b-wskw-', {
       'fnode.yml': `name: ws-kw
 features:
@@ -1175,9 +1174,7 @@ features:
           clearTimeout(timer);
           ws.close();
           const msg = JSON.parse(String(ev.data));
-          expect(typeof msg.error).toBe('string');
-          expect(msg.error).toContain('positional');
-          expect(msg.type).toBeUndefined();
+          expect(msg).toEqual({ error: 'Message must be a JSON object' });
           resolve();
         };
         ws.onerror = (e) => { clearTimeout(timer); reject(e); };
