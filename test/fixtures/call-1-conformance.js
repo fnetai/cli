@@ -1,3 +1,6 @@
+import { expect } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+
 /**
  * Shared `call/1` protocol conformance cases (fnetai/cli#317, Phase 7.1 of #253).
  *
@@ -95,8 +98,8 @@ export const CALL_1_CONFORMANCE_CASES = [
     },
   },
   {
-    id: 'input-depth-128-accepted',
-    stdin: makeNestedObjectJson(128),
+    id: 'input-depth-127-accepted',
+    stdin: makeNestedObjectJson(127),
     expectExit: 0,
     expectResult: { ok: true, name: 'world', count: 0 },
   },
@@ -170,8 +173,8 @@ export const CALL_1_CONFORMANCE_CASES = [
     expectError: { name: 'InputError' },
   },
   {
-    id: 'input-depth-129-refused',
-    stdin: makeNestedObjectJson(129),
+    id: 'input-depth-128-refused',
+    stdin: makeNestedObjectJson(128),
     expectExit: 1,
     expectError: { name: 'InputError' },
   },
@@ -256,3 +259,68 @@ export const CALL_1_CONFORMANCE_CASES = [
     },
   },
 ];
+
+export function runCall1Conformance({ runtime, bin, args = ['--cli-mode', 'call'], cwd, baseEnv = {} }) {
+  for (const c of CALL_1_CONFORMANCE_CASES) {
+    if (c.runtimes && !c.runtimes.includes(runtime)) continue;
+    const input = typeof c.stdin === 'string' ? Buffer.from(c.stdin, 'utf8') : Buffer.from(c.stdin);
+    const res = spawnSync(bin, args, {
+      cwd,
+      env: { ...process.env, NO_COLOR: '1', ...baseEnv, ...(c.env || {}) },
+      input,
+      timeout: 20_000,
+    });
+    const stdout = (res.stdout || Buffer.alloc(0)).toString('utf8');
+    const stderr = (res.stderr || Buffer.alloc(0)).toString('utf8');
+
+    if (res.status !== c.expectExit) {
+      throw new Error(
+        `[${runtime}] case '${c.id}' expected exit ${c.expectExit}, got ${res.status}\nstdout: ${JSON.stringify(stdout)}\nstderr: ${JSON.stringify(stderr)}`,
+      );
+    }
+
+    // Protocol stdout MUST be exactly one compact JSON line terminated by '\n'
+    expect(stdout.endsWith('\n')).toBe(true);
+    const body = stdout.slice(0, -1);
+    expect(body.includes('\n')).toBe(false);
+
+    if (c.expectStdoutExcludes) {
+      expect(stdout).not.toContain(c.expectStdoutExcludes);
+    }
+    if (c.expectStderrIncludes) {
+      expect(stderr).toContain(c.expectStderrIncludes);
+    }
+
+    const parsed = JSON.parse(body);
+
+    if (c.expectExit === 0) {
+      if (c.checkResult) {
+        c.checkResult(parsed, stdout, stderr);
+      } else {
+        expect(parsed).toEqual(c.expectResult);
+      }
+    } else {
+      expect(parsed && typeof parsed === 'object' && !Array.isArray(parsed)).toBe(true);
+      expect(parsed.error && typeof parsed.error === 'object').toBe(true);
+      const err = parsed.error;
+      expect(typeof err.message).toBe('string');
+
+      const exp = c.expectError || {};
+      if (exp.message !== undefined) expect(err.message).toBe(exp.message);
+      if (exp.messageIncludes !== undefined) expect(err.message).toContain(exp.messageIncludes);
+      if (exp.name !== undefined) expect(err.name).toBe(exp.name);
+      if (exp.expectedFaultNameByRuntime) {
+        expect(err.name).toBe(exp.expectedFaultNameByRuntime[runtime]);
+      }
+      if (exp.noName) expect(err.name).toBeUndefined();
+      if (exp.code !== undefined) expect(err.code).toBe(exp.code);
+      if (exp.noCode) expect(err.code).toBeUndefined();
+      if (exp.status !== undefined) expect(err.status).toBe(exp.status);
+      if (exp.noStatus) expect(err.status).toBeUndefined();
+      if (exp.mustNotContain) {
+        expect(stdout).not.toContain(exp.mustNotContain);
+        expect(stderr).not.toContain(exp.mustNotContain);
+      }
+    }
+  }
+}

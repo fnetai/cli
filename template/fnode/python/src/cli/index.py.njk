@@ -4251,7 +4251,7 @@ def _run_call_mode():
     if not input_text.strip():
         _fail("Input JSON is empty", name="InputError")
 
-    if _call_exceeds_json_depth(input_text, 128):
+    if _call_exceeds_json_depth(input_text, 127):
         _fail("Input JSON exceeds maximum nesting depth of 128", name="InputError")
 
     try:

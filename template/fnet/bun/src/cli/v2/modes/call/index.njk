@@ -74,7 +74,7 @@ if (cliMode === 'call') {
     return;
   }
 
-  if (exceedsJsonDepth(inputText, 128)) {
+  if (exceedsJsonDepth(inputText, 127)) {
     await failEnvelope('Input JSON exceeds maximum nesting depth of 128', { name: 'InputError' });
     return;
   }

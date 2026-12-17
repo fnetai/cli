@@ -1271,25 +1271,22 @@ fn parse_call_stdin_input() -> Result<Value, String> {
     Ok(parsed)
 }
 
-fn write_call_err_result<W: Write>(out: &mut W, err: CallError) {
+fn extract_call_error_tuple(err: CallError) -> (String, Option<String>, Option<String>, Option<u16>) {
     match err {
         CallError::Core(e) => {
             let msg = e.to_string();
             if let Some(fe) = e.downcast_ref::<{{ atom.doc.features.rust.libIdent }}::FlowError>() {
-                write_call_error(
-                    out,
-                    &fe.message,
-                    fe.name.as_deref(),
-                    fe.code.as_deref(),
+                (
+                    fe.message.clone(),
+                    fe.name.clone(),
+                    fe.code.clone(),
                     fe.status,
-                );
+                )
             } else {
-                write_call_error(out, &msg, None, None, None);
+                (msg, None, None, None)
             }
         }
-        CallError::InvalidInput(e) => {
-            write_call_error(out, &e.to_string(), None, None, None);
-        }
+        CallError::InvalidInput(e) => (e.to_string(), None, None, None),
     }
 }
 
@@ -1317,7 +1314,13 @@ fn write_call_err_result<W: Write>(out: &mut W, err: CallError) {
         write_call_error(&mut proto_out, &msg, Some("ValidationError"), None, None);
         std::process::exit(1);
     }
-{% endif %}    match tokio::spawn(async move { {{ atom.doc.features.rust.libIdent }}::call_checked(parsed).await }).await {
+{% endif %}    match tokio::spawn(async move {
+        {{ atom.doc.features.rust.libIdent }}::call_checked(parsed)
+            .await
+            .map_err(extract_call_error_tuple)
+    })
+    .await
+    {
         Ok(Ok(val)) => match serde_json::to_string(&val) {
             Ok(line) => write_call_line(&mut proto_out, &line),
             Err(e) => {
@@ -1325,8 +1328,8 @@ fn write_call_err_result<W: Write>(out: &mut W, err: CallError) {
                 std::process::exit(1);
             }
         },
-        Ok(Err(e)) => {
-            write_call_err_result(&mut proto_out, e);
+        Ok(Err((msg, name, code, status))) => {
+            write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
             std::process::exit(1);
         }
         Err(join_err) => {
@@ -1365,7 +1368,7 @@ fn write_call_err_result<W: Write>(out: &mut W, err: CallError) {
         std::process::exit(1);
     }
 {% endif %}    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        {{ atom.doc.features.rust.libIdent }}::call_checked(parsed)
+        {{ atom.doc.features.rust.libIdent }}::call_checked(parsed).map_err(extract_call_error_tuple)
     })) {
         Ok(Ok(val)) => match serde_json::to_string(&val) {
             Ok(line) => write_call_line(&mut proto_out, &line),
@@ -1374,8 +1377,8 @@ fn write_call_err_result<W: Write>(out: &mut W, err: CallError) {
                 std::process::exit(1);
             }
         },
-        Ok(Err(e)) => {
-            write_call_err_result(&mut proto_out, e);
+        Ok(Err((msg, name, code, status))) => {
+            write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
             std::process::exit(1);
         }
         Err(payload) => {
