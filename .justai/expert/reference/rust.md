@@ -258,7 +258,31 @@ features:
 - Known differences vs Bun in webhook mode (in addition to HTTP mode's JSON number formatting, `[::]` `AddrInUse`, truncated body half-close, and strict `u16` `--cli-port`):
   - Rust refuses a non-ASCII `--webhook-signature-header` at startup (exits `1`).
   - JSON payloads nested deeper than 128 levels return `400` in Rust (`serde_json`'s recursion limit) vs `200` in Bun.
-  - Numeric (e.g. `--webhook-secret 0`, `123`) and repeated `--webhook-secret` flags are treated as strings (taking the last value on repeat) in Rust; Bun coerces them via a separate follow-up fix.
+
+### WebSocket server mode (`--cli-mode websocket`)
+
+Enable WebSocket mode in `fnode.yml` with `features.cli.websocket.enabled: true` (adds `tokio-tungstenite`, `futures-util`, `socket2`, and `tokio` with `net`/`time`/`sync` to `.workspace/Cargo.toml` only when enabled, with zero TLS/C dependencies):
+
+```yaml
+name: ws-node
+features:
+  s::runtime.type: rust
+  cli:
+    websocket:
+      enabled: true
+```
+
+- Flags & env (in `default` mode these pass through to Core input unchanged):
+  - `--ws-heartbeat` / `--ws_heartbeat`: ping interval in milliseconds (default `30000`; pass `0` to disable heartbeat pings).
+  - `--cli-port` / `--cli-host`, `cli.port` / `cli.host`, `<BIN>_PORT` / `<BIN>_HOST`, dual-stack `[::]` default bind + `[::1]` brackets, `--cli-port 0`, and default OS signal disposition are shared with HTTP and webhook modes.
+- Startup & lifecycle stdout (matching Bun): prints `WebSocket server started on port <bound>`, followed by `Heartbeat interval: <N>ms` (omitted when `--ws-heartbeat 0`), and logs `WebSocket client connected`, `Terminating inactive client` (on missed pong), and `WebSocket client disconnected`.
+- Accepts WebSocket upgrades on any path and from any origin with no authentication (place behind a reverse proxy or bind `--cli-host 127.0.0.1`).
+- Text and Binary frames are decoded lossily as UTF-8; valid JSON payloads are passed directly to Core (skipping `input:` schema validation, matching Bun), while non-JSON payloads (including empty `""`) are wrapped as `{"data":"<text>"}`.
+- Runs messages concurrently across clients and across multiple in-flight messages on the same connection (sync and async Cores, with panics caught): replies on a single connection are sent as each run finishes and can arrive out of order (include a correlation `id` if pairing is needed). A Core error or panic sends `{"error":"<message>","type":"processing_error"}` and keeps the connection open.
+- Known differences vs Bun in WebSocket mode:
+  - JSON number formatting and `serde_json` recursion limit (128 levels) match HTTP/webhook mode.
+  - Rust validates `--ws-heartbeat` strictly as a non-negative integer (`u64`) and exits `1` on invalid values such as `abc` or `-5`, whereas Bun coerces non-numeric/negative values to `NaN`/`<= 0` and disables heartbeat.
+  - Default maximum frame/message sizes follow `tungstenite` defaults (16 MiB frame / 64 MiB message) vs `ws` (100 MiB).
 
 ## Profiles, `fnode cargo`, and `fnode install`
 

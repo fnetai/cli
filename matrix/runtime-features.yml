@@ -248,7 +248,7 @@ features:
     probe: websocket
     cells:
       bun:    { status: yes, level: run, note: "Answers JSON messages over WebSocket" }
-      rust:   { status: no, level: run, note: "Unknown CLI mode: websocket" }
+      rust:   { status: yes, level: run, note: "Answers JSON & plain-text ({data}) WebSocket messages, parallel runs, processing_error keeping socket open, --ws-heartbeat" }
       python: { status: no, level: run, note: "No WebSocket server mode" }
       node:   { status: yes, level: file, note: "Generated CLI includes WebSocketServer" }
 
