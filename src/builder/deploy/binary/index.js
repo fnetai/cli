@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import semver from 'semver';
 
@@ -9,6 +8,13 @@ import which from '../../common/which.js';
 import { sha256 } from '../../../utils/fbin/compile.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { findBuiltExecutable, getHostTarget } from '../../runtimes/rust/api/run-cargo-build.js';
+import {
+  resolveSafeOutDir,
+  resolveCoreFilePath,
+  readDependenciesFromCargoToml,
+  stageRustCoreSources,
+  rewriteStagedCliSource,
+} from '../crates/index.js';
 
 const CANONICAL_TARGETS = [
   { label: 'darwin-arm64', os: 'darwin', arch: 'arm64', musl: false, exe: false, rustTarget: 'aarch64-apple-darwin' },
@@ -48,15 +54,50 @@ function runProcess(cmd, args, { cwd, env, streamStderr = false } = {}) {
     const child = spawn(cmd, args, {
       cwd,
       env: env ? { ...process.env, ...env } : process.env,
-      stdio: streamStderr ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
       windowsHide: true,
     });
     child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => { stderr += chunk; });
+    child.stderr?.on('data', (chunk) => {
+      stderr += chunk;
+      if (streamStderr) process.stderr.write(chunk);
+    });
     child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
     child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
   });
+}
+
+/**
+ * Extract a concise human-readable Cargo/rustc failure summary without dumping raw
+ * `--message-format=json-render-diagnostics` artifact JSON streams.
+ */
+export function summarizeCargoError(stderr, stdout) {
+  const errLines = String(stderr || '')
+    .split(/\r?\n/)
+    .map(l => l.trimEnd())
+    .filter(l => l.trim().length > 0);
+  if (errLines.length > 0) {
+    return errLines.slice(-25).join('\n');
+  }
+
+  const compilerErrors = [];
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    try {
+      const msg = JSON.parse(trimmed);
+      if (msg.reason === 'compiler-message' && msg.message?.level === 'error') {
+        compilerErrors.push(String(msg.message.rendered || msg.message.message || '').trim());
+      }
+    } catch {
+      // ignore non-JSON lines
+    }
+  }
+  if (compilerErrors.length > 0) {
+    return compilerErrors.slice(-5).join('\n');
+  }
+  return '';
 }
 
 async function getRustcVersion(cwd) {
@@ -71,7 +112,6 @@ export function resolveRustBinaryTarget(rawInput, hostRustTarget) {
   const text = String(rawInput ?? 'auto').trim();
   const lower = text.toLowerCase();
 
-  // Host shortcut
   if (!lower || lower === 'auto' || lower === 'host') {
     const knownHost = BY_RUST_TARGET.get(hostRustTarget);
     if (knownHost) {
@@ -91,20 +131,17 @@ export function resolveRustBinaryTarget(rawInput, hostRustTarget) {
     };
   }
 
-  // Exact known Rust target triple
   if (BY_RUST_TARGET.has(lower)) {
     const t = BY_RUST_TARGET.get(lower);
     return { ...t, host: t.rustTarget === hostRustTarget };
   }
 
-  // Exact fbin-style short name (with optional leading `bun-`)
   const stripped = lower.replace(/^bun-/, '');
   if (BY_LABEL.has(stripped)) {
     const t = BY_LABEL.get(stripped);
     return { ...t, host: t.rustTarget === hostRustTarget };
   }
 
-  // Flexible alias parsing (e.g. `macos-aarch64`, `linux-amd64-musl`, `windows-x86_64`)
   const parts = stripped.split('-');
   if (parts.length >= 2 && parts.length <= 3) {
     const osPart = OS_ALIAS[parts[0]];
@@ -210,93 +247,41 @@ export function formatArchiveFilename({ binName, version, target, versionInFilen
   return `${prefix}-${target.label}${ext}`;
 }
 
-/**
- * Compute standard IEEE 802.3 CRC-32 for pure-JS ZIP fallback.
- */
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    }
-    table[i] = c >>> 0;
+function isZipMagic(filePath) {
+  if (!fs.existsSync(filePath)) return false;
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const header = Buffer.alloc(4);
+    const n = fs.readSync(fd, header, 0, 4, 0);
+    return n === 4 && header.readUInt32LE(0) === 0x04034b50;
+  } finally {
+    fs.closeSync(fd);
   }
-  return table;
-})();
-
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) {
-    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
 }
 
 /**
- * Minimal pure-JS single-file ZIP writer (DEFLATE) used when `zip` CLI is absent.
+ * Package a single staged binary into `.tar.gz` (Unix) or `.zip` (Windows).
+ * For `.zip`, uses `zip` first, then `tar -a -cf` (bsdtar on macOS and Windows 10+),
+ * and otherwise fails with an actionable error.
  */
-export function writeSingleFileZip(filePath, entryName, outZipPath) {
-  const raw = fs.readFileSync(filePath);
-  const compressed = zlib.deflateRawSync(raw, { level: 6 });
-  const crc = crc32(raw);
-  const nameBuf = Buffer.from(entryName, 'utf8');
-
-  const localHeader = Buffer.alloc(30);
-  localHeader.writeUInt32LE(0x04034b50, 0); // local file header signature
-  localHeader.writeUInt16LE(20, 4);         // version needed to extract (2.0)
-  localHeader.writeUInt16LE(0, 6);          // general purpose bit flag
-  localHeader.writeUInt16LE(8, 8);          // compression method: deflate
-  localHeader.writeUInt16LE(0, 10);         // mod time
-  localHeader.writeUInt16LE(0, 12);         // mod date
-  localHeader.writeUInt32LE(crc, 14);       // crc-32
-  localHeader.writeUInt32LE(compressed.length, 18);
-  localHeader.writeUInt32LE(raw.length, 22);
-  localHeader.writeUInt16LE(nameBuf.length, 26);
-  localHeader.writeUInt16LE(0, 28);         // extra field length
-
-  const centralOffset = localHeader.length + nameBuf.length + compressed.length;
-  const centralHeader = Buffer.alloc(46);
-  centralHeader.writeUInt32LE(0x02014b50, 0); // central dir signature
-  centralHeader.writeUInt16LE(20, 4);         // version made by
-  centralHeader.writeUInt16LE(20, 6);         // version needed
-  centralHeader.writeUInt16LE(0, 8);          // flags
-  centralHeader.writeUInt16LE(8, 10);         // deflate
-  centralHeader.writeUInt16LE(0, 12);         // mod time
-  centralHeader.writeUInt16LE(0, 14);         // mod date
-  centralHeader.writeUInt32LE(crc, 16);
-  centralHeader.writeUInt32LE(compressed.length, 20);
-  centralHeader.writeUInt32LE(raw.length, 24);
-  centralHeader.writeUInt16LE(nameBuf.length, 28);
-  centralHeader.writeUInt16LE(0, 30);         // extra len
-  centralHeader.writeUInt16LE(0, 32);         // comment len
-  centralHeader.writeUInt16LE(0, 34);         // disk start
-  centralHeader.writeUInt16LE(0, 36);         // internal attrs
-  centralHeader.writeUInt32LE(0, 38);         // external attrs
-  centralHeader.writeUInt32LE(0, 42);         // local header offset
-
-  const centralSize = centralHeader.length + nameBuf.length;
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);          // end of central dir signature
-  eocd.writeUInt16LE(0, 4);                   // disk number
-  eocd.writeUInt16LE(0, 6);                   // disk with central dir
-  eocd.writeUInt16LE(1, 8);                   // entries on disk
-  eocd.writeUInt16LE(1, 10);                  // total entries
-  eocd.writeUInt32LE(centralSize, 12);
-  eocd.writeUInt32LE(centralOffset, 16);
-  eocd.writeUInt16LE(0, 20);                  // comment len
-
-  fs.writeFileSync(outZipPath, Buffer.concat([localHeader, nameBuf, compressed, centralHeader, nameBuf, eocd]));
-}
-
-async function createArchive({ stageDir, entryName, archivePath, isZip }) {
+export async function createArchive({ stageDir, entryName, archivePath, isZip }) {
   if (isZip) {
     if (which('zip')) {
       const res = await runProcess('zip', ['-q', '-j', archivePath, path.join(stageDir, entryName)]);
-      if (res.code === 0) return;
+      if (res.code === 0 && isZipMagic(archivePath)) return;
+      if (fs.existsSync(archivePath)) fs.rmSync(archivePath, { force: true });
     }
-    writeSingleFileZip(path.join(stageDir, entryName), entryName, archivePath);
-    return;
+    if (which('tar')) {
+      const res = await runProcess('tar', ['-a', '-cf', archivePath, '-C', stageDir, entryName], {
+        env: { COPYFILE_DISABLE: '1' },
+      });
+      if (res.code === 0 && isZipMagic(archivePath)) return;
+      if (fs.existsSync(archivePath)) fs.rmSync(archivePath, { force: true });
+    }
+    throw new Error(
+      `Could not create ${path.basename(archivePath)}: neither 'zip' nor a zip-capable 'tar' (bsdtar) ` +
+      `was found on the PATH. Install 'zip' to package Windows release archives.`
+    );
   }
 
   // Unix .tar.gz: set COPYFILE_DISABLE=1 so macOS never embeds AppleDouble `._*` junk files.
@@ -342,8 +327,11 @@ function toRubyClassName(binName) {
     .join('') || 'FnodeBinary';
 }
 
-function rubyString(str) {
-  return JSON.stringify(String(str ?? ''));
+/**
+ * Format a safe Ruby double-quoted string literal, escaping interpolation sigils (`#{`, `#$`, `#@`).
+ */
+export function rubyString(str) {
+  return JSON.stringify(String(str ?? '')).replace(/#(?=[{$@])/g, '\\#');
 }
 
 /**
@@ -357,7 +345,6 @@ export function renderHomebrewFormula({ binName, version, description, homepage,
       byPlatform.set(`${art.os}-${art.arch}`, art);
     }
   }
-  // Fallback to musl Linux builds if no glibc Linux build is present
   for (const art of artifacts) {
     if (art.os === 'linux' && art.musl && !byPlatform.has(`linux-${art.arch}`)) {
       byPlatform.set(`linux-${art.arch}`, art);
@@ -428,11 +415,102 @@ export function renderHomebrewFormula({ binName, version, description, homepage,
   return lines.join('\n');
 }
 
+/**
+ * Stage a temporary Rust build crate with the bumped release `version` written into both
+ * `Cargo.toml` and `src/bin/cli.rs` (`VERSION`), so `--version`, archive name, manifest,
+ * and Homebrew formula all agree.
+ */
+function stageBinaryBuildCrate({
+  atom,
+  workspaceDir,
+  projectRootDir,
+  crateDir,
+  crateName,
+  libIdent,
+  workspaceBinName,
+  version,
+  targetName,
+}) {
+  const wsLibRsPath = path.join(workspaceDir, 'src', 'lib.rs');
+  const wsCliRsPath = path.join(workspaceDir, 'src', 'bin', 'cli.rs');
+  if (!fs.existsSync(wsLibRsPath) || !fs.existsSync(wsCliRsPath)) {
+    throw new Error(
+      `The target '${targetName}' (binary) could not find built Rust workspace sources under ${workspaceDir}/src. Run fnode build first.`
+    );
+  }
+  const coreFilePath = resolveCoreFilePath(atom, workspaceDir);
+  if (!coreFilePath || !fs.existsSync(coreFilePath)) {
+    throw new Error(`The target '${targetName}' (binary) could not locate the Rust Core source file.`);
+  }
+
+  fs.mkdirSync(path.join(crateDir, 'src', 'bin'), { recursive: true });
+  stageRustCoreSources(coreFilePath, path.join(crateDir, 'src', 'core'));
+
+  const wsLibRs = fs.readFileSync(wsLibRsPath, 'utf8');
+  const stagedLibRs = wsLibRs.replace(
+    /^#\[path\s*=\s*"(?:[^"\\]|\\.)*"\]\r?\n(pub\s+mod\s+core;)/m,
+    '$1'
+  );
+  fs.writeFileSync(path.join(crateDir, 'src', 'lib.rs'), stagedLibRs, 'utf8');
+
+  const stagedCliRs = rewriteStagedCliSource(fs.readFileSync(wsCliRsPath, 'utf8'), {
+    version,
+    workspaceLibIdent: libIdent,
+    stagedLibIdent: libIdent,
+  });
+  fs.writeFileSync(path.join(crateDir, 'src', 'bin', 'cli.rs'), stagedCliRs, 'utf8');
+
+  const rust = atom?.doc?.features?.rust || {};
+  const edition = String(rust.edition || '2021');
+  const depLines = Array.isArray(atom?.rustDependencies) && atom.rustDependencies.length > 0
+    ? atom.rustDependencies.map(d => d.tomlLine)
+    : readDependenciesFromCargoToml(path.join(workspaceDir, 'Cargo.toml'));
+
+  const cargoToml = [
+    '[package]',
+    `name = ${JSON.stringify(crateName)}`,
+    `version = ${JSON.stringify(version)}`,
+    `edition = ${JSON.stringify(edition)}`,
+    '',
+    '[lib]',
+    `name = ${JSON.stringify(libIdent)}`,
+    'path = "src/lib.rs"',
+    '',
+    '[[bin]]',
+    `name = ${JSON.stringify(workspaceBinName)}`,
+    'path = "src/bin/cli.rs"',
+    '',
+    '[dependencies]',
+    ...depLines,
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(crateDir, 'Cargo.toml'), cargoToml, 'utf8');
+
+  // Copy Cargo.lock if present so Cargo reuses the exact resolved dependency graph.
+  const wsLock = path.join(workspaceDir, 'Cargo.lock');
+  if (fs.existsSync(wsLock)) {
+    fs.copyFileSync(wsLock, path.join(crateDir, 'Cargo.lock'));
+  }
+
+  // Carry over project-root .cargo/config.toml (custom profiles / cross-linkers) if present.
+  if (projectRootDir) {
+    for (const cfgName of ['config.toml', 'config']) {
+      const cfgPath = path.join(projectRootDir, '.cargo', cfgName);
+      if (fs.existsSync(cfgPath) && fs.lstatSync(cfgPath).isFile()) {
+        fs.mkdirSync(path.join(crateDir, '.cargo'), { recursive: true });
+        fs.copyFileSync(cfgPath, path.join(crateDir, '.cargo', cfgName));
+        break;
+      }
+    }
+  }
+}
+
 export default async function deployToBinary({
   atom,
   target,
   onProgress,
   projectDir,
+  context,
   deploymentProject,
   yamlTarget,
 }) {
@@ -467,6 +545,7 @@ export default async function deployToBinary({
   const params = target?.params || {};
   const rust = atom?.doc?.features?.rust || {};
   const crateName = rust.crateName || toCrateName(atom?.doc?.['cargo::name'] || atom?.doc?.name || atom?.id);
+  const libIdent = rust.libIdent || crateName.replace(/-/g, '_');
   const workspaceBinName = rust.binName || atom?.doc?.features?.cli?.bin || crateName;
   const archiveBinName = (
     (typeof params.bin === 'string' && params.bin.trim()) ||
@@ -477,22 +556,48 @@ export default async function deployToBinary({
   const versionInFilename = params.versionInFilename === true || params.version_in_filename === true;
   const { version, tracksTargetVersion } = resolveBinaryVersion({ target, atom });
 
+  // Validate outDir stays strictly inside .workspace/.out/ before building anything.
+  const outDir = resolveSafeOutDir(
+    projectDir,
+    params.outDir ?? params.out_dir,
+    `${archiveBinName}-binary`,
+    targetName,
+    'binary'
+  );
+
   const [hostRustTarget, rustcVersion] = await Promise.all([
     getHostTarget(projectDir),
     getRustcVersion(projectDir),
   ]);
   const buildTargets = resolveRustBinaryTargets(params.targets, hostRustTarget);
 
-  const rawOutDir = params.outDir || params.out_dir || path.join('.out', `${archiveBinName}-binary`);
-  const outDir = path.resolve(projectDir, rawOutDir);
-  if (fs.existsSync(outDir)) {
-    fs.rmSync(outDir, { recursive: true, force: true });
-  }
-  fs.mkdirSync(outDir, { recursive: true });
+  const sharedTargetDir = process.env.CARGO_TARGET_DIR
+    ? path.resolve(process.env.CARGO_TARGET_DIR)
+    : path.join(projectDir, 'target');
+  const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
 
   const artifacts = [];
-  const tmpStageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-bin-'));
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-bin-'));
+  const stagedCrateDir = path.join(tmpRoot, 'crate');
+  const stagedOutDir = path.join(tmpRoot, 'out');
+  fs.mkdirSync(stagedOutDir, { recursive: true });
+
+  let formulaRelative = null;
+
   try {
+    const projectRootDir = context?.project?.projectDir || path.dirname(projectDir);
+    stageBinaryBuildCrate({
+      atom,
+      workspaceDir: projectDir,
+      projectRootDir,
+      crateDir: stagedCrateDir,
+      crateName,
+      libIdent,
+      workspaceBinName,
+      version,
+      targetName,
+    });
+
     for (const t of buildTargets) {
       const cargoArgs = ['build', '--message-format=json-render-diagnostics'];
       if (profile === 'release') {
@@ -508,16 +613,17 @@ export default async function deployToBinary({
       }
 
       const res = await runProcess('cargo', cargoArgs, {
-        cwd: projectDir,
+        cwd: stagedCrateDir,
+        env: cargoEnv,
         streamStderr: true,
       });
       if (res.code !== 0) {
-        const detail = (res.stderr || res.stdout || '').trim();
+        const summary = summarizeCargoError(res.stderr, res.stdout);
         const hint = !t.host
           ? `\nHint: install the target with \`rustup target add ${t.rustTarget}\` (and configure a cross-linker if cross-compiling).`
           : '';
         throw new Error(
-          `cargo build failed for target '${t.rustTarget}' (exit ${res.code})${detail ? `:\n${detail}` : '.'}${hint}`
+          `cargo build failed for target '${t.rustTarget}' (exit ${res.code})${summary ? `:\n${summary}` : '.'}${hint}`
         );
       }
 
@@ -526,7 +632,7 @@ export default async function deployToBinary({
         throw new Error(`Cargo succeeded for '${t.rustTarget}' but produced no binary named '${workspaceBinName}'.`);
       }
 
-      const targetStageDir = path.join(tmpStageRoot, t.rustTarget);
+      const targetStageDir = path.join(tmpRoot, 'bins', t.rustTarget);
       fs.mkdirSync(targetStageDir, { recursive: true });
       const entryName = `${archiveBinName}${t.exe ? '.exe' : ''}`;
       const stagedExe = path.join(targetStageDir, entryName);
@@ -542,7 +648,7 @@ export default async function deployToBinary({
         target: t,
         versionInFilename,
       });
-      const archivePath = path.join(outDir, archiveName);
+      const archivePath = path.join(stagedOutDir, archiveName);
       await createArchive({
         stageDir: targetStageDir,
         entryName,
@@ -567,64 +673,94 @@ export default async function deployToBinary({
         size: stat.size,
       });
     }
-  } finally {
-    fs.rmSync(tmpStageRoot, { recursive: true, force: true });
-  }
 
-  // Deterministic checksums.txt matching `sha256sum * > checksums.txt`
-  const sortedArtifacts = [...artifacts].sort((a, b) => a.archive.localeCompare(b.archive));
-  const checksumsPath = path.join(outDir, 'checksums.txt');
-  const checksumsContent = sortedArtifacts.map(a => `${a.sha256}  ${a.archive}`).join('\n') + '\n';
-  fs.writeFileSync(checksumsPath, checksumsContent, 'utf8');
+    // Deterministic checksums.txt matching `sha256sum * > checksums.txt`
+    const sortedArtifacts = [...artifacts].sort((a, b) => a.archive.localeCompare(b.archive));
+    const checksumsContent = sortedArtifacts.map(a => `${a.sha256}  ${a.archive}`).join('\n') + '\n';
+    fs.writeFileSync(path.join(stagedOutDir, 'checksums.txt'), checksumsContent, 'utf8');
 
-  // Machine-readable release manifest
-  const manifest = {
-    name: atom?.doc?.name || crateName,
-    bin: archiveBinName,
-    version,
-    runtime: 'rust',
-    profile,
-    rustc: rustcVersion,
-    cli: process.env.FNET_CLI_VERSION ?? null,
-    builtAt: new Date().toISOString(),
-    artifacts: sortedArtifacts,
-  };
-  const manifestPath = path.join(outDir, 'manifest.json');
-  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-
-  // Optional Homebrew formula matching `fnetai/homebrew-tap` layout
-  let formulaPath = null;
-  if (params.homebrew) {
-    const hb = typeof params.homebrew === 'object' ? params.homebrew : {};
-    const formulaDir = path.join(outDir, 'Formula');
-    fs.mkdirSync(formulaDir, { recursive: true });
-    formulaPath = path.join(formulaDir, `${archiveBinName}.rb`);
-    const formulaContent = renderHomebrewFormula({
-      binName: archiveBinName,
+    // Machine-readable release manifest
+    const manifest = {
+      name: atom?.doc?.name || crateName,
+      bin: archiveBinName,
       version,
-      description: hb.desc || hb.description || atom?.doc?.description || rust.description,
-      homepage: hb.homepage || atom?.doc?.homepage || atom?.doc?.repo?.url,
-      license: hb.license || atom?.doc?.license || rust.license,
-      baseUrl: hb.baseUrl || hb.base_url || params.downloadBaseUrl,
+      runtime: 'rust',
+      profile,
+      rustc: rustcVersion,
+      cli: process.env.FNET_CLI_VERSION ?? null,
+      builtAt: new Date().toISOString(),
       artifacts: sortedArtifacts,
-    });
-    fs.writeFileSync(formulaPath, formulaContent, 'utf8');
-  }
+    };
+    fs.writeFileSync(path.join(stagedOutDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
-  const artifactLines = sortedArtifacts
-    .map(a => `  - ${a.archive} (${a.size} bytes, sha256: ${a.sha256})`)
-    .join('\n');
+    // Optional Homebrew formula matching `fnetai/homebrew-tap` layout
+    if (params.homebrew) {
+      const hb = typeof params.homebrew === 'object' ? params.homebrew : {};
+      const formulaDir = path.join(stagedOutDir, 'Formula');
+      fs.mkdirSync(formulaDir, { recursive: true });
+      formulaRelative = path.join('Formula', `${archiveBinName}.rb`);
+      const formulaContent = renderHomebrewFormula({
+        binName: archiveBinName,
+        version,
+        description: hb.desc || hb.description || atom?.doc?.description || rust.description,
+        homepage: hb.homepage || atom?.doc?.homepage || atom?.doc?.repo?.url,
+        license: hb.license || atom?.doc?.license || rust.license,
+        baseUrl: hb.baseUrl || hb.base_url || params.downloadBaseUrl,
+        artifacts: sortedArtifacts,
+      });
+      fs.writeFileSync(path.join(stagedOutDir, formulaRelative), formulaContent, 'utf8');
+    }
 
-  if (dryRun) {
+    // All targets succeeded: atomically commit staged outputs into outDir (no partial outDir on failure).
+    if (fs.existsSync(outDir)) {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+    fs.mkdirSync(path.dirname(outDir), { recursive: true });
+    fs.cpSync(stagedOutDir, outDir, { recursive: true });
+
+    const checksumsPath = path.join(outDir, 'checksums.txt');
+    const manifestPath = path.join(outDir, 'manifest.json');
+    const formulaPath = formulaRelative ? path.join(outDir, formulaRelative) : null;
+
+    const artifactLines = sortedArtifacts
+      .map(a => `  - ${a.archive} (${a.size} bytes, sha256: ${a.sha256})`)
+      .join('\n');
+
+    if (dryRun) {
+      console.log(
+        `Dry run: staged ${sortedArtifacts.length} release binary archive(s) for ${archiveBinName} ${version} in ${outDir}:\n` +
+        `${artifactLines}\n` +
+        `  Checksums: ${checksumsPath}` +
+        (formulaPath ? `\n  Homebrew formula: ${formulaPath}` : '') +
+        `\n  No version was bumped.`
+      );
+      return {
+        dryRun: true,
+        bin: archiveBinName,
+        version,
+        outDir,
+        checksumsPath,
+        manifestPath,
+        formulaPath,
+        artifacts: sortedArtifacts,
+      };
+    }
+
     console.log(
-      `Dry run: staged ${sortedArtifacts.length} release binary archive(s) for ${archiveBinName} ${version} in ${outDir}:\n` +
+      `Staged ${sortedArtifacts.length} release binary archive(s) for ${archiveBinName} ${version} in ${outDir}:\n` +
       `${artifactLines}\n` +
       `  Checksums: ${checksumsPath}` +
-      (formulaPath ? `\n  Homebrew formula: ${formulaPath}` : '') +
-      `\n  No version was bumped.`
+      (formulaPath ? `\n  Homebrew formula: ${formulaPath}` : '')
     );
+
+    if (tracksTargetVersion) {
+      target.version = version;
+      yamlTarget?.set('version', version);
+      if (deploymentProject) deploymentProject.isDirty = true;
+    }
+
     return {
-      dryRun: true,
+      dryRun: false,
       bin: archiveBinName,
       version,
       outDir,
@@ -633,29 +769,7 @@ export default async function deployToBinary({
       formulaPath,
       artifacts: sortedArtifacts,
     };
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
-
-  console.log(
-    `Staged ${sortedArtifacts.length} release binary archive(s) for ${archiveBinName} ${version} in ${outDir}:\n` +
-    `${artifactLines}\n` +
-    `  Checksums: ${checksumsPath}` +
-    (formulaPath ? `\n  Homebrew formula: ${formulaPath}` : '')
-  );
-
-  if (tracksTargetVersion) {
-    target.version = version;
-    yamlTarget?.set('version', version);
-    if (deploymentProject) deploymentProject.isDirty = true;
-  }
-
-  return {
-    dryRun: false,
-    bin: archiveBinName,
-    version,
-    outDir,
-    checksumsPath,
-    manifestPath,
-    formulaPath,
-    artifacts: sortedArtifacts,
-  };
 }

@@ -37,15 +37,175 @@ function runCargo(args, { cwd, env, streamStderr = false } = {}) {
     const child = spawn('cargo', args, {
       cwd,
       env: env ? { ...process.env, ...env } : process.env,
-      stdio: streamStderr ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
       windowsHide: true,
     });
     child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => { stderr += chunk; });
+    child.stderr?.on('data', (chunk) => {
+      stderr += chunk;
+      if (streamStderr) process.stderr.write(chunk);
+    });
     child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
     child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
   });
+}
+
+/**
+ * Return true for any dotfile/dotdir (`.env`, `.env.*`, `.fnet`, `.npmrc`, `.git`, `.workspace`, ...)
+ * or `*.fnet` config/secret file that must never be copied into a published crate.
+ */
+export function isBlockedSecretName(name) {
+  const lower = String(name || '').toLowerCase();
+  if (!lower) return true;
+  if (lower.startsWith('.')) return true;
+  if (lower.endsWith('.fnet')) return true;
+  return false;
+}
+
+/**
+ * Resolve `rawOutDir` and guarantee it stays strictly inside `<workspaceDir>/.out/` so
+ * `rmSync` on `outDir` can never delete the project root, `.workspace`, or `.workspace/.out` itself.
+ */
+export function resolveSafeOutDir(workspaceDir, rawOutDir, defaultSubdir, targetName, targetType) {
+  const outRoot = path.resolve(workspaceDir, '.out');
+  const candidate = rawOutDir !== undefined && rawOutDir !== null && String(rawOutDir).trim() !== ''
+    ? path.resolve(workspaceDir, String(rawOutDir).trim())
+    : path.join(outRoot, defaultSubdir);
+
+  const rel = path.relative(outRoot, candidate);
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(
+      `The target '${targetName}' (${targetType}) outDir ${JSON.stringify(rawOutDir)} must stay inside .workspace/.out/ ` +
+      `(for example ".out/${defaultSubdir}").`
+    );
+  }
+
+  // Refuse if `.out` or any existing ancestor inside `.out` is a symlink.
+  if (fs.existsSync(outRoot) && fs.lstatSync(outRoot).isSymbolicLink()) {
+    throw new Error(`The target '${targetName}' (${targetType}) refuses symlinked .workspace/.out directory.`);
+  }
+  let cur = outRoot;
+  for (const seg of rel.split(path.sep)) {
+    cur = path.join(cur, seg);
+    if (fs.existsSync(cur) && fs.lstatSync(cur).isSymbolicLink()) {
+      throw new Error(`The target '${targetName}' (${targetType}) refuses symlinked outDir component: ${cur}`);
+    }
+  }
+
+  return candidate;
+}
+
+/**
+ * Resolve a user-provided project-relative path (for `licenseFile`, `include`, `readme`),
+ * guaranteeing it stays strictly inside `projectRootDir` and contains NO symlinks anywhere
+ * along its path.
+ */
+function resolveContainedProjectPath(projectRootDir, rawRelPath, { targetName, fieldName, allowBlockedNames = false }) {
+  const rawStr = String(rawRelPath ?? '').trim();
+  if (!rawStr) {
+    throw new Error(`The target '${targetName}' (crates) has an empty ${fieldName} path.`);
+  }
+  if (path.isAbsolute(rawStr)) {
+    throw new Error(
+      `The target '${targetName}' (crates) refuses absolute ${fieldName} path ${JSON.stringify(rawRelPath)}: ` +
+      `must be a relative path inside the project root.`
+    );
+  }
+  const normalized = rawStr.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.length === 0 || segments.includes('..') || segments.includes('.')) {
+    throw new Error(
+      `The target '${targetName}' (crates) refuses ${fieldName} path ${JSON.stringify(rawRelPath)}: ` +
+      `must stay inside the project root.`
+    );
+  }
+  if (!allowBlockedNames && segments.some(isBlockedSecretName)) {
+    throw new Error(
+      `The target '${targetName}' (crates) refuses to include secret or dotfile path ${JSON.stringify(rawRelPath)} (${fieldName}).`
+    );
+  }
+
+  const rootResolved = path.resolve(projectRootDir);
+  const fullPath = path.resolve(rootResolved, normalized);
+  const rel = path.relative(rootResolved, fullPath);
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(
+      `The target '${targetName}' (crates) refuses ${fieldName} path ${JSON.stringify(rawRelPath)}: ` +
+      `escapes the project root.`
+    );
+  }
+  if (!fs.existsSync(fullPath)) {
+    throw new Error(`The target '${targetName}' (crates) ${fieldName} path was not found: ${normalized}`);
+  }
+
+  // Walk every component from project root to fullPath and refuse symlinks.
+  let cur = rootResolved;
+  for (const seg of rel.split(path.sep)) {
+    cur = path.join(cur, seg);
+    const st = fs.lstatSync(cur);
+    if (st.isSymbolicLink()) {
+      throw new Error(
+        `The target '${targetName}' (crates) refuses symlink in ${fieldName}: ${path.relative(rootResolved, cur)}`
+      );
+    }
+  }
+
+  // Double-check with realpath containment.
+  const realRoot = fs.realpathSync(rootResolved);
+  const realTarget = fs.realpathSync(fullPath);
+  const realRel = path.relative(realRoot, realTarget);
+  if (!realRel || realRel === '..' || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
+    throw new Error(
+      `The target '${targetName}' (crates) refuses ${fieldName} path ${JSON.stringify(rawRelPath)}: ` +
+      `resolves outside the project root.`
+    );
+  }
+
+  return { normalized: rel.split(path.sep).join('/'), fullPath };
+}
+
+/**
+ * Copy an included file or directory into `outDir`, walking directories safely:
+ * - Refuses symlinks anywhere inside the included tree.
+ * - Drops dotfiles (`.env*`, `.fnet`, `.npmrc`, `.git`, ...), `*.fnet`, `node_modules`, and `target`.
+ */
+function copyIncludedPathSafe(srcPath, destPath, { projectRootDir, targetName }) {
+  const st = fs.lstatSync(srcPath);
+  if (st.isSymbolicLink()) {
+    throw new Error(
+      `The target '${targetName}' (crates) refuses symlink inside params.include: ${path.relative(projectRootDir, srcPath)}`
+    );
+  }
+  if (st.isFile()) {
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.copyFileSync(srcPath, destPath);
+    return { isDir: false, copiedCount: 1 };
+  }
+  if (st.isDirectory()) {
+    fs.mkdirSync(destPath, { recursive: true });
+    let copiedCount = 0;
+    for (const entry of fs.readdirSync(srcPath, { withFileTypes: true })) {
+      const childSrc = path.join(srcPath, entry.name);
+      if (entry.isSymbolicLink()) {
+        throw new Error(
+          `The target '${targetName}' (crates) refuses symlink inside params.include: ${path.relative(projectRootDir, childSrc)}`
+        );
+      }
+      if (isBlockedSecretName(entry.name) || entry.name === 'node_modules' || entry.name === 'target') {
+        continue;
+      }
+      const childDest = path.join(destPath, entry.name);
+      if (entry.isDirectory()) {
+        copiedCount += copyIncludedPathSafe(childSrc, childDest, { projectRootDir, targetName }).copiedCount;
+      } else if (entry.isFile()) {
+        fs.copyFileSync(childSrc, childDest);
+        copiedCount += 1;
+      }
+    }
+    return { isDir: true, copiedCount };
+  }
+  return { isDir: false, copiedCount: 0 };
 }
 
 /**
@@ -99,7 +259,7 @@ export function resolveCrateVersion({ target, atom }) {
 }
 
 /**
- * Auto-detect a standard LICENSE file in the project root directory.
+ * Auto-detect a standard regular (non-symlink) LICENSE file in the project root directory.
  */
 export function findProjectLicenseFile(projectRootDir) {
   if (!projectRootDir || !fs.existsSync(projectRootDir)) return null;
@@ -111,7 +271,7 @@ export function findProjectLicenseFile(projectRootDir) {
   }
   const byLower = new Map();
   for (const entry of entries) {
-    if (entry.isFile()) {
+    if (entry.isFile() && !entry.isSymbolicLink()) {
       byLower.set(entry.name.toLowerCase(), entry.name);
     }
   }
@@ -127,7 +287,7 @@ export function findProjectLicenseFile(projectRootDir) {
  * Extract the `[dependencies]` section lines from `.workspace/Cargo.toml` when
  * `atom.rustDependencies` is not populated (e.g. direct deployer invocations in tests).
  */
-function readDependenciesFromCargoToml(cargoTomlPath) {
+export function readDependenciesFromCargoToml(cargoTomlPath) {
   if (!fs.existsSync(cargoTomlPath)) return [];
   const lines = fs.readFileSync(cargoTomlPath, 'utf8').split(/\r?\n/);
   const out = [];
@@ -146,8 +306,9 @@ function readDependenciesFromCargoToml(cargoTomlPath) {
 }
 
 /**
- * Guard against path/git dependencies that lack an explicit crates.io `version`,
- * which crates.io unconditionally refuses at publish time.
+ * Guard against crates.io-incompatible dependencies:
+ * - Wildcard versions (`*`), which crates.io rejects at upload.
+ * - `path` / `git` dependencies without an explicit crates.io `version`.
  */
 export function assertPublishableDependencies(depLines, targetName = 'crates') {
   for (const line of depLines) {
@@ -155,6 +316,14 @@ export function assertPublishableDependencies(depLines, targetName = 'crates') {
     if (eqIdx === -1) continue;
     const depName = line.slice(0, eqIdx).trim();
     const spec = line.slice(eqIdx + 1).trim();
+
+    if (spec === '"*"' || /\bversion\s*=\s*"\*"/.test(spec)) {
+      throw new Error(
+        `The target '${targetName}' (crates) cannot publish wildcard dependency '${depName} = "*"' to crates.io. ` +
+        `Pin an explicit version in fnode.yml dependencies.`
+      );
+    }
+
     const hasPathOrGit = /\b(path|git)\s*=/.test(spec);
     const hasVersion = /\bversion\s*=/.test(spec);
     if (hasPathOrGit && !hasVersion) {
@@ -167,23 +336,25 @@ export function assertPublishableDependencies(depLines, targetName = 'crates') {
 }
 
 /**
- * Copy only `.rs` source files from a submodule directory recursively, never copying
- * secrets/dotfiles (`.fnet`, `.env*`, `.git`, `.workspace`, `target`, `node_modules`).
+ * Copy only `.rs` source files from `srcDir` into `destDir`, skipping dotfiles, symlinks,
+ * `target`, `node_modules`, and optional excluded filenames at the root level.
  */
-function copyRustSubmodules(srcDir, destDir) {
+function copyRustTree(srcDir, destDir, { skipRootNames = new Set() } = {}) {
   fs.mkdirSync(destDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
     if (
+      entry.isSymbolicLink() ||
       entry.name.startsWith('.') ||
       entry.name === 'target' ||
-      entry.name === 'node_modules'
+      entry.name === 'node_modules' ||
+      skipRootNames.has(entry.name)
     ) {
       continue;
     }
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     if (entry.isDirectory()) {
-      copyRustSubmodules(srcPath, destPath);
+      copyRustTree(srcPath, destPath);
     } else if (entry.isFile() && entry.name.endsWith('.rs')) {
       fs.copyFileSync(srcPath, destPath);
     }
@@ -191,10 +362,55 @@ function copyRustSubmodules(srcDir, destDir) {
 }
 
 /**
+ * Stage the Rust Core source and its sibling submodules into `<outDir>/src/core/mod.rs`
+ * (and sibling `.rs` files/subdirectories beside it in `<outDir>/src/core/`).
+ *
+ * In `.workspace/src/lib.rs`, `#[path = "../../src/index.rs"] pub mod core;` resolves
+ * `mod helper;` inside `src/index.rs` relative to `src/` (i.e. `src/helper.rs` or
+ * `src/helper/mod.rs`). Staging the Core as `src/core/mod.rs` with sibling `.rs` files
+ * right beside it preserves Rust's module resolution identically for both `mod.rs` and
+ * non-`mod.rs` Cores.
+ */
+export function stageRustCoreSources(coreFilePath, destCoreDir) {
+  const coreDir = path.dirname(coreFilePath);
+  const coreBase = path.basename(coreFilePath);
+  const skipRootNames = new Set([coreBase]);
+  // If Core is e.g. `src/index.rs` and an unrelated `src/mod.rs` exists, don't let it overwrite `core/mod.rs`.
+  if (coreBase !== 'mod.rs') {
+    skipRootNames.add('mod.rs');
+  }
+  copyRustTree(coreDir, destCoreDir, { skipRootNames });
+  fs.copyFileSync(coreFilePath, path.join(destCoreDir, 'mod.rs'));
+}
+
+/**
+ * Rewrite `VERSION` (and `MCP_SERVER_VERSION` if present) and optional library crate identifier
+ * in staged `src/bin/cli.rs` so the compiled binary reports the exact published/release version.
+ */
+export function rewriteStagedCliSource(cliSource, { version, workspaceLibIdent, stagedLibIdent }) {
+  let out = cliSource;
+  if (stagedLibIdent && workspaceLibIdent && stagedLibIdent !== workspaceLibIdent) {
+    const identRe = new RegExp(`\\b${escapeRegExp(workspaceLibIdent)}::`, 'g');
+    out = out.replace(identRe, `${stagedLibIdent}::`);
+  }
+  if (version) {
+    out = out.replace(
+      /^const VERSION: &str = "(?:[^"\\]|\\.)*";/m,
+      `const VERSION: &str = ${JSON.stringify(version)};`
+    );
+    out = out.replace(
+      /^const MCP_SERVER_VERSION: &str = "(?:[^"\\]|\\.)*";/m,
+      `const MCP_SERVER_VERSION: &str = ${JSON.stringify(version)};`
+    );
+  }
+  return out;
+}
+
+/**
  * Locate the Rust Core source file either from `atom.coreFilePath` or by reading
  * the `#[path = "..."]` attribute from `.workspace/src/lib.rs`.
  */
-function resolveCoreFilePath(atom, workspaceDir) {
+export function resolveCoreFilePath(atom, workspaceDir) {
   if (atom?.coreFilePath && fs.existsSync(atom.coreFilePath)) {
     return atom.coreFilePath;
   }
@@ -214,24 +430,10 @@ function resolveCoreFilePath(atom, workspaceDir) {
 }
 
 /**
- * Validate a safe relative path for `params.include` (cannot escape the project root
- * or pull in `.fnet` / `.env` files).
- */
-function assertSafeIncludeRelPath(relPath, targetName) {
-  const normalized = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
-  if (!normalized || path.isAbsolute(normalized) || normalized.split('/').includes('..')) {
-    throw new Error(`The target '${targetName}' (crates) has invalid params.include path ${JSON.stringify(relPath)}: must be a relative path inside the project.`);
-  }
-  const segments = normalized.split('/');
-  if (segments.some(seg => seg === '.fnet' || seg === '.env' || seg.startsWith('.env.'))) {
-    throw new Error(`The target '${targetName}' (crates) refuses to include secret/config file ${JSON.stringify(relPath)} in a crates.io package.`);
-  }
-  return normalized;
-}
-
-/**
  * Check whether credentials are available for live `cargo publish`.
  * Precedence:
+ *   0. `params.credentials: 'cargo'` -> skip existence check and let Cargo's credential provider
+ *      (keychain, 1Password, cargo-credential-*, etc.) resolve the token.
  *   1. `.fnet/<config>.fnet` (`env.<TOKEN_VAR>`)
  *   2. `process.env[TOKEN_VAR]`
  *   3. Existence of `$CARGO_HOME/credentials.toml` (or `$CARGO_HOME/credentials`) — NEVER read!
@@ -244,6 +446,20 @@ export async function resolveCratesCredentials({ target, projectDir, tags, env =
   const tokenEnvVar = registry
     ? `CARGO_REGISTRIES_${registry.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_TOKEN`
     : 'CARGO_REGISTRY_TOKEN';
+
+  const credentialsMode = target?.params?.credentials;
+  if (credentialsMode !== undefined && credentialsMode !== null) {
+    const mode = String(credentialsMode).trim().toLowerCase();
+    if (mode === 'cargo') {
+      return { source: 'cargo-provider', tokenEnvVar, token: null, registry };
+    }
+    if (mode !== 'auto' && mode !== '') {
+      throw new Error(
+        `The target '${targetName}' (crates) has invalid params.credentials: ${JSON.stringify(credentialsMode)}. ` +
+        `Use 'auto' (default) or 'cargo' (delegate to Cargo's configured credential provider / keychain).`
+      );
+    }
+  }
 
   const configName = target?.config || 'crates';
   const cfg = (await fnetConfig({
@@ -275,14 +491,15 @@ export async function resolveCratesCredentials({ target, projectDir, tags, env =
   throw new Error(
     `The target '${targetName}' (crates) has no credentials for ${registry ? `registry '${registry}'` : 'crates.io'}. ` +
     `Provide ${tokenEnvVar} in .fnet/${configName}.fnet (under env:), set the ${tokenEnvVar} environment variable, ` +
-    `or sign in once with \`cargo login${registry ? ` --registry ${registry}` : ''}\` (writes ~/.cargo/credentials.toml). ` +
+    `sign in once with \`cargo login${registry ? ` --registry ${registry}` : ''}\` (writes ~/.cargo/credentials.toml), ` +
+    `or set params.credentials: cargo when using a Cargo credential provider (e.g. keychain). ` +
     `To verify packaging without credentials, set dryRun: true.`
   );
 }
 
 /**
- * Build a self-contained crate directory under `outDir` so `cargo package` / `cargo publish`
- * works cleanly without external `#[path = "../../..."]` references or stray project files.
+ * Build a self-contained crate directory under `.workspace/.out/<crateName>` so `cargo package` /
+ * `cargo publish` works cleanly without external `#[path = "../../..."]` references or stray project files.
  */
 export function stageCrate({
   atom,
@@ -323,11 +540,14 @@ export function stageCrate({
   const explicitLicenseFile = params.licenseFile || params['license-file'] || null;
   let detectedLicensePath = null;
   if (explicitLicenseFile) {
-    const resolved = path.resolve(projectRootDir, String(explicitLicenseFile));
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
-      throw new Error(`The target '${targetName}' (crates) licenseFile was not found: ${resolved}`);
+    const checked = resolveContainedProjectPath(projectRootDir, explicitLicenseFile, {
+      targetName,
+      fieldName: 'licenseFile',
+    });
+    if (!fs.lstatSync(checked.fullPath).isFile()) {
+      throw new Error(`The target '${targetName}' (crates) licenseFile must be a regular file: ${checked.normalized}`);
     }
-    detectedLicensePath = resolved;
+    detectedLicensePath = checked.fullPath;
   } else {
     detectedLicensePath = findProjectLicenseFile(projectRootDir);
   }
@@ -391,25 +611,48 @@ export function stageCrate({
     throw new Error(`The target '${targetName}' (crates) could not locate the Rust Core source file.`);
   }
 
+  // Validate outDir strictly inside .workspace/.out/ before touching filesystem
+  const outDir = resolveSafeOutDir(workspaceDir, params.outDir ?? params.out_dir, crateName, targetName, 'crates');
+
+  // Validate explicit params.include entries before wiping outDir
+  const resolvedIncludes = [];
+  if (Array.isArray(params.include)) {
+    for (const rawEntry of params.include) {
+      const checked = resolveContainedProjectPath(projectRootDir, rawEntry, {
+        targetName,
+        fieldName: 'params.include',
+      });
+      resolvedIncludes.push(checked);
+    }
+  }
+
+  // Validate README source (prefer generated .workspace/README.md; verify project-root readme is contained & non-symlink)
+  const wsReadme = path.join(workspaceDir, 'README.md');
+  let readmeSrc = null;
+  if (fs.existsSync(wsReadme) && !fs.lstatSync(wsReadme).isSymbolicLink() && fs.lstatSync(wsReadme).isFile()) {
+    readmeSrc = wsReadme;
+  } else {
+    const rootReadme = findProjectReadme(projectRootDir);
+    if (rootReadme) {
+      const rootReadmeRel = path.relative(path.resolve(projectRootDir), rootReadme);
+      const checkedReadme = resolveContainedProjectPath(projectRootDir, rootReadmeRel, {
+        targetName,
+        fieldName: 'readme',
+      });
+      if (fs.lstatSync(checkedReadme.fullPath).isFile()) {
+        readmeSrc = checkedReadme.fullPath;
+      }
+    }
+  }
+
   // Clean & create staged crate directory
-  const rawOutDir = params.outDir || params.out_dir || path.join('.out', crateName);
-  const outDir = path.resolve(workspaceDir, rawOutDir);
   if (fs.existsSync(outDir)) {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
   fs.mkdirSync(path.join(outDir, 'src'), { recursive: true });
 
-  // Copy Core source(s) inside staged src/
-  const coreBase = path.basename(coreFilePath);
-  if (coreBase === 'mod.rs') {
-    copyRustSubmodules(path.dirname(coreFilePath), path.join(outDir, 'src', 'core'));
-  } else {
-    fs.copyFileSync(coreFilePath, path.join(outDir, 'src', 'core.rs'));
-    const siblingDir = path.join(path.dirname(coreFilePath), path.basename(coreFilePath, '.rs'));
-    if (fs.existsSync(siblingDir) && fs.statSync(siblingDir).isDirectory()) {
-      copyRustSubmodules(siblingDir, path.join(outDir, 'src', 'core'));
-    }
-  }
+  // Stage Core + sibling submodules into src/core/mod.rs (+ sibling .rs files/dirs)
+  stageRustCoreSources(coreFilePath, path.join(outDir, 'src', 'core'));
 
   // Rewrite src/lib.rs so #[path = "../../..."] becomes local `pub mod core;`
   const wsLibRs = fs.readFileSync(wsLibRsPath, 'utf8');
@@ -432,11 +675,11 @@ export function stageCrate({
       : (params.bin && typeof params.bin === 'object' && typeof params.bin.name === 'string' && params.bin.name.trim())
         ? params.bin.name.trim()
         : (rust.binName || atom?.doc?.features?.cli?.bin || crateName);
-    let cliSource = fs.readFileSync(wsCliRsPath, 'utf8');
-    if (stagedLibIdent !== workspaceLibIdent) {
-      const identRe = new RegExp(`\\b${escapeRegExp(workspaceLibIdent)}::`, 'g');
-      cliSource = cliSource.replace(identRe, `${stagedLibIdent}::`);
-    }
+    const cliSource = rewriteStagedCliSource(fs.readFileSync(wsCliRsPath, 'utf8'), {
+      version,
+      workspaceLibIdent,
+      stagedLibIdent,
+    });
     fs.mkdirSync(path.join(outDir, 'src', 'bin'), { recursive: true });
     fs.writeFileSync(path.join(outDir, 'src', 'bin', 'cli.rs'), cliSource, 'utf8');
   }
@@ -444,12 +687,9 @@ export function stageCrate({
   // Allowlist of packaged files for Cargo.toml `include`
   const includeList = ['Cargo.toml', 'src/**'];
 
-  // Copy README.md (prefer built .workspace/README.md, fallback to project root readme)
-  const wsReadme = path.join(workspaceDir, 'README.md');
-  const rootReadme = findProjectReadme(projectRootDir);
-  const readmeSrc = fs.existsSync(wsReadme) ? wsReadme : rootReadme;
+  // Copy README.md when available
   let hasReadme = false;
-  if (readmeSrc && fs.existsSync(readmeSrc)) {
+  if (readmeSrc) {
     fs.copyFileSync(readmeSrc, path.join(outDir, 'README.md'));
     includeList.push('README.md');
     hasReadme = true;
@@ -463,19 +703,12 @@ export function stageCrate({
     includeList.push(licenseFileName);
   }
 
-  // Copy any explicit extra files listed in params.include
-  if (Array.isArray(params.include)) {
-    for (const rawEntry of params.include) {
-      const rel = assertSafeIncludeRelPath(rawEntry, targetName);
-      const srcPath = path.resolve(projectRootDir, rel);
-      if (!fs.existsSync(srcPath)) {
-        throw new Error(`The target '${targetName}' (crates) params.include entry does not exist: ${rel}`);
-      }
-      const destPath = path.join(outDir, rel);
-      fs.mkdirSync(path.dirname(destPath), { recursive: true });
-      fs.cpSync(srcPath, destPath, { recursive: true });
-      if (!includeList.includes(rel)) includeList.push(rel);
-    }
+  // Safely copy any explicit extra files/directories listed in params.include
+  for (const { normalized, fullPath } of resolvedIncludes) {
+    const destPath = path.join(outDir, normalized);
+    const { isDir } = copyIncludedPathSafe(fullPath, destPath, { projectRootDir, targetName });
+    const pattern = isDir ? `${normalized}/**` : normalized;
+    if (!includeList.includes(pattern)) includeList.push(pattern);
   }
 
   // Generate staged Cargo.toml

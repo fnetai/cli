@@ -10,6 +10,7 @@ import deployToCrates, {
   resolveCrateVersion,
   assertPublishableDependencies,
   resolveCratesCredentials,
+  resolveSafeOutDir,
   stageCrate,
 } from '../src/builder/deploy/crates/index.js';
 import deployToBinary, {
@@ -17,13 +18,15 @@ import deployToBinary, {
   resolveBinaryVersion,
   formatArchiveFilename,
   renderHomebrewFormula,
-  writeSingleFileZip,
+  summarizeCargoError,
+  createArchive,
 } from '../src/builder/deploy/binary/index.js';
 import { sha256 } from '../src/utils/fbin/compile.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
 const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
+const REAL_RUSTUP_HOME = process.env.RUSTUP_HOME || path.join(os.homedir(), '.rustup');
 
 const TMP_DIRS = [];
 function makeTempDir(prefix, files = {}) {
@@ -43,7 +46,6 @@ const SHARED_TARGET_DIR = makeTempDir('fnet-p5-cargo-target-');
 afterAll(() => {
   for (const dir of TMP_DIRS) {
     try {
-      // Restore permissions if any test locked a temp credentials file.
       const creds = path.join(dir, 'credentials.toml');
       if (fs.existsSync(creds)) fs.chmodSync(creds, 0o600);
     } catch {
@@ -77,9 +79,39 @@ pub fn default(input: Input) -> Result<Output, Box<dyn std::error::Error>> {
 }
 `;
 
+const SUBMODULE_CORE_RS = `mod helper;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+pub struct Input {
+    #[serde(default = "default_name")]
+    pub name: String,
+}
+
+fn default_name() -> String {
+    "world".to_string()
+}
+
+#[derive(Serialize)]
+pub struct Output {
+    pub message: String,
+}
+
+pub fn default(input: Input) -> Result<Output, Box<dyn std::error::Error>> {
+    Ok(Output {
+        message: helper::greet(&input.name),
+    })
+}
+`;
+
+const HELPER_RS = `pub fn greet(name: &str) -> String {
+    format!("Hello from helper, {name}!")
+}
+`;
+
 describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#253)', () => {
   test('assertTargetsCanRun enforces runtime compatibility for crates, binary, rust, and rust-warp', () => {
-    // Rust runtime accepts crates & binary, refuses legacy rust & rust-warp
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'crates' } }, { runtime: 'rust' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'binary' } }, { runtime: 'rust' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust' } }, { runtime: 'rust' }))
@@ -87,7 +119,6 @@ describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#25
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust-warp' } }, { runtime: 'rust' }))
       .toThrow(/type: crates.*type: binary/i);
 
-    // Non-rust runtimes refuse crates & binary
     for (const rt of ['bun', 'node', 'python', undefined]) {
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'crates' } }, { runtime: rt }))
         .toThrow(/can only publish a Rust node/i);
@@ -95,13 +126,11 @@ describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#25
         .toThrow(/supports Rust nodes/i);
     }
 
-    // JS runtimes accept rust-warp and deprecated rust alias
     for (const rt of ['bun', 'node', undefined]) {
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust-warp' } }, { runtime: rt })).not.toThrow();
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust' } }, { runtime: rt })).not.toThrow();
     }
 
-    // Disabled targets are always skipped
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'crates' } }, { runtime: 'bun' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'binary' } }, { runtime: 'python' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'rust' } }, { runtime: 'rust' })).not.toThrow();
@@ -190,7 +219,7 @@ describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#25
   });
 });
 
-describe('Phase 5: crates.io target unit tests (validation, staging, credentials)', () => {
+describe('Phase 5: crates.io target unit tests (validation, staging, leak guards, credentials)', () => {
   test('validateCrateName checks crates.io naming rules', () => {
     expect(validateCrateName('my-crate_1')).toBe('my-crate_1');
     expect(() => validateCrateName('123bad')).toThrow(/invalid crate name/i);
@@ -216,7 +245,9 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
     })).toThrow(/not a valid semver/i);
   });
 
-  test('assertPublishableDependencies refuses unversioned path/git deps', () => {
+  test('assertPublishableDependencies refuses wildcard (*) and unversioned path/git deps', () => {
+    expect(() => assertPublishableDependencies(['foo = "*"'])).toThrow(/wildcard dependency/i);
+    expect(() => assertPublishableDependencies(['foo = { version = "*", features = ["a"] }'])).toThrow(/wildcard dependency/i);
     expect(() => assertPublishableDependencies(['foo = { path = "../foo" }'])).toThrow(/path\/git dependencies/i);
     expect(() => assertPublishableDependencies(['bar = { git = "https://example.com/bar.git" }'])).toThrow(/path\/git dependencies/i);
     expect(() => assertPublishableDependencies([
@@ -225,13 +256,32 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
     ])).not.toThrow();
   });
 
-  test('stageCrate refuses missing license, rewrites #[path] and cli libIdent, and blocks secret includes', () => {
+  test('resolveSafeOutDir keeps outDir strictly inside .workspace/.out/', () => {
+    const ws = makeTempDir('fnet-outdir-ws-');
+    expect(resolveSafeOutDir(ws, undefined, 'my-crate', 'pub', 'crates')).toBe(path.join(ws, '.out', 'my-crate'));
+    expect(resolveSafeOutDir(ws, '.out/custom', 'my-crate', 'pub', 'crates')).toBe(path.join(ws, '.out', 'custom'));
+    expect(() => resolveSafeOutDir(ws, '..', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '.', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '.out', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '/tmp/evil-out', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '.out/../escape', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
+  });
+
+  test('stageCrate stages Core as src/core/mod.rs with siblings, rewrites cli.rs version & libIdent, and blocks leaks', () => {
+    const outsideDir = makeTempDir('fnet-outside-secret-', {
+      'outside-secret.txt': 'TOP_SECRET_OUTSIDE_DATA\n',
+    });
     const projectDir = makeTempDir('fnet-crates-stage-', {
-      'src/index.rs': SAMPLE_CORE_RS,
-      'src/index/helper.rs': 'pub fn helper() -> u32 { 42 }\n',
+      'src/index.rs': SUBMODULE_CORE_RS,
+      'src/helper.rs': HELPER_RS,
       'README.md': '# Sample\n',
+      'assets/data.txt': 'safe-asset\n',
+      'assets/.env': 'LEAK=1\n',
+      'assets/.npmrc': '//reg/:_authToken=leak\n',
+      'assets/.fnet/npm.fnet': 'env:\n  NPM_TOKEN: leak\n',
+      'assets/secret.fnet': 'secret: leak\n',
       '.workspace/src/lib.rs': '#[path = "../../src/index.rs"]\npub mod core;\npub use core::default;\n',
-      '.workspace/src/bin/cli.rs': 'use orig_node::CallError;\nfn main() { let _ = orig_node::call; }\n',
+      '.workspace/src/bin/cli.rs': 'use orig_node::CallError;\nconst VERSION: &str = "0.0.1";\nfn main() { let _ = orig_node::call; }\n',
       '.workspace/Cargo.toml': '[package]\nname = "orig-node"\nversion = "0.1.0"\n\n[dependencies]\nserde = { version = "1", features = ["derive"] }\n',
     });
     const wsDir = path.join(projectDir, '.workspace');
@@ -256,7 +306,22 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
       projectRootDir: projectDir,
     })).toThrow(/without a license/i);
 
-    // Block secret/config files in params.include
+    // licenseFile traversal & absolute path -> refused
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { licenseFile: '../outside-secret.txt' } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/must stay inside the project root/i);
+
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { licenseFile: path.join(outsideDir, 'outside-secret.txt') } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/refuses absolute licenseFile/i);
+
+    // Direct secret paths in params.include -> refused
     expect(() => stageCrate({
       atom,
       target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', include: ['.fnet/crates.fnet'] } },
@@ -266,12 +331,31 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
 
     expect(() => stageCrate({
       atom,
-      target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', include: ['.env'] } },
+      target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', include: ['assets/.env'] } },
       workspaceDir: wsDir,
       projectRootDir: projectDir,
     })).toThrow(/refuses to include secret/i);
 
-    // Auto-detect LICENSE file + custom params.name rewrites cli.rs libIdent + copies sibling submodule
+    // outDir escape -> refused
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', outDir: '..' } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/must stay inside \.workspace\/\.out/i);
+
+    // Symlink inside included directory -> refused
+    const symlinkPath = path.join(projectDir, 'assets', 'evil-link.txt');
+    fs.symlinkSync(path.join(outsideDir, 'outside-secret.txt'), symlinkPath);
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', include: ['assets'] } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/refuses symlink/i);
+    fs.unlinkSync(symlinkPath);
+
+    // Auto-detect LICENSE file + custom params.name + included assets dir (dotfiles & *.fnet dropped)
     fs.writeFileSync(path.join(projectDir, 'LICENSE'), 'MIT License\n', 'utf8');
     const staged = stageCrate({
       atom,
@@ -280,6 +364,7 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
         version: '0.1.0',
         params: {
           name: 'renamed-crate',
+          include: ['assets'],
           keywords: ['flownet', 'rust'],
           categories: ['command-line-utilities'],
         },
@@ -293,38 +378,70 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
     const stagedLib = fs.readFileSync(path.join(staged.outDir, 'src', 'lib.rs'), 'utf8');
     expect(stagedLib).not.toContain('#[path');
     expect(stagedLib).toContain('pub mod core;');
-    expect(fs.existsSync(path.join(staged.outDir, 'src', 'core.rs'))).toBe(true);
+    expect(fs.existsSync(path.join(staged.outDir, 'src', 'core', 'mod.rs'))).toBe(true);
     expect(fs.existsSync(path.join(staged.outDir, 'src', 'core', 'helper.rs'))).toBe(true);
     expect(fs.existsSync(path.join(staged.outDir, 'LICENSE'))).toBe(true);
     expect(fs.existsSync(path.join(staged.outDir, 'README.md'))).toBe(true);
 
+    // Included directory keeps safe files and drops .env, .npmrc, .fnet, *.fnet
+    expect(fs.existsSync(path.join(staged.outDir, 'assets', 'data.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(staged.outDir, 'assets', '.env'))).toBe(false);
+    expect(fs.existsSync(path.join(staged.outDir, 'assets', '.npmrc'))).toBe(false);
+    expect(fs.existsSync(path.join(staged.outDir, 'assets', '.fnet'))).toBe(false);
+    expect(fs.existsSync(path.join(staged.outDir, 'assets', 'secret.fnet'))).toBe(false);
+
+    // Staged cli.rs rewrites BOTH libIdent AND bumped VERSION
     const stagedCli = fs.readFileSync(path.join(staged.outDir, 'src', 'bin', 'cli.rs'), 'utf8');
     expect(stagedCli).toContain('use renamed_crate::CallError;');
     expect(stagedCli).toContain('renamed_crate::call');
+    expect(stagedCli).toContain('const VERSION: &str = "0.1.1";');
     expect(stagedCli).not.toContain('orig_node::');
 
     const stagedCargo = fs.readFileSync(path.join(staged.outDir, 'Cargo.toml'), 'utf8');
     expect(stagedCargo).toContain('name = "renamed-crate"');
     expect(stagedCargo).toContain('license-file = "LICENSE"');
     expect(stagedCargo).toContain('readme = "README.md"');
-    expect(stagedCargo).toContain('include = ["Cargo.toml", "src/**", "README.md", "LICENSE"]');
+    expect(stagedCargo).toContain('include = ["Cargo.toml", "src/**", "README.md", "LICENSE", "assets/**"]');
   });
 
-  test('resolveCratesCredentials uses temp HOME/CARGO_HOME and checks credentials.toml existence without reading it', async () => {
+  test('resolveCratesCredentials checks temp HOME/CARGO_HOME, mode-000 credentials.toml, and params.credentials: cargo', async () => {
     const tempHome = makeTempDir('fnet-creds-home-');
     const tempCargoHome = makeTempDir('fnet-creds-cargo-');
     const projectDir = makeTempDir('fnet-creds-proj-');
 
-    // 1. Nothing configured -> clear error naming all three credential locations
+    // 1. Nothing configured -> clear error naming all credential locations + params.credentials: cargo
     await expect(resolveCratesCredentials({
       target: { name: 'pub', params: {} },
       projectDir,
       tags: [],
       env: { CARGO_HOME: tempCargoHome },
       homeDir: tempHome,
-    })).rejects.toThrow(/CARGO_REGISTRY_TOKEN.*\.fnet\/crates\.fnet.*cargo login/i);
+    })).rejects.toThrow(/CARGO_REGISTRY_TOKEN.*\.fnet\/crates\.fnet.*cargo login.*params\.credentials: cargo/i);
 
-    // 2. Existence-only check on credentials.toml: chmod 000 proves it is never opened/read
+    // 2. Opt-in params.credentials: 'cargo' skips existence check for keychain/credential providers
+    const byProvider = await resolveCratesCredentials({
+      target: { name: 'pub', params: { credentials: 'cargo' } },
+      projectDir,
+      tags: [],
+      env: { CARGO_HOME: tempCargoHome },
+      homeDir: tempHome,
+    });
+    expect(byProvider).toEqual({
+      source: 'cargo-provider',
+      tokenEnvVar: 'CARGO_REGISTRY_TOKEN',
+      token: null,
+      registry: null,
+    });
+
+    await expect(resolveCratesCredentials({
+      target: { name: 'pub', params: { credentials: 'bogus' } },
+      projectDir,
+      tags: [],
+      env: { CARGO_HOME: tempCargoHome },
+      homeDir: tempHome,
+    })).rejects.toThrow(/invalid params\.credentials/i);
+
+    // 3. Existence-only check on credentials.toml: chmod 000 proves it is never opened/read
     const credsFile = path.join(tempCargoHome, 'credentials.toml');
     fs.writeFileSync(credsFile, 'do-not-read\n', 'utf8');
     if (process.platform !== 'win32') fs.chmodSync(credsFile, 0o000);
@@ -342,7 +459,7 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
       registry: null,
     });
 
-    // 3. Env var takes precedence over credentials.toml
+    // 4. Env var takes precedence over credentials.toml
     const byEnv = await resolveCratesCredentials({
       target: { name: 'pub', params: {} },
       projectDir,
@@ -353,7 +470,7 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
     expect(byEnv.source).toBe('env');
     expect(byEnv.token).toBe('fake-env-token');
 
-    // 4. .fnet/crates.fnet takes precedence over env var
+    // 5. .fnet/crates.fnet takes precedence over env var
     fs.mkdirSync(path.join(projectDir, '.fnet'), { recursive: true });
     fs.writeFileSync(path.join(projectDir, '.fnet', 'crates.fnet'), 'env:\n  CARGO_REGISTRY_TOKEN: fake-file-token\n', 'utf8');
     const byConfig = await resolveCratesCredentials({
@@ -366,7 +483,7 @@ describe('Phase 5: crates.io target unit tests (validation, staging, credentials
     expect(byConfig.source).toBe('config');
     expect(byConfig.token).toBe('fake-file-token');
 
-    // 5. Custom registry uses CARGO_REGISTRIES_<UPPER>_TOKEN
+    // 6. Custom registry uses CARGO_REGISTRIES_<UPPER>_TOKEN
     const byReg = await resolveCratesCredentials({
       target: { name: 'pub', params: { registry: 'my-reg' } },
       projectDir,
@@ -424,11 +541,11 @@ describe('Phase 5: binary release target unit tests', () => {
     })).toEqual({ version: '0.5.0', tracksTargetVersion: false });
   });
 
-  test('renderHomebrewFormula emits fnetai/homebrew-tap style formula with exact sha256s', () => {
+  test('renderHomebrewFormula emits fnetai/homebrew-tap style formula and escapes Ruby #{ interpolation', () => {
     const formula = renderHomebrewFormula({
       binName: 'my-tool',
       version: '0.2.1',
-      description: 'My Rust tool',
+      description: 'Safe #{system("id")} #$global #@ivar',
       homepage: 'https://example.com/my-tool',
       license: 'MIT',
       baseUrl: 'https://github.com/acme/my-tool/releases/download/v0.2.1',
@@ -438,6 +555,7 @@ describe('Phase 5: binary release target unit tests', () => {
       ],
     });
     expect(formula).toContain('class MyTool < Formula');
+    expect(formula).toContain('desc "Safe \\#{system(\\"id\\")} \\#$global \\#@ivar"');
     expect(formula).toContain('url "https://github.com/acme/my-tool/releases/download/v0.2.1/my-tool-darwin-arm64.tar.gz"');
     expect(formula).toContain('sha256 "aaa111"');
     expect(formula).toContain('url "https://github.com/acme/my-tool/releases/download/v0.2.1/my-tool-linux-x64.tar.gz"');
@@ -445,23 +563,46 @@ describe('Phase 5: binary release target unit tests', () => {
     expect(formula).toContain('bin.install "my-tool"');
   });
 
-  test('deployToBinary refuses cli: false', async () => {
+  test('summarizeCargoError surfaces compiler diagnostics without dumping JSON artifact lines', () => {
+    const jsonStream = [
+      JSON.stringify({ reason: 'compiler-artifact', target: { name: 'serde' } }),
+      JSON.stringify({ reason: 'compiler-message', message: { level: 'error', rendered: 'error[E0463]: can\'t find crate for `core`' } }),
+    ].join('\n');
+    const fromJson = summarizeCargoError('', jsonStream);
+    expect(fromJson).toContain("can't find crate for `core`");
+    expect(fromJson).not.toContain('compiler-artifact');
+
+    const fromStderr = summarizeCargoError('error: linker `cc` not found\n', jsonStream);
+    expect(fromStderr).toBe('error: linker `cc` not found');
+  });
+
+  test('deployToBinary refuses cli: false and outDir escapes', async () => {
     await expect(deployToBinary({
       atom: { doc: { name: 'no-cli', features: { runtime: { type: 'rust' }, cli: { enabled: false } } } },
       target: { name: 'rel', type: 'binary', enabled: true, dryRun: true },
       projectDir: '/tmp',
     })).rejects.toThrow(/requires a CLI binary/i);
+
+    const ws = makeTempDir('fnet-bin-outdir-');
+    await expect(deployToBinary({
+      atom: { doc: { name: 'ok-cli', features: { runtime: { type: 'rust' }, cli: { enabled: true } } } },
+      target: { name: 'rel', type: 'binary', enabled: true, dryRun: true, params: { outDir: '..' } },
+      projectDir: ws,
+    })).rejects.toThrow(/must stay inside \.workspace\/\.out/i);
   });
 
-  test('writeSingleFileZip produces a valid DEFLATE .zip archive', () => {
+  test('createArchive creates a real .zip archive using zip or bsdtar', async () => {
+    const hasZip = spawnSync('zip', ['-v'], { stdio: 'ignore' }).status === 0;
+    const hasTar = spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout?.includes('bsdtar');
+    if (!hasZip && !hasTar) return;
+
     const dir = makeTempDir('fnet-zip-test-', {
       'tool.exe': 'MZ-fake-windows-binary-payload-1234567890',
     });
     const zipPath = path.join(dir, 'tool-windows-x64.zip');
-    writeSingleFileZip(path.join(dir, 'tool.exe'), 'tool.exe', zipPath);
+    await createArchive({ stageDir: dir, entryName: 'tool.exe', archivePath: zipPath, isZip: true });
     expect(fs.existsSync(zipPath)).toBe(true);
 
-    // Verify ZIP magic header & unzip round-trip when unzip is available
     const bytes = fs.readFileSync(zipPath);
     expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
     const hasUnzip = spawnSync('unzip', ['-v'], { stdio: 'ignore' }).status === 0;
@@ -474,19 +615,26 @@ describe('Phase 5: binary release target unit tests', () => {
 });
 
 describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
-  test('fnode deploy type: crates dryRun verifies .crate with cargo package --list and excludes .fnet and .env', () => {
+  test('fnode deploy type: crates dryRun builds Core with submodules, isolates HOME/CARGO_HOME, and blocks .fnet/.env/.npmrc leaks', () => {
     if (!HAS_CARGO) return;
 
+    const tempHome = makeTempDir('fnet-e2e-crates-home-');
+    const tempCargoHome = makeTempDir('fnet-e2e-crates-cargo-');
     const dir = makeTempDir('fnet-e2e-crates-', {
       '.gitignore': '.workspace/\n.env\n.fnet/\n',
       '.env': 'SUPER_SECRET_KEY=do_not_leak_this_value\n',
       '.fnet/x.fnet': 'env:\n  CARGO_REGISTRY_TOKEN: fake-do-not-package\n',
+      'assets/info.txt': 'included-safe-asset\n',
+      'assets/.env': 'ASSET_SECRET=do_not_leak\n',
+      'assets/.fnet/npm.fnet': 'env:\n  NPM_TOKEN: do_not_leak\n',
+      'assets/.npmrc': '//registry.npmjs.org/:_authToken=do_not_leak\n',
+      'assets/extra.fnet': 'secret: do_not_leak\n',
       'LICENSE': 'MIT License\n',
       'README.md': '# Sample Crates Node\n',
       'fnode.yml': [
         'name: "@acme/sample-crate"',
         'version: "0.9.0"',
-        'description: "End-to-end crates.io dry-run test node"',
+        'description: "End-to-end crates.io dry-run test node with submodules"',
         'license: MIT',
         'features:',
         '  runtime:',
@@ -495,7 +643,8 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
         '    enabled: true',
         '    bin: sample-cli',
       ].join('\n') + '\n',
-      'src/index.rs': SAMPLE_CORE_RS,
+      'src/index.rs': SUBMODULE_CORE_RS,
+      'src/helper.rs': HELPER_RS,
       'fnet/targets.yaml': [
         'crates_pub:',
         '  type: crates',
@@ -504,38 +653,45 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
         '  version: "0.1.0"',
         '  params:',
         '    name: "fnet-e2e-sample-crate"',
+        '    include: [assets]',
         '    keywords: [flownet, sample]',
       ].join('\n') + '\n',
     });
 
-    // Put the fixture inside a git repo whose .gitignore ignores .workspace/, .env, .fnet/
     spawnSync('git', ['init', '-q'], { cwd: dir });
+
+    const isolatedEnv = {
+      ...process.env,
+      HOME: tempHome,
+      CARGO_HOME: tempCargoHome,
+      RUSTUP_HOME: REAL_RUSTUP_HOME,
+      CARGO_TARGET_DIR: SHARED_TARGET_DIR,
+      RUSTFLAGS: '-Dwarnings',
+    };
+    delete isolatedEnv.CARGO_REGISTRY_TOKEN;
 
     const r = spawnSync(process.execPath, [FNODE_CLI, 'deploy'], {
       cwd: dir,
       encoding: 'utf8',
       timeout: 240_000,
-      env: {
-        ...process.env,
-        CARGO_TARGET_DIR: SHARED_TARGET_DIR,
-        RUSTFLAGS: '-Dwarnings',
-      },
+      env: isolatedEnv,
     });
     if (r.status !== 0) {
       throw new Error(`fnode deploy (crates dryRun) failed (${r.status}):\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
     }
 
-    // Dry-run summary prints packaged files from `cargo package --list`
     expect(r.stdout).toContain('Dry run: crate fnet-e2e-sample-crate 0.1.1 verified');
     expect(r.stdout).toContain('Packaged files');
     expect(r.stdout).toContain('Cargo.toml');
     expect(r.stdout).toContain('src/lib.rs');
-    expect(r.stdout).toContain('src/core.rs');
+    expect(r.stdout).toContain('src/core/mod.rs');
+    expect(r.stdout).toContain('src/core/helper.rs');
     expect(r.stdout).toContain('src/bin/cli.rs');
+    expect(r.stdout).toContain('assets/info.txt');
     expect(r.stdout).not.toContain('.fnet');
     expect(r.stdout).not.toContain('.env');
+    expect(r.stdout).not.toContain('.npmrc');
 
-    // Inspect the actual .crate archive contents
     const crateFile = path.join(dir, '.workspace', '.out', 'fnet-e2e-sample-crate', 'fnet-e2e-sample-crate-0.1.1.crate');
     expect(fs.existsSync(crateFile)).toBe(true);
     const tarList = spawnSync('tar', ['-tzf', crateFile], { encoding: 'utf8' });
@@ -543,13 +699,18 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     const entries = tarList.stdout.split(/\r?\n/).filter(Boolean);
     expect(entries.some(e => e.endsWith('/Cargo.toml'))).toBe(true);
     expect(entries.some(e => e.endsWith('/src/lib.rs'))).toBe(true);
-    expect(entries.some(e => e.endsWith('/src/core.rs'))).toBe(true);
+    expect(entries.some(e => e.endsWith('/src/core/mod.rs'))).toBe(true);
+    expect(entries.some(e => e.endsWith('/src/core/helper.rs'))).toBe(true);
     expect(entries.some(e => e.endsWith('/src/bin/cli.rs'))).toBe(true);
     expect(entries.some(e => e.endsWith('/README.md'))).toBe(true);
     expect(entries.some(e => e.endsWith('/LICENSE'))).toBe(true);
-    // Neither .fnet/x.fnet nor .env may ever reach the .crate archive
+    expect(entries.some(e => e.endsWith('/assets/info.txt'))).toBe(true);
+
+    // No secret/dotfile from root OR included directory may ever reach the .crate archive
     expect(entries.some(e => e.includes('.fnet'))).toBe(false);
     expect(entries.some(e => e.includes('.env'))).toBe(false);
+    expect(entries.some(e => e.includes('.npmrc'))).toBe(false);
+    expect(entries.some(e => e.endsWith('.fnet'))).toBe(false);
     expect(entries.some(e => e.includes('package.json'))).toBe(false);
 
     // dryRun must NOT bump targets.yaml or touch root fnode.yml version
@@ -582,7 +743,6 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
       ].join('\n') + '\n',
     });
 
-    // First build with real CARGO_HOME so crates are cached, then test credentials guard in deployToCrates directly
     const buildRes = spawnSync(process.execPath, [FNODE_CLI, 'build'], {
       cwd: dir,
       encoding: 'utf8',
@@ -591,7 +751,6 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     });
     expect(buildRes.status).toBe(0);
 
-    // Now invoke deployToCrates with isolated empty HOME + CARGO_HOME and no CARGO_REGISTRY_TOKEN
     const origHome = process.env.HOME;
     const origCargoHome = process.env.CARGO_HOME;
     const origToken = process.env.CARGO_REGISTRY_TOKEN;
@@ -620,7 +779,7 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     }
   }, 180_000);
 
-  test('fnode deploy type: binary stages host archive, checksums.txt, manifest.json, and Homebrew formula, and archive binary runs', async () => {
+  test('fnode deploy type: binary stages archive whose --version matches bumped target version, and leaves no partial outDir on cross-target failure', async () => {
     if (!HAS_CARGO) return;
 
     const dir = makeTempDir('fnet-e2e-binary-', {
@@ -636,7 +795,8 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
         '    enabled: true',
         '    bin: hello-tool',
       ].join('\n') + '\n',
-      'src/index.rs': SAMPLE_CORE_RS,
+      'src/index.rs': SUBMODULE_CORE_RS,
+      'src/helper.rs': HELPER_RS,
       'fnet/targets.yaml': [
         'bin_rel:',
         '  type: binary',
@@ -681,12 +841,10 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     expect(manifest.artifacts).toHaveLength(1);
 
     const art = manifest.artifacts[0];
-    // Default release-binaries.yml naming: no version in filename
     expect(art.archive).toBe(`hello-tool-${art.target}${process.platform === 'win32' ? '.zip' : '.tar.gz'}`);
     const archivePath = path.join(outDir, art.archive);
     expect(fs.existsSync(archivePath)).toBe(true);
 
-    // SHA-256 matches across actual file, manifest.json, checksums.txt, and Homebrew formula
     const realHash = await sha256(archivePath);
     expect(art.sha256).toBe(realHash);
     expect(fs.readFileSync(checksumsPath, 'utf8').trim()).toBe(`${realHash}  ${art.archive}`);
@@ -695,22 +853,56 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
       expect(formula).toContain(`sha256 "${realHash}"`);
       expect(formula).toContain(`url "https://github.com/acme/hello-tool/releases/download/v0.1.1/${art.archive}"`);
 
-      // Extract archive and run the packaged binary!
       const extractDir = makeTempDir('fnet-bin-extract-');
       const untar = spawnSync('tar', ['-xzf', archivePath, '-C', extractDir], { encoding: 'utf8' });
       expect(untar.status).toBe(0);
       const binExec = path.join(extractDir, 'hello-tool');
       expect(fs.existsSync(binExec)).toBe(true);
+
+      // Packaged binary runs AND its --version agrees with archive/manifest/formula (0.1.1, not root 0.7.0)
+      const verRes = spawnSync(binExec, ['--version'], { encoding: 'utf8' });
+      expect(verRes.status).toBe(0);
+      expect(verRes.stdout.trim()).toContain('0.1.1');
+      expect(verRes.stdout.trim()).not.toContain('0.7.0');
+
       const runBin = spawnSync(binExec, ['--name', 'Ada', '--stdout-format', 'json'], { encoding: 'utf8' });
       expect(runBin.status).toBe(0);
-      expect(JSON.parse(runBin.stdout.trim())).toEqual({ message: 'Hello, Ada!' });
+      expect(JSON.parse(runBin.stdout.trim())).toEqual({ message: 'Hello from helper, Ada!' });
     }
 
     // dryRun must NOT bump targets.yaml or root fnode.yml version
     expect(fs.readFileSync(path.join(dir, 'fnet', 'targets.yaml'), 'utf8')).toContain('version: "0.1.0"');
     expect(fs.readFileSync(path.join(dir, 'fnode.yml'), 'utf8')).toContain('version: "0.7.0"');
 
-    // Now test live binary deploy with versionInFilename: true -> bumps targets.yaml to 0.1.1, leaves fnode.yml at 0.7.0
+    // Cross-target failure: concise error (no raw JSON dump), includes rustup hint, and does NOT create partial outDir
+    const failOutDir = path.join(dir, '.workspace', '.out', 'cross-fail');
+    fs.writeFileSync(
+      path.join(dir, 'fnet', 'targets.yaml'),
+      [
+        'bin_rel:',
+        '  type: binary',
+        '  enabled: true',
+        '  dryRun: true',
+        '  version: "0.1.0"',
+        '  params:',
+        '    outDir: ".out/cross-fail"',
+        '    targets: [auto, sparc64-unknown-linux-gnu]',
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    const failRes = spawnSync(process.execPath, [FNODE_CLI, 'deploy'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 240_000,
+      env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
+    });
+    expect(failRes.status).not.toBe(0);
+    const failCombined = failRes.stderr + failRes.stdout;
+    expect(failCombined).toContain('rustup target add sparc64-unknown-linux-gnu');
+    expect(failCombined).not.toContain('"reason":"compiler-artifact"');
+    expect(fs.existsSync(failOutDir)).toBe(false);
+
+    // Live binary deploy with versionInFilename: true -> bumps targets.yaml to 0.1.1, leaves fnode.yml at 0.7.0
     fs.writeFileSync(
       path.join(dir, 'fnet', 'targets.yaml'),
       [

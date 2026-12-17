@@ -401,27 +401,35 @@ designed again, as templates and agents together; until then the older ones stay
   `python` nodes up front before any target runs.
 - **`type: crates`** publishes a Rust node (`features.runtime.type: rust`) to crates.io (or a
   custom Cargo `params.registry`). It stages a self-contained crate under
-  `.workspace/.out/<crateName>/` (copying the Core source inside `src/`, stripping external
-  `#[path = "../../..."]`, copying `README.md` and `LICENSE*`, and writing an explicit `include`
-  allowlist so `.fnet/` and `.env` can never enter the `.crate` archive). It requires a license
-  (`license:` SPDX expression or a project `LICENSE*` file; never invents `MIT`). With
-  `dryRun: true`, it runs `cargo package --list --allow-dirty` (printing every packaged file)
-  and `cargo publish --dry-run --allow-dirty` with no credentials required and without raising
-  `version:` in `targets.yaml`. On live publish, credentials come from `.fnet/<config>.fnet`
-  (default `.fnet/crates.fnet`, `env.CARGO_REGISTRY_TOKEN`), the `CARGO_REGISTRY_TOKEN`
-  environment variable (or `CARGO_REGISTRIES_<NAME>_TOKEN` for custom registries), or existing
-  `$CARGO_HOME/credentials.toml` (`cargo login`). Version follows `npm`/`atom`/`pypi`: if
+  `.workspace/.out/<crateName>/` (any `params.outDir` must stay inside `.workspace/.out/`),
+  staging the Core as `src/core/mod.rs` with sibling `.rs` files/subdirectories beside it,
+  stripping external `#[path = "../../..."]`, copying `README.md` and `LICENSE*`, and writing
+  an explicit `include` allowlist. `licenseFile`, `readme`, and `params.include` must stay
+  inside the project root, symlinks are refused, and directory walks drop dotfiles and `*.fnet`
+  files so secrets never enter the `.crate` archive. It requires a license (`license:` SPDX
+  expression or a project `LICENSE*` file; never invents `MIT`) and refuses wildcard (`*`) or
+  unversioned `path`/`git` dependencies up front. With `dryRun: true`, it runs `cargo package
+  --list --allow-dirty` (printing every packaged file) and `cargo publish --dry-run
+  --allow-dirty` with no credentials required and without raising `version:` in `targets.yaml`.
+  On live publish, credentials come from `.fnet/<config>.fnet` (default `.fnet/crates.fnet`,
+  `env.CARGO_REGISTRY_TOKEN`), the `CARGO_REGISTRY_TOKEN` environment variable (or
+  `CARGO_REGISTRIES_<NAME>_TOKEN` for custom registries), existing `$CARGO_HOME/credentials.toml`
+  (`cargo login`, checked by existence only), or Cargo's configured credential provider
+  (keychain) when `params.credentials: cargo` is set. Version follows `npm`/`atom`/`pypi`: if
   `target.version` is set it is patch-bumped and persisted on live publish; if omitted the
   project's `cargo::version` / `version` is used verbatim without touching `fnode.yml`.
 - **`type: binary`** compiles and stages release binaries for a Rust node (`features.runtime.type:
-  rust`, `features.cli.enabled !== false`) into `.workspace/.out/<bin>-binary/` (or
-  `params.outDir`). Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`, `darwin-x64`,
-  `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`,
+  rust`, `features.cli.enabled !== false`) into `.workspace/.out/<bin>-binary/` (any
+  `params.outDir` must stay inside `.workspace/.out/`). Builds from a temporary staged crate
+  carrying the bumped target version so `--version`, archive name, `manifest.json`, and
+  `Formula/<bin>.rb` all agree. Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`,
+  `darwin-x64`, `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`,
   `windows-arm64`) and standard Rust target triples. Archives default to Flownet's
-  `release-binaries.yml` naming (`<bin>-<os>-<arch>[-musl].tar.gz` on Unix, `.zip` on Windows;
-  set `params.versionInFilename: true` for `<bin>-v<version>-...`) alongside `checksums.txt`,
-  `manifest.json`, and an optional `Formula/<bin>.rb` (`params.homebrew`). Local/CI staging
-  only (no network upload); `dryRun: true` skips bumping `version:` in `targets.yaml`.
+  `release-binaries.yml` naming (`<bin>-<os>-<arch>[-musl].tar.gz` on Unix, `.zip` via `zip` or
+  bsdtar `tar -a` on Windows; set `params.versionInFilename: true` for `<bin>-v<version>-...`)
+  alongside `checksums.txt`, `manifest.json`, and an optional `Formula/<bin>.rb`
+  (`params.homebrew`). Local/CI staging only (no network upload, no partial `outDir` on failure);
+  `dryRun: true` skips bumping `version:` in `targets.yaml`.
 - **`type: pypi`** packages a Python node (`src/default`) for PyPI; with `dryRun: true`, it
   stages `.workspace/.out/<name>` (`setup.py`, `pyproject.toml`, `<package_name>/`) without
   running `twine upload` or raising `version:` in `targets.yaml`.

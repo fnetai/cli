@@ -403,13 +403,14 @@ crates_pub:
     # registry: my-registry  # optional alternate Cargo registry
 ```
 
-- **Self-contained crate staging:** `.workspace/src/lib.rs` points outside the workspace (`#[path = "../../src/index.rs"]`), which `cargo package` rejects. `type: crates` stages a self-contained crate under `.workspace/.out/<crateName>/` with `src/core.rs` (plus any sibling submodule directory), rewritten `pub mod core;` in `src/lib.rs`, `src/bin/cli.rs` (rewriting crate identifiers if `params.name` differs), `README.md`, `LICENSE*`, and an explicit `include` allowlist in `Cargo.toml` so `.fnet/` and `.env` can never reach the `.crate` archive.
-- **Required metadata:** crates.io requires a non-empty `description` and either an SPDX `license` (`fnode.yml` / `params.license`) or a `LICENSE*` file (`params.licenseFile` or auto-detected in the project root). Flownet refuses upfront if no license is found and never assumes `MIT`. Unversioned `path`/`git` dependencies are also refused upfront.
+- **Self-contained crate staging:** `.workspace/src/lib.rs` points outside the workspace (`#[path = "../../src/index.rs"]`), which `cargo package` rejects. `type: crates` stages a self-contained crate under `.workspace/.out/<crateName>/` (any custom `params.outDir` must also stay inside `.workspace/.out/`) with the Core staged at `src/core/mod.rs` and its sibling `.rs` files and subdirectories copied beside it in `src/core/`, rewritten `pub mod core;` in `src/lib.rs`, `src/bin/cli.rs` (rewriting `VERSION` and crate identifiers when `params.name` differs), `README.md`, `LICENSE*`, and an explicit `include` allowlist in `Cargo.toml`. `licenseFile`, `readme`, and `params.include` must stay inside the project root, symlinks are refused, and directory walks drop dotfiles (`.env*`, `.fnet`, `.npmrc`, etc.), `*.fnet`, `node_modules`, and `target` so secrets can never enter the `.crate` archive.
+- **Required metadata:** crates.io requires a non-empty `description` and either an SPDX `license` (`fnode.yml` / `params.license`) or a `LICENSE*` file (`params.licenseFile` or auto-detected in the project root). Flownet refuses upfront if no license is found and never assumes `MIT`. Wildcard (`*`) and unversioned `path`/`git` dependencies are also refused upfront.
 - **`dryRun: true`:** runs `cargo package --list --allow-dirty` (printing the full file list in the summary) and `cargo publish --dry-run --allow-dirty`, writing the verified `<crateName>-<version>.crate` into `.workspace/.out/<crateName>/`. Requires no crates.io token and never bumps `version:`.
 - **Where the token goes (live publish):** resolved in order without prompting or printing values:
-  1. `.fnet/<config>.fnet` (default `.fnet/crates.fnet`) with `env: { CARGO_REGISTRY_TOKEN: "..." }` (or `CARGO_REGISTRIES_<UPPER>_TOKEN` when `params.registry` is set).
-  2. Environment variable `CARGO_REGISTRY_TOKEN` (or `CARGO_REGISTRIES_<UPPER>_TOKEN`).
-  3. Standard Cargo credentials (`$CARGO_HOME/credentials.toml`, written by `cargo login`; Flownet checks only whether the file exists and never reads it).
+  1. `params.credentials: cargo` — opt-in mode that skips the local credential check and delegates directly to Cargo's configured credential provider (e.g. macOS Keychain, 1Password, `cargo-credential-*`).
+  2. `.fnet/<config>.fnet` (default `.fnet/crates.fnet`) with `env: { CARGO_REGISTRY_TOKEN: "..." }` (or `CARGO_REGISTRIES_<UPPER>_TOKEN` when `params.registry` is set).
+  3. Environment variable `CARGO_REGISTRY_TOKEN` (or `CARGO_REGISTRIES_<UPPER>_TOKEN`).
+  4. Standard Cargo credentials (`$CARGO_HOME/credentials.toml`, written by `cargo login`; Flownet checks only whether the file exists and never reads it).
 - **Versioning:** matches `npm`/`atom`/`pypi` — if `target.version` is set, live publish patch-bumps and persists it in `targets.yaml`; if omitted, `cargo::version` / `version` in `fnode.yml` is used verbatim and root `fnode.yml` `version:` is never modified.
 
 ### Staging native release binaries (`type: binary`)
@@ -423,13 +424,13 @@ bin_release:
   params:
     targets: [auto]                # or darwin-arm64, linux-x64, linux-x64-musl, windows-x64, or Rust triples
     # versionInFilename: true      # opt-in: <bin>-v<version>-<os>-<arch>.tar.gz
-    # outDir: ./dist-release       # optional; defaults to .workspace/.out/<bin>-binary
+    # outDir: .out/my-release      # optional; must stay inside .workspace/.out/
     # homebrew:
     #   baseUrl: "https://github.com/OWNER/REPO/releases/download/v0.1.1"
 ```
 
-- Compiles `--release` (or `params.profile`) for each requested target using Cargo's JSON artifact output, verifies/ad-hoc signs macOS binaries on Apple Silicon hosts, and stages archives into `.workspace/.out/<bin>-binary/` (local/CI staging only; no network upload).
-- Archive names default to Flownet's `release-binaries.yml` / Homebrew convention: `<bin>-<os>-<arch>[-musl].tar.gz` on Unix and `<bin>-<os>-<arch>.zip` on Windows (set `params.versionInFilename: true` to include `-v<version>`).
+- Compiles `--release` (or `params.profile`) from a temporary staged crate whose `Cargo.toml` and `src/bin/cli.rs` carry the bumped target version (so `<bin> --version`, archive name, `manifest.json`, and `Formula/<bin>.rb` all agree), verifies/ad-hoc signs macOS binaries on Apple Silicon hosts, and commits archives atomically into `.workspace/.out/<bin>-binary/` (local/CI staging only; no network upload and no partial `outDir` left on cross-target failure).
+- Archive names default to Flownet's `release-binaries.yml` / Homebrew convention: `<bin>-<os>-<arch>[-musl].tar.gz` on Unix and `<bin>-<os>-<arch>.zip` on Windows (packaged via `zip`, or `tar -a` / bsdtar on macOS and Windows 10+; set `params.versionInFilename: true` to include `-v<version>`).
 - Writes deterministic `checksums.txt` (`<sha256>  <archive>`), machine-readable `manifest.json`, and an optional `Formula/<bin>.rb` when `params.homebrew` is enabled.
 - Requires `features.cli.enabled !== false`. Note that legacy `type: rust` (now `type: rust-warp`) wraps a JS web-app bundle in a `warp` server and is refused upfront on Rust nodes.
 
