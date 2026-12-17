@@ -2808,8 +2808,12 @@ impl<'de> serde::Deserialize<'de> for McpEnvelopeId {
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
                 Ok(McpEnvelopeId::Valid)
             }
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(McpEnvelopeId::Valid)
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                if v <= i64::MAX as u64 {
+                    Ok(McpEnvelopeId::Valid)
+                } else {
+                    Err(E::custom("id out of i64 range"))
+                }
             }
             fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
                 if v.is_finite() && v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
@@ -2890,11 +2894,146 @@ fn is_valid_mcp_jsonrpc_line(line: &[u8]) -> bool {
     }
 }
 
-fn spawn_filtered_mcp_stdin() -> tokio::io::DuplexStream {
+fn skip_json_string(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn extract_opening_jsonrpc_id(prefix: &[u8]) -> Option<Value> {
+    let decoded = String::from_utf8_lossy(prefix);
+    let b = decoded.as_bytes();
+    let mut i = 0;
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if b.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    let mut depth: usize = 1;
+    while i < b.len() {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        if depth == 1 {
+            if b[i] == b'}' {
+                return None;
+            }
+            if b[i] == b',' {
+                i += 1;
+                continue;
+            }
+            let key_end = skip_json_string(b, i)?;
+            let key: String = serde_json::from_slice(&b[i..key_end]).ok()?;
+            i = key_end;
+            while i < b.len() && b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if b.get(i) != Some(&b':') {
+                return None;
+            }
+            i += 1;
+            while i < b.len() && b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= b.len() {
+                return None;
+            }
+            if key == "id" {
+                if b[i] == b'"' {
+                    let val_end = skip_json_string(b, i)?;
+                    let s: String = serde_json::from_slice(&b[i..val_end]).ok()?;
+                    return Some(Value::String(s));
+                }
+                let val_start = i;
+                while i < b.len() && !matches!(b[i], b',' | b'}' | b' ' | b'\t' | b'\r' | b'\n') {
+                    i += 1;
+                }
+                if i == val_start || i >= b.len() {
+                    return None;
+                }
+                let val: Value = serde_json::from_slice(&b[val_start..i]).ok()?;
+                if let Value::Number(ref n) = val {
+                    if n.as_i64().is_some()
+                        || n.as_u64().is_some_and(|u| u <= i64::MAX as u64)
+                        || n.as_f64().is_some_and(|f| {
+                            f.is_finite() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0
+                        })
+                    {
+                        return Some(val);
+                    }
+                }
+                return None;
+            }
+            match b[i] {
+                b'"' => i = skip_json_string(b, i)?,
+                b'{' | b'[' => {
+                    depth += 1;
+                    i += 1;
+                }
+                _ => {
+                    while i < b.len() && !matches!(b[i], b',' | b'}') {
+                        i += 1;
+                    }
+                }
+            }
+        } else {
+            match b[i] {
+                b'"' => i = skip_json_string(b, i)?,
+                b'{' | b'[' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b'}' | b']' => {
+                    depth -= 1;
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+    }
+    None
+}
+
+fn handle_oversized_mcp_line(
+    prefix: &[u8],
+    oversized_err_tx: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+) {
+    eprintln!("MCP stdio message exceeded 16 MiB limit; discarding");
+    if let Some(id) = extract_opening_jsonrpc_id(prefix) {
+        let resp = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32600, "message": "Request too large" }
+        });
+        if let Ok(mut line) = serde_json::to_vec(&resp) {
+            line.push(b'\n');
+            let _ = oversized_err_tx.send(line);
+        }
+    }
+}
+
+fn spawn_filtered_mcp_stdin(
+    oversized_err_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<()>) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     const MAX_LINE_LEN: usize = 16 * 1024 * 1024;
+    const OVERSIZED_PREFIX_LEN: usize = 8 * 1024;
     let (mut writer, reader) = tokio::io::duplex(64 * 1024);
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
         let mut buf: Vec<u8> = Vec::new();
         let mut discarding = false;
@@ -2909,14 +3048,27 @@ fn spawn_filtered_mcp_stdin() -> tokio::io::DuplexStream {
                     let take = &available[..nl];
                     if buf.len() + take.len() <= MAX_LINE_LEN {
                         buf.extend_from_slice(take);
-                        let line = buf.strip_suffix(b"\r").unwrap_or(&buf);
-                        if !line.is_empty() && is_valid_mcp_jsonrpc_line(line) {
-                            if writer.write_all(line).await.is_err()
-                                || writer.write_all(b"\n").await.is_err()
-                            {
-                                break;
+                        let raw_line = buf.strip_suffix(b"\r").unwrap_or(&buf);
+                        if !raw_line.is_empty() {
+                            let decoded = String::from_utf8_lossy(raw_line);
+                            let line_bytes = decoded.as_bytes();
+                            if is_valid_mcp_jsonrpc_line(line_bytes) {
+                                if writer.write_all(line_bytes).await.is_err()
+                                    || writer.write_all(b"\n").await.is_err()
+                                {
+                                    break;
+                                }
                             }
                         }
+                    } else {
+                        let prefix_len = buf.len().min(OVERSIZED_PREFIX_LEN);
+                        let mut prefix = Vec::with_capacity(OVERSIZED_PREFIX_LEN);
+                        prefix.extend_from_slice(&buf[..prefix_len]);
+                        if prefix.len() < OVERSIZED_PREFIX_LEN {
+                            let rem = (OVERSIZED_PREFIX_LEN - prefix.len()).min(take.len());
+                            prefix.extend_from_slice(&take[..rem]);
+                        }
+                        handle_oversized_mcp_line(&prefix, &oversized_err_tx);
                     }
                 }
                 buf.clear();
@@ -2927,6 +3079,14 @@ fn spawn_filtered_mcp_stdin() -> tokio::io::DuplexStream {
                 let len = available.len();
                 if !discarding {
                     if buf.len() + len > MAX_LINE_LEN {
+                        let prefix_len = buf.len().min(OVERSIZED_PREFIX_LEN);
+                        let mut prefix = Vec::with_capacity(OVERSIZED_PREFIX_LEN);
+                        prefix.extend_from_slice(&buf[..prefix_len]);
+                        if prefix.len() < OVERSIZED_PREFIX_LEN {
+                            let rem = (OVERSIZED_PREFIX_LEN - prefix.len()).min(len);
+                            prefix.extend_from_slice(&available[..rem]);
+                        }
+                        handle_oversized_mcp_line(&prefix, &oversized_err_tx);
                         buf.clear();
                         buf.shrink_to(64 * 1024);
                         discarding = true;
@@ -2938,14 +3098,60 @@ fn spawn_filtered_mcp_stdin() -> tokio::io::DuplexStream {
             }
         }
         if !discarding && !buf.is_empty() {
-            let line = buf.strip_suffix(b"\r").unwrap_or(&buf);
-            if !line.is_empty() && is_valid_mcp_jsonrpc_line(line) {
-                let _ = writer.write_all(line).await;
-                let _ = writer.write_all(b"\n").await;
+            let raw_line = buf.strip_suffix(b"\r").unwrap_or(&buf);
+            if !raw_line.is_empty() {
+                let decoded = String::from_utf8_lossy(raw_line);
+                let line_bytes = decoded.as_bytes();
+                if is_valid_mcp_jsonrpc_line(line_bytes) {
+                    let _ = writer.write_all(line_bytes).await;
+                    let _ = writer.write_all(b"\n").await;
+                }
             }
         }
     });
-    reader
+    (reader, handle)
+}
+
+fn spawn_mcp_stdout_mux<W>(
+    mut mcp_stdout: W,
+    mut oversized_err_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<()>)
+where
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let (tx_stream, rx_stream) = tokio::io::duplex(64 * 1024);
+    let handle = tokio::spawn(async move {
+        let mut out_reader = tokio::io::BufReader::new(rx_stream);
+        let mut out_line: Vec<u8> = Vec::new();
+        let mut out_closed = false;
+        let mut err_closed = false;
+        while !out_closed || !err_closed {
+            tokio::select! {
+                res = out_reader.read_until(b'\n', &mut out_line), if !out_closed => {
+                    match res {
+                        Ok(0) | Err(_) => out_closed = true,
+                        Ok(_) => {
+                            let _ = mcp_stdout.write_all(&out_line).await;
+                            let _ = mcp_stdout.flush().await;
+                            out_line.clear();
+                            out_line.shrink_to(64 * 1024);
+                        }
+                    }
+                }
+                msg = oversized_err_rx.recv(), if !err_closed => {
+                    match msg {
+                        Some(bytes) => {
+                            let _ = mcp_stdout.write_all(&bytes).await;
+                            let _ = mcp_stdout.flush().await;
+                        }
+                        None => err_closed = true,
+                    }
+                }
+            }
+        }
+    });
+    (tx_stream, handle)
 }
 
 async fn run_mcp_stdio_server() {
@@ -2959,10 +3165,11 @@ async fn run_mcp_stdio_server() {
         }
     };
 
-    let filtered_stdin = spawn_filtered_mcp_stdin();
+    let (oversized_err_tx, oversized_err_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (filtered_stdin, stdin_handle) = spawn_filtered_mcp_stdin(oversized_err_tx);
 
     #[cfg(unix)]
-    let serve_result = {
+    let (mcp_out_writer, stdout_mux_handle) = {
         let writer = match take_mcp_stdio_writer() {
             Ok(w) => w,
             Err(e) => {
@@ -2970,24 +3177,33 @@ async fn run_mcp_stdio_server() {
                 std::process::exit(1);
             }
         };
-        server.serve((filtered_stdin, writer)).await
+        spawn_mcp_stdout_mux(writer, oversized_err_rx)
     };
 
     #[cfg(not(unix))]
-    let serve_result = server.serve((filtered_stdin, tokio::io::stdout())).await;
+    let (mcp_out_writer, stdout_mux_handle) =
+        spawn_mcp_stdout_mux(tokio::io::stdout(), oversized_err_rx);
 
+    let serve_result = server.serve((filtered_stdin, mcp_out_writer)).await;
+
+    let mut exit_code = 0;
     match serve_result {
         Ok(running) => {
             if let Err(e) = running.waiting().await {
                 eprintln!("MCP server error: {e}");
-                std::process::exit(1);
+                exit_code = 1;
             }
         }
         Err(rmcp::service::ServerInitializeError::ConnectionClosed(_)) => {}
         Err(e) => {
             eprintln!("MCP server initialization error: {e}");
-            std::process::exit(1);
+            exit_code = 1;
         }
+    }
+    stdin_handle.abort();
+    let _ = stdout_mux_handle.await;
+    if exit_code != 0 {
+        std::process::exit(exit_code);
     }
 }
 {%- endif %}

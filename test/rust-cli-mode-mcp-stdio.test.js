@@ -521,6 +521,28 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       sess.sendRaw('{"jsonrpc":"2.0","id":11}');
       sess.sendRaw('{"jsonrpc":"2.0","id":14,"method":"tools/list","params":"x"}');
       sess.sendRaw('{"jsonrpc":"2.0","id":null,"method":"ping"}');
+      sess.sendRaw('{"jsonrpc":"2.0","id":18446744073709551615,"method":"ping"}');
+
+      // Invalid UTF-8 bytes are decoded lossily to U+FFFD and answered cleanly (matching Bun)
+      sess.child.stdin.write(Buffer.concat([
+        Buffer.from('{"jsonrpc":"2.0","id":88,"method":"tools/call","params":{"name":"greet_user","arguments":{"name":"Bad'),
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('"}}}\n'),
+      ]));
+      const utf8Reply = await sess.nextMessage();
+      expect(utf8Reply.id).toBe(88);
+      expect(utf8Reply.result?.structuredContent?.greeting).toBe('Hello, Bad\uFFFD\uFFFD!');
+
+      // Over-cap (> 16 MiB) request fails fast with -32600 "Request too large" + id + stderr notice, keeping session alive
+      const bigPad = 'a'.repeat(16 * 1024 * 1024 + 4096);
+      sess.sendRaw(`{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{"name":"greet_user","arguments":{"name":"${bigPad}"}}}`);
+      const tooLarge = await sess.nextMessage(10_000);
+      expect(tooLarge).toEqual({
+        jsonrpc: '2.0',
+        id: 77,
+        error: { code: -32600, message: 'Request too large' },
+      });
+      expect(sess.getStderr()).toContain('16 MiB');
 
       // The very next message on stdout must be the reply to id: 2 (nothing leaked from bad lines)
       sess.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'greet_user', arguments: { name: 'AfterBad' } } });
