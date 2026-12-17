@@ -325,10 +325,13 @@ export const PROBES = {
       return;
     }
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--json', '{"name":"Grace","count":2}', '--stdout-format', 'json']);
+    const r = runCmd('fnode', ['cli', '--json', '{"name":"Grace","count":2,"user":{"id":1,"role":"ops"}}', '--user.id', '7', '--stdout-format', 'json']);
     assert(r.status === 0, r.stderr || r.stdout);
     const o = JSON.parse(r.stdout);
-    assert(o.name === 'Grace' && o.count === 2, `--json not parsed: ${r.stdout}`);
+    assert(
+      o.name === 'Grace' && o.count === 2 && o.user?.id === 7 && o.user?.role === 'ops',
+      `--json deep-merge failed (expected user {id:7, role:"ops"}): ${r.stdout}`
+    );
   },
 
   'cli-help-version': async (rt, { level }) => {

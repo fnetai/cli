@@ -165,7 +165,7 @@ features:
     probe: json-input-flag
     cells:
       bun:    { status: yes, level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (Ajv-validated); skipped if no input/params or json is declared" }
-      rust:   { status: yes, level: run, note: "Merges --json '<object>' with CLI flags" }
+      rust:   { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (warns on stderr when non-object is dropped)" }
       python: { status: no, level: run, note: "Leaks --json into **kwargs" }
       node:   { status: no, level: file, note: "Not present in generated CLI" }
 

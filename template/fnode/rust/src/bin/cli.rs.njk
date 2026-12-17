@@ -610,14 +610,28 @@ fn insert_nested(root: &mut Map<String, Value>, key: &str, value: Value, force_a
     }
 }
 
-fn merge_into(base: &Option<Value>, flags: Map<String, Value>) -> Value {
+fn deep_merge_object(target: &mut Map<String, Value>, source: Map<String, Value>) {
+    for (k, v) in source {
+        match (target.get_mut(&k), v) {
+            (Some(Value::Object(t_obj)), Value::Object(s_obj)) => {
+                deep_merge_object(t_obj, s_obj);
+            }
+            (_, other) => {
+                target.insert(k, other);
+            }
+        }
+    }
+}
+
+fn merge_into(base: &Option<Value>, flags: Map<String, Value>, warn_on_drop: bool) -> Value {
     let mut input = base.clone().unwrap_or_else(|| Value::Object(Map::new()));
     if !flags.is_empty() {
         if let Value::Object(ref mut obj) = input {
-            for (k, v) in flags {
-                obj.insert(k, v);
-            }
+            deep_merge_object(obj, flags);
         } else {
+            if warn_on_drop {
+                eprintln!("Warning: non-object --json value ignored because CLI flags were also provided");
+            }
             input = Value::Object(flags);
         }
     }
@@ -796,9 +810,9 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         (String::from("lines"), String::from("json"))
     };
 
-    let input = merge_into(&json_override, flag_map);
+    let input = merge_into(&json_override, flag_map, cli_mode == "default");
     let raw_fallback_input = if has_untyped_coercion {
-        Some(merge_into(&json_override, raw_flag_map))
+        Some(merge_into(&json_override, raw_flag_map, false))
     } else {
         None
     };
