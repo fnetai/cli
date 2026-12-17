@@ -591,7 +591,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         id: null,
       });
 
-      // > 4 MiB on /<path>/input is allowed (uncapped, matching Bun)
+      // > 4 MiB (up to 128 MiB) on /<path>/input is allowed (matching Bun.serve 128 MiB default), > 128 MiB -> 413
       const bigInputName = 'y'.repeat(4 * 1024 * 1024 + 128);
       const bigInputResp = await fetch(inputUrl, {
         method: 'POST',
@@ -600,6 +600,13 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       });
       expect(bigInputResp.status).toBe(200);
       expect((await bigInputResp.json()).len).toBe(bigInputName.length);
+
+      const over128MiBInput = await rawHttp(
+        port,
+        `POST /custom-mcp/input HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: ${129 * 1024 * 1024}\r\nConnection: close\r\n\r\n`,
+        { timeoutMs: 1500 },
+      );
+      expect(over128MiBInput).toContain('HTTP/1.1 413 Payload Too Large');
 
       const notFound = await fetch(`${baseUrl}/wrong`, { method: 'POST' });
       expect(notFound.status).toBe(404);
@@ -686,6 +693,30 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         };
         ws.onerror = (e) => { clearTimeout(timer); reject(e); };
       });
+
+      // 6b. Companion /<path>/ws enforces 16 MiB maxPayloadLength (closes with 1009, matching Bun.serve)
+      await new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/custom-mcp/ws`);
+        const timer = setTimeout(() => { ws.close(); reject(new Error('WS 16MiB close timeout')); }, 5000);
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ name: 'z'.repeat(16 * 1024 * 1024 + 128) }));
+        };
+        ws.onclose = (ev) => {
+          clearTimeout(timer);
+          expect(ev.code).toBe(1009);
+          resolve();
+        };
+        ws.onerror = () => {};
+      });
+
+      // 6c. HTTP/1.0 upgrade on /<path>/ws is rejected with 400 (consistent with --cli-mode websocket)
+      const http10Ws = await rawHttp(
+        port,
+        `GET /custom-mcp/ws HTTP/1.0\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+        { timeoutMs: 1500 },
+      );
+      expect(http10Ws).toContain('400 Bad Request');
+      expect(http10Ws).not.toContain('101');
 
       // 7. Shared HTTP hardening & StrictHttp1Stream Upgrade-bypass regression tests
       const smuggle = await rawHttp(

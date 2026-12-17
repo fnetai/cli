@@ -357,6 +357,7 @@ commands:
       - frun rust-03
       - frun rust-04
       - frun rust-05
+      - frun rust-mcp-http
 
   bun:
     description: Run all Bun reference node examples
