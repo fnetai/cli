@@ -63,7 +63,7 @@ if any(_a in ("--cli-mode=mcp", "--cli_mode=mcp") or (_i > 0 and _preload_sys.ar
 {%- endif %}
 {%- if isPypiPackage %}
 from {{ packageName }}.lib import default
-from {{ packageName }}._flownet import FlowError
+from {{ packageName }}._flownet import FlowError, error_facts as _error_facts
 {%- if _secretsEnabled %}
 from {{ packageName }}._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
@@ -80,24 +80,24 @@ _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 default = _mod.default
 try:
-    from cli._flownet import FlowError
+    from cli._flownet import FlowError, error_facts as _error_facts
 {%- if _secretsEnabled %}
     from cli._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
 except ImportError:
-    from _flownet import FlowError
+    from _flownet import FlowError, error_facts as _error_facts
 {%- if _secretsEnabled %}
     from _flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
 {%- else %}
 from default.index import default
 try:
-    from cli._flownet import FlowError
+    from cli._flownet import FlowError, error_facts as _error_facts
 {%- if _secretsEnabled %}
     from cli._flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
 except ImportError:
-    from _flownet import FlowError
+    from _flownet import FlowError, error_facts as _error_facts
 {%- if _secretsEnabled %}
     from _flownet import Context as _FlownetSecretContext, _CURRENT_CONTEXT as _FLOWNET_SECRET_CTX_VAR, redact as _redact_secret
 {%- endif %}
@@ -128,9 +128,7 @@ import json
 {%- if _wsEnabled or _mcpEnabled %}
 import logging
 {%- endif %}
-{%- if _typedFlags or _validateInput or _pipelineEnabled or _anyServerEnabled or _mcpEnabled %}
 import math
-{%- endif %}
 import os
 {%- if _typedFlags or _validateInput or _anyServerEnabled or _mcpNeedsValidation %}
 import re
@@ -4082,8 +4080,239 @@ def _run_mcp_server(argv):
 {%- endif %}
 
 
+def _is_call_mode_argv(argv):
+    i = 0
+    n = len(argv)
+    mode = None
+    while i < n:
+        arg = argv[i]
+        if arg == "--":
+            break
+        if arg in ("-h", "--help"):
+            return False
+        if arg in ("--cli-mode", "--cli_mode"):
+            if i + 1 < n:
+                mode = argv[i + 1]
+                i += 2
+                continue
+            break
+        if arg.startswith("--cli-mode=") or arg.startswith("--cli_mode="):
+            mode = arg.split("=", 1)[1]
+            i += 1
+            continue
+        i += 1
+    return mode == "call"
+
+
+def _call_exceeds_json_depth(src, max_depth):
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in src:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in ("{", "["):
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif ch in ("}", "]"):
+            if depth > 0:
+                depth -= 1
+    return False
+
+
+def _call_reject_json_constant(token):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _call_sanitize_json_value(value):
+    if isinstance(value, float):
+        return None if not math.isfinite(value) else value
+    if isinstance(value, dict):
+        return {k: _call_sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_call_sanitize_json_value(v) for v in value]
+    if isinstance(value, tuple):
+        return [_call_sanitize_json_value(v) for v in value]
+    return value
+
+
+def _call_encode_json_line(payload):
+    dumped = json.dumps(
+        _call_sanitize_json_value(payload),
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+        default=str,
+    )
+    dumped = "".join(
+        f"\\u{ord(ch):04x}" if 0xD800 <= ord(ch) <= 0xDFFF else ch
+        for ch in dumped
+    )
+    return (dumped + "\n").encode("utf-8")
+
+
+def _call_write_all_fd(fd, data):
+    view = memoryview(data)
+    written = 0
+    total = len(view)
+    while written < total:
+        try:
+            n = os.write(fd, view[written:])
+        except OSError:
+            return
+        if n <= 0:
+            return
+        written += n
+
+
+def _call_divert_stdout():
+    if sys.stdout is not None:
+        try:
+            sys.stdout.flush()
+        except (OSError, ValueError):
+            pass
+    stderr_open = False
+    try:
+        os.fstat(2)
+        stderr_open = True
+    except OSError:
+        stderr_open = False
+    devnull_fd = None
+    if not stderr_open or sys.stderr is None:
+        try:
+            devnull_fd = os.open(os.devnull, os.O_WRONLY)
+        except OSError:
+            devnull_fd = None
+    wire_out_fd = os.dup(1)
+    try:
+        os.set_inheritable(wire_out_fd, False)
+    except OSError:
+        pass
+    if stderr_open and sys.stderr is not None:
+        try:
+            os.dup2(2, 1)
+        except OSError:
+            pass
+    elif devnull_fd is not None:
+        try:
+            os.dup2(devnull_fd, 1)
+        except OSError:
+            pass
+        if devnull_fd not in (1, 2):
+            try:
+                os.close(devnull_fd)
+            except OSError:
+                pass
+    return wire_out_fd
+
+
+def _run_call_mode():
+    wire_out_fd = _call_divert_stdout()
+
+    def _finish(payload, exit_code):
+        _call_write_all_fd(wire_out_fd, _call_encode_json_line(payload))
+        try:
+            os.close(wire_out_fd)
+        except OSError:
+            pass
+        sys.exit(exit_code)
+
+    def _fail(message, *, name=None, code=None, status=None):
+        err_obj = {"message": str(message)}
+        if isinstance(name, str) and name and name != "Error":
+            err_obj["name"] = name
+        if isinstance(code, (str, int)) and not isinstance(code, bool) and str(code):
+            err_obj["code"] = code
+        if isinstance(status, int) and not isinstance(status, bool):
+            err_obj["status"] = status
+        _finish({"error": err_obj}, 1)
+
+    try:
+        raw_bytes = sys.stdin.buffer.read()
+    except OSError as err:
+        _fail(f"Failed to read stdin: {err}", name="InputError")
+
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        _fail("Input JSON must not start with a UTF-8 BOM", name="InputError")
+
+    try:
+        input_text = raw_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        _fail("Input is not valid UTF-8", name="InputError")
+
+    if not input_text.strip():
+        _fail("Input JSON is empty", name="InputError")
+
+    if _call_exceeds_json_depth(input_text, 128):
+        _fail("Input JSON exceeds maximum nesting depth of 128", name="InputError")
+
+    try:
+        parsed = json.loads(input_text, parse_constant=_call_reject_json_constant)
+    except (ValueError, RecursionError) as err:
+        _fail(f"Invalid JSON input: {err}", name="InputError")
+
+    if not isinstance(parsed, dict):
+        _fail("Input JSON must be an object", name="InputError")
+{%- if _validateInput %}
+
+    val_err = _validate_input_value(parsed)
+    if val_err is not None:
+        _fail(val_err, name="ValidationError")
+{%- endif %}
+
+    try:
+{%- if _secretsEnabled %}
+        result = _call_core_with_secrets_sync(parsed)
+{%- else %}
+        result = default(**parsed)
+        if inspect.isawaitable(result):
+            result = asyncio.run(result)
+{%- endif %}
+    except BaseException as err:
+        if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+            raise
+        if isinstance(err, SystemExit):
+            msg = "" if err.code is None else str(err.code)
+            facts = {"name": "SystemExit"}
+        elif isinstance(err, GeneratorExit):
+            msg = str(err)
+            facts = {"name": "GeneratorExit"}
+        elif isinstance(err, FlowError):
+            msg = err.message
+            facts = _error_facts(err)
+        else:
+            msg = str(err)
+            facts = {} if isinstance(err, (AttributeError, ImportError, NameError)) else _error_facts(err)
+{%- if _secretsEnabled %}
+        msg = _redact_secret(msg)
+        if isinstance(facts.get("name"), str):
+            facts["name"] = _redact_secret(facts["name"])
+        if isinstance(facts.get("code"), str):
+            facts["code"] = _redact_secret(facts["code"])
+{%- endif %}
+        _fail(
+            msg,
+            name=facts.get("name"),
+            code=facts.get("code"),
+            status=facts.get("status"),
+        )
+
+    _finish(result, 0)
+
+
 def main():
     try:
+        if _is_call_mode_argv(sys.argv[1:]):
+            _run_call_mode()
+            return
         declared = _declared_params(default)
         cli_handles_version = "version" not in declared
         cli_handles_stdout_format = "stdout_format" not in declared
@@ -4127,7 +4356,7 @@ def main():
                 return
 {%- endif %}
             sys.stderr.write(f"Unknown CLI mode: {cli_mode}\n")
-            sys.stderr.write("Available modes: {{ _availableModes | join(', ') }}\n")
+            sys.stderr.write("Available modes: {{ _availableModes | join(', ') }}, call\n")
             sys.exit(1)
         default_argv = mode_info["remaining"]
 {%- endif %}
@@ -4203,7 +4432,7 @@ def main():
                     return
 {%- endif %}
                 sys.stderr.write(f"Unknown CLI mode: {cli_mode}\n")
-                sys.stderr.write("Available modes: {{ _availableModes | join(', ') }}\n")
+                sys.stderr.write("Available modes: {{ _availableModes | join(', ') }}, call\n")
                 sys.exit(1)
 {%- endif %}
 
