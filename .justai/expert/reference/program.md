@@ -177,7 +177,7 @@ curl -s -X POST localhost:3000/my-flow -H 'content-type: application/json' -d '{
 | Another method | `405`; `OPTIONS` is answered for a page (CORS) |
 | Another path | `404` |
 | `--cli-port` | the port (3000); pass `0` to bind an OS-assigned ephemeral port (printed in the startup line) |
-| `--cli-host` | the address to listen on; `127.0.0.1` for this machine alone. Without it: every address (since 1.38.0; before, always every address) |
+| `--cli-host` | the address to listen on; `127.0.0.1` for this machine alone. Without it: every address (since 1.38.0; before, always every address). **MCP over HTTP security:** when listening on all interfaces without `cli.mcp.hosts` or `cli.mcp.origins`, Host/Origin checks are disabled and the server is exposed to browser DNS-rebinding attacks — pass `--cli-host 127.0.0.1` (or set `cli.host: 127.0.0.1`) or configure `cli.mcp.hosts` / `cli.mcp.origins` |
 | `cli.port`, `cli.host` in the project file | the program's own defaults, for every mode that serves (`http`, `webhook`, `websocket`, MCP over HTTP, A2A). The program then also reads `<BIN>_PORT` and `<BIN>_HOST` (the name of its bin without its npm scope, in capitals, other characters as `_`, and a `_` in front when it begins with a digit: `@fnet/agent-board` reads `AGENT_BOARD_PORT`, `3d-tool` reads `_3D_TOOL_PORT`; a bin with no letter or digit reads `PROGRAM_PORT`), so a service or a shell sets them without a flag. The order: `--cli-port` / `--cli-host`, then the variables, then the project file, then 3000 and every address. A project that says neither is built as before (since 1.47.0) |
 
 Reference: `program/03.yml`; for a node, `serve-a-node-over-http.md`.

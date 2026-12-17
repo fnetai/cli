@@ -120,10 +120,18 @@ export default async function initDependenciesRust(apiContext) {
   }
 
   if (rust.mcpEnabled) {
-    const tokioMcpSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'io-std', 'io-util', 'fs', 'sync'] };
+    const tokioMcpSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'net', 'time', 'io-std', 'io-util', 'fs', 'sync'] };
     depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioMcpSpec) : tokioMcpSpec);
-    depMap.set('rmcp', { version: '=3.15.0', defaultFeatures: false, features: ['server', 'transport-io'] });
+    depMap.set('rmcp', { version: '=3.15.0', defaultFeatures: false, features: ['server', 'transport-io', 'transport-streamable-http-server'] });
     depMap.set('libc', '0.2');
+    depMap.set('socket2', '0.6');
+    depMap.set('hyper', { version: '1', features: ['http1', 'server'] });
+    depMap.set('hyper-util', { version: '0.1', features: ['tokio'] });
+    depMap.set('http-body-util', '0.1');
+    if (rust.mcpWsEndpointEnabled) {
+      depMap.set('tokio-tungstenite', { version: '0.30', defaultFeatures: false, features: ['handshake'] });
+      depMap.set('futures-util', { version: '0.3', defaultFeatures: false, features: ['std', 'sink'] });
+    }
   }
 
   if (rust.validateInput || (rust.mcpEnabled && (rust.mcpToolHasInputSchema || rust.mcpToolOutputSchemaJson))) {

@@ -402,14 +402,6 @@ export default async function initFeaturesRust(apiContext) {
   const webhookEnabled = features.cli?.webhook?.enabled === true;
   const websocketEnabled = features.cli?.websocket?.enabled === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
-  const anyServerEnabled = httpServerEnabled || websocketEnabled;
-  if (anyServerEnabled) {
-    // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
-    // explicit cli.bin or atom.doc.name so switching runtimes reads the same env vars.
-    normalizeCliServes(features.cli, explicitCliBin || atom.doc.name || crateName);
-  }
-  const rawHttpPath = String(features.cli?.http?.path || atom.doc.name || crateName).replace(/^\/+/, '');
-  const httpPath = `/${rawHttpPath}`;
 
   // Project resources (cli.mcp.resources): only invoke when declared so non-MCP Rust projects
   // keep byte-identical `.workspace/fnode.yml`.
@@ -419,6 +411,14 @@ export default async function initFeaturesRust(apiContext) {
   }
 
   const mcpEnabled = features.cli?.mcp?.enabled === true;
+  const anyServerEnabled = httpServerEnabled || websocketEnabled || mcpEnabled;
+  if (anyServerEnabled) {
+    // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
+    // explicit cli.bin or atom.doc.name so switching runtimes reads the same env vars.
+    normalizeCliServes(features.cli, explicitCliBin || atom.doc.name || crateName);
+  }
+  const rawHttpPath = String(features.cli?.http?.path || atom.doc.name || crateName).replace(/^\/+/, '');
+  const httpPath = `/${rawHttpPath}`;
   let mcpToolConfig = null;
   if (mcpEnabled) {
     const rawTool = features.cli.mcp.tool;
@@ -480,6 +480,20 @@ export default async function initFeaturesRust(apiContext) {
       const mcpInputSchema = hasInputSchema
         ? atom.doc.input
         : { type: 'object', properties: {}, required: [] };
+      const rawMcpPath = String(features.cli.mcp.path || 'mcp').replace(/^\/+/, '');
+      const mcpPath = rawMcpPath ? `/${rawMcpPath}` : '/mcp';
+      const rawSessionIdle = Number(features.cli.mcp.session_idle ?? 1800);
+      const mcpSessionIdleMs = Number.isFinite(rawSessionIdle) && rawSessionIdle > 0
+        ? Math.max(100, Math.round(rawSessionIdle * 1000))
+        : 1_800_000;
+      const mcpHosts = Array.isArray(features.cli.mcp.hosts)
+        ? features.cli.mcp.hosts.map(String)
+        : null;
+      const mcpOrigins = Array.isArray(features.cli.mcp.origins)
+        ? features.cli.mcp.origins.map(String)
+        : null;
+      const mcpHttpEndpointEnabled = features.cli.mcp.http === true;
+      const mcpWsEndpointEnabled = features.cli.mcp.ws === true;
       return {
         mcpEnabled: true,
         mcpServerNameLiteral: toRustStringLiteral(features.cli.mcp.name || atom.doc.name || crateName),
@@ -492,6 +506,12 @@ export default async function initFeaturesRust(apiContext) {
         mcpToolHasInputSchema: hasInputSchema,
         ...(mcpToolConfig.output ? { mcpToolOutputSchemaJson: JSON.stringify(mcpToolConfig.output) } : {}),
         ...(mcpToolConfig.annotations ? { mcpToolAnnotationsJson: JSON.stringify(mcpToolConfig.annotations) } : {}),
+        mcpPathLiteral: toRustStringLiteral(mcpPath),
+        mcpSessionIdleMs,
+        ...(mcpHosts ? { mcpHostLiterals: mcpHosts.map(toRustStringLiteral) } : {}),
+        ...(mcpOrigins ? { mcpOriginLiterals: mcpOrigins.map(toRustStringLiteral) } : {}),
+        ...(mcpHttpEndpointEnabled ? { mcpHttpEndpointEnabled: true, mcpHttpInputPathLiteral: toRustStringLiteral(`${mcpPath}/input`) } : {}),
+        ...(mcpWsEndpointEnabled ? { mcpWsEndpointEnabled: true, mcpWsPathLiteral: toRustStringLiteral(`${mcpPath}/ws`) } : {}),
       };
     })() : {}),
     ...(anyServerEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),

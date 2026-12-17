@@ -58,6 +58,16 @@ t::rust-mcp-full::s::features.cli.mcp.resources: true
 t::rust-mcp-full::s::features.cli.mcp.tool.title: "Greet"
 t::rust-mcp-full::s::features.cli.mcp.tool.annotations.readOnlyHint: true
 t::rust-mcp-full::s::features.cli.mcp.tool.output: true
+t::rust-mcp-http::entry: ./src/rust/hello.rs
+t::rust-mcp-http::s::features.cli.port: 3000
+t::rust-mcp-http::s::features.cli.host: 127.0.0.1
+t::rust-mcp-http::s::features.cli.mcp.enabled: true
+t::rust-mcp-http::s::features.cli.mcp.path: custom-mcp
+t::rust-mcp-http::s::features.cli.mcp.hosts: [tools.example.com]
+t::rust-mcp-http::s::features.cli.mcp.origins: [app.example.com]
+t::rust-mcp-http::s::features.cli.mcp.session_idle: 600
+t::rust-mcp-http::s::features.cli.mcp.http: true
+t::rust-mcp-http::s::features.cli.mcp.ws: true
 
 # Matrix probe tags (used by matrix/runtime-features.yml and scripts/matrix/run.mjs).
 t::mx-bun-core::s::features.runtime.type: bun
