@@ -9,6 +9,7 @@ const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const BUN_INSTALL_CACHE_DIR =
   process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun', 'install', 'cache');
 const IS_WIN = process.platform === 'win32';
+const HAS_PYTHON3 = !IS_WIN && spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
 
 const TMP_DIRS = [];
 function makeTempDir(prefix, files = {}) {
@@ -57,39 +58,84 @@ afterAll(() => {
   }
 });
 
-describe('pipeline: flow block fixes (#319)', () => {
-  test('Defect 7: build refuses dynamic binary expressions (no HTML escaping) and invalid timeout/format', () => {
-    const dynamicE = buildFlow({
-      'fnet.yml': 'name: dyn-e\nfeatures:\n  s::runtime.type: bun\n',
-      'fnet/flows.yaml': 'main:\n  steps:\n    - run:\n        pipeline: e::"sh"\n',
-    }, { mode: 'file' });
-    expect(dynamicE.res.status).not.toBe(0);
-    expect(dynamicE.res.stderr + dynamicE.res.stdout).toContain('dynamic pipeline binary');
-    expect(dynamicE.res.stderr + dynamicE.res.stdout).not.toContain('&quot;');
+describe('pipeline: flow block fixes & backward compatibility (#319, #335)', () => {
+  test('B4: flows with format: yaml, invalid timeout, or expression binary in dead branch STILL build with warnings (no HTML escaping)', () => {
+    const { dir, res, env } = buildFlow({
+      'fnet.yml': 'name: compat-b4\nfeatures:\n  print_steps: false\n  s::runtime.type: bun\n',
+      'fnet/flows.yaml': `main:
+  params:
+    - mode: yaml-format
+  steps:
+    - dead-dynamic:
+        if::e::v.mode === 'hit-dynamic':
+          call: catch-dynamic
+          return: e::result?.value
 
-    const dynamicV = buildFlow({
-      'fnet.yml': 'name: dyn-v\nfeatures:\n  s::runtime.type: bun\n',
-      'fnet/flows.yaml': 'main:\n  params:\n    - cmd: sh\n  steps:\n    - run:\n        pipeline: v::cmd\n',
-    }, { mode: 'file' });
-    expect(dynamicV.res.status).not.toBe(0);
-    expect(dynamicV.res.stderr + dynamicV.res.stdout).toContain('dynamic pipeline binary');
+    - bad-timeout-ignored:
+        if::e::v.mode === 'bad-timeout':
+          pipeline: bun
+          args:
+            - -e
+            - 'process.stdout.write(JSON.stringify({ timeoutIgnored: true }) + "\\n");'
+          timeout: bogus
+          result: out
+          return: v::out
 
-    const badTimeout = buildFlow({
-      'fnet.yml': 'name: bad-to\nfeatures:\n  s::runtime.type: bun\n',
-      'fnet/flows.yaml': 'main:\n  steps:\n    - run:\n        pipeline: bun\n        timeout: bogus\n',
-    }, { mode: 'file' });
-    expect(badTimeout.res.status).not.toBe(0);
-    expect(badTimeout.res.stderr + badTimeout.res.stdout).toContain('invalid pipeline timeout');
+    - yaml-fmt:
+        pipeline: bun
+        args:
+          - -e
+          - 'process.stdout.write(JSON.stringify({ parsedAsJson: true }) + "\\n");'
+        format: yaml
+        result: out
+        return: v::out
 
-    const badFormat = buildFlow({
-      'fnet.yml': 'name: bad-fmt\nfeatures:\n  s::runtime.type: bun\n',
-      'fnet/flows.yaml': 'main:\n  steps:\n    - run:\n        pipeline: bun\n        format: xml\n',
-    }, { mode: 'file' });
-    expect(badFormat.res.status).not.toBe(0);
-    expect(badFormat.res.stderr + badFormat.res.stdout).toContain('invalid pipeline format');
-  });
+catch-dynamic:
+  steps:
+    - t:
+        try:
+          pipeline: e::"sh"
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            name: e::error.name
+            code: e::error.code
+            message: e::error.message
+`,
+    });
 
-  test('Defects 1, 2, 6, 7 & BPMN: multibyte 4 MB stdout intact, 20 MiB EPIPE safe, stderr forwarded & included on JSON parse error, and ~ expanded', () => {
+    // Must BUILD cleanly with warnings, never fail the build
+    expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
+    const buildOutput = res.stdout + res.stderr;
+    expect(buildOutput).toContain('dynamic pipeline binary');
+    expect(buildOutput).not.toContain('&quot;');
+    expect(buildOutput).toContain('invalid pipeline timeout');
+    expect(buildOutput).toContain('unknown pipeline format');
+
+    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+
+    // format: yaml stays JSON as before
+    const rYaml = spawnSync('bun', [cliEntry, '--mode', 'yaml-format', '--stdout-format', 'json'], { cwd: dir, env, encoding: 'utf8' });
+    expect({ status: rYaml.status, err: rYaml.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rYaml.stdout.trim())).toEqual({ parsedAsJson: true });
+
+    // invalid timeout is ignored as before
+    const rBadTo = spawnSync('bun', [cliEntry, '--mode', 'bad-timeout', '--stdout-format', 'json'], { cwd: dir, env, encoding: 'utf8' });
+    expect({ status: rBadTo.status, err: rBadTo.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rBadTo.stdout.trim())).toEqual({ timeoutIgnored: true });
+
+    // dynamic binary throws a clear error only when the branch actually runs
+    const rDyn = spawnSync('bun', [cliEntry, '--mode', 'hit-dynamic', '--stdout-format', 'json'], { cwd: dir, env, encoding: 'utf8' });
+    expect({ status: rDyn.status, err: rDyn.stderr }).toMatchObject({ status: 0 });
+    const dynOut = JSON.parse(rDyn.stdout.trim());
+    expect(dynOut.caught).toBe(true);
+    expect(dynOut.name).toBe('PipelineError');
+    expect(dynOut.code).toBe('INVALID_BINARY');
+    expect(dynOut.message).toContain('dynamic pipeline binary');
+  }, 120_000);
+
+  test('B3, B5, Defects 1/2/6/7, exact error text, & BPMN: multibyte 4 MB, 20 MiB EPIPE, null cwd/args/env, object env InputError, opt-in stderr: forward, byte-identical error text, ~ expansion', () => {
     const fakeHome = makeTempDir('fnet-319-home-');
     const helperDir = path.join(fakeHome, 'bin');
     fs.mkdirSync(helperDir, { recursive: true });
@@ -116,7 +162,7 @@ features:
           args:
             - -e
             - |
-              console.error('STDERR_ON_SUCCESS');
+              console.error('DISCARDED_BY_DEFAULT');
               const unit = 'Türkiye ğşüöçİ 日本語テスト 🚀🎉 ';
               const text = unit.repeat(90000);
               process.stdout.write(JSON.stringify({ text }) + '\\n');
@@ -125,6 +171,18 @@ features:
             length: e::v.out.text.length
             fffd: e::(v.out.text.match(/\\uFFFD/g) || []).length
             starts: e::v.out.text.startsWith('Türkiye ğşüöçİ 日本語テスト 🚀🎉 ')
+
+    - m-stderr-forward:
+        if::e::v.mode === 'stderr-forward':
+          pipeline: bun
+          args:
+            - -e
+            - 'console.error("FORWARDED_LINE");'
+          format: text
+          stderr: forward
+          result: out
+          return:
+            text: v::out
 
     - m-epipe-ok:
         if::e::v.mode === 'epipe-ok':
@@ -141,21 +199,51 @@ features:
           call: catch-epipe-err
           return: e::result?.value
 
+    - m-empty-err:
+        if::e::v.mode === 'empty-err':
+          call: catch-empty-err
+          return: e::result?.value
+
+    - m-large-stderr-err:
+        if::e::v.mode === 'large-stderr-err':
+          call: catch-large-stderr-err
+          return: e::result?.value
+
     - m-bad-json:
         if::e::v.mode === 'bad-json':
           call: catch-bad-json
           return: e::result?.value
 
-    - m-empty-text:
-        if::e::v.mode === 'empty-text':
+    - m-null-compat:
+        if::e::v.mode === 'null-compat':
+          pipeline: ${IS_WIN ? '~/bin/tilde-echo.cmd' : '~/bin/tilde-echo'}
+          args: e::null
+          cwd: e::""
+          env:
+            KEEP: "yes"
+            DROP_NULL: e::null
+            DROP_UNDEF: e::undefined
+          result: out
+          return: v::out
+
+    - m-null-env:
+        if::e::v.mode === 'null-env':
           pipeline: bun
           args:
             - -e
-            - 'console.error("STDERR_EMPTY_TEXT");'
-          format: text
+            - 'process.stdout.write(JSON.stringify({ keep: process.env.KEEP, hasNull: "DROP_NULL" in process.env, hasUndef: "DROP_UNDEF" in process.env }) + "\\n");'
+          cwd: e::null
+          env:
+            KEEP: "yes"
+            DROP_NULL: e::null
+            DROP_UNDEF: e::undefined
           result: out
-          return:
-            text: v::out
+          return: v::out
+
+    - m-object-env:
+        if::e::v.mode === 'object-env':
+          call: catch-object-env
+          return: e::result?.value
 
     - m-tilde:
         if::e::v.mode === 'tilde':
@@ -170,7 +258,7 @@ catch-epipe-err:
           pipeline: bun
           args:
             - -e
-            - 'console.error("REFUSED_EARLY"); process.exit(7);'
+            - 'process.stderr.write("REFUSED_EARLY\\n"); process.exit(7);'
           input: e::'B'.repeat(20 * 1024 * 1024)
           return: e::result?.value
         except:
@@ -179,6 +267,38 @@ catch-epipe-err:
             name: e::error.name
             code: e::error.code
             message: e::error.message
+            stderrTail: e::error.stderrTail
+
+catch-empty-err:
+  steps:
+    - t:
+        try:
+          pipeline: bun
+          args:
+            - -e
+            - 'process.exit(4);'
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            name: e::error.name
+            code: e::error.code
+            message: e::error.message
+
+catch-large-stderr-err:
+  steps:
+    - t:
+        try:
+          pipeline: bun
+          args:
+            - -e
+            - 'process.stderr.write("X".repeat(6000) + "TAIL_END\\n"); process.exit(5);'
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            message: e::error.message
+            stderrTail: e::error.stderrTail
 
 catch-bad-json:
   steps:
@@ -195,66 +315,121 @@ catch-bad-json:
             name: e::error.name
             code: e::error.code
             message: e::error.message
+            stderrTail: e::error.stderrTail
+
+catch-object-env:
+  steps:
+    - t:
+        try:
+          pipeline: bun
+          args: ['-e', 'process.stdout.write("{}\\n")']
+          env:
+            BAD: { nested: 1 }
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            name: e::error.name
+            message: e::error.message
 `,
     }, { bpmn: true });
 
     expect({ status: res.status, out: res.stdout, err: res.stderr }).toMatchObject({ status: 0 });
-    // BPMN check
-    const bpmnPath = path.join(dir, 'fnet', 'flows.bpmn');
-    expect(fs.existsSync(bpmnPath)).toBe(true);
-    expect(fs.readFileSync(bpmnPath, 'utf8')).toContain('bpmn:serviceTask');
+    expect(fs.readFileSync(path.join(dir, 'fnet', 'flows.bpmn'), 'utf8')).toContain('bpmn:serviceTask');
 
     const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-    const runEnv = { ...env, HOME: fakeHome, USERPROFILE: fakeHome };
+    const runEnv = { ...env, HOME: fakeHome, USERPROFILE: fakeHome, DROP_NULL: 'inherited', DROP_UNDEF: 'inherited' };
 
-    // 1. Defect 1 + Defect 6 (4+ MB multibyte UTF-8 stdout + live prefixed stderr on success)
+    // 1. Defect 1 + B5 default (4+ MB multibyte stdout intact; stderr discarded on success by default)
     const rMulti = spawnSync('bun', [cliEntry, '--mode', 'multibyte', '--stdout-format', 'json'], {
       cwd: dir, env: runEnv, encoding: 'utf8', timeout: 30_000, maxBuffer: 64 * 1024 * 1024,
     });
     expect({ status: rMulti.status, err: rMulti.stderr }).toMatchObject({ status: 0 });
-    const multiOut = JSON.parse(rMulti.stdout.trim());
     const expectedUnit = 'Türkiye ğşüöçİ 日本語テスト 🚀🎉 ';
+    const multiOut = JSON.parse(rMulti.stdout.trim());
     expect(multiOut.fffd).toBe(0);
     expect(multiOut.starts).toBe(true);
     expect(multiOut.length).toBe(expectedUnit.length * 90000);
-    expect(Buffer.byteLength(expectedUnit, 'utf8') * 90000).toBeGreaterThan(3_500_000);
-    expect(rMulti.stderr).toContain('[m-multibyte] STDERR_ON_SUCCESS');
+    expect(rMulti.stderr).toBe(''); // B5: discarded on success by default
 
-    // 2a. Defect 2 (20 MiB stdin to early-exiting child, exit 0 -> no uncaught EPIPE)
+    // 2. B5 opt-in stderr: forward works on empty format: text
+    const rFwd = spawnSync('bun', [cliEntry, '--mode', 'stderr-forward', '--stdout-format', 'json'], {
+      cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
+    });
+    expect({ status: rFwd.status, err: rFwd.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rFwd.stdout.trim())).toEqual({ text: '' });
+    expect(rFwd.stderr).toContain('[m-stderr-forward] FORWARDED_LINE');
+
+    // 3. Defect 2 (20 MiB EPIPE safe on exit 0 and exit 7) + exact error message with untrimmed stderr
     const rEpipeOk = spawnSync('bun', [cliEntry, '--mode', 'epipe-ok', '--stdout-format', 'json'], {
       cwd: dir, env: runEnv, encoding: 'utf8', timeout: 30_000,
     });
     expect({ status: rEpipeOk.status, err: rEpipeOk.stderr }).toMatchObject({ status: 0 });
     expect(JSON.parse(rEpipeOk.stdout.trim())).toEqual({ earlyExit: true });
 
-    // 2b. Defect 2 (20 MiB stdin to early-failing child, exit 7 -> caught in try/except, no EPIPE crash)
     const rEpipeErr = spawnSync('bun', [cliEntry, '--mode', 'epipe-err', '--stdout-format', 'json'], {
       cwd: dir, env: runEnv, encoding: 'utf8', timeout: 30_000,
     });
     expect({ status: rEpipeErr.status, err: rEpipeErr.stderr }).toMatchObject({ status: 0 });
-    const epipeErr = JSON.parse(rEpipeErr.stdout.trim());
-    expect(epipeErr.caught).toBe(true);
-    expect(epipeErr.name).toBe('PipelineError');
-    expect(epipeErr.code).toBe(7);
-    expect(epipeErr.message).toContain('REFUSED_EARLY');
+    expect(JSON.parse(rEpipeErr.stdout.trim())).toEqual({
+      caught: true,
+      name: 'PipelineError',
+      code: 7,
+      message: "Pipeline 'bun' exited with code 7: REFUSED_EARLY\n",
+      stderrTail: 'REFUSED_EARLY',
+    });
 
-    // 6a. Defect 6 (JSON parse failure includes stderr tail)
+    // 4. Exact error text: empty stderr still keeps `: ` and >4 KiB stderr is NOT truncated in message
+    const rEmptyErr = spawnSync('bun', [cliEntry, '--mode', 'empty-err', '--stdout-format', 'json'], {
+      cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
+    });
+    expect(JSON.parse(rEmptyErr.stdout.trim())).toEqual({
+      caught: true,
+      name: 'PipelineError',
+      code: 4,
+      message: "Pipeline 'bun' exited with code 4: ",
+    });
+
+    const rLargeErr = spawnSync('bun', [cliEntry, '--mode', 'large-stderr-err', '--stdout-format', 'json'], {
+      cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
+    });
+    const largeErr = JSON.parse(rLargeErr.stdout.trim());
+    expect(largeErr.caught).toBe(true);
+    expect(largeErr.message).toBe(`Pipeline 'bun' exited with code 5: ${'X'.repeat(6000)}TAIL_END\n`);
+    expect(largeErr.stderrTail.length).toBeLessThanOrEqual(4096);
+    expect(largeErr.stderrTail.endsWith('TAIL_END')).toBe(true);
+
+    // 5. Exact JSON parse error text + stderrTail on error object (not in message)
     const rBadJson = spawnSync('bun', [cliEntry, '--mode', 'bad-json', '--stdout-format', 'json'], {
       cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
     });
-    expect({ status: rBadJson.status, err: rBadJson.stderr }).toMatchObject({ status: 0 });
     const badJson = JSON.parse(rBadJson.stdout.trim());
     expect(badJson.caught).toBe(true);
+    expect(badJson.name).toBe('PipelineError');
     expect(badJson.code).toBe('INVALID_OUTPUT');
-    expect(badJson.message).toContain('DIAG_BEFORE_BAD_JSON');
+    expect(badJson.message).toMatch(/^Failed to parse pipeline output as JSON: /);
+    expect(badJson.message).not.toContain('DIAG_BEFORE_BAD_JSON');
+    expect(badJson.stderrTail).toBe('DIAG_BEFORE_BAD_JSON');
 
-    // 6b. Defect 6 (empty stdout with format: text still forwards stderr)
-    const rEmptyText = spawnSync('bun', [cliEntry, '--mode', 'empty-text', '--stdout-format', 'json'], {
+    // 6. B3: null args, ""/null cwd, null/undefined env values omitted, object env -> InputError
+    const rNullCompat = spawnSync('bun', [cliEntry, '--mode', 'null-compat', '--stdout-format', 'json'], {
       cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
     });
-    expect({ status: rEmptyText.status, err: rEmptyText.stderr }).toMatchObject({ status: 0 });
-    expect(JSON.parse(rEmptyText.stdout.trim())).toEqual({ text: '' });
-    expect(rEmptyText.stderr).toContain('[m-empty-text] STDERR_EMPTY_TEXT');
+    expect({ status: rNullCompat.status, err: rNullCompat.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rNullCompat.stdout.trim())).toEqual({ fromTilde: true });
+
+    const rNullEnv = spawnSync('bun', [cliEntry, '--mode', 'null-env', '--stdout-format', 'json'], {
+      cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
+    });
+    expect({ status: rNullEnv.status, err: rNullEnv.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rNullEnv.stdout.trim())).toEqual({ keep: 'yes', hasNull: false, hasUndef: false });
+
+    const rObjEnv = spawnSync('bun', [cliEntry, '--mode', 'object-env', '--stdout-format', 'json'], {
+      cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
+    });
+    const objEnv = JSON.parse(rObjEnv.stdout.trim());
+    expect(objEnv.caught).toBe(true);
+    expect(objEnv.name).toBe('InputError');
 
     // 7. Defect 7 (~ expansion on binary path)
     const rTilde = spawnSync('bun', [cliEntry, '--mode', 'tilde', '--stdout-format', 'json'], {
@@ -264,9 +439,10 @@ catch-bad-json:
     expect(JSON.parse(rTilde.stdout.trim())).toEqual({ fromTilde: true });
   }, 180_000);
 
-  test.skipIf(IS_WIN)('Defects 3, 4, 5: timeout & parent SIGTERM kill process groups (no orphans), grandchild-held stdout does not hang 5s, and signal exits report signal name', async () => {
+  test.skipIf(IS_WIN)('B1, B2, Defects 3/4/5: PTY /dev/tty preserved by default, descendant tree-kill without setsid, opt-in isolate: true, late/streaming output + 5s idle warning, and SIGKILL reporting', async () => {
     const markerDir = makeTempDir('fnet-319-markers-');
     const timeoutGcPidFile = path.join(markerDir, 'timeout-gc.pid');
+    const isolateGcPidFile = path.join(markerDir, 'isolate-gc.pid');
     const sigtermGcPidFile = path.join(markerDir, 'sigterm-gc.pid');
     const exceptRanMarker = path.join(markerDir, 'except-ran');
 
@@ -278,14 +454,45 @@ features:
 `,
       'fnet/flows.yaml': `main:
   params:
-    - mode: grandchild
+    - mode: late
   steps:
-    - m-grandchild:
-        if::e::v.mode === 'grandchild':
+    - m-tty:
+        if::e::v.mode === 'tty':
           pipeline: sh
           args:
             - -c
-            - 'sleep 5 & echo "{\\"ok\\":true}"'
+            - 'IFS= read -r line < /dev/tty && printf "{\\"tty\\":\\"%s\\"}\\n" "$line"'
+          result: out
+          return: v::out
+
+    - m-late:
+        if::e::v.mode === 'late':
+          pipeline: sh
+          args:
+            - -c
+            - '(sleep 0.5; echo "{\\"late\\":true}") &'
+          result: out
+          return: v::out
+
+    - m-stream:
+        if::e::v.mode === 'stream':
+          pipeline: sh
+          args:
+            - -c
+            - '(i=0; while [ $i -lt 60 ]; do echo "x$i"; i=$((i+1)); done) &'
+          format: text
+          result: out
+          return:
+            lines: e::v.out.split('\\n').length
+            first: e::v.out.split('\\n')[0]
+            last: e::v.out.split('\\n')[v.out.split('\\n').length - 1]
+
+    - m-silent-holder:
+        if::e::v.mode === 'silent-holder':
+          pipeline: sh
+          args:
+            - -c
+            - 'sleep 20 & echo "{\\"held\\":true}"'
           result: out
           return: v::out
 
@@ -297,6 +504,11 @@ features:
     - m-timeout:
         if::e::v.mode === 'timeout':
           call: catch-timeout
+          return: e::result?.value
+
+    - m-isolate-timeout:
+        if::e::v.mode === 'isolate-timeout':
+          call: catch-isolate-timeout
           return: e::result?.value
 
     - m-sigterm-parent:
@@ -320,6 +532,7 @@ catch-sigkill:
             code: e::error.code
             signal: e::error.signal
             message: e::error.message
+            stderrTail: e::error.stderrTail
 
 catch-timeout:
   steps:
@@ -336,7 +549,23 @@ catch-timeout:
             caught: true
             name: e::error.name
             code: e::error.code
-            message: e::error.message
+
+catch-isolate-timeout:
+  steps:
+    - t:
+        try:
+          pipeline: sh
+          args:
+            - -c
+            - 'sleep 30 & echo $! > ${isolateGcPidFile}; wait'
+          isolate: true
+          timeout: 300ms
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            name: e::error.name
+            code: e::error.code
 
 run-for-sigterm:
   steps:
@@ -346,6 +575,7 @@ run-for-sigterm:
           args:
             - -c
             - 'sleep 30 & echo $! > ${sigtermGcPidFile}; echo "READY" >&2; wait'
+          stderr: forward
           return: e::result?.value
         except:
           call: use:e::(() => { process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(exceptRanMarker)}, '1'); return true; })
@@ -356,17 +586,73 @@ run-for-sigterm:
     expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
     const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
 
-    // Defect 4: grandchild holding stdout (`sleep 5 & echo '{"ok":true}'`) finishes quickly (~200ms, well under 2s)
-    const t0 = Date.now();
-    const rGc = spawnSync('bun', [cliEntry, '--mode', 'grandchild', '--stdout-format', 'json'], {
+    // B1: Controlling terminal (/dev/tty) works under a real PTY when detached: false (default)
+    if (HAS_PYTHON3) {
+      const pyPtyScript = `
+import os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execlp('bun', 'bun', sys.argv[1], '--mode', 'tty', '--stdout-format', 'json')
+time.sleep(0.25)
+os.write(fd, b'from-tty\\n')
+chunks = []
+deadline = time.time() + 10
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.2)
+    if r:
+        try:
+            data = os.read(fd, 4096)
+            if not data:
+                break
+            chunks.append(data)
+        except OSError:
+            break
+    else:
+        wpid, status = os.waitpid(pid, os.WNOHANG)
+        if wpid != 0:
+            break
+else:
+    os.kill(pid, 9)
+    sys.exit(124)
+try:
+    _, status = os.waitpid(pid, 0)
+except ChildProcessError:
+    pass
+sys.stdout.buffer.write(b''.join(chunks))
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+      const rTty = spawnSync('python3', ['-c', pyPtyScript, cliEntry], { cwd: dir, env, encoding: 'utf8', timeout: 15_000 });
+      expect({ status: rTty.status, out: rTty.stdout, err: rTty.stderr }).toMatchObject({ status: 0 });
+      expect(rTty.stdout).toContain('"tty": "from-tty"');
+    }
+
+    // B2a: Late output from background child (0.5 s after parent exit) is NOT truncated
+    const rLate = spawnSync('bun', [cliEntry, '--mode', 'late', '--stdout-format', 'json'], {
       cwd: dir, env, encoding: 'utf8', timeout: 10_000,
     });
-    const elapsedGc = Date.now() - t0;
-    expect({ status: rGc.status, err: rGc.stderr }).toMatchObject({ status: 0 });
-    expect(JSON.parse(rGc.stdout.trim())).toEqual({ ok: true });
-    expect(elapsedGc).toBeLessThan(2000);
+    expect({ status: rLate.status, err: rLate.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rLate.stdout.trim())).toEqual({ late: true });
 
-    // Defect 5: signal exit reports SIGKILL (not `code null`)
+    // B2b: Streaming 60 lines from background child reads ALL 60 lines to EOF
+    const rStream = spawnSync('bun', [cliEntry, '--mode', 'stream', '--stdout-format', 'json'], {
+      cwd: dir, env, encoding: 'utf8', timeout: 10_000,
+    });
+    expect({ status: rStream.status, err: rStream.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rStream.stdout.trim())).toEqual({ lines: 60, first: 'x0', last: 'x59' });
+
+    // B2c: Silent pipe-holder releases at ~5 s idle (not 20 s) AND prints loud stderr warning naming the step
+    const t0 = Date.now();
+    const rHeld = spawnSync('bun', [cliEntry, '--mode', 'silent-holder', '--stdout-format', 'json'], {
+      cwd: dir, env, encoding: 'utf8', timeout: 15_000,
+    });
+    const elapsedHeld = Date.now() - t0;
+    expect({ status: rHeld.status, out: rHeld.stdout }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rHeld.stdout.trim())).toEqual({ held: true });
+    expect(elapsedHeld).toBeGreaterThanOrEqual(4500);
+    expect(elapsedHeld).toBeLessThan(10000);
+    expect(rHeld.stderr).toContain('[m-silent-holder] stopped waiting for output 5 s after exit; a background process still holds stdout');
+
+    // Defect 5: signal exit reports SIGKILL (not `code null`) + stderrTail
     const rSig = spawnSync('bun', [cliEntry, '--mode', 'sigkill', '--stdout-format', 'json'], {
       cwd: dir, env, encoding: 'utf8', timeout: 10_000,
     });
@@ -376,24 +662,28 @@ run-for-sigterm:
     expect(sigOut.name).toBe('PipelineError');
     expect(sigOut.code).toBe('SIGKILL');
     expect(sigOut.signal).toBe('SIGKILL');
-    expect(sigOut.message).toContain('terminated by signal SIGKILL');
-    expect(sigOut.message).toContain('DYING_BY_SIGKILL');
-    expect(sigOut.message).not.toContain('code null');
+    expect(sigOut.message).toBe("Pipeline 'sh' terminated by signal SIGKILL: DYING_BY_SIGKILL\n");
+    expect(sigOut.stderrTail).toBe('DYING_BY_SIGKILL');
 
-    // Defect 3a: opt-in timeout kills child + grandchild (no orphans)
+    // B1 + Defect 3a: default (non-isolated) timeout kills descendant tree (grandchild dead!)
     const rTo = spawnSync('bun', [cliEntry, '--mode', 'timeout', '--stdout-format', 'json'], {
       cwd: dir, env, encoding: 'utf8', timeout: 15_000,
     });
     expect({ status: rTo.status, err: rTo.stderr }).toMatchObject({ status: 0 });
-    const toOut = JSON.parse(rTo.stdout.trim());
-    expect(toOut.caught).toBe(true);
-    expect(toOut.name).toBe('PipelineError');
-    expect(toOut.code).toBe('TIMEOUT');
-    expect(fs.existsSync(timeoutGcPidFile)).toBe(true);
+    expect(JSON.parse(rTo.stdout.trim())).toEqual({ caught: true, name: 'PipelineError', code: 'TIMEOUT' });
     const timeoutGcPid = Number(fs.readFileSync(timeoutGcPidFile, 'utf8').trim());
     expect(await waitForPidDead(timeoutGcPid, 5000)).toBe(true);
 
-    // Defect 3b: parent SIGTERM kills child + grandchild (no orphans) and does not run except:
+    // B1 opt-in isolate: true timeout kills process group (grandchild dead!)
+    const rIsoTo = spawnSync('bun', [cliEntry, '--mode', 'isolate-timeout', '--stdout-format', 'json'], {
+      cwd: dir, env, encoding: 'utf8', timeout: 15_000,
+    });
+    expect({ status: rIsoTo.status, err: rIsoTo.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rIsoTo.stdout.trim())).toEqual({ caught: true, name: 'PipelineError', code: 'TIMEOUT' });
+    const isolateGcPid = Number(fs.readFileSync(isolateGcPidFile, 'utf8').trim());
+    expect(await waitForPidDead(isolateGcPid, 5000)).toBe(true);
+
+    // B1 + Defect 3b: parent SIGTERM kills non-isolated child + grandchild (no orphans) and skips except:
     const parent = spawn('bun', [cliEntry, '--mode', 'sigterm-parent', '--stdout-format', 'json'], {
       cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -418,7 +708,8 @@ run-for-sigterm:
     expect(parentExit.sig === 'SIGTERM' || parentExit.code === 143).toBe(true);
     expect(await waitForPidDead(sigtermGcPid, 5000)).toBe(true);
     expect(fs.existsSync(exceptRanMarker)).toBe(false);
-    // Defect 3c: AbortController cancellation (engine.signal) kills process group and rejects with CANCELLED
+
+    // Defect 3c: AbortController cancellation (engine.signal) kills descendant tree and rejects with CANCELLED
     const cancelGcPidFile = path.join(markerDir, 'cancel-gc.pid');
     const cancelFlow = buildFlow({
       'fnet.yml': 'name: pipe-cancel\nfeatures:\n  print_steps: false\n  s::runtime.type: bun\n',
@@ -438,7 +729,6 @@ run-for-sigterm:
     const { default: CancelEngine } = await import(`file://${cancelEntry}`);
     const ac = new AbortController();
     const cancelPromise = new CancelEngine({ signal: ac.signal }).run({});
-    // Wait until grandchild PID is written
     const waitDeadline = Date.now() + 5000;
     while (!fs.existsSync(cancelGcPidFile) && Date.now() < waitDeadline) {
       await new Promise((r) => setTimeout(r, 30));

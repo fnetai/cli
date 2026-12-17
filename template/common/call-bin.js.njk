@@ -40,7 +40,7 @@ const STDERR_TAIL_CAP = 4096;
 const STDIN_CHUNK_SIZE = 64 * 1024;
 const KILL_GRACE_MS = 5000;
 const POST_EXIT_GRACE_MS = 5000;
-const POST_EXIT_IDLE_MS = 200;
+const PIPELINE_POST_EXIT_IDLE_MS = 5000;
 const STDERR_EXIT0_DRAIN_MS = 50;
 const SHA256_CACHE_MAX = 256;
 
@@ -53,9 +53,9 @@ const MAX_TIMEOUT_MS = 2147483647;
 // in-place swaps (ctimeMs changes) and renames onto a new inode (ino changes).
 const sha256Cache = new Map();
 
-// Active calls and process groups awaiting SIGKILL escalation.
+// Active calls and terminating targets awaiting SIGKILL escalation.
 const activeChildren = new Set();
-const lingeringGroups = new Map(); // pid -> timer | null
+const lingeringGroups = new Map(); // pid -> { isolated: boolean, trackedPids: Set<number>, timer: any }
 let signalHooksInstalled = false;
 let exitHookInstalled = false;
 let shutdownSignal = null;
@@ -238,27 +238,74 @@ async function resolveCallableBinary(name, mods) {
   return record;
 }
 
+function isPidAlive(pid) {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
 function isGroupAlive(pid) {
   if (!pid) return false;
   if (process.platform === 'win32') {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (err) {
-      return err?.code === 'EPERM';
-    }
+    return isPidAlive(pid);
   }
   try {
     process.kill(-pid, 0);
     return true;
   } catch (err) {
     if (err?.code === 'EPERM') return true;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (inner) {
-      return inner?.code === 'EPERM';
+    return isPidAlive(pid);
+  }
+}
+
+// Walk the descendant tree of `rootPid` via POSIX `ps` (for non-isolated `detached: false`
+// children that share the flow's process group and controlling terminal, #335 B1).
+// Returns PIDs deepest-descendant-first so children are signaled before parents.
+function collectDescendantPids(rootPid) {
+  if (!rootPid || process.platform === 'win32') return [];
+  const cp = getBuiltin('node:child_process');
+  if (!cp) return [rootPid];
+  try {
+    const res = cp.spawnSync('ps', ['-o', 'pid=,ppid=', '-ax'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    });
+    if (res.status !== 0 || !res.stdout) return [rootPid];
+    const childrenByPpid = new Map();
+    for (const line of res.stdout.split(/\r?\n/)) {
+      const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+      if (!m) continue;
+      const p = Number(m[1]);
+      const pp = Number(m[2]);
+      let list = childrenByPpid.get(pp);
+      if (!list) {
+        list = [];
+        childrenByPpid.set(pp, list);
+      }
+      list.push(p);
     }
+    const order = [];
+    const queue = [rootPid];
+    const seen = new Set([rootPid]);
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      order.push(cur);
+      const kids = childrenByPpid.get(cur) || [];
+      for (const kid of kids) {
+        if (!seen.has(kid)) {
+          seen.add(kid);
+          queue.push(kid);
+        }
+      }
+    }
+    return order.reverse();
+  } catch {
+    return [rootPid];
   }
 }
 
@@ -291,18 +338,44 @@ function signalProcessGroup(pid, sig) {
   }
 }
 
+function signalPidList(pids, sig) {
+  for (const p of pids) {
+    if (!p || p === process.pid) continue;
+    try {
+      process.kill(p, sig);
+    } catch {
+      // already exited
+    }
+  }
+}
+
+function isTargetAlive(pid, isolated, trackedPids) {
+  if (!pid) return false;
+  if (process.platform === 'win32') return isPidAlive(pid);
+  if (isolated) return isGroupAlive(pid);
+  if (trackedPids && trackedPids.size > 0) {
+    for (const p of trackedPids) {
+      if (p !== process.pid && isPidAlive(p)) return true;
+    }
+    return false;
+  }
+  return isPidAlive(pid);
+}
+
 function clearLingeringGroup(pid) {
-  const timer = lingeringGroups.get(pid);
-  if (timer) clearTimeout(timer);
+  const rec = lingeringGroups.get(pid);
+  if (rec?.timer) clearTimeout(rec.timer);
   lingeringGroups.delete(pid);
 }
 
-// Track a terminating process group with a REF'd poll timer while it stays alive so
-// SIGKILL escalation at 5 s is never lost if the flow exits first (H2).
-function beginGroupTermination(pid) {
+// Track a terminating child (process group when `isolated: true`, or descendant tree when
+// `isolated: false`) with a REF'd poll timer while alive so SIGKILL escalation at 5 s
+// is never lost if the flow exits first (H2, #335 B1).
+function beginGroupTermination(pid, { isolated = true } = {}) {
   if (!pid || lingeringGroups.has(pid)) return;
   if (process.platform === 'win32') {
-    lingeringGroups.set(pid, null);
+    const rec = { isolated, trackedPids: new Set([pid]), timer: null };
+    lingeringGroups.set(pid, rec);
     try {
       const cp = getBuiltin('node:child_process');
       if (!cp) {
@@ -322,36 +395,59 @@ function beginGroupTermination(pid) {
     return;
   }
 
-  signalProcessGroup(pid, 'SIGTERM');
+  const trackedPids = isolated ? new Set([pid]) : new Set(collectDescendantPids(pid));
+  const rec = { isolated, trackedPids, timer: null };
+  lingeringGroups.set(pid, rec);
+
+  if (isolated) {
+    signalProcessGroup(pid, 'SIGTERM');
+  } else {
+    signalPidList([...trackedPids], 'SIGTERM');
+  }
+
   const deadline = Date.now() + KILL_GRACE_MS;
   const poll = () => {
-    if (!lingeringGroups.has(pid)) return;
-    if (!isGroupAlive(pid)) {
+    const cur = lingeringGroups.get(pid);
+    if (!cur) return;
+    if (!cur.isolated && isPidAlive(pid)) {
+      for (const p of collectDescendantPids(pid)) cur.trackedPids.add(p);
+    }
+    if (!isTargetAlive(pid, cur.isolated, cur.trackedPids)) {
       lingeringGroups.delete(pid);
       return;
     }
     if (Date.now() >= deadline) {
-      signalProcessGroup(pid, 'SIGKILL');
+      if (cur.isolated) {
+        signalProcessGroup(pid, 'SIGKILL');
+      } else {
+        for (const p of collectDescendantPids(pid)) cur.trackedPids.add(p);
+        signalPidList([...cur.trackedPids], 'SIGKILL');
+      }
       lingeringGroups.delete(pid);
       return;
     }
-    // Intentionally ref'd while the process group is still alive so escalation is never dropped.
-    const t = setTimeout(poll, 50);
-    lingeringGroups.set(pid, t);
+    // Intentionally ref'd while the process group/tree is still alive so escalation is never dropped.
+    cur.timer = setTimeout(poll, 50);
   };
-  lingeringGroups.set(pid, null);
   poll();
 }
 
 function killAllTrackedGroupsNow() {
-  const pids = new Set(lingeringGroups.keys());
+  const targets = new Map(); // pid -> { isolated, trackedPids }
+  for (const [pid, rec] of lingeringGroups.entries()) {
+    targets.set(pid, { isolated: rec.isolated, trackedPids: new Set(rec.trackedPids) });
+  }
   for (const entry of activeChildren) {
-    if (entry.pid) pids.add(entry.pid);
+    if (entry.pid && !targets.has(entry.pid)) {
+      targets.set(entry.pid, { isolated: entry.isolated !== false, trackedPids: null });
+    }
   }
   for (const entry of shutdownEntries) {
-    if (entry.pid) pids.add(entry.pid);
+    if (entry.pid && !targets.has(entry.pid)) {
+      targets.set(entry.pid, { isolated: entry.isolated !== false, trackedPids: null });
+    }
   }
-  for (const pid of pids) {
+  for (const [pid, info] of targets.entries()) {
     clearLingeringGroup(pid);
     if (process.platform === 'win32') {
       try {
@@ -363,8 +459,14 @@ function killAllTrackedGroupsNow() {
       } catch {
         // ignore
       }
-    } else if (isGroupAlive(pid)) {
-      signalProcessGroup(pid, 'SIGKILL');
+    } else if (info.isolated) {
+      if (isGroupAlive(pid)) {
+        signalProcessGroup(pid, 'SIGKILL');
+      }
+    } else {
+      const pids = new Set(info.trackedPids || []);
+      for (const p of collectDescendantPids(pid)) pids.add(p);
+      signalPidList([...pids], 'SIGKILL');
     }
   }
 }
@@ -428,13 +530,18 @@ function handleParentSignal(sig) {
     entry.cancelBySignal(sig);
   }
 
-  // Wait up to 5 s (ref'd) for all groups to terminate, escalate to SIGKILL, then re-raise sig.
+  // Wait up to 5 s (ref'd) for all groups/trees to terminate, escalate to SIGKILL, then re-raise sig.
   const deadline = Date.now() + KILL_GRACE_MS;
   const poll = () => {
     shutdownTimer = null;
     const anyAlive =
-      shutdownEntries.some((entry) => isGroupAlive(entry.pid)) ||
-      [...lingeringGroups.keys()].some((pid) => isGroupAlive(pid));
+      shutdownEntries.some((entry) => {
+        const rec = lingeringGroups.get(entry.pid);
+        return isTargetAlive(entry.pid, entry.isolated !== false, rec?.trackedPids);
+      }) ||
+      [...lingeringGroups.entries()].some(([pid, rec]) =>
+        isTargetAlive(pid, rec.isolated, rec.trackedPids)
+      );
     if (!anyAlive || Date.now() >= deadline) {
       killAllTrackedGroupsNow();
       reRaiseSignal(sig);
@@ -522,8 +629,8 @@ function createStderrForwarder(stepLabel) {
   };
 }
 
-function validateAndMergeEnv(label, env) {
-  if (env === undefined) return process.env;
+function validateAndMergeEnv(label, env, { omitNullish = false } = {}) {
+  if (env === undefined || (omitNullish && env === null)) return process.env;
   if (env === null || typeof env !== 'object' || Array.isArray(env)) {
     throw makeFlowError(
       `${label} env must be an object`,
@@ -537,6 +644,10 @@ function validateAndMergeEnv(label, env) {
         `${label} env contains an invalid variable name`,
         { name: 'InputError' }
       );
+    }
+    if (omitNullish && (v === null || v === undefined)) {
+      delete merged[k];
+      continue;
     }
     const isScalar =
       typeof v === 'string' ||
@@ -1079,16 +1190,26 @@ export async function callBin({
 
 /**
  * Runs an external executable for a `pipeline:` flow step (fnetai/cli#319), sharing the
- * same process-group lifecycle, signal coordination, stderr forwarding, and backpressure
- * stdin writer as `call: bin:`.
+ * signal coordinator and backpressure stdin writer with `call: bin:`.
+ *
+ * Backward-compatibility contract (#335):
+ * - Default `isolate: false` (`detached: false`) keeps the flow's controlling terminal (/dev/tty)
+ *   and process group; timeout/cancel/parent-signal cleanup walks descendants without setsid.
+ *   Set `isolate: true` for opt-in process-group isolation.
+ * - Default `stderr` discards child stderr on success (and includes full untrimmed stderr in
+ *   non-zero/signal failure messages); set `stderr: 'forward'` for opt-in live `[<step>] ` output.
+ * - After `exit`, waits for stdout EOF with a 5 s idle timer reset on every chunk (so streaming
+ *   grandchildren drain completely), warning loudly on stderr if the 5 s idle cut fires.
  * @param {object} opts
  * @returns {Promise<any>}
  */
 export async function runPipeline({
   binary,
-  args = [],
+  args,
   input,
   format = 'json',
+  stderr: stderrMode,
+  isolate = false,
   env,
   cwd,
   timeout,
@@ -1104,29 +1225,46 @@ export async function runPipeline({
     throw makeFlowError('pipeline requires a non-empty binary name', { name: 'InputError' });
   }
 
-  if (!Array.isArray(args)) {
+  // B3: null/undefined args treated as not given ([])
+  let strArgs;
+  if (args === null || args === undefined) {
+    strArgs = [];
+  } else if (!Array.isArray(args)) {
     throw makeFlowError(`pipeline '${binary}' args must be an array`, { name: 'InputError' });
+  } else {
+    strArgs = args.map((a) => String(a));
   }
-  const strArgs = args.map((a) => String(a));
 
+  const stepLabel = step || binary;
+
+  // B4: valid timeout is enforced; invalid runtime timeout warns on stderr and is ignored.
   let timeoutMs;
-  if (timeout !== undefined) {
-    timeoutMs = parseDurationMs(timeout);
-    if (timeoutMs === null) {
-      throw makeFlowError(
-        `pipeline '${binary}' has invalid timeout ${JSON.stringify(timeout)} (expected positive ms number or duration like "30s", "500ms", "2m")`,
-        { name: 'InputError' }
-      );
+  if (timeout !== undefined && timeout !== null) {
+    const parsedMs = parseDurationMs(timeout);
+    if (parsedMs === null) {
+      try {
+        process.stderr.write(
+          `[${stepLabel}] warning: invalid pipeline timeout ${JSON.stringify(timeout)}; ignoring\n`
+        );
+      } catch {}
+    } else {
+      timeoutMs = parsedMs;
     }
   }
 
-  const mergedEnv = validateAndMergeEnv(`pipeline '${binary}'`, env);
+  // B3: null/undefined env values are omitted; object values fail with InputError.
+  const mergedEnv = validateAndMergeEnv(`pipeline '${binary}'`, env, { omitNullish: true });
 
-  if (cwd !== undefined && (typeof cwd !== 'string' || !cwd || cwd.includes('\0'))) {
-    throw makeFlowError(
-      `pipeline '${binary}' cwd must be a non-empty string without NUL bytes`,
-      { name: 'InputError' }
-    );
+  // B3: cwd "" / null / undefined treated as not given.
+  let cleanCwd;
+  if (cwd !== undefined && cwd !== null && cwd !== '') {
+    if (typeof cwd !== 'string' || cwd.includes('\0')) {
+      throw makeFlowError(
+        `pipeline '${binary}' cwd must be a string without NUL bytes`,
+        { name: 'InputError' }
+      );
+    }
+    cleanCwd = cwd;
   }
 
   let inputBuf = null;
@@ -1151,12 +1289,13 @@ export async function runPipeline({
 
   const mods = requireBuiltins(binary);
   const resolvedBinary = expandTilde(binary, mods.os, mods.path);
-  const resolvedCwd = cwd !== undefined ? expandTilde(cwd, mods.os, mods.path) : undefined;
+  const resolvedCwd = cleanCwd !== undefined ? expandTilde(cleanCwd, mods.os, mods.path) : undefined;
+  const isolated = isolate === true;
+  const forwardStderr = stderrMode === 'forward';
 
-  const stepLabel = step || binary;
   const spawnOpts = {
     stdio: ['pipe', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32',
+    detached: isolated && process.platform !== 'win32',
     windowsHide: true,
     env: mergedEnv,
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
@@ -1185,19 +1324,19 @@ export async function runPipeline({
     let signalCancelled = false;
     let terminating = false;
     let timeoutTimer = null;
-    let postExitGraceTimer = null;
     let postExitIdleTimer = null;
     let stderrDrainTimer = null;
 
     const stdoutChunks = [];
+    const stderrChunks = [];
     let stderrTail = Buffer.alloc(0);
-    const stderrForwarder = createStderrForwarder(stepLabel);
+    const stderrForwarder = forwardStderr ? createStderrForwarder(stepLabel) : null;
 
-    const terminateGroup = () => {
+    const terminateTarget = () => {
       if (terminating) return;
       terminating = true;
       if (pid) {
-        beginGroupTermination(pid);
+        beginGroupTermination(pid, { isolated });
       }
     };
 
@@ -1207,20 +1346,21 @@ export async function runPipeline({
       try { proc.stdin?.destroy(); } catch {}
       try { proc.stdout?.destroy(); } catch {}
       try { proc.stderr?.destroy(); } catch {}
-      terminateGroup();
+      terminateTarget();
       if (exited) finish();
     };
 
     const activeEntry = {
       pid,
-      terminate: terminateGroup,
+      isolated,
+      terminate: terminateTarget,
       cancelBySignal: () => {
         if (signalCancelled) return;
         signalCancelled = true;
         try { proc.stdin?.destroy(); } catch {}
         try { proc.stdout?.destroy(); } catch {}
         try { proc.stderr?.destroy(); } catch {}
-        terminateGroup();
+        terminateTarget();
         if (exited) finish();
       },
     };
@@ -1234,10 +1374,6 @@ export async function runPipeline({
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
-      }
-      if (postExitGraceTimer) {
-        clearTimeout(postExitGraceTimer);
-        postExitGraceTimer = null;
       }
       if (postExitIdleTimer) {
         clearTimeout(postExitIdleTimer);
@@ -1254,16 +1390,29 @@ export async function runPipeline({
       if (activeChildren.size === 0 && shutdownSignal === null) {
         removeSignalHooks();
       }
-      if (pid && lingeringGroups.has(pid) && !isGroupAlive(pid)) {
+      const rec = pid ? lingeringGroups.get(pid) : null;
+      if (rec && !isTargetAlive(pid, rec.isolated, rec.trackedPids)) {
         clearLingeringGroup(pid);
       }
     };
 
+    const decodeStderrTail = () =>
+      new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
+
+    const decodeFullStderr = () =>
+      Buffer.concat(stderrChunks).toString('utf8');
+
+    const attachStderrTail = (err) => {
+      const tail = decodeStderrTail();
+      if (tail) err.stderrTail = tail;
+      return err;
+    };
+
     const onAbort = () => {
-      failAbort(makeFlowError(`Pipeline '${binary}' cancelled`, {
+      failAbort(attachStderrTail(makeFlowError(`Pipeline '${binary}' cancelled`, {
         name: 'PipelineError',
         code: 'CANCELLED',
-      }));
+      })));
     };
 
     if (signal) {
@@ -1277,21 +1426,18 @@ export async function runPipeline({
     if (timeoutMs !== undefined) {
       timeoutTimer = setTimeout(() => {
         timeoutTimer = null;
-        failAbort(makeFlowError(`Pipeline '${binary}' timed out after ${timeoutMs}ms`, {
+        failAbort(attachStderrTail(makeFlowError(`Pipeline '${binary}' timed out after ${timeoutMs}ms`, {
           name: 'PipelineError',
           code: 'TIMEOUT',
-        }));
+        })));
       }, timeoutMs);
     }
-
-    const decodeStderrTail = () =>
-      new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
 
     const finish = () => {
       if (settled) return;
       settled = true;
       cleanup();
-      stderrForwarder.flush();
+      if (stderrForwarder) stderrForwarder.flush();
       // Destroy child stdio handles so grandchildren holding stdout/stderr cannot keep the flow alive.
       try { proc.stdin?.destroy(); } catch {}
       try { proc.stdout?.destroy(); } catch {}
@@ -1307,23 +1453,24 @@ export async function runPipeline({
       }
 
       if (exitSignal) {
-        const tail = decodeStderrTail();
-        const msg = tail
-          ? `Pipeline '${binary}' terminated by signal ${exitSignal}: ${tail}`
-          : `Pipeline '${binary}' terminated by signal ${exitSignal}`;
-        const err = makeFlowError(msg, { name: 'PipelineError', code: exitSignal });
+        const fullStderr = decodeFullStderr();
+        const err = makeFlowError(`Pipeline '${binary}' terminated by signal ${exitSignal}: ${fullStderr}`, {
+          name: 'PipelineError',
+          code: exitSignal,
+        });
         err.signal = exitSignal;
-        reject(err);
+        reject(attachStderrTail(err));
         return;
       }
 
       if (exitCode !== 0) {
         const code = exitCode !== null ? exitCode : 1;
-        const tail = decodeStderrTail();
-        const msg = tail
-          ? `Pipeline '${binary}' exited with code ${code}: ${tail}`
-          : `Pipeline '${binary}' exited with code ${code}`;
-        reject(makeFlowError(msg, { name: 'PipelineError', code }));
+        const fullStderr = decodeFullStderr();
+        const err = makeFlowError(`Pipeline '${binary}' exited with code ${code}: ${fullStderr}`, {
+          name: 'PipelineError',
+          code,
+        });
+        reject(attachStderrTail(err));
         return;
       }
 
@@ -1335,21 +1482,29 @@ export async function runPipeline({
       try {
         resolve(JSON.parse(stdout));
       } catch (err) {
-        const tail = decodeStderrTail();
-        const msg = tail
-          ? `Failed to parse pipeline '${binary}' output as JSON (${err.message}): ${tail}`
-          : `Failed to parse pipeline '${binary}' output as JSON: ${err.message}`;
-        reject(makeFlowError(msg, { name: 'PipelineError', code: 'INVALID_OUTPUT' }));
+        const parseErr = makeFlowError(`Failed to parse pipeline output as JSON: ${err.message}`, {
+          name: 'PipelineError',
+          code: 'INVALID_OUTPUT',
+        });
+        reject(attachStderrTail(parseErr));
       }
     };
 
-    const schedulePostExitIdle = () => {
+    // B2: 5 s idle timer reset on every stdout chunk; warns loudly on stderr if it cuts waiting.
+    const schedulePostExitIdle = (warnOnTimeout) => {
       if (settled || !exited) return;
       if (postExitIdleTimer) clearTimeout(postExitIdleTimer);
       postExitIdleTimer = setTimeout(() => {
         postExitIdleTimer = null;
+        if (warnOnTimeout && !stdoutClosed) {
+          try {
+            process.stderr.write(
+              `[${stepLabel}] stopped waiting for output 5 s after exit; a background process still holds stdout\n`
+            );
+          } catch {}
+        }
         finish();
-      }, POST_EXIT_IDLE_MS);
+      }, PIPELINE_POST_EXIT_IDLE_MS);
     };
 
     const maybeFinishAfterExit = () => {
@@ -1359,15 +1514,7 @@ export async function runPipeline({
         return;
       }
       if (!stdoutClosed) {
-        // Grandchild may still hold stdout open after direct child exited: drain active bursts
-        // with a short idle timer (reset on each chunk) bounded by a hard 5 s cap (#319).
-        schedulePostExitIdle();
-        if (!postExitGraceTimer) {
-          postExitGraceTimer = setTimeout(() => {
-            postExitGraceTimer = null;
-            finish();
-          }, POST_EXIT_GRACE_MS);
-        }
+        schedulePostExitIdle(true);
         return;
       }
       if (stderrClosed) {
@@ -1383,13 +1530,7 @@ export async function runPipeline({
         }
         return;
       }
-      schedulePostExitIdle();
-      if (!postExitGraceTimer) {
-        postExitGraceTimer = setTimeout(() => {
-          postExitGraceTimer = null;
-          finish();
-        }, POST_EXIT_GRACE_MS);
-      }
+      schedulePostExitIdle(false);
     };
 
     proc.on('error', (err) => {
@@ -1407,13 +1548,17 @@ export async function runPipeline({
       if (settled || abortError) return;
       stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       if (exited && !stdoutClosed) {
-        schedulePostExitIdle();
+        schedulePostExitIdle(true);
       }
     });
 
     const markStdoutClosed = () => {
       if (stdoutClosed) return;
       stdoutClosed = true;
+      if (postExitIdleTimer) {
+        clearTimeout(postExitIdleTimer);
+        postExitIdleTimer = null;
+      }
       maybeFinishAfterExit();
     };
     proc.stdout.on('end', markStdoutClosed);
@@ -1422,10 +1567,11 @@ export async function runPipeline({
     proc.stderr.on('data', (chunk) => {
       if (settled) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      stderrChunks.push(buf);
       stderrTail = appendStderrTail(stderrTail, buf);
-      stderrForwarder.push(buf);
+      if (stderrForwarder) stderrForwarder.push(buf);
       if (exited && stdoutClosed && !stderrClosed && (exitCode !== 0 || exitSignal)) {
-        schedulePostExitIdle();
+        schedulePostExitIdle(false);
       }
     });
 

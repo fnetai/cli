@@ -1,5 +1,5 @@
 import initCommonResolve from '../common/init-common-resolve.js';
-import { stepPath } from '../../common/report.js';
+import { warn, stepPath } from '../../common/report.js';
 import { getProcessor } from '../../expression/index.js';
 import { parseDurationMs } from '../../common/call-bin.js';
 
@@ -36,29 +36,39 @@ async function init({ node }) {
   const binaryName = node.definition.pipeline;
 
   if (!binaryName || typeof binaryName !== 'string' || !binaryName.trim()) {
-    throw new Error(`Step ${where} requires a non-empty literal binary name for pipeline:.`);
+    throw new Error(`Pipeline step '${node.indexKey}' requires a binary name`);
   }
 
-  // Refuse Flownet expressions (e::, v::, etc.) explicitly instead of HTML-escaping them (#319).
+  // Backward compatibility (#335 B4): warn at build time and fail clearly at runtime if reached,
+  // so existing flows that keep a dynamic `pipeline: e::...` / `v::...` in a dead branch still build.
   if (getProcessor(binaryName) !== null) {
-    throw new Error(
+    const msg =
       `Step ${where} has a dynamic pipeline binary (${JSON.stringify(binaryName)}). ` +
-      `pipeline: requires a static literal binary name or path (expressions such as e:: or v:: are not allowed).`
-    );
+      `pipeline: requires a static literal binary name or path (expressions such as e:: or v:: are not allowed).`;
+    warn(msg);
+    node.context.pipelineDynamicError = msg;
+  } else if (CONTROL_CHAR_RE.test(binaryName)) {
+    const msg = `Step ${where} has an invalid pipeline binary name (${JSON.stringify(binaryName)}): control characters are not allowed.`;
+    warn(msg);
+    node.context.pipelineDynamicError = msg;
   }
 
-  if (CONTROL_CHAR_RE.test(binaryName)) {
-    throw new Error(`Step ${where} has an invalid pipeline binary name (${JSON.stringify(binaryName)}): control characters are not allowed.`);
-  }
-
+  // Backward compatibility (#335 B4): anything other than 'text' stays JSON (warn on unknown literals).
   const rawFormat = node.definition.format;
   if (rawFormat !== undefined && rawFormat !== 'json' && rawFormat !== 'text') {
-    throw new Error(`Step ${where} has invalid pipeline format (${JSON.stringify(rawFormat)}). Expected "json" or "text".`);
+    warn(`Step ${where} has unknown pipeline format (${JSON.stringify(rawFormat)}); defaulting to "json".`);
+  }
+
+  // Opt-in live stderr forwarding (#335 B5): default discards stderr on success (exact prior behavior).
+  const rawStderr = node.definition.stderr;
+  if (rawStderr !== undefined && rawStderr !== 'forward') {
+    warn(`Step ${where} has unknown pipeline stderr mode (${JSON.stringify(rawStderr)}); expected "forward" (ignoring).`);
   }
 
   node.definition.binaryName = binaryName;
   node.context.binaryName = binaryName;
-  node.context.pipelineFormat = rawFormat || 'json';
+  node.context.pipelineFormat = rawFormat === 'text' ? 'text' : 'json';
+  node.context.pipelineStderr = rawStderr === 'forward' ? 'forward' : undefined;
 
   node.resolve = resolve;
 }
@@ -92,6 +102,7 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
   }
 
   // Optional timeout: positive ms number, duration string ("500ms", "30s", "2m", "1h"), or expression.
+  // Backward compatibility (#335 B4): invalid literal warns and is ignored (never breaks build).
   if (Reflect.has(node.definition, 'timeout') && node.definition.timeout !== undefined) {
     const rawTimeout = node.definition.timeout;
     const isComputed = typeof rawTimeout === 'string' && getProcessor(rawTimeout) !== null;
@@ -100,13 +111,20 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
     } else {
       const ms = parseDurationMs(rawTimeout);
       if (ms === null) {
-        throw new Error(
-          `Step ${where} has invalid pipeline timeout (${JSON.stringify(rawTimeout)}). ` +
-          `Expected a positive ms number or duration string such as "30s", "500ms", or "2m".`
+        warn(
+          `Step ${where} has invalid pipeline timeout (${JSON.stringify(rawTimeout)}); ` +
+          `expected a positive ms number or duration string such as "30s", "500ms", or "2m" (ignoring).`
         );
+        delete transform.timeout;
+      } else {
+        transform.timeout = String(ms);
       }
-      transform.timeout = String(ms);
     }
+  }
+
+  // Optional isolate: true for process-group isolation (setsid / detached: true) (#335 B1).
+  if (Reflect.has(node.definition, 'isolate') && node.definition.isolate !== undefined) {
+    transform.isolate = await transformExpression(transform.isolate);
   }
 
   // Transform env if provided
