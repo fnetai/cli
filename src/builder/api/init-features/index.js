@@ -18,6 +18,7 @@ import copyFeatures from './copy.js';
 import cssFeatures from './css.js';
 import hostFeatures from './host.js';
 import { initSecrets } from '../../common/secrets.js';
+import { normalizeCliServes } from '../../common/cli-serves.js';
 import sourcemapFeatures from './sourcemap.js';
 import appIconFeatures from './app-icon.js';
 
@@ -224,25 +225,7 @@ export default async function initFeatures(apiContext) {
   // service or a shell sets them from outside without a flag. A project that says neither is
   // built as before: --cli-port or 3000, --cli-host or every address.
   // null (cli.port: ~) says nothing, as before these keys were read.
-  if (features.cli.port === null) delete features.cli.port;
-  if (features.cli.host === null) delete features.cli.host;
-  if (features.cli.port !== undefined) {
-    const written = features.cli.port;
-    const port = typeof written === 'number' || (typeof written === 'string' && /^\s*\d+\s*$/.test(written)) ? Number(written) : NaN;
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`cli.port must be a port number (1-65535), not ${JSON.stringify(written)}.`);
-    features.cli.port = port;
-  }
-  if (features.cli.host !== undefined) {
-    if (typeof features.cli.host !== 'string' || !features.cli.host.trim()) throw new Error(`cli.host must be an address to listen on, such as 127.0.0.1, not ${JSON.stringify(features.cli.host)}.`);
-    features.cli.host = features.cli.host.trim();
-  }
-  if (features.cli.port !== undefined || features.cli.host !== undefined) {
-    // The bin without its npm scope, in capitals, other characters as _; a name that begins
-    // with a digit gets a _ in front, so a shell can set it (3d-tool: _3D_TOOL_PORT).
-    let base = String(features.cli.bin).replace(/^@[^/]+\//, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'PROGRAM';
-    if (/^[0-9]/.test(base)) base = `_${base}`;
-    features.cli.serves = { port_env: `${base}_PORT`, host_env: `${base}_HOST` };
-  }
+  normalizeCliServes(features.cli, features.cli.bin);
 
   // Set npm::bin for package.json
   if (features.cli.enabled) {

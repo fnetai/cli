@@ -207,7 +207,7 @@ printf 'hello\n' | fnode cli --cli-mode pipeline --pipeline-format text
 
 ### HTTP server mode (`--cli-mode http`)
 
-Enable HTTP mode in `fnode.yml` with `features.cli.http.enabled: true` (HTTP crates — `tokio`, `hyper`, `hyper-util`, `http-body-util` — are only added to `.workspace/Cargo.toml` when enabled, keeping existing projects unchanged):
+Enable HTTP mode in `fnode.yml` with `features.cli.http.enabled: true` (HTTP crates — `tokio`, `hyper`, `hyper-util`, `http-body-util`, `socket2` — are only added to `.workspace/Cargo.toml` when enabled, keeping existing projects unchanged):
 
 ```yaml
 name: quote-node
@@ -221,11 +221,16 @@ features:
       # path: custom  # optional; defaults to /<project-name>
 ```
 
-- Serves `POST /<name>` (or `/<cli.http.path>`, exact URL match) with JSON request body and compact JSON `200` response; does not run `input:` JSON Schema validation on the HTTP body (matching Bun).
-- Sets CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`) on every response.
-- Dispatch order matches Bun: `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed"}`; wrong path (including query string) → `404` `{"error":"Not found"}`; invalid JSON, empty body, or Core error → `500` `{"error":"<message>"}`.
-- Port/host precedence matches Bun: `--cli-port`/`--cli_port` & `--cli-host`/`--cli_host` > `<BIN>_PORT`/`<BIN>_HOST` (when `cli.port` or `cli.host` is declared in `fnode.yml`) > `cli.port`/`cli.host` > `3000` / `0.0.0.0`. Supports `--cli-port 0` (binds an ephemeral port and prints the bound port in `HTTP server started on port <port>`).
-- Supports concurrent requests (parallel for both sync and async Cores), HTTP/1.1 keep-alive, and clean `SIGINT`/`SIGTERM` shutdown exiting with `130`/`143` (matching Bun's signal exit codes).
+- Serves `POST /<name>` (or `/<cli.http.path>`, exact request-target match including query string and absolute-form URLs) with JSON request body and compact JSON `200` response; does not run `input:` JSON Schema validation on the HTTP body (matching Bun).
+- Sets CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`) on every application response.
+- Dispatch order matches Bun: protocol-level `400` for HTTP/1.1 without `Host` or requests with both `Content-Length` and `Transfer-Encoding`; `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed"}`; wrong path (including query string or absolute-form target) → `404` `{"error":"Not found"}`; invalid JSON, empty body, Core error, or Core panic (sync or async) → `500` `{"error":"<message>"}`.
+- Port/host precedence matches Bun: `--cli-port`/`--cli_port` & `--cli-host`/`--cli_host` (including bracketed IPv6 literals like `[::1]`) > `<BIN>_PORT`/`<BIN>_HOST` (derived from `cli.bin` / `name` using Bun's exact naming rules when `cli.port` or `cli.host` is declared in `fnode.yml`) > `cli.port`/`cli.host` > `3000` / dual-stack `[::]` with `IPV6_V6ONLY` disabled (falling back to `0.0.0.0` when IPv6 is unavailable). Supports `--cli-port 0` (binds an ephemeral port and prints `HTTP server started on port <port> (native http)`).
+- Supports concurrent requests (parallel for both sync and async Cores) and HTTP/1.1 keep-alive. Installs no custom `SIGINT`/`SIGTERM` handler (default OS signal disposition, matching Bun so supervisors such as systemd see clean signal termination rather than a non-zero exit code).
+
+Known differences vs Bun in HTTP mode:
+- JSON number formatting and edge cases follow `serde_json` rather than JavaScriptCore (`1.0` and `-0.0` serialize as `1.0`/`-0.0` instead of `1`/`0`; overflow such as `1e400`, lone UTF-16 surrogates, and 20-digit integers follow `serde_json` parsing/serialization rules).
+- JSON parse error messages come from `serde_json` rather than JavaScriptCore.
+- A leading slash on `cli.http.path` (e.g. `path: /custom`) is normalized to `/custom` in Rust, whereas Bun currently produces `//custom`.
 
 ## Profiles, `fnode cargo`, and `fnode install`
 

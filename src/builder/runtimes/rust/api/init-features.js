@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { initSecrets } from '../../../common/secrets.js';
+import { normalizeCliServes } from '../../../common/cli-serves.js';
 
 /**
  * Convert an arbitrary project/package name (e.g. `@fnet/my-node`) into a valid Cargo crate name.
@@ -392,33 +393,16 @@ export default async function initFeaturesRust(apiContext) {
 
   const crateName = toCrateName(atom.doc['cargo::name'] || atom.doc.name || atom.id);
   const libIdent = crateName.replace(/-/g, '_');
-  const binName = features.cli.bin || crateName;
+  const explicitCliBin = features.cli.bin;
+  const binName = explicitCliBin || crateName;
   features.cli.bin = binName;
 
-  // Normalize cli.port / cli.host / cli.serves identically to Bun (src/builder/api/init-features/index.js).
-  if (features.cli.port === null) delete features.cli.port;
-  if (features.cli.host === null) delete features.cli.host;
-  if (features.cli.port !== undefined) {
-    const written = features.cli.port;
-    const port = typeof written === 'number' || (typeof written === 'string' && /^\s*\d+\s*$/.test(written)) ? Number(written) : NaN;
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error(`cli.port must be a port number (1-65535), not ${JSON.stringify(written)}.`);
-    }
-    features.cli.port = port;
-  }
-  if (features.cli.host !== undefined) {
-    if (typeof features.cli.host !== 'string' || !features.cli.host.trim()) {
-      throw new Error(`cli.host must be an address to listen on, such as 127.0.0.1, not ${JSON.stringify(features.cli.host)}.`);
-    }
-    features.cli.host = features.cli.host.trim();
-  }
-  if (features.cli.port !== undefined || features.cli.host !== undefined) {
-    let base = String(binName).replace(/^@[^/]+\//, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'PROGRAM';
-    if (/^[0-9]/.test(base)) base = `_${base}`;
-    features.cli.serves = { port_env: `${base}_PORT`, host_env: `${base}_HOST` };
-  }
-
   const httpEnabled = features.cli?.http?.enabled === true;
+  if (httpEnabled) {
+    // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
+    // explicit cli.bin or atom.doc.name so switching runtimes reads the same env vars.
+    normalizeCliServes(features.cli, explicitCliBin || atom.doc.name || crateName);
+  }
   const rawHttpPath = String(features.cli?.http?.path || atom.doc.name || crateName).replace(/^\/+/, '');
   const httpPath = `/${rawHttpPath}`;
 
@@ -452,8 +436,8 @@ export default async function initFeaturesRust(apiContext) {
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
     ...(httpEnabled ? { httpEnabled: true, httpPath } : {}),
-    ...(features.cli.serves ? { cliServes: features.cli.serves } : {}),
-    ...(features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
-    ...(features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
+    ...(httpEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),
+    ...(httpEnabled && features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
+    ...(httpEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
   };
 }

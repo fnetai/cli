@@ -54,7 +54,7 @@ async function startServerAndReadPort(binPath, args, { env = process.env, timeou
 
     const onData = (chunk) => {
       stdout += chunk.toString('utf8');
-      const m = stdout.match(/HTTP server started on port (\d+)/);
+      const m = stdout.match(/HTTP server started on port (\d+) \(native http\)/);
       if (m) {
         clearTimeout(timer);
         resolve(Number(m[1]));
@@ -84,6 +84,22 @@ async function startServerAndReadPort(binPath, args, { env = process.env, timeou
   return { child, port, stop, getLogs: () => ({ stdout, stderr }) };
 }
 
+async function rawHttpRequest(port, payload, host = '127.0.0.1') {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect({ port, host }, () => {
+      sock.write(payload);
+    });
+    let raw = '';
+    sock.on('data', (d) => { raw += d.toString('utf8'); });
+    sock.on('close', () => resolve(raw));
+    sock.on('error', (err) => {
+      if (raw) resolve(raw);
+      else reject(err);
+    });
+    setTimeout(() => { sock.destroy(); resolve(raw); }, 2000);
+  });
+}
+
 afterAll(() => {
   for (const dir of TMP_DIRS) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -95,6 +111,9 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 pub fn default(input: Value) -> Result<Value, FlowError> {
+    if input.get("panic").and_then(Value::as_bool) == Some(true) {
+        panic!("sync boom");
+    }
     if input.get("fail").and_then(Value::as_bool) == Some(true) {
         return Err(FlowError::new("http boom"));
     }
@@ -122,23 +141,51 @@ use serde_json::{json, Value};
 
 pub async fn default(input: Value) -> Result<Value, FlowError> {
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    if input.get("panic").and_then(Value::as_bool) == Some(true) {
+        panic!("async boom");
+    }
     Ok(json!({ "async": true, "got": input }))
 }
 `;
 
 describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () => {
-  test('omits HTTP crates and HTTP code when features.cli.http.enabled is not true', () => {
+  test('omits HTTP crates, HTTP code, and cli.port/host normalization when features.cli.http.enabled is not true', () => {
     const dir = makeTempDir('fnet-rust-nohttp-', {
-      'fnode.yml': 'name: no-http\nfeatures:\n  s::runtime.type: rust\n',
+      'fnode.yml': 'name: no-http\nfeatures:\n  s::runtime.type: rust\n  cli:\n    port: abc\n',
       'src/index.rs': SYNC_HTTP_CORE_RS,
     });
 
     expect(runFnode(dir, ['build', '--mode', 'file']).status).toBe(0);
     const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const wsYml = fs.readFileSync(path.join(dir, '.workspace', 'fnode.yml'), 'utf8');
     expect(cargoToml).not.toContain('hyper');
     expect(cargoToml).not.toContain('tokio');
+    expect(cargoToml).not.toContain('socket2');
     expect(cliRs).not.toContain('run_http_server');
+    expect(wsYml).not.toContain('serves:');
+  });
+
+  test('derives <BIN>_PORT and <BIN>_HOST env var names identically to Bun (@scope/my-tool and 3d-tool)', () => {
+    const scopedDir = makeTempDir('fnet-rust-scoped-env-', {
+      'fnode.yml': 'name: "@scope/my-tool"\nfeatures:\n  s::runtime.type: rust\n  cli:\n    port: 8792\n    http: { enabled: true }\n',
+      'src/index.rs': SYNC_HTTP_CORE_RS,
+    });
+    expect(runFnode(scopedDir, ['build', '--mode', 'file']).status).toBe(0);
+    const scopedCli = fs.readFileSync(path.join(scopedDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    expect(scopedCli).toContain('"MY_TOOL_PORT"');
+    expect(scopedCli).toContain('"MY_TOOL_HOST"');
+    expect(scopedCli).not.toContain('"SCOPE_MY_TOOL_PORT"');
+
+    const digitDir = makeTempDir('fnet-rust-digit-env-', {
+      'fnode.yml': 'name: "3d-tool"\nfeatures:\n  s::runtime.type: rust\n  cli:\n    port: 8792\n    http: { enabled: true }\n',
+      'src/index.rs': SYNC_HTTP_CORE_RS,
+    });
+    expect(runFnode(digitDir, ['build', '--mode', 'file']).status).toBe(0);
+    const digitCli = fs.readFileSync(path.join(digitDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    expect(digitCli).toContain('"_3D_TOOL_PORT"');
+    expect(digitCli).toContain('"_3D_TOOL_HOST"');
+    expect(digitCli).not.toContain('"FNODE_3D_TOOL_PORT"');
   });
 
   test('validates cli.port and cli.host at build time identically to Bun', () => {
@@ -303,10 +350,14 @@ input:
       expect(rQuery.status).toBe(404);
       expect(await rQuery.json()).toEqual({ error: 'Not found' });
 
-      // 11. Core Err, invalid JSON, empty body -> 500
+      // 11. Core Err, sync panic, invalid JSON, empty body -> 500
       const rErr = await fetch(`${base}/http-demo`, { method: 'POST', body: JSON.stringify({ fail: true }) });
       expect(rErr.status).toBe(500);
       expect(await rErr.json()).toEqual({ error: 'http boom' });
+
+      const rPanic = await fetch(`${base}/http-demo`, { method: 'POST', body: JSON.stringify({ panic: true }) });
+      expect(rPanic.status).toBe(500);
+      expect((await rPanic.json()).error).toContain('sync boom');
 
       const rBad = await fetch(`${base}/http-demo`, { method: 'POST', body: '{bad' });
       expect(rBad.status).toBe(500);
@@ -315,18 +366,83 @@ input:
       const rEmpty = await fetch(`${base}/http-demo`, { method: 'POST', body: '' });
       expect(rEmpty.status).toBe(500);
       expect(typeof (await rEmpty.json()).error).toBe('string');
+
+      // 12. Protocol edges: missing Host (400), CL+TE in either order & after keep-alive chunked (400), absolute-form (404)
+      const noHostRaw = await rawHttpRequest(srv.port, 'POST /http-demo HTTP/1.1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}');
+      expect(noHostRaw.startsWith('HTTP/1.1 400')).toBe(true);
+
+      const clTeRaw = await rawHttpRequest(
+        srv.port,
+        'POST /http-demo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n'
+      );
+      expect(clTeRaw.startsWith('HTTP/1.1 400')).toBe(true);
+
+      const teClRaw = await rawHttpRequest(
+        srv.port,
+        'POST /http-demo HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n'
+      );
+      expect(teClRaw.startsWith('HTTP/1.1 400')).toBe(true);
+
+      const kaChunkedThenClTe = await rawHttpRequest(
+        srv.port,
+        'POST /http-demo HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n7\r\n{"a":1}\r\n0\r\n\r\n' +
+        'POST /http-demo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n'
+      );
+      expect(kaChunkedThenClTe).toContain('HTTP/1.1 200');
+      expect(kaChunkedThenClTe).toContain('HTTP/1.1 400');
+
+      const absFormRaw = await rawHttpRequest(
+        srv.port,
+        'POST http://example.com/http-demo HTTP/1.1\r\nHost: example.com\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}'
+      );
+      expect(absFormRaw.startsWith('HTTP/1.1 404')).toBe(true);
+      expect(absFormRaw).toContain('{"error":"Not found"}');
     } finally {
       const stopRes = await srv.stop('SIGTERM');
       if (process.platform !== 'win32') {
-        expect(stopRes.code).toBe(143);
+        expect(stopRes.code).toBeNull();
+        expect(stopRes.signal).toBe('SIGTERM');
       }
     }
 
-    // 12. SIGINT exits 130
+    // 13. SIGINT kills by signal (default disposition, matching Bun) + dual-stack default bind + bracketed [::1]
     if (process.platform !== 'win32') {
-      const srv2 = await startServerAndReadPort(binPath, ['--cli_mode', 'http', '--cli_host', '127.0.0.1', '--cli_port', '0']);
-      const stopInt = await srv2.stop('SIGINT');
-      expect(stopInt.code).toBe(130);
+      const srvDual = await startServerAndReadPort(binPath, ['--cli_mode', 'http', '--cli_port', '0']);
+      try {
+        const r4 = await fetch(`http://127.0.0.1:${srvDual.port}/http-demo`, { method: 'POST', body: '{"v":4}' });
+        expect(r4.status).toBe(200);
+        expect(await r4.json()).toEqual({ got: { v: 4 } });
+
+        try {
+          const r6 = await fetch(`http://[::1]:${srvDual.port}/http-demo`, { method: 'POST', body: '{"v":6}' });
+          expect(r6.status).toBe(200);
+          expect(await r6.json()).toEqual({ got: { v: 6 } });
+        } catch (err) {
+          // Only skip IPv6 assertion if the host environment has no IPv6 loopback.
+          if (!/EADDRNOTAVAIL|EAFNOSUPPORT|ECONNREFUSED|ENETUNREACH/i.test(String(err))) throw err;
+        }
+      } finally {
+        const stopInt = await srvDual.stop('SIGINT');
+        expect(stopInt.code).toBeNull();
+        expect(stopInt.signal).toBe('SIGINT');
+      }
+
+      // Bracketed IPv6 host literal --cli-host [::1]
+      const probeV6 = net.createServer();
+      const hasIpv6 = await new Promise((resolve) => {
+        probeV6.once('error', () => resolve(false));
+        probeV6.listen(0, '::1', () => { probeV6.close(() => resolve(true)); });
+      });
+      if (hasIpv6) {
+        const srvV6 = await startServerAndReadPort(binPath, ['--cli-mode', 'http', '--cli-host', '[::1]', '--cli-port', '0']);
+        try {
+          const r6 = await fetch(`http://[::1]:${srvV6.port}/http-demo`, { method: 'POST', body: '{"bracketed":true}' });
+          expect(r6.status).toBe(200);
+          expect(await r6.json()).toEqual({ got: { bracketed: true } });
+        } finally {
+          await srvV6.stop('SIGTERM');
+        }
+      }
     }
   }, 180_000);
 
@@ -360,6 +476,21 @@ features:
       });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ async: true, got: { hello: 'world' } });
+
+      // Async Core panic returns 500 JSON (not connection reset) and server stays alive
+      const rPanic = await fetch('http://127.0.0.1:8791/custom/run', {
+        method: 'POST',
+        body: JSON.stringify({ panic: true }),
+      });
+      expect(rPanic.status).toBe(500);
+      expect((await rPanic.json()).error).toContain('async boom');
+
+      const rAfter = await fetch('http://127.0.0.1:8791/custom/run', {
+        method: 'POST',
+        body: JSON.stringify({ alive: true }),
+      });
+      expect(rAfter.status).toBe(200);
+      expect(await rAfter.json()).toEqual({ async: true, got: { alive: true } });
     } finally {
       await srv.stop('SIGTERM');
     }

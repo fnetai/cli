@@ -462,7 +462,7 @@ fn print_help() {
 {%- if atom.doc.features.rust.httpEnabled %}
     println!("  --cli-mode <mode>           Execution mode: default (default), http, or pipeline");
     println!("  --cli-port <port>           HTTP server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
-    println!("  --cli-host <host>           HTTP server bind host (default: {{ atom.doc.features.rust.cliHost or '0.0.0.0' }})");
+    println!("  --cli-host <host>           HTTP server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
 {%- else %}
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
 {%- endif %}
@@ -650,7 +650,7 @@ struct CliOptions {
     pipeline_format: String,
 {%- if atom.doc.features.rust.httpEnabled %}
     cli_port: u16,
-    cli_host: String,
+    cli_host: Option<String>,
 {%- endif %}
     input: Value,
     raw_fallback_input: Option<Value>,
@@ -683,7 +683,7 @@ fn extract_raw_opt(
     Ok(None)
 }
 
-fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, String), String> {
+fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<String>), String> {
     let cli_port_opt = extract_raw_opt(raw_map, "cli-port", "cli_port")?;
     let port: u16 = if let Some(raw_port) = cli_port_opt {
         raw_port
@@ -710,16 +710,16 @@ fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, String),
     };
 
     let cli_host_opt = extract_raw_opt(raw_map, "cli-host", "cli_host")?;
-    let host: String = if let Some(raw_host) = cli_host_opt {
-        raw_host
+    let host: Option<String> = if let Some(raw_host) = cli_host_opt {
+        Some(raw_host)
     } else {
 {%- if atom.doc.features.rust.cliServes %}
         match std::env::var({{ atom.doc.features.rust.cliServes.host_env | dump | safe }}) {
-            Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
-            _ => String::from({{ (atom.doc.features.rust.cliHost or '0.0.0.0') | dump | safe }}),
+            Ok(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
+            _ => {% if atom.doc.features.rust.cliHost %}Some(String::from({{ atom.doc.features.rust.cliHost | dump | safe }})){% else %}None{% endif %},
         }
 {%- else %}
-        String::from({{ (atom.doc.features.rust.cliHost or '0.0.0.0') | dump | safe }})
+        {% if atom.doc.features.rust.cliHost %}Some(String::from({{ atom.doc.features.rust.cliHost | dump | safe }})){% else %}None{% endif %}
 {%- endif %}
     };
 
@@ -910,7 +910,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     let (cli_port, cli_host) = if cli_mode == "http" {
         extract_http_bind_opts(&raw_flag_map)?
     } else {
-        (3000u16, String::from("0.0.0.0"))
+        (3000u16, None)
     };
 {%- endif %}
 
@@ -1001,6 +1001,275 @@ fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &s
 }
 {%- if atom.doc.features.rust.httpEnabled %}
 
+enum Http1ScanState {
+    Headers { buf: Vec<u8> },
+    FixedBody { remaining: u64 },
+    ChunkSizeLine { line: Vec<u8> },
+    ChunkData { remaining: u64 },
+    ChunkTrailers { line: Vec<u8> },
+    Passthrough,
+}
+
+/// Inspects HTTP/1.1 request headers on the wire before hyper parses them so
+/// requests carrying both Content-Length and Transfer-Encoding are rejected
+/// with 400 Bad Request (matching Bun) instead of hyper silently stripping
+/// Content-Length.
+struct StrictHttp1Stream {
+    inner: tokio::net::TcpStream,
+    state: Http1ScanState,
+    pending_out: std::collections::VecDeque<u8>,
+}
+
+impl StrictHttp1Stream {
+    fn new(inner: tokio::net::TcpStream) -> Self {
+        Self {
+            inner,
+            state: Http1ScanState::Headers { buf: Vec::new() },
+            pending_out: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn process_bytes(&mut self, mut slice: &[u8]) {
+        const MAX_HEADER_SCAN: usize = 65_536;
+        const MAX_LINE_SCAN: usize = 16_384;
+
+        while !slice.is_empty() {
+            match &mut self.state {
+                Http1ScanState::Passthrough => {
+                    self.pending_out.extend(slice);
+                    return;
+                }
+                Http1ScanState::Headers { buf } => {
+                    let old_len = buf.len();
+                    let room = MAX_HEADER_SCAN.saturating_sub(old_len);
+                    let take = slice.len().min(room);
+                    buf.extend_from_slice(&slice[..take]);
+                    let search_from = old_len.saturating_sub(3);
+                    if let Some(rel) = buf[search_from..].windows(4).position(|w| w == b"\r\n\r\n") {
+                        let pos = search_from + rel;
+                        let end = pos + 4;
+                        let consumed = end - old_len;
+                        buf.truncate(end);
+
+                        let mut has_cl = false;
+                        let mut has_te = false;
+                        let mut cl_val: Option<u64> = None;
+                        let mut cl_bad = false;
+
+                        for raw_line in buf[..pos].split(|&b| b == b'\n').skip(1) {
+                            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+                            if let Some(colon) = line.iter().position(|&b| b == b':') {
+                                let name = &line[..colon];
+                                let val = &line[colon + 1..];
+                                if name.eq_ignore_ascii_case(b"content-length") {
+                                    has_cl = true;
+                                    match std::str::from_utf8(val)
+                                        .ok()
+                                        .and_then(|s| s.trim().parse::<u64>().ok())
+                                    {
+                                        Some(v) => {
+                                            if cl_val.is_some_and(|prev| prev != v) {
+                                                cl_bad = true;
+                                            } else {
+                                                cl_val = Some(v);
+                                            }
+                                        }
+                                        None => cl_bad = true,
+                                    }
+                                } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
+                                    has_te = true;
+                                }
+                            }
+                        }
+
+                        if has_cl && has_te {
+                            // Inject an invalid header name right before the terminating CRLF so
+                            // hyper answers 400 Bad Request + Connection: close in wire order.
+                            self.pending_out.extend(&buf[..end - 2]);
+                            self.pending_out.extend(b"Bad Header: 1\r\n\r\n");
+                            self.pending_out.extend(&slice[consumed..]);
+                            self.state = Http1ScanState::Passthrough;
+                            return;
+                        }
+
+                        self.pending_out.extend(buf.iter().copied());
+                        slice = &slice[consumed..];
+                        self.state = if cl_bad {
+                            Http1ScanState::Passthrough
+                        } else if has_te {
+                            Http1ScanState::ChunkSizeLine { line: Vec::new() }
+                        } else if let Some(len) = cl_val {
+                            if len > 0 {
+                                Http1ScanState::FixedBody { remaining: len }
+                            } else {
+                                Http1ScanState::Headers { buf: Vec::new() }
+                            }
+                        } else {
+                            Http1ScanState::Headers { buf: Vec::new() }
+                        };
+                    } else if buf.len() >= MAX_HEADER_SCAN
+                        || buf[old_len.saturating_sub(1)..]
+                            .windows(2)
+                            .any(|w| w == b"\n\n")
+                    {
+                        self.pending_out.extend(buf.iter().copied());
+                        self.pending_out.extend(&slice[take..]);
+                        self.state = Http1ScanState::Passthrough;
+                        return;
+                    } else {
+                        slice = &slice[take..];
+                    }
+                }
+                Http1ScanState::FixedBody { remaining } => {
+                    let take = (*remaining).min(slice.len() as u64) as usize;
+                    self.pending_out.extend(&slice[..take]);
+                    *remaining -= take as u64;
+                    slice = &slice[take..];
+                    if *remaining == 0 {
+                        self.state = Http1ScanState::Headers { buf: Vec::new() };
+                    }
+                }
+                Http1ScanState::ChunkSizeLine { line } => {
+                    if let Some(idx) = slice.iter().position(|&b| b == b'\n') {
+                        let part = &slice[..=idx];
+                        self.pending_out.extend(part);
+                        line.extend_from_slice(part);
+                        slice = &slice[idx + 1..];
+                        let trimmed = line
+                            .strip_suffix(b"\n")
+                            .unwrap_or(line)
+                            .strip_suffix(b"\r")
+                            .unwrap_or(line);
+                        let size_bytes = match trimmed.iter().position(|&b| b == b';') {
+                            Some(semi) => &trimmed[..semi],
+                            None => trimmed,
+                        };
+                        let parsed = std::str::from_utf8(size_bytes)
+                            .ok()
+                            .and_then(|s| u64::from_str_radix(s.trim(), 16).ok());
+                        self.state = match parsed {
+                            Some(0) => Http1ScanState::ChunkTrailers { line: Vec::new() },
+                            Some(n) => Http1ScanState::ChunkData {
+                                remaining: n.saturating_add(2),
+                            },
+                            None => Http1ScanState::Passthrough,
+                        };
+                    } else {
+                        self.pending_out.extend(slice);
+                        line.extend_from_slice(slice);
+                        if line.len() > MAX_LINE_SCAN {
+                            self.state = Http1ScanState::Passthrough;
+                        }
+                        return;
+                    }
+                }
+                Http1ScanState::ChunkData { remaining } => {
+                    let take = (*remaining).min(slice.len() as u64) as usize;
+                    self.pending_out.extend(&slice[..take]);
+                    *remaining -= take as u64;
+                    slice = &slice[take..];
+                    if *remaining == 0 {
+                        self.state = Http1ScanState::ChunkSizeLine { line: Vec::new() };
+                    }
+                }
+                Http1ScanState::ChunkTrailers { line } => {
+                    if let Some(idx) = slice.iter().position(|&b| b == b'\n') {
+                        let part = &slice[..=idx];
+                        self.pending_out.extend(part);
+                        line.extend_from_slice(part);
+                        slice = &slice[idx + 1..];
+                        if line.as_slice() == b"\r\n" || line.as_slice() == b"\n" {
+                            self.state = Http1ScanState::Headers { buf: Vec::new() };
+                        } else {
+                            line.clear();
+                        }
+                    } else {
+                        self.pending_out.extend(slice);
+                        line.extend_from_slice(slice);
+                        if line.len() > MAX_LINE_SCAN {
+                            self.state = Http1ScanState::Passthrough;
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl tokio::io::AsyncRead for StrictHttp1Stream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        let this = self.get_mut();
+        loop {
+            if !this.pending_out.is_empty() {
+                let n = this.pending_out.len().min(buf.remaining());
+                let (s1, s2) = this.pending_out.as_slices();
+                let take1 = n.min(s1.len());
+                buf.put_slice(&s1[..take1]);
+                let rem = n - take1;
+                if rem > 0 {
+                    buf.put_slice(&s2[..rem]);
+                }
+                this.pending_out.drain(..n);
+                return std::task::Poll::Ready(Ok(()));
+            }
+
+            if matches!(this.state, Http1ScanState::Passthrough) {
+                return std::pin::Pin::new(&mut this.inner).poll_read(cx, buf);
+            }
+
+            let mut tmp = [0u8; 16_384];
+            let max_read = buf.remaining().min(tmp.len()).max(1);
+            let mut rbuf = tokio::io::ReadBuf::new(&mut tmp[..max_read]);
+            match std::pin::Pin::new(&mut this.inner).poll_read(cx, &mut rbuf) {
+                std::task::Poll::Pending => return std::task::Poll::Pending,
+                std::task::Poll::Ready(Err(e)) => return std::task::Poll::Ready(Err(e)),
+                std::task::Poll::Ready(Ok(())) => {
+                    let filled = rbuf.filled();
+                    if filled.is_empty() {
+                        if let Http1ScanState::Headers { buf: hbuf } = &mut this.state {
+                            if !hbuf.is_empty() {
+                                this.pending_out.extend(hbuf.drain(..));
+                                continue;
+                            }
+                        }
+                        return std::task::Poll::Ready(Ok(()));
+                    }
+                    this.process_bytes(filled);
+                }
+            }
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for StrictHttp1Stream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<io::Result<usize>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
 fn cors_http_response(
     status: hyper::StatusCode,
     content_type: Option<&'static str>,
@@ -1024,6 +1293,14 @@ async fn handle_http_request(
 ) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible> {
     use http_body_util::BodyExt;
 
+    if req.version() == hyper::Version::HTTP_11 && !req.headers().contains_key(hyper::header::HOST) {
+        return Ok(hyper::Response::builder()
+            .status(hyper::StatusCode::BAD_REQUEST)
+            .header(hyper::header::CONNECTION, "close")
+            .body(http_body_util::Full::new(hyper::body::Bytes::new()))
+            .expect("valid HTTP response"));
+    }
+
     if req.method() == hyper::Method::OPTIONS {
         return Ok(cors_http_response(hyper::StatusCode::OK, None, String::new()));
     }
@@ -1034,11 +1311,7 @@ async fn handle_http_request(
             r#"{"error":"Method not allowed"}"#.to_string(),
         ));
     }
-    let req_url = req
-        .uri()
-        .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or_else(|| req.uri().path());
+    let req_url = req.uri().to_string();
     if req_url != HTTP_PATH {
         return Ok(cors_http_response(
             hyper::StatusCode::NOT_FOUND,
@@ -1069,8 +1342,19 @@ async fn handle_http_request(
         }
     };
 
-{% if atom.doc.features.rust.isAsync %}    let call_res = {{ atom.doc.features.rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string());
-{% else %}    let call_res = match tokio::task::spawn_blocking(move || {{ atom.doc.features.rust.libIdent }}::call(parsed).map_err(|e| e.to_string())).await {
+{% if atom.doc.features.rust.isAsync %}    let call_res = match tokio::spawn(async move {
+        {{ atom.doc.features.rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string())
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(e) => Err(e.to_string()),
+    };
+{% else %}    let call_res = match tokio::task::spawn_blocking(move || {
+        {{ atom.doc.features.rust.libIdent }}::call(parsed).map_err(|e| e.to_string())
+    })
+    .await
+    {
         Ok(res) => res,
         Err(e) => Err(e.to_string()),
     };
@@ -1096,64 +1380,83 @@ async fn handle_http_request(
     }
 }
 
-async fn wait_for_shutdown_signal() -> i32 {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        let mut sigterm = signal(SignalKind::terminate()).ok();
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => 130,
-            _ = async {
-                if let Some(ref mut s) = sigterm {
-                    s.recv().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            } => 143,
+fn bind_dual_stack(port: u16) -> io::Result<tokio::net::TcpListener> {
+    let v6 = (|| -> io::Result<tokio::net::TcpListener> {
+        let sock = socket2::Socket::new(
+            socket2::Domain::IPV6,
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )?;
+        #[cfg(unix)]
+        let _ = sock.set_reuse_address(true);
+        sock.set_only_v6(false)?;
+        sock.set_nonblocking(true)?;
+        let addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port));
+        sock.bind(&addr.into())?;
+        sock.listen(1024)?;
+        let std_listener: std::net::TcpListener = sock.into();
+        tokio::net::TcpListener::from_std(std_listener)
+    })();
+    match v6 {
+        Ok(listener) => Ok(listener),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
+        Err(_) => {
+            let sock = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )?;
+            #[cfg(unix)]
+            let _ = sock.set_reuse_address(true);
+            sock.set_nonblocking(true)?;
+            let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port));
+            sock.bind(&addr.into())?;
+            sock.listen(1024)?;
+            let std_listener: std::net::TcpListener = sock.into();
+            tokio::net::TcpListener::from_std(std_listener)
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-        130
     }
 }
 
-async fn run_http_server(host: &str, port: u16) -> i32 {
-    let listener = match tokio::net::TcpListener::bind((host, port)).await {
+async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::net::TcpListener> {
+    match host {
+        Some(raw_host) => {
+            let trimmed = raw_host.trim();
+            let normalized = trimmed
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(trimmed);
+            tokio::net::TcpListener::bind((normalized, port)).await
+        }
+        None => bind_dual_stack(port),
+    }
+}
+
+async fn run_http_server(host: Option<&str>, port: u16) {
+    let listener = match bind_http_listener(host, port).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("Error: Failed to bind HTTP server on {host}:{port}: {e}");
+            let bind_label = host.unwrap_or("*");
+            eprintln!("Error: Failed to bind HTTP server on {bind_label}:{port}: {e}");
             std::process::exit(1);
         }
     };
     let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
-    write_stdout_line(&format!("HTTP server started on port {bound_port}"));
-
-    let shutdown = wait_for_shutdown_signal();
-    tokio::pin!(shutdown);
+    write_stdout_line(&format!("HTTP server started on port {bound_port} (native http)"));
 
     loop {
-        tokio::select! {
-            exit_code = &mut shutdown => {
-                drop(listener);
-                return exit_code;
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                tokio::spawn(async move {
+                    let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new(stream));
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .keep_alive(true)
+                        .serve_connection(io, hyper::service::service_fn(handle_http_request))
+                        .await;
+                });
             }
-            accepted = listener.accept() => {
-                match accepted {
-                    Ok((stream, _)) => {
-                        tokio::spawn(async move {
-                            let io = hyper_util::rt::TokioIo::new(stream);
-                            let _ = hyper::server::conn::http1::Builder::new()
-                                .keep_alive(true)
-                                .serve_connection(io, hyper::service::service_fn(handle_http_request))
-                                .await;
-                        });
-                    }
-                    Err(e) => {
-                        eprintln!("Error accepting HTTP connection: {e}");
-                    }
-                }
+            Err(e) => {
+                eprintln!("Error accepting HTTP connection: {e}");
             }
         }
     }
@@ -1301,8 +1604,7 @@ async fn main() {
         },
 {%- if atom.doc.features.rust.httpEnabled %}
         "http" => {
-            let code = run_http_server(&opts.cli_host, opts.cli_port).await;
-            std::process::exit(code);
+            run_http_server(opts.cli_host.as_deref(), opts.cli_port).await;
         }
 {%- endif %}
         other => {
@@ -1463,8 +1765,7 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            let code = rt.block_on(run_http_server(&opts.cli_host, opts.cli_port));
-            std::process::exit(code);
+            rt.block_on(run_http_server(opts.cli_host.as_deref(), opts.cli_port));
         }
 {%- endif %}
         other => {
