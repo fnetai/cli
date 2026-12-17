@@ -1,0 +1,1062 @@
+// Self-contained call/1 caller for `call: bin:<name>` steps (fnetai/cli#317).
+// Zero runtime dependency on @fnet/cli; loads Node.js built-ins lazily via process.getBuiltinModule
+// (same idiom as secrets.js) so browser/app bundles of flows that omit `app: false` still build cleanly.
+
+const getBuiltin = (name) => {
+  try {
+    return globalThis.process?.getBuiltinModule?.(name);
+  } catch {
+    return undefined;
+  }
+};
+
+let _mods = null;
+function requireBuiltins(binName) {
+  if (_mods) return _mods;
+  const child_process = getBuiltin('node:child_process');
+  const crypto = getBuiltin('node:crypto');
+  const fs = getBuiltin('node:fs');
+  const os = getBuiltin('node:os');
+  const path = getBuiltin('node:path');
+  if (!child_process || !crypto || !fs || !os || !path) {
+    throw makeFlowError(
+      `bin:${binName} requires a Bun or Node.js runtime (cannot spawn binaries in this environment)`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+  _mods = {
+    spawn: child_process.spawn,
+    spawnSync: child_process.spawnSync,
+    crypto,
+    fs,
+    os,
+    path,
+  };
+  return _mods;
+}
+
+const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
+const STDERR_TAIL_CAP = 4096;
+const STDIN_CHUNK_SIZE = 64 * 1024;
+const KILL_GRACE_MS = 5000;
+const POST_EXIT_GRACE_MS = 5000;
+const STDERR_EXIT0_DRAIN_MS = 50;
+const SHA256_CACHE_MAX = 256;
+
+const DURATION_RE = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)\s*$/;
+const DURATION_UNITS = { ms: 1, s: 1000, m: 60000, h: 3600000 };
+const MAX_TIMEOUT_MS = 2147483647;
+
+// Per-process sha256 cache keyed by `${path}\0${size}\0${mtimeMs}\0${ino}\0${ctimeMs}` so loops
+// calling the same compiled binary avoid re-hashing ~90 MB executables while detecting same-size
+// in-place swaps (ctimeMs changes) and renames onto a new inode (ino changes).
+const sha256Cache = new Map();
+
+// Active calls and process groups awaiting SIGKILL escalation.
+const activeChildren = new Set();
+const lingeringGroups = new Map(); // pid -> timer | null
+let signalHooksInstalled = false;
+let exitHookInstalled = false;
+let shutdownSignal = null;
+let shutdownEntries = [];
+let shutdownTimer = null;
+let rejectionGuardInstalled = false;
+
+function makeFlowError(message, { name, code, status, signalShutdown = false } = {}) {
+  const err = new Error(message);
+  if (typeof name === 'string' && name) err.name = name;
+  if ((typeof code === 'string' || typeof code === 'number') && code !== 'RUN_STOPPED') {
+    err.code = code;
+  }
+  if (typeof status === 'number' && Number.isFinite(status)) err.status = status;
+  if (signalShutdown) {
+    Object.defineProperty(err, '__signalShutdown', { value: true, enumerable: false });
+  }
+  return err;
+}
+
+function getHomeDir(os) {
+  if (process.platform === 'win32') return process.env.USERPROFILE || os.homedir();
+  return process.env.HOME || os.homedir();
+}
+
+function parseDurationMs(value) {
+  let ms;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    ms = Math.round(value);
+  } else if (typeof value === 'string') {
+    const match = DURATION_RE.exec(value);
+    if (!match) return null;
+    const amount = Number(match[1]);
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    ms = Math.round(amount * DURATION_UNITS[match[2]]);
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(ms) || ms <= 0 || ms > MAX_TIMEOUT_MS) return null;
+  return ms;
+}
+
+function parseMaxBytes(value) {
+  if (value === undefined) return DEFAULT_MAX_BYTES;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) return null;
+  return value;
+}
+
+function computeFileSha256(filePath, { crypto, fs }) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+async function cachedFileSha256(filePath, stat, mods) {
+  const key = `${filePath}\0${stat.size}\0${stat.mtimeMs}\0${stat.ino}\0${stat.ctimeMs}`;
+  const hit = sha256Cache.get(key);
+  if (hit !== undefined) return hit;
+  const digest = await computeFileSha256(filePath, mods);
+  if (sha256Cache.size >= SHA256_CACHE_MAX) {
+    const oldest = sha256Cache.keys().next().value;
+    if (oldest !== undefined) sha256Cache.delete(oldest);
+  }
+  sha256Cache.set(key, digest);
+  return digest;
+}
+
+function readRegistry({ fs, os, path }) {
+  const file = path.join(getHomeDir(os), '.fnet', 'metadata', 'binaries.json');
+  if (!fs.existsSync(file)) return { binaries: {} };
+  const readOnce = () => {
+    const text = fs.readFileSync(file, 'utf8');
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('not a JSON object');
+    }
+    return parsed.binaries && typeof parsed.binaries === 'object' && !Array.isArray(parsed.binaries)
+      ? parsed
+      : { binaries: {} };
+  };
+  try {
+    return readOnce();
+  } catch (err) {
+    // Retry once in case an older fbin wrote binaries.json in place concurrently.
+    try {
+      return readOnce();
+    } catch {
+      throw makeFlowError(
+        `fbin registry at ${file} could not be read (${err.message})`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+  }
+}
+
+function lookupRecord(binaries, name) {
+  if (Object.hasOwn(binaries, name)) return binaries[name];
+  if (process.platform === 'win32') {
+    const exeKey = `${name}.exe`;
+    if (Object.hasOwn(binaries, exeKey)) return binaries[exeKey];
+    const cmdKey = `${name}.cmd`;
+    if (Object.hasOwn(binaries, cmdKey)) return binaries[cmdKey];
+  }
+  return null;
+}
+
+async function resolveCallableBinary(name, mods) {
+  const { fs } = mods;
+  const registry = readRegistry(mods);
+  const record = lookupRecord(registry.binaries || {}, name);
+  if (!record || typeof record !== 'object') {
+    throw makeFlowError(`bin:${name} is not installed with fbin`, { name: 'BinaryNotCallable' });
+  }
+  const protocols = record.protocols;
+  if (!Array.isArray(protocols) || !protocols.includes('call/1')) {
+    throw makeFlowError(
+      `bin:${name} was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+  if (typeof record.path !== 'string' || !record.path) {
+    throw makeFlowError(
+      `bin:${name} has no installed path in fbin registry (missing); reinstall it with fbin`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+  let stat;
+  try {
+    stat = fs.statSync(record.path);
+  } catch {
+    throw makeFlowError(
+      `bin:${name} is missing at ${record.path}; reinstall it with fbin`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+  if (!stat.isFile()) {
+    throw makeFlowError(
+      `bin:${name} at ${record.path} is not a file (missing); reinstall it with fbin`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+
+  // Strict integrity check: only boolean `isSymlink === true` may skip sha256 verification,
+  // and every non-symlink record must carry a non-empty sha256 string.
+  const isSymlink = record.isSymlink === true;
+  if (!isSymlink) {
+    if (record.isSymlink !== undefined && record.isSymlink !== false) {
+      throw makeFlowError(
+        `bin:${name} has invalid isSymlink value in fbin registry; reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+    if (typeof record.sha256 !== 'string' || !record.sha256.trim()) {
+      throw makeFlowError(
+        `bin:${name} is missing sha256 in fbin registry; reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+    let actual;
+    try {
+      actual = await cachedFileSha256(record.path, stat, mods);
+    } catch (err) {
+      throw makeFlowError(
+        `bin:${name} at ${record.path} could not be read (${err.message}); reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+    if (actual !== record.sha256) {
+      throw makeFlowError(
+        `bin:${name} at ${record.path} has changed since it was installed (sha256 mismatch); reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+  }
+  return record;
+}
+
+function isGroupAlive(pid) {
+  if (!pid) return false;
+  if (process.platform === 'win32') {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === 'EPERM';
+    }
+  }
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err) {
+    if (err?.code === 'EPERM') return true;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (inner) {
+      return inner?.code === 'EPERM';
+    }
+  }
+}
+
+function signalProcessGroup(pid, sig) {
+  if (!pid) return;
+  if (process.platform === 'win32') {
+    try {
+      const cp = getBuiltin('node:child_process');
+      if (!cp) return;
+      const killer = cp.spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      killer.on('error', () => {});
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, sig);
+  } catch (err) {
+    if (err?.code === 'ESRCH') {
+      try {
+        process.kill(pid, sig);
+      } catch {
+        // already exited
+      }
+    }
+  }
+}
+
+function clearLingeringGroup(pid) {
+  const timer = lingeringGroups.get(pid);
+  if (timer) clearTimeout(timer);
+  lingeringGroups.delete(pid);
+}
+
+// Track a terminating process group with a REF'd poll timer while it stays alive so
+// SIGKILL escalation at 5 s is never lost if the flow exits first (H2).
+function beginGroupTermination(pid) {
+  if (!pid || lingeringGroups.has(pid)) return;
+  if (process.platform === 'win32') {
+    lingeringGroups.set(pid, null);
+    try {
+      const cp = getBuiltin('node:child_process');
+      if (!cp) {
+        lingeringGroups.delete(pid);
+        return;
+      }
+      const killer = cp.spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      const done = () => lingeringGroups.delete(pid);
+      killer.once('close', done);
+      killer.once('error', done);
+    } catch {
+      lingeringGroups.delete(pid);
+    }
+    return;
+  }
+
+  signalProcessGroup(pid, 'SIGTERM');
+  const deadline = Date.now() + KILL_GRACE_MS;
+  const poll = () => {
+    if (!lingeringGroups.has(pid)) return;
+    if (!isGroupAlive(pid)) {
+      lingeringGroups.delete(pid);
+      return;
+    }
+    if (Date.now() >= deadline) {
+      signalProcessGroup(pid, 'SIGKILL');
+      lingeringGroups.delete(pid);
+      return;
+    }
+    // Intentionally ref'd while the process group is still alive so escalation is never dropped.
+    const t = setTimeout(poll, 50);
+    lingeringGroups.set(pid, t);
+  };
+  lingeringGroups.set(pid, null);
+  poll();
+}
+
+function killAllTrackedGroupsNow() {
+  const pids = new Set(lingeringGroups.keys());
+  for (const entry of activeChildren) {
+    if (entry.pid) pids.add(entry.pid);
+  }
+  for (const entry of shutdownEntries) {
+    if (entry.pid) pids.add(entry.pid);
+  }
+  for (const pid of pids) {
+    clearLingeringGroup(pid);
+    if (process.platform === 'win32') {
+      try {
+        const cp = getBuiltin('node:child_process');
+        cp?.spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {
+        // ignore
+      }
+    } else if (isGroupAlive(pid)) {
+      signalProcessGroup(pid, 'SIGKILL');
+    }
+  }
+}
+
+function onProcessExit() {
+  killAllTrackedGroupsNow();
+}
+
+function ensureExitHook() {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.on('exit', onProcessExit);
+}
+
+function installShutdownRejectionGuard() {
+  if (rejectionGuardInstalled) return;
+  rejectionGuardInstalled = true;
+  process.on('unhandledRejection', (reason) => {
+    // Only absorb our own signal-shutdown cancellations while waiting to re-raise SIGINT/SIGTERM;
+    // re-throw anything else so normal unhandled rejections behave identically.
+    if (shutdownSignal && reason?.__signalShutdown) return;
+    throw reason;
+  });
+}
+
+function reRaiseSignal(sig) {
+  if (shutdownTimer) {
+    clearTimeout(shutdownTimer);
+    shutdownTimer = null;
+  }
+  removeSignalHooks();
+  if (process.platform === 'win32') {
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+    return;
+  }
+  // If another signal handler (e.g. an embedder) owns this signal, let it handle exit;
+  // otherwise re-raise with default OS disposition so the flow exits 130/143.
+  if (process.listenerCount(sig) === 0) {
+    try {
+      process.kill(process.pid, sig);
+    } catch {
+      process.exit(sig === 'SIGINT' ? 130 : 143);
+    }
+  }
+}
+
+function handleParentSignal(sig) {
+  // Second signal during shutdown: skip the 5 s wait, SIGKILL every group, and re-raise immediately.
+  if (shutdownSignal !== null) {
+    killAllTrackedGroupsNow();
+    reRaiseSignal(sig);
+    return;
+  }
+
+  shutdownSignal = sig;
+  installShutdownRejectionGuard();
+  shutdownEntries = [...activeChildren];
+
+  // Mark every active call CANCELLED and SIGTERM every process group.
+  for (const entry of shutdownEntries) {
+    entry.cancelBySignal(sig);
+  }
+
+  // Wait up to 5 s (ref'd) for all groups to terminate, escalate to SIGKILL, then re-raise sig.
+  const deadline = Date.now() + KILL_GRACE_MS;
+  const poll = () => {
+    shutdownTimer = null;
+    const anyAlive =
+      shutdownEntries.some((entry) => isGroupAlive(entry.pid)) ||
+      [...lingeringGroups.keys()].some((pid) => isGroupAlive(pid));
+    if (!anyAlive || Date.now() >= deadline) {
+      killAllTrackedGroupsNow();
+      reRaiseSignal(sig);
+      return;
+    }
+    shutdownTimer = setTimeout(poll, 25);
+  };
+  shutdownTimer = setTimeout(poll, 25);
+}
+
+const onSigInt = () => handleParentSignal('SIGINT');
+const onSigTerm = () => handleParentSignal('SIGTERM');
+
+function ensureSignalHooks() {
+  if (signalHooksInstalled) return;
+  signalHooksInstalled = true;
+  process.on('SIGINT', onSigInt);
+  process.on('SIGTERM', onSigTerm);
+}
+
+function removeSignalHooks() {
+  if (!signalHooksInstalled) return;
+  signalHooksInstalled = false;
+  process.off('SIGINT', onSigInt);
+  process.off('SIGTERM', onSigTerm);
+}
+
+function appendStderrTail(tail, chunk) {
+  if (chunk.length >= STDERR_TAIL_CAP) {
+    return Buffer.from(chunk.subarray(chunk.length - STDERR_TAIL_CAP));
+  }
+  const combined = Buffer.concat([tail, chunk]);
+  return combined.length > STDERR_TAIL_CAP
+    ? combined.subarray(combined.length - STDERR_TAIL_CAP)
+    : combined;
+}
+
+function createStderrForwarder(stepLabel) {
+  const prefix = `[${stepLabel}] `;
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  let atLineStart = true;
+
+  const writeText = (text) => {
+    if (!text) return;
+    let out = '';
+    let start = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (atLineStart) {
+        out += prefix;
+        atLineStart = false;
+      }
+      if (text.charCodeAt(i) === 10) {
+        out += text.slice(start, i + 1);
+        start = i + 1;
+        atLineStart = true;
+      }
+    }
+    if (start < text.length) {
+      out += text.slice(start);
+    }
+    if (out) {
+      try {
+        process.stderr.write(out);
+      } catch {
+        // Parent stderr may be closed; never fail the step over log forwarding.
+      }
+    }
+  };
+
+  return {
+    push(chunk) {
+      writeText(decoder.decode(chunk, { stream: true }));
+    },
+    flush() {
+      writeText(decoder.decode());
+      if (!atLineStart) {
+        atLineStart = true;
+        try {
+          process.stderr.write('\n');
+        } catch {
+          // ignore
+        }
+      }
+    },
+  };
+}
+
+function validateAndMergeEnv(name, env) {
+  if (env === undefined) return process.env;
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) {
+    throw makeFlowError(
+      `call: bin:${name} env must be an object`,
+      { name: 'InputError' }
+    );
+  }
+  const merged = { ...process.env };
+  for (const [k, v] of Object.entries(env)) {
+    if (!k || k.includes('=') || k.includes('\0')) {
+      throw makeFlowError(
+        `call: bin:${name} env contains an invalid variable name`,
+        { name: 'InputError' }
+      );
+    }
+    const isScalar =
+      typeof v === 'string' ||
+      (typeof v === 'number' && Number.isFinite(v)) ||
+      typeof v === 'boolean';
+    if (!isScalar) {
+      throw makeFlowError(
+        `call: bin:${name} env.${k} must be a string, finite number, or boolean`,
+        { name: 'InputError' }
+      );
+    }
+    const strVal = String(v);
+    if (strVal.includes('\0')) {
+      // Never echo the value (may be a secret).
+      throw makeFlowError(
+        `call: bin:${name} env.${k} contains a NUL byte`,
+        { name: 'InputError' }
+      );
+    }
+    merged[k] = strVal;
+  }
+  return merged;
+}
+
+function spawnCallBinary(name, record, spawnOpts, { spawn, fs, path }) {
+  if (process.platform === 'win32') {
+    // Avoid cmd.exe for Python records (cmd.exe expands %VAR% even inside quotes, and % is legal
+    // in Windows user names): spawn the recorded Python executable with cli/index.py directly.
+    if (record.runtime === 'python' && typeof record.python === 'string' && record.python) {
+      const wsSrc =
+        typeof record.source === 'string' && record.source
+          ? path.resolve(path.dirname(record.source), '..', 'src')
+          : typeof record.projectDir === 'string' && record.projectDir
+            ? path.join(record.projectDir, '.workspace', 'src')
+            : null;
+      const cliIndex = wsSrc ? path.join(wsSrc, 'cli', 'index.py') : null;
+      if (cliIndex && fs.existsSync(cliIndex)) {
+        if (!fs.existsSync(record.python)) {
+          throw makeFlowError(
+            `bin:${name} Python environment not found at ${record.python}; run \`fnode build\``,
+            { name: 'BinaryCallError', code: 126 }
+          );
+        }
+        return spawn(record.python, [cliIndex, '--cli-mode', 'call'], {
+          ...spawnOpts,
+          env: { ...spawnOpts.env, PYTHONPATH: wsSrc },
+        });
+      }
+    }
+
+    if (/\.(cmd|bat)$/i.test(record.path)) {
+      if (record.path.includes('%')) {
+        throw makeFlowError(
+          `bin:${name} at ${record.path} cannot be invoked safely through cmd.exe because its path contains '%' (cmd.exe expands %VAR% even inside quotes); reinstall it under a path without '%'`,
+          { name: 'BinaryNotCallable' }
+        );
+      }
+      const cmdExe = process.env.COMSPEC || 'cmd.exe';
+      const quoted = `"${record.path.replace(/"/g, '""')}"`;
+      return spawn(cmdExe, ['/d', '/s', '/c', `"${quoted} --cli-mode call"`], {
+        ...spawnOpts,
+        windowsVerbatimArguments: true,
+      });
+    }
+  }
+
+  return spawn(record.path, ['--cli-mode', 'call'], spawnOpts);
+}
+
+/**
+ * Invokes an fbin-installed Flownet binary using the call/1 protocol.
+ * @param {object} opts
+ * @returns {Promise<any>}
+ */
+export async function callBin({
+  name,
+  args,
+  hasArgs = false,
+  step,
+  timeout,
+  maxBytes,
+  env,
+  cwd,
+  signal,
+}) {
+  // 0. Once parent SIGINT/SIGTERM shutdown has started, leave any new call pending so
+  // no except: handler or further flow step runs before the signal is re-raised (N2).
+  if (shutdownSignal !== null) {
+    return new Promise(() => {});
+  }
+
+  // 1. Validate inputs before touching the registry or spawning.
+  let payloadObj;
+  if (!hasArgs) {
+    payloadObj = {};
+  } else {
+    if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+      throw makeFlowError(
+        `call: bin:${name} requires an object for args (got ${args === null ? 'null' : Array.isArray(args) ? 'array' : typeof args})`,
+        { name: 'InputError' }
+      );
+    }
+    payloadObj = args;
+  }
+
+  let inputJson;
+  try {
+    inputJson = JSON.stringify(payloadObj);
+  } catch (err) {
+    throw makeFlowError(
+      `call: bin:${name} args could not be serialized to JSON: ${err.message}`,
+      { name: 'InputError' }
+    );
+  }
+  if (typeof inputJson !== 'string' || !inputJson.startsWith('{')) {
+    throw makeFlowError(
+      `call: bin:${name} args did not serialize to a JSON object`,
+      { name: 'InputError' }
+    );
+  }
+  const inputBuf = Buffer.from(`${inputJson}\n`, 'utf8');
+
+  let timeoutMs;
+  if (timeout !== undefined) {
+    timeoutMs = parseDurationMs(timeout);
+    if (timeoutMs === null) {
+      throw makeFlowError(
+        `call: bin:${name} has invalid timeout ${JSON.stringify(timeout)} (expected positive ms number or duration like "30s", "500ms", "2m")`,
+        { name: 'InputError' }
+      );
+    }
+  }
+
+  const outputCap = parseMaxBytes(maxBytes);
+  if (outputCap === null) {
+    throw makeFlowError(
+      `call: bin:${name} has invalid maxBytes ${JSON.stringify(maxBytes)} (expected positive integer)`,
+      { name: 'InputError' }
+    );
+  }
+
+  const mergedEnv = validateAndMergeEnv(name, env);
+
+  if (cwd !== undefined && (typeof cwd !== 'string' || !cwd || cwd.includes('\0'))) {
+    throw makeFlowError(
+      `call: bin:${name} cwd must be a non-empty string without NUL bytes`,
+      { name: 'InputError' }
+    );
+  }
+
+  if (signal?.aborted) {
+    throw makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' });
+  }
+
+  // 2. Load runtime builtins, validate cwd existence, resolve binary record & verify capability + integrity.
+  const mods = requireBuiltins(name);
+
+  if (cwd !== undefined) {
+    let cwdStat;
+    try {
+      cwdStat = mods.fs.statSync(cwd);
+    } catch {
+      throw makeFlowError(
+        `call: bin:${name} cwd does not exist: ${cwd}`,
+        { name: 'InputError' }
+      );
+    }
+    if (!cwdStat.isDirectory()) {
+      throw makeFlowError(
+        `call: bin:${name} cwd is not a directory: ${cwd}`,
+        { name: 'InputError' }
+      );
+    }
+  }
+
+  const record = await resolveCallableBinary(name, mods);
+
+  if (shutdownSignal !== null) {
+    return new Promise(() => {});
+  }
+  if (signal?.aborted) {
+    throw makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' });
+  }
+
+  // 3. Spawn and run call/1 protocol.
+  const stepLabel = step || `bin:${name}`;
+  const spawnOpts = {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    env: mergedEnv,
+    ...(cwd !== undefined ? { cwd } : {}),
+  };
+
+  return new Promise((resolve, reject) => {
+    let proc;
+    try {
+      proc = spawnCallBinary(name, record, spawnOpts, mods);
+    } catch (err) {
+      if (err && (err.name === 'BinaryNotCallable' || err.name === 'BinaryCallError')) {
+        reject(err);
+        return;
+      }
+      reject(makeFlowError(`Failed to spawn bin:${name}: ${err.message}`, {
+        name: 'BinaryCallError',
+        code: err?.code || 'SPAWN_ERROR',
+      }));
+      return;
+    }
+
+    const pid = proc.pid;
+    let settled = false;
+    let exited = false;
+    let exitCode = null;
+    let exitSignal = null;
+    let stdoutClosed = false;
+    let stderrClosed = false;
+    let abortError = null;
+    let signalCancelled = false;
+    let terminating = false;
+    let timeoutTimer = null;
+    let postExitGraceTimer = null;
+    let stderrDrainTimer = null;
+
+    const stdoutChunks = [];
+    let stdoutBytes = 0;
+    let stderrTail = Buffer.alloc(0);
+    const stderrForwarder = createStderrForwarder(stepLabel);
+
+    const terminateGroup = () => {
+      if (terminating) return;
+      terminating = true;
+      if (pid) {
+        beginGroupTermination(pid);
+      }
+    };
+
+    const failAbort = (err) => {
+      if (abortError || signalCancelled) return;
+      abortError = err;
+      try { proc.stdin?.destroy(); } catch {}
+      try { proc.stdout?.destroy(); } catch {}
+      try { proc.stderr?.destroy(); } catch {}
+      terminateGroup();
+      if (exited) finish();
+    };
+
+    const activeEntry = {
+      pid,
+      terminate: terminateGroup,
+      cancelBySignal: () => {
+        if (signalCancelled) return;
+        signalCancelled = true;
+        try { proc.stdin?.destroy(); } catch {}
+        try { proc.stdout?.destroy(); } catch {}
+        try { proc.stderr?.destroy(); } catch {}
+        terminateGroup();
+        if (exited) finish();
+      },
+    };
+    if (pid) {
+      ensureExitHook();
+      activeChildren.add(activeEntry);
+      ensureSignalHooks();
+    }
+
+    const cleanup = () => {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (postExitGraceTimer) {
+        clearTimeout(postExitGraceTimer);
+        postExitGraceTimer = null;
+      }
+      if (stderrDrainTimer) {
+        clearTimeout(stderrDrainTimer);
+        stderrDrainTimer = null;
+      }
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      activeChildren.delete(activeEntry);
+      if (activeChildren.size === 0 && shutdownSignal === null) {
+        removeSignalHooks();
+      }
+      if (pid && lingeringGroups.has(pid) && !isGroupAlive(pid)) {
+        clearLingeringGroup(pid);
+      }
+    };
+
+    const onAbort = () => {
+      failAbort(makeFlowError(`bin:${name} cancelled`, {
+        name: 'BinaryCallError',
+        code: 'CANCELLED',
+      }));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+
+    if (timeoutMs !== undefined) {
+      timeoutTimer = setTimeout(() => {
+        timeoutTimer = null;
+        failAbort(makeFlowError(`bin:${name} timed out after ${timeoutMs}ms`, {
+          name: 'BinaryCallError',
+          code: 'TIMEOUT',
+        }));
+      }, timeoutMs);
+    }
+
+    const crashError = (detail, code) => {
+      const tail = new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
+      const message = tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`;
+      return makeFlowError(message, { name: 'BinaryCallError', code });
+    };
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      stderrForwarder.flush();
+      // Destroy all child stdio handles so a grandchild holding stdout or stderr
+      // cannot keep the flow process alive after this step settles (M1).
+      try { proc.stdin?.destroy(); } catch {}
+      try { proc.stdout?.destroy(); } catch {}
+      try { proc.stderr?.destroy(); } catch {}
+
+      // Once the parent received SIGINT/SIGTERM, leave the step promise pending so no
+      // except: block or further step runs before the signal is re-raised (N2).
+      if (signalCancelled || shutdownSignal !== null) {
+        return;
+      }
+
+      if (abortError) {
+        reject(abortError);
+        return;
+      }
+
+      if (exitCode === 0 && !exitSignal) {
+        const raw = Buffer.concat(stdoutChunks, stdoutBytes);
+        let text;
+        try {
+          text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+        } catch (err) {
+          reject(crashError(`returned invalid UTF-8 on stdout (${err.message})`, 'INVALID_OUTPUT'));
+          return;
+        }
+        try {
+          resolve(JSON.parse(text));
+        } catch (err) {
+          reject(crashError(`returned invalid JSON on stdout (${err.message})`, 'INVALID_OUTPUT'));
+        }
+        return;
+      }
+
+      if (exitCode === 1 && !exitSignal) {
+        const raw = Buffer.concat(stdoutChunks, stdoutBytes);
+        let parsed = null;
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = null;
+        }
+        const envErr =
+          parsed !== null &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          parsed.error !== null &&
+          typeof parsed.error === 'object' &&
+          !Array.isArray(parsed.error) &&
+          typeof parsed.error.message === 'string'
+            ? parsed.error
+            : null;
+        if (envErr) {
+          reject(makeFlowError(envErr.message, {
+            name: envErr.name,
+            code: envErr.code,
+            status: envErr.status,
+          }));
+          return;
+        }
+        reject(crashError('exited with code 1 without a valid error envelope', 1));
+        return;
+      }
+
+      const code = exitSignal || (exitCode !== null ? exitCode : 1);
+      const detail = exitSignal
+        ? `terminated by signal ${exitSignal}`
+        : `exited with code ${code}`;
+      reject(crashError(detail, code));
+    };
+
+    proc.on('error', (err) => {
+      exited = true;
+      stdoutClosed = true;
+      stderrClosed = true;
+      abortError = makeFlowError(`Failed to spawn bin:${name}: ${err.message}`, {
+        name: 'BinaryCallError',
+        code: err?.code || 'SPAWN_ERROR',
+      });
+      finish();
+    });
+
+    proc.stdout.on('data', (chunk) => {
+      if (settled || abortError) return;
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > outputCap) {
+        failAbort(makeFlowError(`bin:${name} output larger than ${outputCap} bytes`, {
+          name: 'BinaryCallError',
+          code: 'OUTPUT_TOO_LARGE',
+        }));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+
+    const maybeFinishAfterExit = () => {
+      if (settled || !exited) return;
+      if (signalCancelled || abortError) {
+        finish();
+        return;
+      }
+      if (!stdoutClosed) return;
+      if (stderrClosed) {
+        finish();
+        return;
+      }
+      // On exit 0, resolve on exit + stdout closed after a short <= 50 ms drain window for
+      // already-buffered stderr, then destroy stderr so a grandchild holding stderr (e.g. via
+      // call/1 dup2(2,1)) neither delays resolution by 5 s nor keeps the flow alive (N1, M1).
+      if (exitCode === 0 && !exitSignal) {
+        if (!stderrDrainTimer) {
+          stderrDrainTimer = setTimeout(() => {
+            stderrDrainTimer = null;
+            finish();
+          }, STDERR_EXIT0_DRAIN_MS);
+        }
+        return;
+      }
+      // On non-zero exit / signal, give stderr up to 5 s grace so crash tail is complete.
+      if (!postExitGraceTimer) {
+        postExitGraceTimer = setTimeout(() => {
+          postExitGraceTimer = null;
+          finish();
+        }, POST_EXIT_GRACE_MS);
+      }
+    };
+
+    const markStdoutClosed = () => {
+      if (stdoutClosed) return;
+      stdoutClosed = true;
+      maybeFinishAfterExit();
+    };
+    proc.stdout.on('end', markStdoutClosed);
+    proc.stdout.on('close', markStdoutClosed);
+
+    const markStderrClosed = () => {
+      if (stderrClosed) return;
+      stderrClosed = true;
+      maybeFinishAfterExit();
+    };
+    proc.stderr.on('end', markStderrClosed);
+    proc.stderr.on('close', markStderrClosed);
+
+    proc.stderr.on('data', (chunk) => {
+      if (settled) return;
+      stderrTail = appendStderrTail(stderrTail, chunk);
+      stderrForwarder.push(chunk);
+    });
+
+    proc.on('exit', (code, sig) => {
+      exited = true;
+      exitCode = code;
+      exitSignal = sig;
+      if (signalCancelled || abortError || stdoutClosed) {
+        maybeFinishAfterExit();
+        return;
+      }
+      // Give stdout up to 5 s post-exit grace if a grandchild holds stdout open (M1).
+      postExitGraceTimer = setTimeout(() => {
+        postExitGraceTimer = null;
+        finish();
+      }, POST_EXIT_GRACE_MS);
+    });
+
+    // Write stdin with backpressure; EPIPE or early exit is not an error by itself.
+    proc.stdin.on('error', () => {});
+    proc.stdout.on('error', () => {});
+    proc.stderr.on('error', () => {});
+    (async () => {
+      try {
+        for (let offset = 0; offset < inputBuf.length; offset += STDIN_CHUNK_SIZE) {
+          if (settled || abortError || proc.stdin.destroyed || proc.stdin.writableEnded) break;
+          const slice = inputBuf.subarray(offset, Math.min(offset + STDIN_CHUNK_SIZE, inputBuf.length));
+          if (!proc.stdin.write(slice)) {
+            await new Promise((res) => {
+              const done = () => {
+                proc.stdin.off('drain', done);
+                proc.stdin.off('close', done);
+                proc.stdin.off('error', done);
+                res();
+              };
+              proc.stdin.once('drain', done);
+              proc.stdin.once('close', done);
+              proc.stdin.once('error', done);
+            });
+          }
+        }
+        if (!proc.stdin.destroyed && !proc.stdin.writableEnded) {
+          proc.stdin.end();
+        }
+      } catch {
+        // Outcome is decided by exit status.
+      }
+    })();
+  });
+}

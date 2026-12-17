@@ -39,6 +39,9 @@ if (cliMode === 'call') {
     writeAndExit({ error: { message: String(message), ...(facts || {}) } }, 1);
 
   const handleUncaught = (err) => {
+{%- if atom.doc.features.call_bin_enabled === true %}
+    if (err?.__signalShutdown) return;
+{%- endif %}
     if (resultWritten) return;
     resultWritten = true;
     const { message, facts } = redactCallError(err);
@@ -238,6 +241,9 @@ if (cliMode === 'call') {
     {% endif %}
     await writeAndExit(result, 0);
   } catch (err) {
+{%- if atom.doc.features.call_bin_enabled === true %}
+    if (err?.__signalShutdown) return;
+{%- endif %}
     const { message, facts } = redactCallError(err);
     await failEnvelope(message, facts);
   }

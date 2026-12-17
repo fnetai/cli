@@ -1,5 +1,6 @@
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
+import { isBinTarget } from '../../common/call-bin.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('new');
@@ -7,6 +8,10 @@ async function hits({ node }) {
 
 async function init({ node, initNode }) {
   node.type = "new"
+
+  if (isBinTarget(node.definition.new)) {
+    throw new Error(`Cannot combine ${node.definition.new} with new:. call: bin:<name> invokes an fbin-installed binary directly.`);
+  }
 
   await initModules({ node, initNode });
 

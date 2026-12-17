@@ -6,7 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { runCall1Conformance } from './fixtures/call-1-conformance.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
+const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
+const FBIN_CLI = path.join(ROOT, 'src', 'fbin-cli', 'index.js');
 const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
 
 const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-call1-target-'));
@@ -95,7 +97,7 @@ fn handle(input: Value, ctx: &Context) -> Result<Value, Box<dyn std::error::Erro
 `;
 
 describe.skipIf(!HAS_CARGO)('call/1 protocol conformance: Rust sync & async (#317)', () => {
-  test('sync Rust node compiles under -Dwarnings without libc, installs with protocols: ["call/1"], and passes full conformance suite', () => {
+  test('sync Rust node compiles under -Dwarnings without libc, installs with protocols: ["call/1"], passes conformance, and answers Bun flow call: bin:', async () => {
     const dir = makeTempDir('fnet-call1-rust-sync-', {
       'fnode.yml': `name: call1-rust-sync
 input:
@@ -150,6 +152,81 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, Box<dyn std::error:
       cwd: dir,
       baseEnv: { HOME: fakeHome },
     });
+
+    // Cross-runtime Phase 7.2 E2E: install Rust binary into fakeHome via fbin CLI (subprocess so HOME is isolated) and call it from a Bun flow via call: bin:
+    const flowEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
+    const rInstall = spawnSync(
+      process.execPath,
+      [FBIN_CLI, 'install', binPath, '--name', 'call1-rust-sync', '--replace'],
+      { env: flowEnv, encoding: 'utf8' }
+    );
+    expect({ status: rInstall.status, out: rInstall.stdout, err: rInstall.stderr }).toMatchObject({ status: 0 });
+    const reg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.fnet', 'metadata', 'binaries.json'), 'utf8'));
+    const rec = reg.binaries['call1-rust-sync'] || reg.binaries['call1-rust-sync.exe'];
+    expect(rec?.protocols).toEqual(['call/1']);
+    expect(rec?.runtime).toBe('rust');
+
+    const flowDir = makeTempDir('fnet-callbin-rust-flow-', {
+      'fnet.yml': `name: callbin-rust-flow
+version: "1.0.0"
+features:
+  runtime:
+    type: bun
+flows: g::file://./flows.yml
+`,
+      'flows.yml': `main:
+  params:
+    - mode: echo
+  steps:
+    - try_rust:
+        try:
+          call: bin:call1-rust-sync
+          args: { mode: v::mode, name: "Ada", count: 7 }
+          timeout: 30s
+          result: out
+          return:
+            ok: true
+            out: v::out
+        except:
+          return:
+            ok: false
+            name: e::error.name
+            code: e::error.code
+            status: e::error.status
+            message: e::error.message
+`,
+    });
+    const rFlowBuild = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
+      cwd: flowDir,
+      env: flowEnv,
+      encoding: 'utf8',
+    });
+    expect(rFlowBuild.status).toBe(0);
+
+    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+    const rFlowRun = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        `import Engine from ${JSON.stringify(enginePath)};
+         const eng = new Engine();
+         const okRes = await eng.run({ mode: 'noisy' });
+         const errRes = await eng.run({ mode: 'flow_err' });
+         console.log(JSON.stringify({ okRes, errRes }));`,
+      ],
+      { env: flowEnv, encoding: 'utf8' }
+    );
+    expect(rFlowRun.status).toBe(0);
+    const parsedFlow = JSON.parse(rFlowRun.stdout);
+    expect(parsedFlow.okRes).toEqual({ ok: true, out: { ok: true, name: 'Ada' } });
+    expect(parsedFlow.errRes).toEqual({
+      ok: false,
+      name: 'item.unknown',
+      code: 'NOT_ON_MENU',
+      status: 404,
+      message: 'no matcha',
+    });
+    expect(rFlowRun.stderr).toContain('[try_rust] CORE_STDOUT_NOISE');
   }, 240_000);
 
   test('async Rust node compiles under -Dwarnings and passes full conformance suite (including async panic containment)', () => {

@@ -1,6 +1,7 @@
 import BpmnModdle from 'bpmn-moddle';
 import dagre from 'dagre';
 import atomJson from './atom.json' with { type: 'json' };
+import flownetJson from './flownet.json' with { type: 'json' };
 import { bpmnLogger, isLogEnabled } from '../common/logger.js';
 
 function initNodes(context) {
@@ -766,6 +767,9 @@ function createFlowNodes(context) {
     if (child.bpmn.type === 'bpmn:CallActivity' && child.context?.lib) {
       flowElement.calledElement = child.context.lib.name;
       if (isLogEnabled('bpmn')) bpmnLogger.info(`[CREATED] ${child.bpmn.type} (chip!): ${flowElement.id} → ${flowElement.calledElement}`);
+    } else if (child.bpmn.type === 'bpmn:ServiceTask' && child.context?.isBinCall && child.context?.binName) {
+      flowElement.set('flownet:call', `bin:${child.context.binName}`);
+      if (isLogEnabled('bpmn')) bpmnLogger.info(`[CREATED] ${child.bpmn.type} (bin): ${flowElement.id} → bin:${child.context.binName}`);
     } else if (isLogEnabled('bpmn')) {
       bpmnLogger.info(`[CREATED] ${child.bpmn.type}: ${flowElement.id}${child.virtual ? ' (virtual)' : ''}`);
     }
@@ -999,7 +1003,8 @@ async function modelA(context) {
   // const result = await moddle.fromXML(defaultDiagram);
 
   const moddle = new BpmnModdle({
-    atom: atomJson
+    atom: atomJson,
+    flownet: flownetJson
   });
 
   const elementIndex = {};
@@ -1109,7 +1114,8 @@ async function generateBpmnModelForSingleFlow(context) {
   createChangeEnds({ nodes });
 
   const moddle = new BpmnModdle({
-    atom: atomJson
+    atom: atomJson,
+    flownet: flownetJson
   });
 
   const elementIndex = {};

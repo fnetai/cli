@@ -79,6 +79,23 @@ jobs:
             --path-ignore-patterns 'test/pypi-*.test.js' \
             --path-ignore-patterns 'test/default-loopback-host.test.js'
 
+  unit-call-bin-windows:
+    # Windows verification of `call: bin:` lookup (<name>/.exe/.cmd), .cmd invocation,
+    # Python direct spawn (bypassing cmd.exe), and taskkill /T /F on timeout (#317 decision 3).
+    name: call-bin (windows)
+    needs: plan
+    if: needs.plan.outputs.run_fast == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+      - name: Run call-bin tests on Windows
+        run: bun test test/call-bin.test.js
+
   matrix-doc:
     name: matrix doc check
     needs: plan
@@ -560,6 +577,7 @@ jobs:
     needs:
       - plan
       - unit
+      - unit-call-bin-windows
       - matrix-doc
       - compare-generated-rust
       - compare-generated-python

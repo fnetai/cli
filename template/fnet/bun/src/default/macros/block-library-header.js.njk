@@ -36,6 +36,9 @@
   {% if context.lib.atom.protocol==='use:' %}
     {# NO IMPORT for use: protocol - it's native JS #}
     // LIBRARY: {{context.lib.atom.name}} (native)
+  {% elseif context.lib.atom.protocol==='bin:' %}
+    // BINARY: bin:{{context.lib.atom.name}}
+    import { callBin } from "../call-bin.js";
   {% else %}
     // LIBRARY: {{context.lib.atom.name}}
     {% if context.lib.atom.relativePath %}

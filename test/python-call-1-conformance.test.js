@@ -7,6 +7,7 @@ import { runCall1Conformance } from './fixtures/call-1-conformance.js';
 import { compilePythonLauncher } from '../src/builder/runtimes/python/api/compile-launcher.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
+const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
 const FBIN_CLI = path.join(ROOT, 'src', 'fbin-cli', 'index.js');
 
@@ -249,6 +250,70 @@ def default(mode="echo", name="world", count=0, context=None, **kwargs):
       expect(l7Exit).toBe('0');
       expect(JSON.parse(fs.readFileSync(outFile, 'utf8').trim())).toEqual({ ok: true });
     }
+
+    // Cross-runtime Phase 7.2 E2E: Bun flow calls the fbin-installed Python launcher via call: bin:
+    const flowEnv = isolatedEnv;
+    const flowDir = makeTempDir('fnet-callbin-py-flow-', {
+      'fnet.yml': `name: callbin-py-flow
+version: "1.0.0"
+features:
+  runtime:
+    type: bun
+flows: g::file://./flows.yml
+`,
+      'flows.yml': `main:
+  params:
+    - mode: echo
+  steps:
+    - try_py:
+        try:
+          call: bin:call1-py-sync
+          args: { mode: v::mode, name: "Grace", count: 9 }
+          timeout: 30s
+          result: out
+          return:
+            ok: true
+            out: v::out
+        except:
+          return:
+            ok: false
+            name: e::error.name
+            code: e::error.code
+            status: e::error.status
+            message: e::error.message
+`,
+    });
+    const rFlowBuild = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
+      cwd: flowDir,
+      env: flowEnv,
+      encoding: 'utf8',
+    });
+    expect(rFlowBuild.status).toBe(0);
+
+    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+    const rFlowRun = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        `import Engine from ${JSON.stringify(enginePath)};
+         const eng = new Engine();
+         const okRes = await eng.run({ mode: 'noisy' });
+         const errRes = await eng.run({ mode: 'flow_err' });
+         console.log(JSON.stringify({ okRes, errRes }));`,
+      ],
+      { env: flowEnv, encoding: 'utf8' }
+    );
+    expect(rFlowRun.status).toBe(0);
+    const parsedFlow = JSON.parse(rFlowRun.stdout);
+    expect(parsedFlow.okRes).toEqual({ ok: true, out: { ok: true, name: 'Grace' } });
+    expect(parsedFlow.errRes).toEqual({
+      ok: false,
+      name: 'item.unknown',
+      code: 'NOT_ON_MENU',
+      status: 404,
+      message: 'no matcha',
+    });
+    expect(rFlowRun.stderr).toContain('[try_py] CORE_STDOUT_NOISE');
   }, 180_000);
 
   test('async Python node passes full conformance suite via installed launcher', async () => {

@@ -346,7 +346,7 @@ The action is the key that says what the step is. A step has one action.
 | `assign` | sets variables | `assign/` |
 | `output` | passes a value to the next step, which reads it as `input` | `output/` |
 | `return` | ends the flow with a value | `return/` |
-| `call` | calls a function and keeps its value. Targets: a function in `src/` (`call: name`), an npm package (`npm:`), a Node.js module (`node:`), a JavaScript expression (`use:e::...`), or another flow of the file | `call/` |
+| `call` | calls a function or binary and keeps its value. Targets: a function in `src/` (`call: name`), an npm package (`npm:`), a Node.js module (`node:`), an `fbin`-installed Flownet binary (`bin:<name>`, Bun runtime, `call/1` protocol; see `call-a-node-binary-from-a-flow.md`), a JavaScript expression (`use:e::...`), or another flow of the file | `call/` |
 | `new` | creates an object from a class; with `call` next to it, calls a method of the new object | `call/08.yml` |
 | `config`, `yaml`, `shell`, `fetch`, `ai` and others | shorthand for calling a Flownet package: `yaml: <file>` is `call: npm:@fnet/yaml` | |
 | `http` | makes an HTTP request | |
@@ -1019,7 +1019,8 @@ without the key.
 
 ## Related
 
-- The first steps: `create-your-first-flow.md`, `call-a-function-from-a-flow.md`
+- The first steps: `create-your-first-flow.md`, `call-a-function-from-a-flow.md`,
+  `call-a-node-binary-from-a-flow.md`
 - Single questions: `what-do-v-and-e-mean-in-a-flow.md`, `does-return-end-the-whole-flow.md`,
   `read-the-value-a-called-flow-returned.md`
 - Forms, and the `main`, `cli` and `app` flows of a project: `reference/forms.md`
