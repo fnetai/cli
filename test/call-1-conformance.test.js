@@ -314,6 +314,8 @@ export default async function ({ mode = 'divert_all' } = {}, ctx) {
   if (typeof Bun !== 'undefined') await Bun.write(Bun.stdout, 'H3_BUN_WRITE\\n');
   if (process.platform !== 'win32') {
     spawnSync('sh', ['-c', 'echo H3_CHILD_STDOUT'], { stdio: 'inherit' });
+    // M-C: Verify FD_CLOEXEC closed the duplicated protocol stdout fd in spawned children.
+    spawnSync('sh', ['-c', 'for fd in 3 4 5 6 7 8 9 10 11 12; do printf "CHILD_FD_LEAK\\n" >&$fd 2>/dev/null; done'], { stdio: 'inherit' });
   }
   process.stdout.end('H3_STDOUT_END\\n');
   return { ok: true, mode };
@@ -341,6 +343,8 @@ export default async function ({ mode = 'divert_all' } = {}, ctx) {
     if (process.platform !== 'win32') {
       expect(rDivert.stdout).not.toContain('H3_CHILD_STDOUT');
       expect(rDivert.stderr).toContain('H3_CHILD_STDOUT');
+      expect(rDivert.stdout).not.toContain('CHILD_FD_LEAK');
+      expect(rDivert.stderr).not.toContain('FD_CLOEXEC did not stick');
     }
 
     // 2. Uncaught exception emits redacted exit-1 envelope while result not yet written (L8)
@@ -464,12 +468,33 @@ features:
     expect(stagedSidecar.protocols).toEqual(['call/1']);
     expect(stagedSidecar.runtime).toBe('bun');
 
-    const rCliInst = spawnSync('bun', [FNODE_CLI, 'cli:install', '--yes'], { cwd: nameDir, env: decoyEnv, encoding: 'utf8' });
+    const rCliInst = spawnSync('bun', [FNODE_CLI, 'cli:install'], { cwd: nameDir, env: decoyEnv, input: '', encoding: 'utf8' });
     expect({ status: rCliInst.status, out: rCliInst.stdout, err: rCliInst.stderr }).toMatchObject({ status: 0 });
+    // M-D: non-interactive re-install via `cli:install` (without --yes) replaces existing binary without prompting
+    const rCliReinst = spawnSync('bun', [FNODE_CLI, 'cli:install'], { cwd: nameDir, env: decoyEnv, input: '', encoding: 'utf8' });
+    expect({ status: rCliReinst.status, out: rCliReinst.stdout, err: rCliReinst.stderr }).toMatchObject({ status: 0 });
     const reg2 = JSON.parse(fs.readFileSync(path.join(fakeHome, '.fnet', 'metadata', 'binaries.json'), 'utf8'));
     const rec2 = reg2.binaries['proj-canonical'] || reg2.binaries['proj-canonical.exe'];
     expect(rec2?.path.startsWith(fakeHome)).toBe(true);
     expect(rec2?.protocols).toEqual(['call/1']);
+
+    // L-h: bin-system.js & service-system.js honor HOME/USERPROFILE via the same env-first helper as registry.js
+    const rHomeHelper = spawnSync(
+      'bun',
+      [
+        '-e',
+        `import bs from ${JSON.stringify(path.join(ROOT, 'src/utils/bin-system.js'))};
+import ss from ${JSON.stringify(path.join(ROOT, 'src/utils/service-system.js'))};
+console.log(JSON.stringify({ bin: bs.getBinDirectory(), meta: bs.getMetadataDirectory(), svc: ss.getServicesDirectory(), svcMeta: ss.getServiceMetadataDirectory() }));`,
+      ],
+      { env: isolatedEnv, encoding: 'utf8' },
+    );
+    expect({ status: rHomeHelper.status, err: rHomeHelper.stderr }).toMatchObject({ status: 0 });
+    const dirs = JSON.parse(rHomeHelper.stdout.trim());
+    expect(dirs.bin.startsWith(fakeHome)).toBe(true);
+    expect(dirs.meta.startsWith(fakeHome)).toBe(true);
+    expect(dirs.svc.startsWith(fakeHome)).toBe(true);
+    expect(dirs.svcMeta.startsWith(fakeHome)).toBe(true);
 
     // `fnode install` also names the binary after `name: proj-canonical` (not folder `fnet-folder-differs-...`)
     const rDirectInst = spawnSync('bun', [FNODE_CLI, 'install', '--yes'], { cwd: nameDir, env: decoyEnv, encoding: 'utf8' });

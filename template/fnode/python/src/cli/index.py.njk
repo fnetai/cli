@@ -68,19 +68,25 @@ import sys as _call_preload_sys
 def _call_preload_is_call_argv(argv):
     i = 0
     n = len(argv)
+    mode = None
     while i < n:
         arg = argv[i]
         if arg == "--":
             break
-        if arg in ("--cli-mode=call", "--cli_mode=call"):
-            return True
+        if arg in ("-h", "--help"):
+            return False
         if arg in ("--cli-mode", "--cli_mode"):
-            if i + 1 < n and argv[i + 1] == "call":
-                return True
-            i += 2
+            if i + 1 < n:
+                mode = argv[i + 1]
+                i += 2
+                continue
+            break
+        if arg.startswith("--cli-mode=") or arg.startswith("--cli_mode="):
+            mode = arg.split("=", 1)[1]
+            i += 1
             continue
         i += 1
-    return False
+    return mode == "call"
 
 
 class _CallSafeStream:
@@ -4161,27 +4167,7 @@ def _run_mcp_server(argv):
 
 
 def _is_call_mode_argv(argv):
-    i = 0
-    n = len(argv)
-    mode = None
-    while i < n:
-        arg = argv[i]
-        if arg == "--":
-            break
-        if arg in ("-h", "--help"):
-            return False
-        if arg in ("--cli-mode", "--cli_mode"):
-            if i + 1 < n:
-                mode = argv[i + 1]
-                i += 2
-                continue
-            break
-        if arg.startswith("--cli-mode=") or arg.startswith("--cli_mode="):
-            mode = arg.split("=", 1)[1]
-            i += 1
-            continue
-        i += 1
-    return mode == "call"
+    return _call_preload_is_call_argv(argv)
 
 
 def _call_exceeds_json_depth(src, max_depth):
@@ -4216,6 +4202,17 @@ def _call_parse_strict_float(raw):
     val = float(raw)
     if not math.isfinite(val):
         raise ValueError("Input JSON number is out of range")
+    return val
+
+
+def _call_parse_strict_int(raw):
+    val = int(raw)
+    try:
+        fval = float(val)
+    except OverflowError:
+        raise ValueError("Input JSON integer is out of range")
+    if not math.isfinite(fval):
+        raise ValueError("Input JSON integer is out of range")
     return val
 
 
@@ -4423,6 +4420,7 @@ def _run_call_mode():
             input_text,
             parse_constant=_call_reject_json_constant,
             parse_float=_call_parse_strict_float,
+            parse_int=_call_parse_strict_int,
         )
         _call_check_no_lone_surrogates(parsed)
     except (ValueError, RecursionError) as err:

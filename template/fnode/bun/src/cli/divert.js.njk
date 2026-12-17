@@ -9,8 +9,11 @@ import { Writable } from 'node:stream';
 const origWrite = fs.write.bind(fs);
 const origWriteSync = fs.writeSync.bind(fs);
 
+const F_GETFD = 1;
 const F_SETFD = 2;
 const FD_CLOEXEC = 1;
+const DARWIN_O_WRONLY = 0x0001;
+const DARWIN_O_CLOEXEC = 0x01000000;
 
 let divertedProtocolStdout = null;
 
@@ -25,23 +28,33 @@ function openLibc() {
   if (!ffi || typeof ffi.dlopen !== 'function' || !ffi.FFIType) return null;
 
   const { dlopen, FFIType } = ffi;
-  const candidates =
-    process.platform === 'darwin'
-      ? ['libSystem.B.dylib']
-      : process.platform === 'linux'
-        ? ['libc.so.6', 'libc.musl-x86_64.so.1', 'libc.musl-aarch64.so.1', 'libc.so']
-        : ['libc.so.7', 'libc.so'];
+  const isDarwin = process.platform === 'darwin';
+  const candidates = isDarwin
+    ? ['libSystem.B.dylib']
+    : process.platform === 'linux'
+      ? ['libc.so.6', 'libc.musl-x86_64.so.1', 'libc.musl-aarch64.so.1', 'libc.so']
+      : ['libc.so.7', 'libc.so'];
 
-  const spec = {
-    dup: { args: [FFIType.i32], returns: FFIType.i32 },
-    dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-    fcntl: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-    close: { args: [FFIType.i32], returns: FFIType.i32 },
-  };
+  // On Apple arm64, variadic args go on the stack, so a 3-arg fcntl(fd, F_SETFD, FD_CLOEXEC)
+  // FFI signature drops the 3rd arg. On Darwin we instead open("/dev/fd/1", O_WRONLY|O_CLOEXEC)
+  // (using only open's two fixed args, since O_CREAT is not set) and verify with 2-arg fcntl(fd, F_GETFD).
+  const spec = isDarwin
+    ? {
+        open: { args: [FFIType.cstring, FFIType.i32], returns: FFIType.i32 },
+        dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+        fcntl: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+        close: { args: [FFIType.i32], returns: FFIType.i32 },
+      }
+    : {
+        dup: { args: [FFIType.i32], returns: FFIType.i32 },
+        dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+        fcntl: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+        close: { args: [FFIType.i32], returns: FFIType.i32 },
+      };
 
   for (const libName of candidates) {
     try {
-      return dlopen(libName, spec);
+      return { isDarwin, symbols: dlopen(libName, spec).symbols };
     } catch {
       // Try next candidate.
     }
@@ -230,32 +243,57 @@ export function divertStdoutToStderr() {
 
   const libc = openLibc();
   if (libc) {
-    const savedFd = libc.symbols.dup(1);
+    const savedFd = libc.isDarwin
+      ? libc.symbols.open(Buffer.from('/dev/fd/1\0'), DARWIN_O_WRONLY | DARWIN_O_CLOEXEC)
+      : libc.symbols.dup(1);
     if (savedFd >= 0) {
-      libc.symbols.fcntl(savedFd, F_SETFD, FD_CLOEXEC);
-      if (libc.symbols.dup2(2, 1) >= 0) {
-        // Also guard process.stdout.end so calling it from Core writes to stderr without destroying fd 1/2.
-        const stderrWrite = process.stderr.write.bind(process.stderr);
-        process.stdout.end = (chunk, encoding, callback) => {
-          let cb = callback;
-          if (typeof chunk === 'function') {
-            cb = chunk;
-          } else if (chunk !== undefined) {
-            if (typeof encoding === 'function') {
-              cb = encoding;
-              stderrWrite(chunk, cb);
-            } else {
-              stderrWrite(chunk, encoding, cb);
+      if (!libc.isDarwin) {
+        libc.symbols.fcntl(savedFd, F_SETFD, FD_CLOEXEC);
+      }
+      const fdFlags = libc.isDarwin
+        ? libc.symbols.fcntl(savedFd, F_GETFD)
+        : libc.symbols.fcntl(savedFd, F_GETFD, 0);
+      if (fdFlags >= 0 && (fdFlags & FD_CLOEXEC) !== 0) {
+        if (libc.symbols.dup2(2, 1) >= 0) {
+          // Also guard process.stdout.end so calling it from Core writes to stderr without destroying fd 1/2.
+          const stderrWrite = process.stderr.write.bind(process.stderr);
+          process.stdout.end = (chunk, encoding, callback) => {
+            let cb = callback;
+            if (typeof chunk === 'function') {
+              cb = chunk;
+            } else if (chunk !== undefined) {
+              if (typeof encoding === 'function') {
+                cb = encoding;
+                stderrWrite(chunk, cb);
+              } else {
+                stderrWrite(chunk, encoding, cb);
+              }
+              return process.stdout;
             }
+            if (typeof cb === 'function') cb();
             return process.stdout;
-          }
-          if (typeof cb === 'function') cb();
-          return process.stdout;
-        };
-        divertedProtocolStdout = createFdProtocolStream(savedFd);
-        return divertedProtocolStdout;
+          };
+          divertedProtocolStdout = createFdProtocolStream(savedFd);
+          return divertedProtocolStdout;
+        }
+      } else {
+        try {
+          process.stderr.write(
+            `[flownet] warning: FD_CLOEXEC did not stick on duplicated protocol stdout fd (F_GETFD=${fdFlags}); falling back to JS stdout diversion\n`
+          );
+        } catch {
+          // Best effort when stderr is closed.
+        }
       }
       libc.symbols.close(savedFd);
+    } else if (libc.isDarwin) {
+      try {
+        process.stderr.write(
+          '[flownet] warning: open("/dev/fd/1", O_WRONLY|O_CLOEXEC) failed; falling back to JS stdout diversion\n'
+        );
+      } catch {
+        // Best effort when stderr is closed.
+      }
     }
   }
 

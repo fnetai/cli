@@ -447,7 +447,7 @@ export function bindCliInstallCommand(builder, { name = 'cli:install', createCon
           alias: 'y',
           describe: 'Automatically answer yes to all prompts',
           type: 'boolean',
-          default: false
+          default: true
         })
         .option('ftag', {
           type: 'array',

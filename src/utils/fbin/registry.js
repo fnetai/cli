@@ -16,7 +16,7 @@ import { sha256 } from './compile.js';
 
 // Resolve home from env before os.homedir(): Bun caches startup HOME in os.homedir(),
 // so env-first lookup ensures HOME/USERPROFILE overrides take effect consistently.
-const homeDir = () => (process.platform === 'win32'
+export const homeDir = () => (process.platform === 'win32'
   ? (process.env.USERPROFILE || os.homedir())
   : (process.env.HOME || os.homedir()));
 

@@ -206,6 +206,18 @@ export const CALL_1_CONFORMANCE_CASES = [
     expectError: { name: 'InputError' },
   },
   {
+    id: 'integer-overflowing-f64-400-digits-refused',
+    stdin: `{"x":1${'0'.repeat(399)}}`,
+    expectExit: 1,
+    expectError: { name: 'InputError' },
+  },
+  {
+    id: 'neg-integer-overflowing-f64-400-digits-refused',
+    stdin: `{"x":-1${'0'.repeat(399)}}`,
+    expectExit: 1,
+    expectError: { name: 'InputError' },
+  },
+  {
     id: 'overlong-integer-4301-digits-refused',
     stdin: `{"x":${'9'.repeat(4301)}}`,
     expectExit: 1,

@@ -186,6 +186,25 @@ def default(mode="echo", name="world", count=0, context=None, **kwargs):
     expect(rImp.stdout).not.toContain('PY_IMPORT_TIME_NOISE');
     expect(rImp.stderr).toContain('PY_IMPORT_TIME_NOISE');
 
+    // L-a: --cli-mode call -h and --cli-mode call --cli-mode default do NOT divert stdout to stderr
+    const rHelp = spawnSync(installedPath, ['--cli-mode', 'call', '-h'], {
+      cwd: dir,
+      env: isolatedEnv,
+      encoding: 'utf8',
+    });
+    expect(rHelp.status).toBe(0);
+    expect(rHelp.stdout).toContain('Usage:');
+    expect(rHelp.stderr).not.toContain('Usage:');
+
+    const rOverride = spawnSync(installedPath, ['--cli-mode', 'call', '--cli-mode', 'default', '--name', 'Ada'], {
+      cwd: dir,
+      env: isolatedEnv,
+      encoding: 'utf8',
+    });
+    expect(rOverride.status).toBe(0);
+    expect(rOverride.stdout).toContain('Ada');
+    expect(rOverride.stderr).not.toContain('Ada');
+
     // M3: unencodable results (circular, tuple_key) & CancelledError emit exit-1 envelopes with exception class name
     for (const [mode, expectedName] of [
       ['circular', 'ValueError'],
