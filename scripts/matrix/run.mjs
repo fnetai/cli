@@ -378,11 +378,14 @@ export const PROBES = {
       return;
     }
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline'], { input: '{"name":"Ada","count":1}\n{"name":"Grace","count":2}\n' });
+    const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline'], {
+      input: '{"name":"Ada","count":1}\n{"name":"Bad","fail":true}\n{"name":"Grace","count":2}\n',
+    });
     assert(r.status === 0, r.stderr || r.stdout);
     const parsed = r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const names = parsed.map((o) => o.name).sort();
-    assert(names.includes('Ada') && names.includes('Grace'), `expected Ada & Grace JSON lines, got: ${r.stdout}`);
+    assert(names.includes('Ada') && names.includes('Grace'), `expected Ada & Grace JSON lines after failed line, got: ${r.stdout}`);
+    assert(r.stderr.includes('Error processing line:'), `expected per-line error reported on stderr, got: ${r.stderr}`);
   },
 
   'pipeline-full': async (rt, { level }) => {
@@ -402,7 +405,7 @@ export const PROBES = {
     }
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline', '--pipeline-format', 'text'], { input: 'hello-text\n' });
-    assert(r.status === 0 && !r.stdout.includes("'cli-mode'"), `pipeline text failed: ${r.stderr || r.stdout}`);
+    assert(r.status === 0 && r.stdout.includes('hello-text') && !r.stdout.includes("'cli-mode'"), `pipeline text failed: ${r.stderr || r.stdout}`);
   },
 
   'http': async (rt, { level }) => {

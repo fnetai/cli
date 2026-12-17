@@ -197,8 +197,8 @@ features:
     feature: "`--cli-mode pipeline` (NDJSON lines)"
     probe: pipeline-lines
     cells:
-      bun:    { status: yes, level: run, note: "Processes NDJSON lines from stdin and writes JSON lines" }
-      rust:   { status: yes, level: run, note: "Processes NDJSON lines from stdin and writes JSON lines" }
+      bun:    { status: yes, level: run, note: "Processes NDJSON lines from stdin and writes JSON lines (no per-line schema validation/defaults yet; #269)" }
+      rust:   { status: yes, level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults when validate_input: true), reports failed lines on stderr and continues" }
       python: { status: no, level: run, note: "No pipeline mode; --cli-mode leaks into **kwargs" }
       node:   { status: yes, level: file, note: "Generated CLI includes pipeline lines mode" }
 
@@ -207,8 +207,8 @@ features:
     feature: "`--cli-mode pipeline --pipeline-mode full` (multiline JSON)"
     probe: pipeline-full
     cells:
-      bun:    { status: yes, level: run, note: "Reads full multiline JSON payload from stdin" }
-      rust:   { status: no, level: run, note: "NDJSON lines only; multiline JSON fails" }
+      bun:    { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (no schema validation/defaults yet; #269)" }
+      rust:   { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults when validate_input: true)" }
       python: { status: no, level: run, note: "No pipeline mode" }
       node:   { status: yes, level: file, note: "Generated CLI includes --pipeline-mode full" }
 
@@ -218,7 +218,7 @@ features:
     probe: pipeline-text
     cells:
       bun:    { status: yes, level: run, note: "Reads plain text lines from stdin as { data }" }
-      rust:   { status: no, level: run, note: "NDJSON lines only; plain text fails JSON parse" }
+      rust:   { status: yes, level: run, note: "Reads plain text from stdin as { data } (--pipeline-format text; skips schema validation and defaults)" }
       python: { status: no, level: run, note: "No pipeline mode" }
       node:   { status: yes, level: file, note: "Generated CLI includes --pipeline-format text" }
 

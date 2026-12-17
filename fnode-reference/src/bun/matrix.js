@@ -1,4 +1,4 @@
-export default async ({ name = 'world', count = 1, flag = false, user, items, fail = false } = {}) => {
+export default async ({ name = 'world', count = 1, flag = false, user, items, data, fail = false } = {}) => {
   if (fail) throw new Error('The counter has no matcha');
   return {
     name,
@@ -9,6 +9,7 @@ export default async ({ name = 'world', count = 1, flag = false, user, items, fa
     flagType: typeof flag,
     user,
     items,
+    data,
     runtime: 'bun',
   };
 };
