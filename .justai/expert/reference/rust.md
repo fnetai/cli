@@ -225,7 +225,7 @@ features:
 - Sets CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`) on every application response.
 - Dispatch order matches Bun: protocol-level `400` for HTTP/1.1 without `Host` or requests with both `Content-Length` and `Transfer-Encoding`; `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed"}`; wrong path (including query string or absolute-form target) → `404` `{"error":"Not found"}`; invalid JSON, empty body, Core error, or Core panic (sync or async) → `500` `{"error":"<message>"}`.
 - Port/host precedence matches Bun: `--cli-port`/`--cli_port` & `--cli-host`/`--cli_host` (including bracketed IPv6 literals like `[::1]`) > `<BIN>_PORT`/`<BIN>_HOST` (derived from `cli.bin` / `name` using Bun's exact naming rules when `cli.port` or `cli.host` is declared in `fnode.yml`) > `cli.port`/`cli.host` > `3000` / dual-stack `[::]` with `IPV6_V6ONLY` disabled (falling back to `0.0.0.0` when IPv6 is unavailable). Supports `--cli-port 0` (binds an ephemeral port and prints `HTTP server started on port <port> (native http)`).
-- Supports concurrent requests (parallel for both sync and async Cores) and HTTP/1.1 keep-alive. Installs no custom `SIGINT`/`SIGTERM` handler (default OS signal disposition, matching Bun so supervisors such as systemd see clean signal termination rather than a non-zero exit code).
+- Supports concurrent requests (parallel for both sync and async Cores) and HTTP/1.1 keep-alive (idle keep-alive connections and incomplete request headers time out after 12 s via `hyper` `header_read_timeout`; Bun closes idle keep-alive connections at ~6 s, and a pooled client reusing a connection right as it closes can see `ECONNRESET`). Installs no custom `SIGINT`/`SIGTERM` handler (default OS signal disposition, matching Bun so supervisors such as systemd see clean signal termination rather than a non-zero exit code). Server log writes ignore `EPIPE` so closing a downstream pipe reader (`| head -2`) does not stop the server.
 
 Known differences vs Bun in HTTP mode:
 - JSON number formatting and edge cases follow `serde_json` rather than JavaScriptCore (`1.0` and `-0.0` serialize as `1.0`/`-0.0` instead of `1`/`0`; overflow such as `1e400`, lone UTF-16 surrogates, and 20-digit integers follow `serde_json` parsing/serialization rules).
@@ -258,7 +258,32 @@ features:
 - Known differences vs Bun in webhook mode (in addition to HTTP mode's JSON number formatting, `[::]` `AddrInUse`, truncated body half-close, and strict `u16` `--cli-port`):
   - Rust refuses a non-ASCII `--webhook-signature-header` at startup (exits `1`).
   - JSON payloads nested deeper than 128 levels return `400` in Rust (`serde_json`'s recursion limit) vs `200` in Bun.
-  - Numeric (e.g. `--webhook-secret 0`, `123`) and repeated `--webhook-secret` flags are treated as strings (taking the last value on repeat) in Rust; Bun coerces them via a separate follow-up fix.
+
+### WebSocket server mode (`--cli-mode websocket`)
+
+Enable WebSocket mode in `fnode.yml` with `features.cli.websocket.enabled: true` (adds `tokio-tungstenite`, `futures-util`, `socket2`, and `tokio` with `net`/`time`/`sync` to `.workspace/Cargo.toml` only when enabled, with zero TLS/C dependencies):
+
+```yaml
+name: ws-node
+features:
+  s::runtime.type: rust
+  cli:
+    websocket:
+      enabled: true
+```
+
+- Flags & env (in `default` mode these pass through to Core input unchanged):
+  - `--ws-heartbeat` / `--ws_heartbeat`: ping interval in milliseconds (default `30000`; pass `0` to disable heartbeat pings).
+  - `--cli-port` / `--cli-host`, `cli.port` / `cli.host`, `<BIN>_PORT` / `<BIN>_HOST`, dual-stack `[::]` default bind + `[::1]` brackets, `--cli-port 0`, and default OS signal disposition are shared with HTTP and webhook modes.
+- Startup & lifecycle stdout (matching Bun): prints `WebSocket server started on port <bound>`, followed by `Heartbeat interval: <N>ms` (omitted when `--ws-heartbeat 0`), and logs `WebSocket client connected`, `Terminating inactive client` (on missed pong), and `WebSocket client disconnected`.
+- Accepts WebSocket upgrades on any path and from any origin with no authentication (place behind a reverse proxy or bind `--cli-host 127.0.0.1`). Echoes the first requested `Sec-WebSocket-Protocol` subprotocol when provided (matching Bun's `ws`). Caps handshake headers at 16 KiB (`431`) with a 12-second handshake timeout (shared with HTTP/webhook `header_read_timeout`), replies `426 Upgrade Required` to plain HTTP / non-upgrade requests, `405` to non-`GET` upgrade requests, and `400` to missing/invalid `Sec-WebSocket-Key` or `Sec-WebSocket-Version`.
+- `Text` frames must be valid UTF-8 (invalid UTF-8 closes with code `1007`, matching Bun); `Binary` frames are decoded lossily as UTF-8. Valid JSON payloads are passed directly to Core (skipping `input:` schema validation, matching Bun), while non-JSON payloads (including empty `""`) are wrapped as `{"data":"<text>"}`.
+- Accepts frames and messages up to 100 MiB (matching `ws`), closing with RFC 6455 close codes `1009` (message too big), `1007` (invalid UTF-8 in text), or `1002` (protocol error). Abrupt TCP disconnects without a close handshake are silent on stderr. Server modes ignore stdout write errors (`EPIPE`) so closing a downstream pipe reader (`| head -2`) does not stop the server.
+- Runs messages concurrently across clients and across multiple in-flight messages on the same connection (sync and async Cores, with panics caught): replies on a single connection are sent as each run finishes and can arrive out of order (include a correlation `id` if pairing is needed). A Core error or panic sends `{"error":"<message>","type":"processing_error"}` and keeps the connection open.
+- Known differences vs Bun in WebSocket mode:
+  - JSON number formatting and `serde_json` recursion limit (128 levels) match HTTP/webhook mode.
+  - Rust requires `HTTP/1.1` and `Sec-WebSocket-Version: 13` per RFC 6455 (`tungstenite`), returning `400` for `HTTP/1.0` or `Sec-WebSocket-Version: 8` upgrades (whereas `ws` accepts them).
+  - Rust validates `--ws-heartbeat` strictly as a non-negative integer (`u64`) and exits `1` on invalid values (such as `abc` or `-5`), whereas Bun coerces non-numeric/negative values to disable heartbeat (both runtimes reject a bare `--ws-heartbeat` flag with exit `1`).
 
 ## Profiles, `fnode cargo`, and `fnode install`
 

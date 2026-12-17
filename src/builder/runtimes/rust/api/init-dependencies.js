@@ -94,19 +94,29 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros'] });
   }
 
+  if (rust.httpServerEnabled || rust.websocketEnabled) {
+    const tokioFeatures = ['rt-multi-thread', 'macros', 'net', 'io-util', 'time'];
+    if (rust.websocketEnabled) tokioFeatures.push('sync');
+    const tokioServerSpec = { version: '1', features: tokioFeatures };
+    depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioServerSpec) : tokioServerSpec);
+    depMap.set('socket2', '0.6');
+  }
+
   if (rust.httpServerEnabled) {
-    const tokioHttpSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'net', 'io-util'] };
-    depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioHttpSpec) : tokioHttpSpec);
     depMap.set('hyper', { version: '1', features: ['http1', 'server'] });
     depMap.set('hyper-util', { version: '0.1', features: ['tokio'] });
     depMap.set('http-body-util', '0.1');
-    depMap.set('socket2', '0.6');
   }
 
   if (rust.webhookEnabled) {
     depMap.set('hmac', '0.12');
     depMap.set('sha2', '0.10');
     depMap.set('hex', '0.4');
+  }
+
+  if (rust.websocketEnabled) {
+    depMap.set('tokio-tungstenite', { version: '0.30', defaultFeatures: false, features: ['handshake'] });
+    depMap.set('futures-util', { version: '0.3', defaultFeatures: false, features: ['std', 'sink'] });
   }
 
   if (rust.validateInput) {

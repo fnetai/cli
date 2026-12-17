@@ -536,6 +536,33 @@ export const PROBES = {
         );
       },
     });
+
+    // Security check: `--webhook-secret 0` must still enforce HMAC verification (not treated as falsy/disabled).
+    const portZero = allocPort();
+    const cleanEnv = { ...BASE_ENV };
+    delete cleanEnv.WEBHOOK_SECRET;
+    await withCliServer(['--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', String(portZero), '--webhook-secret', '0'], {
+      env: cleanEnv,
+      probeUrl: `http://127.0.0.1:${portZero}/webhook`,
+      testFn: async () => {
+        const base = `http://127.0.0.1:${portZero}`;
+        const payload = JSON.stringify({ name: 'ZeroSecret', count: 1 });
+        const rUnsigned = await fetch(`${base}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: payload,
+        });
+        assert(rUnsigned.status === 401, `webhook --webhook-secret 0 unsigned expected 401, got ${rUnsigned.status}`);
+        const sig0 = 'sha256=' + crypto.createHmac('sha256', '0').update(payload).digest('hex');
+        const rSigned = await fetch(`${base}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig0 },
+          body: payload,
+        });
+        const body = await rSigned.text();
+        assert(rSigned.status === 200 && JSON.parse(body).name === 'ZeroSecret', `webhook --webhook-secret 0 signed=${rSigned.status}: ${body}`);
+      },
+    });
   },
 
   'websocket': async (rt, { level }) => {
@@ -547,15 +574,52 @@ export const PROBES = {
     const port = allocPort();
     await withCliServer(['--cli-mode', 'websocket', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
       probeUrl: `http://127.0.0.1:${port}/`,
-      testFn: async () => {
-        const reply = await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error('ws timeout')), 4000);
-          const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-          ws.onopen = () => ws.send(JSON.stringify({ name: 'WsAda', count: 1 }));
-          ws.onmessage = (ev) => { clearTimeout(timer); ws.close(); resolve(String(ev.data)); };
-          ws.onerror = () => { clearTimeout(timer); reject(new Error('ws error')); };
+      testFn: async (getState) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/any-path`);
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('ws open timeout')), 4000);
+          ws.onopen = () => { clearTimeout(timer); resolve(); };
+          ws.onerror = () => { clearTimeout(timer); reject(new Error('ws open error')); };
         });
-        assert(JSON.parse(reply).name === 'WsAda', `unexpected ws reply: ${reply}`);
+
+        const sendAndRecv = (payload) => new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`ws reply timeout for ${payload}`)), 4000);
+          const onMsg = (ev) => { clearTimeout(timer); ws.removeEventListener('message', onMsg); resolve(String(ev.data)); };
+          ws.addEventListener('message', onMsg);
+          ws.send(payload);
+        });
+
+        // 1. JSON message
+        const rJson = JSON.parse(await sendAndRecv(JSON.stringify({ name: 'WsAda', count: 1 })));
+        assert(rJson.name === 'WsAda', `unexpected ws JSON reply: ${JSON.stringify(rJson)}`);
+
+        // 2. Plain text message -> { data }
+        const rText = JSON.parse(await sendAndRecv('hello-ws-text'));
+        assert(rText.data === 'hello-ws-text', `unexpected ws plain-text reply: ${JSON.stringify(rText)}`);
+
+        // 3. Core error -> processing_error JSON and socket stays open
+        const rErr = JSON.parse(await sendAndRecv(JSON.stringify({ name: 'WsAda', fail: true })));
+        assert(
+          rErr.type === 'processing_error' && rErr.error?.includes('The counter has no matcha'),
+          `unexpected ws error reply: ${JSON.stringify(rErr)}`
+        );
+
+        const rAfterErr = JSON.parse(await sendAndRecv(JSON.stringify({ name: 'StillOpen', count: 2 })));
+        assert(rAfterErr.name === 'StillOpen', `socket did not stay open after error: ${JSON.stringify(rAfterErr)}`);
+
+        // 4. Close and assert disconnect lifecycle log
+        await new Promise((resolve) => {
+          ws.onclose = () => resolve();
+          ws.close();
+          setTimeout(resolve, 1000);
+        });
+        const deadline = Date.now() + 2000;
+        while (Date.now() < deadline && !getState().stdout.includes('WebSocket client disconnected')) {
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        const logs = getState().stdout;
+        assert(logs.includes('WebSocket client connected'), `missing connected log: ${logs}`);
+        assert(logs.includes('WebSocket client disconnected'), `missing disconnected log: ${logs}`);
       },
     });
   },

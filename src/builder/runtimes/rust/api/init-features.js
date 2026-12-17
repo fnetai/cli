@@ -399,8 +399,10 @@ export default async function initFeaturesRust(apiContext) {
 
   const httpEnabled = features.cli?.http?.enabled === true;
   const webhookEnabled = features.cli?.webhook?.enabled === true;
+  const websocketEnabled = features.cli?.websocket?.enabled === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
-  if (httpServerEnabled) {
+  const anyServerEnabled = httpServerEnabled || websocketEnabled;
+  if (anyServerEnabled) {
     // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
     // explicit cli.bin or atom.doc.name so switching runtimes reads the same env vars.
     normalizeCliServes(features.cli, explicitCliBin || atom.doc.name || crateName);
@@ -439,9 +441,10 @@ export default async function initFeaturesRust(apiContext) {
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
     ...(httpEnabled ? { httpEnabled: true, httpPath } : {}),
     ...(webhookEnabled ? { webhookEnabled: true } : {}),
+    ...(websocketEnabled ? { websocketEnabled: true } : {}),
     ...(httpServerEnabled ? { httpServerEnabled: true } : {}),
-    ...(httpServerEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),
-    ...(httpServerEnabled && features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
-    ...(httpServerEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
+    ...(anyServerEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),
+    ...(anyServerEnabled && features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
+    ...(anyServerEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
   };
 }
