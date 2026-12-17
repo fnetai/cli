@@ -54,6 +54,8 @@ t::mx-bun-core::input:
       properties:
         id: { type: integer, description: "User id" }
     items: { type: array }
+    date: { type: string, format: date }
+    uri: { type: string, format: uri }
 t::mx-bun-core::output:
   type: object
   required: [name]
@@ -114,6 +116,8 @@ t::mx-rust-core::input:
       type: object
       properties:
         id: { type: integer, description: "User id" }
+    date: { type: string, format: date }
+    uri: { type: string, format: uri }
 t::mx-rust-core::output:
   type: object
   required: [name]
@@ -154,6 +158,8 @@ t::mx-py-core::input:
       type: object
       properties:
         id: { type: integer, description: "User id" }
+    date: { type: string, format: date }
+    uri: { type: string, format: uri }
 t::mx-py-core::output:
   type: object
   required: [name]
