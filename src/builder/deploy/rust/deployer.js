@@ -10,6 +10,7 @@ export default async ({
   config,
   src,
   dest,
+  dryRun = false,
 }) => {
 
   params.name = params.name || "rust";
@@ -48,9 +49,9 @@ export default async ({
   const srcDistDir = path.resolve(path.join(src, `dist`, params.entry));
   if (!fs.existsSync(srcDistDir)) {
     throw new Error(
-      `${srcDistDir} does not exist. Note: deploy target 'type: rust' is a legacy JS web-app wrapper ` +
+      `${srcDistDir} does not exist. Note: deploy target 'type: rust-warp' (deprecated alias 'type: rust') is a legacy JS web-app wrapper ` +
       `(embeds dist/${params.entry} in a Rust warp static-file server) and is unrelated to the Rust fnode runtime ` +
-      `(features.runtime.type: rust) or publishing to crates.io.`
+      `(features.runtime.type: rust). Use 'type: crates' for crates.io or 'type: binary' for native release binaries.`
     );
   }
 
@@ -77,6 +78,15 @@ export default async ({
 
   let shResult = await fnetShellJs(`cp -a ${srcDistDir}/** ${destSrcDir}`);
   if (shResult.code !== 0) throw new Error('Couldn\'t copy project dist files.');
+
+  if (dryRun === true) {
+    return {
+      dryRun: true,
+      outDir,
+      packageName: params.package_name,
+      version: params.version,
+    };
+  }
 
   shResult = await fnetShellJs(`cargo build`, { cwd: outDir });
   if (shResult.code !== 0) throw new Error('Couldn\'t build project.');

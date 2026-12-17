@@ -392,19 +392,45 @@ Each case with its message: `let-a-deploy-run-a-flow-and-write-its-address-in-an
 
 ## The other types
 
-The CLI has a deployer for these types: `npm`, `atom`, `pypi`, `rust`, `docker`, `gcs` and
-`gitlab`. `npm` and `atom` were run for this document; the others are named from the source
-(`src/builder/deploy/`). Deploy is to be designed again, as templates and agents together; until
-then these stay as they are.
+The CLI has a deployer for these types: `npm`, `atom`, `crates`, `binary`, `pypi`, `rust-warp`
+(legacy alias `rust`), `docker`, `gcs` and `gitlab`. `npm` and `atom` were run for this
+document; `crates`, `binary`, `pypi` and `rust-warp` are also verified in CI. Deploy is to be
+designed again, as templates and agents together; until then the older ones stay as they are.
 
 - **`type: npm`** packages a JavaScript build (`bun`/`node` runtime) and refuses `rust` and
   `python` nodes up front before any target runs.
+- **`type: crates`** publishes a Rust node (`features.runtime.type: rust`) to crates.io (or a
+  custom Cargo `params.registry`). It stages a self-contained crate under
+  `.workspace/.out/<crateName>/` (copying the Core source inside `src/`, stripping external
+  `#[path = "../../..."]`, copying `README.md` and `LICENSE*`, and writing an explicit `include`
+  allowlist so `.fnet/` and `.env` can never enter the `.crate` archive). It requires a license
+  (`license:` SPDX expression or a project `LICENSE*` file; never invents `MIT`). With
+  `dryRun: true`, it runs `cargo package --list --allow-dirty` (printing every packaged file)
+  and `cargo publish --dry-run --allow-dirty` with no credentials required and without raising
+  `version:` in `targets.yaml`. On live publish, credentials come from `.fnet/<config>.fnet`
+  (default `.fnet/crates.fnet`, `env.CARGO_REGISTRY_TOKEN`), the `CARGO_REGISTRY_TOKEN`
+  environment variable (or `CARGO_REGISTRIES_<NAME>_TOKEN` for custom registries), or existing
+  `$CARGO_HOME/credentials.toml` (`cargo login`). Version follows `npm`/`atom`/`pypi`: if
+  `target.version` is set it is patch-bumped and persisted on live publish; if omitted the
+  project's `cargo::version` / `version` is used verbatim without touching `fnode.yml`.
+- **`type: binary`** compiles and stages release binaries for a Rust node (`features.runtime.type:
+  rust`, `features.cli.enabled !== false`) into `.workspace/.out/<bin>-binary/` (or
+  `params.outDir`). Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`, `darwin-x64`,
+  `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`,
+  `windows-arm64`) and standard Rust target triples. Archives default to Flownet's
+  `release-binaries.yml` naming (`<bin>-<os>-<arch>[-musl].tar.gz` on Unix, `.zip` on Windows;
+  set `params.versionInFilename: true` for `<bin>-v<version>-...`) alongside `checksums.txt`,
+  `manifest.json`, and an optional `Formula/<bin>.rb` (`params.homebrew`). Local/CI staging
+  only (no network upload); `dryRun: true` skips bumping `version:` in `targets.yaml`.
 - **`type: pypi`** packages a Python node (`src/default`) for PyPI; with `dryRun: true`, it
   stages `.workspace/.out/<name>` (`setup.py`, `pyproject.toml`, `<package_name>/`) without
   running `twine upload` or raising `version:` in `targets.yaml`.
-- **`type: rust`** is a **legacy JS web-app wrapper** that embeds a JavaScript app bundle
-  (`dist/app/esm`) inside a Rust `warp` static-file HTTP server. It is **unrelated** to the
-  Rust `fnode` runtime (`features.runtime.type: rust`) and does not publish a crate to crates.io.
+- **`type: rust-warp`** (deprecated alias **`type: rust`**) is a **legacy JS web-app wrapper**
+  that embeds a JavaScript app bundle (`dist/app/esm`) inside a Rust `warp` static-file HTTP
+  server. It is **unrelated** to the Rust `fnode` runtime (`features.runtime.type: rust`) and
+  is refused up front on Rust nodes (use `type: crates` or `type: binary` instead). Using
+  `type: rust` on a JS project still works with a deprecation warning; `dryRun: true` stages
+  `.out/<name>` without running `cargo build` or bumping `version:`.
 
 A type the CLI does not know is passed over, and the deploy goes on:
 `No deployer found for type: nowhere`.
@@ -462,7 +488,10 @@ The target 'phone' has type: ios, which built an iOS app and is no longer in the
 | `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |
 | `... is there already, published ..., with another content than this build, and a version never changes` | the version beside the target is behind what the Atom holds, and what is there is not this build: a deploy from elsewhere, or a build of other files, another tag or another CLI (the same build sent again is accepted, since 1.38.0 also for a flow project) | set it to the highest version the message names |
 | `The target '<name>' (atom) needs params.name` | no name, or one that is not `@scope/name` | write `params.name` |
-| `The target '<name>' (npm) cannot publish a rust/python node` | `type: npm` packages a JavaScript build (`bun`/`node`) | remove or disable the `npm` target; use `type: pypi` for Python nodes |
+| `The target '<name>' (npm) cannot publish a rust/python node` | `type: npm` packages a JavaScript build (`bun`/`node`) | remove or disable the `npm` target; use `type: crates` / `type: binary` for Rust nodes or `type: pypi` for Python nodes |
+| `The target '<name>' (rust) wraps a JavaScript web-app bundle ...` | `type: rust` / `type: rust-warp` wraps JS `dist/app/esm` in a `warp` server, not a native Rust node | replace with `type: crates` (crates.io) or `type: binary` (native release archives) |
+| `The target '<name>' (crates) cannot publish to crates.io without a license` | crates.io requires `license` or `license-file` | set `license:` (e.g. `"MIT"`) in `fnode.yml` / target `params`, or add a `LICENSE` file in the project root |
+| `The target '<name>' (crates) has no credentials for crates.io` | live `cargo publish` found no token in `.fnet/crates.fnet`, `CARGO_REGISTRY_TOKEN`, or `$CARGO_HOME/credentials.toml` | set `CARGO_REGISTRY_TOKEN` (in `.fnet/crates.fnet` under `env:` or in the shell), run `cargo login`, or set `dryRun: true` |
 | `... cannot publish a python node yet` | the archive is the JavaScript build | publish the node with its own target (`pypi`) |
 | `Could not pack the build (bun pm pack): ...` | the packer failed; its last lines follow | read them |
 | the package has another name than the project | the name is `params.name` of the target | change it there |

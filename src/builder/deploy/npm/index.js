@@ -20,7 +20,7 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
   if (atom?.type !== 'workflow' && (runtimeType === 'rust' || runtimeType === 'python')) {
     const hint = runtimeType === 'python'
       ? 'Use type: pypi to publish a Python package.'
-      : 'Rust nodes are native crates, not npm packages.';
+      : 'Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives).';
     throw new Error(`The target '${target.name}' (npm) cannot publish a ${runtimeType} node: type: npm packages a JavaScript build (bun/node runtime). ${hint}`);
   }
 

@@ -387,7 +387,7 @@ features:
     probe: deploy-native-dryrun
     cells:
       bun:    { status: yes, level: run, note: "type: npm dryRun stages valid package.json with dist/*" }
-      rust:   { status: no, level: run, note: "Legacy type: rust embeds JS dist/app/esm in warp server (unrelated to Rust runtime); no crates.io publish" }
+      rust:   { status: yes, level: run, note: "type: crates dryRun stages self-contained crate under .workspace/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula" }
       python: { status: yes, level: run, note: "type: pypi dryRun stages .workspace/.out/<name>/setup.py without uploading or bumping version" }
       node:   { status: partial, level: file, note: "Deprecated; uses npm deployer after full build" }
 

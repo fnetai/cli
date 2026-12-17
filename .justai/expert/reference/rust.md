@@ -383,6 +383,56 @@ Declare an `output:` JSON Schema inline in `fnode.yml` or in `fnet/output.yaml` 
 - `cli.mcp.tool.output: true` reads inline `output:` from `fnode.yml` (matching Bun) to advertise MCP `outputSchema`, return `structuredContent`, and validate tool output.
 - Default, pipeline, HTTP, webhook, and WebSocket CLI modes do not validate outputs against `output:`, matching Bun.
 
+## Publishing (`type: crates` and `type: binary`)
+
+Rust nodes support two native deploy targets in `fnet/targets.yaml` or `targets:` of `fnode.yml` (run with `fnode deploy`):
+
+### Publishing a crate to crates.io (`type: crates`)
+
+```yaml
+crates_pub:
+  type: crates
+  enabled: true
+  dryRun: true
+  version: "0.1.0"
+  params:
+    name: my-rust-node       # optional; defaults to cargo::name / fnode.yml name
+    license: MIT             # optional if fnode.yml has license: or project root has LICENSE*
+    keywords: [flownet, cli] # optional; max 5
+    categories: [command-line-utilities] # optional; max 5
+    # registry: my-registry  # optional alternate Cargo registry
+```
+
+- **Self-contained crate staging:** `.workspace/src/lib.rs` points outside the workspace (`#[path = "../../src/index.rs"]`), which `cargo package` rejects. `type: crates` stages a self-contained crate under `.workspace/.out/<crateName>/` with `src/core.rs` (plus any sibling submodule directory), rewritten `pub mod core;` in `src/lib.rs`, `src/bin/cli.rs` (rewriting crate identifiers if `params.name` differs), `README.md`, `LICENSE*`, and an explicit `include` allowlist in `Cargo.toml` so `.fnet/` and `.env` can never reach the `.crate` archive.
+- **Required metadata:** crates.io requires a non-empty `description` and either an SPDX `license` (`fnode.yml` / `params.license`) or a `LICENSE*` file (`params.licenseFile` or auto-detected in the project root). Flownet refuses upfront if no license is found and never assumes `MIT`. Unversioned `path`/`git` dependencies are also refused upfront.
+- **`dryRun: true`:** runs `cargo package --list --allow-dirty` (printing the full file list in the summary) and `cargo publish --dry-run --allow-dirty`, writing the verified `<crateName>-<version>.crate` into `.workspace/.out/<crateName>/`. Requires no crates.io token and never bumps `version:`.
+- **Where the token goes (live publish):** resolved in order without prompting or printing values:
+  1. `.fnet/<config>.fnet` (default `.fnet/crates.fnet`) with `env: { CARGO_REGISTRY_TOKEN: "..." }` (or `CARGO_REGISTRIES_<UPPER>_TOKEN` when `params.registry` is set).
+  2. Environment variable `CARGO_REGISTRY_TOKEN` (or `CARGO_REGISTRIES_<UPPER>_TOKEN`).
+  3. Standard Cargo credentials (`$CARGO_HOME/credentials.toml`, written by `cargo login`; Flownet checks only whether the file exists and never reads it).
+- **Versioning:** matches `npm`/`atom`/`pypi` — if `target.version` is set, live publish patch-bumps and persists it in `targets.yaml`; if omitted, `cargo::version` / `version` in `fnode.yml` is used verbatim and root `fnode.yml` `version:` is never modified.
+
+### Staging native release binaries (`type: binary`)
+
+```yaml
+bin_release:
+  type: binary
+  enabled: true
+  dryRun: true
+  version: "0.1.0"
+  params:
+    targets: [auto]                # or darwin-arm64, linux-x64, linux-x64-musl, windows-x64, or Rust triples
+    # versionInFilename: true      # opt-in: <bin>-v<version>-<os>-<arch>.tar.gz
+    # outDir: ./dist-release       # optional; defaults to .workspace/.out/<bin>-binary
+    # homebrew:
+    #   baseUrl: "https://github.com/OWNER/REPO/releases/download/v0.1.1"
+```
+
+- Compiles `--release` (or `params.profile`) for each requested target using Cargo's JSON artifact output, verifies/ad-hoc signs macOS binaries on Apple Silicon hosts, and stages archives into `.workspace/.out/<bin>-binary/` (local/CI staging only; no network upload).
+- Archive names default to Flownet's `release-binaries.yml` / Homebrew convention: `<bin>-<os>-<arch>[-musl].tar.gz` on Unix and `<bin>-<os>-<arch>.zip` on Windows (set `params.versionInFilename: true` to include `-v<version>`).
+- Writes deterministic `checksums.txt` (`<sha256>  <archive>`), machine-readable `manifest.json`, and an optional `Formula/<bin>.rb` when `params.homebrew` is enabled.
+- Requires `features.cli.enabled !== false`. Note that legacy `type: rust` (now `type: rust-warp`) wraps a JS web-app bundle in a `warp` server and is refused upfront on Rust nodes.
+
 ## Profiles, `fnode cargo`, and `fnode install`
 
 - `fnode build` compiles the `release` profile by default (`fnode build --dev` or `fnode build:dev` compiles `debug`). A custom Cargo profile set in `features.runtime.profile` is passed via `--profile <name>` and must be defined in a project-root `.cargo/config.toml`. Not in `Cargo.toml`: `.workspace/Cargo.toml` is generated again on every build, so a `[profile]` written there is lost.

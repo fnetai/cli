@@ -12,11 +12,13 @@ export default async function deployToRust({
   yamlTarget
 }) {
 
-  const deployerName = 'Rust';
+  const dryRun = target.dryRun === true;
 
   if (onProgress) {
     await onProgress({
-      message: `Deploying JS app bundle as a legacy Rust warp static-file server (unrelated to the Rust fnode runtime / crates.io).`
+      message: dryRun
+        ? `Staging legacy JS web-app Rust warp server (dry-run; cargo build skipped and no version bumped).`
+        : `Deploying JS app bundle as a legacy Rust warp static-file server (type: rust-warp; unrelated to the Rust fnode runtime / crates.io).`
     });
   }
 
@@ -29,12 +31,8 @@ export default async function deployToRust({
   }) : undefined;
 
   const nextVersion = semver.inc(target.version || "0.1.0", "patch");
-  target.params.version = nextVersion; // TODO: remove this line
-  target.version = nextVersion;
-  yamlTarget.set('version', nextVersion);
-
-  const params = structuredClone(target.params);
-
+  const params = structuredClone(target.params || {});
+  params.version = nextVersion;
   params.dependencies = structuredClone(dependencies);
 
   const args = {
@@ -43,9 +41,16 @@ export default async function deployToRust({
     config: config?.config,
     src: projectDir,
     dest: projectDir,
+    dryRun,
   }
 
   const result = await fnetDeploy(args);
+
+  if (!dryRun) {
+    if (target.params) target.params.version = nextVersion; // TODO: remove this line
+    target.version = nextVersion;
+    yamlTarget.set('version', nextVersion);
+  }
 
   return {
     deployer: result,
