@@ -1,0 +1,23 @@
+{# ============================================================================
+   STDOUT DIVERSION HELPER (shared by --cli-mode call and MCP stdio, #286)
+   ============================================================================
+   Saves the real fd-1 stdout writer for protocol frames and routes all Core
+   stdout writes (`console.{log,info,debug,dir,table}` AND direct
+   `process.stdout.write`) to stderr so protocol streams are never corrupted.
+   ============================================================================ #}
+
+const divertStdoutToStderr = () => {
+  const realWrite = process.stdout.write.bind(process.stdout);
+  const protocolStdout = new Proxy(process.stdout, {
+    get(target, prop) {
+      if (prop === 'write') return realWrite;
+      const value = target[prop];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  process.stdout.write = process.stderr.write.bind(process.stderr);
+  for (const method of ['log', 'info', 'debug', 'dir', 'table']) {
+    console[method] = (...values) => console.error(...values);
+  }
+  return protocolStdout;
+};

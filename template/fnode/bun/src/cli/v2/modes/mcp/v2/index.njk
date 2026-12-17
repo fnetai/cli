@@ -30,9 +30,9 @@ if (cliMode === 'mcp') {
 
   if (transportType === 'stdio') {
     // Standard output carries only MCP messages: what the program would print there
-    // (print_steps, a console.log of a step) goes to standard error instead.
-    for (const method of ['log', 'info', 'debug']) console[method] = (...values) => console.error(...values);
-    serveStdio(createMcpServer);
+    // (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
+    const protocolStdout = divertStdoutToStderr();
+    serveStdio(createMcpServer, { transport: new StdioServerTransport(process.stdin, protocolStdout) });
     return;
   }
 

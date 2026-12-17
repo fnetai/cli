@@ -1,0 +1,124 @@
+{# ============================================================================
+   CALL MODE (call/1 protocol — always compiled, fnetai/cli#317)
+   ============================================================================ #}
+
+if (cliMode === 'call') {
+  {% include "../error-facts.njk" %}
+  const protocolStdout = divertStdoutToStderr();
+
+  const finishCall = (payload, exitCode) => new Promise((resolve) => {
+    const raw = JSON.stringify(payload);
+    const line = `${raw === undefined ? 'null' : raw}\n`;
+    protocolStdout.once('error', () => {
+      resolve();
+      process.exit(exitCode);
+    });
+    protocolStdout.write(line, () => {
+      resolve();
+      process.exit(exitCode);
+    });
+  });
+
+  const failEnvelope = (message, facts) =>
+    finishCall({ error: { message: String(message), ...(facts || {}) } }, 1);
+
+  const exceedsJsonDepth = (src, maxDepth) => {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < src.length; i += 1) {
+      const ch = src.charCodeAt(i);
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === 92) escaped = true;
+        else if (ch === 34) inString = false;
+      } else if (ch === 34) {
+        inString = true;
+      } else if (ch === 123 || ch === 91) {
+        depth += 1;
+        if (depth > maxDepth) return true;
+      } else if (ch === 125 || ch === 93) {
+        if (depth > 0) depth -= 1;
+      }
+    }
+    return false;
+  };
+
+  let rawBytes;
+  try {
+    const chunks = [];
+    for await (const chunk of process.stdin) {
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    }
+    rawBytes = Buffer.concat(chunks);
+  } catch (err) {
+    await failEnvelope(`Failed to read stdin: ${err?.message ?? err}`, { name: 'InputError' });
+    return;
+  }
+
+  if (rawBytes.length >= 3 && rawBytes[0] === 0xef && rawBytes[1] === 0xbb && rawBytes[2] === 0xbf) {
+    await failEnvelope('Input JSON must not start with a UTF-8 BOM', { name: 'InputError' });
+    return;
+  }
+
+  let inputText;
+  try {
+    inputText = new TextDecoder('utf-8', { fatal: true }).decode(rawBytes);
+  } catch {
+    await failEnvelope('Input is not valid UTF-8', { name: 'InputError' });
+    return;
+  }
+
+  if (!inputText.trim()) {
+    await failEnvelope('Input JSON is empty', { name: 'InputError' });
+    return;
+  }
+
+  if (exceedsJsonDepth(inputText, 128)) {
+    await failEnvelope('Input JSON exceeds maximum nesting depth of 128', { name: 'InputError' });
+    return;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(inputText);
+  } catch (err) {
+    await failEnvelope(`Invalid JSON input: ${err?.message ?? err}`, { name: 'InputError' });
+    return;
+  }
+
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    await failEnvelope('Input JSON must be an object', { name: 'InputError' });
+    return;
+  }
+
+  if (typeof validateInput === 'function' && !validateInput(parsed)) {
+    const details = (validateInput.errors || [])
+      .map((e) => `${e.instancePath || ''} ${e.message || 'invalid'} (${e.keyword || ''})`.trim())
+      .join('\n');
+    await failEnvelope(`Validation Errors:\n${details}`, { name: 'ValidationError' });
+    return;
+  }
+
+  try {
+    {% if atom.doc.features.cli.extend===true %}
+    const result = await runExtended(parsed, { Engine });
+    {% else %}
+    const engine = new Engine();
+    const result = await engine.run(parsed);
+    {% endif %}
+    await finishCall(result, 0);
+  } catch (err) {
+    let safeErr = err;
+    const redactFn = globalThis[Symbol.for('fnet.secrets.redact')];
+    if (typeof redactFn === 'function') {
+      safeErr = redactFn(safeErr);
+    }
+    const message = safeErr !== null && typeof safeErr === 'object' && typeof safeErr.message === 'string'
+      ? safeErr.message
+      : String(safeErr);
+    const facts = errorFactsOf(safeErr);
+    await failEnvelope(message, facts);
+  }
+  return;
+}
