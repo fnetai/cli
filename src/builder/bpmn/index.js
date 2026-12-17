@@ -340,6 +340,11 @@ function createVirtualNodes(context) {
     const isRetryBlock = node.type === 'retry';
 
     if (isSubProcess || isTryExceptBlock || isScheduleBlock || isRetryBlock) {
+      const originalBpmnType = node.bpmn.type;
+      const originalWidth = node.bpmn.width;
+      const originalHeight = node.bpmn.height;
+      const originalFill = node.bpmn.fill;
+      const originalStroke = node.bpmn.stroke;
       node.bpmn.type = "bpmn:SubProcess";
 
       // Add loop marker for 'for' step type
@@ -362,6 +367,48 @@ function createVirtualNodes(context) {
         });
 
         if (isLogEnabled('bpmn')) bpmnLogger.info(`[VIRTUAL] IntermediateThrowEvent for single-step try block: ${node.indexKey}`);
+      } else if (isTryExceptBlock && !isSubProcess) {
+        // Single-step try: or except: block (call, assign, return, pipeline, http, form, receive, raise in except, etc.):
+        // keep the outer SubProcess (so BoundaryEvent attaches cleanly) and emit the real step as a virtual
+        // inner task/event so its BPMN type, name, calledElement, and flownet:call attributes are preserved (#331).
+        const innerName =
+          node.definition?.title ||
+          node.context?.binName ||
+          node.context?.lib?.name ||
+          node.context?.binaryName ||
+          node.type;
+        const definitions =
+          node.type === 'raise'
+            ? [{ type: "bpmn:ErrorEventDefinition", error: errorOf(node) }]
+            : undefined;
+        const vNode = createVirtualNode({
+          location: 0,
+          ...context,
+          parent: node,
+          bpmnType: originalBpmnType,
+          type: node.type,
+          name: innerName,
+          attrs: {},
+          definitions,
+        });
+        vNode.context = node.context;
+        vNode.definition = node.definition;
+        vNode.label = node.label;
+        vNode.bpmn.width = originalWidth;
+        vNode.bpmn.height = originalHeight;
+        if (originalFill) vNode.bpmn.fill = originalFill;
+        else delete vNode.bpmn.fill;
+        if (originalStroke) vNode.bpmn.stroke = originalStroke;
+        else delete vNode.bpmn.stroke;
+        if (node.type === 'return') {
+          node.bpmn.width = 120;
+          node.bpmn.height = 80;
+        }
+        if (originalBpmnType === 'bpmn:CallActivity') {
+          delete node.bpmn.fill;
+          delete node.bpmn.stroke;
+        }
+        if (isLogEnabled('bpmn')) bpmnLogger.info(`[VIRTUAL] ${originalBpmnType} for single-step ${node.name} block: ${node.indexKey}`);
       }
     }
 
