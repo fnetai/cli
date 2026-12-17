@@ -5,43 +5,176 @@
 if (cliMode === 'call') {
   {% include "../error-facts.njk" %}
   const protocolStdout = divertStdoutToStderr();
+  let resultWritten = false;
 
-  const finishCall = (payload, exitCode) => new Promise((resolve) => {
+  const redactCallError = (err) => {
+    let safeErr = err;
+    const redactFn = globalThis[Symbol.for('fnet.secrets.redact')];
+    if (typeof redactFn === 'function') {
+      safeErr = redactFn(safeErr);
+    }
+    const message = safeErr !== null && typeof safeErr === 'object' && typeof safeErr.message === 'string'
+      ? safeErr.message
+      : String(safeErr);
+    const facts = errorFactsOf(safeErr);
+    return { message: String(message), facts };
+  };
+
+  const writeAndExit = async (payload, exitCode) => {
     const raw = JSON.stringify(payload);
     const line = `${raw === undefined ? 'null' : raw}\n`;
-    protocolStdout.once('error', () => {
-      resolve();
-      process.exit(exitCode);
-    });
-    protocolStdout.write(line, () => {
-      resolve();
-      process.exit(exitCode);
-    });
-  });
+    resultWritten = true;
+    try {
+      await protocolStdout.writeProtocol(line);
+    } catch (writeErr) {
+      try {
+        process.stderr.write(`Failed to write call/1 output: ${writeErr?.message ?? writeErr}\n`);
+      } catch {}
+      process.exit(2);
+    }
+    process.exit(exitCode);
+  };
 
   const failEnvelope = (message, facts) =>
-    finishCall({ error: { message: String(message), ...(facts || {}) } }, 1);
+    writeAndExit({ error: { message: String(message), ...(facts || {}) } }, 1);
 
-  const exceedsJsonDepth = (src, maxDepth) => {
+  const handleUncaught = (err) => {
+    if (resultWritten) return;
+    resultWritten = true;
+    const { message, facts } = redactCallError(err);
+    const line = `${JSON.stringify({ error: { message, ...(facts || {}) } })}\n`;
+    try {
+      protocolStdout.writeProtocolSync(line);
+    } catch (writeErr) {
+      try {
+        process.stderr.write(`Failed to write call/1 output: ${writeErr?.message ?? writeErr}\n`);
+      } catch {}
+      process.exit(2);
+    }
+    process.exit(1);
+  };
+  process.once('uncaughtException', handleUncaught);
+  process.once('unhandledRejection', handleUncaught);
+
+  const parseHex4 = (src, pos) => {
+    if (pos + 4 > src.length) return -1;
+    let val = 0;
+    for (let k = 0; k < 4; k += 1) {
+      const c = src.charCodeAt(pos + k);
+      let d;
+      if (c >= 48 && c <= 57) d = c - 48;
+      else if (c >= 65 && c <= 70) d = c - 55;
+      else if (c >= 97 && c <= 102) d = c - 87;
+      else return -1;
+      val = (val << 4) | d;
+    }
+    return val;
+  };
+
+  const validateCallJsonInput = (src, maxDepth) => {
     let depth = 0;
     let inString = false;
-    let escaped = false;
-    for (let i = 0; i < src.length; i += 1) {
+    let i = 0;
+    const n = src.length;
+    while (i < n) {
       const ch = src.charCodeAt(i);
       if (inString) {
-        if (escaped) escaped = false;
-        else if (ch === 92) escaped = true;
-        else if (ch === 34) inString = false;
-      } else if (ch === 34) {
-        inString = true;
-      } else if (ch === 123 || ch === 91) {
-        depth += 1;
-        if (depth > maxDepth) return true;
-      } else if (ch === 125 || ch === 93) {
-        if (depth > 0) depth -= 1;
+        if (ch === 92) {
+          // Escape sequence
+          if (i + 1 < n && src.charCodeAt(i + 1) === 117) {
+            const code = parseHex4(src, i + 2);
+            if (code >= 0xd800 && code <= 0xdbff) {
+              // High surrogate must be paired with \uDC00..\uDFFF
+              if (i + 7 < n && src.charCodeAt(i + 6) === 92 && src.charCodeAt(i + 7) === 117) {
+                const low = parseHex4(src, i + 8);
+                if (low >= 0xdc00 && low <= 0xdfff) {
+                  i += 12;
+                  continue;
+                }
+              }
+              return 'Input JSON contains an unpaired surrogate';
+            }
+            if (code >= 0xdc00 && code <= 0xdfff) {
+              return 'Input JSON contains an unpaired surrogate';
+            }
+            if (code >= 0) {
+              i += 6;
+              continue;
+            }
+          }
+          i += 2;
+          continue;
+        }
+        if (ch === 34) inString = false;
+        i += 1;
+        continue;
       }
+
+      if (ch === 34) {
+        inString = true;
+        i += 1;
+        continue;
+      }
+      if (ch === 123 || ch === 91) {
+        depth += 1;
+        if (depth > maxDepth) return 'Input JSON exceeds maximum nesting depth of 128';
+        i += 1;
+        continue;
+      }
+      if (ch === 125 || ch === 93) {
+        if (depth > 0) depth -= 1;
+        i += 1;
+        continue;
+      }
+      if (ch === 45 || (ch >= 48 && ch <= 57)) {
+        const start = i;
+        let hasDotOrExp = false;
+        if (ch === 45) i += 1;
+        while (i < n) {
+          const c = src.charCodeAt(i);
+          if (c >= 48 && c <= 57) {
+            i += 1;
+          } else if (c === 46 || c === 101 || c === 69) {
+            hasDotOrExp = true;
+            i += 1;
+            if ((c === 101 || c === 69) && i < n) {
+              const s = src.charCodeAt(i);
+              if (s === 43 || s === 45) i += 1;
+            }
+          } else {
+            break;
+          }
+        }
+        const token = src.slice(start, i);
+        if (!hasDotOrExp) {
+          const digits = token.charCodeAt(0) === 45 ? token.length - 1 : token.length;
+          if (digits > 4300) return 'Input JSON integer exceeds maximum of 4300 digits';
+        }
+        if (!Number.isFinite(Number(token))) {
+          return 'Input JSON number is out of range';
+        }
+        continue;
+      }
+      i += 1;
     }
-    return false;
+    return null;
+  };
+
+  const formatAjvValidationErrors = (errors) => {
+    let out = 'Validation Errors:';
+    for (const err of errors || []) {
+      out += `\n- instancePath: ${err.instancePath || ''}\n  schemaPath: ${err.schemaPath || ''}\n  keyword: ${err.keyword || ''}`;
+      const entries = err.params && typeof err.params === 'object' ? Object.entries(err.params) : [];
+      if (entries.length > 0) {
+        out += '\n  params:';
+        for (const [k, v] of entries) {
+          const rendered = (v !== null && typeof v === 'object') ? JSON.stringify(v) : String(v);
+          out += `\n    ${k}: ${rendered}`;
+        }
+      }
+      out += `\n  message: ${err.message || 'invalid'}`;
+    }
+    return out;
   };
 
   let rawBytes;
@@ -74,8 +207,9 @@ if (cliMode === 'call') {
     return;
   }
 
-  if (exceedsJsonDepth(inputText, 127)) {
-    await failEnvelope('Input JSON exceeds maximum nesting depth of 128', { name: 'InputError' });
+  const scanErr = validateCallJsonInput(inputText, 127);
+  if (scanErr) {
+    await failEnvelope(scanErr, { name: 'InputError' });
     return;
   }
 
@@ -93,26 +227,15 @@ if (cliMode === 'call') {
   }
 
   if (typeof validateInput === 'function' && !validateInput(parsed)) {
-    const details = (validateInput.errors || [])
-      .map((e) => `${e.instancePath || ''} ${e.message || 'invalid'} (${e.keyword || ''})`.trim())
-      .join('\n');
-    await failEnvelope(`Validation Errors:\n${details}`, { name: 'ValidationError' });
+    await failEnvelope(formatAjvValidationErrors(validateInput.errors), { name: 'ValidationError' });
     return;
   }
 
   try {
     const result = await Node(parsed);
-    await finishCall(result, 0);
+    await writeAndExit(result, 0);
   } catch (err) {
-    let safeErr = err;
-    const redactFn = globalThis[Symbol.for('fnet.secrets.redact')];
-    if (typeof redactFn === 'function') {
-      safeErr = redactFn(safeErr);
-    }
-    const message = safeErr !== null && typeof safeErr === 'object' && typeof safeErr.message === 'string'
-      ? safeErr.message
-      : String(safeErr);
-    const facts = errorFactsOf(safeErr);
+    const { message, facts } = redactCallError(err);
     await failEnvelope(message, facts);
   }
   return;

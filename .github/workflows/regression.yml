@@ -346,6 +346,34 @@ jobs:
           bun-version: 1.4.5
       - uses: dtolnay/rust-toolchain@stable
       - run: bun install --ignore-scripts
+      - name: Check Rust call/1 Windows target compiles
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          bun -e '
+            import fs from "node:fs";
+            import os from "node:os";
+            import path from "node:path";
+            import { spawnSync } from "node:child_process";
+            const fnodeCli = path.resolve("src/fnode-cli/index.js");
+            for (const [label, fnSig] of [
+              ["sync", "pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>>"],
+              ["async", "pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>>"],
+            ]) {
+              const dir = fs.mkdtempSync(path.join(os.tmpdir(), `fnet-rust-wincheck-${label}-`));
+              fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+              fs.writeFileSync(path.join(dir, "fnode.yml"), `name: wincheck-${label}\nfeatures:\n  s::runtime.type: rust\n`);
+              fs.writeFileSync(path.join(dir, "src", "index.rs"), `use serde_json::{json, Value};\n${fnSig} { Ok(json!({"ok": true, "input": input})) }\n`);
+              const b = spawnSync("bun", [fnodeCli, "build", "--mode", "file"], { cwd: dir, stdio: "inherit" });
+              if (b.status !== 0) process.exit(b.status ?? 1);
+              const c = spawnSync("cargo", ["check", "--target", "x86_64-pc-windows-gnu"], {
+                cwd: path.join(dir, ".workspace"),
+                env: { ...process.env, RUSTFLAGS: "-Dwarnings" },
+                stdio: "inherit",
+              });
+              fs.rmSync(dir, { recursive: true, force: true });
+              if (c.status !== 0) process.exit(c.status ?? 1);
+            }
+          '
       - name: Run Rust e2e tests
         run: bun test test/rust-*.test.js test/default-loopback-host.test.js
 

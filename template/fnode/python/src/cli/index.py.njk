@@ -61,6 +61,86 @@ if any(_a in ("--cli-mode=mcp", "--cli_mode=mcp") or (_i > 0 and _preload_sys.ar
     import jsonschema.validators as _preload_jsonschema  # noqa: F401
 {%- endif %}
 {%- endif %}
+import os as _call_preload_os
+import sys as _call_preload_sys
+
+
+def _call_preload_is_call_argv(argv):
+    i = 0
+    n = len(argv)
+    while i < n:
+        arg = argv[i]
+        if arg == "--":
+            break
+        if arg in ("--cli-mode=call", "--cli_mode=call"):
+            return True
+        if arg in ("--cli-mode", "--cli_mode"):
+            if i + 1 < n and argv[i + 1] == "call":
+                return True
+            i += 2
+            continue
+        i += 1
+    return False
+
+
+class _CallSafeStream:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def write(self, data):
+        try:
+            return self._inner.write(data)
+        except BrokenPipeError:
+            return len(data)
+
+    def flush(self):
+        try:
+            self._inner.flush()
+        except BrokenPipeError:
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+_CALL_EARLY_WIRE_FD = None
+if _call_preload_is_call_argv(_call_preload_sys.argv[1:]):
+    if _call_preload_sys.stdout is not None:
+        try:
+            _call_preload_sys.stdout.flush()
+        except (OSError, ValueError):
+            pass
+    try:
+        _CALL_EARLY_WIRE_FD = _call_preload_os.dup(1)
+        try:
+            _call_preload_os.set_inheritable(_CALL_EARLY_WIRE_FD, False)
+        except OSError:
+            pass
+        _call_stderr_open = False
+        try:
+            _call_preload_os.fstat(2)
+            _call_stderr_open = True
+        except OSError:
+            _call_stderr_open = False
+        if _call_stderr_open and _call_preload_sys.stderr is not None:
+            try:
+                _call_preload_os.dup2(2, 1)
+            except OSError:
+                pass
+        else:
+            try:
+                _call_dn = _call_preload_os.open(_call_preload_os.devnull, _call_preload_os.O_WRONLY)
+                _call_preload_os.dup2(_call_dn, 1)
+                if _call_dn not in (1, 2):
+                    _call_preload_os.close(_call_dn)
+            except OSError:
+                pass
+    except OSError:
+        _CALL_EARLY_WIRE_FD = None
+    if _call_preload_sys.stdout is not None:
+        _call_preload_sys.stdout = _CallSafeStream(_call_preload_sys.stdout)
+    if _call_preload_sys.stderr is not None:
+        _call_preload_sys.stderr = _CallSafeStream(_call_preload_sys.stderr)
 {%- if isPypiPackage %}
 from {{ packageName }}.lib import default
 from {{ packageName }}._flownet import FlowError, error_facts as _error_facts
@@ -4132,15 +4212,53 @@ def _call_reject_json_constant(token):
     raise ValueError(f"Invalid JSON constant: {token}")
 
 
-def _call_sanitize_json_value(value):
+def _call_parse_strict_float(raw):
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError("Input JSON number is out of range")
+    return val
+
+
+def _call_check_no_lone_surrogates(value):
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError:
+            raise ValueError("Input JSON contains an unpaired surrogate")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _call_check_no_lone_surrogates(k)
+            _call_check_no_lone_surrogates(v)
+    elif isinstance(value, list):
+        for item in value:
+            _call_check_no_lone_surrogates(item)
+
+
+def _call_sanitize_json_value(value, _seen=None):
     if isinstance(value, float):
         return None if not math.isfinite(value) else value
     if isinstance(value, dict):
-        return {k: _call_sanitize_json_value(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_call_sanitize_json_value(v) for v in value]
-    if isinstance(value, tuple):
-        return [_call_sanitize_json_value(v) for v in value]
+        if _seen is None:
+            _seen = set()
+        obj_id = id(value)
+        if obj_id in _seen:
+            raise ValueError("Circular reference detected")
+        _seen.add(obj_id)
+        try:
+            return {k: _call_sanitize_json_value(v, _seen) for k, v in value.items()}
+        finally:
+            _seen.remove(obj_id)
+    if isinstance(value, (list, tuple)):
+        if _seen is None:
+            _seen = set()
+        obj_id = id(value)
+        if obj_id in _seen:
+            raise ValueError("Circular reference detected")
+        _seen.add(obj_id)
+        try:
+            return [_call_sanitize_json_value(v, _seen) for v in value]
+        finally:
+            _seen.remove(obj_id)
     return value
 
 
@@ -4164,16 +4282,15 @@ def _call_write_all_fd(fd, data):
     written = 0
     total = len(view)
     while written < total:
-        try:
-            n = os.write(fd, view[written:])
-        except OSError:
-            return
+        n = os.write(fd, view[written:])
         if n <= 0:
-            return
+            raise OSError("short write to protocol stdout")
         written += n
 
 
 def _call_divert_stdout():
+    if _CALL_EARLY_WIRE_FD is not None:
+        return _CALL_EARLY_WIRE_FD
     if sys.stdout is not None:
         try:
             sys.stdout.flush()
@@ -4215,14 +4332,52 @@ def _call_divert_stdout():
 
 
 def _run_call_mode():
-    wire_out_fd = _call_divert_stdout()
+    try:
+        wire_out_fd = _call_divert_stdout()
+    except OSError as err:
+        try:
+            if sys.stderr is not None:
+                sys.stderr.write(f"Failed to initialize call stdout: {err}\n")
+                sys.stderr.flush()
+        except (OSError, ValueError):
+            pass
+        os._exit(2)
 
-    def _finish(payload, exit_code):
-        _call_write_all_fd(wire_out_fd, _call_encode_json_line(payload))
+    def _write_encoded_and_exit(encoded, exit_code):
+        try:
+            _call_write_all_fd(wire_out_fd, encoded)
+        except OSError as write_err:
+            try:
+                if sys.stderr is not None:
+                    sys.stderr.write(f"Failed to write call/1 output: {write_err}\n")
+                    sys.stderr.flush()
+            except (OSError, ValueError):
+                pass
+            try:
+                os.close(wire_out_fd)
+            except OSError:
+                pass
+            os._exit(2)
         try:
             os.close(wire_out_fd)
         except OSError:
             pass
+        # Flush buffered Core stdout/stderr; on broken stderr pipe redirect fds 1/2
+        # to devnull so CPython finalization cannot fail with exit 120.
+        for _stream in (sys.stdout, sys.stderr):
+            if _stream is not None:
+                try:
+                    _stream.flush()
+                except (OSError, ValueError):
+                    try:
+                        _dn = os.open(os.devnull, os.O_WRONLY)
+                        os.dup2(_dn, 1)
+                        os.dup2(_dn, 2)
+                        if _dn not in (1, 2):
+                            os.close(_dn)
+                    except OSError:
+                        pass
+                    break
         sys.exit(exit_code)
 
     def _fail(message, *, name=None, code=None, status=None):
@@ -4233,11 +4388,14 @@ def _run_call_mode():
             err_obj["code"] = code
         if isinstance(status, int) and not isinstance(status, bool):
             err_obj["status"] = status
-        _finish({"error": err_obj}, 1)
+        _write_encoded_and_exit(_call_encode_json_line({"error": err_obj}), 1)
+
+    if sys.stdin is None or getattr(sys.stdin, "buffer", None) is None:
+        _fail("Failed to read stdin: standard input is closed", name="InputError")
 
     try:
         raw_bytes = sys.stdin.buffer.read()
-    except OSError as err:
+    except (OSError, ValueError) as err:
         _fail(f"Failed to read stdin: {err}", name="InputError")
 
     if raw_bytes.startswith(b"\xef\xbb\xbf"):
@@ -4254,8 +4412,19 @@ def _run_call_mode():
     if _call_exceeds_json_depth(input_text, 127):
         _fail("Input JSON exceeds maximum nesting depth of 128", name="InputError")
 
+    if hasattr(sys, "set_int_max_str_digits"):
+        try:
+            sys.set_int_max_str_digits(4300)
+        except ValueError:
+            pass
+
     try:
-        parsed = json.loads(input_text, parse_constant=_call_reject_json_constant)
+        parsed = json.loads(
+            input_text,
+            parse_constant=_call_reject_json_constant,
+            parse_float=_call_parse_strict_float,
+        )
+        _call_check_no_lone_surrogates(parsed)
     except (ValueError, RecursionError) as err:
         _fail(f"Invalid JSON input: {err}", name="InputError")
 
@@ -4277,7 +4446,7 @@ def _run_call_mode():
             result = asyncio.run(result)
 {%- endif %}
     except BaseException as err:
-        if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+        if isinstance(err, KeyboardInterrupt):
             raise
         if isinstance(err, SystemExit):
             msg = "" if err.code is None else str(err.code)
@@ -4285,6 +4454,9 @@ def _run_call_mode():
         elif isinstance(err, GeneratorExit):
             msg = str(err)
             facts = {"name": "GeneratorExit"}
+        elif isinstance(err, asyncio.CancelledError):
+            msg = str(err) or "CancelledError"
+            facts = {"name": "CancelledError"}
         elif isinstance(err, FlowError):
             msg = err.message
             facts = _error_facts(err)
@@ -4305,7 +4477,16 @@ def _run_call_mode():
             status=facts.get("status"),
         )
 
-    _finish(result, 0)
+    try:
+        encoded_result = _call_encode_json_line(result)
+    except (Exception, RecursionError) as err:
+        msg = str(err) or type(err).__name__
+{%- if _secretsEnabled %}
+        msg = _redact_secret(msg)
+{%- endif %}
+        _fail(msg, name=type(err).__name__)
+
+    _write_encoded_and_exit(encoded_result, 0)
 
 
 def main():

@@ -16,18 +16,34 @@ import { toCrateName } from '../../builder/runtimes/rust/api/init-features.js';
 import { compilePythonLauncher } from '../../builder/runtimes/python/api/compile-launcher.js';
 
 /**
+ * Resolve the canonical binary name for a Flownet project (#323):
+ * explicit --name > features.cli.bin > npm::bin > project name (toCrateName for Rust) > folder name.
+ */
+export const resolveProjectBinName = (context, explicitName) => {
+  const { projectDir } = context;
+  const runtimeType = context.project?.runtime?.type;
+  const parsed = context.project?.projectFileParsed || {};
+  const cliBin = parsed.features?.cli?.bin || parsed['npm::bin'];
+  const fallbackFolder = path.basename(path.dirname(projectDir));
+  const defaultName = runtimeType === 'rust'
+    ? toCrateName(parsed['cargo::name'] || parsed.name || fallbackFolder)
+    : (parsed.name || fallbackFolder);
+  return {
+    binaryName: explicitName || cliBin || defaultName,
+    defaultName,
+    cliBin,
+    runtimeType,
+    parsed,
+  };
+};
+
+/**
  * @param {Object} context - the command's context (projectDir: the project's .workspace/)
  * @param {{ name?: string, force?: boolean, yes?: boolean }} argv
  */
 export const installProject = async (context, argv) => {
   const { projectDir } = context;
-  const runtimeType = context.project?.runtime?.type;
-  const parsed = context.project?.projectFileParsed || {};
-  const binName = parsed.features?.cli?.bin;
-  const defaultName = runtimeType === 'rust'
-    ? toCrateName(parsed['cargo::name'] || parsed.name || path.basename(path.dirname(projectDir)))
-    : path.basename(path.dirname(projectDir));
-  const binaryName = argv.name || binName || defaultName;
+  const { binaryName, defaultName, cliBin: binName, runtimeType, parsed } = resolveProjectBinName(context, argv.name);
   console.log(chalk.blue(`Using binary name: ${binaryName}`));
   // Checked before anything is written: the name is a path below .bin/ as well.
   checkName(binaryName);

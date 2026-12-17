@@ -8,7 +8,7 @@ function quotePosixSingle(value) {
 }
 
 function escapeCmdDouble(value) {
-  return String(value).replace(/"/g, '""');
+  return String(value).replace(/%/g, '%%').replace(/"/g, '""');
 }
 
 /**
@@ -101,6 +101,10 @@ export async function compilePythonLauncher({
     ? [
         '@echo off',
         'setlocal',
+        `if not exist "${escapeCmdDouble(resolvedPython)}" (`,
+        `  echo Python environment not found at "${escapeCmdDouble(resolvedPython)}"; run \`fnode build\` 1>&2`,
+        '  exit /b 126',
+        ')',
         `set "PYTHONPATH=${escapeCmdDouble(wsSrc)}"`,
         `"${escapeCmdDouble(resolvedPython)}" "${escapeCmdDouble(cliIndex)}" %*`,
         'exit /b %ERRORLEVEL%',
@@ -108,6 +112,10 @@ export async function compilePythonLauncher({
       ].join('\r\n')
     : [
         '#!/bin/sh',
+        `if [ ! -x ${quotePosixSingle(resolvedPython)} ]; then`,
+        `  printf '%s\\n' ${quotePosixSingle(`Python environment not found at ${resolvedPython}; run \`fnode build\``)} >&2`,
+        '  exit 126',
+        'fi',
         `PYTHONPATH=${quotePosixSingle(wsSrc)} exec ${quotePosixSingle(resolvedPython)} ${quotePosixSingle(cliIndex)} "$@"`,
         '',
       ].join('\n');

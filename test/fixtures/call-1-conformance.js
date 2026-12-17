@@ -98,6 +98,12 @@ export const CALL_1_CONFORMANCE_CASES = [
     },
   },
   {
+    id: 'valid-surrogate-pair-accepted',
+    stdin: '{"mode":"echo","name":"\\ud83d\\ude80"}',
+    expectExit: 0,
+    expectResult: { ok: true, name: '🚀', count: 0 },
+  },
+  {
     id: 'input-depth-127-accepted',
     stdin: makeNestedObjectJson(127),
     expectExit: 0,
@@ -176,6 +182,33 @@ export const CALL_1_CONFORMANCE_CASES = [
     id: 'input-depth-128-refused',
     stdin: makeNestedObjectJson(128),
     expectExit: 1,
+    expectError: {
+      name: 'InputError',
+      messageIncludes: 'exceeds maximum nesting depth of 128',
+    },
+  },
+  {
+    id: 'escaped-lone-high-surrogate-refused',
+    stdin: '{"s":"\\ud800"}',
+    expectExit: 1,
+    expectError: { name: 'InputError' },
+  },
+  {
+    id: 'escaped-lone-low-surrogate-refused',
+    stdin: '{"s":"\\ude00"}',
+    expectExit: 1,
+    expectError: { name: 'InputError' },
+  },
+  {
+    id: 'out-of-range-number-refused',
+    stdin: '{"x":1e400}',
+    expectExit: 1,
+    expectError: { name: 'InputError' },
+  },
+  {
+    id: 'overlong-integer-4301-digits-refused',
+    stdin: `{"x":${'9'.repeat(4301)}}`,
+    expectExit: 1,
     expectError: { name: 'InputError' },
   },
 
@@ -186,7 +219,7 @@ export const CALL_1_CONFORMANCE_CASES = [
     expectExit: 1,
     expectError: {
       name: 'ValidationError',
-      messageIncludes: 'Validation Errors:',
+      messageIncludes: 'Validation Errors:\n- instancePath: /count',
     },
   },
 
@@ -211,6 +244,7 @@ export const CALL_1_CONFORMANCE_CASES = [
       name: 'item.unknown',
       code: 'NOT_ON_MENU',
       status: 404,
+      keyOrder: ['message', 'name', 'code', 'status'],
     },
   },
   {
@@ -317,6 +351,7 @@ export function runCall1Conformance({ runtime, bin, args = ['--cli-mode', 'call'
       if (exp.noCode) expect(err.code).toBeUndefined();
       if (exp.status !== undefined) expect(err.status).toBe(exp.status);
       if (exp.noStatus) expect(err.status).toBeUndefined();
+      if (exp.keyOrder) expect(Object.keys(err)).toEqual(exp.keyOrder);
       if (exp.mustNotContain) {
         expect(stdout).not.toContain(exp.mustNotContain);
         expect(stderr).not.toContain(exp.mustNotContain);

@@ -5,10 +5,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runCall1Conformance } from './fixtures/call-1-conformance.js';
 import { compilePythonLauncher } from '../src/builder/runtimes/python/api/compile-launcher.js';
-import { installBinary } from '../src/utils/fbin/install.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
+const FBIN_CLI = path.join(ROOT, 'src', 'fbin-cli', 'index.js');
 
 const PYTHON_BIN = ['python3', 'python'].find(
   (b) => spawnSync(b, ['--version'], { stdio: 'ignore' }).status === 0,
@@ -38,7 +38,13 @@ afterAll(() => {
   }
 });
 
-const PY_CORE_HELPERS = `class DemoFlowError(Exception):
+const PY_CORE_HELPERS = `import asyncio
+import sys
+
+print("PY_IMPORT_TIME_NOISE", flush=True)
+
+
+class DemoFlowError(Exception):
     def __init__(self, message, *, name=None, code=None, status=None):
         super().__init__(message)
         self.name = name
@@ -77,6 +83,19 @@ def _handle(mode="echo", name="world", count=0, context=None):
     if mode == "genexit":
         val = context.secret("api_key")
         raise GeneratorExit(f"gen {val}")
+    if mode == "cancelled":
+        raise asyncio.CancelledError("self cancelled")
+    if mode == "circular":
+        d = {}
+        d["self"] = d
+        return d
+    if mode == "tuple_key":
+        return {(1, 2): "bad"}
+    if mode == "spam_stderr":
+        import time
+        time.sleep(0.05)
+        sys.stderr.write("broken-stderr-line\\n")
+        return {"ok": True}
     return {"ok": True, "name": name, "count": count}
 `;
 
@@ -132,26 +151,85 @@ def default(mode="echo", name="world", count=0, context=None, **kwargs):
     expect(staged.record.runtime).toBe('python');
     expect(staged.record.relocatable).toBe(false);
 
-    const prevHome = process.env.HOME;
     const fakeHome = makeTempDir('fnet-call1-py-home-');
-    let installedPath;
-    try {
-      process.env.HOME = fakeHome;
-      const installed = await installBinary({ source: staged.file, name: 'call1-py-sync', replace: true });
-      expect(installed.record.protocols).toEqual(['call/1']);
-      expect(installed.record.runtime).toBe('python');
-      expect(installed.record.relocatable).toBe(false);
-      installedPath = installed.path;
-    } finally {
-      process.env.HOME = prevHome;
-    }
+    const isolatedEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
+    const rInst = spawnSync(
+      process.execPath,
+      [FBIN_CLI, 'install', staged.file, '--name', 'call1-py-sync', '--replace'],
+      { env: isolatedEnv, encoding: 'utf8' },
+    );
+    expect({ status: rInst.status, err: rInst.stderr }).toMatchObject({ status: 0 });
+    const reg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.fnet', 'metadata', 'binaries.json'), 'utf8'));
+    const rec = reg.binaries['call1-py-sync'] || reg.binaries['call1-py-sync.cmd'];
+    expect(rec).toBeDefined();
+    expect(rec.path.startsWith(fakeHome)).toBe(true);
+    expect(rec.protocols).toEqual(['call/1']);
+    expect(rec.runtime).toBe('python');
+    expect(rec.relocatable).toBe(false);
+    const installedPath = rec.path;
 
     runCall1Conformance({
       runtime: 'python',
       bin: installedPath,
       cwd: dir,
-      baseEnv: { HOME: fakeHome },
+      baseEnv: { HOME: fakeHome, USERPROFILE: fakeHome },
     });
+
+    // M1: import-time print diverted to stderr, not stdout
+    const rImp = spawnSync(installedPath, ['--cli-mode', 'call'], {
+      cwd: dir,
+      env: isolatedEnv,
+      input: '{"mode":"echo","name":"Ada"}\n',
+      encoding: 'utf8',
+    });
+    expect(rImp.status).toBe(0);
+    expect(rImp.stdout).not.toContain('PY_IMPORT_TIME_NOISE');
+    expect(rImp.stderr).toContain('PY_IMPORT_TIME_NOISE');
+
+    // M3: unencodable results (circular, tuple_key) & CancelledError emit exit-1 envelopes with exception class name
+    for (const [mode, expectedName] of [
+      ['circular', 'ValueError'],
+      ['tuple_key', 'TypeError'],
+      ['cancelled', 'CancelledError'],
+    ]) {
+      const rM3 = spawnSync(installedPath, ['--cli-mode', 'call'], {
+        cwd: dir,
+        env: isolatedEnv,
+        input: JSON.stringify({ mode }) + '\n',
+        encoding: 'utf8',
+      });
+      expect(rM3.status).toBe(1);
+      const envObj = JSON.parse(rM3.stdout.trim());
+      expect(envObj.error.name).toBe(expectedName);
+    }
+
+    // M3: closed fd 0 gives exit-1 InputError envelope
+    if (process.platform !== 'win32') {
+      const rClosedIn = spawnSync('sh', ['-c', `"${installedPath}" --cli-mode call 0<&-`], {
+        cwd: dir,
+        env: isolatedEnv,
+        encoding: 'utf8',
+      });
+      expect(rClosedIn.status).toBe(1);
+      const closedEnv = JSON.parse(rClosedIn.stdout.trim());
+      expect(closedEnv.error.name).toBe('InputError');
+
+      // L7: broken stderr pipe (reader exits immediately while Core buffers stderr) must NOT give exit 120
+      const outFile = path.join(dir, 'l7-out.json');
+      const codeFile = path.join(dir, 'l7-code.txt');
+      spawnSync(
+        'sh',
+        [
+          '-c',
+          `(printf '{"mode":"spam_stderr"}\\n' | "${installedPath}" --cli-mode call 2>&1 1>"${outFile}"; echo $? >"${codeFile}") | true`,
+        ],
+        { cwd: dir, env: isolatedEnv, encoding: 'utf8' },
+      );
+      const l7Exit = fs.readFileSync(codeFile, 'utf8').trim();
+      expect(l7Exit).not.toBe('120');
+      expect(l7Exit).toBe('0');
+      expect(JSON.parse(fs.readFileSync(outFile, 'utf8').trim())).toEqual({ ok: true });
+    }
   }, 180_000);
 
   test('async Python node passes full conformance suite via installed launcher', async () => {
@@ -194,7 +272,47 @@ async def default(mode="echo", name="world", count=0, context=None, **kwargs):
       runtime: 'python',
       bin: staged.file,
       cwd: dir,
-      baseEnv: { HOME: fakeHome },
+      baseEnv: { HOME: fakeHome, USERPROFILE: fakeHome },
     });
   }, 180_000);
+
+  test.skipIf(!HAS_CONDA)('L12/L5: real conda launcher via fnode build + fnode cli:compile + fnode cli:install runs call/1 end-to-end', () => {
+    const dir = makeTempDir('fnet-call1-py-conda-', {
+      'fnode.yml': `name: call1-py-conda
+features:
+  s::runtime.type: python
+  runtime:
+    typed_flags: true
+`,
+      'src/index.py': `def default(name="world", **kwargs):
+    print("CONDA_NOISE")
+    return {"via": "conda", "name": name}
+`,
+    });
+    const fakeHome = makeTempDir('fnet-call1-py-conda-home-');
+    const env = { ...process.env, NO_COLOR: '1', HOME: fakeHome, USERPROFILE: fakeHome };
+    const rBuild = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: dir, env, encoding: 'utf8', timeout: 240_000 });
+    expect({ status: rBuild.status, err: rBuild.stderr }).toMatchObject({ status: 0 });
+    const rComp = spawnSync('bun', [FNODE_CLI, 'cli:compile'], { cwd: dir, env, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: rComp.status, err: rComp.stderr }).toMatchObject({ status: 0 });
+    const rInst = spawnSync('bun', [FNODE_CLI, 'cli:install', '--yes'], { cwd: dir, env, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: rInst.status, err: rInst.stderr }).toMatchObject({ status: 0 });
+
+    const reg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.fnet', 'metadata', 'binaries.json'), 'utf8'));
+    const rec = reg.binaries['call1-py-conda'] || reg.binaries['call1-py-conda.cmd'];
+    expect(rec?.path.startsWith(fakeHome)).toBe(true);
+    expect(rec?.protocols).toEqual(['call/1']);
+    expect(rec?.runtime).toBe('python');
+    expect(rec?.relocatable).toBe(false);
+
+    const rCall = spawnSync(rec.path, ['--cli-mode', 'call'], {
+      cwd: dir,
+      env,
+      input: '{"name":"Conda"}\n',
+      encoding: 'utf8',
+    });
+    expect(rCall.status).toBe(0);
+    expect(JSON.parse(rCall.stdout.trim())).toEqual({ via: 'conda', name: 'Conda' });
+    expect(rCall.stderr).toContain('CONDA_NOISE');
+  }, 240_000);
 });

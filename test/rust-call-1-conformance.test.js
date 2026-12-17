@@ -75,6 +75,16 @@ fn handle(input: Value, ctx: &Context) -> Result<Value, Box<dyn std::error::Erro
                     .with_status(403),
             ))
         }
+        "deep_recurse" => {
+            fn r_deep(n: usize) -> usize {
+                if n == 0 {
+                    0
+                } else {
+                    1 + std::hint::black_box(r_deep(n - 1))
+                }
+            }
+            Ok(json!({ "depth": r_deep(count.max(0) as usize) }))
+        }
         "fault" => {
             let val = ctx.secret("api_key")?;
             panic!("rust panic {val}");
@@ -189,5 +199,15 @@ pub async fn default(input: Value, ctx: &Context) -> Result<Value, Box<dyn std::
       cwd: dir,
       baseEnv: { HOME: fakeHome },
     });
+
+    // M4: async call mode runs on the main thread (same stack size as default mode) so deep recursion succeeds
+    const rDeep = spawnSync(binPath, ['--cli-mode', 'call'], {
+      cwd: dir,
+      env: { ...env, HOME: fakeHome },
+      input: '{"mode":"deep_recurse","count":5000}\n',
+      encoding: 'utf8',
+    });
+    expect(rDeep.status).toBe(0);
+    expect(JSON.parse(rDeep.stdout.trim())).toEqual({ depth: 5000 });
   }, 240_000);
 });

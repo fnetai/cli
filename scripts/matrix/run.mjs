@@ -1072,6 +1072,22 @@ export const PROBES = {
     }
   },
 
+  'call-mode': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    const r = runCmd('fnode', ['cli', '--cli-mode', 'call'], {
+      input: JSON.stringify({ name: 'Matrix', count: 2 }) + '\n',
+    });
+    assert(r.status === 0, `call mode exited ${r.status}: ${r.stderr || r.stdout}`);
+    const parsed = JSON.parse(r.stdout.trim());
+    assert(parsed && typeof parsed === 'object', `expected JSON object result, got: ${r.stdout}`);
+    const rBad = runCmd('fnode', ['cli', '--cli-mode', 'call'], {
+      input: '{"n":NaN}\n',
+    });
+    assert(rBad.status === 1, `expected exit 1 on NaN input, got ${rBad.status}`);
+    const errEnv = JSON.parse(rBad.stdout.trim());
+    assert(errEnv?.error?.name === 'InputError', `expected InputError envelope, got: ${rBad.stdout}`);
+  },
+
   'cross-runtime-pipeline': async (rt) => {
     // Compile the target runtime's binary and invoke it from a Bun flow via `pipeline:`.
     ensureRuntimeBuilt(rt, 'core');

@@ -59,10 +59,10 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Bun** | Primary JS/TS runtime (reference target for full parity) | 35 | 1 | 1 | 1 | 29 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 30 | 1 | 5 | 2 | 28 | 8 |
-| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 29 | 2 | 4 | 3 | 28 | 7 |
-| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 23 | 5 | 5 | 5 | 1 | 32 |
+| **Bun** | Primary JS/TS runtime (reference target for full parity) | 36 | 1 | 1 | 1 | 30 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 31 | 1 | 5 | 2 | 29 | 8 |
+| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 30 | 2 | 4 | 3 | 29 | 7 |
+| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 23 | 5 | 5 | 6 | 1 | 32 |
 
 Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.
 
@@ -133,6 +133,12 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | Flow projects (`fnet build --mode file` with native runtime output) | `fnet-flow-build` | **yes** *(file)* | no *(file)* | no *(file)* | **yes** *(file)* | **Bun:** Generates native Bun flow (build.js, no rollup.config.mjs) · **Rust:** Refused: rust runtime does not support flow projects (fnet) yet · **Py:** Deprecated fallback to Node/Rollup JS (warns on stderr; refusal is a 2.0 decision) · **Node:** Deprecated Rollup JS flow |
 | Flow runtime guard (`fnet build` refuses or warns on non-JS runtime) | `fnet-unsupported-runtime-guard` | n/a | **yes** *(file)* | **yes** *(file)* | n/a | **Bun:** Native Bun flow runtime is supported · **Rust:** Refuses fnet build explicitly with clear error (strict runtime isolation) · **Py:** Warns on stderr (deprecated fallback to Node/Rollup JS); keeps building until 2.0 · **Node:** Deprecated JS flow runtime (emits node deprecation warning) |
 | Cross-runtime process orchestration (`pipeline:` calling compiled binary) | `cross-runtime-pipeline` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | n/a | **Bun:** Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json) · **Rust:** Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow · **Py:** Python launcher answers --cli-mode pipeline and --stdout-format json from a Bun flow (relocatable: false) · **Node:** Deprecated runtime |
+
+## CLI Modes
+
+| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Call mode (`--cli-mode call`, `call/1` protocol) | `call-mode` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | n/a | **Bun:** Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes · **Rust:** Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes · **Py:** Always compiled; pre-import fd-1 diversion, strict UTF-8/depth/surrogate/range checks, SystemExit/GeneratorExit/CancelledError containment, broken-stderr safe · **Node:** Deprecated runtime |
 
 ## Running and updating the matrix
 

@@ -12,6 +12,7 @@ import {
   bindWithContextCommand,
   bindRunContextCommand,
   bindCompileCommand,
+  bindCliInstallCommand,
   bindInstallCommand
 } from '../utils/cli-utils.js';
 import { createContext } from './context.js';
@@ -67,7 +68,7 @@ async function main() {
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "cli:dev", bin: 'bun', preArgs: ['run', 'cli:dev', '--'], createContext, processManager });
     cmdBuilder = bindCompileCommand(cmdBuilder, { name: "cli:compile", dev: false, createContext, processManager });
     cmdBuilder = bindCompileCommand(cmdBuilder, { name: "cli:compile:dev", dev: true, createContext, processManager });
-    cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "cli:install", bin: 'bun', preArgs: ['run', 'cli:install', '--'], createContext, processManager });
+    cmdBuilder = bindCliInstallCommand(cmdBuilder, { name: "cli:install", createContext });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "compile", bin: 'bun', preArgs: ['run', 'compile', '--'], createContext, processManager });
     cmdBuilder = bindInstallCommand(cmdBuilder, { name: "install", createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'npx', createContext, processManager });

@@ -14,8 +14,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { sha256 } from './compile.js';
 
-export const binDirectory = () => path.join(os.homedir(), '.fnet', 'bin');
-export const registryFile = () => path.join(os.homedir(), '.fnet', 'metadata', 'binaries.json');
+// Resolve home from env before os.homedir(): Bun caches startup HOME in os.homedir(),
+// so env-first lookup ensures HOME/USERPROFILE overrides take effect consistently.
+const homeDir = () => (process.platform === 'win32'
+  ? (process.env.USERPROFILE || os.homedir())
+  : (process.env.HOME || os.homedir()));
+
+export const binDirectory = () => path.join(homeDir(), '.fnet', 'bin');
+export const registryFile = () => path.join(homeDir(), '.fnet', 'metadata', 'binaries.json');
 
 /**
  * The registry, read. A file whose text is not JSON is kept as binaries.json.corrupt-<time> and

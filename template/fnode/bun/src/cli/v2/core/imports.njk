@@ -5,7 +5,8 @@
    Supports both ESM and CJS formats, standard and extend modes
    ============================================================================ #}
 
-{# ESM Format #}
+{# ESM Format — divert.js MUST be imported first so import-time prints from Core are diverted in call / MCP stdio modes (#317, #286) #}
+import { divertStdoutToStderr } from './divert.js';
 import argv,{argsParser} from '../default/input.args.js';
 import validateInput, { schema as inputSchema } from '../default/validate_input.js';
 {% if atom.doc.features.secrets_enabled === true %}

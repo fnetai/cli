@@ -5,12 +5,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runCall1Conformance } from './fixtures/call-1-conformance.js';
 import { compileBinary, readCompileRecord } from '../src/utils/fbin/compile.js';
-import { installBinary } from '../src/utils/fbin/install.js';
 import { compilePythonLauncher } from '../src/builder/runtimes/python/api/compile-launcher.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
+const FBIN_CLI = path.join(ROOT, 'src', 'fbin-cli', 'index.js');
 const BUN_INSTALL_CACHE_DIR =
   process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun', 'install', 'cache');
 
@@ -227,7 +227,7 @@ features:
     });
   }, 180_000);
 
-  test('#286: Bun MCP stdio diverts direct process.stdout.write AND console.log to stderr', () => {
+  test('#286: Bun MCP stdio diverts direct process.stdout.write, console.log/count, and fs.writeSync(1) to stderr', () => {
     const dir = makeTempDir('fnet-bun-286-mcp-', {
       'fnode.yml': `name: bun-mcp-286
 features:
@@ -236,8 +236,12 @@ features:
     mcp:
       enabled: true
 `,
-      'src/index.js': `export default async function ({ name = 'world' } = {}) {
+      'src/index.js': `import fs from 'node:fs';
+console.log('MCP_IMPORT_TIME_NOISE');
+export default async function ({ name = 'world' } = {}) {
   console.log('MCP_CONSOLE_NOISE');
+  console.count('MCP_COUNT_NOISE');
+  fs.writeSync(1, 'MCP_FS_FD1_NOISE\\n');
   process.stdout.write('MCP_RAW_STDOUT_NOISE\\n');
   return { greeting: \`hello \${name}\` };
 }
@@ -269,17 +273,102 @@ features:
       timeout: 20_000,
     });
     expect(res.status).toBe(0);
-    expect(res.stdout).not.toContain('MCP_CONSOLE_NOISE');
-    expect(res.stdout).not.toContain('MCP_RAW_STDOUT_NOISE');
-    expect(res.stderr).toContain('MCP_CONSOLE_NOISE');
-    expect(res.stderr).toContain('MCP_RAW_STDOUT_NOISE');
+    for (const noise of ['MCP_IMPORT_TIME_NOISE', 'MCP_CONSOLE_NOISE', 'MCP_COUNT_NOISE', 'MCP_FS_FD1_NOISE', 'MCP_RAW_STDOUT_NOISE']) {
+      expect(res.stdout).not.toContain(noise);
+      expect(res.stderr).toContain(noise);
+    }
     const lines = res.stdout.trim().split('\n').map((l) => JSON.parse(l));
     const callReply = lines.find((m) => m.id === 2)?.result;
     expect(callReply?.isError).toBeFalsy();
     expect(JSON.parse(callReply.content[0].text)).toEqual({ greeting: 'hello Ada' });
   }, 180_000);
 
-  test('bare fbin compile omits protocols, while Python compilePythonLauncher writes protocols + relocatable: false and installs cleanly', async () => {
+  test('H3/M1/L8: Bun fd-level diversion catches import-time prints, console.count/group/trace, fs.writeSync(1), Bun.write, child stdout, process.stdout.end, failed write -> exit 2, and uncaughtException', () => {
+    const dir = makeTempDir('fnet-bun-h3-divert-', {
+      'fnode.yml': `name: bun-h3-divert
+secrets:
+  api_key:
+    description: Secret for uncaught redaction test
+features:
+  s::runtime.type: bun
+`,
+      'src/index.js': `import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+console.log('IMPORT_TIME_PRINT');
+export default async function ({ mode = 'divert_all' } = {}, ctx) {
+  if (mode === 'uncaught') {
+    const sec = await ctx.secret('api_key');
+    setTimeout(() => { throw new Error('async boom ' + sec); }, 10);
+    await new Promise(() => {});
+  }
+  if (mode === 'big') {
+    await new Promise((r) => setTimeout(r, 100));
+    return { pad: 'X'.repeat(200_000) };
+  }
+  console.count('H3_COUNT');
+  console.group('H3_GROUP');
+  console.log('H3_IN_GROUP');
+  console.groupEnd();
+  console.trace('H3_TRACE');
+  fs.writeSync(1, 'H3_FS_FD1\\n');
+  if (typeof Bun !== 'undefined') await Bun.write(Bun.stdout, 'H3_BUN_WRITE\\n');
+  if (process.platform !== 'win32') {
+    spawnSync('sh', ['-c', 'echo H3_CHILD_STDOUT'], { stdio: 'inherit' });
+  }
+  process.stdout.end('H3_STDOUT_END\\n');
+  return { ok: true, mode };
+}
+`,
+    });
+    const buildEnv = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR };
+    const rBuild = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: dir, env: buildEnv, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: rBuild.status, err: rBuild.stderr }).toMatchObject({ status: 0 });
+    const cliScript = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+
+    // 1. All stdout side channels diverted to stderr; stdout has ONLY the JSON result
+    const rDivert = spawnSync('bun', [cliScript, '--cli-mode', 'call'], {
+      cwd: dir,
+      env: buildEnv,
+      input: '{"mode":"divert_all"}\n',
+      encoding: 'utf8',
+    });
+    expect(rDivert.status).toBe(0);
+    expect(JSON.parse(rDivert.stdout.trim())).toEqual({ ok: true, mode: 'divert_all' });
+    for (const tok of ['IMPORT_TIME_PRINT', 'H3_COUNT', 'H3_GROUP', 'H3_TRACE', 'H3_FS_FD1', 'H3_BUN_WRITE', 'H3_STDOUT_END']) {
+      expect(rDivert.stdout).not.toContain(tok);
+      expect(rDivert.stderr).toContain(tok);
+    }
+    if (process.platform !== 'win32') {
+      expect(rDivert.stdout).not.toContain('H3_CHILD_STDOUT');
+      expect(rDivert.stderr).toContain('H3_CHILD_STDOUT');
+    }
+
+    // 2. Uncaught exception emits redacted exit-1 envelope while result not yet written (L8)
+    const rUncaught = spawnSync('bun', [cliScript, '--cli-mode', 'call'], {
+      cwd: dir,
+      env: { ...buildEnv, API_KEY: 'sk-uncaught-secret-4242' },
+      input: '{"mode":"uncaught"}\n',
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(rUncaught.status).toBe(1);
+    const uncaughtEnv = JSON.parse(rUncaught.stdout.trim());
+    expect(uncaughtEnv.error.message).toContain('[secret api_key]');
+    expect(rUncaught.stdout).not.toContain('sk-uncaught-secret-4242');
+
+    // 3. Broken stdout pipe (EPIPE on protocol write) exits 2 — never exit 0 (H3)
+    if (process.platform !== 'win32') {
+      const codeFile = path.join(dir, 'h3-epipe-code.txt');
+      spawnSync(
+        'sh',
+        ['-c', `(printf '{"mode":"big"}\\n' | bun "${cliScript}" --cli-mode call; echo $? >"${codeFile}") | head -c 1 >/dev/null`],
+        { cwd: dir, env: buildEnv, encoding: 'utf8' }
+      );
+      expect(fs.readFileSync(codeFile, 'utf8').trim()).toBe('2');
+    }
+  }, 180_000);
+
+  test('H1/L5/L6/L9: bare fbin omits protocols; cli:compile/cli:install/install use project name & in-process fbin; Python launcher missing .conda exits 126', async () => {
     // 1. Bare fbin compile on an arbitrary script MUST NOT claim protocols: ["call/1"]
     const bareDir = makeTempDir('fnet-bare-fbin-', {
       'script.js': 'console.log("plain script");\n',
@@ -322,18 +411,69 @@ features:
       expect(staged.file.endsWith('.cmd')).toBe(true);
     }
 
-    // Install into an isolated HOME and verify binaries.json propagates protocols, runtime, relocatable
-    const prevHome = process.env.HOME;
+    // Install via subprocess with isolated HOME/USERPROFILE (H1: never mutate real ~/.fnet)
     const fakeHome = makeTempDir('fnet-py-launcher-home-');
-    try {
-      process.env.HOME = fakeHome;
-      const installed = await installBinary({ source: staged.file, name: 'demo-py', replace: true });
-      expect(installed.record.protocols).toEqual(['call/1']);
-      expect(installed.record.runtime).toBe('python');
-      expect(installed.record.relocatable).toBe(false);
-      expect(installed.record.sha256).toBe(staged.record.sha256);
-    } finally {
-      process.env.HOME = prevHome;
-    }
-  }, 60_000);
+    const isolatedEnv = { ...process.env, NO_COLOR: '1', HOME: fakeHome, USERPROFILE: fakeHome, BUN_INSTALL_CACHE_DIR };
+    const rInst = spawnSync('bun', [FBIN_CLI, 'install', staged.file, '--name', 'demo-py', '--replace'], {
+      env: isolatedEnv,
+      encoding: 'utf8',
+    });
+    expect({ status: rInst.status, err: rInst.stderr }).toMatchObject({ status: 0 });
+    const reg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.fnet', 'metadata', 'binaries.json'), 'utf8'));
+    const rec = reg.binaries['demo-py'] || reg.binaries['demo-py.cmd'];
+    expect(rec).toBeDefined();
+    expect(rec.path.startsWith(fakeHome)).toBe(true);
+    expect(rec.protocols).toEqual(['call/1']);
+    expect(rec.runtime).toBe('python');
+    expect(rec.relocatable).toBe(false);
+    expect(rec.sha256).toBe(staged.record.sha256);
+
+    // L9: removing .conda after staging causes the launcher to print "run `fnode build`" and exit 126
+    fs.rmSync(path.join(pyWs, '.conda'), { recursive: true, force: true });
+    const rNoConda = spawnSync(rec.path, ['--cli-mode', 'call'], {
+      env: isolatedEnv,
+      input: '{}\n',
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+    });
+    expect(rNoConda.status).toBe(126);
+    expect(rNoConda.stderr).toContain('run `fnode build`');
+
+    // L5 (#323) & L6: folder name != project name -> fnode cli:compile + cli:install + install all use project name & in-process fbin
+    const nameDir = makeTempDir('fnet-folder-differs-', {
+      'fnode.yml': `name: proj-canonical
+version: "1.0.0"
+features:
+  s::runtime.type: bun
+`,
+      'src/index.js': 'export default async ({ n = 1 } = {}) => ({ n });\n',
+    });
+    expect(spawnSync('bun', [FNODE_CLI, 'build'], { cwd: nameDir, env: isolatedEnv, encoding: 'utf8' }).status).toBe(0);
+    // Put a broken decoy `fbin` first on PATH to prove fnode cli:compile & cli:install run in-process (L6)
+    const decoyBinDir = makeTempDir('fnet-decoy-fbin-');
+    const decoyFbin = path.join(decoyBinDir, process.platform === 'win32' ? 'fbin.cmd' : 'fbin');
+    fs.writeFileSync(decoyFbin, process.platform === 'win32' ? '@echo DECOY_FBIN 1>&2\r\n@exit /b 99\r\n' : '#!/bin/sh\necho DECOY_FBIN >&2\nexit 99\n');
+    if (process.platform !== 'win32') fs.chmodSync(decoyFbin, 0o755);
+    const decoyEnv = { ...isolatedEnv, PATH: `${decoyBinDir}${path.delimiter}${isolatedEnv.PATH}` };
+
+    const rCompile = spawnSync('bun', [FNODE_CLI, 'cli:compile'], { cwd: nameDir, env: decoyEnv, encoding: 'utf8' });
+    expect({ status: rCompile.status, out: rCompile.stdout, err: rCompile.stderr }).toMatchObject({ status: 0 });
+    const stagedBin = path.join(nameDir, '.workspace', '.bin', `proj-canonical${process.platform === 'win32' ? '.exe' : ''}`);
+    expect(fs.existsSync(stagedBin)).toBe(true);
+    const stagedSidecar = JSON.parse(fs.readFileSync(`${stagedBin}.fbin.json`, 'utf8'));
+    expect(stagedSidecar.protocols).toEqual(['call/1']);
+    expect(stagedSidecar.runtime).toBe('bun');
+
+    const rCliInst = spawnSync('bun', [FNODE_CLI, 'cli:install', '--yes'], { cwd: nameDir, env: decoyEnv, encoding: 'utf8' });
+    expect({ status: rCliInst.status, out: rCliInst.stdout, err: rCliInst.stderr }).toMatchObject({ status: 0 });
+    const reg2 = JSON.parse(fs.readFileSync(path.join(fakeHome, '.fnet', 'metadata', 'binaries.json'), 'utf8'));
+    const rec2 = reg2.binaries['proj-canonical'] || reg2.binaries['proj-canonical.exe'];
+    expect(rec2?.path.startsWith(fakeHome)).toBe(true);
+    expect(rec2?.protocols).toEqual(['call/1']);
+
+    // `fnode install` also names the binary after `name: proj-canonical` (not folder `fnet-folder-differs-...`)
+    const rDirectInst = spawnSync('bun', [FNODE_CLI, 'install', '--yes'], { cwd: nameDir, env: decoyEnv, encoding: 'utf8' });
+    expect({ status: rDirectInst.status, out: rDirectInst.stdout, err: rDirectInst.stderr }).toMatchObject({ status: 0 });
+    expect(rDirectInst.stdout).toContain('Using binary name: proj-canonical');
+  }, 180_000);
 });

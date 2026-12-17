@@ -384,23 +384,109 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           return;
         }
 
-        const env = { ...process.env };
-        env.NODE_PATH = path.join(projectDir, 'node_modules');
-        env.NODE_PRESERVE_SYMLINKS = 1;
-
-        const subprocess = spawn('bun', [...preArgs, ...rawArgs], {
+        // Bun (and JS) projects: compile in-process with this CLI's own fbin so the sidecar
+        // always gets protocols: ["call/1"] and runtime: "bun" regardless of what fbin is on PATH (#317 L6).
+        const { resolveProjectBinName } = await import('./fbin/install-project.js');
+        const { compileBinary } = await import('./fbin/compile.js');
+        const { checkName } = await import('./fbin/install.js');
+        const { binaryName, parsed } = resolveProjectBinName(context);
+        const relEntry = dev
+          ? (parsed?.features?.cli?.input?.file || 'src/cli/index.js')
+          : (parsed?.features?.cli?.output?.file || 'dist/cli/esm/index.js');
+        const entry = path.resolve(projectDir, relEntry);
+        if (!fs.existsSync(entry)) {
+          throw new Error(`CLI entry point not found: ${entry}`);
+        }
+        checkName(binaryName);
+        console.log(chalk.blue(`Compiling CLI (${binaryName})...`));
+        const [compiled] = await compileBinary({
+          entry,
+          outfile: path.join(projectDir, '.bin', binaryName),
           cwd: projectDir,
-          stdio: 'inherit',
-          shell: false,
-          env
+          inherit: true,
+          protocols: ['call/1'],
+          runtime: 'bun',
         });
-        if (processManager) processManager.track(subprocess);
-        const exitCode = await new Promise((resolve) => {
-          subprocess.on('close', (code) => resolve(code));
-        });
-        passExitCode(exitCode);
+        console.log(chalk.green(`Binary compiled successfully: ${path.relative(projectDir, compiled.file)}`));
       } catch (error) {
         console.error(error.message);
+        process.exit(1);
+      }
+    }
+  );
+}
+
+/**
+ * Bind `cli:install` to a yargs builder. Installs the already-staged `.workspace/.bin/<name>`
+ * binary using this CLI's own in-process `fbin` (works for Bun, Rust, and Python, and ensures
+ * `protocols`/`runtime`/`relocatable` metadata is always propagated regardless of PATH fbin).
+ */
+export function bindCliInstallCommand(builder, { name = 'cli:install', createContext }) {
+  return builder.command(
+    `${name} [options]`, `Install the compiled CLI binary from .workspace/.bin/`,
+    (yargs) => {
+      return yargs
+        .option('name', {
+          alias: 'n',
+          describe: 'Name to use for the installed binary',
+          type: 'string'
+        })
+        .option('symlink', {
+          alias: 's',
+          describe: 'Install as a symlink instead of copying',
+          type: 'boolean',
+          default: false
+        })
+        .option('force', {
+          alias: 'f',
+          describe: 'Force overwrite if binary already exists',
+          type: 'boolean',
+          default: false
+        })
+        .option('yes', {
+          alias: 'y',
+          describe: 'Automatically answer yes to all prompts',
+          type: 'boolean',
+          default: false
+        })
+        .option('ftag', {
+          type: 'array',
+          describe: 'Tags for conditional configuration'
+        });
+    },
+    async (argv) => {
+      try {
+        const context = await createContext(argv);
+        const { projectDir } = context;
+        const { resolveProjectBinName } = await import('./fbin/install-project.js');
+        const { checkName, installBinary } = await import('./fbin/install.js');
+        const { confirmReplace } = await import('../fbin-cli/install-cmd.js');
+        const { binaryName } = resolveProjectBinName(context, argv.name);
+        const { binaryName: stagedBase } = resolveProjectBinName(context);
+        checkName(binaryName);
+
+        const binDir = path.join(projectDir, '.bin');
+        const candidates = process.platform === 'win32'
+          ? [path.join(binDir, `${stagedBase}.exe`), path.join(binDir, `${stagedBase}.cmd`), path.join(binDir, stagedBase)]
+          : [path.join(binDir, stagedBase)];
+        const source = candidates.find((p) => fs.existsSync(p));
+        if (!source) {
+          throw new Error(`Compiled binary not found in ${binDir} (expected ${path.basename(candidates[0])}). Run 'cli:compile' first.`);
+        }
+
+        if (!(await confirmReplace(binaryName, argv, source))) {
+          console.log(chalk.yellow('Installation cancelled.'));
+          return;
+        }
+        const installed = await installBinary({
+          source,
+          name: binaryName,
+          symlink: Boolean(argv.symlink),
+          replace: true,
+        });
+        console.log(chalk.green(`Binary installed successfully: ${installed.path} (${installed.record.project}@${installed.record.version})`));
+      } catch (error) {
+        console.error(chalk.red(`Failed to install binary: ${error.message}`));
         process.exit(1);
       }
     }

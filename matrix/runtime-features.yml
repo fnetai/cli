@@ -430,3 +430,13 @@ features:
       rust:   { status: yes, level: run, note: "Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow" }
       python: { status: yes, level: run, note: "Python launcher answers --cli-mode pipeline and --stdout-format json from a Bun flow (relocatable: false)" }
       node:   { status: n/a, note: "Deprecated runtime" }
+
+  - id: call-mode
+    group: CLI Modes
+    feature: "Call mode (`--cli-mode call`, `call/1` protocol)"
+    probe: call-mode
+    cells:
+      bun:    { status: yes, level: run, note: "Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes" }
+      rust:   { status: yes, level: run, note: "Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes" }
+      python: { status: yes, level: run, note: "Always compiled; pre-import fd-1 diversion, strict UTF-8/depth/surrogate/range checks, SystemExit/GeneratorExit/CancelledError containment, broken-stderr safe" }
+      node:   { status: n/a, note: "Deprecated runtime" }
