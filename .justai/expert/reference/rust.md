@@ -164,9 +164,9 @@ The generated binary supports:
 
 - `--<key> <value>` and `--<key>=<value>`
 - `--flag` (`true`) and `--no-flag` (`false`)
-- Dot-nested keys (`--user.name Ada` → `{"user":{"name":"Ada"}}`). Note: a dotted flag `--a.b` replaces the whole `a` key from `--json` rather than deep-merging into it.
+- Dot-nested keys (`--user.name Ada` → `{"user":{"name":"Ada"}}`) and whole-object JSON flags (`--opts '{"a":5}'`) deep-merge into nested objects from `--json` (with arrays replaced rather than concatenated, matching Bun).
 - Repeated keys (`--items latte --items tea` → `{"items":["latte","tea"]}`)
-- `--json '<json-object>'` (merged with any additional flags at the top level)
+- `--json '<json-object>'` (deep-merged with any additional flags; a lone non-object JSON value is still passed through for compatibility, while combining a non-object `--json` with CLI flags logs a stderr warning and uses the flags)
 - `--stdout-format json` (compact single-line JSON, unlike Bun which indents it) or `pretty` (default)
 - `-V` / `--version` and `-h` / `--help` (when `input:` is defined, `--help` prints a curated `Input:` section listing `--<flag>`, types, `(required)`, descriptions, defaults, enums, nested dotted keys, and resolved local `$ref` metadata; note this differs intentionally from Bun's `--help`, which prints the raw `input:` JSON Schema as YAML with unresolved `$ref`)
 

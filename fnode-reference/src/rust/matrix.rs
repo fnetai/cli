@@ -12,6 +12,8 @@ pub struct Input {
     #[serde(default)]
     pub data: Option<String>,
     #[serde(default)]
+    pub user: Option<serde_json::Value>,
+    #[serde(default)]
     pub fail: bool,
 }
 
@@ -30,6 +32,8 @@ pub struct Output {
     pub flag: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<serde_json::Value>,
     pub runtime: String,
 }
 
@@ -45,6 +49,7 @@ pub fn default(input: Input) -> Result<Output, FlowError> {
         count: input.count,
         flag: input.flag,
         data: input.data,
+        user: input.user,
         runtime: "rust".to_string(),
     })
 }
