@@ -1,5 +1,7 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { describe, test, expect } from 'bun:test';
 import YAML from 'yaml';
 import {
@@ -12,6 +14,7 @@ import {
   isDocsOnlyChange,
   computePlan,
   evaluateCiNeeds,
+  readChangedPathsForPr,
 } from '../scripts/ci/tier.mjs';
 import {
   computeNextVersion,
@@ -43,7 +46,7 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     }
   });
 
-  test('RT1–RT4: regression.yml triggers, tiered legs, ci aggregator (if: always()), and main-red isolation', () => {
+  test('RT1–RT4: regression.yml triggers, tiered legs, ci aggregator (if: always()), non-gating fbin, and main-red isolation', () => {
     const { doc, raw } = readWorkflow('regression.yml');
     const on = doc.on;
 
@@ -62,6 +65,7 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(hasKey(jobs, 'plan')).toBe(true);
     expect(hasKey(jobs, 'ci')).toBe(true);
     expect(hasKey(jobs, 'main-red')).toBe(true);
+    expect(hasKey(jobs, 'fbin')).toBe(true);
 
     // plan uses fetch-depth: 2 and local scripts/ci/tier.mjs (no third-party paths-filter)
     const planSteps = jobs.plan.steps || [];
@@ -70,18 +74,22 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(planSteps.some((s) => String(s.run || '').includes('scripts/ci/tier.mjs plan'))).toBe(true);
     expect(raw).not.toContain('paths-filter');
 
-    // ci aggregator: exact name, if: always(), depends on plan + EVERY fast and full leg
+    // ci aggregator: exact name, if: always(), depends on plan + EVERY fast and full leg,
+    // and intentionally does NOT depend on fbin (macOS lane never gates merge_group).
     expect(jobs.ci.name).toBe('ci');
     expect(String(jobs.ci.if || '').trim()).toBe('always()');
     const ciNeeds = new Set(Array.isArray(jobs.ci.needs) ? jobs.ci.needs : [jobs.ci.needs]);
     expect(ciNeeds.has('plan')).toBe(true);
+    expect(ciNeeds.has('fbin')).toBe(false);
     for (const leg of ALL_CI_LEGS) {
       expect(hasKey(jobs, leg)).toBe(true);
       expect(ciNeeds.has(leg)).toBe(true);
     }
-    expect(jobs.ci.steps.some((s) => String(s.run || '').includes('scripts/ci/tier.mjs check-ci'))).toBe(true);
+    const ciStep = jobs.ci.steps.find((s) => String(s.run || '').includes('scripts/ci/tier.mjs check-ci'));
+    expect(ciStep).toBeDefined();
+    expect(ciStep.env?.GITHUB_EVENT_NAME).toBe('${{ github.event_name }}');
 
-    // Fast-tier legs gate on run_fast (and has_base_sha for rust/python compares)
+    // Fast-tier legs gate on run_fast (and has_base_sha + summary outputs for rust/python compares)
     for (const leg of FAST_LEGS) {
       expect(String(jobs[leg].if || '')).toContain("needs.plan.outputs.run_fast == 'true'");
       expect(String(jobs[leg].if || '')).not.toContain('run_full');
@@ -89,19 +97,27 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     for (const leg of FAST_COMPARE_LEGS) {
       expect(String(jobs[leg].if || '')).toContain("needs.plan.outputs.run_fast == 'true'");
       expect(String(jobs[leg].if || '')).toContain("needs.plan.outputs.has_base_sha == 'true'");
+      expect(hasKey(jobs[leg].outputs, 'summary')).toBe(true);
     }
 
     // Full-tier legs gate strictly on run_full (never run on pull_request)
     for (const leg of [...FULL_LEGS, ...FULL_COMPARE_LEGS]) {
       expect(String(jobs[leg].if || '')).toContain("needs.plan.outputs.run_full == 'true'");
     }
-    // 5 play groups preserved
     expect(jobs.play.strategy.matrix.group).toEqual(['all', 'probes', 'a2a', 'mcp', 'form']);
-    // fbin called via reusable workflow
-    expect(jobs.fbin.uses).toBe('./.github/workflows/fbin.yml');
 
-    // main-red runs ONLY on schedule, workflow_dispatch, or push to main — NEVER pull_request or merge_group
+    // fbin runs on main push and nightly schedule ONLY (never merge_group or pull_request in regression.yml)
+    expect(jobs.fbin.uses).toBe('./.github/workflows/fbin.yml');
+    const fbinIf = String(jobs.fbin.if || '');
+    expect(fbinIf).toContain("github.ref == 'refs/heads/main'");
+    expect(fbinIf).toContain("github.event_name == 'push'");
+    expect(fbinIf).toContain("github.event_name == 'schedule'");
+    expect(fbinIf).not.toContain('merge_group');
+    expect(fbinIf).not.toContain('pull_request');
+
+    // main-red runs ONLY on refs/heads/main for schedule, workflow_dispatch, or push — NEVER pull_request, merge_group, or feature branches
     const mainRedIf = String(jobs['main-red'].if || '');
+    expect(mainRedIf).toContain("github.ref == 'refs/heads/main'");
     expect(mainRedIf).toContain("needs.ci.result != 'success'");
     expect(mainRedIf).toContain("github.event_name == 'schedule'");
     expect(mainRedIf).toContain("github.event_name == 'workflow_dispatch'");
@@ -111,20 +127,23 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(jobs['main-red'].permissions?.issues).toBe('write');
   });
 
-  test('RT3: fbin.yml supports workflow_call and admits merge_group on macOS runner lane', () => {
+  test('RT3: fbin.yml supports workflow_call, bounds lifecycle with timeout-minutes, and does not gate merge_group', () => {
     const { doc } = readWorkflow('fbin.yml');
     expect(hasKey(doc.on, 'workflow_call')).toBe(true);
     expect(hasKey(doc.on, 'workflow_dispatch')).toBe(true);
     expect(hasKey(doc.on, 'pull_request')).toBe(true);
-    // Avoid duplicate standalone merge_group run (regression.yml invokes fbin via workflow_call)
     expect(hasKey(doc.on, 'merge_group')).toBe(false);
 
+    expect(typeof doc.jobs.lifecycle['timeout-minutes']).toBe('number');
+    expect(doc.jobs.lifecycle['timeout-minutes']).toBeGreaterThan(0);
+    expect(doc.jobs.lifecycle['timeout-minutes']).toBeLessThanOrEqual(45);
+
     const runsOn = String(doc.jobs.lifecycle['runs-on'] || '');
-    expect(runsOn).toContain('merge_group');
     expect(runsOn).toContain('vars.RUNNER_MACOS');
+    expect(runsOn).not.toContain('merge_group');
   });
 
-  test('RT7: nightly-next.yml runs on schedule/dispatch only, uses next-due.mjs, publishes npm next only, and opens main-red on failure', () => {
+  test('RT7: nightly-next.yml runs on schedule/dispatch on refs/heads/main only, uses next-due.mjs, publishes npm next only, and opens main-red on failure', () => {
     const { doc, raw } = readWorkflow('nightly-next.yml');
 
     // Credential-bearing workflow must NEVER trigger on pull_request or push
@@ -132,6 +151,15 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(hasKey(doc.on, 'workflow_dispatch')).toBe(true);
     expect(hasKey(doc.on, 'pull_request')).toBe(false);
     expect(hasKey(doc.on, 'push')).toBe(false);
+
+    // Concurrency prevents overlapping nightly runs
+    expect(hasKey(doc, 'concurrency')).toBe(true);
+    expect(doc.concurrency['cancel-in-progress']).toBe(false);
+
+    // Feature-branch guard: check, publish-next, and main-red all require refs/heads/main
+    expect(String(doc.jobs.check.if || '')).toContain("github.ref == 'refs/heads/main'");
+    expect(String(doc.jobs['publish-next'].if || '')).toContain("github.ref == 'refs/heads/main'");
+    expect(String(doc.jobs['main-red'].if || '')).toContain("github.ref == 'refs/heads/main'");
 
     expect(doc.jobs.check.steps.some((s) => String(s.run || '').includes('scripts/release/next-due.mjs'))).toBe(true);
 
@@ -146,32 +174,57 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(raw).not.toContain('homebrew-tap');
     expect(raw).not.toContain('action-gh-release');
 
-    // main-red job present when main is red
     const red = doc.jobs['main-red'];
     expect(String(red.if || '')).toContain("needs.check.outputs.status == 'main-red'");
     expect(red.permissions?.issues).toBe('write');
     expect(red.steps.some((s) => String(s.run || '').includes('scripts/ci/report-main-red.mjs'))).toBe(true);
   });
 
-  test('RT8–RT10: release-please.yml, config, manifest, .justai markers, and release-binaries.yml workflow_call + tag push', () => {
-    const { doc: rpDoc } = readWorkflow('release-please.yml');
+  test('RT8–RT10: release-please@v5 uses GITHUB_TOKEN (no App token), dispatches ci on Release PR, single workflow_call publish path, draft->undraft release, and concurrency', () => {
+    const { doc: rpDoc, raw: rpRaw } = readWorkflow('release-please.yml');
     expect(hasKey(rpDoc.on, 'push')).toBe(true);
     expect(rpDoc.on.push.branches).toContain('main');
     expect(hasKey(rpDoc.on, 'workflow_dispatch')).toBe(true);
     expect(hasKey(rpDoc.on, 'pull_request')).toBe(false);
 
-    const rpJob = rpDoc.jobs['release-please'];
-    expect(rpJob.steps.some((s) => String(s.uses || '').startsWith('googleapis/release-please-action@'))).toBe(true);
+    // Concurrency on release-please
+    expect(hasKey(rpDoc, 'concurrency')).toBe(true);
+    expect(rpDoc.concurrency['cancel-in-progress']).toBe(false);
 
+    // Permissions include issues: write and actions: write (for dispatching regression.yml)
+    expect(rpDoc.permissions?.contents).toBe('write');
+    expect(rpDoc.permissions?.['pull-requests']).toBe('write');
+    expect(rpDoc.permissions?.issues).toBe('write');
+    expect(rpDoc.permissions?.actions).toBe('write');
+
+    // Uses release-please-action@v5 with secrets.GITHUB_TOKEN (no GitHub App token)
+    const rpJob = rpDoc.jobs['release-please'];
+    const rpActionStep = rpJob.steps.find((s) => String(s.uses || '').startsWith('googleapis/release-please-action@'));
+    expect(rpActionStep?.uses).toBe('googleapis/release-please-action@v5');
+    expect(rpActionStep?.with?.token).toBe('${{ secrets.GITHUB_TOKEN }}');
+    expect(rpRaw).not.toContain('create-github-app-token');
+    expect(rpRaw).not.toMatch(/RELEASE_PLEASE_TOKEN|APP_PRIVATE_KEY/);
+
+    // Dispatches regression.yml on the Release PR branch so GITHUB_TOKEN PRs report `ci`
+    const dispatchStep = rpJob.steps.find((s) => String(s.run || '').includes('gh workflow run regression.yml'));
+    expect(dispatchStep).toBeDefined();
+    expect(String(dispatchStep.if || '')).toContain("steps.release.outputs.pr != ''");
+    expect(String(dispatchStep.run || '')).toContain('--ref');
+
+    // Exactly ONE publish path from release-please.yml: workflow_call to release-binaries.yml
+    const reusableCalls = Object.values(rpDoc.jobs).filter((j) => Boolean(j.uses));
+    expect(reusableCalls.length).toBe(1);
     const callJob = rpDoc.jobs['release-binaries'];
     expect(callJob.uses).toBe('./.github/workflows/release-binaries.yml');
     expect(String(callJob.if || '')).toContain("needs.release-please.outputs.release_created == 'true'");
     expect(String(callJob.with?.tag || '')).toContain('needs.release-please.outputs.tag_name');
     expect(callJob.secrets).toBe('inherit');
 
-    // release-binaries.yml accepts BOTH workflow_call (with tag) and push tags v* (manual escape hatch)
+    // release-binaries.yml: concurrency, workflow_call + v* tag push, draft upload then un-draft
     const { doc: rbDoc, raw: rbRaw } = readWorkflow('release-binaries.yml');
     expect(hasKey(rbDoc.on, 'pull_request')).toBe(false);
+    expect(hasKey(rbDoc, 'concurrency')).toBe(true);
+    expect(rbDoc.concurrency['cancel-in-progress']).toBe(false);
     expect(hasKey(rbDoc.on, 'workflow_call')).toBe(true);
     expect(hasKey(rbDoc.on.workflow_call.inputs, 'tag')).toBe(true);
     expect(rbDoc.on.workflow_call.inputs.tag.required).toBe(true);
@@ -185,12 +238,22 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(rbRaw).toContain("generate_release_notes: ${{ inputs.tag == '' }}");
     expect(rbRaw).toContain('ref: ${{ inputs.tag || github.ref }}');
 
+    // Draft release uploaded first, then un-drafted only after assets succeed
+    const releaseSteps = rbDoc.jobs.release.steps || [];
+    const uploadIdx = releaseSteps.findIndex((s) => String(s.uses || '').startsWith('softprops/action-gh-release@'));
+    const undraftIdx = releaseSteps.findIndex((s) => String(s.run || '').includes('gh release edit') && String(s.run || '').includes('--draft=false'));
+    expect(uploadIdx).toBeGreaterThanOrEqual(0);
+    expect(releaseSteps[uploadIdx].with?.draft).toBe(true);
+    expect(undraftIdx).toBeGreaterThan(uploadIdx);
+
     // release-please-config.json and .release-please-manifest.json
     const rpConfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'release-please-config.json'), 'utf8'));
     const rpManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, '.release-please-manifest.json'), 'utf8'));
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
 
     expect(rpConfig['release-type']).toBe('node');
+    expect(rpConfig.draft).toBe(true);
+    expect(rpConfig['force-tag-creation']).toBe(true);
     expect(rpConfig.packages['.']['release-type']).toBe('node');
     expect(rpManifest['.']).toBe(pkg.version);
 
@@ -206,7 +269,6 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
       expect(markedLine).toContain(pkg.version);
     }
 
-    // Changelog sections map Conventional Commit types
     const sectionTypes = (rpConfig['changelog-sections'] || []).map((s) => s.type);
     expect(sectionTypes).toContain('feat');
     expect(sectionTypes).toContain('fix');
@@ -224,7 +286,7 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
 });
 
 describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
-  test('isDocOnlyPath and isDocsOnlyChange classify docs vs code paths and fail closed on empty list', () => {
+  test('isDocOnlyPath treats generated runtime-feature-matrix.md as code and fails closed on empty list', () => {
     expect(isDocOnlyPath('.justai/expert.md')).toBe(true);
     expect(isDocOnlyPath('.justai/expert/how-the-flownet-cli-is-released.md')).toBe(true);
     expect(isDocOnlyPath('docs/guide.txt')).toBe(true);
@@ -233,14 +295,48 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
     expect(isDocOnlyPath('nested/dir/NOTES.md')).toBe(true);
     expect(isDocOnlyPath('LICENSE')).toBe(true);
 
+    // Generated matrix doc is checked by matrix-doc -> counts as code, not docs-only
+    expect(isDocOnlyPath('.justai/expert/reference/runtime-feature-matrix.md')).toBe(false);
+
     expect(isDocOnlyPath('src/fnode-cli/index.js')).toBe(false);
     expect(isDocOnlyPath('.github/workflows/regression.yml')).toBe(false);
     expect(isDocOnlyPath('matrix/runtime-features.yml')).toBe(false);
     expect(isDocOnlyPath('package.json')).toBe(false);
 
     expect(isDocsOnlyChange(['.justai/expert.md', 'README.md', 'docs/a.md'])).toBe(true);
+    expect(isDocsOnlyChange(['.justai/expert/reference/runtime-feature-matrix.md'])).toBe(false);
     expect(isDocsOnlyChange(['.justai/expert.md', 'src/index.js'])).toBe(false);
     expect(isDocsOnlyChange([])).toBe(false);
+  });
+
+  test('readChangedPathsForPr uses --no-renames so `git mv src/util.js docs/util.md` plans fast, not docs', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-tier-rename-'));
+    const git = (args) => execFileSync('git', args, { cwd: tmp, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    try {
+      git(['init', '-b', 'main']);
+      git(['config', 'user.email', 'test@example.com']);
+      git(['config', 'user.name', 'Test']);
+      fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(tmp, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'src', 'util.js'), 'export const x = 42;\nexport const y = 99;\n');
+      git(['add', '.']);
+      git(['commit', '-m', 'base']);
+
+      // Simulate a PR moving a code file into docs/
+      git(['mv', 'src/util.js', 'docs/util.md']);
+      git(['commit', '-m', 'move util to docs']);
+
+      const changed = readChangedPathsForPr({ cwd: tmp });
+      expect(changed).toContain('src/util.js');
+      expect(changed).toContain('docs/util.md');
+
+      const plan = computePlan({ eventName: 'pull_request', changedPaths: changed, prBaseSha: 'abc1234' });
+      expect(plan.tier).toBe('fast');
+      expect(plan.docs_only).toBe('false');
+      expect(plan.run_fast).toBe('true');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   test('computePlan selects docs, fast, and full tiers accurately across events', () => {
@@ -258,6 +354,14 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
       has_base_sha: 'true',
     });
 
+    const matrixDocPlan = computePlan({
+      eventName: 'pull_request',
+      changedPaths: ['.justai/expert/reference/runtime-feature-matrix.md'],
+      prBaseSha: 'abc1234',
+    });
+    expect(matrixDocPlan.tier).toBe('fast');
+    expect(matrixDocPlan.run_fast).toBe('true');
+
     const fastPlan = computePlan({
       eventName: 'pull_request',
       changedPaths: ['src/builder/api/init-features/python.js', '.justai/expert.md'],
@@ -270,7 +374,7 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
 
     const mqPlan = computePlan({
       eventName: 'merge_group',
-      changedPaths: ['.justai/expert.md'], // ignored on merge_group: always full!
+      changedPaths: ['.justai/expert.md'],
       mergeGroupBaseSha: 'def5678',
     });
     expect(mqPlan.tier).toBe('full');
@@ -285,14 +389,19 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
     expect(schedPlan.has_base_sha).toBe('false');
   });
 
-  test('evaluateCiNeeds enforces strict pass/skip/fail/cancel semantics', () => {
+  test('evaluateCiNeeds fails closed on missing/inconsistent plan outputs and enforces strict pass/skip/fail/cancel semantics', () => {
     function makeNeeds(planOutputs, overrides = {}) {
       const needs = { plan: { result: 'success', outputs: planOutputs } };
       const runFast = planOutputs.run_fast === 'true';
       const runFull = planOutputs.run_full === 'true';
       const hasBase = planOutputs.has_base_sha === 'true';
       for (const leg of FAST_LEGS) needs[leg] = { result: runFast ? 'success' : 'skipped' };
-      for (const leg of FAST_COMPARE_LEGS) needs[leg] = { result: runFast && hasBase ? 'success' : 'skipped' };
+      for (const leg of FAST_COMPARE_LEGS) {
+        needs[leg] = {
+          result: runFast && hasBase ? 'success' : 'skipped',
+          ...(runFast && hasBase ? { outputs: { summary: `${leg}: 0 diffs` } } : {}),
+        };
+      }
       for (const leg of FULL_LEGS) needs[leg] = { result: runFull ? 'success' : 'skipped' };
       for (const leg of FULL_COMPARE_LEGS) needs[leg] = { result: runFull && hasBase ? 'success' : 'skipped' };
       for (const [k, v] of Object.entries(overrides)) needs[k] = v;
@@ -301,29 +410,40 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
 
     // Docs-only PR: all legs skipped -> PASS
     const docsPlan = computePlan({ eventName: 'pull_request', changedPaths: ['README.md'], prBaseSha: 'aaa' });
-    expect(evaluateCiNeeds(makeNeeds(docsPlan)).ok).toBe(true);
+    expect(evaluateCiNeeds(makeNeeds(docsPlan), { eventName: 'pull_request' }).ok).toBe(true);
 
-    // Code PR (fast tier): fast legs success, full legs skipped -> PASS
+    // Code PR (fast tier): fast legs success + compare summaries captured, full legs skipped -> PASS
     const fastPlan = computePlan({ eventName: 'pull_request', changedPaths: ['src/a.js'], prBaseSha: 'aaa' });
-    expect(evaluateCiNeeds(makeNeeds(fastPlan)).ok).toBe(true);
+    const fastRes = evaluateCiNeeds(makeNeeds(fastPlan), { eventName: 'pull_request' });
+    expect(fastRes.ok).toBe(true);
+    expect(fastRes.compareSummaries.length).toBe(2);
 
     // Code PR with a cancelled or unexpectedly skipped fast leg -> FAIL
-    expect(evaluateCiNeeds(makeNeeds(fastPlan, { unit: { result: 'cancelled' } })).ok).toBe(false);
-    expect(evaluateCiNeeds(makeNeeds(fastPlan, { unit: { result: 'skipped' } })).ok).toBe(false);
-    expect(evaluateCiNeeds(makeNeeds(fastPlan, { 'matrix-doc': { result: 'failure' } })).ok).toBe(false);
+    expect(evaluateCiNeeds(makeNeeds(fastPlan, { unit: { result: 'cancelled' } }), { eventName: 'pull_request' }).ok).toBe(false);
+    expect(evaluateCiNeeds(makeNeeds(fastPlan, { unit: { result: 'skipped' } }), { eventName: 'pull_request' }).ok).toBe(false);
+    expect(evaluateCiNeeds(makeNeeds(fastPlan, { 'matrix-doc': { result: 'failure' } }), { eventName: 'pull_request' }).ok).toBe(false);
 
     // Merge queue (full tier): all legs success -> PASS; cancelled full leg -> FAIL
     const mqPlan = computePlan({ eventName: 'merge_group', mergeGroupBaseSha: 'bbb' });
-    expect(evaluateCiNeeds(makeNeeds(mqPlan)).ok).toBe(true);
-    expect(evaluateCiNeeds(makeNeeds(mqPlan, { play: { result: 'cancelled' } })).ok).toBe(false);
-    expect(evaluateCiNeeds(makeNeeds(mqPlan, { fbin: { result: 'skipped' } })).ok).toBe(false);
+    expect(evaluateCiNeeds(makeNeeds(mqPlan), { eventName: 'merge_group' }).ok).toBe(true);
+    expect(evaluateCiNeeds(makeNeeds(mqPlan, { play: { result: 'cancelled' } }), { eventName: 'merge_group' }).ok).toBe(false);
 
     // Scheduled nightly (no base_sha): compare legs skipped, all other legs success -> PASS
     const schedPlan = computePlan({ eventName: 'schedule' });
-    expect(evaluateCiNeeds(makeNeeds(schedPlan)).ok).toBe(true);
+    expect(evaluateCiNeeds(makeNeeds(schedPlan), { eventName: 'schedule' }).ok).toBe(true);
+
+    // Fail closed: plan succeeded but outputs are missing / empty / invalid tier
+    expect(evaluateCiNeeds({ plan: { result: 'success' } }, { eventName: 'pull_request' }).ok).toBe(false);
+    expect(evaluateCiNeeds({ plan: { result: 'success', outputs: {} } }, { eventName: 'pull_request' }).ok).toBe(false);
+    expect(evaluateCiNeeds({ plan: { result: 'success', outputs: { tier: 'bogus' } } }, { eventName: 'pull_request' }).ok).toBe(false);
+
+    // Fail closed: event/tier mismatch (e.g. merge_group claiming tier=docs or pull_request claiming tier=full)
+    expect(evaluateCiNeeds(makeNeeds(docsPlan), { eventName: 'merge_group' }).ok).toBe(false);
+    expect(evaluateCiNeeds(makeNeeds(fastPlan), { eventName: 'push' }).ok).toBe(false);
+    expect(evaluateCiNeeds(makeNeeds(mqPlan), { eventName: 'pull_request' }).ok).toBe(false);
 
     // Failed plan -> always FAIL
-    expect(evaluateCiNeeds({ plan: { result: 'failure', outputs: {} } }).ok).toBe(false);
+    expect(evaluateCiNeeds({ plan: { result: 'failure', outputs: {} } }, { eventName: 'pull_request' }).ok).toBe(false);
   });
 });
 
@@ -335,7 +455,7 @@ describe('scripts/release/next-due.mjs unit tests (RT7)', () => {
     expect(computeNextVersion('1.66.0', d, ['1.66.1-next.20261217', '1.66.1-next.20261217.1'])).toBe('1.66.1-next.20261217.2');
   });
 
-  test('evaluateNextRelease handles publish, up-to-date, main-red, pending, and ignores pull_request runs', () => {
+  test('evaluateNextRelease decides on newest completed full-tier run and handles publish/up-to-date/main-red/pending', () => {
     const head = '1111111111111111111111111111111111111111';
     const prev = '2222222222222222222222222222222222222222';
     const utcDate = new Date('2026-12-17T03:00:00Z');
@@ -347,10 +467,42 @@ describe('scripts/release/next-due.mjs unit tests (RT7)', () => {
       npmNextGitHead: prev,
       pkgVersion: '1.66.0',
       utcDate,
-      workflowRuns: [{ head_sha: head, event: 'schedule', status: 'completed', conclusion: 'success' }],
+      workflowRuns: [
+        { head_sha: head, event: 'schedule', status: 'completed', conclusion: 'success', created_at: '2026-12-17T02:00:00Z' },
+      ],
     });
     expect(pub.status).toBe('publish');
     expect(pub.version).toBe('1.66.1-next.20261217');
+
+    // Older green merge_group run MUST NOT outweigh a newer red schedule run -> main-red!
+    const newerRed = evaluateNextRelease({
+      headSha: head,
+      latestTagSha: prev,
+      npmNextGitHead: prev,
+      pkgVersion: '1.66.0',
+      utcDate,
+      workflowRuns: [
+        { head_sha: head, event: 'merge_group', status: 'completed', conclusion: 'success', created_at: '2026-12-16T18:00:00Z', html_url: 'https://example/run/10' },
+        { head_sha: head, event: 'schedule', status: 'completed', conclusion: 'failure', created_at: '2026-12-17T02:00:00Z', html_url: 'https://example/run/11' },
+      ],
+    });
+    expect(newerRed.status).toBe('main-red');
+    expect(newerRed.failingRunUrl).toBe('https://example/run/11');
+
+    // Older red push run outweighed by a newer green workflow_dispatch re-run -> publish!
+    const newerGreen = evaluateNextRelease({
+      headSha: head,
+      latestTagSha: prev,
+      npmNextGitHead: prev,
+      pkgVersion: '1.66.0',
+      utcDate,
+      workflowRuns: [
+        { head_sha: head, event: 'push', status: 'completed', conclusion: 'failure', created_at: '2026-12-16T20:00:00Z', html_url: 'https://example/run/12' },
+        { head_sha: head, event: 'workflow_dispatch', status: 'completed', conclusion: 'success', created_at: '2026-12-17T02:30:00Z', html_url: 'https://example/run/13' },
+      ],
+    });
+    expect(newerGreen.status).toBe('publish');
+    expect(newerGreen.version).toBe('1.66.1-next.20261217');
 
     // Already tagged at HEAD -> up-to-date
     const tagged = evaluateNextRelease({
@@ -359,7 +511,7 @@ describe('scripts/release/next-due.mjs unit tests (RT7)', () => {
       npmNextGitHead: prev,
       pkgVersion: '1.66.0',
       utcDate,
-      workflowRuns: [{ head_sha: head, event: 'push', status: 'completed', conclusion: 'success' }],
+      workflowRuns: [{ head_sha: head, event: 'push', status: 'completed', conclusion: 'success', created_at: '2026-12-17T01:00:00Z' }],
     });
     expect(tagged.status).toBe('up-to-date');
 
@@ -370,7 +522,7 @@ describe('scripts/release/next-due.mjs unit tests (RT7)', () => {
       npmNextGitHead: head,
       pkgVersion: '1.66.0',
       utcDate,
-      workflowRuns: [{ head_sha: head, event: 'push', status: 'completed', conclusion: 'success' }],
+      workflowRuns: [{ head_sha: head, event: 'push', status: 'completed', conclusion: 'success', created_at: '2026-12-17T01:00:00Z' }],
     });
     expect(alreadyNext.status).toBe('up-to-date');
 
@@ -380,22 +532,10 @@ describe('scripts/release/next-due.mjs unit tests (RT7)', () => {
       npmNextGitHead: head,
       pkgVersion: '1.66.0',
       utcDate,
-      workflowRuns: [{ head_sha: head, event: 'push', status: 'completed', conclusion: 'success' }],
+      workflowRuns: [{ head_sha: head, event: 'push', status: 'completed', conclusion: 'success', created_at: '2026-12-17T01:00:00Z' }],
       force: true,
     });
     expect(forced.status).toBe('publish');
-
-    // Failing full-tier run -> main-red (never publish)
-    const red = evaluateNextRelease({
-      headSha: head,
-      latestTagSha: prev,
-      npmNextGitHead: prev,
-      pkgVersion: '1.66.0',
-      utcDate,
-      workflowRuns: [{ head_sha: head, event: 'schedule', status: 'completed', conclusion: 'failure', html_url: 'https://example/run/1' }],
-    });
-    expect(red.status).toBe('main-red');
-    expect(red.failingRunUrl).toBe('https://example/run/1');
 
     // Only a pull_request green run exists -> pending (never counts as full tier)
     const prOnly = evaluateNextRelease({
@@ -404,7 +544,7 @@ describe('scripts/release/next-due.mjs unit tests (RT7)', () => {
       npmNextGitHead: prev,
       pkgVersion: '1.66.0',
       utcDate,
-      workflowRuns: [{ head_sha: head, event: 'pull_request', status: 'completed', conclusion: 'success' }],
+      workflowRuns: [{ head_sha: head, event: 'pull_request', status: 'completed', conclusion: 'success', created_at: '2026-12-17T02:00:00Z' }],
     });
     expect(prOnly.status).toBe('pending');
   });

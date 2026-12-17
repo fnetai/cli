@@ -7,7 +7,7 @@ name: fbin
 # thrown away after the job.
 #
 # Triggered directly on PRs touching fbin paths and via `workflow_call` from `regression.yml`
-# in the full tier (`merge_group`, `push` to `main`, nightly `schedule`, `workflow_dispatch`).
+# on `push` to `main` and nightly `schedule` (never gating `merge_group` / `ci`).
 on:
   pull_request:
     paths:
@@ -29,11 +29,12 @@ permissions:
 jobs:
   lifecycle:
     name: fbin (${{ matrix.os }})
+    timeout-minutes: 25
     # The macOS leg runs on fnetai's own macOS lane (one fresh VM per job; justai-pro/runner) when
-    # RUNNER_MACOS is set — and only for what that lane's gate takes: push, merge_group,
-    # workflow_dispatch, schedule, and pull requests from this repository's own branches.
+    # RUNNER_MACOS is set — and only for what that lane's gate takes: push, workflow_dispatch,
+    # schedule, and pull requests from this repository's own branches.
     # A fork's pull request, or RUNNER_MACOS unset, stays on GitHub-hosted, as before.
-    runs-on: ${{ matrix.os == 'macos-latest' && (contains(fromJSON('["push","merge_group","workflow_dispatch","schedule"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.RUNNER_MACOS || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && (contains(fromJSON('["push","workflow_dispatch","schedule"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.RUNNER_MACOS || matrix.os }}
     strategy:
       fail-fast: false
       matrix:

@@ -28,6 +28,9 @@ concurrency:
 jobs:
   check:
     name: check if next is due
+    # Guard against manual workflow_dispatch on a feature branch: never publish `next`
+    # or open `main-red` from any ref other than `refs/heads/main`.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -54,7 +57,7 @@ jobs:
   publish-next:
     name: publish npm next
     needs: check
-    if: needs.check.outputs.status == 'publish'
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.status == 'publish'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -113,7 +116,7 @@ jobs:
   main-red:
     name: main-red
     needs: check
-    if: needs.check.outputs.status == 'main-red'
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.status == 'main-red'
     permissions:
       contents: read
       issues: write

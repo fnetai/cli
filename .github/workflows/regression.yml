@@ -100,6 +100,8 @@ jobs:
     if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      summary: ${{ steps.compare.outputs.summary }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -115,7 +117,18 @@ jobs:
         working-directory: pr
       - run: bun install --ignore-scripts
         working-directory: base
-      - run: bash pr/.github/scripts/compare-generated-rust.sh base pr >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare generated Rust files
+        id: compare
+        run: |
+          OUT=$(bash pr/.github/scripts/compare-generated-rust.sh base pr)
+          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Rust reference tags' || echo 'Rust compare complete')
+          if printf '%s\n' "$OUT" | grep -q 'No generated file differs.'; then
+            echo "summary=${COUNT} No generated file differs." >> "$GITHUB_OUTPUT"
+          else
+            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
+            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-rust summary)." >> "$GITHUB_OUTPUT"
+          fi
 
   compare-generated-python:
     name: compare-generated-python
@@ -123,6 +136,8 @@ jobs:
     if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      summary: ${{ steps.compare.outputs.summary }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -138,7 +153,18 @@ jobs:
         working-directory: pr
       - run: bun install --ignore-scripts
         working-directory: base
-      - run: bash pr/.github/scripts/compare-generated-python.sh base pr >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare generated Python files
+        id: compare
+        run: |
+          OUT=$(bash pr/.github/scripts/compare-generated-python.sh base pr)
+          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Python reference tags' || echo 'Python compare complete')
+          if printf '%s\n' "$OUT" | grep -q 'No generated file differs.'; then
+            echo "summary=${COUNT} No generated file differs." >> "$GITHUB_OUTPUT"
+          else
+            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
+            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-python summary)." >> "$GITHUB_OUTPUT"
+          fi
 
   # ---------------------------------------------------------------------------
   # Full tier (merge_group, push to main, nightly schedule, workflow_dispatch)
@@ -486,9 +512,14 @@ jobs:
             '
 
   fbin:
+    # Runs on main push and nightly only — never gates `ci` or `merge_group` so a self-hosted
+    # macOS lane outage cannot stall the merge queue. Failures on main still trigger `main-red`.
     name: fbin
     needs: plan
-    if: needs.plan.outputs.run_full == 'true'
+    if: >-
+      needs.plan.outputs.run_full == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'schedule')
     uses: ./.github/workflows/fbin.yml
 
   # ---------------------------------------------------------------------------
@@ -512,7 +543,6 @@ jobs:
       - unit-rust
       - unit-python
       - install-no-node
-      - fbin
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -525,18 +555,22 @@ jobs:
           bun-version: 1.4.5
       - name: Verify required legs for planned tier
         env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: bun scripts/ci/tier.mjs check-ci
 
   main-red:
     name: main-red
-    needs: [plan, ci]
+    needs: [plan, ci, fbin]
     if: >-
       always() &&
-      needs.ci.result != 'success' &&
+      github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' ||
        github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+       github.event_name == 'push') &&
+      (needs.ci.result != 'success' ||
+       needs.fbin.result == 'failure' ||
+       needs.fbin.result == 'cancelled')
     permissions:
       contents: read
       issues: write
@@ -557,5 +591,5 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPORT_SOURCE: regression (${{ github.event_name }})
-          FAILURE_REASON: The full-tier `ci` check ended with result `${{ needs.ci.result }}`.
+          FAILURE_REASON: Full-tier main run failed (ci=${{ needs.ci.result }}, fbin=${{ needs.fbin.result }}).
         run: bun scripts/ci/report-main-red.mjs

@@ -3,9 +3,14 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const ZERO_SHA = '0000000000000000000000000000000000000000';
+const GENERATED_DOC_PATHS = new Set([
+  '.justai/expert/reference/runtime-feature-matrix.md',
+]);
 
 export const FAST_LEGS = ['unit', 'matrix-doc'];
 export const FAST_COMPARE_LEGS = ['compare-generated-rust', 'compare-generated-python'];
+// Note: `fbin` (macOS/Ubuntu/Windows) intentionally does NOT gate `ci` / `merge_group` so a
+// self-hosted macOS lane outage cannot stall the merge queue; it runs on main push & nightly.
 export const FULL_LEGS = [
   'play',
   'fnode-reference',
@@ -13,7 +18,6 @@ export const FULL_LEGS = [
   'unit-rust',
   'unit-python',
   'install-no-node',
-  'fbin',
 ];
 export const FULL_COMPARE_LEGS = ['generated', 'generated-node'];
 
@@ -24,13 +28,18 @@ export const ALL_CI_LEGS = [
   ...FULL_COMPARE_LEGS,
 ];
 
+const VALID_TIERS = new Set(['docs', 'fast', 'full']);
+const FULL_EVENTS = new Set(['merge_group', 'push', 'schedule', 'workflow_dispatch']);
+
 /**
  * Returns true if a repo-relative path is documentation-only and safe to skip
  * code/runtime tests for on pull_request.
+ * Generated docs checked by CI (e.g. runtime-feature-matrix.md) count as code.
  */
 export function isDocOnlyPath(filePath) {
   const normalized = String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '').trim();
   if (!normalized) return false;
+  if (GENERATED_DOC_PATHS.has(normalized)) return false;
   if (normalized.startsWith('.justai/')) return true;
   if (normalized.startsWith('docs/')) return true;
   if (normalized === 'LICENSE') return true;
@@ -117,24 +126,49 @@ export function computePlan({
 
 /**
  * Strict aggregator check for the required `ci` job (`if: always()`).
- * Fails unless `plan` succeeded and every expected leg is `success`.
- * A leg may be `skipped` ONLY when the plan explicitly excluded it; any
- * `failure` or `cancelled` result always fails `ci`.
+ * Fails closed if `plan` did not succeed, has missing/invalid outputs, or its tier
+ * contradicts `eventName`. Fails unless every expected leg is `success`. A leg may
+ * be `skipped` ONLY when the plan explicitly excluded it; any `failure` or `cancelled`
+ * result always fails `ci`.
  */
-export function evaluateCiNeeds(needs = {}) {
+export function evaluateCiNeeds(needs = {}, { eventName = '' } = {}) {
   const failures = [];
   const summaryRows = [];
+  const compareSummaries = [];
 
   const plan = needs.plan;
   if (!plan || plan.result !== 'success') {
     failures.push(`plan job did not succeed (result=${plan?.result ?? 'missing'})`);
-    return { ok: false, failures, summaryRows };
+    return { ok: false, failures, summaryRows, compareSummaries, tier: 'missing' };
   }
 
-  const out = plan.outputs || {};
+  const out = plan.outputs;
+  if (!out || typeof out !== 'object' || !VALID_TIERS.has(out.tier)) {
+    failures.push(`plan job produced missing or invalid tier output (tier=${JSON.stringify(out?.tier)})`);
+    return { ok: false, failures, summaryRows, compareSummaries, tier: out?.tier ?? 'missing' };
+  }
+
+  const tier = out.tier;
+  const docsOnly = out.docs_only === 'true';
   const runFast = out.run_fast === 'true';
   const runFull = out.run_full === 'true';
   const hasBaseSha = out.has_base_sha === 'true';
+
+  // Verify tier flags are internally consistent
+  if (tier === 'docs' && (!docsOnly || runFast || runFull)) {
+    failures.push(`inconsistent plan outputs for tier=docs (docs_only=${out.docs_only}, run_fast=${out.run_fast}, run_full=${out.run_full})`);
+  } else if (tier === 'fast' && (docsOnly || !runFast || runFull)) {
+    failures.push(`inconsistent plan outputs for tier=fast (docs_only=${out.docs_only}, run_fast=${out.run_fast}, run_full=${out.run_full})`);
+  } else if (tier === 'full' && (docsOnly || !runFast || !runFull)) {
+    failures.push(`inconsistent plan outputs for tier=full (docs_only=${out.docs_only}, run_fast=${out.run_fast}, run_full=${out.run_full})`);
+  }
+
+  // Verify tier is consistent with the triggering GitHub event
+  if (eventName === 'pull_request' && tier === 'full') {
+    failures.push('pull_request event must plan docs or fast tier, not full');
+  } else if (FULL_EVENTS.has(eventName) && tier !== 'full') {
+    failures.push(`${eventName} event must plan full tier, got ${tier}`);
+  }
 
   const expected = new Map();
   for (const leg of FAST_LEGS) expected.set(leg, runFast ? 'success' : 'skipped');
@@ -151,6 +185,10 @@ export function evaluateCiNeeds(needs = {}) {
     } else if (actual !== want) {
       failures.push(`${leg}: expected ${want}, got ${actual}`);
     }
+    const legSummary = needs[leg]?.outputs?.summary;
+    if (legSummary) {
+      compareSummaries.push({ leg, summary: String(legSummary) });
+    }
   }
 
   // Catch any unexpected extra need that failed or was cancelled
@@ -161,23 +199,27 @@ export function evaluateCiNeeds(needs = {}) {
     }
   }
 
-  return { ok: failures.length === 0, failures, summaryRows, tier: out.tier || 'unknown' };
+  return { ok: failures.length === 0, failures, summaryRows, compareSummaries, tier };
 }
 
-function readChangedPathsForPr() {
+/**
+ * Read changed paths for a pull_request merge commit using `--no-renames` so a move
+ * like `git mv src/util.js docs/util.md` reports both `src/util.js` (deleted) and
+ * `docs/util.md` (added) instead of appearing docs-only.
+ */
+export function readChangedPathsForPr({ cwd = process.cwd(), baseSha = process.env.PR_BASE_SHA || '' } = {}) {
   try {
-    // On GitHub Actions pull_request (merge commit with fetch-depth: 2), HEAD^1 is the base
-    // commit and HEAD is the merged PR tree.
-    const out = execFileSync('git', ['diff', '--name-only', 'HEAD^1', 'HEAD'], {
+    const out = execFileSync('git', ['diff', '--name-only', '--no-renames', 'HEAD^1', 'HEAD'], {
+      cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     return out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   } catch {
-    const baseSha = process.env.PR_BASE_SHA || '';
     if (baseSha) {
       try {
-        const out = execFileSync('git', ['diff', '--name-only', baseSha, 'HEAD'], {
+        const out = execFileSync('git', ['diff', '--name-only', '--no-renames', baseSha, 'HEAD'], {
+          cwd,
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'pipe'],
         });
@@ -231,14 +273,22 @@ if (import.meta.main) {
       console.error(`Failed to parse NEEDS_JSON: ${err.message}`);
       process.exit(1);
     }
-    const result = evaluateCiNeeds(needs);
-    const md = [
-      `### CI Summary (tier: \`${result.tier ?? 'unknown'}\`)`,
+    const eventName = process.env.GITHUB_EVENT_NAME || '';
+    const result = evaluateCiNeeds(needs, { eventName });
+    const lines = [
+      `### CI Summary (event: \`${eventName || 'unknown'}\`, tier: \`${result.tier ?? 'unknown'}\`)`,
       '',
       '| Leg | Expected | Actual | Status |',
       '| --- | --- | --- | --- |',
       ...result.summaryRows.map((r) => `| \`${r.leg}\` | \`${r.expected}\` | \`${r.actual}\` | ${r.ok ? 'pass' : 'FAIL'} |`),
-    ].join('\n');
+    ];
+    if (result.compareSummaries.length > 0) {
+      lines.push('', '#### Generated code comparison (PR fast tier)');
+      for (const item of result.compareSummaries) {
+        lines.push(`- **\`${item.leg}\`**: ${item.summary}`);
+      }
+    }
+    const md = lines.join('\n');
     writeGithubSummary(md);
     console.log(md);
     if (!result.ok) {

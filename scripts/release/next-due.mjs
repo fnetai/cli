@@ -36,13 +36,23 @@ export function computeNextVersion(pkgVersion, utcDate = new Date(), existingVer
   throw new Error(`Too many prereleases already published for ${base}`);
 }
 
+function runTimestamp(run) {
+  const raw = run?.created_at || run?.run_started_at || run?.updated_at || '';
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 /**
  * Decide whether the nightly `next` publish should run, skip, or report `main-red`.
  *
+ * Uses the **newest completed** full-tier run on `headSha`, so an older green run
+ * (for example, an earlier `merge_group` or `push`) never outweighs a newer failing
+ * nightly `schedule` run.
+ *
  * Returns `{ status, reason, version, failingRunUrl }`:
- * - `publish`: main moved (or force=true) AND at least one completed full-tier run on headSha succeeded.
- * - `main-red`: no passing full-tier run on headSha AND at least one completed full-tier run failed/cancelled.
- * - `up-to-date`: full-tier is green, and main has not moved since the latest v* tag or npm `next` gitHead.
+ * - `publish`: main moved (or force=true) AND the newest completed full-tier run on headSha succeeded.
+ * - `main-red`: the newest completed full-tier run on headSha did not succeed.
+ * - `up-to-date`: newest completed full-tier run succeeded, and main has not moved since the latest v* tag or npm `next` gitHead.
  * - `pending`: no completed full-tier run exists for headSha yet (do not publish and do not open main-red).
  */
 export function evaluateNextRelease({
@@ -55,26 +65,32 @@ export function evaluateNextRelease({
   workflowRuns = [],
   force = false,
 } = {}) {
-  const fullRuns = (workflowRuns || []).filter(
-    (r) => r && r.head_sha === headSha && FULL_TIER_EVENTS.has(r.event) && r.status === 'completed'
-  );
+  const fullRuns = (workflowRuns || [])
+    .filter((r) => r && r.head_sha === headSha && FULL_TIER_EVENTS.has(r.event) && r.status === 'completed')
+    .sort((a, b) => {
+      const timeDiff = runTimestamp(b) - runTimestamp(a);
+      if (timeDiff !== 0) return timeDiff;
+      const numDiff = (Number(b.run_number) || 0) - (Number(a.run_number) || 0);
+      if (numDiff !== 0) return numDiff;
+      return (Number(b.id) || 0) - (Number(a.id) || 0);
+    });
 
-  const passing = fullRuns.find((r) => r.conclusion === 'success');
-  if (!passing) {
-    const failing = fullRuns.find((r) => r.conclusion === 'failure' || r.conclusion === 'cancelled' || r.conclusion === 'timed_out');
-    if (failing) {
-      return {
-        status: 'main-red',
-        reason: `Full-tier regression run failed on ${headSha.slice(0, 7)} (${failing.conclusion})`,
-        version: '',
-        failingRunUrl: failing.html_url || '',
-      };
-    }
+  if (fullRuns.length === 0) {
     return {
       status: 'pending',
       reason: `No completed full-tier regression run found yet for ${headSha.slice(0, 7)}`,
       version: '',
       failingRunUrl: '',
+    };
+  }
+
+  const newest = fullRuns[0];
+  if (newest.conclusion !== 'success') {
+    return {
+      status: 'main-red',
+      reason: `Newest full-tier regression run (${newest.event}) on ${headSha.slice(0, 7)} ended with ${newest.conclusion}`,
+      version: '',
+      failingRunUrl: newest.html_url || '',
     };
   }
 
@@ -98,7 +114,7 @@ export function evaluateNextRelease({
     status: 'publish',
     reason: force
       ? `Forced nightly publish of ${version} for ${headSha.slice(0, 7)}`
-      : `Main moved to ${headSha.slice(0, 7)} and full-tier CI is green`,
+      : `Main moved to ${headSha.slice(0, 7)} and newest full-tier CI is green`,
     version,
     failingRunUrl: '',
   };
