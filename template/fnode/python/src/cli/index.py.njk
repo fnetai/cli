@@ -19,6 +19,40 @@
 {%- set _schemaFields = _pyCli.inputSchemaFields or [] -%}
 {%- set _helpLines = _pyCli.inputSchemaHelpLines or [] -%}
 {%- set _inputHasJsonProp = _pyCli.inputHasJsonProp === true -%}
+{%- if _mcpEnabled and not isPypiPackage %}
+import os as _preload_os
+import sys as _preload_sys
+{%- if _pyCli.cliServes === 'mcp' %}
+if True:
+{%- else %}
+if any(_a in ("--cli-mode=mcp", "--cli_mode=mcp") or (_i > 0 and _preload_sys.argv[_i] in ("--cli-mode", "--cli_mode") and _a == "mcp") for _i, _a in enumerate(_preload_sys.argv[1:])):
+{%- endif %}
+    # Ensure fds 0, 1, 2 are open (like Rust's std) BEFORE importing anyio/mcp
+    # so a closed stderr (2>&-) cannot be grabbed by asyncio's kqueue/wakeup fd.
+    for _std_fd, _std_flags in ((0, _preload_os.O_RDONLY), (1, _preload_os.O_WRONLY), (2, _preload_os.O_WRONLY)):
+        try:
+            _preload_os.fstat(_std_fd)
+        except OSError:
+            try:
+                _dn = _preload_os.open(_preload_os.devnull, _std_flags)
+                if _dn != _std_fd:
+                    _preload_os.dup2(_dn, _std_fd)
+                    _preload_os.close(_dn)
+            except OSError:
+                pass
+    # Preload the MCP SDK and its stdlib/async dependencies BEFORE inserting the entry
+    # directory onto sys.path or executing the Core, so sibling files like `secrets.py`
+    # never shadow stdlib modules while keeping the entry directory first on sys.path.
+    import anyio as _preload_anyio  # noqa: F401
+    import anyio._backends._asyncio as _preload_anyio_asyncio  # noqa: F401
+    import mcp.server as _preload_mcp_server  # noqa: F401
+    import mcp.shared.exceptions as _preload_mcp_exc  # noqa: F401
+    import mcp.shared.message as _preload_mcp_msg  # noqa: F401
+    import mcp.types as _preload_mcp_types  # noqa: F401
+{%- if _mcpNeedsValidation %}
+    import jsonschema.validators as _preload_jsonschema  # noqa: F401
+{%- endif %}
+{%- endif %}
 {%- if isPypiPackage %}
 from {{ packageName }}.lib import default
 from {{ packageName }}._flownet import FlowError
@@ -416,8 +450,20 @@ def _format_ajv_error(err, schema=None):
     vv = err.validator_value
     params = []
     if kw == "required":
-        m = re.match(r"^'([^']+)' is a required property$", err.message)
-        prop = m.group(1) if m else str(vv)
+        prop = str(vv)
+        if isinstance(vv, (list, tuple)):
+            matched = None
+            for k in vv:
+                if isinstance(k, str) and f"{k!r} is a required property" == err.message:
+                    matched = k
+                    break
+            if matched is None and isinstance(err.instance, dict):
+                for k in vv:
+                    if isinstance(k, str) and k not in err.instance:
+                        matched = k
+                        break
+            if matched is not None:
+                prop = matched
         params.append(("missingProperty", prop))
         msg = f"must have required property '{prop}'"
     elif kw == "type":
@@ -1894,14 +1940,16 @@ def _mcp_dumps_compact(value):
 def _mcp_error_facts(err):
     facts = {}
     try:
-        name = getattr(err, "name", None)
-        if isinstance(name, str) and name and name != "Error":
-            facts["name"] = name
-        code = getattr(err, "code", None)
-        if isinstance(code, str) and code:
-            facts["code"] = code
-        elif isinstance(code, (int, float)) and not isinstance(code, bool) and math.isfinite(code):
-            facts["code"] = code
+        if not isinstance(err, (AttributeError, ImportError, NameError, SystemExit)):
+            name = getattr(err, "name", None)
+            if isinstance(name, str) and name and name != "Error":
+                facts["name"] = name
+        if not isinstance(err, SystemExit):
+            code = getattr(err, "code", None)
+            if isinstance(code, str) and code:
+                facts["code"] = code
+            elif isinstance(code, (int, float)) and not isinstance(code, bool) and math.isfinite(code):
+                facts["code"] = code
         status = getattr(err, "status", None)
         if isinstance(status, (int, float)) and not isinstance(status, bool) and math.isfinite(status):
             facts["status"] = status
@@ -1921,14 +1969,17 @@ def _mcp_write_stderr(text):
         pass
 
 
-def _mcp_valid_id(val):
+def _mcp_normalize_id(val):
     if isinstance(val, str):
-        return True
+        return True, val
     if isinstance(val, bool):
-        return False
+        return False, None
     if isinstance(val, int):
-        return _MCP_I64_MIN <= val <= _MCP_I64_MAX
-    return False
+        return (_MCP_I64_MIN <= val <= _MCP_I64_MAX), val
+    if isinstance(val, float) and math.isfinite(val) and val.is_integer():
+        iv = int(val)
+        return (_MCP_I64_MIN <= iv <= _MCP_I64_MAX), iv
+    return False, None
 
 
 def _mcp_parse_valid_envelope(raw_line):
@@ -1945,9 +1996,14 @@ def _mcp_parse_valid_envelope(raw_line):
         return None
     if obj.get("jsonrpc") != "2.0":
         return None
-    if "id" in obj and not _mcp_valid_id(obj["id"]):
-        return None
+    if "id" in obj:
+        ok_id, norm_id = _mcp_normalize_id(obj["id"])
+        if not ok_id:
+            return None
+        obj["id"] = norm_id
     if "method" in obj:
+        if "result" in obj or "error" in obj:
+            return None
         method = obj["method"]
         if not isinstance(method, str) or not method:
             return None
@@ -1991,8 +2047,9 @@ class _OversizedIdScanner:
             val = json.loads(trimmed, parse_constant=_mcp_reject_json_constant)
         except ValueError:
             return
-        if _mcp_valid_id(val):
-            self.last_id = val
+        ok_id, norm_id = _mcp_normalize_id(val)
+        if ok_id:
+            self.last_id = norm_id
 
     def feed(self, data):
         n = len(data)
@@ -2162,8 +2219,20 @@ def _format_mcp_ajv_error(err):
     kw = err.validator
     vv = err.validator_value
     if kw == "required":
-        m = re.match(r"^'([^']+)' is a required property$", err.message)
-        prop = m.group(1) if m else str(vv)
+        prop = str(vv)
+        if isinstance(vv, (list, tuple)):
+            matched = None
+            for k in vv:
+                if isinstance(k, str) and f"{k!r} is a required property" == err.message:
+                    matched = k
+                    break
+            if matched is None and isinstance(err.instance, dict):
+                for k in vv:
+                    if isinstance(k, str) and k not in err.instance:
+                        matched = k
+                        break
+            if matched is not None:
+                prop = matched
         msg = f"must have required property '{prop}'"
     elif kw == "type":
         t = ",".join(vv) if isinstance(vv, list) else str(vv)
@@ -2247,6 +2316,21 @@ async def _flownet_stdio_server():
     except (OSError, ValueError):
         pass
 
+    # Ensure fds 0, 1, 2 are open (like Rust's std) before duping, so a closed
+    # stderr (2>&-) cannot cause os.dup(0) to land on fd 2 and dup2(2, 1) to point
+    # stdout at stdin.
+    for _std_fd, _std_flags in ((0, os.O_RDONLY), (1, os.O_WRONLY), (2, os.O_WRONLY)):
+        try:
+            os.fstat(_std_fd)
+        except OSError:
+            try:
+                _dn = os.open(os.devnull, _std_flags)
+                if _dn != _std_fd:
+                    os.dup2(_dn, _std_fd)
+                    os.close(_dn)
+            except OSError:
+                pass
+
     wire_in_fd = os.dup(0)
     wire_out_fd = os.dup(1)
     restore_in_fd = os.dup(0)
@@ -2264,8 +2348,18 @@ async def _flownet_stdio_server():
         except OSError:
             pass
         try:
-            os.dup2(2, 1)
-            diverted_out = True
+            if sys.stderr is None:
+                # stderr was closed at process startup (2>&-); divert fd 1 to /dev/null
+                # even if an unrelated fd landed on 2 before entering _flownet_stdio_server.
+                devnull_out_fd = os.open(os.devnull, os.O_WRONLY)
+                try:
+                    os.dup2(devnull_out_fd, 1)
+                    diverted_out = True
+                finally:
+                    os.close(devnull_out_fd)
+            else:
+                os.dup2(2, 1)
+                diverted_out = True
         except OSError:
             pass
 
@@ -2501,8 +2595,10 @@ def _build_mcp_server():
                 val = await anyio.to_thread.run_sync(lambda: default(**args), abandon_on_cancel=True)
                 if inspect.isawaitable(val):
                     val = await val
-        except Exception as err:
-            msg = err.message if isinstance(err, FlowError) else str(err)
+        except BaseException as err:
+            if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError, anyio.get_cancelled_exc_class())):
+                raise
+            msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
             res = {
                 "content": [{"type": "text", "text": f"Error: {msg}"}],
                 "isError": True,
@@ -2580,7 +2676,11 @@ def _build_mcp_server():
                     )
             raise MCPError(-32602, f"Resource not found: {uri}", {"uri": uri})
 
+        async def on_list_resource_templates(ctx, params):
+            return types.ListResourceTemplatesResult(resource_templates=[])
+
         server_kwargs["on_list_resources"] = on_list_resources
+        server_kwargs["on_list_resource_templates"] = on_list_resource_templates
         server_kwargs["on_read_resource"] = on_read_resource
 
     server = Server(_MCP_SERVER_NAME, **server_kwargs)
@@ -2627,10 +2727,6 @@ def _run_mcp_server(argv):
         sys.stderr.write(f"Unknown MCP transport type: {transport}\n")
         sys.stderr.write("Supported types: stdio\n")
         sys.exit(1)
-    # Keep custom-entry directory after stdlib/site-packages so a sibling file like
-    # `secrets.py` never shadows Python stdlib modules imported by the MCP SDK.
-    if "_entry_dir" in globals() and _entry_dir in sys.path:
-        sys.path = [p for p in sys.path if p != _entry_dir] + [_entry_dir]
     if hasattr(signal, "SIG_DFL"):
         signal.signal(signal.SIGINT, signal.SIG_DFL)
     import anyio

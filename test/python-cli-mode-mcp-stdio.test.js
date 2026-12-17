@@ -588,6 +588,7 @@ def default(name="world", count=0, email=None, mode="ok", **kwargs):
         { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'old', version: '1.0' } } },
         { jsonrpc: '2.0', method: 'notifications/initialized' },
         { jsonrpc: '2.0', id: 2, method: 'resources/list', params: {} },
+        { jsonrpc: '2.0', id: 6, method: 'resources/templates/list', params: {} },
         { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'flownet://mcp-sync-demo/readme' } },
         { jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'flownet://mcp-sync-demo/input' } },
         { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'flownet://mcp-sync-demo/does-not-exist' } },
@@ -620,6 +621,9 @@ def default(name="world", count=0, email=None, mode="ok", **kwargs):
     expect(missing.code).toBe(-32602);
     expect(missing.message).toBe('Resource not found: flownet://mcp-sync-demo/does-not-exist');
     expect(missing.data).toEqual({ uri: 'flownet://mcp-sync-demo/does-not-exist' });
+
+    // resources/templates/list returns empty list matching Bun & Rust (Inspector calls this whenever resources are advertised)
+    expect(byId(6)?.result).toEqual({ resourceTemplates: [] });
   });
 
   test('malformed JSON-RPC lines, batches, non-2.0, invalid params/id silently dropped; lossy UTF-8; 17 MiB id-first & id-last cap', async () => {
@@ -641,6 +645,20 @@ def default(name="world", count=0, email=None, mode="ok", **kwargs):
       sess.sendRaw('{"jsonrpc":"2.0","id":true,"method":"ping"}');
       sess.sendRaw('{"jsonrpc":"2.0","id":18446744073709551615,"method":"ping"}');
       sess.sendRaw('{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"greet_user","arguments":{"name":"x","count":NaN}}}');
+      // Drop lines carrying both method and result (or method and error)
+      sess.sendRaw('{"jsonrpc":"2.0","id":16,"method":"ping","result":{}}');
+      sess.sendRaw('{"jsonrpc":"2.0","id":17,"method":"ping","error":{"code":-32000,"message":"x"}}');
+
+      // Float integer ids (5.0 -> 5, 1e3 -> 1000) are accepted and normalized to integers matching Bun
+      sess.sendRaw('{"jsonrpc":"2.0","id":5.0,"method":"ping"}');
+      const floatId1 = await sess.nextMessage();
+      expect(floatId1.id).toBe(5);
+      expect(floatId1.result).toEqual({});
+
+      sess.sendRaw('{"jsonrpc":"2.0","id":1e3,"method":"ping"}');
+      const floatId2 = await sess.nextMessage();
+      expect(floatId2.id).toBe(1000);
+      expect(floatId2.result).toEqual({});
 
       // Invalid UTF-8 bytes are decoded lossily to U+FFFD and answered cleanly (matching Bun & Rust)
       sess.child.stdin.write(Buffer.concat([
@@ -790,4 +808,177 @@ async def default(name="world", sleep_ms=None, crash=False):
       await sess.close();
     }
   }, 30_000);
+
+  test('#309 review regressions: sys.path preload + lazy sibling + secrets.py, closed stderr (2>&-), quoted required property, SystemExit containment, built-in .name ignored, explicit jsonschema pin', () => {
+    // 1. Custom entry with load-time sibling `secrets.py`, lazy sibling `lazy_helper.py`, quoted required property `it's`, SystemExit, and built-in AttributeError/ImportError/NameError
+    const dir = makeTempDir('fnet-py64a-review-', {
+      'fnode.yml': `name: mcp-review-reg
+entry: src/custom_entry.py
+input:
+  type: object
+  required: ["it's"]
+  properties:
+    "it's": { type: string }
+    mode: { type: string }
+features:
+  s::runtime.type: python
+  runtime:
+    validate_input: true
+  cli:
+    mcp:
+      enabled: true
+`,
+      'src/secrets.py': `raise RuntimeError("stdlib secrets was shadowed by sibling secrets.py!")\n`,
+      'src/helper.py': `HELPER_MARKER = "from-local-helper"\n`,
+      'src/lazy_helper.py': `LAZY_MARKER = "from-local-lazy-helper"\n`,
+      'src/custom_entry.py': `import sys
+import helper
+
+def default(**kwargs):
+    mode = kwargs.get("mode", "ok")
+    if mode == "lazy":
+        import lazy_helper
+        print("NOISY_WITH_CLOSED_STDERR")
+        return {"helper": helper.HELPER_MARKER, "lazy": lazy_helper.LAZY_MARKER}
+    if mode == "sysexit":
+        sys.exit(2)
+    if mode == "attr_err":
+        x = object()
+        return x.missing_attr_xyz
+    if mode == "import_err":
+        import nonexistent_pkg_xyz_9999  # noqa: F401
+    if mode == "name_err":
+        return undefined_var_xyz_9999  # noqa: F821
+    return {"ok": kwargs.get("it's")}
+`,
+    });
+    const build = runFnode(dir, ['build', '--mode', 'file']);
+    expect(build.status).toBe(0);
+    const wsSrc = path.join(dir, '.workspace', 'src');
+    const cliFile = path.join(wsSrc, 'cli', 'index.py');
+
+    // Explicit jsonschema==4.26.0 pin even when validate_input is NOT set (MCP schema validation alone)
+    const mcpSchemaOnlyDir = makeTempDir('fnet-py64a-jspin-', {
+      'fnode.yml': `name: mcp-jspin
+input:
+  type: object
+  required: ["it's"]
+  properties:
+    "it's": { type: string }
+features:
+  s::runtime.type: python
+  cli:
+    mcp:
+      enabled: true
+targets:
+  pypi:
+    type: pypi
+    enabled: true
+    dryRun: true
+    params:
+      name: mcp_jspin_pkg
+`,
+      'src/index.py': `def default(**kwargs):\n    return kwargs\n`,
+    });
+    expect(runFnode(mcpSchemaOnlyDir, ['build', '--mode', 'file']).status).toBe(0);
+    const meta = computePythonCliMeta({
+      name: 'mcp-jspin',
+      input: { type: 'object', required: ["it's"], properties: { "it's": { type: 'string' } } },
+      features: { cli: { mcp: { enabled: true } } },
+    });
+    expect(meta.requiredPackages).toEqual(
+      expect.arrayContaining([
+        { package: 'jsonschema', version: '4.26.0' },
+        { package: 'mcp', version: '2.3.0' },
+      ])
+    );
+
+    // Default mode required property with single quote ("it's") prints the property name, not the list
+    const rDefault = spawnSync(mcpPyBin, [cliFile], {
+      cwd: dir,
+      env: { ...process.env, PYTHONPATH: wsSrc },
+      encoding: 'utf8',
+    });
+    expect(rDefault.status).toBe(1);
+    expect(rDefault.stderr).toContain("must have required property 'it's'");
+    expect(rDefault.stderr).not.toContain("[\"it's\"]");
+
+    // MCP mode: preload works despite sibling secrets.py, lazy sibling resolves locally,
+    // quoted required property, SystemExit contained, built-in AttributeError/ImportError/NameError omit bogus .name
+    const res = runMcpBatch(
+      mcpPyBin,
+      cliFile,
+      wsSrc,
+      [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'reg', version: '1.0' } } },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mcp-review-reg', arguments: { "it's": 'yes', mode: 'lazy' } } },
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'mcp-review-reg', arguments: {} } },
+        { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'mcp-review-reg', arguments: { "it's": 'yes', mode: 'sysexit' } } },
+        { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'mcp-review-reg', arguments: { "it's": 'yes', mode: 'attr_err' } } },
+        { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'mcp-review-reg', arguments: { "it's": 'yes', mode: 'import_err' } } },
+        { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'mcp-review-reg', arguments: { "it's": 'yes', mode: 'name_err' } } },
+        { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'mcp-review-reg', arguments: { "it's": 'still-alive' } } },
+      ],
+      { cwd: dir }
+    );
+    expect(res.status).toBe(0);
+    const byId = (id) => res.messages.find((m) => m.id === id);
+
+    // Load-time + lazy siblings both resolved locally while sibling secrets.py never shadowed stdlib!
+    expect(JSON.parse(byId(2)?.result?.content?.[0]?.text)).toEqual({
+      helper: 'from-local-helper',
+      lazy: 'from-local-lazy-helper',
+    });
+
+    // Quoted required property in MCP mode
+    const badReq = byId(3)?.result;
+    expect(badReq.isError).toBe(true);
+    expect(badReq.content[0].text).toBe("Input validation error: Invalid arguments for tool mcp-review-reg: data must have required property 'it's'");
+
+    // SystemExit(2) turned into tool error without killing the server, and without bogus _meta.code
+    const sysExitRes = byId(4)?.result;
+    expect(sysExitRes.isError).toBe(true);
+    expect(sysExitRes.content[0].text).toBe('Error: 2');
+    expect(sysExitRes._meta).toBeUndefined();
+
+    // AttributeError / ImportError / NameError do NOT leak built-in .name into _meta['ai.flownet/error']
+    for (const errId of [5, 6, 7]) {
+      const errRes = byId(errId)?.result;
+      expect(errRes.isError).toBe(true);
+      expect(errRes._meta).toBeUndefined();
+    }
+
+    // Server stayed alive after SystemExit & built-in exceptions
+    expect(JSON.parse(byId(8)?.result?.content?.[0]?.text)).toEqual({ ok: 'still-alive' });
+
+    // Closed stderr (2>&-) on Unix: printing Core succeeds and zero prints leak onto protocol stdout
+    if (process.platform !== 'win32') {
+      const closedInput = [
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'closed', version: '1.0' } } }),
+        JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+        JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mcp-review-reg', arguments: { "it's": 'yes', mode: 'lazy' } } }),
+      ].join('\n') + '\n';
+      const closedRes = spawnSync(
+        '/bin/sh',
+        ['-c', `exec "$1" "$2" --cli-mode mcp 2>&-`, '--', mcpPyBin, cliFile],
+        {
+          cwd: dir,
+          env: { ...process.env, PYTHONPATH: wsSrc },
+          input: closedInput,
+          encoding: 'utf8',
+          timeout: 15_000,
+        }
+      );
+      expect(closedRes.status).toBe(0);
+      expect(closedRes.stdout).not.toContain('NOISY_WITH_CLOSED_STDERR');
+      const lines = closedRes.stdout.trim().split('\n').map((l) => JSON.parse(l));
+      const lazyReply = lines.find((m) => m.id === 2)?.result;
+      expect(lazyReply.isError).toBeUndefined();
+      expect(JSON.parse(lazyReply.content[0].text)).toEqual({
+        helper: 'from-local-helper',
+        lazy: 'from-local-lazy-helper',
+      });
+    }
+  });
 });

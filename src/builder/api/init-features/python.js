@@ -250,8 +250,11 @@ export function computePythonCliMeta(doc = {}) {
   if (wsEnabled) availableModes.push('websocket');
   if (mcpEnabled) availableModes.push('mcp');
 
+  const mcpInputSchema = inputSchema || { type: 'object', properties: {}, required: [] };
+  const mcpNeedsValidation = Boolean(mcpEnabled && (inputSchema || mcpToolConfig.output));
+
   const requiredPackages = [];
-  if (validateInput) {
+  if (validateInput || mcpNeedsValidation) {
     requiredPackages.push({ package: 'jsonschema', version: PYTHON_JSONSCHEMA_VERSION });
   }
   if (httpServerEnabled) {
@@ -266,9 +269,6 @@ export function computePythonCliMeta(doc = {}) {
     assertSafePythonMcpPin(doc.dependencies);
     requiredPackages.push({ package: 'mcp', version: PYTHON_MCP_VERSION });
   }
-
-  const mcpInputSchema = inputSchema || { type: 'object', properties: {}, required: [] };
-  const mcpNeedsValidation = Boolean(mcpEnabled && (inputSchema || mcpToolConfig.output));
 
   return {
     typedFlags,
