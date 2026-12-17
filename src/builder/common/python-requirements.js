@@ -3,6 +3,8 @@ const PKG_HAS_SPEC_RE = /(===|==|!=|<=|>=|~=|@|<|>)/;
 
 /**
  * Format a single Python dependency entry as a PEP 508 requirement string for `install_requires`.
+ * - Auto-detected deps (`detected: true`, from `fnet-import-parser`) stay unpinned (`"numpy"`),
+ *   preserving existing PyPI metadata and avoiding unintended hard pins downstream.
  * - Plain name `{ package: "requests" }` -> `"requests"`
  * - Bare version `{ package: "h11", version: "0.16.0" }` -> `"h11==0.16.0"`
  * - Operator specifier `{ package: "h11", version: ">=0.16.0,<0.17" }` -> `"h11>=0.16.0,<0.17"`
@@ -18,6 +20,10 @@ export function formatPythonRequirement(dep) {
   const pkg = typeof dep.package === 'string' ? dep.package.trim() : '';
   if (!pkg) return null;
 
+  if (dep.detected === true) {
+    return pkg.split(/[=<>!~@\s]/)[0] || pkg;
+  }
+
   if (PKG_HAS_SPEC_RE.test(pkg)) {
     return pkg;
   }
@@ -31,6 +37,42 @@ export function formatPythonRequirement(dep) {
     return `${pkg}${rawVersion}`;
   }
   return `${pkg}==${rawVersion}`;
+}
+
+/**
+ * Merge user-declared (or feature-gated) Python dependencies with auto-detected imports.
+ * Returns:
+ * - `condaPackages`: raw entries for `@fnet/auto-conda-env` (preserves detected metadata/versions for conda).
+ * - `setupDependencies`: normalized entries for `setup.py` `install_requires` where only
+ *   user-declared / feature-gated dependencies carry version specifiers and auto-detected deps stay unpinned.
+ */
+export function mergePythonDependencies(rawUserDeps, detectedDeps = []) {
+  const userList = Array.isArray(rawUserDeps)
+    ? rawUserDeps.map(dep => (dep && typeof dep === 'object' ? { ...dep } : dep))
+    : normalizePythonDependencies(rawUserDeps);
+
+  const condaPackages = [...userList];
+  const setupInput = [...userList];
+
+  const pkgNameOf = (dep) => (
+    typeof dep === 'string'
+      ? dep.trim().split(/[=<>!~@\s]/)[0]
+      : (typeof dep?.package === 'string' ? dep.package.trim().split(/[=<>!~@\s]/)[0] : '')
+  );
+
+  for (const dep of detectedDeps || []) {
+    const name = pkgNameOf(dep);
+    if (!name) continue;
+    if (!condaPackages.some(existing => pkgNameOf(existing) === name)) {
+      condaPackages.push(dep);
+      setupInput.push(dep && typeof dep === 'object' ? { ...dep, detected: true } : { package: name, detected: true });
+    }
+  }
+
+  return {
+    condaPackages,
+    setupDependencies: normalizePythonDependencies(setupInput),
+  };
 }
 
 /**

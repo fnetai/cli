@@ -9,6 +9,7 @@ import initFeaturesPython from '../src/builder/api/init-features/python.js';
 import {
   formatPythonRequirement,
   normalizePythonDependencies,
+  mergePythonDependencies,
 } from '../src/builder/common/python-requirements.js';
 import deployToPypi from '../src/builder/deploy/pypi/index.js';
 
@@ -112,6 +113,47 @@ describe('Phase 6.0: Python features.cli preservation & setup.py version pinning
       'h11>=0.16.0',
       'requests',
     ]);
+  });
+
+  test('mergePythonDependencies keeps auto-detected deps unpinned in setup.py while pinning user deps (and keeps detected metadata for conda)', async () => {
+    const { condaPackages, setupDependencies } = mergePythonDependencies(
+      [{ package: 'h11', version: '0.16.0' }],
+      [
+        { package: 'numpy', version: '1.26.4', channel: 'conda-forge' },
+        { package: 'h11', version: '0.14.0' }, // user pin wins over detected version
+      ]
+    );
+
+    // Conda keeps detected version/channel metadata as before
+    expect(condaPackages).toEqual([
+      { package: 'h11', version: '0.16.0' },
+      { package: 'numpy', version: '1.26.4', channel: 'conda-forge' },
+    ]);
+
+    // setup.py pins only user-declared deps; auto-detected deps stay unpinned
+    expect(setupDependencies.map(d => d.requirement)).toEqual([
+      'h11==0.16.0',
+      'numpy',
+    ]);
+
+    // Verify through deployToPypi (dryRun) that staged setup.py matches
+    const dir = makeTempDir('fnet-pypi-detected-vs-user-', {
+      'src/default/index.py': 'def default(name="world"):\n    return {"message": f"Hello, {name}!"}\n',
+    });
+    const res = await deployToPypi({
+      atom: { doc: { name: 'mixed_pkg', features: { runtime: { type: 'python' } } } },
+      target: { name: 'py_pkg', type: 'pypi', enabled: true, dryRun: true, version: '0.1.0', params: { name: 'mixed_pkg' } },
+      onProgress: () => {},
+      projectDir: dir,
+      dependencies: setupDependencies,
+      context: { tags: [], project: { projectDir: dir } },
+      yamlTarget: { set: () => {} },
+    });
+    expect(res.deployer.dryRun).toBe(true);
+    const setupPy = fs.readFileSync(path.join(dir, '.out', 'mixed_pkg', 'setup.py'), 'utf8');
+    expect(setupPy).toContain('"h11==0.16.0"');
+    expect(setupPy).toContain('"numpy"');
+    expect(setupPy).not.toContain('numpy==1.26.4');
   });
 
   test('deployToPypi (dryRun) writes pinned dependency specifiers into staged setup.py install_requires', async () => {
