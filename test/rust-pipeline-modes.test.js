@@ -180,18 +180,12 @@ describe('Rust pipeline full/text modes and continue-on-error (fnetai/cli#253 Ph
 
       // 9. Broken pipe (| head -n 1) exits 0 quietly (no panic / exit 101)
       const manyLines = Array.from({ length: 200 }, (_, i) => JSON.stringify({ name: `u${i}` })).join('\n') + '\n';
-      const epipe = spawnSync('sh', ['-c', `"$1" --cli-mode pipeline | head -n 1; exit \${PIPESTATUS[0]:-$?}` , '_', binPath], {
-        input: manyLines,
-        encoding: 'utf8',
-        timeout: 5000,
-      });
-      // Also check direct bash pipefail-style exit code of the rust process itself:
       const epipeBash = spawnSync('bash', ['-c', `"$1" --cli-mode pipeline | head -n 1 > /dev/null; echo "\${PIPESTATUS[0]}"`, '_', binPath], {
         input: manyLines,
         encoding: 'utf8',
         timeout: 5000,
       });
-      expect(epipe.status).toBe(0);
+      expect(epipeBash.status).toBe(0);
       expect(epipeBash.stdout.trim()).toBe('0');
       expect(epipeBash.stderr).not.toContain('panicked');
       expect(epipeBash.stderr).not.toContain('BrokenPipe');
