@@ -371,40 +371,52 @@ fn format_ajv_error(err: &jsonschema::ValidationError<'_>) -> String {
     out
 }
 
+fn cached_validator() -> &'static Result<(Value, jsonschema::Validator), String> {
+    static CACHE: std::sync::OnceLock<Result<(Value, jsonschema::Validator), String>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let schema: Value = serde_json::from_str(INPUT_SCHEMA_JSON)
+            .map_err(|e| format!("Invalid input schema: {e}"))?;
+        let validator = jsonschema::options()
+            .should_validate_formats(true)
+            .should_ignore_unknown_formats(true)
+            .with_format("email", ajv_format_email)
+            .with_format("hostname", ajv_format_hostname)
+            .with_format("ipv4", ajv_format_ipv4)
+            .with_format("ipv6", ajv_format_ipv6)
+            .with_format("uuid", ajv_format_uuid)
+            .with_format("uri", ajv_format_uri)
+            .with_format("uri-reference", ajv_format_uri_reference)
+            .with_format("date", ajv_format_date)
+            .with_format("time", |s| ajv_format_time(s, true))
+            .with_format("iso-time", |s| ajv_format_time(s, false))
+            .with_format("date-time", |s| ajv_format_date_time(s, true))
+            .with_format("iso-date-time", |s| ajv_format_date_time(s, false))
+            .with_format("duration", ajv_format_duration)
+            .with_format("json-pointer", ajv_format_json_pointer)
+            .with_format("json-pointer-uri-fragment", ajv_format_json_pointer_uri_fragment)
+            .with_format("url", ajv_format_url)
+            .with_format("byte", ajv_format_byte)
+            .with_number_format("int32", ajv_format_int32)
+            .with_number_format("int64", ajv_format_int64)
+            .with_number_format("float", |_| true)
+            .with_number_format("double", |_| true)
+            .with_format("idn-email", |_| true)
+            .with_format("idn-hostname", |_| true)
+            .with_format("iri", |_| true)
+            .with_format("iri-reference", |_| true)
+            .build(&schema)
+            .map_err(|e| format!("Invalid input schema: {e}"))?;
+        Ok((schema, validator))
+    })
+}
+
 fn validate_input_value(input: &mut Value) -> Result<(), String> {
-    let schema: Value = serde_json::from_str(INPUT_SCHEMA_JSON)
-        .map_err(|e| format!("Invalid input schema: {e}"))?;
-    apply_defaults(&schema, &schema, input, 0);
-    let validator = jsonschema::options()
-        .should_validate_formats(true)
-        .should_ignore_unknown_formats(true)
-        .with_format("email", ajv_format_email)
-        .with_format("hostname", ajv_format_hostname)
-        .with_format("ipv4", ajv_format_ipv4)
-        .with_format("ipv6", ajv_format_ipv6)
-        .with_format("uuid", ajv_format_uuid)
-        .with_format("uri", ajv_format_uri)
-        .with_format("uri-reference", ajv_format_uri_reference)
-        .with_format("date", ajv_format_date)
-        .with_format("time", |s| ajv_format_time(s, true))
-        .with_format("iso-time", |s| ajv_format_time(s, false))
-        .with_format("date-time", |s| ajv_format_date_time(s, true))
-        .with_format("iso-date-time", |s| ajv_format_date_time(s, false))
-        .with_format("duration", ajv_format_duration)
-        .with_format("json-pointer", ajv_format_json_pointer)
-        .with_format("json-pointer-uri-fragment", ajv_format_json_pointer_uri_fragment)
-        .with_format("url", ajv_format_url)
-        .with_format("byte", ajv_format_byte)
-        .with_number_format("int32", ajv_format_int32)
-        .with_number_format("int64", ajv_format_int64)
-        .with_number_format("float", |_| true)
-        .with_number_format("double", |_| true)
-        .with_format("idn-email", |_| true)
-        .with_format("idn-hostname", |_| true)
-        .with_format("iri", |_| true)
-        .with_format("iri-reference", |_| true)
-        .build(&schema)
-        .map_err(|e| format!("Invalid input schema: {e}"))?;
+    let (schema, validator) = match cached_validator() {
+        Ok(pair) => pair,
+        Err(e) => return Err(e.clone()),
+    };
+    apply_defaults(schema, schema, input, 0);
     let errors: Vec<_> = validator.iter_errors(input).collect();
     if errors.is_empty() {
         return Ok(());
