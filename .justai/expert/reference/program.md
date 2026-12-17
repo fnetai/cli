@@ -111,11 +111,15 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
   input. Non-object JSON (arrays, primitives) and invalid JSON fail with `Error: ...` and exit
   `1`, unless `--help` or `--version` is also passed (which always win and exit `0`). Inputs
   are deep-merged at every nesting depth in precedence order `fargs` config < `--json` <
-  individual CLI flags (for example, `--json '{"opts":{"a":1,"b":2}}' --opts.a 5` produces
+  individual CLI flags, with nested objects merged and arrays replaced rather than concatenated
+  (for example, `--json '{"opts":{"a":1,"b":2}}' --opts.a 5` produces
   `{ opts: { a: 5, b: 2 } }`). The flag is skipped at build time — leaving `--json` untouched —
   on the deprecated `node` runtime, when the project declares an `input:` property or an
   entry-flow `param` named `json`, or when the project declares neither an `input:` schema nor
-  entry-flow `params:` (so a Core or flow reading undeclared `json` keeps working).
+  entry-flow `params:` (so a Core or flow reading undeclared `json` keeps working). Note that a
+  project that declares `input:` without a `json` property, whose Core reads an undeclared
+  `args.json`, now gets `--json` treated as JSON input; declaring `json` in `input:` keeps the
+  old behavior.
 - A flag is read by the type the schema gives it (`@fnet/args` 0.1.35, at a project's next
   build). A boolean is `--flag`, `--no-flag`, `--flag false` or `--flag=true`. A string keeps
   digits as text (`--port 8080` is `"8080"`). A nested property is named with dots
