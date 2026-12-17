@@ -38,7 +38,8 @@ if (cliMode === 'mcp') {
 
   if (transportType === 'http') {
     const port = Number([args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false));
-    const host = String(args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %} || '0.0.0.0');
+    const configuredHost = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %};
+    const host = String(configuredHost || '0.0.0.0');
     const basePath = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
     const mcpEndpoint = `/${basePath}`;
     const verbose = !!(args['cli-verbose'] || args.cli_verbose);
@@ -158,6 +159,7 @@ if (cliMode === 'mcp') {
     console.log(`WebSocket endpoint: ws://${host}:${boundPort}${wsEndpoint}`);
     {% endif %}
     console.log(`Listening on ${host}:${boundPort}`);
+    if (!configuredHost) console.error('listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict');
     return;
   }
 

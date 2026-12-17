@@ -10,8 +10,10 @@ features:
 {% elif runtime === 'bun' %}
 features:
   s::runtime.type: bun
+  s::cli.host: 127.0.0.1
 {% elif runtime === 'rust' %}
 features:
   s::runtime.type: rust
   s::runtime.validate_input: true
+  s::cli.host: 127.0.0.1
 {% endif %}

@@ -1697,6 +1697,9 @@ async fn run_http_server(host: Option<&str>, port: u16) {
     };
     let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     write_server_log_line(&format!("HTTP server started on port {bound_port} (native http)"));
+    if host.is_none() {
+        eprintln!("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+    }
 
     loop {
         match listener.accept().await {
@@ -1910,6 +1913,9 @@ async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
         ));
     } else {
         write_server_log_line("Signature verification: disabled (no secret provided)");
+    }
+    if host.is_none() {
+        eprintln!("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
     }
 
     let cfg = std::sync::Arc::new(cfg);
@@ -2416,6 +2422,9 @@ async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) 
     write_server_log_line(&format!("WebSocket server started on port {bound_port}"));
     if heartbeat_ms > 0 {
         write_server_log_line(&format!("Heartbeat interval: {heartbeat_ms}ms"));
+    }
+    if host.is_none() {
+        eprintln!("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
     }
 
     loop {
@@ -4501,6 +4510,9 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
     write_server_log_line(&format!("WebSocket endpoint: ws://{url_host}:{bound_port}{MCP_WS_PATH}"));
 {%- endif %}
     write_server_log_line(&format!("Listening on {raw_display_host}:{bound_port}"));
+    if host.is_none() {
+        eprintln!("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+    }
 
     let state = std::sync::Arc::new(McpHttpState {
         mcp_service,

@@ -139,6 +139,7 @@ if (cliMode === 'webhook') {
     } else {
       console.log(`Signature verification: disabled (no secret provided)`);
     }
+    if (!host) console.error('listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict');
   });
   
   return;

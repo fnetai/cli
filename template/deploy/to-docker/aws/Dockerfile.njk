@@ -111,4 +111,4 @@ RUN npm install --omit=dev --force
 
 EXPOSE 8080
 
-CMD ["npm", "run", "cli" ]
+CMD ["npm", "run", "cli", "--", "--cli-host", "0.0.0.0"]
