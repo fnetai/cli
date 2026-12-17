@@ -13,6 +13,7 @@
     "build": "bun run build.js",
     "build:dev": "DEVELOPMENT=1 bun run build.js",
     "watch": "DEVELOPMENT=1 bun run build.js --watch",
+    "test:fast": "bun scripts/matrix/generate-doc.mjs --check && bun test test --path-ignore-patterns 'test/rust-*.test.js' --path-ignore-patterns 'test/python-*.test.js' --path-ignore-patterns 'test/pypi-*.test.js' --path-ignore-patterns 'test/default-loopback-host.test.js'",
     "deploy": "bun publish --access public",
     "postinstall": "node scripts/postinstall.js"
   },

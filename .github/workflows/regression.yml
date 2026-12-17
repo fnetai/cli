@@ -1,26 +1,179 @@
-# The regression of the CLI: every example of fnet-reference is played with the CLI of the
-# pull request, and the code it generates for each is compared with what main generates.
-# A play that differs from what it says it does fails its group; a difference in generated
-# code does not fail, it is written into the summary of the run, so that a reviewer sees what
-# a change of the compiler changes in every example.
+# Tiered CI for the Flownet CLI (RT1–RT4, RT12):
+# - One required check: `ci` (runs `if: always()`).
+# - On `pull_request`: fast tier (~1–2 min): fast unit tests, matrix doc `--check`,
+#   compare-generated-rust, compare-generated-python. Docs-only PRs skip heavy jobs and pass `ci` in seconds.
+# - On `merge_group`, `push` to `main`, `schedule`, and `workflow_dispatch`: full tier including
+#   all 5 play groups, Bun `generated code against main`, `node packages against main`,
+#   `fnode-reference`, live `runtime x feature matrix`, Rust e2e, Python e2e, `install-no-node`,
+#   and the cross-platform `fbin` lifecycle (including the macOS lane).
+# - Failures on `main` (`push`, `schedule`, `workflow_dispatch`) open or update a `main-red` issue.
 name: regression
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
+  schedule:
+    # Nightly full-tier check of `main` (02:00 UTC, ahead of nightly-next at 03:00 UTC).
+    - cron: '0 2 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: regression-${{ github.ref }}
-  cancel-in-progress: true
+  group: regression-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tier: ${{ steps.plan.outputs.tier }}
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+      run_fast: ${{ steps.plan.outputs.run_fast }}
+      run_full: ${{ steps.plan.outputs.run_full }}
+      base_sha: ${{ steps.plan.outputs.base_sha }}
+      has_base_sha: ${{ steps.plan.outputs.has_base_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Compute CI tier and changed-path filter
+        id: plan
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: bun scripts/ci/tier.mjs plan
+
+  # ---------------------------------------------------------------------------
+  # Fast tier (pull_request non-docs + merge_group / push / schedule / dispatch)
+  # ---------------------------------------------------------------------------
+
+  unit:
+    # Fast unit and Bun-only tests (no cargo/conda builds); keeps the check name `unit tests`.
+    name: unit tests
+    needs: plan
+    if: needs.plan.outputs.run_fast == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+      - name: Run fast unit tests
+        run: |
+          bun test test \
+            --path-ignore-patterns 'test/rust-*.test.js' \
+            --path-ignore-patterns 'test/python-*.test.js' \
+            --path-ignore-patterns 'test/pypi-*.test.js' \
+            --path-ignore-patterns 'test/default-loopback-host.test.js'
+
+  matrix-doc:
+    name: matrix doc check
+    needs: plan
+    if: needs.plan.outputs.run_fast == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+      - name: Verify matrix doc is in sync
+        run: bun scripts/matrix/generate-doc.mjs --check
+
+  compare-generated-rust:
+    name: compare-generated-rust
+    needs: plan
+    if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      summary: ${{ steps.compare.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pr
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.base_sha }}
+          path: base
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+        working-directory: pr
+      - run: bun install --ignore-scripts
+        working-directory: base
+      - name: Compare generated Rust files
+        id: compare
+        run: |
+          OUT=$(bash pr/.github/scripts/compare-generated-rust.sh base pr)
+          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Rust reference tags' || echo 'Rust compare complete')
+          if printf '%s\n' "$OUT" | grep -q 'No generated file differs.'; then
+            echo "summary=${COUNT} No generated file differs." >> "$GITHUB_OUTPUT"
+          else
+            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
+            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-rust summary)." >> "$GITHUB_OUTPUT"
+          fi
+
+  compare-generated-python:
+    name: compare-generated-python
+    needs: plan
+    if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      summary: ${{ steps.compare.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pr
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.base_sha }}
+          path: base
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+        working-directory: pr
+      - run: bun install --ignore-scripts
+        working-directory: base
+      - name: Compare generated Python files
+        id: compare
+        run: |
+          OUT=$(bash pr/.github/scripts/compare-generated-python.sh base pr)
+          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Python reference tags' || echo 'Python compare complete')
+          if printf '%s\n' "$OUT" | grep -q 'No generated file differs.'; then
+            echo "summary=${COUNT} No generated file differs." >> "$GITHUB_OUTPUT"
+          else
+            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
+            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-python summary)." >> "$GITHUB_OUTPUT"
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Full tier (merge_group, push to main, nightly schedule, workflow_dispatch)
+  # ---------------------------------------------------------------------------
+
   play:
     name: play ${{ matrix.group }}
+    needs: plan
+    if: needs.plan.outputs.run_full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -57,7 +210,8 @@ jobs:
 
   generated:
     name: generated code against main
-    if: github.event_name == 'pull_request'
+    needs: plan
+    if: needs.plan.outputs.run_full == 'true' && needs.plan.outputs.has_base_sha == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -66,7 +220,7 @@ jobs:
           path: pr
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ needs.plan.outputs.base_sha }}
           path: base
       - uses: oven-sh/setup-bun@v2
         with:
@@ -80,8 +234,39 @@ jobs:
         working-directory: base
       - run: bash pr/.github/scripts/compare-generated.sh base pr >> "$GITHUB_STEP_SUMMARY"
 
+  generated-node:
+    # Node projects (fnode) of both runtimes: real node packages of fnetai, pinned to a commit,
+    # are built with both CLIs and compared (.github/scripts/compare-generated-packages.sh).
+    # Rust and Python byte-identity proofs run in the fast tier above.
+    name: node packages against main
+    needs: plan
+    if: needs.plan.outputs.run_full == 'true' && needs.plan.outputs.has_base_sha == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pr
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.base_sha }}
+          path: base
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: bun install --ignore-scripts
+        working-directory: pr
+      - run: bun install --ignore-scripts
+        working-directory: base
+      - run: bash pr/.github/scripts/compare-generated-packages.sh base pr >> "$GITHUB_STEP_SUMMARY"
+
   fnode-reference:
     name: fnode-reference (bun, python, rust)
+    needs: plan
+    if: needs.plan.outputs.run_full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -116,6 +301,8 @@ jobs:
     # - Runs every probe across Bun, Rust, Python (via conda), and Node (deprecated, file-level)
     #   and fails if a `yes`/`partial` probe fails OR if a `no` probe unexpectedly passes.
     name: runtime x feature matrix
+    needs: plan
+    if: needs.plan.outputs.run_full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -144,60 +331,12 @@ jobs:
       - name: Verify matrix probes match reality
         run: bun scripts/matrix/run.mjs --markdown-summary | tee -a "$GITHUB_STEP_SUMMARY"
 
-  generated-node:
-    # Node projects (fnode) of both runtimes: fnet-reference holds flow projects built with bun,
-    # so real node packages of fnetai, pinned to a commit, are built with both CLIs and compared
-    # (.github/scripts/compare-generated-packages.sh). The node runtime is deprecated (#196): a
-    # change to the builder must leave its output exactly as it was.
-    name: node packages against main
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: pr
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: bun install --ignore-scripts
-        working-directory: pr
-      - run: bun install --ignore-scripts
-        working-directory: base
-      - run: bash pr/.github/scripts/compare-generated-packages.sh base pr >> "$GITHUB_STEP_SUMMARY"
-      - run: bash pr/.github/scripts/compare-generated-rust.sh base pr >> "$GITHUB_STEP_SUMMARY"
-      - run: bash pr/.github/scripts/compare-generated-python.sh base pr >> "$GITHUB_STEP_SUMMARY"
-
-  unit:
-    # Fast unit and Bun-only tests (no cargo/conda builds); keeps the required check name `unit tests`.
-    name: unit tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - run: bun install --ignore-scripts
-      - name: Run fast unit tests
-        run: |
-          bun test test \
-            --path-ignore-patterns 'test/rust-*.test.js' \
-            --path-ignore-patterns 'test/python-*.test.js' \
-            --path-ignore-patterns 'test/pypi-*.test.js' \
-            --path-ignore-patterns 'test/default-loopback-host.test.js'
-
   unit-rust:
     # Heavy Rust cargo-compiling end-to-end tests, split out from `unit tests` so cargo builds
     # run in parallel with ample headroom.
     name: unit tests (rust e2e)
+    needs: plan
+    if: needs.plan.outputs.run_full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -214,6 +353,8 @@ jobs:
     # Python and PyPI unit + conda end-to-end tests, split out from `unit tests` with conda available
     # so Phase 6 validation/server/MCP/secrets tests run live in parallel.
     name: unit tests (python e2e)
+    needs: plan
+    if: needs.plan.outputs.run_full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -242,6 +383,8 @@ jobs:
     #   2. The 5 compiled standalone binaries (`bun build --compile`) run inside debian-slim
     #      with neither `node` nor `bun`.
     name: install & binaries without node
+    needs: plan
+    if: needs.plan.outputs.run_full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -367,3 +510,86 @@ jobs:
               node --check /scripts/postinstall.js
               echo "✓ scripts/postinstall.js valid under Node 22 without Bun"
             '
+
+  fbin:
+    # Runs on main push and nightly only — never gates `ci` or `merge_group` so a self-hosted
+    # macOS lane outage cannot stall the merge queue. Failures on main still trigger `main-red`.
+    name: fbin
+    needs: plan
+    if: >-
+      needs.plan.outputs.run_full == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'schedule')
+    uses: ./.github/workflows/fbin.yml
+
+  # ---------------------------------------------------------------------------
+  # Single required aggregator check (`ci`) and main-red reporter
+  # ---------------------------------------------------------------------------
+
+  ci:
+    name: ci
+    if: always()
+    needs:
+      - plan
+      - unit
+      - matrix-doc
+      - compare-generated-rust
+      - compare-generated-python
+      - play
+      - generated
+      - generated-node
+      - fnode-reference
+      - runtime-matrix
+      - unit-rust
+      - unit-python
+      - install-no-node
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Verify required legs for planned tier
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: bun scripts/ci/tier.mjs check-ci
+
+  main-red:
+    name: main-red
+    needs: [plan, ci, fbin]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       github.event_name == 'push') &&
+      (needs.ci.result != 'success' ||
+       needs.fbin.result == 'failure' ||
+       needs.fbin.result == 'cancelled')
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Open or update main-red issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT_SOURCE: regression (${{ github.event_name }})
+          FAILURE_REASON: Full-tier main run failed (ci=${{ needs.ci.result }}, fbin=${{ needs.fbin.result }}).
+        run: bun scripts/ci/report-main-red.mjs

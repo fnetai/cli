@@ -36,7 +36,7 @@ queries:
 Flownet introduces itself.
 
 Every document here is short and answers one question, except the reference near the end. The
-examples were run with the Flownet CLI 1.66.0, in projects made with `fnode create` and
+examples were run with the Flownet CLI 1.66.0, in projects made with `fnode create` and <!-- x-release-please-version -->
 `fnet create`.
 
 ## What Flownet is
@@ -86,6 +86,7 @@ examples were run with the Flownet CLI 1.66.0, in projects made with `fnode crea
 | `what-is-fservice.md` | system services |
 | `install-the-flownet-cli.md` | Homebrew, npm, Bun |
 | `check-and-update-the-flownet-cli.md` | version and update |
+| `how-the-flownet-cli-is-released.md` | release trains (RT1–RT12): fast PR `ci`, merge queue full tier, nightly npm `next`, weekly `latest` via release-please, `main-red`, and workflow contract tests |
 
 ## A project
 
