@@ -14,9 +14,14 @@ t::python-01::entry: ./src/python/hello.py
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
   type: object
+  $defs:
+    Tag:
+      type: string
   properties:
     name:
       type: string
+    tag:
+      $ref: "#/$defs/Tag"
 t::rust-02::entry: ./src/rust/dynamic.rs
 t::rust-03::entry: ./src/rust/error.rs
 t::rust-04::entry: ./src/rust/async.rs
@@ -29,10 +34,15 @@ t::mx-bun-core::s::features.runtime.type: bun
 t::mx-bun-core::entry: ./src/bun/matrix.js
 t::mx-bun-core::input:
   type: object
+  $defs:
+    Email:
+      type: string
+      format: email
   required: [name]
   properties:
     name: { type: string }
     count: { type: integer, minimum: 1 }
+    email: { $ref: "#/$defs/Email" }
     flag: { type: boolean }
     fail: { type: boolean }
     user: { type: object }
@@ -76,13 +86,19 @@ t::mx-bun-secrets::s::features.host: true
 t::mx-bun-secrets::s::features.app: false
 
 t::mx-rust-core::s::features.runtime.type: rust
+t::mx-rust-core::s::features.runtime.validate_input: true
 t::mx-rust-core::entry: ./src/rust/matrix.rs
 t::mx-rust-core::input:
   type: object
+  $defs:
+    Email:
+      type: string
+      format: email
   required: [name]
   properties:
     name: { type: string }
     count: { type: integer, minimum: 1 }
+    email: { $ref: "#/$defs/Email" }
     flag: { type: boolean }
     fail: { type: boolean }
 t::mx-rust-core::output:
@@ -108,10 +124,15 @@ t::mx-py-core::s::features.runtime.type: python
 t::mx-py-core::entry: ./src/python/matrix.py
 t::mx-py-core::input:
   type: object
+  $defs:
+    Email:
+      type: string
+      format: email
   required: [name]
   properties:
     name: { type: string }
     count: { type: integer, minimum: 1 }
+    email: { $ref: "#/$defs/Email" }
     flag: { type: boolean }
     fail: { type: boolean }
 t::mx-py-core::output:

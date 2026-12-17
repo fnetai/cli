@@ -94,6 +94,11 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros'] });
   }
 
+  if (rust.validateInput) {
+    depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
+    depMap.set('regex', '1');
+  }
+
   // Merge user-declared dependencies from fnode.yml (supports map or array form)
   const rawDeps = atom.doc.dependencies;
   if (Array.isArray(rawDeps)) {

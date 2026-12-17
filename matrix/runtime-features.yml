@@ -15,8 +15,8 @@
 version: 2
 
 last_verified:
-  date: "2026-12-16"
-  commit: "3c95ae2"
+  date: "2026-12-17"
+  commit: "d53c131"
 
 runtimes:
   - id: bun
@@ -134,8 +134,8 @@ features:
     feature: "`input:` JSON Schema keyword validation (`required`, `minimum`, ...)"
     probe: input-schema-validation
     cells:
-      bun:    { status: yes, level: run, note: "Ajv rejects missing required fields and minimum: 1 violations" }
-      rust:   { status: no, level: run, note: "serde checks struct fields only; JSON Schema keywords like minimum: 1 pass" }
+      bun:    { status: yes, level: run, note: "Ajv (draft 2020-12 + formats) rejects required, minimum, $ref + format violations (default mode; pipeline validation is partial/later)" }
+      rust:   { status: yes, level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; ON in fnode create, opt-in via features.runtime.validate_input: true" }
       python: { status: no, level: run, note: "No input schema validation" }
       node:   { status: yes, level: file, note: "Generates Ajv src/default/validate_input.js" }
 
