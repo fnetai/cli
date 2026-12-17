@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fnetAutoCondaEnv from '@fnet/auto-conda-env';
 import fnetRender from '@fnet/render-templates-dir';
-import { mergePythonDependencies } from '../../common/python-requirements.js';
+import { filterDetectedPythonImports, mergePythonDependencies } from '../../common/python-requirements.js';
 import { computePythonCliMeta } from '../init-features/python.js';
 
 export default async function installPythonPackages(args) {
@@ -11,6 +11,7 @@ export default async function installPythonPackages(args) {
   setProgress({ message: 'Installing Python packages' });
 
   const projectDir = context.projectDir;
+  const entryFile = atom.entryPath || path.join(projectDir, 'src', 'default', 'index.py');
 
   const parserEnv = await fnetAutoCondaEnv({
     pythonVersion: "3.12",
@@ -18,19 +19,20 @@ export default async function installPythonPackages(args) {
   });
 
   const { errors, result } = await parserEnv.runBin('fnet_import_parser', [
-    "--entry_file", atom.entryPath || path.join(projectDir, 'src', 'default', 'index.py')
+    "--entry_file", entryFile
   ], { captureName: 'result' });
 
   if (errors) throw new Error(errors.format());
 
   const parsedImports = JSON.parse(result.items[0].stdout);
-  const detectedDependencies = parsedImports.required['third-party']?.map(pkg => {
-    return {
-      package: pkg.metadata?.package || pkg.path,
-      version: pkg.metadata?.version || undefined,
-      channel: pkg.metadata?.channel || undefined
+  const detectedDependencies = filterDetectedPythonImports(
+    parsedImports.required?.['third-party'] || [],
+    {
+      entryFile,
+      projectSrcDir: context.projectSrcDir,
+      workspaceSrcDir: path.join(projectDir, 'src'),
     }
-  }) || [];
+  );
 
   // console.log(detectedDependencies);
 
