@@ -214,6 +214,9 @@ export const compileBinary = async (options) => {
         dotenv: options.autoloadDotenv ?? 'bun default (on)',
         bunfig: options.autoloadBunfig ?? 'bun default (on)'
       },
+      ...(Array.isArray(options.protocols) && options.protocols.length > 0 ? { protocols: options.protocols } : {}),
+      ...(options.runtime ? { runtime: options.runtime } : {}),
+      ...(typeof options.relocatable === 'boolean' ? { relocatable: options.relocatable } : {}),
       ...(signature.signed ? { signature: signature.signed } : {})
     };
     fs.writeFileSync(`${file}.fbin.json`, `${JSON.stringify(record, null, 2)}\n`);

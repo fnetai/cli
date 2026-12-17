@@ -13,6 +13,7 @@ import { confirmReplace } from '../../fbin-cli/install-cmd.js';
 import binSystem from '../bin-system.js';
 import { buildRustBinary } from '../../builder/runtimes/rust/api/run-cargo-build.js';
 import { toCrateName } from '../../builder/runtimes/rust/api/init-features.js';
+import { compilePythonLauncher } from '../../builder/runtimes/python/api/compile-launcher.js';
 
 /**
  * @param {Object} context - the command's context (projectDir: the project's .workspace/)
@@ -51,17 +52,36 @@ export const installProject = async (context, argv) => {
       inherit: true
     });
     compiledFile = staged.file;
+  } else if (runtimeType === 'python') {
+    console.log(chalk.blue('Creating Python CLI launcher...'));
+    const staged = await compilePythonLauncher({
+      workspaceDir: projectDir,
+      binName: binaryName,
+      projectName: parsed.name || defaultName,
+      projectVersion: String(parsed['pypi::version'] || parsed.version || '0.1.0'),
+      projectDir: context.project?.projectDir,
+      entry: context.project?.entryPath,
+      cliEnabled: parsed.features?.cli?.enabled !== false,
+    });
+    compiledFile = staged.file;
   } else {
     const entry = path.join(projectDir, 'dist/cli/esm/index.js');
     if (!fs.existsSync(entry)) throw new Error(`CLI entry point not found: ${entry}`);
 
     console.log(chalk.blue('Compiling project...'));
-    const [compiled] = await compileBinary({ entry, outfile: path.join(projectDir, '.bin', binaryName), cwd: projectDir, inherit: true });
+    const [compiled] = await compileBinary({
+      entry,
+      outfile: path.join(projectDir, '.bin', binaryName),
+      cwd: projectDir,
+      inherit: true,
+      protocols: ['call/1'],
+      runtime: 'bun',
+    });
     compiledFile = compiled.file;
   }
   console.log(chalk.green(`Binary compiled successfully: ${compiledFile}`));
 
-  if (!(await confirmReplace(binaryName, argv))) {
+  if (!(await confirmReplace(binaryName, argv, compiledFile))) {
     console.log(chalk.yellow('Installation cancelled.'));
     return null;
   }

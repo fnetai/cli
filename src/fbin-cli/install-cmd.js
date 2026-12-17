@@ -44,9 +44,17 @@ export const builder = {
 };
 
 /** Asks before replacing an installed binary, unless told not to. */
-export const confirmReplace = async (name, { force, yes }) => {
+export const confirmReplace = async (name, { force, yes }, sourcePath = '') => {
   let binaryName = name;
-  if (process.platform === 'win32' && !binaryName.toLowerCase().endsWith('.exe')) binaryName += '.exe';
+  if (process.platform === 'win32') {
+    const lower = binaryName.toLowerCase();
+    const srcIsCmd = typeof sourcePath === 'string' && sourcePath.toLowerCase().endsWith('.cmd');
+    if (srcIsCmd) {
+      if (!lower.endsWith('.cmd')) binaryName += '.cmd';
+    } else if (!lower.endsWith('.exe') && !lower.endsWith('.cmd')) {
+      binaryName += '.exe';
+    }
+  }
   const target = path.join(binSystem.getBinDirectory(), binaryName);
   if (!fs.existsSync(target) || force || yes) return true;
   const { confirmOverwrite } = await fnetPrompt({
@@ -62,7 +70,7 @@ export const handler = async (argv) => {
   try {
     const sourcePath = path.resolve(process.cwd(), argv.source);
     const name = argv.name || path.basename(sourcePath);
-    if (!(await confirmReplace(name, argv))) {
+    if (!(await confirmReplace(name, argv, sourcePath))) {
       console.log(chalk.yellow('Installation cancelled.'));
       return;
     }

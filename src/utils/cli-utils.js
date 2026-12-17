@@ -367,6 +367,23 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           return;
         }
 
+        const { readPythonWorkspaceMeta, compilePythonLauncher } = await import('../builder/runtimes/python/api/compile-launcher.js');
+        const pyMeta = readPythonWorkspaceMeta(projectDir);
+        if (pyMeta) {
+          console.log(chalk.blue('Creating Python CLI launcher...'));
+          const staged = await compilePythonLauncher({
+            workspaceDir: projectDir,
+            binName: pyMeta.binName,
+            projectName: pyMeta.projectName,
+            projectVersion: pyMeta.projectVersion,
+            projectDir: pyMeta.projectDir,
+            entry: pyMeta.entry || context.project?.entryPath,
+            cliEnabled: pyMeta.cliEnabled,
+          });
+          console.log(chalk.green(`Python launcher ready: ${path.relative(projectDir, staged.file)}`));
+          return;
+        }
+
         const env = { ...process.env };
         env.NODE_PATH = path.join(projectDir, 'node_modules');
         env.NODE_PRESERVE_SYMLINKS = 1;
