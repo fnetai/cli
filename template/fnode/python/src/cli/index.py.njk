@@ -621,7 +621,7 @@ async def _call_core_with_secrets_async(kwargs):
             call_kwargs["context"] = ctx
         if inspect.iscoroutinefunction(default):
             return await default(**call_kwargs)
-        result = await asyncio.to_thread(default, **call_kwargs)
+        result = await asyncio.to_thread(_call_sync_contained, default, call_kwargs)
         if inspect.isawaitable(result):
             result = await result
         return result
@@ -1082,7 +1082,7 @@ def _run_pipeline(pipeline_mode, pipeline_format):
             except BaseException as err:
                 if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
                     raise
-                msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+                msg = err.message if isinstance(err, FlowError) else str(err)
 {%- if _secretsEnabled %}
                 msg = _redact_secret(msg)
 {%- endif %}
@@ -1093,24 +1093,29 @@ def _run_pipeline(pipeline_mode, pipeline_format):
 
     raw_all = sys.stdin.buffer.read()
     input_data = raw_all.decode("utf-8", errors="replace")
-    try:
-        if pipeline_format == "json":
+    if pipeline_format == "json":
+        try:
             parsed = json.loads(input_data)
             if not isinstance(parsed, dict):
                 raise ValueError("expected a JSON object")
+        except Exception as err:
+            msg = err.message if isinstance(err, FlowError) else str(err)
+            sys.stderr.write(f"Error processing input: {msg}\n")
+            sys.exit(1)
 {%- if _validateInput %}
-            val_err = _validate_input_value(parsed)
-            if val_err is not None:
-                sys.stderr.write(f"Error processing input: {val_err}\n")
-                sys.exit(1)
+        val_err = _validate_input_value(parsed)
+        if val_err is not None:
+            sys.stderr.write(f"Error processing input: {val_err}\n")
+            sys.exit(1)
 {%- endif %}
-        else:
-            parsed = {"data": input_data}
+    else:
+        parsed = {"data": input_data}
+    try:
         result = _invoke_core(parsed)
     except BaseException as err:
         if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
             raise
-        msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+        msg = err.message if isinstance(err, FlowError) else str(err)
 {%- if _secretsEnabled %}
         msg = _redact_secret(msg)
 {%- endif %}
@@ -1316,13 +1321,28 @@ def _bind_explicit_host_socket(host, port):
     raise last_err or OSError(f"Cannot resolve host: {host}")
 
 
+class _ContainedBaseError(Exception):
+    """Wrap BaseException subclasses (such as GeneratorExit) across worker threads."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        super().__init__(str(inner))
+
+
+def _call_sync_contained(fn, kwargs):
+    try:
+        return fn(**kwargs)
+    except GeneratorExit as err:
+        raise _ContainedBaseError(err) from None
+
+
 async def _invoke_server_core(payload):
 {%- if _secretsEnabled %}
     return await _call_core_with_secrets_async(payload)
 {%- else %}
     if inspect.iscoroutinefunction(default):
         return await default(**payload)
-    result = await asyncio.to_thread(default, **payload)
+    result = await asyncio.to_thread(_call_sync_contained, default, payload)
     if inspect.isawaitable(result):
         result = await result
     return result
@@ -1540,7 +1560,9 @@ async def _handle_http_request(method, target, req_headers, raw_body):
     except BaseException as err:
         if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
             raise
-        msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+        if isinstance(err, _ContainedBaseError):
+            err = err.inner
+        msg = err.message if isinstance(err, FlowError) else str(err)
 {%- if _secretsEnabled %}
         msg = _redact_secret(msg)
 {%- endif %}
@@ -1631,7 +1653,9 @@ def _run_webhook_server(argv):
         except BaseException as err:
             if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
                 raise
-            msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+            if isinstance(err, _ContainedBaseError):
+                err = err.inner
+            msg = err.message if isinstance(err, FlowError) else str(err)
 {%- if _secretsEnabled %}
             msg = _redact_secret(msg)
 {%- endif %}
@@ -1741,7 +1765,9 @@ async def _handle_ws_message(ws, raw_msg):
     except BaseException as err:
         if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
             raise
-        msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+        if isinstance(err, _ContainedBaseError):
+            err = err.inner
+        msg = err.message if isinstance(err, FlowError) else str(err)
 {%- if _secretsEnabled %}
         msg = _redact_secret(msg)
 {%- endif %}
@@ -3935,7 +3961,9 @@ async def _serve_mcp_http(host, port, verbose):
                         except BaseException as err:
                             if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
                                 raise
-                            msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+                            if isinstance(err, _ContainedBaseError):
+                                err = err.inner
+                            msg = err.message if isinstance(err, FlowError) else str(err)
 {%- if _secretsEnabled %}
                             msg = _redact_secret(msg)
 {%- endif %}

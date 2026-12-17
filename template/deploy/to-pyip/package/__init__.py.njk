@@ -1,5 +1,3 @@
-from {{params.package_name}}.lib import default
-from {{params.package_name}}.cli import main
 from {{params.package_name}}._flownet import FlowError
 {%- if pythonCli and pythonCli.outputSchemaJson %}
 from {{params.package_name}}._flownet import OUTPUT_SCHEMA_JSON, output_schema
@@ -7,6 +5,8 @@ from {{params.package_name}}._flownet import OUTPUT_SCHEMA_JSON, output_schema
 {%- if pythonCli and pythonCli.secretsEnabled %}
 from {{params.package_name}}._flownet import SECRETS, SECRETS_SAID, Context, secret, redact
 {%- endif %}
+from {{params.package_name}}.lib import default
+from {{params.package_name}}.cli import main
 
 __all__ = [
     "default",

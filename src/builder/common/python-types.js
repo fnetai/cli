@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const PY_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -64,7 +66,19 @@ target = None
 for node in tree.body:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "default":
         target = node
-if target is None:
+    elif isinstance(node, ast.Assign):
+        for t in node.targets:
+            if isinstance(t, ast.Name) and t.id == "default":
+                target = None
+    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "default":
+        target = None
+    elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        for alias in node.names:
+            if (alias.asname or alias.name.split(".")[0]) == "default":
+                target = None
+    elif isinstance(node, ast.ClassDef) and node.name == "default":
+        target = None
+if target is None or target.decorator_list:
     print("null")
     sys.exit(0)
 a = target.args
@@ -93,22 +107,28 @@ export function inspectPythonCoreSignature(coreFilePath) {
   } catch {
     return null;
   }
-  for (const pyBin of ['python3', 'python']) {
-    const res = spawnSync(pyBin, ['-c', AST_INSPECT_SCRIPT], {
-      input: src,
-      encoding: 'utf8',
-      timeout: 5000,
-    });
-    if (res.error) continue;
-    if (res.status !== 0) return null;
-    try {
-      const parsed = JSON.parse((res.stdout || '').trim());
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-      return null;
+  const safeCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-pyast-'));
+  try {
+    for (const pyBin of ['python3', 'python']) {
+      const res = spawnSync(pyBin, ['-I', '-c', AST_INSPECT_SCRIPT], {
+        input: src,
+        encoding: 'utf8',
+        timeout: 5000,
+        cwd: safeCwd,
+      });
+      if (res.error) continue;
+      if (res.status !== 0) return null;
+      try {
+        const parsed = JSON.parse((res.stdout || '').trim());
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch {
+        return null;
+      }
     }
+    return null;
+  } finally {
+    fs.rmSync(safeCwd, { recursive: true, force: true });
   }
-  return null;
 }
 
 function buildParamsFromCoreSig(sig, inputSchema, secretsEnabled) {

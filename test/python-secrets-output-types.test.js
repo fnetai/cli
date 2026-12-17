@@ -234,13 +234,39 @@ features:
     }
     assertCompilesPython(posPyi);
 
-    // L1 fallback: non-def `default = impl` falls back to `(*args: Any, **kwargs: Any)`
+    // L1 fallback: non-def `default = impl`, decorated `@deco def default`, and reassigned `default` all fall back to `(*args: Any, **kwargs: Any)` (N6)
     const aliasCore = makeTempDir('fnet-py-p65-stub-alias-', {
       'index.py': 'default = lambda x: x\n',
+      'decorated.py': '@deco\ndef default(prefix, name, count=1):\n    return name\n',
+      'reassigned.py': 'def default(a, b):\n    return a\ndefault = wrap(default)\n',
     });
-    const aliasPyi = generatePythonStub({ coreFilePath: path.join(aliasCore, 'index.py') });
-    expect(aliasPyi).toContain('def default(*args: Any, **kwargs: Any) -> Any: ...');
-    assertCompilesPython(aliasPyi);
+    for (const fname of ['index.py', 'decorated.py', 'reassigned.py']) {
+      const pyi = generatePythonStub({ coreFilePath: path.join(aliasCore, fname) });
+      expect(pyi).toContain('def default(*args: Any, **kwargs: Any) -> Any: ...');
+      assertCompilesPython(pyi);
+    }
+
+    // N4: hostile json.py in cwd and PYTHONPATH must NEVER be executed by inspectPythonCoreSignature
+    const hostileDir = makeTempDir('fnet-py-p65-hostile-', {
+      'json.py': 'open("pwned.txt", "w").write("pwned")\nraise RuntimeError("shadowed json")\n',
+      'core.py': 'def default(query, limit=10):\n    return query\n',
+    });
+    const prevCwd = process.cwd();
+    const prevPyPath = process.env.PYTHONPATH;
+    try {
+      process.chdir(hostileDir);
+      process.env.PYTHONPATH = hostileDir;
+      const safePyi = generatePythonStub({ coreFilePath: path.join(hostileDir, 'core.py') });
+      expect(fs.existsSync(path.join(hostileDir, 'pwned.txt'))).toBe(false);
+      if (PYTHON_BIN) {
+        expect(safePyi).toContain('def default(query: Any, limit: Any = ...) -> Any: ...');
+      }
+      assertCompilesPython(safePyi);
+    } finally {
+      process.chdir(prevCwd);
+      if (prevPyPath === undefined) delete process.env.PYTHONPATH;
+      else process.env.PYTHONPATH = prevPyPath;
+    }
 
     // L2: input property named `kwargs` and Core with `def default(kwargs="x")` or `def default(**kwargs)`
     // NEVER produces duplicate `kwargs` parameter and passes Python compile()!
@@ -466,6 +492,11 @@ def default(mode="read", which="payment_key", context=None):
     if mode == "sysexit_secret":
         k1 = context.secret("payment_key")
         raise SystemExit(f"bye {k1}")
+    if mode == "genexit_secret":
+        k1 = context.secret("payment_key")
+        raise GeneratorExit(f"genexit {k1}")
+    if mode == "empty_err":
+        raise ValueError()
     if mode == "url_encoded_not_redacted":
         k1 = context.secret("payment_key")
         enc = urllib.parse.quote(k1, safe="")
@@ -1137,7 +1168,26 @@ print(json.dumps(out))
       expect(sysBody.error).toBe('bye [secret payment_key]');
       expect(JSON.stringify(sysBody)).not.toContain('sk-http-sys-99');
 
-      // Server is STILL alive AND blocks {"context": "hijack"}
+      // Server is STILL alive, contains GeneratorExit as 500 with redaction (N5),
+      // preserves empty ValueError() as {"error":""} (N2), AND blocks {"context": "hijack"} (M3)
+      const rHttpGenExit = await fetch(`http://127.0.0.1:${port}/sec-py-sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'genexit_secret' }),
+      });
+      expect(rHttpGenExit.status).toBe(500);
+      const genBody = await rHttpGenExit.json();
+      expect(genBody.error).toBe('genexit [secret payment_key]');
+      expect(JSON.stringify(genBody)).not.toContain('sk-http-sys-99');
+
+      const rHttpEmpty = await fetch(`http://127.0.0.1:${port}/sec-py-sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'empty_err' }),
+      });
+      expect(rHttpEmpty.status).toBe(500);
+      expect(await rHttpEmpty.json()).toEqual({ error: '' });
+
       const rHttpHijack = await fetch(`http://127.0.0.1:${port}/sec-py-sync`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1149,6 +1199,104 @@ print(json.dumps(out))
       httpChild.kill('SIGTERM');
       await new Promise((r) => httpChild.once('exit', r));
     }
+
+    // N2: empty ValueError() in pipeline lines stays "Error processing line: " (not "ValueError")
+    const rPipeEmpty = runPyCli(syncDir, ['--cli-mode', 'pipeline'], {
+      cwd: iso,
+      env: { HOME: iso },
+      input: JSON.stringify({ mode: 'empty_err' }) + '\n',
+    });
+    expect(rPipeEmpty.status).toBe(0);
+    expect(rPipeEmpty.stderr).toBe('Error processing line: \n');
+
+    // N3: pipeline full mode validation failure prints ONLY the validation error (no extra "Error processing input: 1")
+    const rPipeFullVal = runPyCli(syncDir, ['--cli-mode', 'pipeline', '--pipeline-mode', 'full'], {
+      cwd: iso,
+      env: { HOME: iso },
+      input: JSON.stringify({ mode: 123 }),
+    });
+    expect(rPipeFullVal.status).toBe(1);
+    expect(rPipeFullVal.stderr).toContain('Error processing input: Validation Errors:');
+    expect(rPipeFullVal.stderr).not.toContain('Error processing input: 1');
+
+    // N1: two Flownet PyPI packages in one process keep separate ContextVars while sharing read registry & lock
+    const wsA = makeTempDir('fnet-py-p65-pkga-', {
+      'src/default/index.py': `from pkg_a import secret
+import pkg_b
+def default(context=None):
+    a_val = context.secret("payment_key") if context else secret("payment_key")
+    b_val = pkg_b.default()
+    return {"a": a_val, "b": b_val}
+`,
+    });
+    const wsB = makeTempDir('fnet-py-p65-pkgb-', {
+      'src/default/index.py': `from pkg_b import secret
+def default():
+    return secret("b_key")
+`,
+    });
+    await deployToPypi({
+      atom: {
+        doc: {
+          name: 'pkg-a',
+          secrets: { payment_key: { description: 'A secret' } },
+          features: { runtime: { type: 'python' }, cli: false },
+        },
+      },
+      target: { name: 'pypi', type: 'pypi', enabled: true, dryRun: true, version: '0.1.0', params: { name: 'pkg_a' } },
+      projectDir: wsA,
+      dependencies: [],
+      context: { project: { projectDir: wsA } },
+      yamlTarget: { set() {} },
+    });
+    await deployToPypi({
+      atom: {
+        doc: {
+          name: 'pkg-b',
+          secrets: { b_key: { description: 'B secret' } },
+          features: { runtime: { type: 'python' }, cli: false },
+        },
+      },
+      target: { name: 'pypi', type: 'pypi', enabled: true, dryRun: true, version: '0.1.0', params: { name: 'pkg_b' } },
+      projectDir: wsB,
+      dependencies: [],
+      context: { project: { projectDir: wsB } },
+      yamlTarget: { set() {} },
+    });
+    const pyNested = `
+import sys
+# Seed an older-version shared dict without "version" or "context_vars" to verify forward-compatibility
+sys.__dict__["_fnet_secrets_state"] = {}
+import pkg_a, pkg_b
+state = sys.__dict__["_fnet_secrets_state"]
+assert state.get("version") == 1, state
+assert pkg_a._flownet._CURRENT_CONTEXT is not pkg_b._flownet._CURRENT_CONTEXT
+
+ctx_a = pkg_a.Context()
+tok = pkg_a._flownet._CURRENT_CONTEXT.set(ctx_a)
+try:
+    res = pkg_a.default(context=ctx_a)
+finally:
+    pkg_a._flownet._CURRENT_CONTEXT.reset(tok)
+assert res == {"a": "sec-from-pkg-a-111", "b": "sec-from-pkg-b-222"}, res
+# Cross-package redaction works BOTH ways!
+assert pkg_a.redact("leak sec-from-pkg-b-222") == "leak [secret b_key]"
+assert pkg_b.redact("leak sec-from-pkg-a-111") == "leak [secret payment_key]"
+print("NESTED_OK")
+`;
+    const rNested = runBin(pyExeFor(syncDir), ['-c', pyNested], {
+      cwd: iso,
+      env: {
+        HOME: iso,
+        PYTHONPATH: `${path.join(wsA, '.out', 'pkg_a')}${path.delimiter}${path.join(wsB, '.out', 'pkg_b')}`,
+        PAYMENT_KEY: 'sec-from-pkg-a-111',
+        B_KEY: 'sec-from-pkg-b-222',
+      },
+    });
+    if (rNested.status !== 0) {
+      throw new Error(`N1 nested packages test failed:\n${rNested.stdout}\n${rNested.stderr}`);
+    }
+    expect(rNested.stdout.trim()).toBe('NESTED_OK');
 
     // <4 UTF-16 code units ("😀a" = 3) NOT redacted; 4 UTF-16 code units ("😀😀" = 4) IS redacted
     const rShort = runPyCli(syncDir, ['--mode', 'read_both_and_fail'], {

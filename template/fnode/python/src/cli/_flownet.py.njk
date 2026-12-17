@@ -2,6 +2,7 @@
 {%- set _pyCli = pythonCli or (atom.pythonCli if atom else {}) or {} -%}
 {%- set _outputSchemaJson = _pyCli.outputSchemaJson -%}
 {%- set _secretsEnabled = _pyCli.secretsEnabled === true -%}
+{%- set _secretsProjectKey = packageName or cliName or (atom.doc.name if atom and atom.doc else '') or 'fnode' -%}
 {%- if _outputSchemaJson or _secretsEnabled %}
 {%- if _secretsEnabled %}
 import contextvars
@@ -77,17 +78,15 @@ _MAX_SECRET_YAML_ALIASES = 1_024
 _MAX_SECRET_YAML_ALIAS_EXPANDED = 10_000
 _MAX_SECRET_YAML_MERGE_STEPS = 4_096
 
-_FNET_SECRETS_STATE = sys.__dict__.setdefault(
-    "_fnet_secrets_state",
-    {
-        "lock": threading.Lock(),
-        "registry": {},
-        "context_var": contextvars.ContextVar("flownet_secret_context", default=None),
-    },
+_PROJECT_KEY = {{ _secretsProjectKey | dump | safe }}
+_FNET_SECRETS_STATE = sys.__dict__.setdefault("_fnet_secrets_state", {})
+_FNET_SECRETS_STATE.setdefault("version", 1)
+_EVER_READ_LOCK = _FNET_SECRETS_STATE.setdefault("lock", threading.Lock())
+_EVER_READ_SECRETS = _FNET_SECRETS_STATE.setdefault("registry", {})
+_CURRENT_CONTEXT = _FNET_SECRETS_STATE.setdefault("context_vars", {}).setdefault(
+    _PROJECT_KEY,
+    contextvars.ContextVar(f"flownet_secret_context:{_PROJECT_KEY}", default=None),
 )
-_EVER_READ_LOCK = _FNET_SECRETS_STATE["lock"]
-_EVER_READ_SECRETS = _FNET_SECRETS_STATE["registry"]
-_CURRENT_CONTEXT = _FNET_SECRETS_STATE["context_var"]
 
 _NODE_NULL = 0
 _NODE_TEXT = 1
