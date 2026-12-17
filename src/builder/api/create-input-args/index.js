@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import nunjucks from "nunjucks";
 import Ajv from 'ajv/dist/2020.js';
+import { _ } from 'ajv/dist/compile/codegen/index.js';
 import standaloneCode from 'ajv/dist/standalone/index.js';
 import addFormats from 'ajv-formats';
 import { renderTemplate } from '../../common/render-template.js';
@@ -98,14 +99,18 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
       esm: true,
       lines: true,
       optimize: false,
-      source: true
+      source: true,
+      formats: _`__ajvFormats`,
     },
   });
 
   addFormats(ajv);
   const validate = ajv.compile(schema);
   const validateCode = standaloneCode(ajv, validate);
-  const modifiedValidateCode = validateCode + '\nexport { schema31 as schema };';
+  const formatsImport = validateCode.includes('__ajvFormats')
+    ? `import * as __ajvFormatsMod from 'ajv-formats/dist/formats.js';\nconst __ajvFormats = __ajvFormatsMod.fullFormats || __ajvFormatsMod.default?.fullFormats;\n`
+    : '';
+  const modifiedValidateCode = formatsImport + validateCode + '\nexport { schema31 as schema };';
 
   fs.writeFileSync(path.resolve(projectDir, `src/default/validate_input.js`), modifiedValidateCode, 'utf8');
 }

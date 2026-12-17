@@ -282,11 +282,17 @@ export const PROBES = {
     const rMissing = runCmd('fnode', ['cli', '--count', '2']);
     const rMin = runCmd('fnode', ['cli', '--name', 'Ada', '--count', '0', '--stdout-format', 'json']);
     const rRefFormatBad = runCmd('fnode', ['cli', '--name', 'Ada', '--email', 'not-an-email', '--stdout-format', 'json']);
-    const rRefFormatOk = runCmd('fnode', ['cli', '--name', 'Ada', '--count', '2', '--email', 'ada@example.com', '--stdout-format', 'json']);
+    const rRefFormatOk = runCmd('fnode', ['cli', '--name', 'Ada', '--count', '2', '--email', 'ada@example.com', '--date', '2025-05-01', '--uri', 'https://example.com', '--stdout-format', 'json']);
+    const rBadDate = runCmd('fnode', ['cli', '--name', 'Ada', '--date', 'not-a-date']);
+    const rBadUri = runCmd('fnode', ['cli', '--name', 'Ada', '--uri', 'not-a-uri']);
     assert(rMissing.status !== 0 && rMin.status !== 0, `expected missing-required (${rMissing.status}) and minimum:1 (${rMin.status}) to fail`);
     assert(rRefFormatBad.status !== 0, `expected $ref + format:email violation to fail (got status=${rRefFormatBad.status})`);
+    assert(rBadDate.status !== 0 && rBadUri.status !== 0, `expected invalid date (${rBadDate.status}) and uri (${rBadUri.status}) to fail`);
+    const fmtErrs = `${rMin.stderr}\n${rMin.stdout}\n${rBadDate.stderr}\n${rBadUri.stderr}`;
+    assert(!/TypeError|is not a function|is not an object/i.test(fmtErrs), `format validation crashed instead of reporting schema error: ${fmtErrs}`);
     assert(`${rMin.stderr}\n${rMin.stdout}`.includes('Validation Errors:'), `expected Validation Errors: shape on stderr/stdout`);
-    assert(rRefFormatOk.status === 0 && JSON.parse(rRefFormatOk.stdout).name === 'Ada', `expected valid $ref + format:email input to succeed: ${rRefFormatOk.stderr || rRefFormatOk.stdout}`);
+    assert(`${rBadDate.stderr}\n${rBadDate.stdout}`.includes('Validation Errors:') && `${rBadUri.stderr}\n${rBadUri.stdout}`.includes('Validation Errors:'), `expected Validation Errors: for invalid date/uri`);
+    assert(rRefFormatOk.status === 0 && JSON.parse(rRefFormatOk.stdout).name === 'Ada', `expected valid $ref + format:email/date/uri input to succeed: ${rRefFormatOk.stderr || rRefFormatOk.stdout}`);
   },
 
   'output-schema': async (rt) => {
