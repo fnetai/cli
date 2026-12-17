@@ -1171,7 +1171,8 @@ fi
           args:
             - -e
             - 'process.stdout.write(JSON.stringify({ cwd: process.cwd() }) + "\\n");'
-          return: e::result?.value
+          result: out
+          return: v::out
 
     - m-timeout:
         if::e::v.mode === 'timeout':
@@ -1189,7 +1190,8 @@ fi
               const gc = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
               fs.writeFileSync('${cancelGcFile}', String(gc.pid));
               setTimeout(() => {}, 30000);
-          return: e::result?.value
+          result: out
+          return: v::out
 
 catch-win-timeout:
   steps:
@@ -1204,8 +1206,9 @@ catch-win-timeout:
               const gc = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
               fs.writeFileSync('${timeoutGcFile}', String(gc.pid));
               setTimeout(() => {}, 30000);
-          timeout: 500ms
-          return: e::result?.value
+          timeout: 1500ms
+          result: out
+          return: v::out
         except:
           return:
             caught: true
@@ -1218,14 +1221,14 @@ catch-win-timeout:
     const winEnv = { ...env, HOME: fakeHome, USERPROFILE: fakeHome };
 
     // 1. ~ expansion in cwd on Windows
-    const rCwd = spawnSync('bun', [cliEntry, '--mode', 'cwd', '--stdout-format', 'json'], {
+    const rCwd = spawnSync(process.execPath, [cliEntry, '--mode', 'cwd', '--stdout-format', 'json'], {
       cwd: dir, env: winEnv, encoding: 'utf8', timeout: 20_000,
     });
     expect({ status: rCwd.status, err: rCwd.stderr }).toMatchObject({ status: 0 });
     expect(fs.realpathSync(JSON.parse(rCwd.stdout.trim()).cwd)).toBe(fs.realpathSync(subDir));
 
     // 2. Timeout kills child + grandchild via taskkill /T /F
-    const rTo = spawnSync('bun', [cliEntry, '--mode', 'timeout', '--stdout-format', 'json'], {
+    const rTo = spawnSync(process.execPath, [cliEntry, '--mode', 'timeout', '--stdout-format', 'json'], {
       cwd: dir, env: winEnv, encoding: 'utf8', timeout: 20_000,
     });
     expect({ status: rTo.status, err: rTo.stderr }).toMatchObject({ status: 0 });
