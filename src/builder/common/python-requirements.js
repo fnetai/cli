@@ -46,7 +46,7 @@ export function formatPythonRequirement(dep) {
  * - `setupDependencies`: normalized entries for `setup.py` `install_requires` where only
  *   user-declared / feature-gated dependencies carry version specifiers and auto-detected deps stay unpinned.
  */
-export function mergePythonDependencies(rawUserDeps, detectedDeps = []) {
+export function mergePythonDependencies(rawUserDeps, detectedDeps = [], featureDeps = []) {
   const userList = Array.isArray(rawUserDeps)
     ? rawUserDeps.map(dep => (dep && typeof dep === 'object' ? { ...dep } : dep))
     : normalizePythonDependencies(rawUserDeps);
@@ -56,9 +56,21 @@ export function mergePythonDependencies(rawUserDeps, detectedDeps = []) {
 
   const pkgNameOf = (dep) => (
     typeof dep === 'string'
-      ? dep.trim().split(/[=<>!~@\s]/)[0]
-      : (typeof dep?.package === 'string' ? dep.package.trim().split(/[=<>!~@\s]/)[0] : '')
+      ? dep.trim().split(/[=<>!~@\s]/)[0].toLowerCase()
+      : (typeof dep?.package === 'string' ? dep.package.trim().split(/[=<>!~@\s]/)[0].toLowerCase() : '')
   );
+
+  // Feature-gated dependencies (e.g. jsonschema==4.26.0 when validate_input: true):
+  // pinned in both conda and setup.py unless the user already declared the same package.
+  for (const dep of featureDeps || []) {
+    const name = pkgNameOf(dep);
+    if (!name) continue;
+    if (!condaPackages.some(existing => pkgNameOf(existing) === name)) {
+      const entry = dep && typeof dep === 'object' ? { ...dep } : { package: name };
+      condaPackages.push(entry);
+      setupInput.push({ ...entry });
+    }
+  }
 
   for (const dep of detectedDeps || []) {
     const name = pkgNameOf(dep);
