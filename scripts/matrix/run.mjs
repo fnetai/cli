@@ -677,8 +677,25 @@ export const PROBES = {
     const ws = path.join(dir, '.workspace');
     if (rt === 'bun') assert(fs.existsSync(path.join(ws, 'build.js')) && !fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected native Bun flow');
     else if (rt === 'rust') assert(fs.existsSync(path.join(ws, 'Cargo.toml')), 'expected Rust flow Cargo.toml');
-    else if (rt === 'python') assert(!fs.existsSync(path.join(ws, 'rollup.config.mjs')) && fs.existsSync(path.join(ws, 'src', 'cli', 'index.py')), 'fnet silently fell back to Node/Rollup JS');
+    else if (rt === 'python') assert(!fs.existsSync(path.join(ws, 'rollup.config.mjs')) && fs.existsSync(path.join(ws, 'src', 'cli', 'index.py')), 'fnet fell back to Node/Rollup JS instead of native Python');
     else assert(fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected deprecated Rollup flow');
+  },
+
+  'fnet-unsupported-runtime-guard': async (rt) => {
+    const dir = path.join(SCRATCH, `flow-guard-${rt}-${Date.now()}`);
+    fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: flow-guard-${rt}\nfeatures:\n  runtime:\n    type: ${rt}\n  app: false\n`);
+    fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), `main:\n  steps:\n    - hi:\n        return: { ok: true }\n`);
+    const r = runCmd('fnet', ['build', '--mode', 'file'], { cwd: dir });
+    if (rt === 'rust') {
+      assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('does not support flow projects'), `expected clear rust flow refusal, got status=${r.status}: ${r.stderr || r.stdout}`);
+    } else if (rt === 'python') {
+      assert(r.status === 0, `fnet python fallback unexpectedly failed (${r.status}): ${r.stderr || r.stdout}`);
+      assert(fs.existsSync(path.join(dir, '.workspace', 'rollup.config.mjs')), 'expected backward-compatible node/rollup fallback build');
+      assert(/Warning:.*python.*deprecated/is.test(r.stderr), `expected deprecation warning on stderr, got: ${r.stderr}`);
+    } else {
+      assert(false, `unexpected runtime for fnet-unsupported-runtime-guard: ${rt}`);
+    }
   },
 
   'cross-runtime-pipeline': async (rt) => {

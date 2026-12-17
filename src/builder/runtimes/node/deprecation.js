@@ -15,3 +15,18 @@ export function warnNodeRuntimeDeprecated(kind) {
     `  \`${cli} migrate\` moves it to bun and shows what changes in the package (\`${cli} migrate --dry-run\` only shows it).\n`
   );
 }
+
+/**
+ * A flow project (fnet) with features.runtime.type: python currently falls back to the deprecated
+ * node (JavaScript/Rollup) flow builder. Shares the `said` flag and FNET_NODE_RUNTIME_QUIET with
+ * warnNodeRuntimeDeprecated so only one warning is printed (and never suggests `fnet migrate`,
+ * which refuses python).
+ */
+export function warnPythonFlowDeprecated() {
+  if (said || process.env.FNET_NODE_RUNTIME_QUIET === '1') return;
+  said = true;
+  process.stderr.write(
+    `Warning: flow projects (fnet) with features.runtime.type: python do not have a native Python flow builder yet; building with the deprecated node (JavaScript/Rollup) runtime for now.\n` +
+    `  This fallback is deprecated and may be refused in Flownet 2.0 (fnetai/cli#253). Set \`features.runtime.type: bun\` for JS flows or use \`fnode\` for Python nodes.\n`
+  );
+}

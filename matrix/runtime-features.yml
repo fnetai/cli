@@ -398,8 +398,18 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Generates native Bun flow (build.js, no rollup.config.mjs)" }
       rust:   { status: no, level: file, note: "Refused: rust runtime does not support flow projects (fnet) yet" }
-      python: { status: no, level: file, note: "Bug: silently falls back to deprecated Node/Rollup JS flow (rollup.config.mjs)" }
+      python: { status: no, level: file, note: "Deprecated fallback to Node/Rollup JS (warns on stderr; refusal is a 2.0 decision)" }
       node:   { status: yes, level: file, note: "Deprecated Rollup JS flow" }
+
+  - id: fnet-unsupported-runtime-guard
+    group: Deploy & Flows
+    feature: "Flow runtime guard (`fnet build` refuses or warns on non-JS runtime)"
+    probe: fnet-unsupported-runtime-guard
+    cells:
+      bun:    { status: n/a, note: "Native Bun flow runtime is supported" }
+      rust:   { status: yes, level: file, note: "Refuses fnet build explicitly with clear error (strict runtime isolation)" }
+      python: { status: yes, level: file, note: "Warns on stderr (deprecated fallback to Node/Rollup JS); keeps building until 2.0" }
+      node:   { status: n/a, note: "Deprecated JS flow runtime (emits node deprecation warning)" }
 
   - id: cross-runtime-pipeline
     group: Deploy & Flows
