@@ -311,6 +311,9 @@ jobs:
       - name: frun all
         working-directory: fnode-reference
         run: frun all
+      - name: "frun call-13 (cross-runtime call: bin: showcase)"
+        working-directory: fnet-reference
+        run: frun call-13
 
   runtime-matrix:
     # Verifies the permanent RUNTIME x FEATURE MATRIX (matrix/runtime-features.yml, #253):

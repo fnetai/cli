@@ -1,0 +1,21 @@
+name: ref-quote-bun
+version: "0.1.0"
+description: "Bun showcase node for call: bin: cross-runtime composition (fnet-reference/fnet/call/13.yml)"
+
+input:
+  type: object
+  required: [item, qty, unit_price]
+  properties:
+    item:
+      type: string
+    qty:
+      type: number
+    unit_price:
+      type: number
+
+features:
+  runtime:
+    type: bun
+  app: false
+  cli:
+    enabled: true

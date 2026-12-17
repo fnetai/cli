@@ -36,6 +36,8 @@ features:
   t::program-03::print_steps: false
   t::program-04::print_steps: false
   t::program-05::print_steps: false
+  # call/13: cross-runtime call: bin: showcase played as a CLI program (stdout JSON + prefixed stderr).
+  t::call-13::print_steps: false
   # program: the modes of the command line program that are switched on in the project file.
   t::program-02::s::cli.pipeline.enabled: true
   t::program-03::s::cli.http.enabled: true
@@ -163,6 +165,8 @@ t::call-09::flows: g::file://./fnet/call/09.yml
 t::call-10::flows: g::file://./fnet/call/10.yml
 t::call-11::flows: g::file://./fnet/call/11.yml
 t::call-12::flows: g::file://./fnet/call/12.yml
+# call/13: Bun flow calling Bun, Rust, and Python fbin binaries over call/1 (run via `frun call-13`).
+t::call-13::flows: g::file://./fnet/call/13.yml
 
 t::params-01::flows: g::file://./fnet/params/01.yml
 t::params-02::flows: g::file://./fnet/params/02.yml
@@ -1015,6 +1019,9 @@ commands:
   call-10: frun play --category call --index 10
   call-11: frun play --category call --index 11
   call-12: frun play --category call --index 12
+  # Cross-runtime showcase (Bun + Rust + Python): kept out of `frun all` / `frun call` because
+  # it requires Rust (cargo) and Python (conda); run directly or in the full-tier toolchain job.
+  call-13: bun ./scripts/run-call-13.mjs
 
   params-01: frun base --category params --index 01
   params-02: frun base --category params --index 02

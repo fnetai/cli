@@ -1,0 +1,19 @@
+name: ref-tax-rust
+version: "0.1.0"
+description: "Rust showcase node for call: bin: cross-runtime composition (fnet-reference/fnet/call/13.yml)"
+
+input:
+  type: object
+  required: [subtotal, region]
+  properties:
+    subtotal:
+      type: number
+    region:
+      type: string
+
+features:
+  runtime:
+    type: rust
+  cli:
+    enabled: true
+    bin: ref-tax-rust
