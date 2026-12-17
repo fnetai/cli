@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import deployToPypi from '../src/builder/deploy/pypi/index.js';
-import { generatePythonStub } from '../src/builder/common/python-types.js';
+import { generatePythonStub, inspectPythonCoreSignature } from '../src/builder/common/python-types.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
@@ -1416,4 +1416,35 @@ print("NESTED_OK")
     expect(mcpHijack.isError).toBeUndefined();
     expect(mcpHijack.structuredContent.value).toBe(s1);
   }, 120_000);
+});
+
+describe.skipIf(!PYTHON_BIN)('Phase 6.5: the stub signature is read only from one unambiguous top-level def', () => {
+  // Any other binding of `default` in module scope (inside if/try/with/for blocks, a walrus,
+  // `except ... as default`, `global default`, a second def, a decorator) falls back to
+  // (*args, **kwargs), which never rejects a call the real Core accepts.
+  const cases = {
+    plain: ['def default(name, count=1):\n    return 1\n', ['name', 'count']],
+    localInner: ['def default(a, b=1):\n    default = 2\n    return default\n', ['a', 'b']],
+    classAttr: ['def default(a):\n    pass\nclass K:\n    default = 1\n', ['a']],
+    importAliasElsewhere: ['from x import default as other\ndef default(a):\n    pass\n', ['a']],
+    ifRebind: ['def default(a, b=1):\n    pass\nif True:\n    default = wrap(default)\n', null],
+    tryImport: ['def default(a):\n    pass\ntry:\n    from x import default\nexcept ImportError:\n    pass\n', null],
+    withAs: ['def default(a):\n    pass\nwith open("f") as default:\n    pass\n', null],
+    forLoop: ['def default(a):\n    pass\nfor default in []:\n    pass\n', null],
+    walrus: ['def default(a):\n    pass\nif (default := 3):\n    pass\n', null],
+    exceptAs: ['def default(a):\n    pass\ntry:\n    pass\nexcept Exception as default:\n    pass\n', null],
+    globalInFunction: ['def default(a):\n    pass\ndef patch():\n    global default\n    default = 1\n', null],
+    twoDefs: ['def default(a):\n    pass\ndef default(b, c):\n    pass\n', null],
+    defInsideIf: ['if True:\n    def default(a):\n        pass\n', null],
+    decorated: ['@deco\ndef default(p, a):\n    pass\n', null],
+    deleted: ['def default(a):\n    pass\ndel default\n', null],
+  };
+  for (const [name, [src, expected]] of Object.entries(cases)) {
+    test(name, () => {
+      const dir = makeTempDir('fnet-py65-sig-', { 'index.py': src });
+      const sig = inspectPythonCoreSignature(path.join(dir, 'index.py'));
+      if (expected === null) expect(sig).toBeNull();
+      else expect(sig.args).toEqual(expected);
+    });
+  }
 });

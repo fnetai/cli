@@ -3252,6 +3252,8 @@ async def _serve_mcp_ws_upgraded(raw_head, reader, writer):
         except BaseException as err:
             if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
                 raise
+            if isinstance(err, _ContainedBaseError):
+                err = err.inner
             msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
 {%- if _secretsEnabled %}
             msg = _redact_secret(msg)

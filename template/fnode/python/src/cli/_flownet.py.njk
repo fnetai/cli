@@ -79,12 +79,17 @@ _MAX_SECRET_YAML_ALIAS_EXPANDED = 10_000
 _MAX_SECRET_YAML_MERGE_STEPS = 4_096
 
 _PROJECT_KEY = {{ _secretsProjectKey | dump | safe }}
+# Shared state (the read registry and the contexts) lives in sys, so every copy of this module
+# in a process (cli._flownet, a top-level _flownet, <pkg>._flownet) sees the same values.
 _FNET_SECRETS_STATE = sys.__dict__.setdefault("_fnet_secrets_state", {})
 _FNET_SECRETS_STATE.setdefault("version", 1)
 _EVER_READ_LOCK = _FNET_SECRETS_STATE.setdefault("lock", threading.Lock())
 _EVER_READ_SECRETS = _FNET_SECRETS_STATE.setdefault("registry", {})
+# The context is keyed by the project name and its declared secrets, so a workspace
+# project and an installed Flownet package that happen to share a name stay apart.
+_CONTEXT_KEY = "\x00".join((_PROJECT_KEY,) + SECRETS)
 _CURRENT_CONTEXT = _FNET_SECRETS_STATE.setdefault("context_vars", {}).setdefault(
-    _PROJECT_KEY,
+    _CONTEXT_KEY,
     contextvars.ContextVar(f"flownet_secret_context:{_PROJECT_KEY}", default=None),
 )
 

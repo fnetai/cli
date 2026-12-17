@@ -62,22 +62,48 @@ try:
 except SyntaxError:
     print("null")
     sys.exit(0)
-target = None
-for node in tree.body:
+def module_scope(stmts):
+    # Every node evaluated in module scope: descend into if/try/with/for/while/match
+    # blocks, but not into function, class or lambda bodies.
+    stack = list(stmts)
+    while stack:
+        n = stack.pop()
+        yield n
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            stack.extend(n.decorator_list)
+            stack.extend(n.args.defaults)
+            stack.extend(d for d in n.args.kw_defaults if d is not None)
+            continue
+        if isinstance(n, ast.ClassDef):
+            stack.extend(n.decorator_list)
+            stack.extend(n.bases)
+            stack.extend(k.value for k in n.keywords)
+            continue
+        if isinstance(n, ast.Lambda):
+            continue
+        stack.extend(ast.iter_child_nodes(n))
+
+defs = []
+rebound = False
+for node in module_scope(tree.body):
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "default":
-        target = node
-    elif isinstance(node, ast.Assign):
-        for t in node.targets:
-            if isinstance(t, ast.Name) and t.id == "default":
-                target = None
-    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "default":
-        target = None
-    elif isinstance(node, (ast.Import, ast.ImportFrom)):
-        for alias in node.names:
-            if (alias.asname or alias.name.split(".")[0]) == "default":
-                target = None
+        defs.append(node)
     elif isinstance(node, ast.ClassDef) and node.name == "default":
-        target = None
+        rebound = True
+    elif isinstance(node, ast.Name) and node.id == "default" and isinstance(node.ctx, (ast.Store, ast.Del)):
+        rebound = True
+    elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        if any((alias.asname or alias.name.split(".")[0]) == "default" for alias in node.names):
+            rebound = True
+    elif not isinstance(node, ast.alias) and (getattr(node, "name", None) == "default" or getattr(node, "rest", None) == "default"):
+        # except ... as default, match patterns binding default
+        rebound = True
+for node in ast.walk(tree):
+    if isinstance(node, (ast.Global, ast.Nonlocal)) and "default" in node.names:
+        rebound = True
+# Use the signature only when there is exactly one top-level def and nothing else binds
+# the name; anything else falls back to (*args, **kwargs), which never rejects a call.
+target = defs[0] if len(defs) == 1 and defs[0] in tree.body and not rebound else None
 if target is None or target.decorator_list:
     print("null")
     sys.exit(0)
