@@ -1,0 +1,43 @@
+name: Release Please
+
+# Maintains the rolling Release PR from Conventional Commit squash titles on `main`
+# (bumping package.json, CHANGELOG.md, and the two `.justai` version lines via extra-files).
+# When the Release PR is merged and release-please creates a GitHub Release + `v*` tag,
+# this workflow invokes `release-binaries.yml` via `workflow_call` (because a tag pushed
+# with `GITHUB_TOKEN` does not trigger other workflows).
+#
+# Manual `git tag vX.Y.Z && git push origin vX.Y.Z` still triggers `release-binaries.yml`
+# directly for emergency security or data-loss patches.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    name: release-please
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  release-binaries:
+    name: release-binaries
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    uses: ./.github/workflows/release-binaries.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+    secrets: inherit

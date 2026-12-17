@@ -1,0 +1,138 @@
+name: Nightly Next
+
+# Publishes a nightly prerelease (`X.Y.Z-next.YYYYMMDD`) to npm dist-tag `next` (npm only —
+# no standalone binaries and no Homebrew tap) when `main` moved and its full-tier `regression`
+# check is green. If `main` is red, opens or updates a `main-red` issue instead of publishing.
+#
+# Never runs on `pull_request` or `push`: this workflow holds `NPM_TOKEN`.
+on:
+  schedule:
+    # 03:00 UTC daily (after regression.yml's 02:00 UTC full-tier run on main).
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Publish a next prerelease even if HEAD is already tagged/published (still requires green full-tier CI)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nightly-next
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check if next is due
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      status: ${{ steps.due.outputs.status }}
+      version: ${{ steps.due.outputs.version }}
+      reason: ${{ steps.due.outputs.reason }}
+      head_sha: ${{ steps.due.outputs.head_sha }}
+      failing_run_url: ${{ steps.due.outputs.failing_run_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Evaluate nightly next eligibility
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          FORCE_PUBLISH: ${{ inputs.force == true && 'true' || 'false' }}
+        run: bun scripts/release/next-due.mjs
+
+  publish-next:
+    name: publish npm next
+    needs: check
+    if: needs.check.outputs.status == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact verified commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.head_sha }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Install dependencies (skip postinstall to keep bin/ as shims)
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Stamp prerelease version in package.json (uncommitted)
+        env:
+          NEXT_VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          bun -e '
+            const fs = require("node:fs");
+            const v = process.env.NEXT_VERSION;
+            if (!/^\d+\.\d+\.\d+-next\.\d{8}(\.\d+)?$/.test(v)) {
+              throw new Error(`Invalid next version: ${v}`);
+            }
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = v;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n", "utf8");
+          '
+
+      - name: Build project
+        run: bun run build.js
+
+      - name: Verify bin/ contains shims (not compiled binaries)
+        run: |
+          for CLI in frun fbin fservice fnode fnet; do
+            if ! head -1 "bin/$CLI" | grep -q '^#!/usr/bin/env bun'; then
+              echo "ERROR: bin/$CLI is not a JS shim"
+              exit 1
+            fi
+          done
+          echo "All bin/ files are JS shims"
+
+      - name: Setup Node.js (for npm publish)
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Publish to npm (dist-tag next)
+        run: npm publish --access public --tag next --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  main-red:
+    name: main-red
+    needs: check
+    if: needs.check.outputs.status == 'main-red'
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Open or update main-red issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ needs.check.outputs.head_sha }}
+          RUN_URL: ${{ needs.check.outputs.failing_run_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+          REPORT_SOURCE: nightly-next
+          FAILURE_REASON: ${{ needs.check.outputs.reason }}
+        run: bun scripts/ci/report-main-red.mjs

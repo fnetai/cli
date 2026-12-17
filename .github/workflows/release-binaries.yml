@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - 'v*'
+  # Called by release-please.yml after a Release PR merges and creates the GitHub Release + tag.
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish, e.g. v1.67.0'
+        required: true
+        type: string
   # Check that a published version installs, without releasing anything: only the
   # install-verify jobs run. Homebrew installs the formula the tap has now.
   workflow_dispatch:
@@ -18,9 +25,9 @@ permissions:
 
 jobs:
   build:
-    # A release starts only from a tag; release, npm-publish and update-homebrew
-    # follow build and are skipped with it.
-    if: github.event_name == 'push'
+    # A release starts from a `v*` tag push or a release-please workflow_call (`inputs.tag != ''`);
+    # release, npm-publish and update-homebrew follow build and are skipped on direct workflow_dispatch.
+    if: inputs.tag != '' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     strategy:
       matrix:
         include:
@@ -39,6 +46,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -156,8 +165,9 @@ jobs:
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: release/*
-          generate_release_notes: true
+          generate_release_notes: ${{ inputs.tag == '' }}
 
   npm-publish:
     needs: release
@@ -165,6 +175,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -200,7 +212,7 @@ jobs:
 
   install-verify-npm:
     needs: npm-publish
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.npm-publish.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.npm-publish.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -212,8 +224,15 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then V="${INPUT_VERSION#v}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "$INPUT_TAG" ]; then
+            V="${INPUT_TAG#v}"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            V="${INPUT_VERSION#v}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
           if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
           echo "version=$V" >> $GITHUB_OUTPUT
 
@@ -298,7 +317,7 @@ jobs:
 
   install-verify-bun:
     needs: npm-publish
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.npm-publish.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.npm-publish.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -310,8 +329,15 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then V="${INPUT_VERSION#v}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "$INPUT_TAG" ]; then
+            V="${INPUT_TAG#v}"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            V="${INPUT_VERSION#v}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
           if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
           echo "version=$V" >> $GITHUB_OUTPUT
 
@@ -392,7 +418,7 @@ jobs:
   install-verify-bun-no-node:
     # Proves `bun install -g @fnet/cli` works on a machine with no Node.js at all (#229).
     needs: npm-publish
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.npm-publish.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.npm-publish.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Get the version
@@ -400,8 +426,15 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then V="${INPUT_VERSION#v}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "$INPUT_TAG" ]; then
+            V="${INPUT_TAG#v}"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            V="${INPUT_VERSION#v}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
           if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
           echo "version=$V" >> $GITHUB_OUTPUT
 
@@ -470,7 +503,7 @@ jobs:
   install-verify-npm-no-bun:
     # Proves `npm install -g @fnet/cli` (via postinstall native binaries) still works without Bun (#229).
     needs: npm-publish
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.npm-publish.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.npm-publish.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Get the version
@@ -478,8 +511,15 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then V="${INPUT_VERSION#v}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "$INPUT_TAG" ]; then
+            V="${INPUT_TAG#v}"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            V="${INPUT_VERSION#v}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
           if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
           echo "version=$V" >> $GITHUB_OUTPUT
 
@@ -547,7 +587,7 @@ jobs:
 
   install-verify-brew:
     needs: update-homebrew
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.update-homebrew.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.update-homebrew.result == 'success') }}
     runs-on: macos-latest
     steps:
       - name: Get the version
@@ -555,8 +595,15 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then V="${INPUT_VERSION#v}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "$INPUT_TAG" ]; then
+            V="${INPUT_TAG#v}"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            V="${INPUT_VERSION#v}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
           if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
           echo "version=$V" >> $GITHUB_OUTPUT
 
@@ -613,7 +660,13 @@ jobs:
     steps:
       - name: Get version from tag
         id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          V="${TAG#v}"
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
+          echo "version=$V" >> $GITHUB_OUTPUT
 
       - name: Download checksums
         run: |
