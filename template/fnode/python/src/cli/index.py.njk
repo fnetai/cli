@@ -9,9 +9,12 @@
 {%- set _httpEnabled = _pyCli.httpEnabled === true -%}
 {%- set _webhookEnabled = _pyCli.webhookEnabled === true -%}
 {%- set _wsEnabled = _pyCli.wsEnabled === true -%}
+{%- set _mcpEnabled = _pyCli.mcpEnabled === true -%}
+{%- set _mcpNeedsValidation = _pyCli.mcpNeedsValidation === true -%}
+{%- set _mcpResources = atom.doc.features.mcp_project_resources or [] -%}
 {%- set _httpServerEnabled = _pyCli.httpServerEnabled === true -%}
 {%- set _anyServerEnabled = _pyCli.anyServerEnabled === true -%}
-{%- set _anyExtraMode = _pipelineEnabled or _anyServerEnabled -%}
+{%- set _anyExtraMode = _pipelineEnabled or _anyServerEnabled or _mcpEnabled -%}
 {%- set _availableModes = _pyCli.availableModes or ['default'] -%}
 {%- set _schemaFields = _pyCli.inputSchemaFields or [] -%}
 {%- set _helpLines = _pyCli.inputSchemaHelpLines or [] -%}
@@ -50,6 +53,9 @@ import asyncio
 import base64
 import binascii
 {%- endif %}
+{%- if _mcpEnabled %}
+import contextlib
+{%- endif %}
 {%- if _validateInput %}
 import copy
 {%- endif %}
@@ -58,18 +64,18 @@ import hashlib
 import hmac
 {%- endif %}
 import inspect
-{%- if _validateInput %}
+{%- if _validateInput or _mcpNeedsValidation %}
 import ipaddress
 {%- endif %}
 import json
 {%- if _wsEnabled %}
 import logging
 {%- endif %}
-{%- if _typedFlags or _validateInput or _anyServerEnabled %}
+{%- if _typedFlags or _validateInput or _anyServerEnabled or _mcpEnabled %}
 import math
 {%- endif %}
 import os
-{%- if _typedFlags or _validateInput or _anyServerEnabled %}
+{%- if _typedFlags or _validateInput or _anyServerEnabled or _mcpNeedsValidation %}
 import re
 {%- endif %}
 import signal
@@ -107,8 +113,10 @@ _STRICT_NUM_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]
 _TYPED_INT_RE = re.compile(r"^[+-]?[0-9]+$", re.ASCII)
 _TYPED_NUM_RE = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$", re.ASCII)
 {%- endif %}
+{%- if _validateInput or _mcpNeedsValidation %}
 {%- if _validateInput %}
 INPUT_SCHEMA_JSON = {{ _pyCli.inputSchemaJson | dump | safe }}
+{%- endif %}
 
 _FMT_DATE_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})$", re.ASCII)
 _FMT_TIME_RE = re.compile(r"^([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?(z|([+-])([0-9]{2})(?::?([0-9]{2}))?)?$", re.IGNORECASE | re.ASCII)
@@ -125,7 +133,9 @@ _FMT_JSON_PTR_FRAG_RE = re.compile(r"^#(?:/(?:[a-z0-9_\-.!$&'()*+,;:=@]|%[0-9a-f
 _FMT_REL_JSON_PTR_RE = re.compile(r"^(?:0|[1-9][0-9]*)(?:#|(?:/(?:[^~/]|~0|~1)*)*)$", re.ASCII)
 _FMT_URL_RE = re.compile(r"^(?:https?|ftp)://(?:\S+(?::\S*)?@)?(?:(?P<ip>(?:[1-9][0-9]?|1[0-9][0-9]|2[01][0-9]|22[0-3])(?:\.(?:1?[0-9]{1,2}|2[0-4][0-9]|25[0-5])){2}\.(?:[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-4]))|(?:(?:[a-z0-9\u00a1-\uffff]+-)*[a-z0-9\u00a1-\uffff]+)(?:\.(?:[a-z0-9\u00a1-\uffff]+-)*[a-z0-9\u00a1-\uffff]+)*\.(?:[a-z\u00a1-\uffff]{2,}))(?::[0-9]{2,5})?(?:/\S*)?$", re.IGNORECASE)
 _FMT_BYTE_RE = re.compile(r"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", re.ASCII)
+{%- if _validateInput %}
 _VALIDATOR_CACHE = None
+{%- endif %}
 
 
 def _ajv_format_date(val):
@@ -260,6 +270,7 @@ def _ajv_format_float(val):
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return True
     return math.isfinite(val)
+{%- if _validateInput %}
 
 
 def _resolve_local_ref(root, schema, depth=0):
@@ -306,6 +317,7 @@ def _apply_defaults(root, schema, value, allof_depth=0):
         if isinstance(items_schema, dict):
             for item in value:
                 _apply_defaults(root, items_schema, item, 0)
+{%- endif %}
 
 
 def _build_format_checker():
@@ -338,6 +350,7 @@ def _build_format_checker():
     checker.checks("password")(lambda v: True)
     checker.checks("binary")(lambda v: True)
     return checker
+{%- if _validateInput %}
 
 
 def _get_input_validator():
@@ -349,10 +362,12 @@ def _get_input_validator():
         validator = validator_cls(schema, format_checker=_build_format_checker())
         _VALIDATOR_CACHE = (schema, validator)
     return _VALIDATOR_CACHE
+{%- endif %}
 
 
 def _escape_json_ptr(seg):
     return str(seg).replace("~", "~0").replace("/", "~1")
+{%- if _validateInput %}
 
 
 def _resolve_schema_path(root, abs_schema_path):
@@ -489,6 +504,7 @@ def _validate_input_value(data):
         out += _format_ajv_error(err, schema)
     return out
 {%- endif %}
+{%- endif %}
 
 
 def _declared_params(fn):
@@ -555,6 +571,9 @@ def _print_help(cli_handles_version, cli_handles_json, cli_handles_stdout_format
 {%- endif %}
 {%- if _wsEnabled %}
     lines.append("  --ws-heartbeat <ms>         WebSocket heartbeat interval in ms (default: 30000, 0 disables)")
+{%- endif %}
+{%- if _mcpEnabled %}
+    lines.append("  --mcp-transport <type>      MCP transport: stdio")
 {%- endif %}
     if cli_handles_json:
         lines.append("  --json <object>             JSON input (deep-merged with CLI flags)")
@@ -825,7 +844,7 @@ def _build_legacy_epilog():
     if INPUT_SCHEMA_HELP:
         parts.append("Input:\n" + "\n".join(line.replace("%", "%%") for line in INPUT_SCHEMA_HELP))
 {%- if _anyExtraMode %}
-    parts.append("CLI options: --version, --stdout-format json|pretty, --cli-mode {{ _availableModes | reject('equalto', 'default') | join('|') }}")
+    parts.append("CLI options: --version, --stdout-format json|pretty, --cli-mode {{ _availableModes | reject('equalto', 'default') | join('|') }}{% if _mcpEnabled %}, --mcp-transport <type>{% endif %}")
 {%- else %}
     parts.append("CLI options: --version, --stdout-format json|pretty")
 {%- endif %}
@@ -1811,6 +1830,812 @@ def _run_websocket_server(argv):
     _run_server_loop(_serve_websocket(host, port, heartbeat_ms))
 {%- endif %}
 {%- endif %}
+{%- if _mcpEnabled %}
+
+
+_MCP_SERVER_NAME = {{ _pyCli.mcpServerName | dump | safe }}
+_MCP_SERVER_VERSION = {{ _pyCli.mcpServerVersion | dump | safe }}
+_MCP_TOOL_NAME = {{ _pyCli.mcpToolName | dump | safe }}
+_MCP_TOOL_TITLE = {{ (_pyCli.mcpToolTitle | dump | safe) if _pyCli.mcpToolTitle else 'None' }}
+_MCP_TOOL_DESCRIPTION = {{ _pyCli.mcpToolDescription | dump | safe }}
+_MCP_TOOL_INPUT_SCHEMA_JSON = {{ _pyCli.mcpToolInputSchemaJson | dump | safe }}
+_MCP_TOOL_HAS_INPUT_SCHEMA = {{ 'True' if _pyCli.mcpToolHasInputSchema else 'False' }}
+{%- if _pyCli.mcpToolOutputSchemaJson %}
+_MCP_TOOL_OUTPUT_SCHEMA_JSON = {{ _pyCli.mcpToolOutputSchemaJson | dump | safe }}
+{%- endif %}
+_MCP_TOOL_ANNOTATIONS_JSON = {{ (_pyCli.mcpToolAnnotationsJson | dump | safe) if _pyCli.mcpToolAnnotationsJson else 'None' }}
+_MCP_MAX_STDIO_LINE = 16 * 1024 * 1024
+_MCP_I64_MIN = -(1 << 63)
+_MCP_I64_MAX = (1 << 63) - 1
+{%- if _mcpResources.length > 0 %}
+_MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON = {{ _pyCli.mcpToolInputSchemaPrettyJson | dump | safe }}
+_MCP_PROJECT_RESOURCES = [
+{%- for r in _mcpResources %}
+    {
+        "name": {{ r.name | dump | safe }},
+        "uri": {{ r.uri | dump | safe }},
+        "title": {{ (r.metadata.title or '') | dump | safe }},
+        "description": {{ (r.metadata.description or '') | dump | safe }},
+        "mime_type": {{ (r.metadata.mimeType or 'text/plain') | dump | safe }},
+        "text": {% if r.kind === 'input' %}_MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON{% else %}{{ (r.text or '') | dump | safe }}{% endif %},
+    },
+{%- endfor %}
+]
+{%- else %}
+_MCP_PROJECT_RESOURCES = []
+{%- endif %}
+
+
+def _mcp_reject_json_constant(token):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _mcp_sanitize_json(value):
+    if isinstance(value, float):
+        return None if not math.isfinite(value) else value
+    if isinstance(value, dict):
+        return {k: _mcp_sanitize_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_mcp_sanitize_json(v) for v in value]
+    return value
+
+
+def _mcp_dumps_compact(value):
+    dumped = json.dumps(
+        _mcp_sanitize_json(value),
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+        default=str,
+    )
+    return "".join(f"\\u{ord(ch):04x}" if 0xD800 <= ord(ch) <= 0xDFFF else ch for ch in dumped)
+
+
+def _mcp_error_facts(err):
+    facts = {}
+    try:
+        name = getattr(err, "name", None)
+        if isinstance(name, str) and name and name != "Error":
+            facts["name"] = name
+        code = getattr(err, "code", None)
+        if isinstance(code, str) and code:
+            facts["code"] = code
+        elif isinstance(code, (int, float)) and not isinstance(code, bool) and math.isfinite(code):
+            facts["code"] = code
+        status = getattr(err, "status", None)
+        if isinstance(status, (int, float)) and not isinstance(status, bool) and math.isfinite(status):
+            facts["status"] = status
+    except Exception:
+        return None
+    return facts if facts else None
+
+
+def _mcp_write_stderr(text):
+    err_stream = sys.stderr
+    if err_stream is None:
+        return
+    try:
+        err_stream.write(text)
+        err_stream.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def _mcp_valid_id(val):
+    if isinstance(val, str):
+        return True
+    if isinstance(val, bool):
+        return False
+    if isinstance(val, int):
+        return _MCP_I64_MIN <= val <= _MCP_I64_MAX
+    return False
+
+
+def _mcp_parse_valid_envelope(raw_line):
+    if raw_line.endswith(b"\r"):
+        raw_line = raw_line[:-1]
+    if not raw_line:
+        return None
+    text = raw_line.decode("utf-8", errors="replace")
+    try:
+        obj = json.loads(text, parse_constant=_mcp_reject_json_constant)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    if obj.get("jsonrpc") != "2.0":
+        return None
+    if "id" in obj and not _mcp_valid_id(obj["id"]):
+        return None
+    if "method" in obj:
+        method = obj["method"]
+        if not isinstance(method, str) or not method:
+            return None
+        if "params" in obj and not isinstance(obj["params"], dict):
+            return None
+        return obj
+    if "id" in obj and ("result" in obj or "error" in obj):
+        return obj
+    return None
+
+
+class _OversizedIdScanner:
+    """Streaming O(1)-memory top-level JSON-RPC `"id"` extractor for >16 MiB lines."""
+
+    _START = 0
+    _EXPECT_KEY_OR_END = 1
+    _KEY = 2
+    _EXPECT_COLON = 3
+    _VALUE = 4
+    _CLOSED = 5
+    _INVALID = 6
+
+    def __init__(self):
+        self.phase = self._START
+        self.depth = 0
+        self.in_string = False
+        self.escaped = False
+        self.key_buf = bytearray()
+        self.key_overflow = False
+        self.reading_id = False
+        self.id_buf = bytearray()
+        self.id_overflow = False
+        self.last_id = None
+
+    def _finish_id(self):
+        self.reading_id = False
+        if self.id_overflow or not self.id_buf:
+            return
+        trimmed = self.id_buf.decode("utf-8", errors="replace").strip()
+        try:
+            val = json.loads(trimmed, parse_constant=_mcp_reject_json_constant)
+        except ValueError:
+            return
+        if _mcp_valid_id(val):
+            self.last_id = val
+
+    def feed(self, data):
+        n = len(data)
+        i = 0
+        while i < n:
+            phase = self.phase
+            if phase >= self._CLOSED:
+                return
+            if self.in_string:
+                # Fast-skip strings that are neither a top-level key nor a top-level "id" value.
+                if phase == self._VALUE and not (self.depth == 1 and self.reading_id):
+                    if self.escaped:
+                        self.escaped = False
+                        i += 1
+                        continue
+                    while i < n:
+                        q = data.find(b'"', i)
+                        if q == -1:
+                            bs = 0
+                            j = n - 1
+                            while j >= i and data[j] == 92:
+                                bs += 1
+                                j -= 1
+                            self.escaped = (bs & 1) == 1
+                            return
+                        bs = 0
+                        j = q - 1
+                        while j >= i and data[j] == 92:
+                            bs += 1
+                            j -= 1
+                        if (bs & 1) == 1:
+                            i = q + 1
+                            continue
+                        self.in_string = False
+                        self.escaped = False
+                        i = q + 1
+                        break
+                    continue
+
+                b = data[i]
+                i += 1
+                if self.escaped:
+                    self.escaped = False
+                    if phase == self._KEY:
+                        if len(self.key_buf) < 8:
+                            self.key_buf.append(b)
+                        else:
+                            self.key_overflow = True
+                    elif phase == self._VALUE and self.depth == 1 and self.reading_id:
+                        if len(self.id_buf) < 256:
+                            self.id_buf.append(b)
+                        else:
+                            self.id_overflow = True
+                    continue
+                if b == 92:  # '\\'
+                    self.escaped = True
+                    if phase == self._KEY:
+                        if len(self.key_buf) < 8:
+                            self.key_buf.append(b)
+                        else:
+                            self.key_overflow = True
+                    elif phase == self._VALUE and self.depth == 1 and self.reading_id:
+                        if len(self.id_buf) < 256:
+                            self.id_buf.append(b)
+                        else:
+                            self.id_overflow = True
+                    continue
+                if b == 34:  # '"'
+                    self.in_string = False
+                    if phase == self._KEY:
+                        self.phase = self._EXPECT_COLON
+                    elif phase == self._VALUE and self.depth == 1 and self.reading_id:
+                        if len(self.id_buf) < 256:
+                            self.id_buf.append(b)
+                        else:
+                            self.id_overflow = True
+                        self._finish_id()
+                    continue
+                if phase == self._KEY:
+                    if len(self.key_buf) < 8:
+                        self.key_buf.append(b)
+                    else:
+                        self.key_overflow = True
+                elif phase == self._VALUE and self.depth == 1 and self.reading_id:
+                    if len(self.id_buf) < 256:
+                        self.id_buf.append(b)
+                    else:
+                        self.id_overflow = True
+                continue
+
+            b = data[i]
+            i += 1
+            if phase == self._START:
+                if b in (32, 9, 10, 13):
+                    continue
+                if b == 123:  # '{'
+                    self.depth = 1
+                    self.phase = self._EXPECT_KEY_OR_END
+                else:
+                    self.phase = self._INVALID
+            elif phase == self._EXPECT_KEY_OR_END:
+                if b in (32, 9, 10, 13):
+                    continue
+                if b == 34:  # '"'
+                    self.in_string = True
+                    self.key_buf.clear()
+                    self.key_overflow = False
+                    self.phase = self._KEY
+                elif b == 125:  # '}'
+                    self.depth = 0
+                    self.phase = self._CLOSED
+                else:
+                    self.phase = self._INVALID
+            elif phase == self._EXPECT_COLON:
+                if b in (32, 9, 10, 13):
+                    continue
+                if b == 58:  # ':'
+                    self.reading_id = (not self.key_overflow) and (self.key_buf == b"id")
+                    self.id_buf.clear()
+                    self.id_overflow = False
+                    self.phase = self._VALUE
+                else:
+                    self.phase = self._INVALID
+            elif phase == self._VALUE:
+                if self.depth == 1:
+                    if b == 34:  # '"'
+                        self.in_string = True
+                        if self.reading_id:
+                            if len(self.id_buf) < 256:
+                                self.id_buf.append(b)
+                            else:
+                                self.id_overflow = True
+                    elif b in (123, 91):  # '{', '['
+                        self.reading_id = False
+                        self.depth += 1
+                    elif b == 44:  # ','
+                        if self.reading_id:
+                            self._finish_id()
+                        self.phase = self._EXPECT_KEY_OR_END
+                    elif b == 125:  # '}'
+                        if self.reading_id:
+                            self._finish_id()
+                        self.depth = 0
+                        self.phase = self._CLOSED
+                    elif self.reading_id and (self.id_buf or b not in (32, 9, 10, 13)):
+                        if len(self.id_buf) < 256:
+                            self.id_buf.append(b)
+                        else:
+                            self.id_overflow = True
+                else:
+                    if b == 34:  # '"'
+                        self.in_string = True
+                    elif b in (123, 91):  # '{', '['
+                        self.depth += 1
+                    elif b in (125, 93):  # '}', ']'
+                        self.depth -= 1
+
+    def take_id(self):
+        val = self.last_id
+        self.last_id = None
+        return val
+{%- if _mcpNeedsValidation %}
+
+
+def _format_mcp_ajv_error(err):
+    inst_path = "".join(f"/{_escape_json_ptr(p)}" for p in err.absolute_path)
+    kw = err.validator
+    vv = err.validator_value
+    if kw == "required":
+        m = re.match(r"^'([^']+)' is a required property$", err.message)
+        prop = m.group(1) if m else str(vv)
+        msg = f"must have required property '{prop}'"
+    elif kw == "type":
+        t = ",".join(vv) if isinstance(vv, list) else str(vv)
+        msg = f"must be {t}"
+    elif kw == "minimum":
+        msg = f"must be >= {vv}"
+    elif kw == "maximum":
+        msg = f"must be <= {vv}"
+    elif kw == "exclusiveMinimum":
+        msg = f"must be > {vv}"
+    elif kw == "exclusiveMaximum":
+        msg = f"must be < {vv}"
+    elif kw == "minLength":
+        msg = f"must NOT have fewer than {vv} characters"
+    elif kw == "maxLength":
+        msg = f"must NOT have more than {vv} characters"
+    elif kw == "pattern":
+        msg = f'must match pattern "{vv}"'
+    elif kw == "format":
+        msg = f'must match format "{vv}"'
+    elif kw == "enum":
+        msg = "must be equal to one of the allowed values"
+    elif kw == "const":
+        msg = "must be equal to constant"
+    elif kw == "multipleOf":
+        msg = f"must be multiple of {vv}"
+    elif kw == "minItems":
+        msg = f"must NOT have fewer than {vv} items"
+    elif kw == "maxItems":
+        msg = f"must NOT have more than {vv} items"
+    elif kw == "uniqueItems":
+        msg = "must NOT have duplicate items"
+    elif kw == "minProperties":
+        msg = f"must NOT have fewer than {vv} properties"
+    elif kw == "maxProperties":
+        msg = f"must NOT have more than {vv} properties"
+    elif kw == "additionalProperties":
+        msg = "must NOT have additional properties"
+    elif kw == "anyOf":
+        msg = "must match a schema in anyOf"
+    elif kw == "oneOf":
+        msg = "must match exactly one schema in oneOf"
+    elif kw == "not":
+        msg = "must NOT be valid"
+    else:
+        msg = err.message
+    return f"data{inst_path} {msg}"
+
+
+def _build_mcp_validator(schema_obj):
+    from jsonschema.validators import validator_for
+    validator_cls = validator_for(schema_obj)
+    return validator_cls(schema_obj, format_checker=_build_format_checker())
+{%- endif %}
+
+
+def _mcp_write_all_fd(fd, data):
+    view = memoryview(data)
+    total = 0
+    while total < len(view):
+        written = os.write(fd, view[total:])
+        if written <= 0:
+            raise BrokenPipeError("short write on MCP stdout")
+        total += written
+
+
+@contextlib.asynccontextmanager
+async def _flownet_stdio_server():
+    import anyio
+    import mcp.types as types
+    from mcp.shared.message import SessionMessage
+
+    try:
+        if sys.stdout is not None:
+            sys.stdout.flush()
+    except (OSError, ValueError):
+        pass
+    try:
+        if sys.stderr is not None:
+            sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+    wire_in_fd = os.dup(0)
+    wire_out_fd = os.dup(1)
+    restore_in_fd = os.dup(0)
+    restore_out_fd = os.dup(1)
+    diverted_in = False
+    diverted_out = False
+    try:
+        try:
+            devnull_fd = os.open(os.devnull, os.O_RDONLY)
+            try:
+                os.dup2(devnull_fd, 0)
+                diverted_in = True
+            finally:
+                os.close(devnull_fd)
+        except OSError:
+            pass
+        try:
+            os.dup2(2, 1)
+            diverted_out = True
+        except OSError:
+            pass
+
+        read_stream_writer, read_stream = anyio.create_memory_object_stream(64)
+        write_stream, write_stream_reader = anyio.create_memory_object_stream(64)
+        pending_ids = set()
+        pending_drained = anyio.Event()
+        pending_drained.set()
+        stdout_broken = False
+
+        def mark_pending(req_id):
+            nonlocal pending_drained
+            pending_ids.add(req_id)
+            if pending_drained.is_set():
+                pending_drained = anyio.Event()
+
+        def clear_pending(req_id):
+            pending_ids.discard(req_id)
+            if not pending_ids:
+                pending_drained.set()
+
+        async def handle_oversized(req_id):
+            _mcp_write_stderr("MCP stdio message exceeded 16 MiB limit; discarding\n")
+            if req_id is not None:
+                err_msg = types.JSONRPCError(
+                    jsonrpc="2.0",
+                    id=req_id,
+                    error=types.ErrorData(code=-32600, message="Request too large"),
+                )
+                try:
+                    await write_stream.send(SessionMessage(err_msg))
+                except anyio.ClosedResourceError:
+                    pass
+
+        async def handle_line(raw_line):
+            parsed = _mcp_parse_valid_envelope(raw_line)
+            if parsed is None:
+                return
+            try:
+                msg = types.jsonrpc_message_adapter.validate_python(parsed, by_name=False)
+            except Exception:
+                return
+            if isinstance(msg, types.JSONRPCRequest):
+                mark_pending(msg.id)
+            elif (
+                isinstance(msg, types.JSONRPCNotification)
+                and msg.method == "notifications/cancelled"
+                and isinstance(msg.params, dict)
+                and "requestId" in msg.params
+            ):
+                clear_pending(msg.params["requestId"])
+            await read_stream_writer.send(SessionMessage(msg))
+
+        async def stdin_reader():
+            buf = bytearray()
+            oversized_scanner = None
+            try:
+                async with read_stream_writer:
+                    while True:
+                        try:
+                            chunk = await anyio.to_thread.run_sync(
+                                os.read, wire_in_fd, 65536, abandon_on_cancel=True
+                            )
+                        except OSError:
+                            break
+                        if not chunk:
+                            break
+                        pos = 0
+                        clen = len(chunk)
+                        while pos < clen:
+                            nl = chunk.find(b"\n", pos)
+                            if nl == -1:
+                                tail = chunk[pos:]
+                                if oversized_scanner is not None:
+                                    oversized_scanner.feed(tail)
+                                elif len(buf) + len(tail) <= _MCP_MAX_STDIO_LINE:
+                                    buf.extend(tail)
+                                else:
+                                    oversized_scanner = _OversizedIdScanner()
+                                    oversized_scanner.feed(buf)
+                                    buf.clear()
+                                    oversized_scanner.feed(tail)
+                                break
+                            take = chunk[pos:nl]
+                            pos = nl + 1
+                            if oversized_scanner is not None:
+                                oversized_scanner.feed(take)
+                                await handle_oversized(oversized_scanner.take_id())
+                                oversized_scanner = None
+                            elif len(buf) + len(take) <= _MCP_MAX_STDIO_LINE:
+                                buf.extend(take)
+                                await handle_line(bytes(buf))
+                            else:
+                                scanner = _OversizedIdScanner()
+                                scanner.feed(buf)
+                                scanner.feed(take)
+                                await handle_oversized(scanner.take_id())
+                            buf.clear()
+                    if oversized_scanner is not None:
+                        await handle_oversized(oversized_scanner.take_id())
+                    elif buf:
+                        await handle_line(bytes(buf))
+                    # Wait for all piped in-flight requests to finish writing before
+                    # closing read_stream (mcp v2 cancels in-flight handlers on EOF).
+                    while pending_ids and not stdout_broken:
+                        await pending_drained.wait()
+            except anyio.ClosedResourceError:
+                await anyio.lowlevel.checkpoint()
+
+        async def stdout_writer():
+            nonlocal stdout_broken
+            try:
+                async with write_stream_reader:
+                    async for session_message in write_stream_reader:
+                        msg = session_message.message
+                        raw_obj = msg.model_dump(by_alias=True, exclude_unset=True)
+                        dumped = json.dumps(
+                            _mcp_sanitize_json(raw_obj),
+                            separators=(",", ":"),
+                            ensure_ascii=False,
+                            allow_nan=False,
+                            default=str,
+                        )
+                        dumped = "".join(
+                            f"\\u{ord(ch):04x}" if 0xD800 <= ord(ch) <= 0xDFFF else ch
+                            for ch in dumped
+                        )
+                        payload = (dumped + "\n").encode("utf-8")
+                        await anyio.to_thread.run_sync(
+                            _mcp_write_all_fd, wire_out_fd, payload
+                        )
+                        if isinstance(msg, (types.JSONRPCResponse, types.JSONRPCError)):
+                            clear_pending(msg.id)
+            except (anyio.ClosedResourceError, BrokenPipeError, OSError):
+                stdout_broken = True
+                pending_drained.set()
+                await anyio.lowlevel.checkpoint()
+            finally:
+                stdout_broken = True
+                pending_drained.set()
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(stdin_reader)
+            tg.start_soon(stdout_writer)
+            try:
+                yield read_stream, write_stream
+            finally:
+                await write_stream.aclose()
+    finally:
+        try:
+            if sys.stdout is not None:
+                sys.stdout.flush()
+        except (OSError, ValueError):
+            pass
+        if diverted_out:
+            try:
+                os.dup2(restore_out_fd, 1)
+            except OSError:
+                pass
+        if diverted_in:
+            try:
+                os.dup2(restore_in_fd, 0)
+            except OSError:
+                pass
+        for fd in (wire_in_fd, wire_out_fd, restore_in_fd, restore_out_fd):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _build_mcp_server():
+    import anyio
+    import mcp.types as types
+    from mcp.server import NotificationOptions, Server
+    from mcp.shared.exceptions import MCPError
+
+    input_schema = json.loads(_MCP_TOOL_INPUT_SCHEMA_JSON)
+{%- if _pyCli.mcpToolOutputSchemaJson %}
+    output_schema = json.loads(_MCP_TOOL_OUTPUT_SCHEMA_JSON)
+{%- endif %}
+    annotations_obj = (
+        types.ToolAnnotations.model_validate(json.loads(_MCP_TOOL_ANNOTATIONS_JSON))
+        if _MCP_TOOL_ANNOTATIONS_JSON is not None
+        else None
+    )
+{%- if _mcpNeedsValidation %}
+    input_validator = _build_mcp_validator(input_schema) if _MCP_TOOL_HAS_INPUT_SCHEMA else None
+{%- if _pyCli.mcpToolOutputSchemaJson %}
+    output_validator = _build_mcp_validator(output_schema)
+{%- endif %}
+{%- else %}
+    input_validator = None
+{%- endif %}
+
+    tool_kwargs = {
+        "name": _MCP_TOOL_NAME,
+        "description": _MCP_TOOL_DESCRIPTION,
+        "input_schema": input_schema,
+    }
+    if _MCP_TOOL_TITLE is not None:
+        tool_kwargs["title"] = _MCP_TOOL_TITLE
+{%- if _pyCli.mcpToolOutputSchemaJson %}
+    tool_kwargs["output_schema"] = output_schema
+{%- endif %}
+    if annotations_obj is not None:
+        tool_kwargs["annotations"] = annotations_obj
+    tool_obj = types.Tool(**tool_kwargs)
+
+    async def on_list_tools(ctx, params):
+        return types.ListToolsResult(tools=[tool_obj])
+
+    async def on_call_tool(ctx, params):
+        if params.name != _MCP_TOOL_NAME:
+            raise MCPError(-32602, f"Tool {params.name} not found")
+        args = dict(params.arguments) if isinstance(params.arguments, dict) else {}
+        if input_validator is not None:
+            errors = [_format_mcp_ajv_error(e) for e in input_validator.iter_errors(args)]
+            if errors:
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": f"Input validation error: Invalid arguments for tool {_MCP_TOOL_NAME}: {', '.join(errors)}",
+                        }
+                    ],
+                    "isError": True,
+                }
+        try:
+            if inspect.iscoroutinefunction(default):
+                val = await default(**args)
+            else:
+                val = await anyio.to_thread.run_sync(lambda: default(**args), abandon_on_cancel=True)
+                if inspect.isawaitable(val):
+                    val = await val
+        except Exception as err:
+            msg = err.message if isinstance(err, FlowError) else str(err)
+            res = {
+                "content": [{"type": "text", "text": f"Error: {msg}"}],
+                "isError": True,
+            }
+            facts = _mcp_error_facts(err)
+            if facts:
+                res["_meta"] = {"ai.flownet/error": facts}
+            return res
+
+        sanitized = _mcp_sanitize_json(val)
+        serialized = _mcp_dumps_compact(sanitized)
+{%- if _pyCli.mcpToolOutputSchemaJson %}
+        if not isinstance(sanitized, dict):
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"Error: {_MCP_TOOL_NAME} returned {serialized}, and its output is an object",
+                    }
+                ],
+                "isError": True,
+            }
+        out_errors = [_format_mcp_ajv_error(e) for e in output_validator.iter_errors(sanitized)]
+        if out_errors:
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"Output validation error: Invalid structured content for tool {_MCP_TOOL_NAME}: {', '.join(out_errors)}",
+                    }
+                ],
+                "isError": True,
+            }
+        return {
+            "content": [{"type": "text", "text": serialized}],
+            "structuredContent": sanitized,
+        }
+{%- else %}
+        return {
+            "content": [{"type": "text", "text": serialized}],
+        }
+{%- endif %}
+
+    server_kwargs = {
+        "version": _MCP_SERVER_VERSION,
+        "on_list_tools": on_list_tools,
+        "on_call_tool": on_call_tool,
+    }
+    if _MCP_PROJECT_RESOURCES:
+        async def on_list_resources(ctx, params):
+            items = [
+                types.Resource(
+                    name=r["name"],
+                    title=r["title"],
+                    uri=r["uri"],
+                    description=r["description"],
+                    mime_type=r["mime_type"],
+                )
+                for r in _MCP_PROJECT_RESOURCES
+            ]
+            return types.ListResourcesResult(resources=items)
+
+        async def on_read_resource(ctx, params):
+            uri = str(params.uri)
+            for r in _MCP_PROJECT_RESOURCES:
+                if r["uri"] == uri:
+                    return types.ReadResourceResult(
+                        contents=[
+                            types.TextResourceContents(
+                                uri=r["uri"],
+                                mime_type=r["mime_type"],
+                                text=r["text"],
+                            )
+                        ]
+                    )
+            raise MCPError(-32602, f"Resource not found: {uri}", {"uri": uri})
+
+        server_kwargs["on_list_resources"] = on_list_resources
+        server_kwargs["on_read_resource"] = on_read_resource
+
+    server = Server(_MCP_SERVER_NAME, **server_kwargs)
+    init_opts = server.create_initialization_options(
+        notification_options=NotificationOptions(
+            tools_changed=True,
+            resources_changed=bool(_MCP_PROJECT_RESOURCES),
+        )
+    )
+    return server, init_opts
+
+
+async def _run_mcp_stdio_async():
+    server, init_opts = _build_mcp_server()
+    async with _flownet_stdio_server() as (read_stream, write_stream):
+        await server.run(read_stream, write_stream, init_opts)
+
+
+def _parse_mcp_transport(argv):
+    transport = "stdio"
+    i = 0
+    n = len(argv)
+    while i < n:
+        arg = argv[i]
+        if arg == "--":
+            break
+        if arg in ("--mcp-transport", "--mcp_transport"):
+            if i + 1 >= n or argv[i + 1].startswith("--"):
+                raise ValueError("Missing value for --mcp-transport")
+            transport = argv[i + 1]
+            i += 2
+            continue
+        if arg.startswith("--mcp-transport=") or arg.startswith("--mcp_transport="):
+            transport = arg.split("=", 1)[1]
+            i += 1
+            continue
+        i += 1
+    return transport
+
+
+def _run_mcp_server(argv):
+    transport = _parse_mcp_transport(argv)
+    if transport != "stdio":
+        sys.stderr.write(f"Unknown MCP transport type: {transport}\n")
+        sys.stderr.write("Supported types: stdio\n")
+        sys.exit(1)
+    # Keep custom-entry directory after stdlib/site-packages so a sibling file like
+    # `secrets.py` never shadows Python stdlib modules imported by the MCP SDK.
+    if "_entry_dir" in globals() and _entry_dir in sys.path:
+        sys.path = [p for p in sys.path if p != _entry_dir] + [_entry_dir]
+    if hasattr(signal, "SIG_DFL"):
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+    import anyio
+    anyio.run(_run_mcp_stdio_async)
+{%- endif %}
 
 
 def main():
@@ -1850,6 +2675,11 @@ def main():
 {%- if _wsEnabled %}
             if cli_mode == "websocket":
                 _run_websocket_server(mode_info["remaining"])
+                return
+{%- endif %}
+{%- if _mcpEnabled %}
+            if cli_mode == "mcp":
+                _run_mcp_server(mode_info["remaining"])
                 return
 {%- endif %}
             sys.stderr.write(f"Unknown CLI mode: {cli_mode}\n")
@@ -1915,6 +2745,11 @@ def main():
 {%- if _wsEnabled %}
                 if cli_mode == "websocket":
                     _run_websocket_server(mode_info["remaining"])
+                    return
+{%- endif %}
+{%- if _mcpEnabled %}
+                if cli_mode == "mcp":
+                    _run_mcp_server(mode_info["remaining"])
                     return
 {%- endif %}
                 sys.stderr.write(f"Unknown CLI mode: {cli_mode}\n")

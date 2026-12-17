@@ -72,6 +72,23 @@ t::python-webhook::entry: ./src/python/hello.py
 t::python-ws::s::features.runtime.type: python
 t::python-ws::s::features.cli.websocket.enabled: true
 t::python-ws::entry: ./src/python/hello.py
+t::python-mcp::s::features.runtime.type: python
+t::python-mcp::entry: ./src/python/hello.py
+t::python-mcp::input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+t::python-mcp::output:
+  type: object
+  required: [message]
+  properties:
+    message: { type: string }
+t::python-mcp::s::features.cli.mcp.enabled: true
+t::python-mcp::s::features.cli.mcp.resources: true
+t::python-mcp::s::features.cli.mcp.tool.title: "Greet"
+t::python-mcp::s::features.cli.mcp.tool.output: true
+t::python-mcp::s::features.cli.mcp.tool.annotations.readOnlyHint: true
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
@@ -298,6 +315,7 @@ t::mx-py-core::s::features.cli.http.enabled: true
 t::mx-py-core::s::features.cli.webhook.enabled: true
 t::mx-py-core::s::features.cli.websocket.enabled: true
 t::mx-py-core::s::features.cli.mcp.enabled: true
+t::mx-py-core::s::features.cli.mcp.resources: true
 t::mx-py-core::s::features.host: true
 
 t::mx-py-async::s::features.runtime.type: python

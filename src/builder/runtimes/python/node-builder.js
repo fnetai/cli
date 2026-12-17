@@ -10,6 +10,7 @@ import createCliPython from "../../api/create-cli/python.js";
 import createGitIgnore from "../../common/create-git-ignore.js";
 import createProjectReadme from "../../common/create-project-readme.js";
 import installPythonPackages from '../../api/install-python-packages/index.js';
+import { fillProjectResources } from "../../api/project-resources/index.js";
 
 /**
  * Python-specific builder class
@@ -144,6 +145,12 @@ class PythonBuilder extends BuilderBase {
         await this.createProjectYaml();
 
         await createProjectReadme(this.apiContext);
+        if (this.atom.doc.features?.mcp_project_resources?.length > 0) {
+          await fillProjectResources({
+            features: this.atom.doc.features,
+            projectDir: this.apiContext.context.projectDir,
+          });
+        }
         await createGitIgnore(this.apiContext);
         await createCliPython(this.apiContext);
 

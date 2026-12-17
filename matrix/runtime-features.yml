@@ -259,7 +259,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "MCP SDK v2 stdio server lists and invokes tool" }
       rust:   { status: yes, level: run, note: "MCP stdio + Streamable HTTP server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']" }
-      python: { status: no, level: run, note: "No MCP server mode" }
+      python: { status: partial, level: run, note: "MCP stdio server (mcp==2.3.0) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']; Streamable HTTP transport follows in Phase 6.4b" }
       node:   { status: partial, level: file, note: "Deprecated MCP SDK v1 server" }
 
   - id: cli-mode-mcp-resources
@@ -269,8 +269,8 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
       rust:   { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
-      python: { status: no, level: run, note: "No MCP server mode" }
-      node:   { status: no, level: file, note: "Project resources require MCP SDK v2 (bun) or rust" }
+      python: { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
+      node:   { status: no, level: file, note: "Project resources require MCP SDK v2 (bun), rust, or python" }
 
   - id: cli-mode-a2a
     group: CLI Modes & Protocols
