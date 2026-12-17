@@ -43,9 +43,11 @@ function buildRustNode(dir) {
   });
 }
 
-// Spawn a server either with fd 2 closed (`2>&-`) or with fd 2 pointing to a
-// pipe whose read end is already closed (guaranteed EPIPE on every stderr write,
-// which panicked Rust's eprintln! with exit code 101 before #305).
+// Spawn a server either with fd 2 closed (`2>&-`, which Rust's std runtime
+// reopens on /dev/null before main so base already survives it) or with fd 2
+// pointing to a pipe whose read end is already closed (guaranteed EPIPE on
+// every stderr write — only this broken-pipe half fails on base, panicking
+// Rust's eprintln! with exit code 101 before #305).
 function spawnWithDeadStderr(bin, args, { mode, cwd, stdio = ['ignore', 'pipe', 'ignore'] }) {
   if (mode === 'closed-fd') {
     const quotedArgs = args.map((_, i) => `"$${i + 2}"`).join(' ');

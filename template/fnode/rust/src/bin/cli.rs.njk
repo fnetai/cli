@@ -2605,7 +2605,8 @@ fn extract_mcp_call_error(err: &CallError) -> (String, Option<Map<String, Value>
 fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
     use std::os::unix::io::FromRawFd;
     let _ = io::stdout().flush();
-    // Use F_DUPFD_CLOEXEC with min fd 3 so saved_fd never grabs a closed fd 2.
+    // Use F_DUPFD_CLOEXEC with min fd 3 (defensive against fd 2 reuse if fd 2 is ever closed;
+    // Rust's Unix runtime normally reopens closed fd 0/1/2 on /dev/null before main).
     let saved_fd = unsafe { libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3) };
     if saved_fd < 0 {
         return Err(io::Error::last_os_error());
