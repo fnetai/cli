@@ -459,12 +459,23 @@ fn print_help() {
 {% endfor %}    println!();
 {%- endif %}
     println!("Options:");
-{%- if atom.doc.features.rust.httpEnabled %}
+{%- if atom.doc.features.rust.httpEnabled and atom.doc.features.rust.webhookEnabled %}
+    println!("  --cli-mode <mode>           Execution mode: default (default), http, pipeline, or webhook");
+{%- elif atom.doc.features.rust.httpEnabled %}
     println!("  --cli-mode <mode>           Execution mode: default (default), http, or pipeline");
-    println!("  --cli-port <port>           HTTP server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
-    println!("  --cli-host <host>           HTTP server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
+{%- elif atom.doc.features.rust.webhookEnabled %}
+    println!("  --cli-mode <mode>           Execution mode: default (default), pipeline, or webhook");
 {%- else %}
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
+{%- endif %}
+{%- if atom.doc.features.rust.httpServerEnabled %}
+    println!("  --cli-port <port>           Server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
+    println!("  --cli-host <host>           Server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
+{%- endif %}
+{%- if atom.doc.features.rust.webhookEnabled %}
+    println!("  --webhook-path <path>       Webhook endpoint path (default: /webhook)");
+    println!("  --webhook-secret <secret>   HMAC-SHA256 secret (prefer WEBHOOK_SECRET env var)");
+    println!("  --webhook-signature-header <header>  Signature header (default: x-hub-signature-256)");
 {%- endif %}
     println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
     println!("  --pipeline-format <format>  Pipeline format: json (default) or text");
@@ -648,9 +659,14 @@ struct CliOptions {
     cli_mode: String,
     pipeline_mode: String,
     pipeline_format: String,
-{%- if atom.doc.features.rust.httpEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled %}
     cli_port: u16,
     cli_host: Option<String>,
+{%- endif %}
+{%- if atom.doc.features.rust.webhookEnabled %}
+    webhook_path: String,
+    webhook_secret: Option<String>,
+    webhook_signature_header: String,
 {%- endif %}
     input: Value,
     raw_fallback_input: Option<Value>,
@@ -659,6 +675,8 @@ struct CliOptions {
 {%- if atom.doc.features.rust.httpEnabled %}
 
 const HTTP_PATH: &str = {{ atom.doc.features.rust.httpPath | dump | safe }};
+{%- endif %}
+{%- if atom.doc.features.rust.httpServerEnabled %}
 
 fn extract_raw_opt(
     raw_map: &Map<String, Value>,
@@ -726,6 +744,21 @@ fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<S
     Ok((port, host))
 }
 {%- endif %}
+{%- if atom.doc.features.rust.webhookEnabled %}
+
+fn extract_webhook_opts(raw_map: &Map<String, Value>) -> Result<(String, Option<String>, String), String> {
+    let path = extract_raw_opt(raw_map, "webhook-path", "webhook_path")?
+        .unwrap_or_else(|| String::from("/webhook"));
+    let secret = match extract_raw_opt(raw_map, "webhook-secret", "webhook_secret")? {
+        Some(s) => Some(s),
+        None => std::env::var("WEBHOOK_SECRET").ok().filter(|s| !s.is_empty()),
+    };
+    let signature_header =
+        extract_raw_opt(raw_map, "webhook-signature-header", "webhook_signature_header")?
+            .unwrap_or_else(|| String::from("x-hub-signature-256"));
+    Ok((path, secret, signature_header))
+}
+{%- endif %}
 
 fn extract_pipeline_opt(
     raw_map: &Map<String, Value>,
@@ -790,7 +823,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             i += 1;
             continue;
         }
-{%- if atom.doc.features.rust.httpEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled %}
         if arg == "--cli_mode" {
             i += 1;
             if i >= args.len() {
@@ -905,12 +938,20 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     } else {
         (String::from("lines"), String::from("json"))
     };
-{%- if atom.doc.features.rust.httpEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled %}
 
-    let (cli_port, cli_host) = if cli_mode == "http" {
+    let (cli_port, cli_host) = if {% if atom.doc.features.rust.httpEnabled and atom.doc.features.rust.webhookEnabled %}cli_mode == "http" || cli_mode == "webhook"{% elif atom.doc.features.rust.httpEnabled %}cli_mode == "http"{% else %}cli_mode == "webhook"{% endif %} {
         extract_http_bind_opts(&raw_flag_map)?
     } else {
         (3000u16, None)
+    };
+{%- endif %}
+{%- if atom.doc.features.rust.webhookEnabled %}
+
+    let (webhook_path, webhook_secret, webhook_signature_header) = if cli_mode == "webhook" {
+        extract_webhook_opts(&raw_flag_map)?
+    } else {
+        (String::from("/webhook"), None, String::from("x-hub-signature-256"))
     };
 {%- endif %}
 
@@ -925,9 +966,14 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         cli_mode,
         pipeline_mode,
         pipeline_format,
-{%- if atom.doc.features.rust.httpEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled %}
         cli_port,
         cli_host,
+{%- endif %}
+{%- if atom.doc.features.rust.webhookEnabled %}
+        webhook_path,
+        webhook_secret,
+        webhook_signature_header,
 {%- endif %}
         input,
         raw_fallback_input,
@@ -999,7 +1045,7 @@ fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &s
         },
     }
 }
-{%- if atom.doc.features.rust.httpEnabled %}
+{%- if atom.doc.features.rust.httpServerEnabled %}
 
 enum Http1ScanState {
     Headers { buf: Vec<u8> },
@@ -1273,8 +1319,17 @@ impl tokio::io::AsyncWrite for StrictHttp1Stream {
     }
 }
 
-fn cors_http_response(
+fn bad_request_response() -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
+    hyper::Response::builder()
+        .status(hyper::StatusCode::BAD_REQUEST)
+        .header(hyper::header::CONNECTION, "close")
+        .body(http_body_util::Full::new(hyper::body::Bytes::new()))
+        .expect("valid HTTP response")
+}
+
+fn cors_response(
     status: hyper::StatusCode,
+    allow_headers: &str,
     content_type: Option<&'static str>,
     body: String,
 ) -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
@@ -1282,7 +1337,7 @@ fn cors_http_response(
         .status(status)
         .header("Access-Control-Allow-Origin", "*")
         .header("Access-Control-Allow-Methods", "POST, OPTIONS")
-        .header("Access-Control-Allow-Headers", "Content-Type");
+        .header("Access-Control-Allow-Headers", allow_headers);
     if let Some(ct) = content_type {
         builder = builder.header("Content-Type", ct);
     }
@@ -1291,97 +1346,24 @@ fn cors_http_response(
         .expect("valid HTTP response")
 }
 
-async fn handle_http_request(
-    req: hyper::Request<hyper::body::Incoming>,
-) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible> {
-    use http_body_util::BodyExt;
-
-    if req.version() == hyper::Version::HTTP_11 && !req.headers().contains_key(hyper::header::HOST) {
-        return Ok(hyper::Response::builder()
-            .status(hyper::StatusCode::BAD_REQUEST)
-            .header(hyper::header::CONNECTION, "close")
-            .body(http_body_util::Full::new(hyper::body::Bytes::new()))
-            .expect("valid HTTP response"));
-    }
-
-    if req.method() == hyper::Method::OPTIONS {
-        return Ok(cors_http_response(hyper::StatusCode::OK, None, String::new()));
-    }
-    if req.method() != hyper::Method::POST {
-        return Ok(cors_http_response(
-            hyper::StatusCode::METHOD_NOT_ALLOWED,
-            Some("application/json"),
-            r#"{"error":"Method not allowed"}"#.to_string(),
-        ));
-    }
-    let req_url = req.uri().to_string();
-    if req_url != HTTP_PATH {
-        return Ok(cors_http_response(
-            hyper::StatusCode::NOT_FOUND,
-            Some("application/json"),
-            r#"{"error":"Not found"}"#.to_string(),
-        ));
-    }
-
-    let body_bytes = match req.into_body().collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(e) => {
-            return Ok(cors_http_response(
-                hyper::StatusCode::INTERNAL_SERVER_ERROR,
-                Some("application/json"),
-                serde_json::json!({ "error": e.to_string() }).to_string(),
-            ));
-        }
-    };
-    let body_str = String::from_utf8_lossy(&body_bytes);
-    let parsed: Value = match serde_json::from_str(body_str.as_ref()) {
-        Ok(v) => v,
-        Err(e) => {
-            return Ok(cors_http_response(
-                hyper::StatusCode::INTERNAL_SERVER_ERROR,
-                Some("application/json"),
-                serde_json::json!({ "error": e.to_string() }).to_string(),
-            ));
-        }
-    };
-
-{% if atom.doc.features.rust.isAsync %}    let call_res = match tokio::spawn(async move {
+async fn invoke_server_core(parsed: Value) -> Result<Value, String> {
+{% if atom.doc.features.rust.isAsync %}    match tokio::spawn(async move {
         {{ atom.doc.features.rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string())
     })
     .await
     {
         Ok(res) => res,
         Err(e) => Err(e.to_string()),
-    };
-{% else %}    let call_res = match tokio::task::spawn_blocking(move || {
+    }
+{% else %}    match tokio::task::spawn_blocking(move || {
         {{ atom.doc.features.rust.libIdent }}::call(parsed).map_err(|e| e.to_string())
     })
     .await
     {
         Ok(res) => res,
         Err(e) => Err(e.to_string()),
-    };
-{% endif %}
-    match call_res {
-        Ok(result) => match serde_json::to_string(&result) {
-            Ok(json_body) => Ok(cors_http_response(
-                hyper::StatusCode::OK,
-                Some("application/json"),
-                json_body,
-            )),
-            Err(e) => Ok(cors_http_response(
-                hyper::StatusCode::INTERNAL_SERVER_ERROR,
-                Some("application/json"),
-                serde_json::json!({ "error": e.to_string() }).to_string(),
-            )),
-        },
-        Err(msg) => Ok(cors_http_response(
-            hyper::StatusCode::INTERNAL_SERVER_ERROR,
-            Some("application/json"),
-            serde_json::json!({ "error": msg }).to_string(),
-        )),
     }
-}
+{% endif %}}
 
 fn bind_dual_stack(port: u16) -> io::Result<tokio::net::TcpListener> {
     let v6 = (|| -> io::Result<tokio::net::TcpListener> {
@@ -1434,6 +1416,85 @@ async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::
         None => bind_dual_stack(port),
     }
 }
+{%- if atom.doc.features.rust.httpEnabled %}
+
+async fn handle_http_request(
+    req: hyper::Request<hyper::body::Incoming>,
+) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible> {
+    use http_body_util::BodyExt;
+
+    if req.version() == hyper::Version::HTTP_11 && !req.headers().contains_key(hyper::header::HOST) {
+        return Ok(bad_request_response());
+    }
+
+    if req.method() == hyper::Method::OPTIONS {
+        return Ok(cors_response(hyper::StatusCode::OK, "Content-Type", None, String::new()));
+    }
+    if req.method() != hyper::Method::POST {
+        return Ok(cors_response(
+            hyper::StatusCode::METHOD_NOT_ALLOWED,
+            "Content-Type",
+            Some("application/json"),
+            r#"{"error":"Method not allowed"}"#.to_string(),
+        ));
+    }
+    let req_url = req.uri().to_string();
+    if req_url != HTTP_PATH {
+        return Ok(cors_response(
+            hyper::StatusCode::NOT_FOUND,
+            "Content-Type",
+            Some("application/json"),
+            r#"{"error":"Not found"}"#.to_string(),
+        ));
+    }
+
+    let body_bytes = match req.into_body().collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(e) => {
+            return Ok(cors_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                "Content-Type",
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            ));
+        }
+    };
+    let body_str = String::from_utf8_lossy(&body_bytes);
+    let parsed: Value = match serde_json::from_str(body_str.as_ref()) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(cors_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                "Content-Type",
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            ));
+        }
+    };
+
+    match invoke_server_core(parsed).await {
+        Ok(result) => match serde_json::to_string(&result) {
+            Ok(json_body) => Ok(cors_response(
+                hyper::StatusCode::OK,
+                "Content-Type",
+                Some("application/json"),
+                json_body,
+            )),
+            Err(e) => Ok(cors_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                "Content-Type",
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            )),
+        },
+        Err(msg) => Ok(cors_response(
+            hyper::StatusCode::INTERNAL_SERVER_ERROR,
+            "Content-Type",
+            Some("application/json"),
+            serde_json::json!({ "error": msg }).to_string(),
+        )),
+    }
+}
 
 async fn run_http_server(host: Option<&str>, port: u16) {
     let listener = match bind_http_listener(host, port).await {
@@ -1465,6 +1526,226 @@ async fn run_http_server(host: Option<&str>, port: u16) {
         }
     }
 }
+{%- endif %}
+{%- if atom.doc.features.rust.webhookEnabled %}
+
+struct WebhookConfig {
+    path: String,
+    secret: Option<String>,
+    signature_header: String,
+    allow_headers: String,
+}
+
+fn verify_webhook_signature(secret: &str, body: &[u8], provided: &str) -> bool {
+    use hmac::Mac;
+    let Some(hex_part) = provided.strip_prefix("sha256=") else {
+        return false;
+    };
+    if hex_part.len() != 64 || !hex_part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return false;
+    }
+    let Ok(provided_bytes) = hex::decode(hex_part) else {
+        return false;
+    };
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes())
+        .expect("HMAC accepts keys of any size");
+    mac.update(body);
+    mac.verify_slice(&provided_bytes).is_ok()
+}
+
+async fn handle_webhook_request(
+    req: hyper::Request<hyper::body::Incoming>,
+    cfg: std::sync::Arc<WebhookConfig>,
+) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible> {
+    use http_body_util::BodyExt;
+
+    if req.version() == hyper::Version::HTTP_11 && !req.headers().contains_key(hyper::header::HOST) {
+        return Ok(bad_request_response());
+    }
+
+    let allow_headers = cfg.allow_headers.as_str();
+    if req.method() == hyper::Method::OPTIONS {
+        return Ok(cors_response(hyper::StatusCode::OK, allow_headers, None, String::new()));
+    }
+    if req.method() != hyper::Method::POST {
+        return Ok(cors_response(
+            hyper::StatusCode::METHOD_NOT_ALLOWED,
+            allow_headers,
+            Some("application/json"),
+            r#"{"error":"Method not allowed. Use POST."}"#.to_string(),
+        ));
+    }
+    if req.uri().to_string() != cfg.path {
+        return Ok(cors_response(
+            hyper::StatusCode::NOT_FOUND,
+            allow_headers,
+            Some("application/json"),
+            serde_json::json!({ "error": format!("Not found. Use {}", cfg.path) }).to_string(),
+        ));
+    }
+
+    // Collect incoming signature header values before consuming the request body.
+    let mut sig_values: Vec<Result<&str, ()>> = Vec::new();
+    for (name, val) in req.headers().iter() {
+        if name.as_str().eq_ignore_ascii_case(&cfg.signature_header) {
+            sig_values.push(val.to_str().map_err(|_| ()));
+        }
+    }
+    let sig_header_opt: Option<Result<String, ()>> = if sig_values.is_empty() {
+        None
+    } else if sig_values.iter().any(|r| r.is_err()) {
+        Some(Err(()))
+    } else {
+        let joined = sig_values
+            .into_iter()
+            .map(|r| r.unwrap())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if joined.is_empty() {
+            None
+        } else {
+            Some(Ok(joined))
+        }
+    };
+
+    let body_bytes = match req.into_body().collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(e) => {
+            return Ok(cors_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                allow_headers,
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string(), "type": "request_error" }).to_string(),
+            ));
+        }
+    };
+
+    if let Some(ref secret) = cfg.secret {
+        match sig_header_opt {
+            None => {
+                return Ok(cors_response(
+                    hyper::StatusCode::UNAUTHORIZED,
+                    allow_headers,
+                    Some("application/json"),
+                    serde_json::json!({
+                        "error": format!("Missing signature header: {}", cfg.signature_header)
+                    })
+                    .to_string(),
+                ));
+            }
+            Some(Err(())) => {
+                return Ok(cors_response(
+                    hyper::StatusCode::UNAUTHORIZED,
+                    allow_headers,
+                    Some("application/json"),
+                    r#"{"error":"Invalid signature"}"#.to_string(),
+                ));
+            }
+            Some(Ok(ref sig)) => {
+                if !verify_webhook_signature(secret, &body_bytes, sig) {
+                    return Ok(cors_response(
+                        hyper::StatusCode::UNAUTHORIZED,
+                        allow_headers,
+                        Some("application/json"),
+                        r#"{"error":"Invalid signature"}"#.to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    let body_str = String::from_utf8_lossy(&body_bytes);
+    let parsed: Value = match serde_json::from_str(body_str.as_ref()) {
+        Ok(v) => v,
+        Err(_) => {
+            return Ok(cors_response(
+                hyper::StatusCode::BAD_REQUEST,
+                allow_headers,
+                Some("application/json"),
+                r#"{"error":"Invalid JSON payload"}"#.to_string(),
+            ));
+        }
+    };
+
+    match invoke_server_core(parsed).await {
+        Ok(result) => match serde_json::to_string(&result) {
+            Ok(json_body) => Ok(cors_response(
+                hyper::StatusCode::OK,
+                allow_headers,
+                Some("application/json"),
+                json_body,
+            )),
+            Err(e) => Ok(cors_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                allow_headers,
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string(), "type": "processing_error" }).to_string(),
+            )),
+        },
+        Err(msg) => Ok(cors_response(
+            hyper::StatusCode::INTERNAL_SERVER_ERROR,
+            allow_headers,
+            Some("application/json"),
+            serde_json::json!({ "error": msg, "type": "processing_error" }).to_string(),
+        )),
+    }
+}
+
+async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
+    if hyper::header::HeaderValue::from_str(&cfg.allow_headers).is_err() {
+        eprintln!(
+            "Error: Invalid value for --webhook-signature-header: {}",
+            cfg.signature_header
+        );
+        std::process::exit(1);
+    }
+
+    let listener = match bind_http_listener(host, port).await {
+        Ok(l) => l,
+        Err(e) => {
+            let bind_label = host.unwrap_or("*");
+            eprintln!("Error: Failed to bind webhook server on {bind_label}:{port}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    write_stdout_line(&format!("Webhook server started on port {bound_port}"));
+    write_stdout_line(&format!("Webhook endpoint: {}", cfg.path));
+    if cfg.secret.is_some() {
+        write_stdout_line(&format!(
+            "Signature verification: enabled (header: {})",
+            cfg.signature_header
+        ));
+    } else {
+        write_stdout_line("Signature verification: disabled (no secret provided)");
+    }
+
+    let cfg = std::sync::Arc::new(cfg);
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let cfg = std::sync::Arc::clone(&cfg);
+                tokio::spawn(async move {
+                    let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new(stream));
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .keep_alive(true)
+                        .max_buf_size(16 * 1024)
+                        .serve_connection(
+                            io,
+                            hyper::service::service_fn(move |req| {
+                                handle_webhook_request(req, std::sync::Arc::clone(&cfg))
+                            }),
+                        )
+                        .await;
+                });
+            }
+            Err(e) => {
+                eprintln!("Error accepting webhook connection: {e}");
+            }
+        }
+    }
+}
+{%- endif %}
 {%- endif %}
 
 {% if atom.doc.features.rust.isAsync %}
@@ -1611,10 +1892,26 @@ async fn main() {
             run_http_server(opts.cli_host.as_deref(), opts.cli_port).await;
         }
 {%- endif %}
+{%- if atom.doc.features.rust.webhookEnabled %}
+        "webhook" => {
+            let allow_headers = format!("Content-Type, {}", opts.webhook_signature_header);
+            let cfg = WebhookConfig {
+                path: opts.webhook_path,
+                secret: opts.webhook_secret,
+                signature_header: opts.webhook_signature_header,
+                allow_headers,
+            };
+            run_webhook_server(opts.cli_host.as_deref(), opts.cli_port, cfg).await;
+        }
+{%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
-{%- if atom.doc.features.rust.httpEnabled %}
+{%- if atom.doc.features.rust.httpEnabled and atom.doc.features.rust.webhookEnabled %}
+            eprintln!("Available modes: default, http, pipeline, webhook");
+{%- elif atom.doc.features.rust.httpEnabled %}
             eprintln!("Available modes: default, http, pipeline");
+{%- elif atom.doc.features.rust.webhookEnabled %}
+            eprintln!("Available modes: default, pipeline, webhook");
 {%- else %}
             eprintln!("Available modes: default, pipeline");
 {%- endif %}
@@ -1772,10 +2069,33 @@ fn main() {
             rt.block_on(run_http_server(opts.cli_host.as_deref(), opts.cli_port));
         }
 {%- endif %}
+{%- if atom.doc.features.rust.webhookEnabled %}
+        "webhook" => {
+            let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!("Error: Failed to start async runtime for webhook server: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let allow_headers = format!("Content-Type, {}", opts.webhook_signature_header);
+            let cfg = WebhookConfig {
+                path: opts.webhook_path,
+                secret: opts.webhook_secret,
+                signature_header: opts.webhook_signature_header,
+                allow_headers,
+            };
+            rt.block_on(run_webhook_server(opts.cli_host.as_deref(), opts.cli_port, cfg));
+        }
+{%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
-{%- if atom.doc.features.rust.httpEnabled %}
+{%- if atom.doc.features.rust.httpEnabled and atom.doc.features.rust.webhookEnabled %}
+            eprintln!("Available modes: default, http, pipeline, webhook");
+{%- elif atom.doc.features.rust.httpEnabled %}
             eprintln!("Available modes: default, http, pipeline");
+{%- elif atom.doc.features.rust.webhookEnabled %}
+            eprintln!("Available modes: default, pipeline, webhook");
 {%- else %}
             eprintln!("Available modes: default, pipeline");
 {%- endif %}
