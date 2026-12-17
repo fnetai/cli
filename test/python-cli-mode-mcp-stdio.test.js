@@ -147,7 +147,7 @@ describe('Phase 6.4a: Python --cli-mode mcp (stdio): gating, pin floor, resource
       features: { runtime: { type: 'python' }, cli: { mcp: { enabled: true } } },
     });
     expect(mcpOnlyMeta.mcpEnabled).toBe(true);
-    expect(mcpOnlyMeta.anyServerEnabled).toBe(false);
+    expect(mcpOnlyMeta.anyServerEnabled).toBe(true);
     expect(mcpOnlyMeta.availableModes).toEqual(['default', 'mcp']);
     expect(mcpOnlyMeta.requiredPackages).toEqual([{ package: 'mcp', version: PYTHON_MCP_VERSION }]);
 
