@@ -8,6 +8,7 @@ import {
 
 export const PYTHON_JSONSCHEMA_VERSION = '4.26.0';
 export const PYTHON_H11_VERSION = '0.16.0';
+export const PYTHON_WEBSOCKETS_VERSION = '15.0.1';
 
 function parsePep440Tuple(raw) {
   const cleaned = String(raw || '').trim().replace(/\.\*$/, '');
@@ -31,12 +32,9 @@ function cmpVersion(a, b) {
 }
 
 const MIN_H11 = { major: 0, minor: 16, patch: 0, isPrerelease: false };
+const MIN_WEBSOCKETS = { major: 14, minor: 0, patch: 0, isPrerelease: false };
 
-/**
- * Refuse any user-declared `h11` pin that allows versions below 0.16.0
- * (older h11 releases reintroduce CVE-2025-43859 request-smuggling bugs).
- */
-export function assertSafePythonH11Pin(dependencies) {
+function assertSafePythonPackagePin(dependencies, { pkgName, minVersion, minLabel, defaultVersion, reason }) {
   if (!dependencies) return;
   const entries = Array.isArray(dependencies)
     ? dependencies
@@ -47,12 +45,12 @@ export function assertSafePythonH11Pin(dependencies) {
     if (!req) continue;
     const nameMatch = req.match(/^([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*(.*)$/);
     if (!nameMatch) continue;
-    if (nameMatch[1].toLowerCase() !== 'h11') continue;
+    if (nameMatch[1].toLowerCase() !== pkgName) continue;
 
     const specStr = (nameMatch[2] || '').trim();
     if (!specStr) {
       throw new Error(
-        `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); found unpinned "${req}". Pin h11>=0.16.0 or remove h11 from dependencies to use the default h11==${PYTHON_H11_VERSION}.`
+        `${reason} requires ${pkgName}>=${minLabel}; found unpinned "${req}". Pin ${pkgName}>=${minLabel} or remove ${pkgName} from dependencies to use the default ${pkgName}==${defaultVersion}.`
       );
     }
 
@@ -63,55 +61,68 @@ export function assertSafePythonH11Pin(dependencies) {
       const cm = clause.match(/^(===|==|~=|\!=|<=|>=|<|>)\s*(.+)$/);
       if (!cm) {
         throw new Error(
-          `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); cannot verify specifier "${req}".`
+          `${reason} requires ${pkgName}>=${minLabel}; cannot verify specifier "${req}".`
         );
       }
       const [, op, verRaw] = cm;
       const ver = parsePep440Tuple(verRaw);
       if (!ver) {
         throw new Error(
-          `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); invalid version in "${req}".`
+          `${reason} requires ${pkgName}>=${minLabel}; invalid version in "${req}".`
         );
       }
-      const cmp = cmpVersion(ver, MIN_H11);
-      if (op === '==' || op === '===' || op === '~=') {
+      const cmp = cmpVersion(ver, minVersion);
+      if (op === '==' || op === '===' || op === '~=' || op === '>=' || op === '>') {
         if (cmp < 0) {
           throw new Error(
-            `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); found "${req}". Update or remove the h11 pin in dependencies.`
-          );
-        }
-        enforcesFloor = true;
-      } else if (op === '>=') {
-        if (cmp < 0) {
-          throw new Error(
-            `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); found "${req}". Update or remove the h11 pin in dependencies.`
-          );
-        }
-        enforcesFloor = true;
-      } else if (op === '>') {
-        if (cmp < 0) {
-          throw new Error(
-            `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); found "${req}". Update or remove the h11 pin in dependencies.`
+            `${reason} requires ${pkgName}>=${minLabel}; found "${req}". Update or remove the ${pkgName} pin in dependencies.`
           );
         }
         enforcesFloor = true;
       } else if (op === '<' && cmp <= 0) {
         throw new Error(
-          `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); found "${req}". Update or remove the h11 pin in dependencies.`
+          `${reason} requires ${pkgName}>=${minLabel}; found "${req}". Update or remove the ${pkgName} pin in dependencies.`
         );
       } else if (op === '<=' && cmp < 0) {
         throw new Error(
-          `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); found "${req}". Update or remove the h11 pin in dependencies.`
+          `${reason} requires ${pkgName}>=${minLabel}; found "${req}". Update or remove the ${pkgName} pin in dependencies.`
         );
       }
     }
 
     if (!enforcesFloor) {
       throw new Error(
-        `Python HTTP/webhook server requires h11>=0.16.0 (CVE-2025-43859); found "${req}" without a >=0.16.0 lower bound. Update or remove the h11 pin in dependencies.`
+        `${reason} requires ${pkgName}>=${minLabel}; found "${req}" without a >=${minLabel} lower bound. Update or remove the ${pkgName} pin in dependencies.`
       );
     }
   }
+}
+
+/**
+ * Refuse any user-declared `h11` pin that allows versions below 0.16.0
+ * (older h11 releases reintroduce CVE-2025-43859 request-smuggling bugs).
+ */
+export function assertSafePythonH11Pin(dependencies) {
+  return assertSafePythonPackagePin(dependencies, {
+    pkgName: 'h11',
+    minVersion: MIN_H11,
+    minLabel: '0.16.0',
+    defaultVersion: PYTHON_H11_VERSION,
+    reason: 'Python HTTP/webhook server (CVE-2025-43859)',
+  });
+}
+
+/**
+ * Refuse any user-declared `websockets` pin below 14.0 (websockets.asyncio.server API).
+ */
+export function assertSafePythonWebsocketsPin(dependencies) {
+  return assertSafePythonPackagePin(dependencies, {
+    pkgName: 'websockets',
+    minVersion: MIN_WEBSOCKETS,
+    minLabel: '14.0',
+    defaultVersion: PYTHON_WEBSOCKETS_VERSION,
+    reason: 'Python WebSocket server (websockets.asyncio.server)',
+  });
 }
 
 /**
@@ -133,8 +144,9 @@ export function computePythonCliMeta(doc = {}) {
   const pipelineEnabled = cli.pipeline?.enabled === true;
   const httpEnabled = cli.http?.enabled === true;
   const webhookEnabled = cli.webhook?.enabled === true;
+  const wsEnabled = cli.websocket?.enabled === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
-  const anyServerEnabled = httpServerEnabled;
+  const anyServerEnabled = httpServerEnabled || wsEnabled;
 
   let cliServes = null;
   let cliPort = null;
@@ -168,6 +180,7 @@ export function computePythonCliMeta(doc = {}) {
   if (pipelineEnabled) availableModes.push('pipeline');
   if (httpEnabled) availableModes.push('http');
   if (webhookEnabled) availableModes.push('webhook');
+  if (wsEnabled) availableModes.push('websocket');
 
   const requiredPackages = [];
   if (validateInput) {
@@ -177,6 +190,10 @@ export function computePythonCliMeta(doc = {}) {
     assertSafePythonH11Pin(doc.dependencies);
     requiredPackages.push({ package: 'h11', version: PYTHON_H11_VERSION });
   }
+  if (wsEnabled) {
+    assertSafePythonWebsocketsPin(doc.dependencies);
+    requiredPackages.push({ package: 'websockets', version: PYTHON_WEBSOCKETS_VERSION });
+  }
 
   return {
     typedFlags,
@@ -184,7 +201,9 @@ export function computePythonCliMeta(doc = {}) {
     pipelineEnabled,
     httpEnabled,
     webhookEnabled,
+    wsEnabled,
     httpServerEnabled,
+    anyServerEnabled,
     httpPath,
     cliServes,
     cliPort,
