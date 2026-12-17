@@ -926,7 +926,7 @@ export const PROBES = {
   // === Deploy & Flows ===
   'deploy-native-dryrun': async (rt, { level }) => {
     if (level === 'file') return PROBES['build-mode-file'](rt, { level });
-    const targetType = rt === 'rust' ? 'rust' : rt === 'python' ? 'pypi' : 'npm';
+    const targetType = rt === 'rust' ? 'crates' : rt === 'python' ? 'pypi' : 'npm';
     const dir = path.join(SCRATCH, `dep-${rt}-${targetType}`);
     fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
@@ -943,13 +943,23 @@ export const PROBES = {
       fs.symlinkSync(wsPath('.conda'), path.join(dir, '.workspace', '.conda'));
     }
     const pkgName = targetType === 'npm' ? `@fnet/dep-${rt}-${targetType}` : `dep-${rt}-${targetType}`;
-    fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: dep-${rt}-${targetType}\nfeatures:\n  s::runtime.type: ${rt}\n  app: false\n  cli: false\n`);
+    const extraMeta = rt === 'rust' ? 'description: "Matrix Rust crate dry-run probe"\nlicense: MIT\n' : '';
+    fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: dep-${rt}-${targetType}\n${extraMeta}features:\n  s::runtime.type: ${rt}\n  app: false\n  cli: false\n`);
     fs.writeFileSync(path.join(dir, 'fnet', 'targets.yaml'), `t1:\n  type: ${targetType}\n  enabled: true\n  dryRun: true\n  version: "0.1.0"\n  params:\n    name: "${pkgName}"\n`);
     const r = runCmd('fnode', ['deploy'], { cwd: dir, env: { ...BASE_ENV, NPM_TOKEN: 'dry' }, input: '' });
     assert(r.status === 0, r.stderr || r.stdout);
     if (rt === 'bun') {
       const pkg = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'package.json'), 'utf8'));
       assert(pkg.name === pkgName && pkg.version === '0.1.1', 'unexpected dry-run package.json');
+    } else if (rt === 'rust') {
+      const stagedDir = path.join(dir, '.workspace', '.out', pkgName);
+      const cargoToml = path.join(stagedDir, 'Cargo.toml');
+      const crateFile = path.join(stagedDir, `${pkgName}-0.1.1.crate`);
+      assert(fs.existsSync(cargoToml), `missing staged ${cargoToml}`);
+      assert(fs.existsSync(crateFile), `missing verified ${crateFile}`);
+      assert(r.stdout.includes('Packaged files'), 'expected cargo package --list output in dryRun summary');
+      const targetsYaml = fs.readFileSync(path.join(dir, 'fnet', 'targets.yaml'), 'utf8');
+      assert(targetsYaml.includes('version: "0.1.0"'), 'dryRun unexpectedly mutated fnet/targets.yaml version');
     } else if (rt === 'python') {
       const setupPy = path.join(dir, '.workspace', '.out', pkgName, 'setup.py');
       assert(fs.existsSync(setupPy), `missing staged ${setupPy}`);

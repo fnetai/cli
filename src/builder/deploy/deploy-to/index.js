@@ -40,8 +40,26 @@ export function assertTargetsCanRun(targets, { runtime } = {}) {
     if (target.type === 'npm' && (runtime === 'rust' || runtime === 'python')) {
       const hint = runtime === 'python'
         ? 'Use type: pypi to publish a Python package.'
-        : 'Rust nodes are native crates, not npm packages.';
+        : 'Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives).';
       throw new Error(`The target '${name}' (npm) cannot publish a ${runtime} node: type: npm packages a JavaScript build (bun/node runtime). ${hint}`);
+    }
+    if ((target.type === 'rust' || target.type === 'rust-warp') && runtime === 'rust') {
+      throw new Error(
+        `The target '${name}' (${target.type}) wraps a JavaScript web-app bundle (dist/app/esm) in a legacy Rust warp server ` +
+        `and cannot deploy a native Rust node (features.runtime.type: rust). Use type: crates to publish to crates.io or type: binary to stage native release binaries.`
+      );
+    }
+    if (target.type === 'crates' && runtime !== 'rust') {
+      throw new Error(
+        `The target '${name}' (crates) can only publish a Rust node (features.runtime.type: rust); ` +
+        `this project uses runtime '${runtime || 'bun'}'.`
+      );
+    }
+    if (target.type === 'binary' && runtime !== 'rust') {
+      throw new Error(
+        `The target '${name}' (binary) currently supports Rust nodes (features.runtime.type: rust); ` +
+        `this project uses runtime '${runtime || 'bun'}'.`
+      );
     }
     // What an atom target needs and can be seen here, so that it does not fail at its turn,
     // after the targets before it have published.
@@ -94,7 +112,36 @@ export default async (apiContext) => {
         yamlTarget
       });
       deploymentProject.isDirty = true;
-    } else if (type === 'rust') {
+    } else if (type === 'crates') {
+      await (await import('../crates/index.js')).default({
+        atom,
+        target: deploymentProjectTarget,
+        onProgress: setProgress,
+        projectDir: context.projectDir,
+        dependencies: packageDependencies,
+        context,
+        deploymentProject,
+        yamlTarget
+      });
+    } else if (type === 'binary') {
+      await (await import('../binary/index.js')).default({
+        atom,
+        target: deploymentProjectTarget,
+        onProgress: setProgress,
+        projectDir: context.projectDir,
+        dependencies: packageDependencies,
+        context,
+        deploymentProject,
+        yamlTarget
+      });
+    } else if (type === 'rust-warp' || type === 'rust') {
+      if (type === 'rust') {
+        console.warn(
+          `Warning: deploy target '${deploymentProjectTarget.name}' uses deprecated type: rust ` +
+          `(legacy JS web-app warp wrapper). Rename it to type: rust-warp; for native Rust nodes ` +
+          `(features.runtime.type: rust), use type: crates or type: binary.`
+        );
+      }
       await (await import('../rust/index.js')).default({
         atom,
         target: deploymentProjectTarget,
@@ -104,7 +151,9 @@ export default async (apiContext) => {
         context,
         yamlTarget
       });
-      deploymentProject.isDirty = true;
+      if (deploymentProjectTarget.dryRun !== true) {
+        deploymentProject.isDirty = true;
+      }
     } else if (type === 'pypi') {
       await (await import('../pypi/index.js')).default({
         atom,

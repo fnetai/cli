@@ -60,7 +60,7 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Bun** | Primary JS/TS runtime (reference target for full parity) | 35 | 1 | 1 | 1 | 29 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 29 | 1 | 6 | 2 | 28 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 30 | 1 | 5 | 2 | 28 | 8 |
 | **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 12 | 0 | 23 | 3 | 28 | 7 |
 | **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 23 | 5 | 5 | 5 | 1 | 32 |
 
@@ -128,7 +128,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 
 | Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Native registry deploy (`npm` / `crates.io` / `pypi`, `dryRun: true`) | `deploy-native-dryrun` | **yes** *(run)* | no *(run)* | **yes** *(run)* | partial *(file)* | **Bun:** type: npm dryRun stages valid package.json with dist/* · **Rust:** Legacy type: rust embeds JS dist/app/esm in warp server (unrelated to Rust runtime); no crates.io publish · **Py:** type: pypi dryRun stages .workspace/.out/<name>/setup.py without uploading or bumping version · **Node:** Deprecated; uses npm deployer after full build |
+| Native registry deploy (`npm` / `crates.io` / `pypi`, `dryRun: true`) | `deploy-native-dryrun` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | partial *(file)* | **Bun:** type: npm dryRun stages valid package.json with dist/* · **Rust:** type: crates dryRun stages self-contained crate under .workspace/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula · **Py:** type: pypi dryRun stages .workspace/.out/<name>/setup.py without uploading or bumping version · **Node:** Deprecated; uses npm deployer after full build |
 | Atom deploy target (`type: atom`, `dryRun: true`) | `deploy-atom-dryrun` | **yes** *(run)* | no *(run)* | no *(run)* | partial *(file)* | **Bun:** Packs archive and passes dry-run against Atom registry · **Rust:** Refused: cannot publish a rust node yet · **Py:** Refused: cannot publish a python node yet · **Node:** Deprecated; JS archive accepted by atom deployer |
 | Flow projects (`fnet build --mode file` with native runtime output) | `fnet-flow-build` | **yes** *(file)* | no *(file)* | no *(file)* | **yes** *(file)* | **Bun:** Generates native Bun flow (build.js, no rollup.config.mjs) · **Rust:** Refused: rust runtime does not support flow projects (fnet) yet · **Py:** Deprecated fallback to Node/Rollup JS (warns on stderr; refusal is a 2.0 decision) · **Node:** Deprecated Rollup JS flow |
 | Flow runtime guard (`fnet build` refuses or warns on non-JS runtime) | `fnet-unsupported-runtime-guard` | n/a | **yes** *(file)* | **yes** *(file)* | n/a | **Bun:** Native Bun flow runtime is supported · **Rust:** Refuses fnet build explicitly with clear error (strict runtime isolation) · **Py:** Warns on stderr (deprecated fallback to Node/Rollup JS); keeps building until 2.0 · **Node:** Deprecated JS flow runtime (emits node deprecation warning) |

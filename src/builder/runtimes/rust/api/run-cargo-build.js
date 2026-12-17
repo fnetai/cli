@@ -32,7 +32,7 @@ async function getRustcVersion(cwd) {
   return res.code === 0 ? res.stdout.trim() : null;
 }
 
-async function getHostTarget(cwd) {
+export async function getHostTarget(cwd) {
   const res = await runProcess('rustc', ['-vV'], { cwd });
   if (res.code !== 0) return `${process.platform}-${process.arch}`;
   const hostLine = res.stdout.split('\n').find(line => line.startsWith('host:'));
@@ -44,7 +44,7 @@ async function getHostTarget(cwd) {
  * Works regardless of `CARGO_TARGET_DIR`, `.cargo/config.toml` `target-dir`, or custom profiles,
  * ensuring a stale binary in `.workspace/target/` is never staged.
  */
-function findBuiltExecutable(cargoJsonStdout, binName) {
+export function findBuiltExecutable(cargoJsonStdout, binName) {
   let executable = null;
   for (const line of cargoJsonStdout.split('\n')) {
     const trimmed = line.trim();
