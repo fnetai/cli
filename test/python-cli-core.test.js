@@ -193,6 +193,8 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
         raise RuntimeError("The counter has no matcha")
     if mode == "pipe":
         raise BrokenPipeError("socket write failed")
+    if mode == "big":
+        return {"data": "x" * 200000}
     return {"name": name}
 `,
     });
@@ -224,10 +226,13 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     if (process.platform !== 'win32') {
       const wsSrc = path.join(dir, '.workspace', 'src');
       const cliFile = path.join(wsSrc, 'cli', 'index.py');
-      const epipeCmd = `PYTHONPATH="${wsSrc}" "${PYTHON_BIN}" "${cliFile}" --mode ok --name "${'x'.repeat(200000)}" --stdout-format json 2>"${path.join(dir, 'epipe.err')}" | head -c 1 >/dev/null; echo $?`;
+      const errFile = path.join(dir, 'epipe.err');
+      const statusFile = path.join(dir, 'epipe.status');
+      const epipeCmd = `( PYTHONPATH="${wsSrc}" "${PYTHON_BIN}" "${cliFile}" --mode big --stdout-format json 2>"${errFile}"; echo $? > "${statusFile}" ) | head -c 1 >/dev/null`;
       const rPipe = spawnSync('sh', ['-c', epipeCmd], { encoding: 'utf8' });
       expect(rPipe.status).toBe(0);
-      expect(fs.readFileSync(path.join(dir, 'epipe.err'), 'utf8').trim()).toBe('');
+      expect(fs.readFileSync(statusFile, 'utf8').trim()).toBe('0');
+      expect(fs.readFileSync(errFile, 'utf8').trim()).toBe('');
     }
   });
 
