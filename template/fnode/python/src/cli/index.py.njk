@@ -8,8 +8,10 @@
 {%- set _pipelineEnabled = _pyCli.pipelineEnabled === true -%}
 {%- set _httpEnabled = _pyCli.httpEnabled === true -%}
 {%- set _webhookEnabled = _pyCli.webhookEnabled === true -%}
+{%- set _wsEnabled = _pyCli.wsEnabled === true -%}
 {%- set _httpServerEnabled = _pyCli.httpServerEnabled === true -%}
-{%- set _anyExtraMode = _pipelineEnabled or _httpServerEnabled -%}
+{%- set _anyServerEnabled = _pyCli.anyServerEnabled === true -%}
+{%- set _anyExtraMode = _pipelineEnabled or _anyServerEnabled -%}
 {%- set _availableModes = _pyCli.availableModes or ['default'] -%}
 {%- set _schemaFields = _pyCli.inputSchemaFields or [] -%}
 {%- set _helpLines = _pyCli.inputSchemaHelpLines or [] -%}
@@ -44,6 +46,10 @@ except ImportError:
 import argparse
 {%- endif %}
 import asyncio
+{%- if _wsEnabled %}
+import base64
+import binascii
+{%- endif %}
 {%- if _validateInput %}
 import copy
 {%- endif %}
@@ -56,15 +62,18 @@ import inspect
 import ipaddress
 {%- endif %}
 import json
-{%- if _typedFlags or _validateInput or _httpServerEnabled %}
+{%- if _wsEnabled %}
+import logging
+{%- endif %}
+{%- if _typedFlags or _validateInput or _anyServerEnabled %}
 import math
 {%- endif %}
 import os
-{%- if _typedFlags or _validateInput or _httpServerEnabled %}
+{%- if _typedFlags or _validateInput or _anyServerEnabled %}
 import re
 {%- endif %}
 import signal
-{%- if _httpServerEnabled %}
+{%- if _anyServerEnabled %}
 import socket
 {%- endif %}
 import sys
@@ -535,7 +544,7 @@ def _print_help(cli_handles_version, cli_handles_json, cli_handles_stdout_format
     lines.append("  --pipeline-mode <mode>      Pipeline mode: lines | full")
     lines.append("  --pipeline-format <format>  Pipeline format: json | text")
 {%- endif %}
-{%- if _httpServerEnabled %}
+{%- if _anyServerEnabled %}
     lines.append("  --cli-port <port>           Server bind port (default: {{ _pyCli.cliPort or 3000 }})")
     lines.append("  --cli-host <host>           Server bind host (default: {{ _pyCli.cliHost or 'all interfaces' }})")
 {%- endif %}
@@ -543,6 +552,9 @@ def _print_help(cli_handles_version, cli_handles_json, cli_handles_stdout_format
     lines.append("  --webhook-path <path>       Webhook endpoint path (default: /webhook)")
     lines.append("  --webhook-secret <secret>   HMAC-SHA256 secret (or WEBHOOK_SECRET env)")
     lines.append("  --webhook-signature-header <name>  Signature header (default: x-hub-signature-256)")
+{%- endif %}
+{%- if _wsEnabled %}
+    lines.append("  --ws-heartbeat <ms>         WebSocket heartbeat interval in ms (default: 30000, 0 disables)")
 {%- endif %}
     if cli_handles_json:
         lines.append("  --json <object>             JSON input (deep-merged with CLI flags)")
@@ -963,7 +975,7 @@ def _run_pipeline(pipeline_mode, pipeline_format):
         sys.exit(1)
     _write_pipeline_output(result, "full", pipeline_format)
 {%- endif %}
-{%- if _httpServerEnabled %}
+{%- if _anyServerEnabled %}
 
 
 _CLI_DEFAULT_PORT = {{ _pyCli.cliPort or 3000 }}
@@ -975,9 +987,13 @@ _HTTP_PATH = {{ _pyCli.httpPath | dump | safe }}
 {%- endif %}
 _HTTP_HEADER_CAP = 16 * 1024
 _HTTP_HEADER_TIMEOUT = 12.0
+_LISTEN_BACKLOG = max(getattr(socket, "SOMAXCONN", 128), 1024)
 _PORT_RE = re.compile(r"^[0-9]+$", re.ASCII)
+_LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+{%- if _httpServerEnabled %}
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$", re.ASCII)
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
+{%- endif %}
 
 
 def _write_server_log_line(text):
@@ -1019,14 +1035,20 @@ def _sanitize_json_value(value):
     return value
 
 
+def _escape_lone_surrogates(text):
+    return _LONE_SURROGATE_RE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", text)
+
+
 def _encode_json_success(value):
-    return json.dumps(
-        _sanitize_json_value(value),
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-        default=str,
-    ).encode("utf-8", errors="replace")
+    return _escape_lone_surrogates(
+        json.dumps(
+            _sanitize_json_value(value),
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+            default=str,
+        )
+    ).encode("utf-8")
 
 
 def _encode_json_error(payload):
@@ -1112,7 +1134,7 @@ def _bind_dual_stack_socket(port, fallback_ipv4=True):
         except OSError:
             pass
         sock.bind(("::", port))
-        sock.listen(128)
+        sock.listen(_LISTEN_BACKLOG)
         sock.setblocking(False)
         return sock
     except OSError:
@@ -1121,7 +1143,7 @@ def _bind_dual_stack_socket(port, fallback_ipv4=True):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("0.0.0.0", port))
-        sock.listen(128)
+        sock.listen(_LISTEN_BACKLOG)
         sock.setblocking(False)
         return sock
 
@@ -1138,7 +1160,7 @@ def _bind_explicit_host_socket(host, port):
             sock = socket.socket(family, socktype, proto)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(sockaddr)
-            sock.listen(128)
+            sock.listen(_LISTEN_BACKLOG)
             sock.setblocking(False)
             return sock
         except OSError as err:
@@ -1158,6 +1180,7 @@ async def _invoke_server_core(payload):
     if inspect.isawaitable(result):
         result = await result
     return result
+{%- if _httpServerEnabled %}
 
 
 def _cors_headers(allow_headers, content_type=None, content_length=0):
@@ -1325,6 +1348,7 @@ async def _serve_h11(host, port, request_handler, on_started, label):
         server = await asyncio.start_server(
             lambda r, w: _handle_h11_connection(r, w, request_handler),
             sock=sock,
+            backlog=_LISTEN_BACKLOG,
         )
     except OSError as err:
         bind_label = host if host is not None else "*"
@@ -1338,6 +1362,7 @@ async def _serve_h11(host, port, request_handler, on_started, label):
 
     async with server:
         await server.serve_forever()
+{%- endif %}
 
 
 def _run_server_loop(coro):
@@ -1466,6 +1491,325 @@ def _run_webhook_server(argv):
 
     _run_server_loop(_serve_h11(host, port, handle_webhook, on_started, "webhook server"))
 {%- endif %}
+{%- if _wsEnabled %}
+
+
+_WS_MAX_MESSAGE_BYTES = 100 * 1024 * 1024
+_WS_HEADER_TOKEN_RE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_WS_HEADER_VAL_RE = re.compile(rb"^[\x09\x20-\x7e\x80-\xff]*$")
+
+
+def _parse_ws_heartbeat_ms(argv):
+    raw = _extract_server_flag(argv, "ws-heartbeat", "ws_heartbeat")
+    if raw is None:
+        return 30000
+    trimmed = str(raw).strip()
+    if not trimmed:
+        return 30000
+    if not _PORT_RE.fullmatch(trimmed):
+        raise ValueError(f"Invalid value for --ws-heartbeat: {raw}")
+    return int(trimmed)
+
+
+def _ws_select_subprotocol(_conn, subprotocols):
+    return subprotocols[0] if subprotocols else None
+
+
+def _ws_process_request(conn, request):
+    headers = request.headers
+    host_vals = headers.get_all("Host")
+    if len(host_vals) != 1 or not host_vals[0].strip():
+        return conn.respond(400, "Missing or invalid Host header")
+
+    conn_tokens = [
+        tok.strip().lower()
+        for val in headers.get_all("Connection")
+        for tok in val.split(",")
+        if tok.strip()
+    ]
+    upgrade_tokens = [
+        tok.strip().lower()
+        for val in headers.get_all("Upgrade")
+        for tok in val.split(",")
+        if tok.strip()
+    ]
+    if "upgrade" not in conn_tokens or len(upgrade_tokens) != 1 or upgrade_tokens[0] != "websocket":
+        resp = conn.respond(426, "Upgrade Required")
+        resp.headers["Upgrade"] = "websocket"
+        return resp
+
+    key_vals = headers.get_all("Sec-WebSocket-Key")
+    if len(key_vals) != 1:
+        return conn.respond(400, "Missing or invalid Sec-WebSocket-Key header")
+    try:
+        raw_key = base64.b64decode(key_vals[0].encode("ascii"), validate=True)
+    except (UnicodeEncodeError, binascii.Error, ValueError):
+        return conn.respond(400, "Missing or invalid Sec-WebSocket-Key header")
+    if len(raw_key) != 16:
+        return conn.respond(400, "Missing or invalid Sec-WebSocket-Key header")
+
+    ver_vals = headers.get_all("Sec-WebSocket-Version")
+    if len(ver_vals) != 1 or ver_vals[0].strip() != "13":
+        return conn.respond(400, "Missing or invalid Sec-WebSocket-Version header")
+
+    return None
+
+
+async def _handle_ws_message(ws, raw_msg):
+    if isinstance(raw_msg, bytes):
+        text = raw_msg.decode("utf-8", errors="replace")
+    else:
+        text = raw_msg
+
+    try:
+        parsed = _loads_strict_json(text)
+    except ValueError:
+        payload = {"data": text}
+    else:
+        if not isinstance(parsed, dict):
+            err_reply = _encode_json_error({
+                "error": "Message must be a JSON object",
+                "type": "processing_error",
+            }).decode("ascii")
+            try:
+                await ws.send(err_reply)
+            except Exception:
+                pass
+            return
+        payload = parsed
+
+    try:
+        result = await _invoke_server_core(payload)
+        reply = _encode_json_success(result).decode("utf-8")
+    except Exception as err:
+        msg = err.message if isinstance(err, FlowError) else str(err)
+        reply = _encode_json_error({"error": msg, "type": "processing_error"}).decode("ascii")
+
+    try:
+        await ws.send(reply)
+    except Exception:
+        pass
+
+
+async def _serve_websocket(host, port, heartbeat_ms):
+    import websockets.asyncio.server as ws_server
+    import websockets.exceptions as ws_exc
+    import websockets.http11 as ws_http11
+
+    ws_http11.MAX_LINE_LENGTH = _HTTP_HEADER_CAP
+    ws_http11.MAX_NUM_HEADERS = 4096
+
+    class _FlownetWsConnection(ws_server.ServerConnection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._hs_done = False
+            self._hs_buf = bytearray()
+
+        def _reject_raw(self, payload):
+            self._hs_done = True
+            self._hs_buf.clear()
+            try:
+                if self.transport is not None and not self.transport.is_closing():
+                    self.transport.write(payload)
+                    self.transport.close()
+            except OSError:
+                pass
+
+        def data_received(self, data):
+            if self._hs_done:
+                return super().data_received(data)
+            self._hs_buf.extend(data)
+            sep = self._hs_buf.find(b"\r\n\r\n")
+            if sep == -1:
+                if len(self._hs_buf) > _HTTP_HEADER_CAP:
+                    self._reject_raw(
+                        b"HTTP/1.1 431 Request Header Fields Too Large\r\n"
+                        b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                return
+
+            head_len = sep + 4
+            if head_len > _HTTP_HEADER_CAP:
+                self._reject_raw(
+                    b"HTTP/1.1 431 Request Header Fields Too Large\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                return
+
+            first_crlf = self._hs_buf.find(b"\r\n")
+            req_line = bytes(self._hs_buf[:first_crlf])
+            parts = req_line.split(b" ", 2)
+            if len(parts) != 3 or not parts[0] or not parts[1] or not parts[2].startswith(b"HTTP/"):
+                self._reject_raw(
+                    b"HTTP/1.1 400 Bad Request\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                return
+
+            # Validate header lines before websockets.http11.Request.parse (which closes without HTTP status)
+            # and extract Connection/Upgrade tokens so non-upgrade requests always get 426 first.
+            conn_tokens = []
+            upgrade_tokens = []
+            header_block = bytes(self._hs_buf[first_crlf + 2:sep])
+            if header_block:
+                for hline in header_block.split(b"\r\n"):
+                    if not hline:
+                        continue
+                    colon = hline.find(b":")
+                    if (
+                        colon <= 0
+                        or not _WS_HEADER_TOKEN_RE.fullmatch(hline[:colon])
+                        or not _WS_HEADER_VAL_RE.fullmatch(hline[colon + 1:].strip(b" \t"))
+                    ):
+                        self._reject_raw(
+                            b"HTTP/1.1 400 Bad Request\r\n"
+                            b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                        return
+                    hname = hline[:colon].lower()
+                    hval = hline[colon + 1:].strip(b" \t").decode("latin1")
+                    if hname == b"connection":
+                        conn_tokens.extend(tok.strip().lower() for tok in hval.split(",") if tok.strip())
+                    elif hname == b"upgrade":
+                        upgrade_tokens.extend(tok.strip().lower() for tok in hval.split(",") if tok.strip())
+
+            is_ws_upgrade = "upgrade" in conn_tokens and len(upgrade_tokens) == 1 and upgrade_tokens[0] == "websocket"
+            if not is_ws_upgrade:
+                if parts[0] == b"HEAD":
+                    self._reject_raw(
+                        b"HTTP/1.1 426 Upgrade Required\r\n"
+                        b"Upgrade: websocket\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                else:
+                    self._reject_raw(
+                        b"HTTP/1.1 426 Upgrade Required\r\n"
+                        b"Upgrade: websocket\r\nContent-Type: text/plain\r\nContent-Length: 16\r\nConnection: close\r\n\r\n"
+                        b"Upgrade Required"
+                    )
+                return
+
+            if parts[2] != b"HTTP/1.1":
+                self._reject_raw(
+                    b"HTTP/1.1 400 Bad Request\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                return
+            if parts[0] != b"GET":
+                if parts[0] == b"HEAD":
+                    self._reject_raw(
+                        b"HTTP/1.1 405 Method Not Allowed\r\n"
+                        b"Content-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                else:
+                    self._reject_raw(
+                        b"HTTP/1.1 405 Method Not Allowed\r\n"
+                        b"Content-Type: text/plain\r\nContent-Length: 19\r\nConnection: close\r\n\r\n"
+                        b"Invalid HTTP method"
+                    )
+                return
+
+            raw = bytes(self._hs_buf)
+            self._hs_buf.clear()
+            self._hs_done = True
+            return super().data_received(raw)
+
+    ws_logger = logging.getLogger("flownet.websocket")
+    ws_logger.handlers = [logging.NullHandler()]
+    ws_logger.propagate = False
+
+    async def handle_ws(ws):
+        _write_server_log_line("WebSocket client connected")
+        alive = True
+        hb_task = None
+        in_flight = set()
+
+        if heartbeat_ms > 0:
+            async def _heartbeat():
+                nonlocal alive
+                interval = heartbeat_ms / 1000.0
+                while True:
+                    await asyncio.sleep(interval)
+                    if not alive:
+                        _write_server_log_line("Terminating inactive client")
+                        try:
+                            if ws.transport is not None:
+                                ws.transport.close()
+                        except Exception:
+                            pass
+                        return
+                    alive = False
+                    try:
+                        pong_waiter = await ws.ping()
+
+                        def _mark_alive(fut):
+                            nonlocal alive
+                            if not fut.cancelled() and fut.exception() is None:
+                                alive = True
+
+                        pong_waiter.add_done_callback(_mark_alive)
+                    except Exception:
+                        return
+
+            hb_task = asyncio.create_task(_heartbeat())
+
+        try:
+            async for raw_msg in ws:
+                task = asyncio.create_task(_handle_ws_message(ws, raw_msg))
+                in_flight.add(task)
+                task.add_done_callback(in_flight.discard)
+        except ws_exc.ConnectionClosed as err:
+            sent = getattr(err, "sent", None)
+            if sent is not None and sent.code in (1002, 1007, 1009):
+                _write_server_stderr(f"WebSocket error: {err}\n")
+        except OSError:
+            pass
+        finally:
+            if hb_task is not None:
+                hb_task.cancel()
+            for task in list(in_flight):
+                task.cancel()
+            _write_server_log_line("WebSocket client disconnected")
+
+    try:
+        if host is None:
+            sock = _bind_dual_stack_socket(port, fallback_ipv4=True)
+        else:
+            sock = _bind_explicit_host_socket(host, port)
+        server = await ws_server.serve(
+            handle_ws,
+            sock=sock,
+            backlog=_LISTEN_BACKLOG,
+            compression=None,
+            max_size=_WS_MAX_MESSAGE_BYTES,
+            open_timeout=_HTTP_HEADER_TIMEOUT,
+            ping_interval=None,
+            ping_timeout=None,
+            logger=ws_logger,
+            create_connection=_FlownetWsConnection,
+            process_request=_ws_process_request,
+            select_subprotocol=_ws_select_subprotocol,
+        )
+    except OSError as err:
+        bind_label = host if host is not None else "*"
+        _write_server_stderr(f"Error: Failed to bind WebSocket server on {bind_label}:{port}: {err}\n")
+        sys.exit(1)
+
+    bound_port = server.sockets[0].getsockname()[1] if server.sockets else port
+    _write_server_log_line(f"WebSocket server started on port {bound_port}")
+    if heartbeat_ms > 0:
+        _write_server_log_line(f"Heartbeat interval: {heartbeat_ms}ms")
+    if host is None:
+        _write_server_stderr("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict\n")
+
+    async with server:
+        await server.serve_forever()
+
+
+def _run_websocket_server(argv):
+    port, host = _parse_http_bind_opts(argv)
+    heartbeat_ms = _parse_ws_heartbeat_ms(argv)
+    _run_server_loop(_serve_websocket(host, port, heartbeat_ms))
+{%- endif %}
 {%- endif %}
 
 
@@ -1501,6 +1845,11 @@ def main():
 {%- if _webhookEnabled %}
             if cli_mode == "webhook":
                 _run_webhook_server(mode_info["remaining"])
+                return
+{%- endif %}
+{%- if _wsEnabled %}
+            if cli_mode == "websocket":
+                _run_websocket_server(mode_info["remaining"])
                 return
 {%- endif %}
             sys.stderr.write(f"Unknown CLI mode: {cli_mode}\n")
@@ -1561,6 +1910,11 @@ def main():
 {%- if _webhookEnabled %}
                 if cli_mode == "webhook":
                     _run_webhook_server(mode_info["remaining"])
+                    return
+{%- endif %}
+{%- if _wsEnabled %}
+                if cli_mode == "websocket":
+                    _run_websocket_server(mode_info["remaining"])
                     return
 {%- endif %}
                 sys.stderr.write(f"Unknown CLI mode: {cli_mode}\n")

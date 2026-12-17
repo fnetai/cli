@@ -249,7 +249,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Answers JSON messages over WebSocket" }
       rust:   { status: yes, level: run, note: "Answers JSON & plain-text ({data}) WebSocket messages, parallel runs, processing_error keeping socket open, --ws-heartbeat" }
-      python: { status: no, level: run, note: "No WebSocket server mode" }
+      python: { status: yes, level: run, note: "WebSocket server via asyncio + websockets==15.0.1 (compression=None, 100 MiB max_size, 16 KiB/12 s handshake hardening, --ws-heartbeat, concurrent messages)" }
       node:   { status: yes, level: file, note: "Generated CLI includes WebSocketServer" }
 
   - id: cli-mode-mcp-tools

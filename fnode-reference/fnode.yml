@@ -69,6 +69,9 @@ t::python-http::entry: ./src/python/hello.py
 t::python-webhook::s::features.runtime.type: python
 t::python-webhook::s::features.cli.webhook.enabled: true
 t::python-webhook::entry: ./src/python/hello.py
+t::python-ws::s::features.runtime.type: python
+t::python-ws::s::features.cli.websocket.enabled: true
+t::python-ws::entry: ./src/python/hello.py
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
