@@ -40,6 +40,7 @@ const STDERR_TAIL_CAP = 4096;
 const STDIN_CHUNK_SIZE = 64 * 1024;
 const KILL_GRACE_MS = 5000;
 const POST_EXIT_GRACE_MS = 5000;
+const POST_EXIT_IDLE_MS = 200;
 const STDERR_EXIT0_DRAIN_MS = 50;
 const SHA256_CACHE_MAX = 256;
 
@@ -521,11 +522,11 @@ function createStderrForwarder(stepLabel) {
   };
 }
 
-function validateAndMergeEnv(name, env) {
+function validateAndMergeEnv(label, env) {
   if (env === undefined) return process.env;
   if (env === null || typeof env !== 'object' || Array.isArray(env)) {
     throw makeFlowError(
-      `call: bin:${name} env must be an object`,
+      `${label} env must be an object`,
       { name: 'InputError' }
     );
   }
@@ -533,7 +534,7 @@ function validateAndMergeEnv(name, env) {
   for (const [k, v] of Object.entries(env)) {
     if (!k || k.includes('=') || k.includes('\0')) {
       throw makeFlowError(
-        `call: bin:${name} env contains an invalid variable name`,
+        `${label} env contains an invalid variable name`,
         { name: 'InputError' }
       );
     }
@@ -543,7 +544,7 @@ function validateAndMergeEnv(name, env) {
       typeof v === 'boolean';
     if (!isScalar) {
       throw makeFlowError(
-        `call: bin:${name} env.${k} must be a string, finite number, or boolean`,
+        `${label} env.${k} must be a string, finite number, or boolean`,
         { name: 'InputError' }
       );
     }
@@ -551,13 +552,53 @@ function validateAndMergeEnv(name, env) {
     if (strVal.includes('\0')) {
       // Never echo the value (may be a secret).
       throw makeFlowError(
-        `call: bin:${name} env.${k} contains a NUL byte`,
+        `${label} env.${k} contains a NUL byte`,
         { name: 'InputError' }
       );
     }
     merged[k] = strVal;
   }
   return merged;
+}
+
+function expandTilde(value, os, path) {
+  if (typeof value !== 'string') return value;
+  if (value === '~') return getHomeDir(os);
+  if (value.startsWith('~/') || (process.platform === 'win32' && value.startsWith('~\\'))) {
+    return path.join(getHomeDir(os), value.slice(2));
+  }
+  return value;
+}
+
+function writeStdinWithBackpressure(stdin, inputBuf, isDone) {
+  (async () => {
+    try {
+      if (inputBuf && inputBuf.length > 0) {
+        for (let offset = 0; offset < inputBuf.length; offset += STDIN_CHUNK_SIZE) {
+          if (isDone() || stdin.destroyed || stdin.writableEnded) break;
+          const slice = inputBuf.subarray(offset, Math.min(offset + STDIN_CHUNK_SIZE, inputBuf.length));
+          if (!stdin.write(slice)) {
+            await new Promise((res) => {
+              const done = () => {
+                stdin.off('drain', done);
+                stdin.off('close', done);
+                stdin.off('error', done);
+                res();
+              };
+              stdin.once('drain', done);
+              stdin.once('close', done);
+              stdin.once('error', done);
+            });
+          }
+        }
+      }
+      if (!stdin.destroyed && !stdin.writableEnded) {
+        stdin.end();
+      }
+    } catch {
+      // Outcome is decided by exit status; EPIPE/early exit is not an unhandled crash.
+    }
+  })();
 }
 
 function spawnCallBinary(name, record, spawnOpts, { spawn, fs, path }) {
@@ -677,7 +718,7 @@ export async function callBin({
     );
   }
 
-  const mergedEnv = validateAndMergeEnv(name, env);
+  const mergedEnv = validateAndMergeEnv(`call: bin:${name}`, env);
 
   if (cwd !== undefined && (typeof cwd !== 'string' || !cwd || cwd.includes('\0'))) {
     throw makeFlowError(
@@ -1032,31 +1073,380 @@ export async function callBin({
     proc.stdin.on('error', () => {});
     proc.stdout.on('error', () => {});
     proc.stderr.on('error', () => {});
-    (async () => {
+    writeStdinWithBackpressure(proc.stdin, inputBuf, () => settled || Boolean(abortError));
+  });
+}
+
+/**
+ * Runs an external executable for a `pipeline:` flow step (fnetai/cli#319), sharing the
+ * same process-group lifecycle, signal coordination, stderr forwarding, and backpressure
+ * stdin writer as `call: bin:`.
+ * @param {object} opts
+ * @returns {Promise<any>}
+ */
+export async function runPipeline({
+  binary,
+  args = [],
+  input,
+  format = 'json',
+  env,
+  cwd,
+  timeout,
+  step,
+  signal,
+}) {
+  // Leave new steps pending once parent SIGINT/SIGTERM shutdown has started.
+  if (shutdownSignal !== null) {
+    return new Promise(() => {});
+  }
+
+  if (typeof binary !== 'string' || !binary.trim()) {
+    throw makeFlowError('pipeline requires a non-empty binary name', { name: 'InputError' });
+  }
+
+  if (!Array.isArray(args)) {
+    throw makeFlowError(`pipeline '${binary}' args must be an array`, { name: 'InputError' });
+  }
+  const strArgs = args.map((a) => String(a));
+
+  let timeoutMs;
+  if (timeout !== undefined) {
+    timeoutMs = parseDurationMs(timeout);
+    if (timeoutMs === null) {
+      throw makeFlowError(
+        `pipeline '${binary}' has invalid timeout ${JSON.stringify(timeout)} (expected positive ms number or duration like "30s", "500ms", "2m")`,
+        { name: 'InputError' }
+      );
+    }
+  }
+
+  const mergedEnv = validateAndMergeEnv(`pipeline '${binary}'`, env);
+
+  if (cwd !== undefined && (typeof cwd !== 'string' || !cwd || cwd.includes('\0'))) {
+    throw makeFlowError(
+      `pipeline '${binary}' cwd must be a non-empty string without NUL bytes`,
+      { name: 'InputError' }
+    );
+  }
+
+  let inputBuf = null;
+  if (input !== null && input !== undefined) {
+    if (typeof input === 'string') {
+      inputBuf = Buffer.from(`${input}\n`, 'utf8');
+    } else {
       try {
-        for (let offset = 0; offset < inputBuf.length; offset += STDIN_CHUNK_SIZE) {
-          if (settled || abortError || proc.stdin.destroyed || proc.stdin.writableEnded) break;
-          const slice = inputBuf.subarray(offset, Math.min(offset + STDIN_CHUNK_SIZE, inputBuf.length));
-          if (!proc.stdin.write(slice)) {
-            await new Promise((res) => {
-              const done = () => {
-                proc.stdin.off('drain', done);
-                proc.stdin.off('close', done);
-                proc.stdin.off('error', done);
-                res();
-              };
-              proc.stdin.once('drain', done);
-              proc.stdin.once('close', done);
-              proc.stdin.once('error', done);
-            });
-          }
-        }
-        if (!proc.stdin.destroyed && !proc.stdin.writableEnded) {
-          proc.stdin.end();
-        }
-      } catch {
-        // Outcome is decided by exit status.
+        inputBuf = Buffer.from(`${JSON.stringify(input)}\n`, 'utf8');
+      } catch (err) {
+        throw makeFlowError(
+          `pipeline '${binary}' input could not be serialized to JSON: ${err.message}`,
+          { name: 'InputError' }
+        );
       }
-    })();
+    }
+  }
+
+  if (signal?.aborted) {
+    throw makeFlowError(`Pipeline '${binary}' cancelled`, { name: 'PipelineError', code: 'CANCELLED' });
+  }
+
+  const mods = requireBuiltins(binary);
+  const resolvedBinary = expandTilde(binary, mods.os, mods.path);
+  const resolvedCwd = cwd !== undefined ? expandTilde(cwd, mods.os, mods.path) : undefined;
+
+  const stepLabel = step || binary;
+  const spawnOpts = {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    env: mergedEnv,
+    ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
+  };
+
+  return new Promise((resolve, reject) => {
+    let proc;
+    try {
+      proc = mods.spawn(resolvedBinary, strArgs, spawnOpts);
+    } catch (err) {
+      reject(makeFlowError(`Failed to execute pipeline '${binary}': ${err.message}`, {
+        name: 'PipelineError',
+        code: err?.code || 'SPAWN_ERROR',
+      }));
+      return;
+    }
+
+    const pid = proc.pid;
+    let settled = false;
+    let exited = false;
+    let exitCode = null;
+    let exitSignal = null;
+    let stdoutClosed = false;
+    let stderrClosed = false;
+    let abortError = null;
+    let signalCancelled = false;
+    let terminating = false;
+    let timeoutTimer = null;
+    let postExitGraceTimer = null;
+    let postExitIdleTimer = null;
+    let stderrDrainTimer = null;
+
+    const stdoutChunks = [];
+    let stderrTail = Buffer.alloc(0);
+    const stderrForwarder = createStderrForwarder(stepLabel);
+
+    const terminateGroup = () => {
+      if (terminating) return;
+      terminating = true;
+      if (pid) {
+        beginGroupTermination(pid);
+      }
+    };
+
+    const failAbort = (err) => {
+      if (abortError || signalCancelled) return;
+      abortError = err;
+      try { proc.stdin?.destroy(); } catch {}
+      try { proc.stdout?.destroy(); } catch {}
+      try { proc.stderr?.destroy(); } catch {}
+      terminateGroup();
+      if (exited) finish();
+    };
+
+    const activeEntry = {
+      pid,
+      terminate: terminateGroup,
+      cancelBySignal: () => {
+        if (signalCancelled) return;
+        signalCancelled = true;
+        try { proc.stdin?.destroy(); } catch {}
+        try { proc.stdout?.destroy(); } catch {}
+        try { proc.stderr?.destroy(); } catch {}
+        terminateGroup();
+        if (exited) finish();
+      },
+    };
+    if (pid) {
+      ensureExitHook();
+      activeChildren.add(activeEntry);
+      ensureSignalHooks();
+    }
+
+    const cleanup = () => {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (postExitGraceTimer) {
+        clearTimeout(postExitGraceTimer);
+        postExitGraceTimer = null;
+      }
+      if (postExitIdleTimer) {
+        clearTimeout(postExitIdleTimer);
+        postExitIdleTimer = null;
+      }
+      if (stderrDrainTimer) {
+        clearTimeout(stderrDrainTimer);
+        stderrDrainTimer = null;
+      }
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      activeChildren.delete(activeEntry);
+      if (activeChildren.size === 0 && shutdownSignal === null) {
+        removeSignalHooks();
+      }
+      if (pid && lingeringGroups.has(pid) && !isGroupAlive(pid)) {
+        clearLingeringGroup(pid);
+      }
+    };
+
+    const onAbort = () => {
+      failAbort(makeFlowError(`Pipeline '${binary}' cancelled`, {
+        name: 'PipelineError',
+        code: 'CANCELLED',
+      }));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+
+    if (timeoutMs !== undefined) {
+      timeoutTimer = setTimeout(() => {
+        timeoutTimer = null;
+        failAbort(makeFlowError(`Pipeline '${binary}' timed out after ${timeoutMs}ms`, {
+          name: 'PipelineError',
+          code: 'TIMEOUT',
+        }));
+      }, timeoutMs);
+    }
+
+    const decodeStderrTail = () =>
+      new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      stderrForwarder.flush();
+      // Destroy child stdio handles so grandchildren holding stdout/stderr cannot keep the flow alive.
+      try { proc.stdin?.destroy(); } catch {}
+      try { proc.stdout?.destroy(); } catch {}
+      try { proc.stderr?.destroy(); } catch {}
+
+      if (signalCancelled || shutdownSignal !== null) {
+        return;
+      }
+
+      if (abortError) {
+        reject(abortError);
+        return;
+      }
+
+      if (exitSignal) {
+        const tail = decodeStderrTail();
+        const msg = tail
+          ? `Pipeline '${binary}' terminated by signal ${exitSignal}: ${tail}`
+          : `Pipeline '${binary}' terminated by signal ${exitSignal}`;
+        const err = makeFlowError(msg, { name: 'PipelineError', code: exitSignal });
+        err.signal = exitSignal;
+        reject(err);
+        return;
+      }
+
+      if (exitCode !== 0) {
+        const code = exitCode !== null ? exitCode : 1;
+        const tail = decodeStderrTail();
+        const msg = tail
+          ? `Pipeline '${binary}' exited with code ${code}: ${tail}`
+          : `Pipeline '${binary}' exited with code ${code}`;
+        reject(makeFlowError(msg, { name: 'PipelineError', code }));
+        return;
+      }
+
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8').trim();
+      if (format === 'text') {
+        resolve(stdout);
+        return;
+      }
+      try {
+        resolve(JSON.parse(stdout));
+      } catch (err) {
+        const tail = decodeStderrTail();
+        const msg = tail
+          ? `Failed to parse pipeline '${binary}' output as JSON (${err.message}): ${tail}`
+          : `Failed to parse pipeline '${binary}' output as JSON: ${err.message}`;
+        reject(makeFlowError(msg, { name: 'PipelineError', code: 'INVALID_OUTPUT' }));
+      }
+    };
+
+    const schedulePostExitIdle = () => {
+      if (settled || !exited) return;
+      if (postExitIdleTimer) clearTimeout(postExitIdleTimer);
+      postExitIdleTimer = setTimeout(() => {
+        postExitIdleTimer = null;
+        finish();
+      }, POST_EXIT_IDLE_MS);
+    };
+
+    const maybeFinishAfterExit = () => {
+      if (settled || !exited) return;
+      if (signalCancelled || abortError) {
+        finish();
+        return;
+      }
+      if (!stdoutClosed) {
+        // Grandchild may still hold stdout open after direct child exited: drain active bursts
+        // with a short idle timer (reset on each chunk) bounded by a hard 5 s cap (#319).
+        schedulePostExitIdle();
+        if (!postExitGraceTimer) {
+          postExitGraceTimer = setTimeout(() => {
+            postExitGraceTimer = null;
+            finish();
+          }, POST_EXIT_GRACE_MS);
+        }
+        return;
+      }
+      if (stderrClosed) {
+        finish();
+        return;
+      }
+      if (exitCode === 0 && !exitSignal) {
+        if (!stderrDrainTimer) {
+          stderrDrainTimer = setTimeout(() => {
+            stderrDrainTimer = null;
+            finish();
+          }, STDERR_EXIT0_DRAIN_MS);
+        }
+        return;
+      }
+      schedulePostExitIdle();
+      if (!postExitGraceTimer) {
+        postExitGraceTimer = setTimeout(() => {
+          postExitGraceTimer = null;
+          finish();
+        }, POST_EXIT_GRACE_MS);
+      }
+    };
+
+    proc.on('error', (err) => {
+      exited = true;
+      stdoutClosed = true;
+      stderrClosed = true;
+      abortError = makeFlowError(`Failed to execute pipeline '${binary}': ${err.message}`, {
+        name: 'PipelineError',
+        code: err?.code || 'SPAWN_ERROR',
+      });
+      finish();
+    });
+
+    proc.stdout.on('data', (chunk) => {
+      if (settled || abortError) return;
+      stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      if (exited && !stdoutClosed) {
+        schedulePostExitIdle();
+      }
+    });
+
+    const markStdoutClosed = () => {
+      if (stdoutClosed) return;
+      stdoutClosed = true;
+      maybeFinishAfterExit();
+    };
+    proc.stdout.on('end', markStdoutClosed);
+    proc.stdout.on('close', markStdoutClosed);
+
+    proc.stderr.on('data', (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      stderrTail = appendStderrTail(stderrTail, buf);
+      stderrForwarder.push(buf);
+      if (exited && stdoutClosed && !stderrClosed && (exitCode !== 0 || exitSignal)) {
+        schedulePostExitIdle();
+      }
+    });
+
+    const markStderrClosed = () => {
+      if (stderrClosed) return;
+      stderrClosed = true;
+      maybeFinishAfterExit();
+    };
+    proc.stderr.on('end', markStderrClosed);
+    proc.stderr.on('close', markStderrClosed);
+
+    proc.on('exit', (code, sig) => {
+      exited = true;
+      exitCode = code;
+      exitSignal = sig;
+      maybeFinishAfterExit();
+    });
+
+    proc.stdin.on('error', () => {});
+    proc.stdout.on('error', () => {});
+    proc.stderr.on('error', () => {});
+    writeStdinWithBackpressure(proc.stdin, inputBuf, () => settled || Boolean(abortError));
   });
 }
