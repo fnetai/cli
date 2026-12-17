@@ -156,6 +156,8 @@ queries:
   - "EADDRINUSE from Bun.serve"
   - "ShellError: Failed with exit code"
   - "SQLite integer lost precision in Bun"
+  - "formats.validate is not a function"
+  - "How does input schema validation work on the Bun runtime?"
 ---
 
 # Bun's built-ins
@@ -564,6 +566,10 @@ replaces `npx`. A `workspaces` field, `workspace:*` versions, catalogs, and `bun
 - In this repo use `bun install --ignore-scripts` when only the lockfile or modules are needed.
 
 <https://bun.com/docs/pm/bunx> · <https://bun.com/docs/pm/workspaces> · <https://bun.com/docs/pm/lifecycle>
+
+## Input schema validation (Ajv standalone)
+
+When a Bun project declares an `input:` JSON Schema, Flownet compiles a standalone validator (`src/default/validate_input.js`) with **Ajv 2020-12** (`useDefaults: true`, `allErrors: true`) and **`ajv-formats` `"full"` mode**. Regex-only formats (`email`, `uuid`, `ipv4`, `hostname`, etc.) are inlined as regular expressions with zero runtime imports; `ajv-formats` is imported (from `ajv-formats/dist/formats.js`) and added to the generated `.workspace/package.json` **only** when the schema uses a function-based format (`date`, `time`, `date-time`, `iso-time`, `iso-date-time`, `uri`, `byte`, `int32`, `int64`, `float`, `double`, `regex`).
 
 ## Related
 
