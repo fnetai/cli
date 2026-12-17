@@ -238,7 +238,7 @@ features:
     probe: webhook
     cells:
       bun:    { status: yes, level: run, note: "401 unsigned, 200 with valid HMAC-SHA256 signature" }
-      rust:   { status: no, level: run, note: "Unknown CLI mode: webhook" }
+      rust:   { status: yes, level: run, note: "Raw-bytes HMAC-SHA256 (x-hub-signature-256), 401/400/404/405/500/200, CORS, --webhook-* & cli.port/cli.host env" }
       python: { status: no, level: run, note: "No webhook server mode" }
       node:   { status: yes, level: file, note: "Generated CLI includes webhook mode" }
 

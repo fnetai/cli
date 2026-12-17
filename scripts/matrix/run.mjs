@@ -471,16 +471,69 @@ export const PROBES = {
     ensureRuntimeBuilt(rt, 'core');
     const port = allocPort();
     const secret = 'matrix-secret';
+    const sign = (buf) => 'sha256=' + crypto.createHmac('sha256', secret).update(buf).digest('hex');
     await withCliServer(['--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
       env: { ...BASE_ENV, WEBHOOK_SECRET: secret },
       probeUrl: `http://127.0.0.1:${port}/webhook`,
       testFn: async () => {
+        const base = `http://127.0.0.1:${port}`;
+        const rOpt = await fetch(`${base}/webhook`, { method: 'OPTIONS' });
+        assert(
+          rOpt.status === 200 &&
+            rOpt.headers.get('access-control-allow-origin') === '*' &&
+            (rOpt.headers.get('access-control-allow-headers') || '').includes('x-hub-signature-256'),
+          `webhook OPTIONS ${rOpt.status}`
+        );
+
+        const rGet = await fetch(`${base}/wrong`, { method: 'GET' });
+        assert(rGet.status === 405, `webhook GET expected 405, got ${rGet.status}`);
+
+        const r404 = await fetch(`${base}/wrong`, { method: 'POST', body: '{}' });
+        assert(r404.status === 404, `webhook POST /wrong expected 404, got ${r404.status}`);
+
         const payload = JSON.stringify({ name: 'HookAda', count: 1 });
-        const sig = 'sha256=' + crypto.createHmac('sha256', secret).update(payload).digest('hex');
-        const r1 = await fetch(`http://127.0.0.1:${port}/webhook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload });
-        const r2 = await fetch(`http://127.0.0.1:${port}/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: payload });
-        const body = await r2.text();
-        assert(r1.status === 401 && r2.status === 200 && JSON.parse(body).name === 'HookAda', `unsigned=${r1.status}, signed=${r2.status}`);
+        const rMissing = await fetch(`${base}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: payload,
+        });
+        assert(rMissing.status === 401, `webhook missing sig expected 401, got ${rMissing.status}`);
+
+        const rBadSig = await fetch(`${base}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) },
+          body: payload,
+        });
+        assert(rBadSig.status === 401, `webhook bad sig expected 401, got ${rBadSig.status}`);
+
+        const badJson = '{not-json';
+        const rBadJson = await fetch(`${base}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(badJson) },
+          body: badJson,
+        });
+        assert(rBadJson.status === 400, `webhook signed bad JSON expected 400, got ${rBadJson.status}`);
+
+        const rOk = await fetch(`${base}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(payload) },
+          body: payload,
+        });
+        const body = await rOk.text();
+        assert(rOk.status === 200 && JSON.parse(body).name === 'HookAda', `webhook ok=${rOk.status}: ${body}`);
+
+        const errPayload = JSON.stringify({ name: 'HookAda', fail: true });
+        const rErr = await fetch(`${base}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(errPayload) },
+          body: errPayload,
+        });
+        const errBody = await rErr.text();
+        const errObj = JSON.parse(errBody);
+        assert(
+          rErr.status === 500 && errObj.type === 'processing_error' && errObj.error?.includes('The counter has no matcha'),
+          `webhook err=${rErr.status}: ${errBody}`
+        );
       },
     });
   },
