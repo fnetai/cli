@@ -880,10 +880,13 @@ process.on('SIGTERM', () => {
   if (forked) return;
   forked = true;
   const ggc = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
-  fs.writeFileSync(${JSON.stringify(forkGgcPid)}, String(ggc.pid));
+  const tmp = ${JSON.stringify(`${forkGgcPid}.tmp`)};
+  fs.writeFileSync(tmp, String(ggc.pid));
+  fs.renameSync(tmp, ${JSON.stringify(forkGgcPid)});
 });
-fs.writeFileSync(${JSON.stringify(forkGcPid)}, String(process.pid));
-process.stderr.write('READY\\n');
+const gcTmp = ${JSON.stringify(`${forkGcPid}.tmp`)};
+fs.writeFileSync(gcTmp, String(process.pid));
+fs.renameSync(gcTmp, ${JSON.stringify(forkGcPid)});
 setTimeout(() => {}, 30000);
 `,
       'utf8'
@@ -915,8 +918,12 @@ setTimeout(() => {}, 30000);
 
     - m-fork-in-term:
         if::e::v.mode === 'fork-in-term':
-          call: catch-fork-in-term
-          return: e::result?.value
+          pipeline: sh
+          args:
+            - -c
+            - '${process.execPath} ${forkGcScript} & wait'
+          result: out
+          return: v::out
 
     - m-no-ps:
         if::e::v.mode === 'no-ps':
@@ -928,21 +935,32 @@ setTimeout(() => {}, 30000);
           call: catch-stubborn
           return: e::result?.value
 
-catch-fork-in-term:
-  steps:
-    - t:
-        try:
-          pipeline: sh
-          args:
-            - -c
-            - '${process.execPath} ${forkGcScript} & wait'
-          stderr: forward
-          timeout: 500ms
+    - m-parallel-backoff:
+        if::e::v.mode === 'parallel-backoff':
+          call: four-parallel
           return: e::result?.value
-        except:
-          return:
-            caught: true
-            code: e::error.code
+
+four-parallel:
+  steps:
+    - fan:
+        parallel:
+          - p1:
+              pipeline: sh
+              args: ['-c', 'sleep 1.4; echo ok1']
+              format: text
+          - p2:
+              pipeline: sh
+              args: ['-c', 'sleep 1.4; echo ok2']
+              format: text
+          - p3:
+              pipeline: sh
+              args: ['-c', 'sleep 1.4; echo ok3']
+              format: text
+          - p4:
+              pipeline: sh
+              args: ['-c', 'sleep 1.4; echo ok4']
+              format: text
+        return: { ok: 4 }
 
 catch-no-ps:
   steps:
@@ -1036,15 +1054,32 @@ sys.exit(os.WEXITSTATUS(status))
     }
 
     // Item 3: Grandchild forks a great-grandchild inside its SIGTERM handler after root exits;
-    // re-scanning from trackedPids catches and kills BOTH grandchild and great-grandchild!
-    const rFork = spawnSync('bun', [cliEntry, '--mode', 'fork-in-term', '--stdout-format', 'json'], {
-      cwd: dir, env, encoding: 'utf8', timeout: 20_000,
-    });
-    expect({ status: rFork.status, out: rFork.stdout }).toMatchObject({ status: 0 });
-    expect(JSON.parse(rFork.stdout.trim())).toEqual({ caught: true, code: 'TIMEOUT' });
+    // wait for readiness (forkGcPid atomically written after SIGTERM handler installs), then abort.
+    // Re-scanning from trackedPids catches and kills BOTH grandchild and great-grandchild!
+    const engineEntry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
+    const { default: Pipe338Engine } = await import(pathToFileURL(engineEntry).href);
+    const forkAc = new AbortController();
+    const forkPromise = new Pipe338Engine({ signal: forkAc.signal }).run({ mode: 'fork-in-term' });
+    const gcReadyDeadline = Date.now() + 8000;
+    while (!fs.existsSync(forkGcPid) && Date.now() < gcReadyDeadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
     expect(fs.existsSync(forkGcPid)).toBe(true);
-    expect(fs.existsSync(forkGgcPid)).toBe(true);
     const gcPid = Number(fs.readFileSync(forkGcPid, 'utf8').trim());
+    expect(isPidAlive(gcPid)).toBe(true);
+    forkAc.abort();
+    let forkErr = null;
+    try {
+      await forkPromise;
+    } catch (err) {
+      forkErr = err;
+    }
+    expect(forkErr?.code === 'CANCELLED' || forkErr?.code === 'RUN_STOPPED').toBe(true);
+    const ggcDeadline = Date.now() + 5000;
+    while (!fs.existsSync(forkGgcPid) && Date.now() < ggcDeadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(fs.existsSync(forkGgcPid)).toBe(true);
     const ggcPid = Number(fs.readFileSync(forkGgcPid, 'utf8').trim());
     expect(await waitForPidDead(gcPid, 7000)).toBe(true);
     expect(await waitForPidDead(ggcPid, 7000)).toBe(true);
@@ -1129,8 +1164,6 @@ fi
 
     // Item 5: Async non-blocking escalation keeps the event loop responsive while waiting on a
     // SIGTERM-ignoring process (no 14 ms sync `ps` stalls every 50 ms).
-    const engineEntry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
-    const { default: Pipe338Engine } = await import(pathToFileURL(engineEntry).href);
     const ticks = [];
     let lastTick = performance.now();
     const ticker = setInterval(() => {
@@ -1148,6 +1181,32 @@ fi
     const sPid2 = Number(fs.readFileSync(stubbornPid, 'utf8').trim());
     try { process.kill(sPid2, 'SIGKILL'); } catch {}
     expect(await waitForPidDead(sPid2, 3000)).toBe(true);
+
+    // #339 review item 3: 4 concurrent non-isolated steps share ONE snapshot per tick and back off
+    // (on non-Linux, counting `ps` wrapper confirms <= 4 total `ps` calls over 1.4 s, not 4x per step).
+    if (process.platform !== 'linux') {
+      const countBin = makeTempDir('fnet-338-count-ps-');
+      const psLog = path.join(markerDir, 'parallel-ps.count');
+      const realPs = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
+      fs.writeFileSync(
+        path.join(countBin, 'ps'),
+        `#!/bin/sh\necho x >> "${psLog}"\nexec "${realPs}" "$@"\n`,
+        { mode: 0o755 }
+      );
+      const rPar = spawnSync(process.execPath, [cliEntry, '--mode', 'parallel-backoff', '--stdout-format', 'json'], {
+        cwd: dir,
+        env: { ...env, PATH: `${countBin}:${env.PATH || ''}` },
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      expect({ status: rPar.status, err: rPar.stderr }).toMatchObject({ status: 0 });
+      expect(JSON.parse(rPar.stdout.trim())).toEqual({ ok: 4 });
+      const psCount = fs.existsSync(psLog)
+        ? fs.readFileSync(psLog, 'utf8').trim().split('\n').filter(Boolean).length
+        : 0;
+      expect(psCount).toBeGreaterThanOrEqual(1);
+      expect(psCount).toBeLessThanOrEqual(4);
+    }
   }, 180_000);
 
   test.skipIf(!IS_WIN)('#338 item 6 (Windows): pipeline timeout & AbortController kill child + grandchild via taskkill /T /F and expand ~ in cwd', async () => {

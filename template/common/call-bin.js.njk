@@ -42,8 +42,10 @@ const KILL_GRACE_MS = 5000;
 const ISOLATED_POLL_MS = 50;
 const TREE_POLL_ALIVE_MS = 100;
 const TREE_RESCAN_INTERVAL_MS = 250;
-const LIVE_TRACK_INITIAL_MS = 50;
-const LIVE_TRACK_INTERVAL_MS = 250;
+const LIVE_TRACK_INITIAL_MS = 100;
+const LIVE_TRACK_MIN_MS = 250;
+const LIVE_TRACK_POST_INIT_MS = 1000;
+const LIVE_TRACK_MAX_MS = 3500;
 const RECENT_EXIT_HOLD_MS = 500;
 const SIGNAL_UNHOOK_DELAY_MS = 50;
 const PS_TIMEOUT_MS = 2000;
@@ -63,8 +65,15 @@ const sha256Cache = new Map();
 
 // Active calls, recently signal-exited non-isolated trees (Ctrl+C race window), and terminating targets.
 const activeChildren = new Set();
+const liveTrackedEntries = new Set();
 const recentlyExitedTrees = new Map(); // pid -> { trackedPids: Map<number, string>, rootStartId, stepLabel, timer }
 const lingeringGroups = new Map(); // pid -> termination record
+let inFlightAsyncSnapshot = null;
+let sharedLiveTrackTimer = null;
+let sharedLiveTrackDueAt = 0;
+let sharedLiveTrackInFlight = false;
+let sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+let sharedLiveTrackPendingNewEntry = false;
 let signalHooksInstalled = false;
 let signalUnhookTimer = null;
 let exitHookInstalled = false;
@@ -492,7 +501,7 @@ function snapshotProcessesSync() {
   return readPsSnapshotSync(cp);
 }
 
-async function snapshotProcessesAsync() {
+async function snapshotProcessesAsyncUncached() {
   if (process.platform === 'win32') return { snapshot: null, reason: 'win32' };
   const fs = getBuiltin('node:fs');
   const cp = getBuiltin('node:child_process');
@@ -504,6 +513,123 @@ async function snapshotProcessesAsync() {
     return { snapshot: null, reason: `/proc unreadable and ${psRes.reason}` };
   }
   return readPsSnapshotAsync(cp);
+}
+
+// Coalesce concurrent async snapshots into one shared `/proc` or `ps` call (#339 review item 3).
+function snapshotProcessesAsync() {
+  if (process.platform === 'win32') return Promise.resolve({ snapshot: null, reason: 'win32' });
+  if (inFlightAsyncSnapshot) return inFlightAsyncSnapshot;
+  const p = snapshotProcessesAsyncUncached().finally(() => {
+    if (inFlightAsyncSnapshot === p) inFlightAsyncSnapshot = null;
+  });
+  inFlightAsyncSnapshot = p;
+  return p;
+}
+
+// Shared live descendant tracker across all active non-isolated POSIX pipeline steps:
+// takes ONE snapshot per tick and backs off exponentially from 250 ms to 2.5 s while
+// trees stay unchanged, keeping CPU overhead minimal even with many concurrent steps.
+function scheduleSharedLiveTrack(delayMs) {
+  if (liveTrackedEntries.size === 0 || sharedLiveTrackInFlight) return;
+  const now = Date.now();
+  const dueAt = now + delayMs;
+  if (sharedLiveTrackTimer && sharedLiveTrackDueAt <= dueAt) return;
+  if (sharedLiveTrackTimer) {
+    clearTimeout(sharedLiveTrackTimer);
+    sharedLiveTrackTimer = null;
+  }
+  sharedLiveTrackDueAt = dueAt;
+  sharedLiveTrackTimer = setTimeout(runSharedLiveTrackTick, delayMs);
+  sharedLiveTrackTimer.unref?.();
+}
+
+function runSharedLiveTrackTick() {
+  sharedLiveTrackTimer = null;
+  sharedLiveTrackDueAt = 0;
+  if (liveTrackedEntries.size === 0 || sharedLiveTrackInFlight) return;
+
+  sharedLiveTrackInFlight = true;
+  sharedLiveTrackPendingNewEntry = false;
+
+  snapshotProcessesAsync().then((res) => {
+    sharedLiveTrackInFlight = false;
+    if (liveTrackedEntries.size === 0) return;
+
+    if (!res.snapshot) {
+      // Stop retrying missing ps during normal execution; termination still attempts once and warns.
+      liveTrackedEntries.clear();
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      return;
+    }
+
+    let anyInitialOnly = false;
+    let anyChangedAfterInit = false;
+    for (const entry of [...liveTrackedEntries]) {
+      if (!entry.pid || entry.isRootExited()) {
+        liveTrackedEntries.delete(entry);
+        continue;
+      }
+      const prevSize = entry.trackedPids.size;
+      const reconciled = reconcileTrackedTree(entry.trackedPids, res.snapshot, {
+        rootPid: entry.pid,
+        rootExited: entry.isRootExited(),
+        rootStartId: entry.getRootStartId(),
+      });
+      entry.setRootStartId(reconciled.rootStartId);
+      if (reconciled.newlyAdded.length > 0 || entry.trackedPids.size !== prevSize) {
+        if (prevSize === 0) {
+          anyInitialOnly = true;
+        } else {
+          anyChangedAfterInit = true;
+        }
+      }
+    }
+
+    if (liveTrackedEntries.size === 0) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      return;
+    }
+
+    if (sharedLiveTrackPendingNewEntry) {
+      sharedLiveTrackPendingNewEntry = false;
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      scheduleSharedLiveTrack(LIVE_TRACK_INITIAL_MS);
+      return;
+    }
+
+    if (anyChangedAfterInit) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+    } else if (anyInitialOnly) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_POST_INIT_MS;
+    } else {
+      sharedLiveTrackBackoffMs = Math.min(LIVE_TRACK_MAX_MS, sharedLiveTrackBackoffMs * 4);
+    }
+    scheduleSharedLiveTrack(sharedLiveTrackBackoffMs);
+  });
+}
+
+function registerLiveTrackedEntry(entry) {
+  if (!entry?.pid || entry.isolated || process.platform === 'win32') return;
+  liveTrackedEntries.add(entry);
+  sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+  if (sharedLiveTrackInFlight) {
+    sharedLiveTrackPendingNewEntry = true;
+  } else {
+    scheduleSharedLiveTrack(LIVE_TRACK_INITIAL_MS);
+  }
+}
+
+function unregisterLiveTrackedEntry(entry) {
+  liveTrackedEntries.delete(entry);
+  if (liveTrackedEntries.size === 0) {
+    if (sharedLiveTrackTimer) {
+      clearTimeout(sharedLiveTrackTimer);
+      sharedLiveTrackTimer = null;
+      sharedLiveTrackDueAt = 0;
+    }
+    sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+    sharedLiveTrackPendingNewEntry = false;
+  }
 }
 
 function warnWalkUnavailable(stepLabel, reason, warnState) {
@@ -1889,49 +2015,15 @@ export async function runPipeline({
     let stderrTail = Buffer.alloc(0);
     const stderrForwarder = forwardStderr ? createStderrForwarder(stepLabel) : null;
 
-    // Live periodic async descendant tracking for non-isolated POSIX steps (#338 item 2)
-    // so background grandchildren are already known with verified startIds before Ctrl+C arrives.
+    // Shared live async descendant tracking for non-isolated POSIX steps (#338 item 2, #339 review item 3):
+    // one shared snapshot per tick across all active steps with exponential back-off (250 ms -> 2.5 s).
     const liveTrackedPids = new Map();
     let rootStartId = null;
-    let liveTrackTimer = null;
-    let liveTrackingStopped = false;
-    const stopLiveTracking = () => {
-      liveTrackingStopped = true;
-      if (liveTrackTimer) {
-        clearTimeout(liveTrackTimer);
-        liveTrackTimer = null;
-      }
-    };
-    const scheduleLiveTrack = (delayMs) => {
-      if (liveTrackingStopped || settled || terminating || isolated || !pid || process.platform === 'win32') {
-        return;
-      }
-      liveTrackTimer = setTimeout(() => {
-        liveTrackTimer = null;
-        if (liveTrackingStopped || settled || terminating) return;
-        snapshotProcessesAsync().then((res) => {
-          if (liveTrackingStopped || settled || terminating) return;
-          if (!res.snapshot) {
-            // Stop retrying missing ps during normal execution; warn only if termination needs the walk.
-            stopLiveTracking();
-            return;
-          }
-          const reconciled = reconcileTrackedTree(liveTrackedPids, res.snapshot, {
-            rootPid: pid,
-            rootExited: exited,
-            rootStartId,
-          });
-          rootStartId = reconciled.rootStartId;
-          scheduleLiveTrack(LIVE_TRACK_INTERVAL_MS);
-        });
-      }, delayMs);
-      liveTrackTimer.unref?.();
-    };
 
     const terminateTarget = () => {
       if (terminating) return;
       terminating = true;
-      stopLiveTracking();
+      unregisterLiveTrackedEntry(activeEntry);
       if (pid) {
         beginGroupTermination(pid, {
           isolated,
@@ -1961,6 +2053,7 @@ export async function runPipeline({
       trackedPids: liveTrackedPids,
       warnedWalkUnavailable: false,
       getRootStartId: () => rootStartId,
+      setRootStartId: (id) => { rootStartId = id; },
       isRootExited: () => exited,
       terminate: terminateTarget,
       cancelBySignal: () => {
@@ -1977,11 +2070,11 @@ export async function runPipeline({
       ensureExitHook();
       activeChildren.add(activeEntry);
       ensureSignalHooks();
-      scheduleLiveTrack(LIVE_TRACK_INITIAL_MS);
+      registerLiveTrackedEntry(activeEntry);
     }
 
     const cleanup = () => {
-      stopLiveTracking();
+      unregisterLiveTrackedEntry(activeEntry);
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
