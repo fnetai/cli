@@ -64,6 +64,7 @@ const host = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves
 server.listen(port, ...(host ? [host] : []), () => {
   const boundPort = server.address()?.port ?? port;
   console.log(`HTTP server started on port ${boundPort} (native http)`);
+  if (!host) console.error('listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict');
 });
 return;
 

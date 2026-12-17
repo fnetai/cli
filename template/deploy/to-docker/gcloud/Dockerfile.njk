@@ -1,7 +1,9 @@
 FROM {{ params.image_base }}
 
 {# BUN INSTALL  #}
-RUN npm install -g bun
+RUN npm install -g bun{% if atom.doc.features.cli.host and atom.doc.features.cli.serves.host_env %}
+
+ENV {{ atom.doc.features.cli.serves.host_env }}=0.0.0.0{% endif %}
 
 {% if config.env %}
 # Add ARG and ENV for config.env

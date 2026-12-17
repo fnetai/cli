@@ -11,6 +11,7 @@ export default async ({
   config,
   src,
   dest,
+  dryRun = false,
 }) => {
 
   params.name = params.name || "docker";
@@ -139,6 +140,14 @@ export default async ({
   if (fs.existsSync(path.resolve(src, 'bun.lock'))) {
     shResult = await fnetShellJs(`cp -a ${path.resolve(src, 'bun.lock')} ${outDir}`);
     if (shResult.code !== 0) throw new Error(`Couldn't copy project bun.lock: ${shResult.stderr}`);
+  }
+
+  if (dryRun === true) {
+    return {
+      dryRun: true,
+      outDir,
+      version: params.version,
+    };
   }
 
   // docker build and hub push

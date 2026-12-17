@@ -116,6 +116,7 @@ if (cliMode === 'websocket') {
     if (heartbeat > 0) {
       console.log(`Heartbeat interval: ${heartbeat}ms`);
     }
+    if (!host) console.error('listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict');
   });
   
   return;
