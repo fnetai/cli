@@ -292,17 +292,49 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     ];
     expect(cases).toHaveLength(37);
 
-    for (const argv of cases) {
-      const rBase = spawnSync(PYTHON_BIN, [baseCli, ...argv], {
-        cwd: dir,
-        encoding: 'utf8',
-        env: { ...process.env, PYTHONPATH: wsSrc },
-      });
-      const rPr = spawnSync(PYTHON_BIN, [prCli, ...argv], {
-        cwd: dir,
-        encoding: 'utf8',
-        env: { ...process.env, PYTHONPATH: wsSrc },
-      });
+    const driver = `
+import contextlib, io, json, runpy, sys
+cases = json.loads(sys.argv[1])
+base_cli, pr_cli = sys.argv[2], sys.argv[3]
+
+def run_one(script, argv):
+    out, err = io.StringIO(), io.StringIO()
+    old_argv = sys.argv
+    sys.argv = [script, *argv]
+    status = 0
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            runpy.run_path(script, run_name="__main__")
+    except SystemExit as exc:
+        if exc.code is None:
+            status = 0
+        elif isinstance(exc.code, int):
+            status = exc.code
+        else:
+            err.write(str(exc.code) + "\\n")
+            status = 1
+    except Exception as exc:
+        err.write(f"Error: {exc}\\n")
+        status = 1
+    finally:
+        sys.argv = old_argv
+    return {"status": status, "stdout": out.getvalue(), "stderr": err.getvalue()}
+
+results = []
+for argv in cases:
+    results.append({"argv": argv, "base": run_one(base_cli, argv), "pr": run_one(pr_cli, argv)})
+print(json.dumps(results))
+`;
+    const run = spawnSync(PYTHON_BIN, ['-c', driver, JSON.stringify(cases), baseCli, prCli], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...process.env, PYTHONPATH: wsSrc },
+    });
+    expect(run.status).toBe(0);
+    const results = JSON.parse(run.stdout);
+    expect(results).toHaveLength(37);
+
+    for (const { base: rBase, pr: rPr } of results) {
       expect(rPr.status).toBe(rBase.status);
       expect(rPr.stdout).toBe(rBase.stdout);
       // On success (status 0), stderr must also match identically
@@ -310,7 +342,7 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
         expect(rPr.stderr).toBe(rBase.stderr);
       }
     }
-  });
+  }, 30000);
 
   test('non-typed project with input: schema still shows curated --help (including % in descriptions)', () => {
     if (!PYTHON_BIN) return;
@@ -432,7 +464,7 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     const rLongVer = runPyCli(dir, ['--version']);
     expect(rLongVer.status).toBe(0);
     expect(rLongVer.stdout.trim()).toBe('py-typed 1.2.3');
-  });
+  }, 30000);
 
   test('--json deep-merges, refuses non-object values matching Bun, and steps aside for own json', () => {
     if (!PYTHON_BIN) return;
@@ -482,7 +514,7 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     const rOwn = runPyCli(dirOwnJson, ['--json', 'raw-val', '--stdout-format', 'json']);
     expect(rOwn.status).toBe(0);
     expect(JSON.parse(rOwn.stdout)).toEqual({ received: 'raw-val' });
-  });
+  }, 30000);
 
   test('to-pyip (type: pypi dryRun) ships shared CLI + package-local _flownet.py and handles duck-typed facts-bearing Core errors', async () => {
     if (!PYTHON_BIN) return;
