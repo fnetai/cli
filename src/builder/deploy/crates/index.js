@@ -120,9 +120,9 @@ function resolveContainedProjectPath(projectRootDir, rawRelPath, { targetName, f
       `must stay inside the project root.`
     );
   }
-  if (!allowBlockedNames && segments.some(isBlockedSecretName)) {
+  if (!allowBlockedNames && segments.some(seg => isBlockedSecretName(seg) || seg === 'node_modules' || seg === 'target')) {
     throw new Error(
-      `The target '${targetName}' (crates) refuses to include secret or dotfile path ${JSON.stringify(rawRelPath)} (${fieldName}).`
+      `The target '${targetName}' (crates) refuses to include secret, dotfile, or build-artifact path ${JSON.stringify(rawRelPath)} (${fieldName}).`
     );
   }
 
@@ -149,6 +149,14 @@ function resolveContainedProjectPath(projectRootDir, rawRelPath, { targetName, f
         `The target '${targetName}' (crates) refuses symlink in ${fieldName}: ${path.relative(rootResolved, cur)}`
       );
     }
+  }
+
+  // Refuse hardlinked files (nlink > 1) so outside files cannot be aliased into the crate.
+  const finalStat = fs.lstatSync(fullPath);
+  if (finalStat.isFile() && finalStat.nlink > 1) {
+    throw new Error(
+      `The target '${targetName}' (crates) refuses hardlinked file in ${fieldName}: ${normalized}`
+    );
   }
 
   // Double-check with realpath containment.
@@ -178,6 +186,11 @@ function copyIncludedPathSafe(srcPath, destPath, { projectRootDir, targetName })
     );
   }
   if (st.isFile()) {
+    if (st.nlink > 1) {
+      throw new Error(
+        `The target '${targetName}' (crates) refuses hardlinked file inside params.include: ${path.relative(projectRootDir, srcPath)}`
+      );
+    }
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     fs.copyFileSync(srcPath, destPath);
     return { isDir: false, copiedCount: 1 };
@@ -199,6 +212,12 @@ function copyIncludedPathSafe(srcPath, destPath, { projectRootDir, targetName })
       if (entry.isDirectory()) {
         copiedCount += copyIncludedPathSafe(childSrc, childDest, { projectRootDir, targetName }).copiedCount;
       } else if (entry.isFile()) {
+        const fileStat = fs.lstatSync(childSrc);
+        if (fileStat.nlink > 1) {
+          throw new Error(
+            `The target '${targetName}' (crates) refuses hardlinked file inside params.include: ${path.relative(projectRootDir, childSrc)}`
+          );
+        }
         fs.copyFileSync(childSrc, childDest);
         copiedCount += 1;
       }
@@ -550,6 +569,11 @@ export function stageCrate({
     detectedLicensePath = checked.fullPath;
   } else {
     detectedLicensePath = findProjectLicenseFile(projectRootDir);
+    if (detectedLicensePath && fs.lstatSync(detectedLicensePath).nlink > 1) {
+      throw new Error(
+        `The target '${targetName}' (crates) refuses hardlinked license file: ${path.basename(detectedLicensePath)}`
+      );
+    }
   }
 
   if (!spdxLicense && !detectedLicensePath) {
@@ -626,23 +650,28 @@ export function stageCrate({
     }
   }
 
-  // Validate README source (prefer generated .workspace/README.md; verify project-root readme is contained & non-symlink)
+  // Validate the source root README first (before trusting `.workspace/README.md`, which
+  // `fnode build` renders by dereferencing the root README) so a symlinked or hardlinked
+  // root README can never leak outside content into the published `.crate`.
+  const rootReadme = findProjectReadme(projectRootDir);
+  let checkedRootReadme = null;
+  if (rootReadme) {
+    const rootReadmeRel = path.relative(path.resolve(projectRootDir), rootReadme);
+    const checked = resolveContainedProjectPath(projectRootDir, rootReadmeRel, {
+      targetName,
+      fieldName: 'readme',
+    });
+    if (fs.lstatSync(checked.fullPath).isFile()) {
+      checkedRootReadme = checked.fullPath;
+    }
+  }
+
   const wsReadme = path.join(workspaceDir, 'README.md');
   let readmeSrc = null;
   if (fs.existsSync(wsReadme) && !fs.lstatSync(wsReadme).isSymbolicLink() && fs.lstatSync(wsReadme).isFile()) {
     readmeSrc = wsReadme;
-  } else {
-    const rootReadme = findProjectReadme(projectRootDir);
-    if (rootReadme) {
-      const rootReadmeRel = path.relative(path.resolve(projectRootDir), rootReadme);
-      const checkedReadme = resolveContainedProjectPath(projectRootDir, rootReadmeRel, {
-        targetName,
-        fieldName: 'readme',
-      });
-      if (fs.lstatSync(checkedReadme.fullPath).isFile()) {
-        readmeSrc = checkedReadme.fullPath;
-      }
-    }
+  } else if (checkedRootReadme) {
+    readmeSrc = checkedRootReadme;
   }
 
   // Clean & create staged crate directory

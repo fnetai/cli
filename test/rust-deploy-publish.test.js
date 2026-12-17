@@ -344,6 +344,23 @@ describe('Phase 5: crates.io target unit tests (validation, staging, leak guards
       projectRootDir: projectDir,
     })).toThrow(/must stay inside \.workspace\/\.out/i);
 
+    // Top-level node_modules / target in params.include -> refused
+    fs.mkdirSync(path.join(projectDir, 'node_modules'), { recursive: true });
+    fs.mkdirSync(path.join(projectDir, 'target'), { recursive: true });
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', include: ['node_modules'] } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/refuses to include secret, dotfile, or build-artifact/i);
+
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', include: ['target'] } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/refuses to include secret, dotfile, or build-artifact/i);
+
     // Symlink inside included directory -> refused
     const symlinkPath = path.join(projectDir, 'assets', 'evil-link.txt');
     fs.symlinkSync(path.join(outsideDir, 'outside-secret.txt'), symlinkPath);
@@ -354,6 +371,43 @@ describe('Phase 5: crates.io target unit tests (validation, staging, leak guards
       projectRootDir: projectDir,
     })).toThrow(/refuses symlink/i);
     fs.unlinkSync(symlinkPath);
+
+    // Hardlinked file inside included directory & hardlinked licenseFile -> refused
+    const hardlinkAsset = path.join(projectDir, 'assets', 'hard-secret.txt');
+    fs.linkSync(path.join(outsideDir, 'outside-secret.txt'), hardlinkAsset);
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', include: ['assets'] } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/refuses hardlinked file/i);
+    fs.unlinkSync(hardlinkAsset);
+
+    const hardlinkLicense = path.join(projectDir, 'HARD_LICENSE');
+    fs.linkSync(path.join(outsideDir, 'outside-secret.txt'), hardlinkLicense);
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { licenseFile: 'HARD_LICENSE' } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/refuses hardlinked file/i);
+    fs.unlinkSync(hardlinkLicense);
+
+    // Symlinked root README.md is refused even when .workspace/README.md already holds a dereferenced copy
+    const origReadmePath = path.join(projectDir, 'README.md');
+    const origReadmeContent = fs.readFileSync(origReadmePath, 'utf8');
+    fs.unlinkSync(origReadmePath);
+    fs.symlinkSync(path.join(outsideDir, 'outside-secret.txt'), origReadmePath);
+    fs.writeFileSync(path.join(wsDir, 'README.md'), 'TOP_SECRET_OUTSIDE_DATA\n', 'utf8');
+    expect(() => stageCrate({
+      atom,
+      target: { name: 'pub', version: '0.1.0', params: { license: 'MIT' } },
+      workspaceDir: wsDir,
+      projectRootDir: projectDir,
+    })).toThrow(/refuses symlink in readme/i);
+    fs.unlinkSync(origReadmePath);
+    fs.unlinkSync(path.join(wsDir, 'README.md'));
+    fs.writeFileSync(origReadmePath, origReadmeContent, 'utf8');
 
     // Auto-detect LICENSE file + custom params.name + included assets dir (dotfiles & *.fnet dropped)
     fs.writeFileSync(path.join(projectDir, 'LICENSE'), 'MIT License\n', 'utf8');
@@ -934,5 +988,67 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     );
     expect(fs.readFileSync(path.join(dir, 'fnet', 'targets.yaml'), 'utf8')).toContain('version: "0.1.1"');
     expect(fs.readFileSync(path.join(dir, 'fnode.yml'), 'utf8')).toContain('version: "0.7.0"');
+  }, 240_000);
+
+  test('fnode deploy type: binary inherits monorepo parent .cargo/config.toml custom profile and cleans stage dir', () => {
+    if (!HAS_CARGO) return;
+
+    const monoRoot = makeTempDir('fnet-e2e-monorepo-', {
+      '.cargo/config.toml': [
+        '[profile.dist]',
+        'inherits = "release"',
+        'opt-level = "s"',
+      ].join('\n') + '\n',
+      'pkg/fnode.yml': [
+        'name: mono-bin',
+        'version: "0.2.0"',
+        'description: "Monorepo custom profile test"',
+        'license: MIT',
+        'features:',
+        '  runtime:',
+        '    type: rust',
+        '    profile: dist',
+        '  cli:',
+        '    enabled: true',
+        '    bin: mono-bin',
+      ].join('\n') + '\n',
+      'pkg/src/index.rs': SAMPLE_CORE_RS,
+      'pkg/fnet/targets.yaml': [
+        'bin_rel:',
+        '  type: binary',
+        '  enabled: true',
+        '  dryRun: true',
+        '  version: "0.4.0"',
+        '  params:',
+        '    profile: dist',
+        '    targets: [auto]',
+      ].join('\n') + '\n',
+    });
+
+    const pkgDir = path.join(monoRoot, 'pkg');
+    const r = spawnSync(process.execPath, [FNODE_CLI, 'deploy'], {
+      cwd: pkgDir,
+      encoding: 'utf8',
+      timeout: 240_000,
+      env: {
+        ...process.env,
+        CARGO_TARGET_DIR: SHARED_TARGET_DIR,
+        RUSTFLAGS: '-Dwarnings',
+      },
+    });
+    if (r.status !== 0) {
+      throw new Error(`fnode deploy (monorepo binary profile) failed (${r.status}):\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
+    }
+
+    const outRoot = path.join(pkgDir, '.workspace', '.out');
+    const outDir = path.join(outRoot, 'mono-bin-binary');
+    const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+    expect(manifest.profile).toBe('dist');
+    expect(manifest.version).toBe('0.4.1');
+    expect(manifest.artifacts).toHaveLength(1);
+
+    // No stray .bin-stage-* temp directory left behind in .workspace/.out/
+    const outEntries = fs.readdirSync(outRoot);
+    expect(outEntries.some(e => e.startsWith('.bin-stage-'))).toBe(false);
   }, 240_000);
 });

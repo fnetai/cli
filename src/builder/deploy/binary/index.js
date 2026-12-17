@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import semver from 'semver';
@@ -423,7 +422,6 @@ export function renderHomebrewFormula({ binName, version, description, homepage,
 function stageBinaryBuildCrate({
   atom,
   workspaceDir,
-  projectRootDir,
   crateDir,
   crateName,
   libIdent,
@@ -491,18 +489,6 @@ function stageBinaryBuildCrate({
   if (fs.existsSync(wsLock)) {
     fs.copyFileSync(wsLock, path.join(crateDir, 'Cargo.lock'));
   }
-
-  // Carry over project-root .cargo/config.toml (custom profiles / cross-linkers) if present.
-  if (projectRootDir) {
-    for (const cfgName of ['config.toml', 'config']) {
-      const cfgPath = path.join(projectRootDir, '.cargo', cfgName);
-      if (fs.existsSync(cfgPath) && fs.lstatSync(cfgPath).isFile()) {
-        fs.mkdirSync(path.join(crateDir, '.cargo'), { recursive: true });
-        fs.copyFileSync(cfgPath, path.join(crateDir, '.cargo', cfgName));
-        break;
-      }
-    }
-  }
 }
 
 export default async function deployToBinary({
@@ -510,7 +496,6 @@ export default async function deployToBinary({
   target,
   onProgress,
   projectDir,
-  context,
   deploymentProject,
   yamlTarget,
 }) {
@@ -576,8 +561,13 @@ export default async function deployToBinary({
     : path.join(projectDir, 'target');
   const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
 
+  // Stage temporary build crate and outputs inside `.workspace/.out/` so Cargo's normal
+  // parent-directory `.cargo/config.toml` lookup (including monorepo configs and relative
+  // paths) continues to work identically to the workspace build.
+  const outRoot = path.resolve(projectDir, '.out');
+  fs.mkdirSync(outRoot, { recursive: true });
   const artifacts = [];
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-bin-'));
+  const tmpRoot = fs.mkdtempSync(path.join(outRoot, '.bin-stage-'));
   const stagedCrateDir = path.join(tmpRoot, 'crate');
   const stagedOutDir = path.join(tmpRoot, 'out');
   fs.mkdirSync(stagedOutDir, { recursive: true });
@@ -585,11 +575,9 @@ export default async function deployToBinary({
   let formulaRelative = null;
 
   try {
-    const projectRootDir = context?.project?.projectDir || path.dirname(projectDir);
     stageBinaryBuildCrate({
       atom,
       workspaceDir: projectDir,
-      projectRootDir,
       crateDir: stagedCrateDir,
       crateName,
       libIdent,
@@ -711,12 +699,12 @@ export default async function deployToBinary({
       fs.writeFileSync(path.join(stagedOutDir, formulaRelative), formulaContent, 'utf8');
     }
 
-    // All targets succeeded: atomically commit staged outputs into outDir (no partial outDir on failure).
+    // All targets succeeded: atomically commit staged outputs into outDir (same filesystem, no partial outDir on failure).
     if (fs.existsSync(outDir)) {
       fs.rmSync(outDir, { recursive: true, force: true });
     }
     fs.mkdirSync(path.dirname(outDir), { recursive: true });
-    fs.cpSync(stagedOutDir, outDir, { recursive: true });
+    fs.renameSync(stagedOutDir, outDir);
 
     const checksumsPath = path.join(outDir, 'checksums.txt');
     const manifestPath = path.join(outDir, 'manifest.json');
