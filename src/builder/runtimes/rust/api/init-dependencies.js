@@ -140,7 +140,7 @@ export default async function initDependenciesRust(apiContext) {
   }
 
   if (rust.secretsEnabled) {
-    depMap.set('saphyr', '0.0.6');
+    depMap.set('saphyr-parser', { version: '=0.4.1', defaultFeatures: false });
   }
 
   // Merge user-declared dependencies from fnode.yml (supports map or array form)

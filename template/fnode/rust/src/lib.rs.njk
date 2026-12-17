@@ -202,118 +202,422 @@ enum SecretLookupFileResult {
     NotText(&'static str),
 }
 
-fn is_signed_octal_or_hex(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix('+').or_else(|| s.strip_prefix('-')) else {
-        return false;
-    };
-    if let Some(oct) = rest.strip_prefix("0o") {
-        return !oct.is_empty() && oct.bytes().all(|b| matches!(b, b'0'..=b'7'));
-    }
-    if let Some(hex) = rest.strip_prefix("0x") {
-        return !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit());
-    }
-    false
+enum SecretYamlNode {
+    Null,
+    Text(String),
+    Number,
+    Bool,
+    Sequence(Vec<usize>),
+    Mapping(Vec<(Option<String>, usize)>),
 }
 
-fn is_plain_signed_octal_or_hex(text: &str, start: usize, end: usize, value: &str) -> bool {
-    if !is_signed_octal_or_hex(value) {
+const MAX_SECRET_YAML_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SECRET_YAML_DEPTH: usize = 256;
+const MAX_SECRET_YAML_NODES: usize = 65_536;
+const MAX_SECRET_YAML_ALIASES: usize = 1_024;
+const MAX_SECRET_YAML_EXPANDED: usize = 10_000;
+const MAX_SECRET_YAML_MERGE_STEPS: usize = 4_096;
+
+fn yaml_unreadable_error(file: &std::path::Path) -> FlowError {
+    FlowError::new(format!(
+        "{} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.",
+        file.display()
+    ))
+}
+
+fn yaml_not_map_error(file: &std::path::Path) -> FlowError {
+    FlowError::new(format!(
+        "{} is not a map of name: value lines, so the secrets in it were not looked at.",
+        file.display()
+    ))
+}
+
+fn is_bun_yaml_number(raw: &str) -> bool {
+    if matches!(raw, ".nan" | ".NaN" | ".NAN") {
+        return true;
+    }
+    let s = raw
+        .strip_prefix('+')
+        .or_else(|| raw.strip_prefix('-'))
+        .unwrap_or(raw);
+    if s.is_empty() {
         return false;
     }
-    let Some(raw) = text.get(start..end) else {
-        return false;
+    if matches!(s, ".inf" | ".Inf" | ".INF") {
+        return true;
+    }
+    if let Some(oct) = s.strip_prefix("0o") {
+        return !oct.is_empty() && oct.bytes().all(|b| matches!(b, b'0'..=b'7'));
+    }
+    if let Some(hex) = s.strip_prefix("0x") {
+        return !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    let (mantissa, exp) = match s.find(['e', 'E']) {
+        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
+        None => (s, None),
     };
-    if raw != value {
-        return false;
-    }
-    if let Some(before) = text.get(..start) {
-        let prev = before.trim_end();
-        if prev.ends_with("!!str") || prev.ends_with("tag:yaml.org,2002:str") {
+    if let Some(e) = exp {
+        let e = e
+            .strip_prefix('+')
+            .or_else(|| e.strip_prefix('-'))
+            .unwrap_or(e);
+        if e.is_empty() || !e.bytes().all(|b| b.is_ascii_digit()) {
             return false;
         }
     }
-    true
+    if mantissa.is_empty() {
+        return false;
+    }
+    if let Some(dot) = mantissa.find('.') {
+        let before = &mantissa[..dot];
+        let after = &mantissa[dot + 1..];
+        if before.is_empty() && after.is_empty() {
+            return false;
+        }
+        before.bytes().all(|b| b.is_ascii_digit()) && after.bytes().all(|b| b.is_ascii_digit())
+    } else {
+        mantissa.bytes().all(|b| b.is_ascii_digit())
+    }
 }
 
-fn classify_secret_yaml_node(
-    text: &str,
-    node: &saphyr::MarkedYaml<'_>,
-) -> SecretLookupFileResult {
-    use saphyr::{Scalar, YamlData};
-    match &node.data {
-        YamlData::Value(Scalar::Null) => SecretLookupFileResult::Missing,
-        YamlData::Value(Scalar::String(s)) => {
-            if s.is_empty() {
-                SecretLookupFileResult::Missing
-            } else if is_plain_signed_octal_or_hex(
-                text,
-                node.span.start.index(),
-                node.span.end.index(),
-                s.as_ref(),
-            ) {
-                SecretLookupFileResult::NotText("a number")
-            } else {
-                SecretLookupFileResult::Found(s.as_ref().to_string())
+fn classify_bun_yaml_scalar(
+    raw: &str,
+    style: saphyr_parser::ScalarStyle,
+    tag: Option<&saphyr_parser::Tag>,
+) -> SecretYamlNode {
+    if style != saphyr_parser::ScalarStyle::Plain {
+        return SecretYamlNode::Text(raw.to_string());
+    }
+    if let Some(t) = tag {
+        if !t.is_yaml_core_schema() {
+            return SecretYamlNode::Text(raw.to_string());
+        }
+        return match t.suffix.as_str() {
+            "str" | "binary" => SecretYamlNode::Text(raw.to_string()),
+            "null" => {
+                if raw.is_empty() || matches!(raw, "null" | "Null" | "NULL" | "~") {
+                    SecretYamlNode::Null
+                } else {
+                    SecretYamlNode::Text(raw.to_string())
+                }
+            }
+            "bool" => {
+                if matches!(raw, "true" | "True" | "TRUE" | "false" | "False" | "FALSE") {
+                    SecretYamlNode::Bool
+                } else {
+                    SecretYamlNode::Text(raw.to_string())
+                }
+            }
+            "int" | "float" => {
+                if is_bun_yaml_number(raw) {
+                    SecretYamlNode::Number
+                } else {
+                    SecretYamlNode::Text(raw.to_string())
+                }
+            }
+            _ => SecretYamlNode::Text(raw.to_string()),
+        };
+    }
+    if raw.is_empty() || matches!(raw, "null" | "Null" | "NULL" | "~") {
+        SecretYamlNode::Null
+    } else if matches!(raw, "true" | "True" | "TRUE" | "false" | "False" | "FALSE") {
+        SecretYamlNode::Bool
+    } else if is_bun_yaml_number(raw) {
+        SecretYamlNode::Number
+    } else {
+        SecretYamlNode::Text(raw.to_string())
+    }
+}
+
+fn resolve_mapping_key(
+    arena: &[SecretYamlNode],
+    root_map_id: usize,
+    target: &str,
+) -> Result<Option<usize>, ()> {
+    let mut stack: Vec<usize> = vec![root_map_id];
+    let mut visited = std::collections::HashSet::new();
+    let mut steps: usize = 0;
+
+    while let Some(map_id) = stack.pop() {
+        if !visited.insert(map_id) {
+            continue;
+        }
+        steps += 1;
+        if steps > MAX_SECRET_YAML_MERGE_STEPS {
+            return Err(());
+        }
+        let SecretYamlNode::Mapping(entries) = &arena[map_id] else {
+            continue;
+        };
+
+        // Explicit keys always take precedence over merged keys (last duplicate wins, matching Bun).
+        let mut explicit_match: Option<usize> = None;
+        for (k, v_id) in entries {
+            if k.as_deref() == Some(target) {
+                explicit_match = Some(*v_id);
             }
         }
-        YamlData::Value(Scalar::Integer(_) | Scalar::FloatingPoint(_)) => {
-            SecretLookupFileResult::NotText("a number")
+        if explicit_match.is_some() {
+            return Ok(explicit_match);
         }
-        YamlData::Value(Scalar::Boolean(_)) => SecretLookupFileResult::NotText("true or false"),
-        YamlData::Sequence(_) | YamlData::Mapping(_) => {
-            SecretLookupFileResult::NotText("a list or a map")
+
+        // Collect merge sources (`<<`) in priority order (first `<<` and earlier sequence elements win),
+        // then push in reverse so LIFO DFS visits highest-priority sources first (matching Bun).
+        let mut merge_targets: Vec<usize> = Vec::new();
+        for (k, v_id) in entries {
+            if k.as_deref() != Some("<<") {
+                continue;
+            }
+            match &arena[*v_id] {
+                SecretYamlNode::Mapping(_) => merge_targets.push(*v_id),
+                SecretYamlNode::Sequence(items) => {
+                    for &item_id in items {
+                        if matches!(arena[item_id], SecretYamlNode::Mapping(_)) {
+                            merge_targets.push(item_id);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
-        YamlData::Tagged(_, inner) => classify_secret_yaml_node(text, inner),
-        _ => SecretLookupFileResult::NotText("something else"),
+        for &m_id in merge_targets.iter().rev() {
+            stack.push(m_id);
+        }
     }
+    Ok(None)
 }
 
 fn lookup_secret_in_yaml_file(
     file: &std::path::Path,
     name: &str,
 ) -> Result<SecretLookupFileResult, FlowError> {
-    use saphyr::{LoadableYamlNode, MarkedYaml, Scalar, YamlData};
-    let raw_text = std::fs::read_to_string(file).map_err(|_| {
-        FlowError::new(format!(
-            "{} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.",
-            file.display()
-        ))
-    })?;
-    let text = raw_text.strip_prefix('\u{feff}').unwrap_or(&raw_text);
-    let docs = MarkedYaml::load_from_str(text).map_err(|_| {
-        FlowError::new(format!(
-            "{} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.",
-            file.display()
-        ))
-    })?;
-    if docs.is_empty() {
-        return Ok(SecretLookupFileResult::Missing);
+    use saphyr_parser::{Event, Parser};
+
+    if let Ok(meta) = std::fs::metadata(file) {
+        if meta.len() > MAX_SECRET_YAML_BYTES as u64 {
+            return Err(yaml_unreadable_error(file));
+        }
     }
-    if docs.len() > 1 {
-        return Err(FlowError::new(format!(
-            "{} is not a map of name: value lines, so the secrets in it were not looked at.",
-            file.display()
-        )));
+    let raw_bytes = std::fs::read(file).map_err(|_| yaml_unreadable_error(file))?;
+    if raw_bytes.len() > MAX_SECRET_YAML_BYTES {
+        return Err(yaml_unreadable_error(file));
     }
-    match &docs[0].data {
-        YamlData::Value(Scalar::Null) => Ok(SecretLookupFileResult::Missing),
-        YamlData::Mapping(map) => {
-            let mut matched: Option<&MarkedYaml<'_>> = None;
-            for (k, v) in map {
-                if let YamlData::Value(Scalar::String(ks)) = &k.data {
-                    if ks.as_ref() == name {
-                        matched = Some(v);
+    let lossy = String::from_utf8_lossy(&raw_bytes);
+    let text = lossy.strip_prefix('\u{feff}').unwrap_or(lossy.as_ref());
+
+    enum BuildFrame {
+        Seq {
+            anchor_id: usize,
+            items: Vec<usize>,
+            weight: usize,
+        },
+        Map {
+            anchor_id: usize,
+            entries: Vec<(Option<String>, usize)>,
+            pending_key: Option<Option<String>>,
+            weight: usize,
+        },
+    }
+
+    let mut arena: Vec<SecretYamlNode> = Vec::new();
+    let mut weights: Vec<usize> = Vec::new();
+    let mut raw_keys: Vec<Option<String>> = Vec::new();
+    let mut anchors: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut frames: Vec<BuildFrame> = Vec::new();
+    let mut doc_roots: Vec<Option<usize>> = Vec::new();
+    let mut in_doc = false;
+    let mut alias_count: usize = 0;
+
+    let attach = |node_id: usize,
+                  node_weight: usize,
+                  key_str: Option<String>,
+                  frames: &mut Vec<BuildFrame>,
+                  doc_roots: &mut Vec<Option<usize>>|
+     -> Result<(), ()> {
+        if let Some(parent) = frames.last_mut() {
+            match parent {
+                BuildFrame::Seq { items, weight, .. } => {
+                    *weight = weight.checked_add(node_weight).ok_or(())?;
+                    if *weight > MAX_SECRET_YAML_EXPANDED {
+                        return Err(());
+                    }
+                    items.push(node_id);
+                }
+                BuildFrame::Map {
+                    entries,
+                    pending_key,
+                    weight,
+                    ..
+                } => {
+                    *weight = weight.checked_add(node_weight).ok_or(())?;
+                    if *weight > MAX_SECRET_YAML_EXPANDED {
+                        return Err(());
+                    }
+                    if let Some(k) = pending_key.take() {
+                        entries.push((k, node_id));
+                    } else {
+                        *pending_key = Some(key_str);
                     }
                 }
             }
-            match matched {
-                None => Ok(SecretLookupFileResult::Missing),
-                Some(node) => Ok(classify_secret_yaml_node(text, node)),
+        } else if let Some(slot) = doc_roots.last_mut() {
+            *slot = Some(node_id);
+        }
+        Ok(())
+    };
+
+    let mut parser = Parser::new_from_str(text);
+    for item in &mut parser {
+        let (ev, _span) = item.map_err(|_| yaml_unreadable_error(file))?;
+        match ev {
+            Event::StreamStart | Event::StreamEnd | Event::Nothing => {}
+            Event::DocumentStart(_) => {
+                if doc_roots.len() >= 2 {
+                    return Err(yaml_not_map_error(file));
+                }
+                doc_roots.push(None);
+                anchors.clear();
+                in_doc = true;
+            }
+            Event::DocumentEnd => {
+                in_doc = false;
+            }
+            Event::Scalar(val, style, anchor_id, tag) => {
+                if !in_doc {
+                    continue;
+                }
+                if arena.len() >= MAX_SECRET_YAML_NODES {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let key_str = val.to_string();
+                let node = classify_bun_yaml_scalar(&key_str, style, tag.as_deref());
+                let id = arena.len();
+                arena.push(node);
+                weights.push(1);
+                raw_keys.push(Some(key_str.clone()));
+                if anchor_id > 0 {
+                    anchors.insert(anchor_id, id);
+                }
+                attach(id, 1, Some(key_str), &mut frames, &mut doc_roots)
+                    .map_err(|_| yaml_unreadable_error(file))?;
+            }
+            Event::Alias(anchor_id) => {
+                if !in_doc {
+                    continue;
+                }
+                alias_count += 1;
+                if alias_count > MAX_SECRET_YAML_ALIASES {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let Some(&target_id) = anchors.get(&anchor_id) else {
+                    return Err(yaml_unreadable_error(file));
+                };
+                let target_weight = weights[target_id];
+                let key_str = raw_keys[target_id].clone();
+                attach(target_id, target_weight, key_str, &mut frames, &mut doc_roots)
+                    .map_err(|_| yaml_unreadable_error(file))?;
+            }
+            Event::SequenceStart(anchor_id, _tag) => {
+                if !in_doc {
+                    continue;
+                }
+                if frames.len() >= MAX_SECRET_YAML_DEPTH {
+                    return Err(yaml_unreadable_error(file));
+                }
+                frames.push(BuildFrame::Seq {
+                    anchor_id,
+                    items: Vec::new(),
+                    weight: 1,
+                });
+            }
+            Event::SequenceEnd => {
+                let Some(BuildFrame::Seq {
+                    anchor_id,
+                    items,
+                    weight,
+                }) = frames.pop()
+                else {
+                    return Err(yaml_unreadable_error(file));
+                };
+                if arena.len() >= MAX_SECRET_YAML_NODES {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let id = arena.len();
+                arena.push(SecretYamlNode::Sequence(items));
+                weights.push(weight);
+                raw_keys.push(None);
+                if anchor_id > 0 {
+                    anchors.insert(anchor_id, id);
+                }
+                attach(id, weight, None, &mut frames, &mut doc_roots)
+                    .map_err(|_| yaml_unreadable_error(file))?;
+            }
+            Event::MappingStart(anchor_id, _tag) => {
+                if !in_doc {
+                    continue;
+                }
+                if frames.len() >= MAX_SECRET_YAML_DEPTH {
+                    return Err(yaml_unreadable_error(file));
+                }
+                frames.push(BuildFrame::Map {
+                    anchor_id,
+                    entries: Vec::new(),
+                    pending_key: None,
+                    weight: 1,
+                });
+            }
+            Event::MappingEnd => {
+                let Some(BuildFrame::Map {
+                    anchor_id,
+                    entries,
+                    pending_key,
+                    weight,
+                }) = frames.pop()
+                else {
+                    return Err(yaml_unreadable_error(file));
+                };
+                if pending_key.is_some() || arena.len() >= MAX_SECRET_YAML_NODES {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let id = arena.len();
+                arena.push(SecretYamlNode::Mapping(entries));
+                weights.push(weight);
+                raw_keys.push(None);
+                if anchor_id > 0 {
+                    anchors.insert(anchor_id, id);
+                }
+                attach(id, weight, None, &mut frames, &mut doc_roots)
+                    .map_err(|_| yaml_unreadable_error(file))?;
             }
         }
-        _ => Err(FlowError::new(format!(
-            "{} is not a map of name: value lines, so the secrets in it were not looked at.",
-            file.display()
-        ))),
+    }
+
+    if doc_roots.is_empty() {
+        return Ok(SecretLookupFileResult::Missing);
+    }
+    if doc_roots.len() > 1 {
+        return Err(yaml_not_map_error(file));
+    }
+    let Some(root_id) = doc_roots[0] else {
+        return Ok(SecretLookupFileResult::Missing);
+    };
+    match &arena[root_id] {
+        SecretYamlNode::Null => Ok(SecretLookupFileResult::Missing),
+        SecretYamlNode::Mapping(_) => {
+            let found = resolve_mapping_key(&arena, root_id, name)
+                .map_err(|_| yaml_unreadable_error(file))?;
+            match found.map(|id| &arena[id]) {
+                None | Some(SecretYamlNode::Null) => Ok(SecretLookupFileResult::Missing),
+                Some(SecretYamlNode::Text(s)) if s.is_empty() => Ok(SecretLookupFileResult::Missing),
+                Some(SecretYamlNode::Text(s)) => Ok(SecretLookupFileResult::Found(s.clone())),
+                Some(SecretYamlNode::Number) => Ok(SecretLookupFileResult::NotText("a number")),
+                Some(SecretYamlNode::Bool) => Ok(SecretLookupFileResult::NotText("true or false")),
+                Some(SecretYamlNode::Sequence(_) | SecretYamlNode::Mapping(_)) => {
+                    Ok(SecretLookupFileResult::NotText("a list or a map"))
+                }
+            }
+        }
+        _ => Err(yaml_not_map_error(file)),
     }
 }
 

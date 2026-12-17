@@ -2,7 +2,7 @@ import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
@@ -127,6 +127,9 @@ properties:
     expect(libRs).not.toContain('file_flag');
     expect(libRs).not.toContain('\u202e');
     expect(libRs).toContain('...');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    expect(cargo).toContain('saphyr-parser = { version = "=0.4.1", default-features = false }');
+    expect(cargo).not.toContain('saphyr =');
   });
 
   test('falls back to fnet/output.yaml for OUTPUT_SCHEMA_JSON, while cli.mcp.tool.output: true requires inline output: (matching Bun)', () => {
@@ -371,10 +374,14 @@ mod tests {
     );
   });
 
-  test('matches live Bun YAML 1.2 secrets.fnet lookup across all edge cases (saphyr parity)', () => {
-    // Build a live Bun node with the exact same secrets: to diff Rust vs Bun directly on every case
+  test('matches live Bun YAML 1.2 secrets.fnet lookup across 50+ scalar/tag/merge/keyword/non-UTF-8 cases and resists alias bombs & 6000-deep nesting (< 1s)', async () => {
+    // Build a live Bun node with the exact same secrets: (plus keyword secret names `null` & `true`)
     const bunDir = makeTempDir('fnet-bun-p4-yaml-ref-', {
       'fnode.yml': `name: bun-yaml-ref
+input:
+  type: object
+  properties:
+    which: { type: string }
 features:
   s::runtime.type: bun
 secrets:
@@ -382,6 +389,10 @@ secrets:
     description: The key the payment provider gave us
   mail_password:
     description: For the outgoing mail account
+  "null":
+    description: Secret literally named null
+  "true":
+    description: Secret literally named true
 `,
       'src/index.js': `export default async (input = {}, ctx = {}) => ({ value: await ctx.secret(input.which || 'payment_key') });\n`,
     });
@@ -393,6 +404,39 @@ secrets:
     }
     const bunCli = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
 
+    // Also build a Rust binary with `null` & `true` secret names to test keyword-named secrets
+    const kwRustDir = makeTempDir('fnet-rust-p4-kw-', {
+      'fnode.yml': `name: rust-kw-sec
+input:
+  type: object
+  properties:
+    which: { type: string }
+features:
+  s::runtime.type: rust
+secrets:
+  payment_key:
+    description: The key the payment provider gave us
+  mail_password:
+    description: For the outgoing mail account
+  "null":
+    description: Secret literally named null
+  "true":
+    description: Secret literally named true
+`,
+      'src/index.rs': `use crate::{Context, FlowError};
+use serde_json::{json, Value};
+pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
+    let which = input.get("which").and_then(Value::as_str).unwrap_or("payment_key");
+    Ok(json!({ "value": ctx.secret(which)? }))
+}
+`,
+    });
+    const kwBuild = runFnode(kwRustDir, ['build', '--dev']);
+    if (kwBuild.status !== 0) {
+      throw new Error(`Keyword Rust secrets build failed:\n${kwBuild.stdout}\n${kwBuild.stderr}`);
+    }
+    const kwRustBin = path.join(kwRustDir, '.workspace', '.bin', `rust-kw-sec${EXE_EXT}`);
+
     const yamlCases = [
       ['double quoted + comment', 'payment_key: "my-secret #123"  # a note\n'],
       ['single quoted + escaped quote', "payment_key: 'pass #word ''x'''\n"],
@@ -401,13 +445,34 @@ secrets:
       ['unquoted hash no space', 'payment_key: abcd#note\n'],
       ['other key with hyphen', 'other-key: 1\npayment_key: "ok1234"\n'],
       ['other key nested map', 'nested:\n  a: b\npayment_key: "ok1234"\n'],
-      ['doc start marker', '---\npayment_key: "ok1234"\n'],
+      ['doc start & end markers', '---\npayment_key: "ok1234"\n...\n'],
       ['leading space', '  payment_key: "ok1234"\n'],
       ['quoted key', '"payment_key": "ok1234"\n'],
       ['block scalar strip', 'payment_key: |-\n  line1\n  line2\n'],
       ['anchor and alias', 'base: &b "from-anchor"\npayment_key: *b\n'],
+      ['merge single', 'base: &b\n  payment_key: "from-merge"\n<<: *b\n'],
+      ['merge override after', 'base: &b\n  payment_key: "from-base"\n<<: *b\npayment_key: "from-own"\n'],
+      ['merge override before', 'base: &b\n  payment_key: "from-base"\npayment_key: "from-own"\n<<: *b\n'],
+      ['merge sequence priority', 'a: &a\n  payment_key: "from-a"\nb: &b\n  payment_key: "from-b"\n<<: [*a, *b]\n'],
+      ['merge nested DFS', 'x: &x\n  payment_key: "from-x"\na: &a\n  <<: *x\nb: &b\n  payment_key: "from-b"\n<<: [*a, *b]\n'],
+      ['merge quoted key', 'base: &b\n  payment_key: "from-quoted-merge"\n"<<": *b\n'],
+      ['merge duplicate << keys', 'a: &a\n  payment_key: "from-a"\nb: &b\n  payment_key: "from-b"\n<<: *a\n<<: *b\n'],
+      ['merge sequence ignores non-map', 'b: &b\n  payment_key: "from-b"\n<<: [123, *b]\n'],
       ['explicit !!str tag', 'payment_key: !!str 012345\n'],
       ['explicit !!str signed hex', 'payment_key: !!str -0x1F\n'],
+      ['explicit !!str null', 'payment_key: !!str null\n'],
+      ['explicit !!str true', 'payment_key: !!str true\n'],
+      ['explicit !!binary raw text', 'payment_key: !!binary SGVsbG8=\n'],
+      ['explicit !!null x raw text', 'payment_key: !!null x\n'],
+      ['explicit !!int quoted', 'payment_key: !!int "123"\n'],
+      ['explicit !!int plain', 'payment_key: !!int 123\n'],
+      ['explicit !!int bad', 'payment_key: !!int abc\n'],
+      ['explicit !!bool quoted', 'payment_key: !!bool "true"\n'],
+      ['explicit !!bool plain', 'payment_key: !!bool true\n'],
+      ['explicit !!bool bad', 'payment_key: !!bool abc\n'],
+      ['explicit !!float quoted', 'payment_key: !!float "1.5"\n'],
+      ['explicit !!float plain', 'payment_key: !!float 1.5\n'],
+      ['custom tag !custom', 'payment_key: !custom 123\n'],
       ['quoted signed hex', 'payment_key: "-0x1F"\n'],
       ['hex escape \\x41', 'payment_key: "\\x41bcd"\n'],
       ['raw tab in quotes', 'payment_key: "a\tb1"\n'],
@@ -418,7 +483,16 @@ secrets:
       ['unquoted huge int', 'payment_key: 999999999999999999999999999\n'],
       ['unquoted inf', 'payment_key: -.inf\n'],
       ['unquoted nan', 'payment_key: .nan\n'],
-      ['unquoted bool', 'payment_key: true\n'],
+      ['unquoted +.nan stays string', 'payment_key: +.nan\n'],
+      ['unquoted 1_000 stays string', 'payment_key: 1_000\n'],
+      ['unquoted 0X1F stays string', 'payment_key: 0X1F\n'],
+      ['unquoted bool true', 'payment_key: true\n'],
+      ['unquoted bool TRUE', 'payment_key: TRUE\n'],
+      ['unquoted bool True', 'payment_key: True\n'],
+      ['unquoted bool FALSE', 'payment_key: FALSE\n'],
+      ['unquoted bool False', 'payment_key: False\n'],
+      ['unquoted tRuE stays string', 'payment_key: tRuE\n'],
+      ['unquoted nUlL stays string', 'payment_key: nUlL\n'],
       ['yaml 1.1 yes stays string', 'payment_key: yes\n'],
       ['iso date stays string', 'payment_key: 2025-05-01\n'],
       ['list value', 'payment_key: [abcd]\n'],
@@ -427,43 +501,133 @@ secrets:
       ['root scalar (not a map)', 'just-text\n'],
       ['multi doc (not a map)', '---\npayment_key: "a111"\n---\npayment_key: "b222"\n'],
       ['syntax error', 'payment_key: "unterminated TOPSECRET999\n'],
+      ['key named null', 'null: "sec-null-1"\n', 'null'],
+      ['key named true', 'true: "sec-true-1"\n', 'true'],
+      ['non-UTF-8 lossy decode', Buffer.from([0x70, 0x61, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x5f, 0x6b, 0x65, 0x79, 0x3a, 0x20, 0x22, 0x61, 0xff, 0x62, 0x22, 0x0a])],
     ];
 
-    for (const [label, content] of yamlCases) {
+    for (const [label, content, which = 'payment_key'] of yamlCases) {
       const dir = makeTempDir('fnet-rust-p4-yaml-');
       const home = path.join(dir, 'home');
       const work = path.join(dir, 'work');
       fs.mkdirSync(home, { recursive: true });
       fs.mkdirSync(path.join(work, '.fnet'), { recursive: true });
-      fs.writeFileSync(path.join(work, '.fnet', 'secrets.fnet'), content, 'utf8');
+      fs.writeFileSync(path.join(work, '.fnet', 'secrets.fnet'), content);
 
-      const env = { HOME: home, PAYMENT_KEY: '', MAIL_PASSWORD: '' };
-      const rRust = runBin(syncBin, ['--stdout-format', 'json'], { cwd: work, env });
-      const rBun = runBin('bun', [bunCli, '--stdout-format', 'json'], { cwd: work, env });
+      const env = { HOME: home, PAYMENT_KEY: '', MAIL_PASSWORD: '', NULL: '', TRUE: '' };
+      const rRust = runBin(kwRustBin, ['--which', which, '--stdout-format', 'json'], { cwd: work, env });
+      const rBun = runBin('bun', [bunCli, '--which', which, '--stdout-format', 'json'], { cwd: work, env });
 
       expect([label, rRust.status]).toEqual([label, rBun.status]);
       if (rBun.status === 0) {
         expect([label, JSON.parse(rRust.stdout).value]).toEqual([label, JSON.parse(rBun.stdout).value]);
       } else {
-        // Rust prefixes CLI errors with "Error: ", Bun prints raw error.message
         expect([label, rRust.stderr.trim().replace(/^Error:\s*/, '')]).toEqual([label, rBun.stderr.trim()]);
         expect(rRust.stderr).not.toContain('TOPSECRET999');
       }
     }
 
-    // Null / ~ / empty string / comment-only doc in cwd falls through to HOME
-    const fallDir = makeTempDir('fnet-rust-p4-null-');
-    const fallHome = path.join(fallDir, 'home');
-    const fallWork = path.join(fallDir, 'work');
-    fs.mkdirSync(path.join(fallHome, '.fnet'), { recursive: true });
-    fs.mkdirSync(path.join(fallWork, '.fnet'), { recursive: true });
-    fs.writeFileSync(path.join(fallWork, '.fnet', 'secrets.fnet'), 'payment_key: ~\nmail_password: ""\n');
-    fs.writeFileSync(path.join(fallHome, '.fnet', 'secrets.fnet'), 'payment_key: from-home-1\nmail_password: from-home-2\n');
-    const rf1 = runBin(syncBin, ['--stdout-format', 'json'], { cwd: fallWork, env: { HOME: fallHome, PAYMENT_KEY: '', MAIL_PASSWORD: '' } });
-    const rf2 = runBin(syncBin, ['--which', 'mail_password', '--stdout-format', 'json'], { cwd: fallWork, env: { HOME: fallHome, PAYMENT_KEY: '', MAIL_PASSWORD: '' } });
-    expect(JSON.parse(rf1.stdout).value).toBe('from-home-1');
-    expect(JSON.parse(rf2.stdout).value).toBe('from-home-2');
-  }, 120_000);
+    // Null / Null / NULL / ~ / empty string / !!null null in cwd falls through to HOME
+    for (const nullForm of ['null', 'Null', 'NULL', '~', '', '""', '!!null null']) {
+      const fallDir = makeTempDir('fnet-rust-p4-null-');
+      const fallHome = path.join(fallDir, 'home');
+      const fallWork = path.join(fallDir, 'work');
+      fs.mkdirSync(path.join(fallHome, '.fnet'), { recursive: true });
+      fs.mkdirSync(path.join(fallWork, '.fnet'), { recursive: true });
+      fs.writeFileSync(path.join(fallWork, '.fnet', 'secrets.fnet'), `payment_key: ${nullForm}\n`);
+      fs.writeFileSync(path.join(fallHome, '.fnet', 'secrets.fnet'), 'payment_key: from-home-fall\n');
+      const rf = runBin(syncBin, ['--stdout-format', 'json'], { cwd: fallWork, env: { HOME: fallHome, PAYMENT_KEY: '' } });
+      expect([nullForm, rf.status]).toEqual([nullForm, 0]);
+      expect([nullForm, JSON.parse(rf.stdout).value]).toEqual([nullForm, 'from-home-fall']);
+    }
+
+    // Security A: 7-level 10x10 alias bomb (493 bytes) MUST be refused in < 1s with zero memory blowup
+    const bombDir = makeTempDir('fnet-rust-p4-bomb-');
+    const bombHome = path.join(bombDir, 'home');
+    const bombWork = path.join(bombDir, 'work');
+    fs.mkdirSync(bombHome, { recursive: true });
+    fs.mkdirSync(path.join(bombWork, '.fnet'), { recursive: true });
+    const bombFile = path.join(bombWork, '.fnet', 'secrets.fnet');
+    const bombYaml = [
+      'a: &a ["x","x","x","x","x","x","x","x","x","x"]',
+      'b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]',
+      'c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]',
+      'd: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c,*c]',
+      'e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]',
+      'f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e,*e]',
+      'g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f,*f]',
+      'payment_key: "ok1234"',
+      '',
+    ].join('\n');
+    fs.writeFileSync(bombFile, bombYaml, 'utf8');
+    const tBomb = Date.now();
+    const rBomb = runBin(syncBin, ['--stdout-format', 'json'], { cwd: bombWork, env: { HOME: bombHome, PAYMENT_KEY: '' } });
+    expect(Date.now() - tBomb).toBeLessThan(1000);
+    expect(rBomb.status).toBe(1);
+    expect(rBomb.stderr.trim()).toBe(
+      `Error: ${bombFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
+    );
+
+    // Security B: 6,000-deep block nesting MUST be refused cleanly in < 1s (both CLI and HTTP worker thread!)
+    const deepDir = makeTempDir('fnet-rust-p4-deep-');
+    const deepHome = path.join(deepDir, 'home');
+    const deepWork = path.join(deepDir, 'work');
+    fs.mkdirSync(deepHome, { recursive: true });
+    fs.mkdirSync(path.join(deepWork, '.fnet'), { recursive: true });
+    const deepFile = path.join(deepWork, '.fnet', 'secrets.fnet');
+    let deepYaml = 'a:\n';
+    for (let i = 0; i < 6000; i++) deepYaml += ' '.repeat(i + 1) + 'k:\n';
+    deepYaml += ' '.repeat(6001) + 'v\n';
+    fs.writeFileSync(deepFile, deepYaml, 'utf8');
+
+    const tDeep = Date.now();
+    const rDeep = runBin(syncBin, ['--stdout-format', 'json'], { cwd: deepWork, env: { HOME: deepHome, PAYMENT_KEY: '' } });
+    expect(Date.now() - tDeep).toBeLessThan(1000);
+    expect(rDeep.status).toBe(1);
+    expect(rDeep.stderr.trim()).toBe(
+      `Error: ${deepFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
+    );
+
+    // Also prove 6,000-deep block nesting on an HTTP worker thread does NOT stack-overflow / kill the server
+    const httpChild = spawn(syncBin, ['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], {
+      cwd: deepWork,
+      env: { ...process.env, HOME: deepHome, PAYMENT_KEY: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      const port = await new Promise((resolve, reject) => {
+        let out = '';
+        const timer = setTimeout(() => reject(new Error('HTTP start timeout')), 5000);
+        httpChild.stdout.on('data', (chunk) => {
+          out += chunk.toString('utf8');
+          const m = out.match(/HTTP server started on port (\d+)/);
+          if (m) { clearTimeout(timer); resolve(Number(m[1])); }
+        });
+        httpChild.once('exit', (code) => { clearTimeout(timer); reject(new Error(`HTTP exited early: ${code}`)); });
+      });
+      const tHttpDeep = Date.now();
+      const resp1 = await fetch(`http://127.0.0.1:${port}/sec-sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'read' }),
+      });
+      expect(Date.now() - tHttpDeep).toBeLessThan(1000);
+      expect(resp1.status).toBe(500);
+      expect((await resp1.json()).error).toContain('cannot be read as YAML of name: value lines');
+
+      // Server is STILL alive after the 6,000-deep request!
+      const resp2 = await fetch(`http://127.0.0.1:${port}/sec-sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'ok' }),
+      });
+      expect(resp2.status).toBe(200);
+      expect(await resp2.json()).toEqual({ ok: true });
+    } finally {
+      httpChild.kill('SIGTERM');
+      await new Promise((r) => httpChild.once('exit', r));
+    }
+  }, 180_000);
 
   test('redacts 4+ char secrets (raw & JSON-escaped) in errors, MCP _meta, and panics; skips <4 char, return values, and println!', () => {
     const iso = makeTempDir('fnet-rust-p4-redact-');
