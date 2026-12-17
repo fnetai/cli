@@ -654,6 +654,77 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
       httpChild.kill('SIGTERM');
       await new Promise((r) => httpChild.once('exit', r));
     }
+
+    // #314: flow nesting documented saphyr-parser u8 boundary (255 ok, 256 refused) + block nesting (1023 ok, 1024 refused)
+    const nestDir = makeTempDir('fnet-rust-314-nest-');
+    const nestHome = path.join(nestDir, 'home');
+    const nestWork = path.join(nestDir, 'work');
+    fs.mkdirSync(nestHome, { recursive: true });
+    fs.mkdirSync(path.join(nestWork, '.fnet'), { recursive: true });
+    const nestFile = path.join(nestWork, '.fnet', 'secrets.fnet');
+
+    fs.writeFileSync(nestFile, `junk: ${'['.repeat(255)}1${']'.repeat(255)}\npayment_key: "flow-ok-255"\n`, 'utf8');
+    const rFlow255 = runBin(syncBin, ['--stdout-format', 'json'], { cwd: nestWork, env: { HOME: nestHome, PAYMENT_KEY: '' } });
+    expect(rFlow255.status).toBe(0);
+    expect(JSON.parse(rFlow255.stdout).value).toBe('flow-ok-255');
+
+    fs.writeFileSync(nestFile, `junk: ${'['.repeat(256)}1${']'.repeat(256)}\npayment_key: "flow-no-256"\n`, 'utf8');
+    const rFlow256 = runBin(syncBin, ['--stdout-format', 'json'], { cwd: nestWork, env: { HOME: nestHome, PAYMENT_KEY: '' } });
+    expect(rFlow256.status).toBe(1);
+    expect(rFlow256.stderr.trim()).toBe(
+      `Error: ${nestFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
+    );
+
+    // Block nesting: root map (1) + 1023 nested maps = 1024 frames (accepted); +1 more = 1025 (refused)
+    let blk1023 = 'payment_key: "blk-ok-1023"\na:\n';
+    for (let i = 0; i < 1023; i++) blk1023 += ' '.repeat(i + 1) + 'k:\n';
+    blk1023 += ' '.repeat(1024) + 'v\n';
+    fs.writeFileSync(nestFile, blk1023, 'utf8');
+    const rBlk1023 = runBin(syncBin, ['--stdout-format', 'json'], { cwd: nestWork, env: { HOME: nestHome, PAYMENT_KEY: '' } });
+    expect(rBlk1023.status).toBe(0);
+    expect(JSON.parse(rBlk1023.stdout).value).toBe('blk-ok-1023');
+
+    let blk1024 = 'payment_key: "blk-no-1024"\na:\n';
+    for (let i = 0; i < 1024; i++) blk1024 += ' '.repeat(i + 1) + 'k:\n';
+    blk1024 += ' '.repeat(1025) + 'v\n';
+    fs.writeFileSync(nestFile, blk1024, 'utf8');
+    const rBlk1024 = runBin(syncBin, ['--stdout-format', 'json'], { cwd: nestWork, env: { HOME: nestHome, PAYMENT_KEY: '' } });
+    expect(rBlk1024.status).toBe(1);
+    expect(rBlk1024.stderr.trim()).toBe(
+      `Error: ${nestFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
+    );
+
+    // #314: invalid-UTF-8 env var is decoded lossily with U+FFFD (matching Bun & Python), NOT treated as unset
+    if (process.platform !== 'win32') {
+      const pyBin = ['python3', 'python'].find((b) => spawnSync(b, ['--version'], { stdio: 'ignore' }).status === 0);
+      if (pyBin) {
+        fs.writeFileSync(nestFile, 'payment_key: "file-must-not-win"\n', 'utf8');
+        const pyScript = `
+import json, os, subprocess, sys
+env = {k.encode(): v.encode() for k, v in os.environ.items()}
+env[b"HOME"] = sys.argv[2].encode()
+env[b"PAYMENT_KEY"] = b"bad-\\xff-sec"
+r1 = subprocess.run([sys.argv[1], "--stdout-format", "json"], cwd=sys.argv[3], env=env, capture_output=True)
+assert r1.returncode == 0, (r1.returncode, r1.stdout, r1.stderr)
+val = json.loads(r1.stdout.decode("utf-8"))["value"]
+assert val == "bad-\\ufffd-sec", repr(val)
+env[b"MAIL_PASSWORD"] = b"mail-ok-1234"
+r2 = subprocess.run([sys.argv[1], "--mode", "read_both_and_fail"], cwd=sys.argv[3], env=env, capture_output=True)
+assert r2.returncode == 1, (r2.returncode, r2.stderr)
+err_text = r2.stderr.decode("utf-8")
+assert "[secret payment_key]" in err_text and "bad-\\ufffd-sec" not in err_text, err_text
+print("UTF8_ENV_OK")
+`;
+        const rUtf8 = spawnSync(pyBin, ['-c', pyScript, syncBin, nestHome, nestWork], {
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+        if (rUtf8.status !== 0) {
+          throw new Error(`Invalid-UTF-8 env check failed:\n${rUtf8.stdout}\n${rUtf8.stderr}`);
+        }
+        expect(rUtf8.stdout.trim()).toBe('UTF8_ENV_OK');
+      }
+    }
   }, 180_000);
 
   test('redacts 4+ char secrets (raw & JSON-escaped) in errors, MCP _meta, and panics; skips <4 char, return values, and println!', () => {

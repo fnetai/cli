@@ -780,7 +780,11 @@ fn extract_webhook_opts(raw_map: &Map<String, Value>) -> Result<(String, Option<
         .unwrap_or_else(|| String::from("/webhook"));
     let secret = match extract_raw_opt(raw_map, "webhook-secret", "webhook_secret")? {
         Some(s) => Some(s),
-        None => std::env::var("WEBHOOK_SECRET").ok().filter(|s| !s.is_empty()),
+        // var_os + lossy decoding: a value that is not valid UTF-8 must still enable
+        // verification (with the same key Bun derives from its decoded string), never turn it off.
+        None => std::env::var_os("WEBHOOK_SECRET")
+            .map(|v| v.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty()),
     };
     let signature_header =
         extract_raw_opt(raw_map, "webhook-signature-header", "webhook_signature_header")?

@@ -456,6 +456,44 @@ input:
     } finally {
       await srvZeroSec.stop('SIGTERM');
     }
+
+    // A WEBHOOK_SECRET that is not valid UTF-8 keeps verification on (it used to turn it off and
+    // accept unsigned requests). The key is the lossy decoding, as in Bun: "bad-\ufffd-hook".
+    // JS strings cannot carry raw env bytes, so a small Python helper starts the server.
+    const pyBin = ['python3', 'python'].find((b) => spawnSync(b, ['--version'], { stdio: 'ignore' }).status === 0);
+    if (pyBin && process.platform !== 'win32') {
+      const helper = `
+import hashlib, hmac, json, os, subprocess, sys, urllib.request, urllib.error
+env = {k.encode(): v.encode() for k, v in os.environ.items()}
+env[b"WEBHOOK_SECRET"] = b"bad-\\xff-hook"
+p = subprocess.Popen([sys.argv[1], "--cli-mode", "webhook", "--cli-host", "127.0.0.1", "--cli-port", "0"],
+                     env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+try:
+    first = p.stdout.readline().decode()
+    port = int(first.rsplit(" ", 1)[1])
+    lines = [p.stdout.readline().decode().strip() for _ in range(2)]
+    assert lines[1] == "Signature verification: enabled (header: x-hub-signature-256)", lines
+    url = f"http://127.0.0.1:{port}/webhook"
+    body = b'{"utf8":"lossy"}'
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST"))
+        raise SystemExit("unsigned request was accepted")
+    except urllib.error.HTTPError as e:
+        assert e.code == 401, e.code
+        assert json.loads(e.read()) == {"error": "Missing signature header: x-hub-signature-256"}
+    key = "bad-\\ufffd-hook".encode("utf-8")
+    sig = "sha256=" + hmac.new(key, body, hashlib.sha256).hexdigest()
+    r = urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST", headers={"x-hub-signature-256": sig}))
+    assert r.status == 200, r.status
+    print("LOSSY_SECRET_OK")
+finally:
+    p.terminate()
+    p.wait()
+`;
+      const r = spawnSync(pyBin, ['-I', '-c', helper, binPath], { encoding: 'utf8', timeout: 20_000 });
+      if (r.status !== 0) throw new Error(`lossy WEBHOOK_SECRET check failed:\n${r.stdout}\n${r.stderr}`);
+      expect(r.stdout.trim()).toBe('LOSSY_SECRET_OK');
+    }
   }, 180_000);
 
   test.if(HAS_CARGO)('supports --webhook-secret precedence over WEBHOOK_SECRET, cli.port env override, and async Core panics', async () => {

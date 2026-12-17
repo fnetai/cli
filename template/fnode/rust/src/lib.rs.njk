@@ -704,7 +704,8 @@ impl Context {
         }
 
         let env_var = name.to_ascii_uppercase();
-        if let Ok(val) = std::env::var(&env_var) {
+        if let Some(os_val) = std::env::var_os(&env_var) {
+            let val = os_val.to_string_lossy().into_owned();
             if !val.is_empty() {
                 record_secret(name, &val);
                 return Ok(val);
