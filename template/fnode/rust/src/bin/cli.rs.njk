@@ -469,6 +469,7 @@ fn print_help() {
 {%- if atom.doc.features.rust.webhookEnabled %}{% set avail_modes = (avail_modes.push('webhook'), avail_modes) %}{% endif -%}
 {%- if atom.doc.features.rust.websocketEnabled %}{% set avail_modes = (avail_modes.push('websocket'), avail_modes) %}{% endif -%}
 {%- if atom.doc.features.rust.mcpEnabled %}{% set avail_modes = (avail_modes.push('mcp'), avail_modes) %}{% endif -%}
+{%- set avail_modes = (avail_modes.push('call'), avail_modes) -%}
 {%- if avail_modes.length == 2 %}
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
 {%- else %}
@@ -1157,6 +1158,406 @@ fn write_server_stderr_line(s: &str) {
     let _ = writeln!(err, "{s}").and_then(|()| err.flush());
 }
 {%- endif %}
+
+enum CallStdout {
+    #[cfg(unix)]
+    File(std::fs::File),
+    #[cfg(windows)]
+    WinHandle(*mut std::ffi::c_void),
+    #[cfg(not(any(unix, windows)))]
+    Std,
+}
+
+impl CallStdout {
+    fn write_all_bytes(&mut self, data: &[u8]) -> io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            CallStdout::File(f) => {
+                f.write_all(data)?;
+                f.flush()
+            }
+            #[cfg(windows)]
+            CallStdout::WinHandle(handle) => {
+                #[link(name = "kernel32")]
+                extern "system" {
+                    fn WriteFile(
+                        h_file: *mut std::ffi::c_void,
+                        lp_buffer: *const u8,
+                        n_number_of_bytes_to_write: u32,
+                        lp_number_of_bytes_written: *mut u32,
+                        lp_overlapped: *mut std::ffi::c_void,
+                    ) -> i32;
+                }
+                let mut offset = 0usize;
+                while offset < data.len() {
+                    let remaining = data.len() - offset;
+                    let chunk = if remaining > u32::MAX as usize {
+                        u32::MAX
+                    } else {
+                        remaining as u32
+                    };
+                    let mut written: u32 = 0;
+                    let ok = unsafe {
+                        WriteFile(
+                            *handle,
+                            data.as_ptr().add(offset),
+                            chunk,
+                            &mut written,
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    if ok == 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if written == 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::WriteZero,
+                            "short write to call stdout",
+                        ));
+                    }
+                    offset += written as usize;
+                }
+                Ok(())
+            }
+            #[cfg(not(any(unix, windows)))]
+            CallStdout::Std => {
+                let mut out = io::stdout().lock();
+                out.write_all(data)?;
+                out.flush()
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn take_call_stdout() -> io::Result<CallStdout> {
+    use std::os::unix::io::FromRawFd;
+    extern "C" {
+        fn dup(oldfd: i32) -> i32;
+        fn dup2(oldfd: i32, newfd: i32) -> i32;
+        fn close(fd: i32) -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    let _ = io::stdout().flush();
+    let saved_fd = unsafe { dup(1) };
+    if saved_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // F_SETFD = 2, FD_CLOEXEC = 1 hold on every POSIX target.
+    let _ = unsafe { fcntl(saved_fd, 2, 1) };
+    if unsafe { dup2(2, 1) } < 0 {
+        let err = io::Error::last_os_error();
+        unsafe { close(saved_fd) };
+        return Err(err);
+    }
+    Ok(CallStdout::File(unsafe { std::fs::File::from_raw_fd(saved_fd) }))
+}
+
+#[cfg(windows)]
+fn take_call_stdout() -> io::Result<CallStdout> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> *mut std::ffi::c_void;
+        fn SetStdHandle(n_std_handle: u32, h_handle: *mut std::ffi::c_void) -> i32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+    let invalid = (-1isize) as *mut std::ffi::c_void;
+
+    let _ = io::stdout().flush();
+    let saved_handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if saved_handle.is_null() || saved_handle == invalid {
+        return Err(io::Error::last_os_error());
+    }
+    let stderr_handle = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+    if !stderr_handle.is_null() && stderr_handle != invalid {
+        let _ = unsafe { SetStdHandle(STD_OUTPUT_HANDLE, stderr_handle) };
+    }
+    Ok(CallStdout::WinHandle(saved_handle))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn take_call_stdout() -> io::Result<CallStdout> {
+    Ok(CallStdout::Std)
+}
+
+fn write_call_line(out: &mut CallStdout, json_line: &str) -> io::Result<()> {
+    out.write_all_bytes(json_line.as_bytes())?;
+    out.write_all_bytes(b"\n")
+}
+
+fn write_call_line_or_exit(out: &mut CallStdout, json_line: &str) {
+    if let Err(e) = write_call_line(out, json_line) {
+        let mut err = io::stderr().lock();
+        let _ = writeln!(err, "Failed to write call/1 output: {e}").and_then(|()| err.flush());
+        std::process::exit(2);
+    }
+}
+
+fn write_call_error(
+    out: &mut CallStdout,
+    message: &str,
+    name: Option<&str>,
+    code: Option<&str>,
+    status: Option<u16>,
+) {
+    // Emit keys in canonical order (message, name, code, status) without serde_json preserve_order.
+    let mut buf = String::from("{\"error\":{\"message\":");
+    match serde_json::to_string(message) {
+        Ok(m) => buf.push_str(&m),
+        Err(_) => buf.push_str("\"error\""),
+    }
+    if let Some(n) = name {
+        if !n.is_empty() && n != "Error" {
+            if let Ok(ns) = serde_json::to_string(n) {
+                buf.push_str(",\"name\":");
+                buf.push_str(&ns);
+            }
+        }
+    }
+    if let Some(c) = code {
+        if !c.is_empty() {
+            if let Ok(cs) = serde_json::to_string(c) {
+                buf.push_str(",\"code\":");
+                buf.push_str(&cs);
+            }
+        }
+    }
+    if let Some(s) = status {
+        buf.push_str(",\"status\":");
+        buf.push_str(&s.to_string());
+    }
+    buf.push_str("}}");
+    write_call_line_or_exit(out, &buf);
+}
+
+fn extract_call_panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    let raw = if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        String::from("panic")
+    };
+{%- if atom.doc.features.rust.secretsEnabled %}
+    {{ atom.doc.features.rust.libIdent }}::redact(&raw)
+{%- else %}
+    raw
+{%- endif %}
+}
+
+fn has_overlong_json_integer(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    let mut in_string = false;
+    while i < n {
+        let b = bytes[i];
+        if in_string {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if b == b'-' || b.is_ascii_digit() {
+            let start = i;
+            if b == b'-' {
+                i += 1;
+            }
+            let mut has_dot_or_exp = false;
+            while i < n {
+                let c = bytes[i];
+                if c.is_ascii_digit() {
+                    i += 1;
+                } else if c == b'.' || c == b'e' || c == b'E' {
+                    has_dot_or_exp = true;
+                    i += 1;
+                    if (c == b'e' || c == b'E') && i < n && (bytes[i] == b'+' || bytes[i] == b'-') {
+                        i += 1;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if !has_dot_or_exp {
+                let digits = if bytes[start] == b'-' {
+                    (i - start).saturating_sub(1)
+                } else {
+                    i - start
+                };
+                if digits > 4300 {
+                    return true;
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn parse_call_stdin_input() -> Result<Value, String> {
+    let mut raw_bytes = Vec::new();
+    io::stdin()
+        .read_to_end(&mut raw_bytes)
+        .map_err(|e| format!("Failed to read stdin: {e}"))?;
+    if raw_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Err(String::from("Input JSON must not start with a UTF-8 BOM"));
+    }
+    let text = std::str::from_utf8(&raw_bytes)
+        .map_err(|_| String::from("Input is not valid UTF-8"))?;
+    if text.trim().is_empty() {
+        return Err(String::from("Input JSON is empty"));
+    }
+    if has_overlong_json_integer(text) {
+        return Err(String::from("Input JSON integer exceeds maximum of 4300 digits"));
+    }
+    let parsed: Value = serde_json::from_str(text).map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("recursion limit exceeded") {
+            String::from("Input JSON exceeds maximum nesting depth of 128")
+        } else {
+            format!("Invalid JSON input: {msg}")
+        }
+    })?;
+    if !parsed.is_object() {
+        return Err(String::from("Input JSON must be an object"));
+    }
+    Ok(parsed)
+}
+
+fn extract_call_error_tuple(err: CallError) -> (String, Option<String>, Option<String>, Option<u16>) {
+    match err {
+        CallError::Core(e) => {
+            let msg = e.to_string();
+            if let Some(fe) = e.downcast_ref::<{{ atom.doc.features.rust.libIdent }}::FlowError>() {
+                (
+                    fe.message.clone(),
+                    fe.name.clone(),
+                    fe.code.clone(),
+                    fe.status,
+                )
+            } else {
+                (msg, None, None, None)
+            }
+        }
+        CallError::InvalidInput(e) => (e.to_string(), None, None, None),
+    }
+}
+
+{% if atom.doc.features.rust.isAsync %}struct CatchUnwindFuture<F>(F);
+
+impl<F: std::future::Future> std::future::Future for CatchUnwindFuture<F> {
+    type Output = Result<F::Output, Box<dyn std::any::Any + Send>>;
+
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let inner = unsafe { self.map_unchecked_mut(|s| &mut s.0) };
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.poll(cx))) {
+            Ok(std::task::Poll::Pending) => std::task::Poll::Pending,
+            Ok(std::task::Poll::Ready(val)) => std::task::Poll::Ready(Ok(val)),
+            Err(payload) => std::task::Poll::Ready(Err(payload)),
+        }
+    }
+}
+
+async fn run_call_mode() {
+    let mut proto_out = match take_call_stdout() {
+        Ok(out) => out,
+        Err(e) => {
+            let mut err = io::stderr().lock();
+            let _ = writeln!(err, "Failed to initialize call stdout: {e}").and_then(|()| err.flush());
+            std::process::exit(2);
+        }
+    };
+
+    let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed = match parse_call_stdin_input() {
+        Ok(v) => v,
+        Err(msg) => {
+            write_call_error(&mut proto_out, &msg, Some("InputError"), None, None);
+            std::process::exit(1);
+        }
+    };
+{% if atom.doc.features.rust.validateInput %}    if let Err(msg) = validate_input_value(&mut parsed) {
+        write_call_error(&mut proto_out, &msg, Some("ValidationError"), None, None);
+        std::process::exit(1);
+    }
+{% endif %}    // Poll on the main thread (same stack size as default mode) with catch_unwind containment.
+    match CatchUnwindFuture({{ atom.doc.features.rust.libIdent }}::call_checked(parsed)).await {
+        Ok(Ok(val)) => match serde_json::to_string(&val) {
+            Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
+            Err(e) => {
+                write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
+                std::process::exit(1);
+            }
+        },
+        Ok(Err(err)) => {
+            let (msg, name, code, status) = extract_call_error_tuple(err);
+            write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
+            std::process::exit(1);
+        }
+        Err(payload) => {
+            let msg = extract_call_panic_message(payload);
+            write_call_error(&mut proto_out, &msg, Some("Panic"), None, None);
+            std::process::exit(1);
+        }
+    }
+}
+{% else %}fn run_call_mode() {
+    let mut proto_out = match take_call_stdout() {
+        Ok(out) => out,
+        Err(e) => {
+            let mut err = io::stderr().lock();
+            let _ = writeln!(err, "Failed to initialize call stdout: {e}").and_then(|()| err.flush());
+            std::process::exit(2);
+        }
+    };
+
+    let{% if atom.doc.features.rust.validateInput %} mut{% endif %} parsed = match parse_call_stdin_input() {
+        Ok(v) => v,
+        Err(msg) => {
+            write_call_error(&mut proto_out, &msg, Some("InputError"), None, None);
+            std::process::exit(1);
+        }
+    };
+{% if atom.doc.features.rust.validateInput %}    if let Err(msg) = validate_input_value(&mut parsed) {
+        write_call_error(&mut proto_out, &msg, Some("ValidationError"), None, None);
+        std::process::exit(1);
+    }
+{% endif %}    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        {{ atom.doc.features.rust.libIdent }}::call_checked(parsed).map_err(extract_call_error_tuple)
+    })) {
+        Ok(Ok(val)) => match serde_json::to_string(&val) {
+            Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
+            Err(e) => {
+                write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
+                std::process::exit(1);
+            }
+        },
+        Ok(Err((msg, name, code, status))) => {
+            write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
+            std::process::exit(1);
+        }
+        Err(payload) => {
+            let msg = extract_call_panic_message(payload);
+            write_call_error(&mut proto_out, &msg, Some("Panic"), None, None);
+            std::process::exit(1);
+        }
+    }
+}
+{% endif %}
 {%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.mcpEnabled %}
 
 enum Http1ScanState {
@@ -4687,7 +5088,8 @@ async fn main() {
                 std::process::exit(1);
             }
         },
-{% endif %}        "pipeline" => match opts.pipeline_mode.as_str() {
+{% endif %}        "call" => run_call_mode().await,
+        "pipeline" => match opts.pipeline_mode.as_str() {
             "lines" => {
                 let stdin = io::stdin();
                 let mut reader = stdin.lock();
@@ -4872,7 +5274,8 @@ fn main() {
                 std::process::exit(1);
             }
         },
-{% endif %}        "pipeline" => match opts.pipeline_mode.as_str() {
+{% endif %}        "call" => run_call_mode(),
+        "pipeline" => match opts.pipeline_mode.as_str() {
             "lines" => {
                 let stdin = io::stdin();
                 let mut reader = stdin.lock();

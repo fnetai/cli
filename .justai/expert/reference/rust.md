@@ -257,7 +257,7 @@ features:
 - Dispatch order matches Bun: `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed. Use POST."}`; wrong request target (including query string or absolute-form URL) → `404` `{"error":"Not found. Use <path>"}`; HMAC-SHA256 verification over exact raw wire bytes **before** JSON parsing (strict lowercase `sha256=<64 hex>`, constant-time comparison via `hmac::Mac::verify_slice`) → missing `401` `{"error":"Missing signature header: <header>"}` or mismatch `401` `{"error":"Invalid signature"}`; JSON parse (no `input:` validation) → invalid/empty `400` `{"error":"Invalid JSON payload"}`; parallel Core execution (sync & async, panics caught) → `200` compact JSON or `500` `{"error":"<message>","type":"processing_error"}`.
 - Known differences vs Bun in webhook mode (in addition to HTTP mode's JSON number formatting, `[::]` `AddrInUse`, truncated body half-close, and strict `u16` `--cli-port`):
   - Rust refuses a non-ASCII `--webhook-signature-header` at startup (exits `1`).
-  - JSON payloads nested deeper than 128 levels return `400` in Rust (`serde_json`'s recursion limit) vs `200` in Bun.
+  - JSON payloads with 128 or more nested containers (depth limit 128; 127 nested containers + leaf accepted, 128 refused) return `400` in Rust (`serde_json`'s recursion limit) vs `200` in Bun.
 
 ### WebSocket server mode (`--cli-mode websocket`)
 

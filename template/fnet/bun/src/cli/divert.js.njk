@@ -1,0 +1,345 @@
+// Early stdout diversion for `--cli-mode call` and `--cli-mode mcp` (stdio) (#317, #286).
+// Imported FIRST in src/cli/index.js so import-time prints from Core modules are diverted
+// before Core loads. On Unix uses fd-level dup/dup2 via bun:ffi; on Windows / non-FFI
+// falls back to full JS-level diversion (Console, fs.write*, Bun.write, process.stdout.*).
+
+import fs from 'node:fs';
+import { Writable } from 'node:stream';
+
+const origWrite = fs.write.bind(fs);
+const origWriteSync = fs.writeSync.bind(fs);
+
+const F_GETFD = 1;
+const F_SETFD = 2;
+const FD_CLOEXEC = 1;
+const DARWIN_O_WRONLY = 0x0001;
+const DARWIN_O_CLOEXEC = 0x01000000;
+
+let divertedProtocolStdout = null;
+
+function openLibc() {
+  if (process.platform === 'win32') return null;
+  let ffi = null;
+  try {
+    ffi = process.getBuiltinModule?.('bun:ffi');
+  } catch {
+    ffi = null;
+  }
+  if (!ffi || typeof ffi.dlopen !== 'function' || !ffi.FFIType) return null;
+
+  const { dlopen, FFIType } = ffi;
+  const isDarwin = process.platform === 'darwin';
+  const candidates = isDarwin
+    ? ['libSystem.B.dylib']
+    : process.platform === 'linux'
+      ? ['libc.so.6', 'libc.musl-x86_64.so.1', 'libc.musl-aarch64.so.1', 'libc.so']
+      : ['libc.so.7', 'libc.so'];
+
+  // On Apple arm64, variadic args go on the stack, so a 3-arg fcntl(fd, F_SETFD, FD_CLOEXEC)
+  // FFI signature drops the 3rd arg. On Darwin we instead open("/dev/fd/1", O_WRONLY|O_CLOEXEC)
+  // (using only open's two fixed args, since O_CREAT is not set) and verify with 2-arg fcntl(fd, F_GETFD).
+  const spec = isDarwin
+    ? {
+        open: { args: [FFIType.cstring, FFIType.i32], returns: FFIType.i32 },
+        dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+        fcntl: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+        close: { args: [FFIType.i32], returns: FFIType.i32 },
+      }
+    : {
+        dup: { args: [FFIType.i32], returns: FFIType.i32 },
+        dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+        fcntl: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+        close: { args: [FFIType.i32], returns: FFIType.i32 },
+      };
+
+  for (const libName of candidates) {
+    try {
+      return { isDarwin, symbols: dlopen(libName, spec).symbols };
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return null;
+}
+
+function writeBufferAsync(fd, buf, cb) {
+  let offset = 0;
+  const step = () => {
+    if (offset >= buf.length) {
+      cb(null);
+      return;
+    }
+    origWrite(fd, buf, offset, buf.length - offset, null, (err, written) => {
+      if (err) {
+        if (err.code === 'EAGAIN' || err.code === 'EINTR') {
+          setTimeout(step, 5);
+          return;
+        }
+        cb(err);
+        return;
+      }
+      if (!written) {
+        cb(new Error('short write to protocol stdout'));
+        return;
+      }
+      offset += written;
+      step();
+    });
+  };
+  step();
+}
+
+function writeBufferSync(fd, buf) {
+  let offset = 0;
+  let retries = 0;
+  while (offset < buf.length) {
+    try {
+      const written = origWriteSync(fd, buf, offset, buf.length - offset);
+      if (!written) throw new Error('short write to protocol stdout');
+      offset += written;
+      retries = 0;
+    } catch (err) {
+      if ((err?.code === 'EAGAIN' || err?.code === 'EINTR') && retries < 200) {
+        retries += 1;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+function createFdProtocolStream(savedFd) {
+  const stream = new Writable({
+    write(chunk, encoding, callback) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding || 'utf8');
+      writeBufferAsync(savedFd, buf, callback);
+    },
+  });
+  stream.writeProtocol = (text) =>
+    new Promise((resolve, reject) => {
+      const buf = Buffer.isBuffer(text) ? text : Buffer.from(String(text), 'utf8');
+      writeBufferAsync(savedFd, buf, (err) => (err ? reject(err) : resolve()));
+    });
+  stream.writeProtocolSync = (text) => {
+    const buf = Buffer.isBuffer(text) ? text : Buffer.from(String(text), 'utf8');
+    writeBufferSync(savedFd, buf);
+  };
+  stream.diversionMode = 'fd';
+  return stream;
+}
+
+function createFallbackProtocolStream() {
+  const realWrite = process.stdout.write.bind(process.stdout);
+
+  // Rebind console to a stderr-only Console so console.log/count/group/trace/table/dir/etc. all go to stderr.
+  try {
+    const ConsoleCtor = console.Console;
+    if (typeof ConsoleCtor === 'function') {
+      globalThis.console = new ConsoleCtor({ stdout: process.stderr, stderr: process.stderr });
+    }
+  } catch {
+    for (const method of ['log', 'info', 'debug', 'dir', 'table', 'count', 'countReset', 'group', 'groupCollapsed', 'groupEnd', 'trace', 'time', 'timeLog', 'timeEnd', 'assert']) {
+      if (typeof console[method] === 'function') {
+        console[method] = (...values) => console.error(...values);
+      }
+    }
+  }
+
+  // Redirect fs.writeSync(1, ...) and fs.write(1, ...) to fd 2.
+  try {
+    fs.writeSync = (fd, ...rest) => origWriteSync(fd === 1 ? 2 : fd, ...rest);
+    fs.write = (fd, ...rest) => origWrite(fd === 1 ? 2 : fd, ...rest);
+  } catch {
+    // Non-writable fs namespace.
+  }
+
+  // Redirect Bun.write(Bun.stdout, ...) to Bun.stderr.
+  try {
+    if (typeof globalThis.Bun !== 'undefined' && typeof globalThis.Bun.write === 'function') {
+      const origBunWrite = globalThis.Bun.write.bind(globalThis.Bun);
+      const bunStdout = globalThis.Bun.stdout;
+      const bunStderr = globalThis.Bun.stderr;
+      globalThis.Bun.write = (dest, input, ...rest) => {
+        const target = (dest === bunStdout || dest === 1) ? bunStderr : dest;
+        return origBunWrite(target, input, ...rest);
+      };
+    }
+  } catch {
+    // Non-writable Bun.write.
+  }
+
+  // Route process.stdout.{write, _write, end} to stderr without closing real stdout.
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  process.stdout.write = stderrWrite;
+  if (typeof process.stdout._write === 'function') {
+    process.stdout._write = (chunk, encoding, callback) => {
+      stderrWrite(chunk, encoding, callback);
+    };
+  }
+  process.stdout.end = (chunk, encoding, callback) => {
+    let cb = callback;
+    if (typeof chunk === 'function') {
+      cb = chunk;
+    } else if (chunk !== undefined) {
+      if (typeof encoding === 'function') {
+        cb = encoding;
+        stderrWrite(chunk, cb);
+      } else {
+        stderrWrite(chunk, encoding, cb);
+      }
+      return process.stdout;
+    }
+    if (typeof cb === 'function') cb();
+    return process.stdout;
+  };
+
+  const stream = new Writable({
+    write(chunk, encoding, callback) {
+      let done = false;
+      const finish = (err) => {
+        if (done) return;
+        done = true;
+        process.stdout.off('error', onErr);
+        callback(err || null);
+      };
+      const onErr = (err) => finish(err);
+      process.stdout.once('error', onErr);
+      try {
+        realWrite(chunk, encoding, (err) => finish(err));
+      } catch (err) {
+        finish(err);
+      }
+    },
+  });
+  stream.writeProtocol = (text) =>
+    new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (err) => {
+        if (done) return;
+        done = true;
+        process.stdout.off('error', onErr);
+        if (err) reject(err);
+        else resolve();
+      };
+      const onErr = (err) => finish(err);
+      process.stdout.once('error', onErr);
+      try {
+        realWrite(String(text), 'utf8', (err) => finish(err));
+      } catch (err) {
+        finish(err);
+      }
+    });
+  stream.writeProtocolSync = (text) => {
+    const buf = Buffer.isBuffer(text) ? text : Buffer.from(String(text), 'utf8');
+    writeBufferSync(1, buf);
+  };
+  stream.diversionMode = 'fallback';
+  return stream;
+}
+
+export function divertStdoutToStderr() {
+  if (divertedProtocolStdout) return divertedProtocolStdout;
+
+  const libc = openLibc();
+  if (libc) {
+    const savedFd = libc.isDarwin
+      ? libc.symbols.open(Buffer.from('/dev/fd/1\0'), DARWIN_O_WRONLY | DARWIN_O_CLOEXEC)
+      : libc.symbols.dup(1);
+    if (savedFd >= 0) {
+      if (!libc.isDarwin) {
+        libc.symbols.fcntl(savedFd, F_SETFD, FD_CLOEXEC);
+      }
+      const fdFlags = libc.isDarwin
+        ? libc.symbols.fcntl(savedFd, F_GETFD)
+        : libc.symbols.fcntl(savedFd, F_GETFD, 0);
+      if (fdFlags >= 0 && (fdFlags & FD_CLOEXEC) !== 0) {
+        if (libc.symbols.dup2(2, 1) >= 0) {
+          // Also guard process.stdout.end so calling it from Core writes to stderr without destroying fd 1/2.
+          const stderrWrite = process.stderr.write.bind(process.stderr);
+          process.stdout.end = (chunk, encoding, callback) => {
+            let cb = callback;
+            if (typeof chunk === 'function') {
+              cb = chunk;
+            } else if (chunk !== undefined) {
+              if (typeof encoding === 'function') {
+                cb = encoding;
+                stderrWrite(chunk, cb);
+              } else {
+                stderrWrite(chunk, encoding, cb);
+              }
+              return process.stdout;
+            }
+            if (typeof cb === 'function') cb();
+            return process.stdout;
+          };
+          divertedProtocolStdout = createFdProtocolStream(savedFd);
+          return divertedProtocolStdout;
+        }
+      } else {
+        try {
+          process.stderr.write(
+            `[flownet] warning: FD_CLOEXEC did not stick on duplicated protocol stdout fd (F_GETFD=${fdFlags}); falling back to JS stdout diversion\n`
+          );
+        } catch {
+          // Best effort when stderr is closed.
+        }
+      }
+      libc.symbols.close(savedFd);
+    } else if (libc.isDarwin) {
+      try {
+        process.stderr.write(
+          '[flownet] warning: open("/dev/fd/1", O_WRONLY|O_CLOEXEC) failed; falling back to JS stdout diversion\n'
+        );
+      } catch {
+        // Best effort when stderr is closed.
+      }
+    }
+  }
+
+  divertedProtocolStdout = createFallbackProtocolStream();
+  return divertedProtocolStdout;
+}
+
+function shouldDivertEarly(argv) {
+  let cliMode = 'default';
+  let mcpTransport = 'stdio';
+  let wantsHelpOrVersion = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--') break;
+    if (arg === '--help' || arg === '-h' || arg === '--version' || arg === '-v') {
+      wantsHelpOrVersion = true;
+      continue;
+    }
+    if (arg === '--cli-mode' || arg === '--cli_mode') {
+      if (i + 1 < argv.length) cliMode = argv[++i];
+      continue;
+    }
+    if (arg.startsWith('--cli-mode=')) {
+      cliMode = arg.slice(11);
+      continue;
+    }
+    if (arg.startsWith('--cli_mode=')) {
+      cliMode = arg.slice(11);
+      continue;
+    }
+    if (arg === '--mcp-transport' || arg === '--mcp_transport') {
+      if (i + 1 < argv.length) mcpTransport = argv[++i];
+      continue;
+    }
+    if (arg.startsWith('--mcp-transport=')) {
+      mcpTransport = arg.slice(16);
+      continue;
+    }
+    if (arg.startsWith('--mcp_transport=')) {
+      mcpTransport = arg.slice(16);
+      continue;
+    }
+  }
+  return cliMode === 'call' || (cliMode === 'mcp' && mcpTransport === 'stdio' && !wantsHelpOrVersion);
+}
+
+if (shouldDivertEarly(process.argv.slice(2))) {
+  divertStdoutToStderr();
+}

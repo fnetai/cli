@@ -4,15 +4,15 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import chalk from './color.js';
+import { homeDir } from './fbin/registry.js';
 
 /**
  * Get the bin directory path
  * @returns {string} Bin directory path
  */
 export function getBinDirectory() {
-  return path.join(os.homedir(), '.fnet', 'bin');
+  return path.join(homeDir(), '.fnet', 'bin');
 }
 
 /**
@@ -20,7 +20,7 @@ export function getBinDirectory() {
  * @returns {string} Metadata directory path
  */
 export function getMetadataDirectory() {
-  return path.join(os.homedir(), '.fnet', 'metadata');
+  return path.join(homeDir(), '.fnet', 'metadata');
 }
 
 /**
@@ -71,9 +71,10 @@ export function detectUserShell() {
     if (shell.includes('csh') || shell.includes('tcsh')) return 'csh';
 
     // Try to detect by checking common shell files
-    if (fs.existsSync(path.join(os.homedir(), '.bashrc'))) return 'bash';
-    if (fs.existsSync(path.join(os.homedir(), '.zshrc'))) return 'zsh';
-    if (fs.existsSync(path.join(os.homedir(), '.config', 'fish', 'config.fish'))) return 'fish';
+    const home = homeDir();
+    if (fs.existsSync(path.join(home, '.bashrc'))) return 'bash';
+    if (fs.existsSync(path.join(home, '.zshrc'))) return 'zsh';
+    if (fs.existsSync(path.join(home, '.config', 'fish', 'config.fish'))) return 'fish';
 
     return 'unknown';
   } catch (error) {
@@ -87,7 +88,7 @@ export function detectUserShell() {
  * @returns {Array<{name: string, path: string}>} Array of config file objects with name and path
  */
 export function getAllShellConfigPaths(shell) {
-  const home = os.homedir();
+  const home = homeDir();
   const configs = [];
 
   switch(shell) {
@@ -307,7 +308,7 @@ export async function addBinToPath(shell, configPath, binDir, options = {}) {
  * @returns {string} Backup directory path
  */
 export function getBackupDirectory() {
-  return path.join(os.homedir(), '.fnet', 'backups');
+  return path.join(homeDir(), '.fnet', 'backups');
 }
 
 /**

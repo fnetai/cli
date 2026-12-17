@@ -142,6 +142,8 @@ export async function buildRustBinary({
     entry: entry || null,
     target: hostTarget,
     host: true,
+    runtime: 'rust',
+    protocols: ['call/1'],
     rustc: rustcVersion,
     cli: process.env.FNET_CLI_VERSION ?? null,
     size: stat.size,

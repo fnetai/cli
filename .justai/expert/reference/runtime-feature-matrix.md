@@ -59,10 +59,10 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Bun** | Primary JS/TS runtime (reference target for full parity) | 35 | 1 | 1 | 1 | 29 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 30 | 1 | 5 | 2 | 28 | 8 |
-| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 27 | 1 | 7 | 3 | 28 | 7 |
-| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 23 | 5 | 5 | 5 | 1 | 32 |
+| **Bun** | Primary JS/TS runtime (reference target for full parity) | 36 | 1 | 1 | 1 | 30 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 31 | 1 | 5 | 2 | 29 | 8 |
+| **Python** | Non-UX runtime (target: full parity with Bun for non-UX features) | 30 | 2 | 4 | 3 | 29 | 7 |
+| **Node (deprecated)** | Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks) | 23 | 5 | 5 | 6 | 1 | 32 |
 
 Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.
 
@@ -119,8 +119,8 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 
 | Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `fnode cli:compile` (standalone executable) | `cli-compile` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** bun build --compile -> runnable .workspace/.bin/<name> · **Rust:** cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug) · **Py:** Script not found 'cli:compile' · **Node:** Deprecated runtime; use bun for standalone JS binaries |
-| `fnode install` / `fbin` installation | `fnode-install-fbin` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** Installs runnable compiled binary into ~/.fnet/bin · **Rust:** Installs runnable native release binary into ~/.fnet/bin · **Py:** Fails: CLI entry point dist/cli/esm/index.js not found · **Node:** Deprecated runtime |
+| `fnode cli:compile` (standalone executable) | `cli-compile` | **yes** *(run)* | **yes** *(run)* | partial *(run)* | n/a | **Bun:** bun build --compile -> runnable .workspace/.bin/<name> · **Rust:** cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug) · **Py:** Stages non-relocatable exec launcher + .fbin.json (protocols: ['call/1'], relocatable: false) into .workspace/.bin/<name> · **Node:** Deprecated runtime; use bun for standalone JS binaries |
+| `fnode install` / `fbin` installation | `fnode-install-fbin` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | n/a | **Bun:** Installs runnable compiled binary into ~/.fnet/bin · **Rust:** Installs runnable native release binary into ~/.fnet/bin · **Py:** Installs runnable Python launcher + call/1 metadata into ~/.fnet/bin (relocatable: false) · **Node:** Deprecated runtime |
 | Runtime test/CLI pass-through (`bun` / `cargo test` / `python`) | `unit-test-passthrough` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | n/a | **Bun:** fnode bun runs inside .workspace · **Rust:** fnode cargo test runs inside .workspace · **Py:** fnode python uses .workspace/.conda/bin/python · **Node:** Deprecated runtime |
 | `fnode migrate --dry-run` (node -> bun) | `migrate-cmd` | **yes** *(run)* | n/a | n/a | **yes** *(run)* | **Bun:** Reports project already uses bun · **Rust:** migrate only moves deprecated node runtime projects to bun · **Py:** migrate only moves deprecated node runtime projects to bun · **Node:** Plans rewrite from node runtime to bun + cjs: true |
 
@@ -132,7 +132,13 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | Atom deploy target (`type: atom`, `dryRun: true`) | `deploy-atom-dryrun` | **yes** *(run)* | no *(run)* | no *(run)* | partial *(file)* | **Bun:** Packs archive and passes dry-run against Atom registry · **Rust:** Refused: cannot publish a rust node yet · **Py:** Refused: cannot publish a python node yet · **Node:** Deprecated; JS archive accepted by atom deployer |
 | Flow projects (`fnet build --mode file` with native runtime output) | `fnet-flow-build` | **yes** *(file)* | no *(file)* | no *(file)* | **yes** *(file)* | **Bun:** Generates native Bun flow (build.js, no rollup.config.mjs) · **Rust:** Refused: rust runtime does not support flow projects (fnet) yet · **Py:** Deprecated fallback to Node/Rollup JS (warns on stderr; refusal is a 2.0 decision) · **Node:** Deprecated Rollup JS flow |
 | Flow runtime guard (`fnet build` refuses or warns on non-JS runtime) | `fnet-unsupported-runtime-guard` | n/a | **yes** *(file)* | **yes** *(file)* | n/a | **Bun:** Native Bun flow runtime is supported · **Rust:** Refuses fnet build explicitly with clear error (strict runtime isolation) · **Py:** Warns on stderr (deprecated fallback to Node/Rollup JS); keeps building until 2.0 · **Node:** Deprecated JS flow runtime (emits node deprecation warning) |
-| Cross-runtime process orchestration (`pipeline:` calling compiled binary) | `cross-runtime-pipeline` | **yes** *(run)* | **yes** *(run)* | no *(run)* | n/a | **Bun:** Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json) · **Rust:** Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow · **Py:** Python node has no standalone binary yet (pipeline JSON mode is supported) · **Node:** Deprecated runtime |
+| Cross-runtime process orchestration (`pipeline:` calling compiled binary) | `cross-runtime-pipeline` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | n/a | **Bun:** Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json) · **Rust:** Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow · **Py:** Python launcher answers --cli-mode pipeline and --stdout-format json from a Bun flow (relocatable: false) · **Node:** Deprecated runtime |
+
+## CLI Modes
+
+| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Call mode (`--cli-mode call`, `call/1` protocol) | `call-mode` | **yes** *(run)* | **yes** *(run)* | **yes** *(run)* | n/a | **Bun:** Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes · **Rust:** Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes · **Py:** Always compiled; pre-import fd-1 diversion, strict UTF-8/depth/surrogate/range checks, SystemExit/GeneratorExit/CancelledError containment, broken-stderr safe · **Node:** Deprecated runtime |
 
 ## Running and updating the matrix
 

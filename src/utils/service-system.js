@@ -4,18 +4,18 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import chalk from './color.js';
 import yaml from 'yaml';
 import manageService from '@fnet/service';
 import binSystem from './bin-system.js';
+import { homeDir } from './fbin/registry.js';
 
 /**
  * Get the services directory path
  * @returns {string} Services directory path
  */
 export function getServicesDirectory() {
-  return path.join(os.homedir(), '.fnet', 'services');
+  return path.join(homeDir(), '.fnet', 'services');
 }
 
 /**
@@ -23,7 +23,7 @@ export function getServicesDirectory() {
  * @returns {string} Service metadata directory path
  */
 export function getServiceMetadataDirectory() {
-  return path.join(os.homedir(), '.fnet', 'metadata');
+  return path.join(homeDir(), '.fnet', 'metadata');
 }
 
 /**

@@ -13,6 +13,29 @@ import { confirmReplace } from '../../fbin-cli/install-cmd.js';
 import binSystem from '../bin-system.js';
 import { buildRustBinary } from '../../builder/runtimes/rust/api/run-cargo-build.js';
 import { toCrateName } from '../../builder/runtimes/rust/api/init-features.js';
+import { compilePythonLauncher } from '../../builder/runtimes/python/api/compile-launcher.js';
+
+/**
+ * Resolve the canonical binary name for a Flownet project (#323):
+ * explicit --name > features.cli.bin > npm::bin > project name (toCrateName for Rust) > folder name.
+ */
+export const resolveProjectBinName = (context, explicitName) => {
+  const { projectDir } = context;
+  const runtimeType = context.project?.runtime?.type;
+  const parsed = context.project?.projectFileParsed || {};
+  const cliBin = parsed.features?.cli?.bin || parsed['npm::bin'];
+  const fallbackFolder = path.basename(path.dirname(projectDir));
+  const defaultName = runtimeType === 'rust'
+    ? toCrateName(parsed['cargo::name'] || parsed.name || fallbackFolder)
+    : (parsed.name || fallbackFolder);
+  return {
+    binaryName: explicitName || cliBin || defaultName,
+    defaultName,
+    cliBin,
+    runtimeType,
+    parsed,
+  };
+};
 
 /**
  * @param {Object} context - the command's context (projectDir: the project's .workspace/)
@@ -20,13 +43,7 @@ import { toCrateName } from '../../builder/runtimes/rust/api/init-features.js';
  */
 export const installProject = async (context, argv) => {
   const { projectDir } = context;
-  const runtimeType = context.project?.runtime?.type;
-  const parsed = context.project?.projectFileParsed || {};
-  const binName = parsed.features?.cli?.bin;
-  const defaultName = runtimeType === 'rust'
-    ? toCrateName(parsed['cargo::name'] || parsed.name || path.basename(path.dirname(projectDir)))
-    : path.basename(path.dirname(projectDir));
-  const binaryName = argv.name || binName || defaultName;
+  const { binaryName, defaultName, cliBin: binName, runtimeType, parsed } = resolveProjectBinName(context, argv.name);
   console.log(chalk.blue(`Using binary name: ${binaryName}`));
   // Checked before anything is written: the name is a path below .bin/ as well.
   checkName(binaryName);
@@ -51,17 +68,35 @@ export const installProject = async (context, argv) => {
       inherit: true
     });
     compiledFile = staged.file;
+  } else if (runtimeType === 'python') {
+    console.log(chalk.blue('Creating Python CLI launcher...'));
+    const staged = await compilePythonLauncher({
+      workspaceDir: projectDir,
+      binName: binaryName,
+      projectName: parsed.name || defaultName,
+      projectVersion: String(parsed['pypi::version'] || parsed.version || '0.1.0'),
+      projectDir: context.project?.projectDir,
+      entry: context.project?.entryPath,
+      cliEnabled: parsed.features?.cli?.enabled !== false,
+    });
+    compiledFile = staged.file;
   } else {
     const entry = path.join(projectDir, 'dist/cli/esm/index.js');
     if (!fs.existsSync(entry)) throw new Error(`CLI entry point not found: ${entry}`);
 
     console.log(chalk.blue('Compiling project...'));
-    const [compiled] = await compileBinary({ entry, outfile: path.join(projectDir, '.bin', binaryName), cwd: projectDir, inherit: true });
+    const [compiled] = await compileBinary({
+      entry,
+      outfile: path.join(projectDir, '.bin', binaryName),
+      cwd: projectDir,
+      inherit: true,
+      ...(runtimeType === 'bun' ? { protocols: ['call/1'], runtime: 'bun' } : {}),
+    });
     compiledFile = compiled.file;
   }
   console.log(chalk.green(`Binary compiled successfully: ${compiledFile}`));
 
-  if (!(await confirmReplace(binaryName, argv))) {
+  if (!(await confirmReplace(binaryName, argv, compiledFile))) {
     console.log(chalk.yellow('Installation cancelled.'));
     return null;
   }

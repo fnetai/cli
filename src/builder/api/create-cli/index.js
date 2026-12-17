@@ -18,8 +18,14 @@ export default async function createCli({ atom, setProgress, context, packageDep
     const outDir = path.resolve(context.projectDir, `src/cli`);
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
+    const patterns = ["index.js.njk"];
+    const isBunRuntime = atom.doc.features?.runtime?.type === "bun";
+    if (isBunRuntime && fs.existsSync(path.resolve(templateDir, "src/cli/divert.js.njk"))) {
+        patterns.push("divert.js.njk");
+    }
+
     await fnetRender({
-        pattern: ["index.js.njk"],
+        pattern: patterns,
         dir: path.resolve(templateDir, `src/cli`),
         outDir,
         context: templateContext,

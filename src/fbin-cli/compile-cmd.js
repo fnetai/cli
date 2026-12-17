@@ -87,6 +87,16 @@ export const builder = {
   external: {
     describe: 'External packages to exclude from the bundle (comma-separated)',
     type: 'string'
+  },
+  protocol: {
+    describe: 'Internal: record supported call protocols in .fbin.json (repeatable)',
+    type: 'array',
+    hidden: true
+  },
+  runtime: {
+    describe: 'Internal: record source runtime name in .fbin.json',
+    type: 'string',
+    hidden: true
   }
 };
 
@@ -128,6 +138,8 @@ export const handler = async (argv) => {
       entry: argv.source,
       outfile: outputPath,
       targets: targets.map((target) => target.name),
+      ...(Array.isArray(argv.protocol) && argv.protocol.length > 0 ? { protocols: argv.protocol.map(String) } : {}),
+      ...(argv.runtime ? { runtime: String(argv.runtime) } : {}),
       sourcemap: argv.sourcemap,
       bytecode: argv.bytecode,
       autoloadDotenv: argv.autoloadDotenv,

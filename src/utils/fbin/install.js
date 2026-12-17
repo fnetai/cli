@@ -124,7 +124,15 @@ export const installBinary = async ({ source, name, symlink = false, replace = f
   }
 
   let binaryName = name || path.basename(sourcePath);
-  if (process.platform === 'win32' && !binaryName.toLowerCase().endsWith('.exe')) binaryName += '.exe';
+  if (process.platform === 'win32') {
+    const lower = binaryName.toLowerCase();
+    const srcIsCmd = sourcePath.toLowerCase().endsWith('.cmd');
+    if (srcIsCmd) {
+      if (!lower.endsWith('.cmd')) binaryName += '.cmd';
+    } else if (!lower.endsWith('.exe') && !lower.endsWith('.cmd')) {
+      binaryName += '.exe';
+    }
+  }
   checkName(binaryName);
 
   const dir = binDirectory();
@@ -179,6 +187,10 @@ export const installBinary = async ({ source, name, symlink = false, replace = f
           target: compiled.target,
           ...(compiled.bun ? { bun: compiled.bun } : {}),
           ...(compiled.rustc ? { rustc: compiled.rustc } : {}),
+          ...(compiled.python ? { python: compiled.python } : {}),
+          ...(compiled.runtime ? { runtime: compiled.runtime } : {}),
+          ...(Array.isArray(compiled.protocols) && compiled.protocols.length > 0 ? { protocols: compiled.protocols } : {}),
+          ...(typeof compiled.relocatable === 'boolean' ? { relocatable: compiled.relocatable } : {}),
           cli: compiled.cli,
           builtAt: compiled.builtAt,
           projectDir: compiled.projectDir

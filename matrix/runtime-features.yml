@@ -345,7 +345,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "bun build --compile -> runnable .workspace/.bin/<name>" }
       rust:   { status: yes, level: run, note: "cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug)" }
-      python: { status: no, level: run, note: "Script not found 'cli:compile'" }
+      python: { status: partial, level: run, note: "Stages non-relocatable exec launcher + .fbin.json (protocols: ['call/1'], relocatable: false) into .workspace/.bin/<name>" }
       node:   { status: n/a, note: "Deprecated runtime; use bun for standalone JS binaries" }
 
   - id: fnode-install-fbin
@@ -355,7 +355,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Installs runnable compiled binary into ~/.fnet/bin" }
       rust:   { status: yes, level: run, note: "Installs runnable native release binary into ~/.fnet/bin" }
-      python: { status: no, level: run, note: "Fails: CLI entry point dist/cli/esm/index.js not found" }
+      python: { status: yes, level: run, note: "Installs runnable Python launcher + call/1 metadata into ~/.fnet/bin (relocatable: false)" }
       node:   { status: n/a, note: "Deprecated runtime" }
 
   - id: unit-test-passthrough
@@ -428,5 +428,15 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json)" }
       rust:   { status: yes, level: run, note: "Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow" }
-      python: { status: no, level: run, note: "Python node has no standalone binary yet (pipeline JSON mode is supported)" }
+      python: { status: yes, level: run, note: "Python launcher answers --cli-mode pipeline and --stdout-format json from a Bun flow (relocatable: false)" }
+      node:   { status: n/a, note: "Deprecated runtime" }
+
+  - id: call-mode
+    group: CLI Modes
+    feature: "Call mode (`--cli-mode call`, `call/1` protocol)"
+    probe: call-mode
+    cells:
+      bun:    { status: yes, level: run, note: "Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes" }
+      rust:   { status: yes, level: run, note: "Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes" }
+      python: { status: yes, level: run, note: "Always compiled; pre-import fd-1 diversion, strict UTF-8/depth/surrogate/range checks, SystemExit/GeneratorExit/CancelledError containment, broken-stderr safe" }
       node:   { status: n/a, note: "Deprecated runtime" }
