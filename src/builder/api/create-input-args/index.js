@@ -6,7 +6,24 @@ import standaloneCode from 'ajv/dist/standalone/index.js';
 import addFormats from 'ajv-formats';
 import { renderTemplate } from '../../common/render-template.js';
 
-export default async function createInputArgs({ atom, setProgress, context, njEnv }) {
+function extractFlowParamsInfo(params) {
+  const names = [];
+  const nonBooleanNames = [];
+  for (const param of Array.isArray(params) ? params : []) {
+    if (typeof param === 'string') {
+      names.push(param);
+      nonBooleanNames.push(param);
+    } else if (param !== null && typeof param === 'object' && !Array.isArray(param)) {
+      const key = Object.keys(param)[0];
+      if (key === undefined) continue;
+      names.push(key);
+      if (typeof param[key] !== 'boolean') nonBooleanNames.push(key);
+    }
+  }
+  return { names, nonBooleanNames };
+}
+
+export default async function createInputArgs({ atom, setProgress, context, njEnv, cliEntryFlowParams }) {
 
   if (atom.doc.features.cli.enabled !== true) return;
 
@@ -42,7 +59,23 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
     // }
   }
 
-  const templateContext = { imports, atom: atom }
+  // Decide at build time whether to emit the Bun `--json '<object>'` CLI input flag:
+  // only for `bun`, only when the project declares an `input:` schema or CLI entry-flow `params:`,
+  // and never when `input.properties.json` or an entry-flow param named `json` exists.
+  const isBun = atom.doc.features?.runtime?.type === 'bun';
+  const hasInputSchema = Boolean(input && typeof input === 'object');
+  const schemaDeclaresJson = Boolean(input?.properties && Object.hasOwn(input.properties, 'json'));
+  const flowParamsInfo = extractFlowParamsInfo(cliEntryFlowParams);
+  const hasFlowParams = flowParamsInfo.names.length > 0;
+  const flowParamDeclaresJson = flowParamsInfo.names.includes('json');
+  const enableJsonFlag = isBun && (hasInputSchema || hasFlowParams) && !schemaDeclaresJson && !flowParamDeclaresJson;
+
+  const templateContext = {
+    imports,
+    atom: atom,
+    enableJsonFlag,
+    flowNonBooleanParams: flowParamsInfo.nonBooleanNames,
+  };
 
   const templateDir = context.templateDir;
   const template = nunjucks.compile(

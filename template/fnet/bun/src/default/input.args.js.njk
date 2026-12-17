@@ -40,6 +40,10 @@
 
     let schema = inputSchema;
     let initial;
+    {% if enableJsonFlag %}
+    const rawArgv = process.argv.slice(2);
+    let fnetArgv = rawArgv;
+    {% endif %}
 
     {% if atom.doc.features.cli.fargs and atom.doc.features.cli.fargs?.enabled !== false %}    
     const fargs = get_fargs(process.argv.slice(2));
@@ -50,6 +54,91 @@
       const config = await fnetConfig({ name: fargs, tags: ftags });
       if (config?.data) {
         initial=config.data;
+      }
+    }
+    {% endif %}
+
+    {% if enableJsonFlag %}
+    {
+      const isPlainObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+      const mergeDeep = (base, override) => {
+        const out = isPlainObj(base) ? { ...base } : {};
+        for (const [k, v] of Object.entries(override)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+          out[k] = isPlainObj(out[k]) && isPlainObj(v) ? mergeDeep(out[k], v) : v;
+        }
+        return out;
+      };
+      const isBooleanProp = (key) => {
+        const prop = schema?.properties?.[key];
+        if (!prop || typeof prop !== 'object') return false;
+        const t = prop.type;
+        return t === 'boolean' || (Array.isArray(t) && t.length > 0 && t.every((x) => x === 'boolean' || x === 'null') && t.includes('boolean'));
+      };
+      const nonBooleanFlowParams = new Set({{ (flowNonBooleanParams or []) | dump | safe }});
+      const expectsValue = (key) => (
+        (schema?.properties && Object.hasOwn(schema.properties, key) && !isBooleanProp(key)) ||
+        nonBooleanFlowParams.has(key)
+      );
+      const parseJsonInput = (raw) => {
+        let parsed;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (err) {
+          return { error: `Error: Invalid JSON for --json: ${err.message}` };
+        }
+        if (!isPlainObj(parsed)) {
+          return { error: 'Error: Invalid JSON for --json: expected a JSON object' };
+        }
+        return { value: parsed };
+      };
+      const filtered = [];
+      let jsonOverride;
+      let jsonError;
+      let wantsHelpOrVersion = false;
+      for (let i = 0; i < rawArgv.length; i++) {
+        const arg = rawArgv[i];
+        if (arg === '--') {
+          filtered.push(...rawArgv.slice(i));
+          break;
+        }
+        if (arg === '--help' || arg === '--version' || arg.startsWith('--help=') || arg.startsWith('--version=')) {
+          wantsHelpOrVersion = true;
+          filtered.push(arg);
+          continue;
+        }
+        if (arg === '--json') {
+          if (i + 1 >= rawArgv.length) {
+            jsonError = jsonError || 'Error: Missing value for --json';
+            continue;
+          }
+          const res = parseJsonInput(rawArgv[++i]);
+          if (res.error) jsonError = jsonError || res.error;
+          else jsonOverride = res.value;
+          continue;
+        }
+        if (arg.startsWith('--json=')) {
+          const res = parseJsonInput(arg.slice(7));
+          if (res.error) jsonError = jsonError || res.error;
+          else jsonOverride = res.value;
+          continue;
+        }
+        filtered.push(arg);
+        // Preserve flag-like values (e.g. `--name --json`) when the preceding flag expects a non-boolean value.
+        if (arg.startsWith('--') && !arg.includes('=') && !arg.startsWith('--no-')) {
+          const propName = arg.slice(2);
+          if (expectsValue(propName) && i + 1 < rawArgv.length) {
+            filtered.push(rawArgv[++i]);
+          }
+        }
+      }
+      if (jsonError && !wantsHelpOrVersion) {
+        console.error(jsonError);
+        process.exit(1);
+      }
+      fnetArgv = filtered;
+      if (jsonOverride) {
+        initial = initial ? mergeDeep(initial, jsonOverride) : jsonOverride;
       }
     }
     {% endif %}
@@ -73,7 +162,11 @@
       else return await JSON.parse(fs.readFileSync(firstPackageJson, "utf8"));
     };
 
+    {% if enableJsonFlag %}
+    return await fnetArgs({schema,argv:fnetArgv,initial,validate,packageCallback});
+    {% else %}
     return await fnetArgs({schema,initial,validate,packageCallback});
+    {% endif %}
   };
 
   export { argsParser };

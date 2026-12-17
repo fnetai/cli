@@ -39,6 +39,8 @@ queries:
   - "How do I give the program of a project a default port and still set it from outside?"
   - "cli.port cli.host AGENT_BOARD_PORT"
   - "--stdout-format json"
+  - "--json CLI input flag"
+  - "How do I pass a JSON object as arguments to fnet cli or fnode cli?"
   - "--pipeline-mode full, --pipeline-format text"
   - "--webhook-secret, WEBHOOK_SECRET, x-hub-signature-256"
   - "features.cli.http.enabled, cli.webhook.enabled, cli.websocket.enabled, cli.pipeline.enabled"
@@ -96,6 +98,7 @@ params, by an engine of its own: runs share nothing.
 
 ```bash
 fnet cli --name Ada                       # a param is --<name> <value>
+fnet cli --json '{"name":"Ada"}'          # a raw JSON object as input (bun runtime)
 fnet cli --name Ada --stdout-format json  # the result as JSON, for a program that reads it
 ```
 
@@ -104,6 +107,15 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
   a run that succeeds ends with `0`.
 - The arguments are checked against the input schema of the project (`input:`) before the
   run.
+- On the `bun` runtime, `--json '<object>'` (or `--json='<object>'`) supplies a JSON object as
+  input. Non-object JSON (arrays, primitives) and invalid JSON fail with `Error: ...` and exit
+  `1`, unless `--help` or `--version` is also passed (which always win and exit `0`). Inputs
+  are deep-merged at every nesting depth in precedence order `fargs` config < `--json` <
+  individual CLI flags (for example, `--json '{"opts":{"a":1,"b":2}}' --opts.a 5` produces
+  `{ opts: { a: 5, b: 2 } }`). The flag is skipped at build time — leaving `--json` untouched —
+  on the deprecated `node` runtime, when the project declares an `input:` property or an
+  entry-flow `param` named `json`, or when the project declares neither an `input:` schema nor
+  entry-flow `params:` (so a Core or flow reading undeclared `json` keeps working).
 - A flag is read by the type the schema gives it (`@fnet/args` 0.1.35, at a project's next
   build). A boolean is `--flag`, `--no-flag`, `--flag false` or `--flag=true`. A string keeps
   digits as text (`--port 8080` is `"8080"`). A nested property is named with dots
