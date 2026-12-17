@@ -1150,6 +1150,13 @@ fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &s
         },
     }
 }
+{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
+
+fn write_server_stderr_line(s: &str) {
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "{s}").and_then(|()| err.flush());
+}
+{%- endif %}
 {%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.mcpEnabled %}
 
 enum Http1ScanState {
@@ -1695,14 +1702,14 @@ async fn run_http_server(host: Option<&str>, port: u16) {
         Ok(l) => l,
         Err(e) => {
             let bind_label = host.unwrap_or("*");
-            eprintln!("Error: Failed to bind HTTP server on {bind_label}:{port}: {e}");
+            write_server_stderr_line(&format!("Error: Failed to bind HTTP server on {bind_label}:{port}: {e}"));
             std::process::exit(1);
         }
     };
     let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     write_server_log_line(&format!("HTTP server started on port {bound_port} (native http)"));
     if host.is_none() {
-        eprintln!("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+        write_server_stderr_line("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
     }
 
     loop {
@@ -1720,7 +1727,7 @@ async fn run_http_server(host: Option<&str>, port: u16) {
                 });
             }
             Err(e) => {
-                eprintln!("Error accepting HTTP connection: {e}");
+                write_server_stderr_line(&format!("Error accepting HTTP connection: {e}"));
             }
         }
     }
@@ -1892,10 +1899,10 @@ async fn handle_webhook_request(
 
 async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
     if hyper::header::HeaderValue::from_str(&cfg.allow_headers).is_err() {
-        eprintln!(
+        write_server_stderr_line(&format!(
             "Error: Invalid value for --webhook-signature-header: {}",
             cfg.signature_header
-        );
+        ));
         std::process::exit(1);
     }
 
@@ -1903,7 +1910,7 @@ async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
         Ok(l) => l,
         Err(e) => {
             let bind_label = host.unwrap_or("*");
-            eprintln!("Error: Failed to bind webhook server on {bind_label}:{port}: {e}");
+            write_server_stderr_line(&format!("Error: Failed to bind webhook server on {bind_label}:{port}: {e}"));
             std::process::exit(1);
         }
     };
@@ -1919,7 +1926,7 @@ async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
         write_server_log_line("Signature verification: disabled (no secret provided)");
     }
     if host.is_none() {
-        eprintln!("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+        write_server_stderr_line("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
     }
 
     let cfg = std::sync::Arc::new(cfg);
@@ -1944,7 +1951,7 @@ async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
                 });
             }
             Err(e) => {
-                eprintln!("Error accepting webhook connection: {e}");
+                write_server_stderr_line(&format!("Error accepting webhook connection: {e}"));
             }
         }
     }
@@ -2370,28 +2377,28 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
                                 // Abrupt TCP disconnect: silent like Bun's ws.
                             }
                             WsError::Capacity(CapacityError::MessageTooLong { .. }) => {
-                                eprintln!("WebSocket error: {e}");
+                                write_server_stderr_line(&format!("WebSocket error: {e}"));
                                 close_reply = Some(Some(CloseFrame {
                                     code: CloseCode::Size,
                                     reason: "".into(),
                                 }));
                             }
                             WsError::Utf8(_) => {
-                                eprintln!("WebSocket error: {e}");
+                                write_server_stderr_line(&format!("WebSocket error: {e}"));
                                 close_reply = Some(Some(CloseFrame {
                                     code: CloseCode::Invalid,
                                     reason: "".into(),
                                 }));
                             }
                             WsError::Protocol(_) => {
-                                eprintln!("WebSocket error: {e}");
+                                write_server_stderr_line(&format!("WebSocket error: {e}"));
                                 close_reply = Some(Some(CloseFrame {
                                     code: CloseCode::Protocol,
                                     reason: "".into(),
                                 }));
                             }
                             _ => {
-                                eprintln!("WebSocket error: {e}");
+                                write_server_stderr_line(&format!("WebSocket error: {e}"));
                             }
                         }
                         break;
@@ -2418,7 +2425,7 @@ async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) 
         Ok(l) => l,
         Err(e) => {
             let bind_label = host.unwrap_or("*");
-            eprintln!("Error: Failed to bind WebSocket server on {bind_label}:{port}: {e}");
+            write_server_stderr_line(&format!("Error: Failed to bind WebSocket server on {bind_label}:{port}: {e}"));
             std::process::exit(1);
         }
     };
@@ -2428,7 +2435,7 @@ async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) 
         write_server_log_line(&format!("Heartbeat interval: {heartbeat_ms}ms"));
     }
     if host.is_none() {
-        eprintln!("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+        write_server_stderr_line("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
     }
 
     loop {
@@ -2437,7 +2444,7 @@ async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) 
                 tokio::spawn(handle_websocket_connection(stream, heartbeat_ms));
             }
             Err(e) => {
-                eprintln!("Error accepting WebSocket connection: {e}");
+                write_server_stderr_line(&format!("Error accepting WebSocket connection: {e}"));
             }
         }
     }
@@ -2602,15 +2609,33 @@ fn extract_mcp_call_error(err: &CallError) -> (String, Option<Map<String, Value>
 fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
     use std::os::unix::io::FromRawFd;
     let _ = io::stdout().flush();
-    let saved_fd = unsafe { libc::dup(1) };
+    // Use F_DUPFD_CLOEXEC with min fd 3 (defensive against fd 2 reuse if fd 2 is ever closed;
+    // Rust's Unix runtime normally reopens closed fd 0/1/2 on /dev/null before main).
+    let saved_fd = unsafe { libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3) };
     if saved_fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    let flags = unsafe { libc::fcntl(saved_fd, libc::F_GETFD) };
-    if flags >= 0 {
-        let _ = unsafe { libc::fcntl(saved_fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
-    }
-    if unsafe { libc::dup2(2, 1) } < 0 {
+    let stderr_open = unsafe { libc::fcntl(2, libc::F_GETFD) } >= 0;
+    let divert_res = if stderr_open {
+        unsafe { libc::dup2(2, 1) }
+    } else {
+        let devnull = unsafe {
+            libc::open(
+                b"/dev/null\0".as_ptr() as *const libc::c_char,
+                libc::O_WRONLY,
+            )
+        };
+        if devnull < 0 {
+            -1
+        } else {
+            let r = unsafe { libc::dup2(devnull, 1) };
+            if devnull != 1 {
+                unsafe { libc::close(devnull) };
+            }
+            r
+        }
+    };
+    if divert_res < 0 {
         let err = io::Error::last_os_error();
         unsafe { libc::close(saved_fd) };
         return Err(err);
@@ -3260,7 +3285,7 @@ fn handle_oversized_mcp_line(
     id: Option<Value>,
     oversized_err_tx: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
 ) {
-    eprintln!("MCP stdio message exceeded 16 MiB limit; discarding");
+    write_server_stderr_line("MCP stdio message exceeded 16 MiB limit; discarding");
     if let Some(id) = id {
         let resp = serde_json::json!({
             "jsonrpc": "2.0",
@@ -3400,7 +3425,7 @@ async fn run_mcp_stdio_server() {
     let server = match FlownetMcpServer::new() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("The input or output schema of the project's tool cannot be compiled: {e}");
+            write_server_stderr_line(&format!("The input or output schema of the project's tool cannot be compiled: {e}"));
             std::process::exit(1);
         }
     };
@@ -3413,7 +3438,7 @@ async fn run_mcp_stdio_server() {
         let writer = match take_mcp_stdio_writer() {
             Ok(w) => w,
             Err(e) => {
-                eprintln!("Error initializing MCP stdio transport: {e}");
+                write_server_stderr_line(&format!("Error initializing MCP stdio transport: {e}"));
                 std::process::exit(1);
             }
         };
@@ -3430,13 +3455,13 @@ async fn run_mcp_stdio_server() {
     match serve_result {
         Ok(running) => {
             if let Err(e) = running.waiting().await {
-                eprintln!("MCP server error: {e}");
+                write_server_stderr_line(&format!("MCP server error: {e}"));
                 exit_code = 1;
             }
         }
         Err(rmcp::service::ServerInitializeError::ConnectionClosed(_)) => {}
         Err(e) => {
-            eprintln!("MCP server initialization error: {e}");
+            write_server_stderr_line(&format!("MCP server initialization error: {e}"));
             exit_code = 1;
         }
     }
@@ -4433,7 +4458,7 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
     let server = match FlownetMcpServer::new() {
         Ok(s) => std::sync::Arc::new(s),
         Err(e) => {
-            eprintln!("The input or output schema of the project's tool cannot be compiled: {e}");
+            write_server_stderr_line(&format!("The input or output schema of the project's tool cannot be compiled: {e}"));
             std::process::exit(1);
         }
     };
@@ -4493,7 +4518,7 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
         Ok(l) => l,
         Err(e) => {
             let bind_label = host.unwrap_or("*");
-            eprintln!("Error: Failed to bind MCP HTTP server on {bind_label}:{port}: {e}");
+            write_server_stderr_line(&format!("Error: Failed to bind MCP HTTP server on {bind_label}:{port}: {e}"));
             std::process::exit(1);
         }
     };
@@ -4515,7 +4540,7 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
 {%- endif %}
     write_server_log_line(&format!("Listening on {raw_display_host}:{bound_port}"));
     if host.is_none() {
-        eprintln!("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+        write_server_stderr_line("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
     }
 
     let state = std::sync::Arc::new(McpHttpState {
@@ -4566,7 +4591,7 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
                 });
             }
             Err(e) => {
-                eprintln!("Error accepting MCP HTTP connection: {e}");
+                write_server_stderr_line(&format!("Error accepting MCP HTTP connection: {e}"));
             }
         }
     }
@@ -4783,8 +4808,8 @@ async fn main() {
                 run_mcp_http_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose).await;
             }
             other => {
-                eprintln!("Unknown MCP transport type: {other}");
-                eprintln!("Supported types: stdio, http");
+                write_server_stderr_line(&format!("Unknown MCP transport type: {other}"));
+                write_server_stderr_line("Supported types: stdio, http");
                 std::process::exit(1);
             }
         },
@@ -4942,7 +4967,7 @@ fn main() {
             let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
                 Ok(rt) => rt,
                 Err(e) => {
-                    eprintln!("Error: Failed to start async runtime for HTTP server: {e}");
+                    write_server_stderr_line(&format!("Error: Failed to start async runtime for HTTP server: {e}"));
                     std::process::exit(1);
                 }
             };
@@ -4954,7 +4979,7 @@ fn main() {
             let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
                 Ok(rt) => rt,
                 Err(e) => {
-                    eprintln!("Error: Failed to start async runtime for webhook server: {e}");
+                    write_server_stderr_line(&format!("Error: Failed to start async runtime for webhook server: {e}"));
                     std::process::exit(1);
                 }
             };
@@ -4973,7 +4998,7 @@ fn main() {
             let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
                 Ok(rt) => rt,
                 Err(e) => {
-                    eprintln!("Error: Failed to start async runtime for WebSocket server: {e}");
+                    write_server_stderr_line(&format!("Error: Failed to start async runtime for WebSocket server: {e}"));
                     std::process::exit(1);
                 }
             };
@@ -4986,7 +5011,7 @@ fn main() {
                 let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        eprintln!("Error: Failed to start async runtime for MCP server: {e}");
+                        write_server_stderr_line(&format!("Error: Failed to start async runtime for MCP server: {e}"));
                         std::process::exit(1);
                     }
                 };
@@ -4996,15 +5021,15 @@ fn main() {
                 let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        eprintln!("Error: Failed to start async runtime for MCP HTTP server: {e}");
+                        write_server_stderr_line(&format!("Error: Failed to start async runtime for MCP HTTP server: {e}"));
                         std::process::exit(1);
                     }
                 };
                 rt.block_on(run_mcp_http_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose));
             }
             other => {
-                eprintln!("Unknown MCP transport type: {other}");
-                eprintln!("Supported types: stdio, http");
+                write_server_stderr_line(&format!("Unknown MCP transport type: {other}"));
+                write_server_stderr_line("Supported types: stdio, http");
                 std::process::exit(1);
             }
         },
