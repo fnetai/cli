@@ -349,11 +349,13 @@ features:
 `,
       'src/index.py': `import time
 
-def default(fail=False, surrogate=False, nan=False, delayMs=None, id=None, data=None, big=None, **kwargs):
+def default(fail=False, surrogate=False, surrogateOk=False, nan=False, delayMs=None, id=None, data=None, big=None, **kwargs):
     if fail:
         raise RuntimeError("ws boom")
     if surrogate:
         raise RuntimeError("bad \\ud800 ws")
+    if surrogateOk:
+        return {"text": "ok \\ud800 İstanbul 🚀"}
     if nan:
         return {"n": float("nan"), "inf": float("inf")}
     if delayMs is not None:
@@ -403,12 +405,12 @@ def default(fail=False, surrogate=False, nan=False, delayMs=None, id=None, data=
       expect(rBad.stderr).toContain('Error:');
     }
 
-    // 1. Default heartbeat (30000ms) + handshake & frame hardening + concurrency
+    // 1. --ws-heartbeat "" falls back to 30000ms + handshake & frame hardening + concurrency
     const srv = await startWsPyServer(
       pyBin,
       cliFile,
       wsSrc,
-      ['--cli-mode', 'websocket', '--cli-host', '127.0.0.1', '--cli-port', '0', '--no-ws-heartbeat'],
+      ['--cli-mode', 'websocket', '--cli-host', '127.0.0.1', '--cli-port', '0', '--ws-heartbeat', ''],
       { cwd: dir }
     );
     try {
@@ -416,10 +418,24 @@ def default(fail=False, surrogate=False, nan=False, delayMs=None, id=None, data=
       expect(srv.getLogs().stdout).toContain('Heartbeat interval: 30000ms');
       expect(srv.getLogs().stderr).not.toContain(NOTICE);
 
-      // Plain HTTP GET -> 426 Upgrade Required
+      // Plain HTTP GET, POST, HEAD (without upgrade headers) -> 426 Upgrade Required (HEAD has NO body!)
       const rPlain = await fetch(`http://127.0.0.1:${srv.port}/`);
       expect(rPlain.status).toBe(426);
       expect(await rPlain.text()).toBe('Upgrade Required');
+
+      const rPlainPost = await rawTcpReq(
+        srv.port,
+        'POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n'
+      );
+      expect(rPlainPost.startsWith('HTTP/1.1 426')).toBe(true);
+      expect(rPlainPost).toContain('Upgrade Required');
+
+      const rPlainHead = await rawTcpReq(
+        srv.port,
+        'HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n'
+      );
+      expect(rPlainHead.startsWith('HTTP/1.1 426')).toBe(true);
+      expect(rPlainHead.split('\r\n\r\n')[1]).toBe('');
 
       // Missing Connection: Upgrade -> 426
       const noConn = await rawTcpReq(
@@ -428,13 +444,20 @@ def default(fail=False, surrogate=False, nan=False, delayMs=None, id=None, data=
       );
       expect(noConn.startsWith('HTTP/1.1 426')).toBe(true);
 
-      // POST upgrade -> 405 Invalid HTTP method
+      // POST / HEAD WITH upgrade headers -> 405 Method Not Allowed (HEAD has NO body!)
       const postUpgrade = await rawTcpReq(
         srv.port,
         'POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
       );
       expect(postUpgrade.startsWith('HTTP/1.1 405')).toBe(true);
       expect(postUpgrade).toContain('Invalid HTTP method');
+
+      const headUpgrade = await rawTcpReq(
+        srv.port,
+        'HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
+      );
+      expect(headUpgrade.startsWith('HTTP/1.1 405')).toBe(true);
+      expect(headUpgrade.split('\r\n\r\n')[1]).toBe('');
 
       // HTTP/1.0 upgrade -> 400
       const http10 = await rawTcpReq(
@@ -534,6 +557,14 @@ def default(fail=False, surrogate=False, nan=False, delayMs=None, id=None, data=
       expect(tooBigFrag[0]).toBe(0x88);
       expect(tooBigFrag.readUInt16BE(2)).toBe(1009);
 
+      // Protocol errors (1007, 1002, 1009 x2) each log one `WebSocket error:` line on stderr
+      await new Promise((r) => setTimeout(r, 80));
+      const errLines = srv.getLogs().stderr.split('\n').filter((l) => l.startsWith('WebSocket error: '));
+      expect(errLines.length).toBe(4);
+      expect(errLines.some((l) => l.includes('1007'))).toBe(true);
+      expect(errLines.some((l) => l.includes('1002'))).toBe(true);
+      expect(errLines.filter((l) => l.includes('1009')).length).toBe(2);
+
       // Abrupt disconnect without close handshake -> silent on stderr
       const stderrBeforeAbrupt = srv.getLogs().stderr;
       await rawWsExchange(srv.port, [], { destroyAfterUpgrade: true });
@@ -574,6 +605,10 @@ def default(fail=False, surrogate=False, nan=False, delayMs=None, id=None, data=
       const surrReply = await sendRecv(ws1, JSON.stringify({ surrogate: true }));
       expect(surrReply).toContain('\\ud800');
       expect(JSON.parse(surrReply).type).toBe('processing_error');
+      const surrOkReply = await sendRecv(ws1, JSON.stringify({ surrogateOk: true }));
+      expect(surrOkReply).toContain('\\ud800');
+      expect(surrOkReply).toContain('İstanbul 🚀');
+      expect(JSON.parse(surrOkReply)).toEqual({ text: 'ok \ud800 İstanbul 🚀' });
       expect(JSON.parse(await sendRecv(ws1, JSON.stringify({ nan: true })))).toEqual({ n: null, inf: null });
       expect(JSON.parse(await sendRecv(ws1, JSON.stringify({ alive: true })))).toEqual({ got: { alive: true } });
 

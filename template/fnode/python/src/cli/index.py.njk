@@ -987,7 +987,9 @@ _HTTP_PATH = {{ _pyCli.httpPath | dump | safe }}
 {%- endif %}
 _HTTP_HEADER_CAP = 16 * 1024
 _HTTP_HEADER_TIMEOUT = 12.0
+_LISTEN_BACKLOG = max(getattr(socket, "SOMAXCONN", 128), 1024)
 _PORT_RE = re.compile(r"^[0-9]+$", re.ASCII)
+_LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 {%- if _httpServerEnabled %}
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$", re.ASCII)
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
@@ -1033,14 +1035,20 @@ def _sanitize_json_value(value):
     return value
 
 
+def _escape_lone_surrogates(text):
+    return _LONE_SURROGATE_RE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", text)
+
+
 def _encode_json_success(value):
-    return json.dumps(
-        _sanitize_json_value(value),
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-        default=str,
-    ).encode("utf-8", errors="replace")
+    return _escape_lone_surrogates(
+        json.dumps(
+            _sanitize_json_value(value),
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+            default=str,
+        )
+    ).encode("utf-8")
 
 
 def _encode_json_error(payload):
@@ -1126,7 +1134,7 @@ def _bind_dual_stack_socket(port, fallback_ipv4=True):
         except OSError:
             pass
         sock.bind(("::", port))
-        sock.listen(128)
+        sock.listen(_LISTEN_BACKLOG)
         sock.setblocking(False)
         return sock
     except OSError:
@@ -1135,7 +1143,7 @@ def _bind_dual_stack_socket(port, fallback_ipv4=True):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("0.0.0.0", port))
-        sock.listen(128)
+        sock.listen(_LISTEN_BACKLOG)
         sock.setblocking(False)
         return sock
 
@@ -1152,7 +1160,7 @@ def _bind_explicit_host_socket(host, port):
             sock = socket.socket(family, socktype, proto)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(sockaddr)
-            sock.listen(128)
+            sock.listen(_LISTEN_BACKLOG)
             sock.setblocking(False)
             return sock
         except OSError as err:
@@ -1340,6 +1348,7 @@ async def _serve_h11(host, port, request_handler, on_started, label):
         server = await asyncio.start_server(
             lambda r, w: _handle_h11_connection(r, w, request_handler),
             sock=sock,
+            backlog=_LISTEN_BACKLOG,
         )
     except OSError as err:
         bind_label = host if host is not None else "*"
@@ -1495,6 +1504,8 @@ def _parse_ws_heartbeat_ms(argv):
     if raw is None:
         return 30000
     trimmed = str(raw).strip()
+    if not trimmed:
+        return 30000
     if not _PORT_RE.fullmatch(trimmed):
         raise ValueError(f"Invalid value for --ws-heartbeat: {raw}")
     return int(trimmed)
@@ -1628,21 +1639,17 @@ async def _serve_websocket(host, port, heartbeat_ms):
             first_crlf = self._hs_buf.find(b"\r\n")
             req_line = bytes(self._hs_buf[:first_crlf])
             parts = req_line.split(b" ", 2)
-            if len(parts) != 3 or parts[2] != b"HTTP/1.1":
+            if len(parts) != 3 or not parts[0] or not parts[1] or not parts[2].startswith(b"HTTP/"):
                 self._reject_raw(
                     b"HTTP/1.1 400 Bad Request\r\n"
                     b"Content-Length: 0\r\nConnection: close\r\n\r\n"
                 )
                 return
-            if parts[0] != b"GET":
-                self._reject_raw(
-                    b"HTTP/1.1 405 Method Not Allowed\r\n"
-                    b"Content-Type: text/plain\r\nContent-Length: 19\r\nConnection: close\r\n\r\n"
-                    b"Invalid HTTP method"
-                )
-                return
 
             # Validate header lines before websockets.http11.Request.parse (which closes without HTTP status)
+            # and extract Connection/Upgrade tokens so non-upgrade requests always get 426 first.
+            conn_tokens = []
+            upgrade_tokens = []
             header_block = bytes(self._hs_buf[first_crlf + 2:sep])
             if header_block:
                 for hline in header_block.split(b"\r\n"):
@@ -1659,6 +1666,47 @@ async def _serve_websocket(host, port, heartbeat_ms):
                             b"Content-Length: 0\r\nConnection: close\r\n\r\n"
                         )
                         return
+                    hname = hline[:colon].lower()
+                    hval = hline[colon + 1:].strip(b" \t").decode("latin1")
+                    if hname == b"connection":
+                        conn_tokens.extend(tok.strip().lower() for tok in hval.split(",") if tok.strip())
+                    elif hname == b"upgrade":
+                        upgrade_tokens.extend(tok.strip().lower() for tok in hval.split(",") if tok.strip())
+
+            is_ws_upgrade = "upgrade" in conn_tokens and len(upgrade_tokens) == 1 and upgrade_tokens[0] == "websocket"
+            if not is_ws_upgrade:
+                if parts[0] == b"HEAD":
+                    self._reject_raw(
+                        b"HTTP/1.1 426 Upgrade Required\r\n"
+                        b"Upgrade: websocket\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                else:
+                    self._reject_raw(
+                        b"HTTP/1.1 426 Upgrade Required\r\n"
+                        b"Upgrade: websocket\r\nContent-Type: text/plain\r\nContent-Length: 16\r\nConnection: close\r\n\r\n"
+                        b"Upgrade Required"
+                    )
+                return
+
+            if parts[2] != b"HTTP/1.1":
+                self._reject_raw(
+                    b"HTTP/1.1 400 Bad Request\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                return
+            if parts[0] != b"GET":
+                if parts[0] == b"HEAD":
+                    self._reject_raw(
+                        b"HTTP/1.1 405 Method Not Allowed\r\n"
+                        b"Content-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                else:
+                    self._reject_raw(
+                        b"HTTP/1.1 405 Method Not Allowed\r\n"
+                        b"Content-Type: text/plain\r\nContent-Length: 19\r\nConnection: close\r\n\r\n"
+                        b"Invalid HTTP method"
+                    )
+                return
 
             raw = bytes(self._hs_buf)
             self._hs_buf.clear()
@@ -1709,7 +1757,11 @@ async def _serve_websocket(host, port, heartbeat_ms):
                 task = asyncio.create_task(_handle_ws_message(ws, raw_msg))
                 in_flight.add(task)
                 task.add_done_callback(in_flight.discard)
-        except (ws_exc.ConnectionClosed, OSError):
+        except ws_exc.ConnectionClosed as err:
+            sent = getattr(err, "sent", None)
+            if sent is not None and sent.code in (1002, 1007, 1009):
+                _write_server_stderr(f"WebSocket error: {err}\n")
+        except OSError:
             pass
         finally:
             if hb_task is not None:
@@ -1726,6 +1778,7 @@ async def _serve_websocket(host, port, heartbeat_ms):
         server = await ws_server.serve(
             handle_ws,
             sock=sock,
+            backlog=_LISTEN_BACKLOG,
             compression=None,
             max_size=_WS_MAX_MESSAGE_BYTES,
             open_timeout=_HTTP_HEADER_TIMEOUT,
