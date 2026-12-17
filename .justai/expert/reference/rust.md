@@ -225,7 +225,7 @@ features:
 - Sets CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`) on every application response.
 - Dispatch order matches Bun: protocol-level `400` for HTTP/1.1 without `Host` or requests with both `Content-Length` and `Transfer-Encoding`; `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed"}`; wrong path (including query string or absolute-form target) → `404` `{"error":"Not found"}`; invalid JSON, empty body, Core error, or Core panic (sync or async) → `500` `{"error":"<message>"}`.
 - Port/host precedence matches Bun: `--cli-port`/`--cli_port` & `--cli-host`/`--cli_host` (including bracketed IPv6 literals like `[::1]`) > `<BIN>_PORT`/`<BIN>_HOST` (derived from `cli.bin` / `name` using Bun's exact naming rules when `cli.port` or `cli.host` is declared in `fnode.yml`) > `cli.port`/`cli.host` > `3000` / dual-stack `[::]` with `IPV6_V6ONLY` disabled (falling back to `0.0.0.0` when IPv6 is unavailable). Supports `--cli-port 0` (binds an ephemeral port and prints `HTTP server started on port <port> (native http)`).
-- Supports concurrent requests (parallel for both sync and async Cores) and HTTP/1.1 keep-alive. Installs no custom `SIGINT`/`SIGTERM` handler (default OS signal disposition, matching Bun so supervisors such as systemd see clean signal termination rather than a non-zero exit code).
+- Supports concurrent requests (parallel for both sync and async Cores) and HTTP/1.1 keep-alive (idle keep-alive connections and incomplete request headers time out after 12 s via `hyper` `header_read_timeout`; Bun closes idle keep-alive connections at ~6 s, and a pooled client reusing a connection right as it closes can see `ECONNRESET`). Installs no custom `SIGINT`/`SIGTERM` handler (default OS signal disposition, matching Bun so supervisors such as systemd see clean signal termination rather than a non-zero exit code). Server log writes ignore `EPIPE` so closing a downstream pipe reader (`| head -2`) does not stop the server.
 
 Known differences vs Bun in HTTP mode:
 - JSON number formatting and edge cases follow `serde_json` rather than JavaScriptCore (`1.0` and `-0.0` serialize as `1.0`/`-0.0` instead of `1`/`0`; overflow such as `1e400`, lone UTF-16 surrogates, and 20-digit integers follow `serde_json` parsing/serialization rules).
@@ -283,7 +283,7 @@ features:
 - Known differences vs Bun in WebSocket mode:
   - JSON number formatting and `serde_json` recursion limit (128 levels) match HTTP/webhook mode.
   - Rust requires `HTTP/1.1` and `Sec-WebSocket-Version: 13` per RFC 6455 (`tungstenite`), returning `400` for `HTTP/1.0` or `Sec-WebSocket-Version: 8` upgrades (whereas `ws` accepts them).
-  - Rust validates `--ws-heartbeat` strictly as a non-negative integer (`u64`) and exits `1` on invalid or bare values (such as `abc`, `-5`, or bare `--ws-heartbeat`), whereas Bun coerces non-numeric/negative values to disable heartbeat (and currently treats a bare `--ws-heartbeat` flag as `1ms`).
+  - Rust validates `--ws-heartbeat` strictly as a non-negative integer (`u64`) and exits `1` on invalid values (such as `abc` or `-5`), whereas Bun coerces non-numeric/negative values to disable heartbeat (both runtimes reject a bare `--ws-heartbeat` flag with exit `1`).
 
 ## Profiles, `fnode cargo`, and `fnode install`
 
