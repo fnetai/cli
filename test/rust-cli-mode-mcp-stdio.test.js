@@ -534,12 +534,21 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       expect(utf8Reply.result?.structuredContent?.greeting).toBe('Hello, Bad\uFFFD\uFFFD!');
 
       // Over-cap (> 16 MiB) request fails fast with -32600 "Request too large" + id + stderr notice, keeping session alive
-      const bigPad = 'a'.repeat(16 * 1024 * 1024 + 4096);
+      // Test BOTH id-first and TS SDK's id-last layout at 17 MiB (with nested "id" inside params ignored).
+      const bigPad = 'a'.repeat(17 * 1024 * 1024);
       sess.sendRaw(`{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{"name":"greet_user","arguments":{"name":"${bigPad}"}}}`);
-      const tooLarge = await sess.nextMessage(10_000);
-      expect(tooLarge).toEqual({
+      const tooLargeFirst = await sess.nextMessage(10_000);
+      expect(tooLargeFirst).toEqual({
         jsonrpc: '2.0',
         id: 77,
+        error: { code: -32600, message: 'Request too large' },
+      });
+
+      sess.sendRaw(`{"method":"tools/call","params":{"id":999,"name":"greet_user","arguments":{"name":"${bigPad}"}},"jsonrpc":"2.0","id":78}`);
+      const tooLargeLast = await sess.nextMessage(10_000);
+      expect(tooLargeLast).toEqual({
+        jsonrpc: '2.0',
+        id: 78,
         error: { code: -32600, message: 'Request too large' },
       });
       expect(sess.getStderr()).toContain('16 MiB');
