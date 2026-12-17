@@ -432,7 +432,12 @@ designed again, as templates and agents together; until then the older ones stay
   `dryRun: true` skips bumping `version:` in `targets.yaml`.
 - **`type: pypi`** packages a Python node (`src/default`) for PyPI; with `dryRun: true`, it
   stages `.workspace/.out/<name>` (`setup.py`, `pyproject.toml`, `<package_name>/`) without
-  running `twine upload` or raising `version:` in `targets.yaml`.
+  running `twine upload`, requiring credentials, or raising `version:` in `targets.yaml`.
+  On live publish, credentials are resolved before staging/building from `.fnet/<config>.fnet`
+  (default `pypi`, falling back to `pyip` when `config:` is unset; reads `env.TWINE_API_TOKEN`
+  → username `__token__`, or `env.TWINE_USERNAME` + `env.TWINE_PASSWORD`), the shell
+  environment, or `~/.pypirc`, and are passed only in `twine upload --non-interactive`'s child
+  environment (never in argv, logs, or errors).
 - **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template)
   and runs `build.sh` (with `dryRun: true`, it stages `.out/<name>` without running `build.sh`
   or bumping `version:`). When the project declares `cli.host` (such as `cli.host: 127.0.0.1`,

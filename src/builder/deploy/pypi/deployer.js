@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
 import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
 import fnetAutoCondaEnv from "@fnet/auto-conda-env";
 import nunjucks from "nunjucks";
@@ -7,6 +8,57 @@ import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { computePythonCliMeta } from '../../api/init-features/python.js';
 import { renderTemplate } from '../../common/render-template.js';
 
+function redactSecrets(text, credentialsEnv, baseEnv) {
+  let out = String(text || '');
+  for (const secret of [credentialsEnv?.TWINE_PASSWORD, baseEnv?.TWINE_PASSWORD, baseEnv?.TWINE_API_TOKEN]) {
+    if (typeof secret === 'string' && secret.length > 0) {
+      out = out.split(secret).join('[REDACTED]');
+    }
+  }
+  return out;
+}
+
+/**
+ * Invoke `twine upload --non-interactive <dist files...>` with credentials passed
+ * ONLY via the child process environment (never in argv, logs, or thrown errors).
+ */
+export function uploadWithTwine({
+  outDir,
+  twineBin = 'twine',
+  credentialsEnv = {},
+  baseEnv = process.env,
+}) {
+  const distDir = path.join(outDir, 'dist');
+  if (!fs.existsSync(distDir)) {
+    throw new Error(`PyPI upload failed: dist directory not found at ${distDir}`);
+  }
+  const distFiles = fs.readdirSync(distDir)
+    .filter((entry) => !entry.startsWith('.'))
+    .sort()
+    .map((entry) => path.join('dist', entry));
+  if (distFiles.length === 0) {
+    throw new Error(`PyPI upload failed: no distribution artifacts found in ${distDir}`);
+  }
+
+  const childEnv = { ...baseEnv, ...credentialsEnv };
+  // Never pass credentials in argv; --non-interactive guarantees twine never prompts.
+  const argv = ['upload', '--non-interactive', ...distFiles];
+  const res = spawnSync(twineBin, argv, {
+    cwd: outDir,
+    env: childEnv,
+    encoding: 'utf8',
+  });
+
+  if (res.error) {
+    throw new Error(`PyPI upload failed (${twineBin}): ${redactSecrets(res.error.message, credentialsEnv, baseEnv)}`);
+  }
+  if (res.status !== 0) {
+    const detail = redactSecrets(`${res.stderr || ''}\n${res.stdout || ''}`.trim(), credentialsEnv, baseEnv);
+    throw new Error(`PyPI upload failed (exit ${res.status})${detail ? `: ${detail}` : ''}`);
+  }
+  return { status: 0, argv, stdout: redactSecrets(res.stdout, credentialsEnv, baseEnv) };
+}
+
 export default async ({
   atom,
   params,
@@ -14,6 +66,7 @@ export default async ({
   src,
   dest,
   dryRun = false,
+  credentialsEnv = {},
 }) => {
 
   params.name = params.name || "pyip";
@@ -138,6 +191,10 @@ export default async ({
   envResult = await buildEnv.runFile(path.join(outDir, "setup.py"), ["sdist", "bdist_wheel"], { wdir: outDir });
   if (envResult?.errors) throw new Error(envResult.errors.format());
 
-  envResult = await buildEnv.runBin('twine', ["upload", "dist/*"], { wdir: outDir });
-  if (envResult?.errors) throw new Error(envResult.errors.format());
+  const twineBin = path.join(
+    buildEnv.envDir,
+    process.platform === 'win32' ? 'Scripts' : 'bin',
+    process.platform === 'win32' ? 'twine.exe' : 'twine'
+  );
+  uploadWithTwine({ outDir, twineBin, credentialsEnv });
 }
