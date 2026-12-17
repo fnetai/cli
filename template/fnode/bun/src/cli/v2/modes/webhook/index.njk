@@ -5,10 +5,25 @@
    ============================================================================ #}
 
 if (cliMode === 'webhook') {
+  const resolveWebhookFlag = (hyphenKey, underscoreKey) => {
+    for (const key of [hyphenKey, underscoreKey]) {
+      if (!Object.prototype.hasOwnProperty.call(args, key)) continue;
+      let val = args[key];
+      if (Array.isArray(val)) val = val[val.length - 1];
+      if (val === true) {
+        console.error(`Error: Missing value for --${key}`);
+        process.exit(1);
+      }
+      if (val !== undefined && val !== null && val !== false && val !== '') {
+        return String(val);
+      }
+    }
+    return undefined;
+  };
   const port = [args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
-  const webhookPath = args['webhook-path'] || args.webhook_path || '/webhook';
-  const webhookSecret = args['webhook-secret'] || args.webhook_secret || process.env.WEBHOOK_SECRET;
-  const signatureHeader = args['webhook-signature-header'] || args.webhook_signature_header || 'x-hub-signature-256';
+  const webhookPath = resolveWebhookFlag('webhook-path', 'webhook_path') || '/webhook';
+  const webhookSecret = resolveWebhookFlag('webhook-secret', 'webhook_secret') || process.env.WEBHOOK_SECRET;
+  const signatureHeader = resolveWebhookFlag('webhook-signature-header', 'webhook_signature_header') || 'x-hub-signature-256';
   
   const server = http.createServer(async (req, res) => {
     // CORS headers
