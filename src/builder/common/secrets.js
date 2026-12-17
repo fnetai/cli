@@ -57,8 +57,8 @@ export function initSecrets({ atom, runtime }) {
       throw new Error(`secrets: ${name} in the project file has no description. Say what the secret is for, so that whoever gives it (a person, an Atom that asks for it ahead) knows which one: description: The key the payment provider gave us.`);
   }
 
-  if (runtime !== 'bun')
-    throw new Error(`secrets: is built for the bun runtime (features: runtime: type: bun), and this project is built for ${runtime || 'node'}. ${runtime === 'python' || runtime === 'rust' ? `A ${runtime} node reads no declared secrets yet.` : 'The node runtime is deprecated (fnetai/cli#196): move the project to bun (fnet migrate / fnode migrate).'}`);
+  if (runtime !== 'bun' && runtime !== 'rust')
+    throw new Error(`secrets: is built for the bun runtime (features: runtime: type: bun), and this project is built for ${runtime || 'node'}. ${runtime === 'python' ? `A ${runtime} node reads no declared secrets yet.` : 'The node runtime is deprecated (fnetai/cli#196): move the project to bun (fnet migrate / fnode migrate).'}`);
 
   atom.doc.features = atom.doc.features || {};
   atom.doc.features.secrets_enabled = true;
@@ -165,6 +165,24 @@ export function checkPlaySecrets({ lists, names }) {
         throw new Error(`The play list ${list} gives the secret ${name} as ${value === null ? 'null' : typeof value}: a stand-in value is text. Quote it: ${name}: "...".`);
     }
   }
+}
+
+// The description of each declared secret, as one line of plain text a host/Atom shows as it is:
+// no line break, control or direction character, spaces run together, 200 characters at most
+// (a longer one ends with ...).
+const NOT_PLAIN_SECRET_SAID = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+/**
+ * Returns a map of declared secret names to sanitized single-line descriptions (<= 200 chars).
+ */
+export function secretsSaidOf(atom) {
+  const said = {};
+  for (const name of atom.doc.features?.secret_names || []) {
+    const text = String(atom.doc.secrets?.[name]?.description ?? '').replace(NOT_PLAIN_SECRET_SAID, ' ').replace(/\s+/g, ' ').trim();
+    const chars = [...text];
+    said[name] = chars.length > 200 ? chars.slice(0, 197).join('').trimEnd() + '...' : text;
+  }
+  return said;
 }
 
 /**

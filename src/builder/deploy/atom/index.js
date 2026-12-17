@@ -26,6 +26,7 @@ import fnetYaml from '@fnet/yaml';
 import Registry from '@fnet/atom-registry';
 
 import which from '../../common/which.js';
+import { secretsSaidOf } from '../../common/secrets.js';
 import { askedOf, asksToRun, planOf } from './asked.js';
 
 /** Where the Atom is and as whom to ask: both from the config file, or both from the environment. */
@@ -208,19 +209,8 @@ function givesNow(served, { version, letRun }) {
 }
 
 
-// The description of each declared secret, as one line of plain text an Atom shows as it is: no
-// line break, control or direction character, spaces run together, 200 characters at most (a
-// longer one ends with ...).
-const NOT_PLAIN = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
-export function secretsSaidOf(atom) {
-  const said = {};
-  for (const name of atom.doc.features.secret_names) {
-    const text = String(atom.doc.secrets?.[name]?.description ?? '').replace(NOT_PLAIN, ' ').replace(/\s+/g, ' ').trim();
-    const chars = [...text];
-    said[name] = chars.length > 200 ? chars.slice(0, 197).join('').trimEnd() + '...' : text;
-  }
-  return said;
-}
+// Re-exported for callers/tests (single source of truth lives in builder/common/secrets.js).
+export { secretsSaidOf };
 
 export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows }) {
 

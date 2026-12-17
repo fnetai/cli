@@ -348,6 +348,38 @@ features:
   - Passing `"arguments": null` on `tools/call` produces different error wording.
   - Rare JSON Schema validation keyword details come from Rust `jsonschema` rather than Ajv.
 
+## Secrets (`secrets:`)
+
+Declare secrets in `fnode.yml` identically to Bun (names matching `^[a-z][a-z0-9_]{0,63}$`, each with a non-empty `description:` and no other keys — never a value):
+
+```yaml
+name: billing-node
+features:
+  s::runtime.type: rust
+secrets:
+  payment_key:
+    description: API key for the payment provider
+```
+
+- When `secrets:` is omitted, nothing secret-related is generated (`lib.rs`, `cli.rs`, and `Cargo.toml` stay unchanged).
+- When `secrets:` is declared, Flownet generates `pub struct Context` (with private fields, no `Default` derive), `pub const SECRETS: &[&str]`, `pub const SECRETS_SAID: &[(&str, &str)]` (single-line plain text, 200 chars max), `pub fn redact(&str) -> String`, and `call_with_context` / `call_checked_with_context` in `lib.rs` with **zero extra Cargo crates**:
+  - **Opt-in second Core parameter:** a Core may accept `ctx: &crate::Context` as a second argument — `pub fn default(input: Input, ctx: &crate::Context) -> Result<Output, E>` (sync or async, returning `FlowError` or `Box<dyn Error>`) — while existing one-argument Cores continue compiling unchanged.
+  - **Lookup order (matches Bun word for word):**
+    1. Undeclared name → refused (`The secret <name> is not declared in secrets: of the project file (declared: ...).`).
+    2. Host provider (`Context::with_secret_provider`, Atom stub): asks **only** the provider and never reads env or files; `None` or `Some("")` is refused (`... the host gave none when it was asked (context.secret).`).
+    3. Environment variable `<NAME>` in upper case (`PAYMENT_KEY`); empty strings fall through.
+    4. `.fnet/secrets.fnet` in the working directory and up to 3 parent folders, then `~/.fnet/secrets.fnet` (`HOME`, fallback `USERPROFILE`), parsed with the same strict `name: value` YAML subset as Bun (non-text YAML scalars such as unquoted numbers, booleans, lists, or maps are refused with `Quote it: <name>: "..."`).
+    5. Found nowhere → refused, listing the environment variable and every file path checked.
+  - **Redaction (matches Bun):** every read secret value of 4 or more characters is tracked process-wide and replaced longest-first (both raw and JSON-escaped forms) with `[secret <name>]` in returned errors (`FlowError` `message`, `name`, and `code` — including MCP `_meta["ai.flownet/error"]` — and plain errors) and in caught/hooked panics across all CLI modes. Return values (`Ok(...)`) and direct `println!` output from the Core are not redacted.
+
+## Output schema (`output:`)
+
+Declare an `output:` JSON Schema inline in `fnode.yml` or in `fnet/output.yaml` (resolved in that order — inline `output:` first, then `fnet/output.yaml`, matching Bun):
+
+- When present, `lib.rs` exports `pub const OUTPUT_SCHEMA_JSON: &str` and `pub fn output_schema() -> serde_json::Value` (with zero extra Cargo crates; omitted when no output schema is declared).
+- `cli.mcp.tool.output: true` uses the resolved output schema (inline `output:` or `fnet/output.yaml`) to advertise MCP `outputSchema`, return `structuredContent`, and validate tool output.
+- Default, pipeline, HTTP, webhook, and WebSocket CLI modes do not validate outputs against `output:`, matching Bun.
+
 ## Profiles, `fnode cargo`, and `fnode install`
 
 - `fnode build` compiles the `release` profile by default (`fnode build --dev` or `fnode build:dev` compiles `debug`). A custom Cargo profile set in `features.runtime.profile` is passed via `--profile <name>` and must be defined in a project-root `.cargo/config.toml`. Not in `Cargo.toml`: `.workspace/Cargo.toml` is generated again on every build, so a `[profile]` written there is lost.

@@ -1,5 +1,7 @@
 import fs from 'node:fs';
-import { initSecrets } from '../../../common/secrets.js';
+import path from 'node:path';
+import fnetYaml from '@fnet/yaml';
+import { initSecrets, secretsSaidOf } from '../../../common/secrets.js';
 import { normalizeCliServes } from '../../../common/cli-serves.js';
 import { readProjectResources } from '../../../api/project-resources/index.js';
 
@@ -380,8 +382,33 @@ export default async function initFeaturesRust(apiContext) {
   const features = atom.doc.features;
   features.runtime = features.runtime || {};
 
-  // secrets: is not read by a rust node yet: refused, not dropped (fnetai/cli#215).
-  initSecrets({ atom, runtime: 'rust' });
+  // secrets: in fnode.yml (fnetai/cli#215 / #253 Phase 4).
+  const secretNames = initSecrets({ atom, runtime: 'rust' });
+  const secretsEnabled = features.secrets_enabled === true && Array.isArray(secretNames);
+  const secretEntries = secretsEnabled
+    ? (() => {
+        const said = secretsSaidOf(atom);
+        return secretNames.map((name) => ({
+          nameLiteral: toRustStringLiteral(name),
+          saidLiteral: toRustStringLiteral(said[name] || ''),
+        }));
+      })()
+    : null;
+
+  // Resolve output: schema identically to Bun: inline `output:` first, then `fnet/output.yaml`.
+  let resolvedOutputSchema = null;
+  if (atom.doc.output !== undefined && atom.doc.output !== null && typeof atom.doc.output === 'object' && !Array.isArray(atom.doc.output)) {
+    resolvedOutputSchema = atom.doc.output;
+  } else {
+    const projectDir = context.project?.projectDir;
+    const outputYamlPath = projectDir && path.resolve(projectDir, 'fnet', 'output.yaml');
+    if (outputYamlPath && fs.existsSync(outputYamlPath)) {
+      const parsed = (await fnetYaml({ file: outputYamlPath, tags: context.tags })).parsed;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        resolvedOutputSchema = parsed;
+      }
+    }
+  }
 
   // CLI feature normalization (enabled by default unless explicitly false)
   if (features.cli === false) {
@@ -428,10 +455,10 @@ export default async function initFeaturesRust(apiContext) {
         throw new Error("The annotations of the project's tool (cli.mcp.tool.annotations) must be a map, such as readOnlyHint: true.");
       }
       if (rawTool.output === true) {
-        if (!atom.doc.output) {
+        if (!resolvedOutputSchema) {
           throw new Error("cli.mcp.tool.output: true takes the project's output: schema, and the project file has none.");
         }
-        rawTool.output = atom.doc.output;
+        rawTool.output = resolvedOutputSchema;
       }
       if (rawTool.output === false || rawTool.output === null) delete rawTool.output;
       if (rawTool.output !== undefined && (typeof rawTool.output !== 'object' || Array.isArray(rawTool.output) || rawTool.output.type !== 'object')) {
@@ -472,6 +499,8 @@ export default async function initFeaturesRust(apiContext) {
     inputSchemaFields,
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
+    ...(resolvedOutputSchema ? { outputSchemaLiteral: toRustStringLiteral(JSON.stringify(resolvedOutputSchema)) } : {}),
+    ...(secretsEnabled ? { secretsEnabled: true, secretEntries } : {}),
     ...(httpEnabled ? { httpEnabled: true, httpPath } : {}),
     ...(webhookEnabled ? { webhookEnabled: true } : {}),
     ...(websocketEnabled ? { websocketEnabled: true } : {}),

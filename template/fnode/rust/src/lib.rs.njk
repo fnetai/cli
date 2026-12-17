@@ -69,6 +69,618 @@ impl std::fmt::Display for CallError {
 }
 
 impl std::error::Error for CallError {}
+{%- if atom.doc.features.rust.outputSchemaLiteral %}
+
+/// The project's `output:` JSON Schema (inline `output:` in `fnode.yml`, or `fnet/output.yaml`),
+/// serialized as compact JSON.
+pub const OUTPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.outputSchemaLiteral | safe }};
+
+/// Parses and returns the project's `output:` JSON Schema as a `serde_json::Value`.
+pub fn output_schema() -> serde_json::Value {
+    serde_json::from_str(OUTPUT_SCHEMA_JSON).expect("valid output JSON Schema")
+}
+{%- endif %}
+{%- if atom.doc.features.rust.secretsEnabled %}
+
+/// The names of the secrets declared in `secrets:` of the project file, in declaration order.
+pub const SECRETS: &[&str] = &[
+{%- for entry in atom.doc.features.rust.secretEntries %}
+    {{ entry.nameLiteral | safe }},
+{%- endfor %}
+];
+
+/// The declared secret names paired with their sanitized single-line descriptions (<= 200 chars).
+pub const SECRETS_SAID: &[(&str, &str)] = &[
+{%- for entry in atom.doc.features.rust.secretEntries %}
+    ({{ entry.nameLiteral | safe }}, {{ entry.saidLiteral | safe }}),
+{%- endfor %}
+];
+
+const SECRET_SHORTEST: usize = 4;
+const SECRET_ATOM_NOTE: &str = "In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet).";
+
+static EVER_READ_SECRETS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, String>>,
+> = std::sync::OnceLock::new();
+
+fn ever_read_secrets() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    EVER_READ_SECRETS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn record_secret(name: &str, value: &str) {
+    if value.chars().count() < SECRET_SHORTEST {
+        return;
+    }
+    let mut guard = ever_read_secrets()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.insert(value.to_string(), name.to_string());
+}
+
+/// Replaces every secret value (4+ chars) read in this process — both raw and as JSON writes it
+/// inside a string — with `[secret <name>]`, matching longest values first.
+pub fn redact(text: &str) -> String {
+    let entries: Vec<(String, String)> = {
+        let guard = ever_read_secrets()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.is_empty() {
+            return text.to_string();
+        }
+        guard
+            .iter()
+            .map(|(v, n)| (v.clone(), n.clone()))
+            .collect()
+    };
+    let mut sorted = entries;
+    sorted.sort_by(|a, b| {
+        b.0.chars()
+            .count()
+            .cmp(&a.0.chars().count())
+            .then_with(|| b.0.len().cmp(&a.0.len()))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let mut out = text.to_string();
+    for (value, name) in sorted {
+        let marker = format!("[secret {name}]");
+        if out.contains(&value) {
+            out = out.replace(&value, &marker);
+        }
+        if let Ok(json_quoted) = serde_json::to_string(&value) {
+            if let Some(escaped) = json_quoted
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+            {
+                if escaped != value && out.contains(escaped) {
+                    out = out.replace(escaped, &marker);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug)]
+struct RedactedError(String);
+
+impl std::fmt::Display for RedactedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for RedactedError {}
+
+fn redact_core_error(err: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    match err.downcast::<FlowError>() {
+        Ok(mut fe) => {
+            fe.message = redact(&fe.message);
+            if let Some(ref name) = fe.name {
+                fe.name = Some(redact(name));
+            }
+            if let Some(ref code) = fe.code {
+                fe.code = Some(redact(code));
+            }
+            fe
+        }
+        Err(other) => {
+            let msg = other.to_string();
+            let redacted = redact(&msg);
+            if redacted == msg {
+                other
+            } else {
+                Box::new(RedactedError(redacted))
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+enum SecretYamlValue {
+    Null,
+    Text(String),
+    NotText(&'static str),
+}
+
+fn is_yaml_number(raw: &str) -> bool {
+    if matches!(raw, ".nan" | ".NaN" | ".NAN") {
+        return true;
+    }
+    let s = raw
+        .strip_prefix('+')
+        .or_else(|| raw.strip_prefix('-'))
+        .unwrap_or(raw);
+    if s.is_empty() {
+        return false;
+    }
+    if matches!(s, ".inf" | ".Inf" | ".INF") {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix("0o") {
+        return !rest.is_empty() && rest.bytes().all(|b| matches!(b, b'0'..=b'7'));
+    }
+    if let Some(rest) = s.strip_prefix("0x") {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    let (mantissa, exp) = match s.find(['e', 'E']) {
+        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
+        None => (s, None),
+    };
+    if let Some(e) = exp {
+        let e = e
+            .strip_prefix('+')
+            .or_else(|| e.strip_prefix('-'))
+            .unwrap_or(e);
+        if e.is_empty() || !e.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    if mantissa.is_empty() {
+        return false;
+    }
+    if let Some(dot) = mantissa.find('.') {
+        let before = &mantissa[..dot];
+        let after = &mantissa[dot + 1..];
+        if before.is_empty() && after.is_empty() {
+            return false;
+        }
+        before.bytes().all(|b| b.is_ascii_digit()) && after.bytes().all(|b| b.is_ascii_digit())
+    } else {
+        mantissa.bytes().all(|b| b.is_ascii_digit())
+    }
+}
+
+fn trailing_comment_or_empty(rest: &str) -> bool {
+    let trimmed = rest.trim_start_matches(|c: char| c == ' ' || c == '\t');
+    trimmed.is_empty() || trimmed.starts_with('#')
+}
+
+fn parse_yaml_scalar(raw: &str) -> Result<SecretYamlValue, ()> {
+    if raw.is_empty() {
+        return Ok(SecretYamlValue::Null);
+    }
+    if raw.starts_with('"') {
+        let bytes = raw.as_bytes();
+        let mut i = 1;
+        let mut escaped = false;
+        let mut close_idx = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                close_idx = Some(i);
+                break;
+            }
+            i += 1;
+        }
+        let end = close_idx.ok_or(())?;
+        if !trailing_comment_or_empty(&raw[end + 1..]) {
+            return Err(());
+        }
+        let parsed: String = serde_json::from_str(&raw[..=end]).map_err(|_| ())?;
+        return Ok(SecretYamlValue::Text(parsed));
+    }
+    if raw.starts_with('\'') {
+        let bytes = raw.as_bytes();
+        let mut i = 1;
+        let mut out = String::new();
+        let mut close_idx = None;
+        while i < bytes.len() {
+            if bytes[i] == b'\'' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    out.push('\'');
+                    i += 2;
+                    continue;
+                }
+                close_idx = Some(i);
+                break;
+            }
+            let ch = raw[i..].chars().next().ok_or(())?;
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        let end = close_idx.ok_or(())?;
+        if !trailing_comment_or_empty(&raw[end + 1..]) {
+            return Err(());
+        }
+        return Ok(SecretYamlValue::Text(out));
+    }
+    if let Some(first) = raw.chars().next() {
+        if matches!(first, '[' | '{') {
+            let close = if first == '[' { ']' } else { '}' };
+            let trimmed_no_comment = {
+                let mut end = raw.len();
+                let bytes = raw.as_bytes();
+                for idx in 1..bytes.len() {
+                    if bytes[idx] == b'#' && bytes[idx - 1].is_ascii_whitespace() {
+                        end = idx;
+                        break;
+                    }
+                }
+                raw[..end].trim_end()
+            };
+            if trimmed_no_comment.ends_with(close) {
+                return Ok(SecretYamlValue::NotText("a list or a map"));
+            }
+            return Err(());
+        }
+        if matches!(
+            first,
+            ']' | '}' | '&' | '*' | '!' | '|' | '>' | '@' | '`' | '%' | ','
+        ) {
+            return Err(());
+        }
+    }
+    // Strip unquoted inline comment preceded by whitespace (`raw.replace(/\s+#.*$/, '')`).
+    let mut end = raw.len();
+    let bytes = raw.as_bytes();
+    for idx in 1..bytes.len() {
+        if bytes[idx] == b'#' && bytes[idx - 1].is_ascii_whitespace() {
+            end = idx;
+            break;
+        }
+    }
+    let val = raw[..end].trim_end();
+    if val.is_empty() || matches!(val, "null" | "Null" | "NULL" | "~") {
+        return Ok(SecretYamlValue::Null);
+    }
+    if matches!(val, "true" | "True" | "TRUE" | "false" | "False" | "FALSE") {
+        return Ok(SecretYamlValue::NotText("true or false"));
+    }
+    if is_yaml_number(val) {
+        return Ok(SecretYamlValue::NotText("a number"));
+    }
+    Ok(SecretYamlValue::Text(val.to_string()))
+}
+
+fn parse_plain_secrets_yaml(
+    text: &str,
+) -> Result<std::collections::HashMap<String, SecretYamlValue>, ()> {
+    let mut map = std::collections::HashMap::new();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for raw_line in text.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let colon = line.find(':').ok_or(())?;
+        let key = line[..colon].trim_end_matches(|c: char| c == ' ' || c == '\t');
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(());
+        }
+        let val_raw = line[colon + 1..].trim();
+        let parsed = parse_yaml_scalar(val_raw)?;
+        map.insert(key.to_string(), parsed);
+    }
+    Ok(map)
+}
+
+fn places_of_secrets() -> Vec<std::path::PathBuf> {
+    let mut places: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(mut dir) = std::env::current_dir() {
+        for _ in 0..4 {
+            let candidate = dir.join(".fnet").join("secrets.fnet");
+            if !places.contains(&candidate) {
+                places.push(candidate);
+            }
+            match dir.parent() {
+                Some(parent) if parent != dir => dir = parent.to_path_buf(),
+                _ => break,
+            }
+        }
+    }
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()));
+    if let Some(h) = home {
+        let candidate = std::path::PathBuf::from(h)
+            .join(".fnet")
+            .join("secrets.fnet");
+        if !places.contains(&candidate) {
+            places.push(candidate);
+        }
+    }
+    places
+}
+
+type SecretProvider = std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// Runtime context passed as an opt-in second argument to `core::default` when `secrets:` is
+/// declared in `fnode.yml`.
+#[derive(Clone)]
+pub struct Context {
+    host_secret: Option<SecretProvider>,
+}
+
+impl std::fmt::Debug for Context {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Context")
+            .field("has_host_secret", &self.host_secret.is_some())
+            .finish()
+    }
+}
+
+impl Context {
+    /// Creates a context reading declared secrets from the environment and `.fnet/secrets.fnet`.
+    pub fn new() -> Self {
+        Self { host_secret: None }
+    }
+
+    /// Creates a host-backed context (Atom stub): asks only `provider` for declared secrets and
+    /// never reads environment variables or `.fnet/secrets.fnet`.
+    pub fn with_secret_provider<F>(provider: F) -> Self
+    where
+        F: Fn(&str) -> Option<String> + Send + Sync + 'static,
+    {
+        Self {
+            host_secret: Some(std::sync::Arc::new(provider)),
+        }
+    }
+
+    /// Reads a declared secret by name, following Flownet's lookup order.
+    pub fn secret(&self, name: &str) -> Result<String, FlowError> {
+        if !SECRETS.contains(&name) {
+            let declared = if SECRETS.is_empty() {
+                "none".to_string()
+            } else {
+                SECRETS.join(", ")
+            };
+            return Err(FlowError::new(format!(
+                "The secret {name} is not declared in secrets: of the project file (declared: {declared})."
+            )));
+        }
+
+        if let Some(provider) = self.host_secret.as_ref() {
+            if let Some(val) = provider(name) {
+                if !val.is_empty() {
+                    record_secret(name, &val);
+                    return Ok(val);
+                }
+            }
+            return Err(FlowError::new(format!(
+                "The secret {name} is declared, and the host gave none when it was asked (context.secret). {SECRET_ATOM_NOTE}"
+            )));
+        }
+
+        let env_var = name.to_ascii_uppercase();
+        if let Ok(val) = std::env::var(&env_var) {
+            if !val.is_empty() {
+                record_secret(name, &val);
+                return Ok(val);
+            }
+        }
+
+        let places = places_of_secrets();
+        for file in &places {
+            if !file.exists() {
+                continue;
+            }
+            let text = std::fs::read_to_string(file).map_err(|_| {
+                FlowError::new(format!(
+                    "{} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.",
+                    file.display()
+                ))
+            })?;
+            let data = parse_plain_secrets_yaml(&text).map_err(|_| {
+                FlowError::new(format!(
+                    "{} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.",
+                    file.display()
+                ))
+            })?;
+            match data.get(name) {
+                None | Some(SecretYamlValue::Null) => continue,
+                Some(SecretYamlValue::Text(val)) if val.is_empty() => continue,
+                Some(SecretYamlValue::Text(val)) => {
+                    record_secret(name, val);
+                    return Ok(val.clone());
+                }
+                Some(SecretYamlValue::NotText(kind)) => {
+                    return Err(FlowError::new(format!(
+                        "The secret {name} in {} is not text: YAML reads it as {kind}. Quote it: {name}: \"...\".",
+                        file.display()
+                    )));
+                }
+            }
+        }
+
+        let place_strings: Vec<String> = places.iter().map(|p| p.display().to_string()).collect();
+        let where_looked = if place_strings.is_empty() {
+            " (no files here)".to_string()
+        } else {
+            format!(", then {}", place_strings.join(", "))
+        };
+        Err(FlowError::new(format!(
+            "The secret {name} is declared and was found nowhere. Looked at: the environment variable {env_var}{where_looked}. {SECRET_ATOM_NOTE}"
+        )))
+    }
+}
+
+#[allow(dead_code)]
+struct CoreArity1;
+#[allow(dead_code)]
+struct CoreArity2;
+{%- if atom.doc.features.rust.isAsync %}
+
+trait InvokeCoreAsync<'a, M, I, O, E> {
+    type Fut: std::future::Future<Output = Result<O, E>> + 'a;
+    fn invoke_core(self, input: I, ctx: &'a Context) -> Self::Fut;
+}
+
+impl<'a, I, O, E, Fut, F> InvokeCoreAsync<'a, CoreArity1, I, O, E> for F
+where
+    Fut: std::future::Future<Output = Result<O, E>> + 'a,
+    F: FnOnce(I) -> Fut,
+{
+    type Fut = Fut;
+    fn invoke_core(self, input: I, _ctx: &'a Context) -> Self::Fut {
+        self(input)
+    }
+}
+
+impl<'a, I, O, E, Fut, F> InvokeCoreAsync<'a, CoreArity2, I, O, E> for F
+where
+    Fut: std::future::Future<Output = Result<O, E>> + 'a,
+    F: FnOnce(I, &'a Context) -> Fut,
+{
+    type Fut = Fut;
+    fn invoke_core(self, input: I, ctx: &'a Context) -> Self::Fut {
+        self(input, ctx)
+    }
+}
+
+async fn invoke_async_with_context<'a, M, I, O, E, F>(
+    f: F,
+    input: serde_json::Value,
+    ctx: &'a Context,
+) -> Result<serde_json::Value, CallError>
+where
+    I: serde::de::DeserializeOwned,
+    O: serde::Serialize,
+    E: Into<Box<dyn std::error::Error>>,
+    F: InvokeCoreAsync<'a, M, I, O, E>,
+{
+    let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
+    let output: O = f
+        .invoke_core(typed_input, ctx)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))?;
+    serde_json::to_value(output).map_err(|e| CallError::Core(redact_core_error(Box::new(e))))
+}
+
+/// Checked JSON entry point with an explicit `Context`.
+pub async fn call_checked_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError> {
+    invoke_async_with_context(core::default, input, ctx).await
+}
+
+/// Checked JSON entry point separating input deserialization errors from Core errors.
+pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    call_checked_with_context(input, &ctx).await
+}
+
+/// Uniform JSON entry point with an explicit `Context`.
+pub async fn call_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    call_checked_with_context(input, ctx).await.map_err(|e| match e {
+        CallError::InvalidInput(err) => Box::new(err) as Box<dyn std::error::Error>,
+        CallError::Core(err) => err,
+    })
+}
+
+/// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.
+/// Works identically whether `core::default` takes typed serde structs or `serde_json::Value`.
+pub async fn call(
+    input: serde_json::Value,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let ctx = Context::new();
+    call_with_context(input, &ctx).await
+}
+{%- else %}
+
+trait InvokeCoreSync<M, I, O, E> {
+    fn invoke_core(self, input: I, ctx: &Context) -> Result<O, E>;
+}
+
+impl<I, O, E, F> InvokeCoreSync<CoreArity1, I, O, E> for F
+where
+    F: FnOnce(I) -> Result<O, E>,
+{
+    fn invoke_core(self, input: I, _ctx: &Context) -> Result<O, E> {
+        self(input)
+    }
+}
+
+impl<I, O, E, F> InvokeCoreSync<CoreArity2, I, O, E> for F
+where
+    F: FnOnce(I, &Context) -> Result<O, E>,
+{
+    fn invoke_core(self, input: I, ctx: &Context) -> Result<O, E> {
+        self(input, ctx)
+    }
+}
+
+fn invoke_with_context<M, I, O, E, F>(
+    f: F,
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError>
+where
+    I: serde::de::DeserializeOwned,
+    O: serde::Serialize,
+    E: Into<Box<dyn std::error::Error>>,
+    F: InvokeCoreSync<M, I, O, E>,
+{
+    let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
+    let output: O = f
+        .invoke_core(typed_input, ctx)
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))?;
+    serde_json::to_value(output).map_err(|e| CallError::Core(redact_core_error(Box::new(e))))
+}
+
+/// Checked JSON entry point with an explicit `Context`.
+pub fn call_checked_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError> {
+    invoke_with_context(core::default, input, ctx)
+}
+
+/// Checked JSON entry point separating input deserialization errors from Core errors.
+pub fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    call_checked_with_context(input, &ctx)
+}
+
+/// Uniform JSON entry point with an explicit `Context`.
+pub fn call_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    call_checked_with_context(input, ctx).map_err(|e| match e {
+        CallError::InvalidInput(err) => Box::new(err) as Box<dyn std::error::Error>,
+        CallError::Core(err) => err,
+    })
+}
+
+/// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.
+/// Works identically whether `core::default` takes typed serde structs or `serde_json::Value`.
+pub fn call(
+    input: serde_json::Value,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let ctx = Context::new();
+    call_with_context(input, &ctx)
+}
+{%- endif %}
+{%- else %}
 
 {% if atom.doc.features.rust.isAsync %}
 async fn invoke_async<I, O, E, Fut, F>(
@@ -134,3 +746,4 @@ pub fn call(
     })
 }
 {% endif %}
+{%- endif %}

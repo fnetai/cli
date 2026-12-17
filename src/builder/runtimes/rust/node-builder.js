@@ -52,7 +52,7 @@ function rustCoreSignatureHint(coreFilePath) {
   if (!match) {
     return (
       `Hint: Rust Core (${coreFilePath}) must expose a top-level \`pub fn default(input: I) -> Result<O, E>\` ` +
-      `(or \`pub async fn default(input: I) -> Result<O, E>\`), where \`I: DeserializeOwned\` and \`O: Serialize\`.`
+      `(or \`pub async fn default(input: I) -> Result<O, E>\`, with optional second \`ctx: &crate::Context\` when \`secrets:\` is declared), where \`I: DeserializeOwned\` and \`O: Serialize\`.`
     );
   }
 

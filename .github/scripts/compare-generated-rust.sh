@@ -23,14 +23,21 @@ mkdir -p "$WORK/a" "$WORK/b"
 (cd "$PR/fnode-reference" && tar cf - --exclude='.workspace' .) | (cd "$WORK/a" && tar xf -)
 (cd "$PR/fnode-reference" && tar cf - --exclude='.workspace' .) | (cd "$WORK/b" && tar xf -)
 
+base_tags=$(grep -oE '^t::rust-[a-z0-9-]+::' "$BASE/fnode-reference/fnode.yml" | sed -E 's/^t::(rust-[a-z0-9-]+)::/\1/' | sort -u)
 tags=$(grep -oE '^t::rust-[a-z0-9-]+::' "$WORK/b/fnode.yml" | sed -E 's/^t::(rust-[a-z0-9-]+)::/\1/' | sort -u)
-n=0; exits=""; : > "$WORK/files"; : > "$WORK/lines"
+n=0; exits=""; new_pass=""; : > "$WORK/files"; : > "$WORK/lines"
 for t in $tags; do
   n=$((n+1))
   rm -rf "$WORK/a/.workspace" "$WORK/b/.workspace"
   (cd "$WORK/a" && bun "$BASE/src/fnode-cli/index.js" build --ftag "$t" --mode file >/dev/null 2>&1); ea=$?
   (cd "$WORK/b" && bun "$PR/src/fnode-cli/index.js" build --ftag "$t" --mode file >/dev/null 2>&1); eb=$?
-  [ "$ea" = "$eb" ] || exits="$exits $t($ea/$eb)"
+  if [ "$ea" != "$eb" ]; then
+    if [ "$eb" = "0" ] && ! printf '%s\n' "$base_tags" | grep -qx "$t"; then
+      new_pass="$new_pass $t($ea/$eb)"
+    else
+      exits="$exits $t($ea/$eb)"
+    fi
+  fi
   for part in Cargo.toml src package.json fnode.yml README.md .gitignore; do
     [ -e "$WORK/a/.workspace/$part" ] || [ -e "$WORK/b/.workspace/$part" ] || continue
     diff -r "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$t: #" >> "$WORK/lines"
@@ -47,6 +54,7 @@ if [ -s "$WORK/files" ]; then
 else
   echo; echo "No generated file differs."
 fi
+[ -z "$new_pass" ] || { echo; echo "New PR tag(s) now building (base/pr):$new_pass"; }
 [ -z "$exits" ] || { echo; echo "A build ended otherwise in the two (base/pr):$exits"; }
 if [ "$STRICT" = "1" ]; then
   [ -z "$exits" ] && [ ! -s "$WORK/files" ]

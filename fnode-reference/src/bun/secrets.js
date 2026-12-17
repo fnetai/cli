@@ -1,4 +1,4 @@
 export default async ({ name = 'world' } = {}, context) => {
-  const s = context?.secret ? context.secret('api_key') : null;
-  return { name, hasSecret: Boolean(s) };
+  const value = await context.secret('api_key');
+  return { name, hasSecret: Boolean(value), tail: value.slice(-4) };
 };
