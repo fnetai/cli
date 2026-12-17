@@ -35,6 +35,8 @@ queries:
   - "fnode cargo"
   - "features.runtime.type: rust"
   - "features.runtime.profile"
+  - "features.cli.http.enabled"
+  - "--cli-mode http Rust"
   - "features.runtime.async"
   - "features.runtime.validate_input"
   - "validate_input"
@@ -202,6 +204,28 @@ printf '{"name":"Ada"}\n{"name":"Grace"}\n' | fnode cli --cli-mode pipeline
 printf '{\n  "name": "Full"\n}\n' | fnode cli --cli-mode pipeline --pipeline-mode full
 printf 'hello\n' | fnode cli --cli-mode pipeline --pipeline-format text
 ```
+
+### HTTP server mode (`--cli-mode http`)
+
+Enable HTTP mode in `fnode.yml` with `features.cli.http.enabled: true` (HTTP crates — `tokio`, `hyper`, `hyper-util`, `http-body-util` — are only added to `.workspace/Cargo.toml` when enabled, keeping existing projects unchanged):
+
+```yaml
+name: quote-node
+features:
+  s::runtime.type: rust
+  cli:
+    port: 3000
+    host: 127.0.0.1
+    http:
+      enabled: true
+      # path: custom  # optional; defaults to /<project-name>
+```
+
+- Serves `POST /<name>` (or `/<cli.http.path>`, exact URL match) with JSON request body and compact JSON `200` response; does not run `input:` JSON Schema validation on the HTTP body (matching Bun).
+- Sets CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`) on every response.
+- Dispatch order matches Bun: `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed"}`; wrong path (including query string) → `404` `{"error":"Not found"}`; invalid JSON, empty body, or Core error → `500` `{"error":"<message>"}`.
+- Port/host precedence matches Bun: `--cli-port`/`--cli_port` & `--cli-host`/`--cli_host` > `<BIN>_PORT`/`<BIN>_HOST` (when `cli.port` or `cli.host` is declared in `fnode.yml`) > `cli.port`/`cli.host` > `3000` / `0.0.0.0`. Supports `--cli-port 0` (binds an ephemeral port and prints the bound port in `HTTP server started on port <port>`).
+- Supports concurrent requests (parallel for both sync and async Cores), HTTP/1.1 keep-alive, and clean `SIGINT`/`SIGTERM` shutdown exiting with `130`/`143` (matching Bun's signal exit codes).
 
 ## Profiles, `fnode cargo`, and `fnode install`
 

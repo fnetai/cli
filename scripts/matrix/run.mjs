@@ -422,6 +422,19 @@ export const PROBES = {
     await withCliServer(['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
       probeUrl: `http://127.0.0.1:${port}/fnode-reference`,
       testFn: async () => {
+        const respOpt = await fetch(`http://127.0.0.1:${port}/fnode-reference`, { method: 'OPTIONS' });
+        assert(respOpt.status === 200 && respOpt.headers.get('access-control-allow-origin') === '*', `OPTIONS ${respOpt.status}`);
+
+        const respGet = await fetch(`http://127.0.0.1:${port}/wrong`, { method: 'GET' });
+        assert(respGet.status === 405, `expected GET 405 before 404, got ${respGet.status}`);
+
+        const resp404 = await fetch(`http://127.0.0.1:${port}/wrong`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: 'HttpAda' }),
+        });
+        assert(resp404.status === 404, `expected POST /wrong 404, got ${resp404.status}`);
+
         const resp = await fetch(`http://127.0.0.1:${port}/fnode-reference`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -429,6 +442,23 @@ export const PROBES = {
         });
         const body = await resp.text();
         assert(resp.status === 200 && JSON.parse(body).name === 'HttpAda', `HTTP ${resp.status}: ${body}`);
+        assert(resp.headers.get('access-control-allow-origin') === '*', 'missing CORS header on 200');
+
+        const respErr = await fetch(`http://127.0.0.1:${port}/fnode-reference`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: 'HttpAda', fail: true }),
+        });
+        const errBody = await respErr.text();
+        assert(respErr.status === 500 && JSON.parse(errBody).error?.includes('The counter has no matcha'), `HTTP err ${respErr.status}: ${errBody}`);
+
+        const respBad = await fetch(`http://127.0.0.1:${port}/fnode-reference`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{not-json',
+        });
+        const badBody = await respBad.text();
+        assert(respBad.status === 500 && typeof JSON.parse(badBody).error === 'string', `HTTP bad JSON ${respBad.status}: ${badBody}`);
       },
     });
   },

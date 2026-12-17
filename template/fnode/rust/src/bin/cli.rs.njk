@@ -459,7 +459,13 @@ fn print_help() {
 {% endfor %}    println!();
 {%- endif %}
     println!("Options:");
+{%- if atom.doc.features.rust.httpEnabled %}
+    println!("  --cli-mode <mode>           Execution mode: default (default), http, or pipeline");
+    println!("  --cli-port <port>           HTTP server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
+    println!("  --cli-host <host>           HTTP server bind host (default: {{ atom.doc.features.rust.cliHost or '0.0.0.0' }})");
+{%- else %}
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
+{%- endif %}
     println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
     println!("  --pipeline-format <format>  Pipeline format: json (default) or text");
     println!("  --json <json>               Pass raw JSON object as input");
@@ -642,10 +648,84 @@ struct CliOptions {
     cli_mode: String,
     pipeline_mode: String,
     pipeline_format: String,
+{%- if atom.doc.features.rust.httpEnabled %}
+    cli_port: u16,
+    cli_host: String,
+{%- endif %}
     input: Value,
     raw_fallback_input: Option<Value>,
     stdout_format: String,
 }
+{%- if atom.doc.features.rust.httpEnabled %}
+
+const HTTP_PATH: &str = {{ atom.doc.features.rust.httpPath | dump | safe }};
+
+fn extract_raw_opt(
+    raw_map: &Map<String, Value>,
+    hyphen_key: &str,
+    underscore_key: &str,
+) -> Result<Option<String>, String> {
+    for key in [hyphen_key, underscore_key] {
+        if let Some(val) = raw_map.get(key) {
+            return match val {
+                Value::String(s) if !s.is_empty() => Ok(Some(s.clone())),
+                Value::String(_) => Ok(None),
+                Value::Array(arr) => match arr.last() {
+                    Some(Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
+                    Some(Value::String(_)) | None => Ok(None),
+                    Some(other) => Ok(Some(other.to_string())),
+                },
+                Value::Bool(true) => Err(format!("Missing value for --{key}")),
+                other => Ok(Some(other.to_string())),
+            };
+        }
+    }
+    Ok(None)
+}
+
+fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, String), String> {
+    let cli_port_opt = extract_raw_opt(raw_map, "cli-port", "cli_port")?;
+    let port: u16 = if let Some(raw_port) = cli_port_opt {
+        raw_port
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| format!("Invalid value for --cli-port: {raw_port}"))?
+    } else {
+{%- if atom.doc.features.rust.cliServes %}
+        if let Ok(env_port) = std::env::var({{ atom.doc.features.rust.cliServes.port_env | dump | safe }}) {
+            let trimmed = env_port.trim();
+            if !trimmed.is_empty() {
+                trimmed
+                    .parse::<u16>()
+                    .map_err(|_| format!("Invalid port in {{ atom.doc.features.rust.cliServes.port_env }}: {env_port}"))?
+            } else {
+                {{ atom.doc.features.rust.cliPort or 3000 }}u16
+            }
+        } else {
+            {{ atom.doc.features.rust.cliPort or 3000 }}u16
+        }
+{%- else %}
+        {{ atom.doc.features.rust.cliPort or 3000 }}u16
+{%- endif %}
+    };
+
+    let cli_host_opt = extract_raw_opt(raw_map, "cli-host", "cli_host")?;
+    let host: String = if let Some(raw_host) = cli_host_opt {
+        raw_host
+    } else {
+{%- if atom.doc.features.rust.cliServes %}
+        match std::env::var({{ atom.doc.features.rust.cliServes.host_env | dump | safe }}) {
+            Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
+            _ => String::from({{ (atom.doc.features.rust.cliHost or '0.0.0.0') | dump | safe }}),
+        }
+{%- else %}
+        String::from({{ (atom.doc.features.rust.cliHost or '0.0.0.0') | dump | safe }})
+{%- endif %}
+    };
+
+    Ok((port, host))
+}
+{%- endif %}
 
 fn extract_pipeline_opt(
     raw_map: &Map<String, Value>,
@@ -710,6 +790,22 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             i += 1;
             continue;
         }
+{%- if atom.doc.features.rust.httpEnabled %}
+        if arg == "--cli_mode" {
+            i += 1;
+            if i >= args.len() {
+                return Err("Missing value for --cli_mode".to_string());
+            }
+            cli_mode = args[i].clone();
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--cli_mode=") {
+            cli_mode = val.to_string();
+            i += 1;
+            continue;
+        }
+{%- endif %}
         if arg == "--stdout-format" {
             i += 1;
             if i >= args.len() {
@@ -809,6 +905,14 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     } else {
         (String::from("lines"), String::from("json"))
     };
+{%- if atom.doc.features.rust.httpEnabled %}
+
+    let (cli_port, cli_host) = if cli_mode == "http" {
+        extract_http_bind_opts(&raw_flag_map)?
+    } else {
+        (3000u16, String::from("0.0.0.0"))
+    };
+{%- endif %}
 
     let input = merge_into(&json_override, flag_map, cli_mode == "default");
     let raw_fallback_input = if has_untyped_coercion {
@@ -821,6 +925,10 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         cli_mode,
         pipeline_mode,
         pipeline_format,
+{%- if atom.doc.features.rust.httpEnabled %}
+        cli_port,
+        cli_host,
+{%- endif %}
         input,
         raw_fallback_input,
         stdout_format,
@@ -891,6 +999,166 @@ fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &s
         },
     }
 }
+{%- if atom.doc.features.rust.httpEnabled %}
+
+fn cors_http_response(
+    status: hyper::StatusCode,
+    content_type: Option<&'static str>,
+    body: String,
+) -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
+    let mut builder = hyper::Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        .header("Access-Control-Allow-Headers", "Content-Type");
+    if let Some(ct) = content_type {
+        builder = builder.header("Content-Type", ct);
+    }
+    builder
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(body)))
+        .expect("valid HTTP response")
+}
+
+async fn handle_http_request(
+    req: hyper::Request<hyper::body::Incoming>,
+) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible> {
+    use http_body_util::BodyExt;
+
+    if req.method() == hyper::Method::OPTIONS {
+        return Ok(cors_http_response(hyper::StatusCode::OK, None, String::new()));
+    }
+    if req.method() != hyper::Method::POST {
+        return Ok(cors_http_response(
+            hyper::StatusCode::METHOD_NOT_ALLOWED,
+            Some("application/json"),
+            r#"{"error":"Method not allowed"}"#.to_string(),
+        ));
+    }
+    let req_url = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or_else(|| req.uri().path());
+    if req_url != HTTP_PATH {
+        return Ok(cors_http_response(
+            hyper::StatusCode::NOT_FOUND,
+            Some("application/json"),
+            r#"{"error":"Not found"}"#.to_string(),
+        ));
+    }
+
+    let body_bytes = match req.into_body().collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(e) => {
+            return Ok(cors_http_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            ));
+        }
+    };
+    let body_str = String::from_utf8_lossy(&body_bytes);
+    let parsed: Value = match serde_json::from_str(body_str.as_ref()) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(cors_http_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            ));
+        }
+    };
+
+{% if atom.doc.features.rust.isAsync %}    let call_res = {{ atom.doc.features.rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string());
+{% else %}    let call_res = match tokio::task::spawn_blocking(move || {{ atom.doc.features.rust.libIdent }}::call(parsed).map_err(|e| e.to_string())).await {
+        Ok(res) => res,
+        Err(e) => Err(e.to_string()),
+    };
+{% endif %}
+    match call_res {
+        Ok(result) => match serde_json::to_string(&result) {
+            Ok(json_body) => Ok(cors_http_response(
+                hyper::StatusCode::OK,
+                Some("application/json"),
+                json_body,
+            )),
+            Err(e) => Ok(cors_http_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            )),
+        },
+        Err(msg) => Ok(cors_http_response(
+            hyper::StatusCode::INTERNAL_SERVER_ERROR,
+            Some("application/json"),
+            serde_json::json!({ "error": msg }).to_string(),
+        )),
+    }
+}
+
+async fn wait_for_shutdown_signal() -> i32 {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = signal(SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => 130,
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => 143,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+        130
+    }
+}
+
+async fn run_http_server(host: &str, port: u16) -> i32 {
+    let listener = match tokio::net::TcpListener::bind((host, port)).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("Error: Failed to bind HTTP server on {host}:{port}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    write_stdout_line(&format!("HTTP server started on port {bound_port}"));
+
+    let shutdown = wait_for_shutdown_signal();
+    tokio::pin!(shutdown);
+
+    loop {
+        tokio::select! {
+            exit_code = &mut shutdown => {
+                drop(listener);
+                return exit_code;
+            }
+            accepted = listener.accept() => {
+                match accepted {
+                    Ok((stream, _)) => {
+                        tokio::spawn(async move {
+                            let io = hyper_util::rt::TokioIo::new(stream);
+                            let _ = hyper::server::conn::http1::Builder::new()
+                                .keep_alive(true)
+                                .serve_connection(io, hyper::service::service_fn(handle_http_request))
+                                .await;
+                        });
+                    }
+                    Err(e) => {
+                        eprintln!("Error accepting HTTP connection: {e}");
+                    }
+                }
+            }
+        }
+    }
+}
+{%- endif %}
 
 {% if atom.doc.features.rust.isAsync %}
 async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<Value, CallError> {
@@ -1031,9 +1299,19 @@ async fn main() {
                 std::process::exit(1);
             }
         },
+{%- if atom.doc.features.rust.httpEnabled %}
+        "http" => {
+            let code = run_http_server(&opts.cli_host, opts.cli_port).await;
+            std::process::exit(code);
+        }
+{%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
+{%- if atom.doc.features.rust.httpEnabled %}
+            eprintln!("Available modes: default, http, pipeline");
+{%- else %}
             eprintln!("Available modes: default, pipeline");
+{%- endif %}
             std::process::exit(1);
         }
     }
@@ -1176,9 +1454,26 @@ fn main() {
                 std::process::exit(1);
             }
         },
+{%- if atom.doc.features.rust.httpEnabled %}
+        "http" => {
+            let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!("Error: Failed to start async runtime for HTTP server: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let code = rt.block_on(run_http_server(&opts.cli_host, opts.cli_port));
+            std::process::exit(code);
+        }
+{%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
+{%- if atom.doc.features.rust.httpEnabled %}
+            eprintln!("Available modes: default, http, pipeline");
+{%- else %}
             eprintln!("Available modes: default, pipeline");
+{%- endif %}
             std::process::exit(1);
         }
     }

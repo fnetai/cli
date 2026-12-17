@@ -228,7 +228,7 @@ features:
     probe: http
     cells:
       bun:    { status: yes, level: run, note: "Serves POST /<name> returning 200 JSON" }
-      rust:   { status: no, level: run, note: "Unknown CLI mode: http (only default, pipeline exist)" }
+      rust:   { status: yes, level: run, note: "Serves POST /<name> (or cli.http.path) returning 200 JSON, CORS, 405/404/500, --cli-port/--cli-host & cli.port/cli.host env" }
       python: { status: no, level: run, note: "No HTTP server mode" }
       node:   { status: yes, level: file, note: "Generated CLI includes HTTP server mode" }
 

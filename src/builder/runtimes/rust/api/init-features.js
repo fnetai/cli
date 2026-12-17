@@ -395,6 +395,33 @@ export default async function initFeaturesRust(apiContext) {
   const binName = features.cli.bin || crateName;
   features.cli.bin = binName;
 
+  // Normalize cli.port / cli.host / cli.serves identically to Bun (src/builder/api/init-features/index.js).
+  if (features.cli.port === null) delete features.cli.port;
+  if (features.cli.host === null) delete features.cli.host;
+  if (features.cli.port !== undefined) {
+    const written = features.cli.port;
+    const port = typeof written === 'number' || (typeof written === 'string' && /^\s*\d+\s*$/.test(written)) ? Number(written) : NaN;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error(`cli.port must be a port number (1-65535), not ${JSON.stringify(written)}.`);
+    }
+    features.cli.port = port;
+  }
+  if (features.cli.host !== undefined) {
+    if (typeof features.cli.host !== 'string' || !features.cli.host.trim()) {
+      throw new Error(`cli.host must be an address to listen on, such as 127.0.0.1, not ${JSON.stringify(features.cli.host)}.`);
+    }
+    features.cli.host = features.cli.host.trim();
+  }
+  if (features.cli.port !== undefined || features.cli.host !== undefined) {
+    let base = String(binName).replace(/^@[^/]+\//, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'PROGRAM';
+    if (/^[0-9]/.test(base)) base = `_${base}`;
+    features.cli.serves = { port_env: `${base}_PORT`, host_env: `${base}_HOST` };
+  }
+
+  const httpEnabled = features.cli?.http?.enabled === true;
+  const rawHttpPath = String(features.cli?.http?.path || atom.doc.name || crateName).replace(/^\/+/, '');
+  const httpPath = `/${rawHttpPath}`;
+
   const edition = String(features.runtime.edition || '2021');
   const profile = context.dev ? 'debug' : (features.runtime.profile || 'release');
 
@@ -423,6 +450,10 @@ export default async function initFeaturesRust(apiContext) {
     isAsync,
     inputSchemaFields,
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
-    ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {})
+    ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
+    ...(httpEnabled ? { httpEnabled: true, httpPath } : {}),
+    ...(features.cli.serves ? { cliServes: features.cli.serves } : {}),
+    ...(features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
+    ...(features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
   };
 }
