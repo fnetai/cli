@@ -136,7 +136,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Ajv 2020-12 standalone + ajv-formats full (verified on mx-bun-core: required, minimum, $ref, email, date, uri; pipeline validation is partial/later)" }
       rust:   { status: yes, level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; ON in fnode create, opt-in via features.runtime.validate_input: true" }
-      python: { status: no, level: run, note: "No input schema validation" }
+      python: { status: yes, level: run, note: "jsonschema==4.26.0 (draft 2020-12/7, $ref, 26 ajv-formats full) + defaults pass; ON in fnode create, opt-in via features.runtime.validate_input: true" }
       node:   { status: yes, level: file, note: "Generates Ajv src/default/validate_input.js" }
 
   - id: output-schema
@@ -166,7 +166,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (Ajv-validated); skipped if no input/params or json is declared" }
       rust:   { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (warns on stderr when non-object is dropped)" }
-      python: { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (skipped when Core/schema declares json; warns on stderr when non-object is ignored)" }
+      python: { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (skipped when Core/schema declares json; refuses non-object JSON matching Bun)" }
       node:   { status: no, level: file, note: "Not present in generated CLI" }
 
   - id: cli-help-version
@@ -199,7 +199,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Processes NDJSON lines from stdin and writes JSON lines (no per-line schema validation/defaults yet; #269)" }
       rust:   { status: yes, level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults when validate_input: true), reports failed lines on stderr and continues" }
-      python: { status: no, level: run, note: "No pipeline mode; --cli-mode leaks into **kwargs" }
+      python: { status: yes, level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults when validate_input: true), reports failed lines on stderr and continues" }
       node:   { status: yes, level: file, note: "Generated CLI includes pipeline lines mode" }
 
   - id: cli-mode-pipeline-full
@@ -209,7 +209,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (no schema validation/defaults yet; #269)" }
       rust:   { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults when validate_input: true)" }
-      python: { status: no, level: run, note: "No pipeline mode" }
+      python: { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults when validate_input: true)" }
       node:   { status: yes, level: file, note: "Generated CLI includes --pipeline-mode full" }
 
   - id: cli-mode-pipeline-text
@@ -219,7 +219,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Reads plain text lines from stdin as { data }" }
       rust:   { status: yes, level: run, note: "Reads plain text from stdin as { data } (--pipeline-format text; skips schema validation and defaults)" }
-      python: { status: no, level: run, note: "No pipeline mode" }
+      python: { status: yes, level: run, note: "Reads plain text from stdin as { data } (--pipeline-format text; skips schema validation and defaults)" }
       node:   { status: yes, level: file, note: "Generated CLI includes --pipeline-format text" }
 
   - id: cli-mode-http

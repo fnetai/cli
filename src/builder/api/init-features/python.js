@@ -4,6 +4,8 @@ import {
   extractInputSchemaHelpLines,
 } from '../../common/input-schema.js';
 
+export const PYTHON_JSONSCHEMA_VERSION = '4.26.0';
+
 /**
  * Compute Python CLI metadata from `atom.doc` without mutating `atom.doc.features`,
  * so `.workspace/fnode.yml` stays byte-identical on existing Python projects.
@@ -14,7 +16,9 @@ export function computePythonCliMeta(doc = {}) {
     ? doc.input
     : null;
   const typedFlags = runtime.typed_flags === true;
-  const inputSchemaFields = (typedFlags && inputSchema)
+  const validateInput = runtime.validate_input === true && Boolean(inputSchema);
+  const pipelineEnabled = doc.features?.cli?.pipeline?.enabled === true;
+  const inputSchemaFields = ((typedFlags || validateInput) && inputSchema)
     ? extractInputSchemaFields(inputSchema, { resolveRefs: true })
     : [];
   const inputSchemaHelpLines = inputSchema
@@ -25,13 +29,20 @@ export function computePythonCliMeta(doc = {}) {
     typeof inputSchema.properties === 'object' &&
     Object.hasOwn(inputSchema.properties, 'json')
   );
+  const requiredPackages = validateInput
+    ? [{ package: 'jsonschema', version: PYTHON_JSONSCHEMA_VERSION }]
+    : [];
 
   return {
     typedFlags,
+    validateInput,
+    pipelineEnabled,
     hasInputSchema: Boolean(inputSchema),
+    inputSchemaJson: validateInput ? JSON.stringify(inputSchema) : null,
     inputSchemaFields,
     inputSchemaHelpLines,
     inputHasJsonProp,
+    requiredPackages,
   };
 }
 

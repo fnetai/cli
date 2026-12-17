@@ -49,6 +49,20 @@ t::python-05::input:
         id:
           type: integer
           description: "User id"
+t::python-validate::s::features.runtime.type: python
+t::python-validate::s::features.runtime.typed_flags: true
+t::python-validate::s::features.runtime.validate_input: true
+t::python-validate::entry: ./src/python/matrix.py
+t::python-validate::input:
+  type: object
+  required: [name]
+  properties:
+    name: { type: string }
+    count: { type: integer, minimum: 1, default: 1 }
+t::python-pipeline::s::features.runtime.type: python
+t::python-pipeline::s::features.runtime.typed_flags: true
+t::python-pipeline::s::features.cli.pipeline.enabled: true
+t::python-pipeline::entry: ./src/python/matrix.py
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
@@ -242,6 +256,7 @@ t::mx-rust-secrets::secrets:
 
 t::mx-py-core::s::features.runtime.type: python
 t::mx-py-core::s::features.runtime.typed_flags: true
+t::mx-py-core::s::features.runtime.validate_input: true
 t::mx-py-core::entry: ./src/python/matrix.py
 t::mx-py-core::input:
   type: object

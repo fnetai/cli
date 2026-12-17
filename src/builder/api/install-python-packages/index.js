@@ -2,6 +2,7 @@ import path from 'node:path';
 import fnetAutoCondaEnv from '@fnet/auto-conda-env';
 import fnetRender from '@fnet/render-templates-dir';
 import { mergePythonDependencies } from '../../common/python-requirements.js';
+import { computePythonCliMeta } from '../init-features/python.js';
 
 export default async function installPythonPackages(args) {
 
@@ -33,9 +34,13 @@ export default async function installPythonPackages(args) {
 
   // console.log(detectedDependencies);
 
+  const pythonCli = atom.pythonCli || computePythonCliMeta(atom.doc);
+  const featureDeps = pythonCli.requiredPackages || [];
+
   const { condaPackages, setupDependencies } = mergePythonDependencies(
     atom.doc.dependencies,
-    detectedDependencies
+    detectedDependencies,
+    featureDeps
   );
 
   // project workspace

@@ -4,7 +4,8 @@ import path from 'node:path';
 import fnetConfig from '@fnet/config';
 import fnetDeploy from './deployer.js';
 import semver from 'semver';
-import { normalizePythonDependencies } from '../../common/python-requirements.js';
+import { mergePythonDependencies } from '../../common/python-requirements.js';
+import { computePythonCliMeta } from '../../api/init-features/python.js';
 
 function nonEmptyString(val) {
   return typeof val === 'string' && val.trim() ? val.trim() : null;
@@ -198,7 +199,13 @@ export default async function deployToPypi({
   const nextVersion = semver.inc(target.version || "0.1.0", "patch");
   const params = structuredClone(target.params || {});
   params.version = nextVersion;
-  params.dependencies = normalizePythonDependencies(structuredClone(dependencies || []));
+  const pythonCli = atom?.pythonCli || computePythonCliMeta(atom?.doc);
+  const { setupDependencies } = mergePythonDependencies(
+    structuredClone(dependencies || []),
+    [],
+    pythonCli.requiredPackages || []
+  );
+  params.dependencies = setupDependencies;
 
   const args = {
     atom,

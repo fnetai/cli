@@ -446,6 +446,8 @@ designed again, as templates and agents together; until then the older ones stay
   `ENV <BIN>_HOST=0.0.0.0` so a server inside the container is reachable from outside without
   injecting CLI flags into default-mode runs; projects without `cli.host` keep their generated
   `Dockerfile` unchanged (Flownet 2.0 flips the built-in default to loopback).
+
+> **fnetai naming convention:** `fnetai`'s own repositories use one consistent package name shape across every registry — `@fnet/<name>` on npm, `fnet-<name>` on PyPI (matching the existing `fnet-*` packages such as `fnet-shell-flow`, `fnet-yaml`, `fnet-args`), and `fnet-<name>` on crates.io — by setting `params.name: fnet-<name>` explicitly in their `crates` and `pypi` targets. The CLI default stays unprefixed so other users publish under their own names.
 - **`type: rust-warp`** (deprecated alias **`type: rust`**) is a **legacy JS web-app wrapper**
   that embeds a JavaScript app bundle (`dist/app/esm`) inside a Rust `warp` static-file HTTP
   server. It is **unrelated** to the Rust `fnode` runtime (`features.runtime.type: rust`) and
