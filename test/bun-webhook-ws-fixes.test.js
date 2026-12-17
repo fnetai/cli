@@ -147,5 +147,57 @@ features:
     } finally {
       await wsDefault.stop();
     }
+
+    // 4. Security: --webhook-secret 0 must still verify (not disable verification), numeric/repeated secrets coerce to string (last wins), bare flag exits 1
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.WEBHOOK_SECRET;
+
+    const bareRes = spawnSync(
+      process.execPath,
+      [cli, '--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1', '--webhook-secret'],
+      { env: cleanEnv, encoding: 'utf8', timeout: 10_000 }
+    );
+    expect(bareRes.status).toBe(1);
+    expect(bareRes.stderr).toContain('Missing value for --webhook-secret');
+
+    const whZero = await startServer(
+      cli,
+      ['--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1', '--webhook-secret', '0'],
+      /Webhook server started on port (\d+)/,
+      { env: cleanEnv }
+    );
+    try {
+      const body = JSON.stringify({ zero: true });
+      const rMissing = await fetch(`http://127.0.0.1:${whZero.port}/webhook`, { method: 'POST', body });
+      expect(rMissing.status).toBe(401);
+      const sig0 = 'sha256=' + crypto.createHmac('sha256', '0').update(body).digest('hex');
+      const rOk = await fetch(`http://127.0.0.1:${whZero.port}/webhook`, {
+        method: 'POST',
+        headers: { 'x-hub-signature-256': sig0 },
+        body,
+      });
+      expect(rOk.status).toBe(200);
+      expect(await rOk.json()).toEqual({ ok: true, got: { zero: true } });
+    } finally {
+      await whZero.stop();
+    }
+
+    const whNumRepeat = await startServer(
+      cli,
+      ['--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1', '--webhook-secret', '123', '--webhook-secret', '456'],
+      /Webhook server started on port (\d+)/,
+      { env: cleanEnv }
+    );
+    try {
+      const body = JSON.stringify({ rep: true });
+      const sigFirst = 'sha256=' + crypto.createHmac('sha256', '123').update(body).digest('hex');
+      const sigLast = 'sha256=' + crypto.createHmac('sha256', '456').update(body).digest('hex');
+      expect((await fetch(`http://127.0.0.1:${whNumRepeat.port}/webhook`, { method: 'POST', headers: { 'x-hub-signature-256': sigFirst }, body })).status).toBe(401);
+      const rOk = await fetch(`http://127.0.0.1:${whNumRepeat.port}/webhook`, { method: 'POST', headers: { 'x-hub-signature-256': sigLast }, body });
+      expect(rOk.status).toBe(200);
+      expect(await rOk.json()).toEqual({ ok: true, got: { rep: true } });
+    } finally {
+      await whNumRepeat.stop();
+    }
   }, 120_000);
 });
