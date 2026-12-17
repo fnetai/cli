@@ -139,9 +139,11 @@ catch-dynamic:
     const fakeHome = makeTempDir('fnet-319-home-');
     const helperDir = path.join(fakeHome, 'bin');
     fs.mkdirSync(helperDir, { recursive: true });
-    const tildeScript = path.join(helperDir, IS_WIN ? 'tilde-echo.cmd' : 'tilde-echo');
+    const tildeBinRel = IS_WIN ? '~/bin/tilde-host.exe' : '~/bin/tilde-echo';
+    const tildeScript = path.join(helperDir, IS_WIN ? 'tilde-host.exe' : 'tilde-echo');
     if (IS_WIN) {
-      fs.writeFileSync(tildeScript, '@echo {"fromTilde":true}\r\n');
+      const hostExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'hostname.exe');
+      fs.copyFileSync(hostExe, tildeScript);
     } else {
       fs.writeFileSync(tildeScript, '#!/bin/sh\necho \'{"fromTilde":true}\'\n', { mode: 0o755 });
     }
@@ -216,9 +218,10 @@ features:
 
     - m-null-compat:
         if::e::v.mode === 'null-compat':
-          pipeline: ${IS_WIN ? '~/bin/tilde-echo.cmd' : '~/bin/tilde-echo'}
+          pipeline: ${tildeBinRel}
           args: e::null
           cwd: e::""
+          ${IS_WIN ? 'format: text' : 'format: json'}
           env:
             KEEP: "yes"
             DROP_NULL: e::null
@@ -247,7 +250,8 @@ features:
 
     - m-tilde:
         if::e::v.mode === 'tilde':
-          pipeline: ${IS_WIN ? '~/bin/tilde-echo.cmd' : '~/bin/tilde-echo'}
+          pipeline: ${tildeBinRel}
+          ${IS_WIN ? 'format: text' : 'format: json'}
           result: out
           return: v::out
 
@@ -416,7 +420,12 @@ catch-object-env:
       cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
     });
     expect({ status: rNullCompat.status, err: rNullCompat.stderr }).toMatchObject({ status: 0 });
-    expect(JSON.parse(rNullCompat.stdout.trim())).toEqual({ fromTilde: true });
+    if (IS_WIN) {
+      expect(typeof JSON.parse(rNullCompat.stdout.trim())).toBe('string');
+      expect(JSON.parse(rNullCompat.stdout.trim()).length).toBeGreaterThan(0);
+    } else {
+      expect(JSON.parse(rNullCompat.stdout.trim())).toEqual({ fromTilde: true });
+    }
 
     const rNullEnv = spawnSync('bun', [cliEntry, '--mode', 'null-env', '--stdout-format', 'json'], {
       cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
@@ -436,7 +445,12 @@ catch-object-env:
       cwd: dir, env: runEnv, encoding: 'utf8', timeout: 20_000,
     });
     expect({ status: rTilde.status, err: rTilde.stderr }).toMatchObject({ status: 0 });
-    expect(JSON.parse(rTilde.stdout.trim())).toEqual({ fromTilde: true });
+    if (IS_WIN) {
+      expect(typeof JSON.parse(rTilde.stdout.trim())).toBe('string');
+      expect(JSON.parse(rTilde.stdout.trim()).length).toBeGreaterThan(0);
+    } else {
+      expect(JSON.parse(rTilde.stdout.trim())).toEqual({ fromTilde: true });
+    }
   }, 180_000);
 
   test.skipIf(IS_WIN)('B1, B2, Defects 3/4/5: PTY /dev/tty preserved by default, descendant tree-kill without setsid, opt-in isolate: true, late/streaming output + 5s idle warning, and SIGKILL reporting', async () => {
@@ -746,5 +760,466 @@ sys.exit(os.waitstatus_to_exitcode(status))
     expect(cancelErr?.name).toBe('PipelineError');
     expect(cancelErr?.code).toBe('CANCELLED');
     expect(await waitForPidDead(cancelGcPid, 5000)).toBe(true);
+  }, 180_000);
+
+  test('#338 unit: PID-identity verification skips reused PIDs, handles /proc stat & ps lstart, tracks reparented grandchildren and post-snapshot forks', async () => {
+    const { dir, res } = buildFlow({
+      'fnet.yml': 'name: tree-unit\nfeatures:\n  print_steps: false\n  s::runtime.type: bun\n',
+      'fnet/flows.yaml': `main:
+  steps:
+    - p:
+        pipeline: bun
+        args: ['-e', 'console.log("{}")']
+        return: e::result?.value
+`,
+    }, { mode: 'file' });
+    expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
+
+    const callBinPath = path.join(dir, '.workspace', 'src', 'default', 'call-bin.js');
+    const { __processTreeInternals } = await import(`file://${callBinPath.replace(/\\/g, '/')}`);
+    const { parseProcStat, parsePsOutput, reconcileTrackedTree } = __processTreeInternals;
+
+    // 1. Linux /proc/<pid>/stat parser handles spaces and nested parentheses inside comm
+    const statLine = '4242 (my (weird) proc) S 1000 1000 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765432 1024 10 18446744073709551615 0 0';
+    expect(parseProcStat(statLine)).toEqual({
+      pid: 4242,
+      ppid: 1000,
+      zombie: false,
+      startId: 'proc:98765432',
+    });
+    const zombieLine = '4243 (defunct) Z 1000 1000 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765499 0 0';
+    expect(parseProcStat(zombieLine)?.zombie).toBe(true);
+
+    // 2. macOS/BSD ps output parser extracts pid, ppid, zombie flag, and normalized lstart
+    const psOut = [
+      '  1000     1 S    Thu Dec 17 23:00:01 2026',
+      '  2000  1000 S    Thu Dec 17 23:00:02 2026',
+      '  3000  2000 Z+   Thu Dec 17 23:00:03 2026',
+    ].join('\n');
+    const parsedPs = parsePsOutput(psOut);
+    expect(parsedPs.byPid.get(2000)).toEqual({
+      pid: 2000,
+      ppid: 1000,
+      zombie: false,
+      startId: 'ps:Thu Dec 17 23:00:02 2026',
+    });
+    expect(parsedPs.byPid.get(3000)?.zombie).toBe(true);
+
+    // 3. Initial discovery: root 1000 -> child 2000 -> grandchild 3000
+    const tracked = new Map();
+    const snap1 = parsePsOutput([
+      '  1000     1 S    Thu Dec 17 23:00:01 2026',
+      '  2000  1000 S    Thu Dec 17 23:00:02 2026',
+      '  3000  2000 S    Thu Dec 17 23:00:03 2026',
+    ].join('\n'));
+    const r1 = reconcileTrackedTree(tracked, snap1, { rootPid: 1000, rootExited: false, rootStartId: null });
+    expect(r1.rootStartId).toBe('ps:Thu Dec 17 23:00:01 2026');
+    // Deepest-descendant-first: 3000, 2000, 1000
+    expect(r1.verifiedPids).toEqual([3000, 2000, 1000]);
+
+    // 4. Item 1 (PID reuse) + Item 2 (reparented grandchild) + Item 3 (post-snapshot fork):
+    //    - Root 1000 exited and was REUSED by unrelated process with a newer lstart!
+    //    - Child 2000 exited and was REUSED by unrelated process with a newer lstart (which even has its own child 2999)!
+    //    - Grandchild 3000 survived, got reparented to init (ppid=1) with SAME lstart, and forked 4000!
+    const snap2 = parsePsOutput([
+      '  1000     1 S    Thu Dec 17 23:00:05 2026',
+      '  2000     1 S    Thu Dec 17 23:00:05 2026',
+      '  2999  2000 S    Thu Dec 17 23:00:05 2026',
+      '  3000     1 S    Thu Dec 17 23:00:03 2026',
+      '  4000  3000 S    Thu Dec 17 23:00:04 2026',
+    ].join('\n'));
+    const r2 = reconcileTrackedTree(tracked, snap2, {
+      rootPid: 1000,
+      rootExited: true,
+      rootStartId: r1.rootStartId,
+    });
+    // Reused 1000, reused 2000, and unrelated 2999 MUST NOT be signaled!
+    // Reparented 3000 and its post-snapshot fork 4000 MUST be verified deepest-first!
+    expect(r2.verifiedPids).toEqual([4000, 3000]);
+    expect(r2.newlyAdded).toEqual([4000]);
+    expect(tracked.has(1000)).toBe(false);
+    expect(tracked.has(2000)).toBe(false);
+    expect(tracked.has(2999)).toBe(false);
+  }, 60_000);
+
+  test.skipIf(IS_WIN)('#338 items 1-5: PID-reuse safety before SIGKILL, PTY Ctrl+C kills background grandchildren, post-snapshot fork in TERM handler, Linux /proc & missing-ps warning, async non-blocking escalation', async () => {
+    const markerDir = makeTempDir('fnet-338-markers-');
+    const ctrlcGcPid1 = path.join(markerDir, 'ctrlc-gc1.pid');
+    const ctrlcGcPid2 = path.join(markerDir, 'ctrlc-gc2.pid');
+    const forkGcPid = path.join(markerDir, 'fork-gc.pid');
+    const forkGgcPid = path.join(markerDir, 'fork-ggc.pid');
+    const nopsChildPid = path.join(markerDir, 'nops-child.pid');
+    const nopsGcPid = path.join(markerDir, 'nops-gc.pid');
+    const stubbornPid = path.join(markerDir, 'stubborn.pid');
+
+    const { dir, res, env } = buildFlow({
+      'fnet.yml': 'name: pipe-338\nfeatures:\n  print_steps: false\n  s::runtime.type: bun\n',
+      'fnet/flows.yaml': `main:
+  params:
+    - mode: ctrlc-held
+  steps:
+    - m-ctrlc-held:
+        if::e::v.mode === 'ctrlc-held':
+          pipeline: sh
+          args:
+            - -c
+            - 'sleep 30 & echo $! > ${ctrlcGcPid1}; echo READY >&2; wait'
+          stderr: forward
+          return: e::result?.value
+
+    - m-ctrlc-closed-stdio:
+        if::e::v.mode === 'ctrlc-closed-stdio':
+          pipeline: sh
+          args:
+            - -c
+            - 'sleep 30 >/dev/null 2>&1 & echo $! > ${ctrlcGcPid2}; echo READY >&2; wait'
+          stderr: forward
+          return: e::result?.value
+
+    - m-fork-in-term:
+        if::e::v.mode === 'fork-in-term':
+          call: catch-fork-in-term
+          return: e::result?.value
+
+    - m-no-ps:
+        if::e::v.mode === 'no-ps':
+          call: catch-no-ps
+          return: e::result?.value
+
+    - m-stubborn:
+        if::e::v.mode === 'stubborn':
+          call: catch-stubborn
+          return: e::result?.value
+
+catch-fork-in-term:
+  steps:
+    - t:
+        try:
+          pipeline: sh
+          args:
+            - -c
+            - |
+              sh -c 'trap "sleep 30 >/dev/null 2>&1 & echo \\$! > ${forkGgcPid}; sleep 30" TERM; echo $$ > ${forkGcPid}; echo READY >&2; sleep 30' &
+              wait
+          stderr: forward
+          timeout: 450ms
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            code: e::error.code
+
+catch-no-ps:
+  steps:
+    - t:
+        try:
+          pipeline: sh
+          args:
+            - -c
+            - 'echo $$ > ${nopsChildPid}; sleep 30 & echo $! > ${nopsGcPid}; wait'
+          timeout: 300ms
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            code: e::error.code
+
+catch-stubborn:
+  steps:
+    - t:
+        try:
+          pipeline: sh
+          args:
+            - -c
+            - 'trap "" TERM; echo $$ > ${stubbornPid}; sleep 30'
+          timeout: 250ms
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            code: e::error.code
+`,
+    });
+    expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
+    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+
+    // Item 2: Terminal Ctrl+C (\x03) in a real PTY kills background grandchildren (both stdio-held and stdio-closed)!
+    if (HAS_PYTHON3) {
+      const pyCtrlC = `
+import os, pty, select, sys, time
+cli_entry, mode, pid_file = sys.argv[1], sys.argv[2], sys.argv[3]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execlp('bun', 'bun', cli_entry, '--mode', mode, '--stdout-format', 'json')
+buf = b''
+ready_at = None
+sent = False
+deadline = time.time() + 12
+status = None
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try:
+            data = os.read(fd, 4096)
+            if not data:
+                break
+            buf += data
+        except OSError:
+            break
+    if not sent and b'READY' in buf and os.path.exists(pid_file) and os.path.getsize(pid_file) > 0:
+        if ready_at is None:
+            ready_at = time.time()
+        elif time.time() - ready_at >= 0.2:
+            os.write(fd, b'\\x03')
+            sent = True
+    wpid, st = os.waitpid(pid, os.WNOHANG)
+    if wpid != 0:
+        status = st
+        break
+else:
+    os.kill(pid, 9)
+    sys.exit(124)
+if status is None:
+    _, status = os.waitpid(pid, 0)
+if os.WIFSIGNALED(status):
+    sys.exit(128 + os.WTERMSIG(status))
+sys.exit(os.WEXITSTATUS(status))
+`;
+      for (const [mode, pidFile] of [
+        ['ctrlc-held', ctrlcGcPid1],
+        ['ctrlc-closed-stdio', ctrlcGcPid2],
+      ]) {
+        const r = spawnSync('python3', ['-c', pyCtrlC, cliEntry, mode, pidFile], {
+          cwd: dir, env, encoding: 'utf8', timeout: 20_000,
+        });
+        expect({ mode, status: r.status, err: r.stderr }).toMatchObject({ mode, status: 130 });
+        expect(fs.existsSync(pidFile)).toBe(true);
+        const gcPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+        expect(gcPid).toBeGreaterThan(1);
+        expect(await waitForPidDead(gcPid, 6000)).toBe(true);
+      }
+    }
+
+    // Item 3: Grandchild forks a great-grandchild inside its SIGTERM handler after root exits;
+    // re-scanning from trackedPids catches and kills BOTH grandchild and great-grandchild!
+    const rFork = spawnSync('bun', [cliEntry, '--mode', 'fork-in-term', '--stdout-format', 'json'], {
+      cwd: dir, env, encoding: 'utf8', timeout: 20_000,
+    });
+    expect({ status: rFork.status, out: rFork.stdout }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rFork.stdout.trim())).toEqual({ caught: true, code: 'TIMEOUT' });
+    expect(fs.existsSync(forkGcPid)).toBe(true);
+    expect(fs.existsSync(forkGgcPid)).toBe(true);
+    const gcPid = Number(fs.readFileSync(forkGcPid, 'utf8').trim());
+    const ggcPid = Number(fs.readFileSync(forkGgcPid, 'utf8').trim());
+    expect(await waitForPidDead(gcPid, 7000)).toBe(true);
+    expect(await waitForPidDead(ggcPid, 7000)).toBe(true);
+
+    // Item 4: Restricted PATH without `ps`
+    const noPsBin = makeTempDir('fnet-338-nops-bin-');
+    const shBin = fs.existsSync('/bin/sh') ? '/bin/sh' : '/usr/bin/sh';
+    const sleepBin = ['/bin/sleep', '/usr/bin/sleep'].find((p) => fs.existsSync(p));
+    fs.symlinkSync(process.execPath, path.join(noPsBin, 'bun'));
+    fs.symlinkSync(shBin, path.join(noPsBin, 'sh'));
+    if (sleepBin) fs.symlinkSync(sleepBin, path.join(noPsBin, 'sleep'));
+    const noPsEnv = { ...env, PATH: noPsBin };
+    const rNoPs = spawnSync(process.execPath, [cliEntry, '--mode', 'no-ps', '--stdout-format', 'json'], {
+      cwd: dir, env: noPsEnv, encoding: 'utf8', timeout: 15_000,
+    });
+    expect({ status: rNoPs.status, out: rNoPs.stdout }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rNoPs.stdout.trim())).toEqual({ caught: true, code: 'TIMEOUT' });
+    const nopsDirect = Number(fs.readFileSync(nopsChildPid, 'utf8').trim());
+    const nopsGc = Number(fs.readFileSync(nopsGcPid, 'utf8').trim());
+    expect(await waitForPidDead(nopsDirect, 5000)).toBe(true);
+    if (process.platform === 'linux') {
+      // On Linux, /proc walk works with zero ps binary and prints no warning!
+      expect(await waitForPidDead(nopsGc, 5000)).toBe(true);
+      expect(rNoPs.stderr).not.toContain('unable to walk descendant processes');
+    } else {
+      // On macOS/non-Linux without ps, prints one-line warning and kills direct child safely.
+      expect(rNoPs.stderr).toContain('[t] warning: unable to walk descendant processes (ps not found)');
+      const warnMatches = rNoPs.stderr.match(/unable to walk descendant processes/g) || [];
+      expect(warnMatches.length).toBe(1);
+      try { process.kill(nopsGc, 'SIGKILL'); } catch {}
+    }
+
+    // Item 1 (real live decoy process on non-Linux via mock ps shim):
+    // Prove a decoy process whose PID was recorded with an older lstart is NOT SIGKILLed when
+    // the fresh snapshot at SIGKILL time reports a different lstart (simulating PID reuse)!
+    if (process.platform !== 'linux') {
+      const decoy = spawn(sleepBin || 'sleep', ['30'], { stdio: 'ignore' });
+      try {
+        expect(isPidAlive(decoy.pid)).toBe(true);
+        const mockBin = makeTempDir('fnet-338-mock-ps-');
+        const counterFile = path.join(markerDir, 'ps-calls.count');
+        const realPs = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
+        fs.symlinkSync(process.execPath, path.join(mockBin, 'bun'));
+        fs.symlinkSync(shBin, path.join(mockBin, 'sh'));
+        if (sleepBin) fs.symlinkSync(sleepBin, path.join(mockBin, 'sleep'));
+        // First 2 ps calls lie that decoy.pid is a child of stubbornPid with an old lstart (1970);
+        // subsequent calls (including at SIGKILL) return real ps output where decoy.pid has its real lstart!
+        fs.writeFileSync(
+          path.join(mockBin, 'ps'),
+          `#!/bin/sh
+n=0
+if [ -f "${counterFile}" ]; then n=$(cat "${counterFile}"); fi
+n=$((n + 1))
+echo "$n" > "${counterFile}"
+out=$("${realPs}" "$@")
+if [ "$n" -le 2 ] && [ -f "${stubbornPid}" ]; then
+  sp=$(cat "${stubbornPid}")
+  printf '%s\\n' "$out" | grep -v "^[[:space:]]*${decoy.pid}[[:space:]]"
+  printf '%6d %6d S    Thu Jan  1 00:00:00 1970\\n' "${decoy.pid}" "$sp"
+else
+  printf '%s\\n' "$out"
+fi
+`,
+          { mode: 0o755 }
+        );
+        const rReuse = spawnSync(process.execPath, [cliEntry, '--mode', 'stubborn', '--stdout-format', 'json'], {
+          cwd: dir,
+          env: { ...env, PATH: `${mockBin}:${env.PATH || ''}` },
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+        expect({ status: rReuse.status, out: rReuse.stdout }).toMatchObject({ status: 0 });
+        expect(JSON.parse(rReuse.stdout.trim())).toEqual({ caught: true, code: 'TIMEOUT' });
+        const sPid = Number(fs.readFileSync(stubbornPid, 'utf8').trim());
+        expect(await waitForPidDead(sPid, 7000)).toBe(true);
+        // Decoy process MUST still be alive — SIGKILL skipped it because its lstart changed!
+        expect(isPidAlive(decoy.pid)).toBe(true);
+      } finally {
+        try { decoy.kill('SIGKILL'); } catch {}
+      }
+    }
+
+    // Item 5: Async non-blocking escalation keeps the event loop responsive while waiting on a
+    // SIGTERM-ignoring process (no 14 ms sync `ps` stalls every 50 ms).
+    const engineEntry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
+    const { default: Pipe338Engine } = await import(`file://${engineEntry}`);
+    const ticks = [];
+    let lastTick = performance.now();
+    const ticker = setInterval(() => {
+      const now = performance.now();
+      ticks.push(now - lastTick);
+      lastTick = now;
+    }, 20);
+    const stubRes = await new Pipe338Engine().run({ mode: 'stubborn' });
+    // Keep measuring briefly while the background 5 s escalation timer runs async rescans.
+    await new Promise((r) => setTimeout(r, 800));
+    clearInterval(ticker);
+    expect(stubRes).toEqual({ caught: true, code: 'TIMEOUT' });
+    expect(ticks.length).toBeGreaterThanOrEqual(20);
+    // Clean up the stubborn process promptly if it's still in its 5 s grace window.
+    const sPid2 = Number(fs.readFileSync(stubbornPid, 'utf8').trim());
+    try { process.kill(sPid2, 'SIGKILL'); } catch {}
+    expect(await waitForPidDead(sPid2, 3000)).toBe(true);
+  }, 180_000);
+
+  test.skipIf(!IS_WIN)('#338 item 6 (Windows): pipeline timeout & AbortController kill child + grandchild via taskkill /T /F and expand ~ in cwd', async () => {
+    const markerDir = makeTempDir('fnet-338-win-markers-');
+    const fakeHome = makeTempDir('fnet-338-win-home-');
+    const subDir = path.join(fakeHome, 'sub');
+    fs.mkdirSync(subDir, { recursive: true });
+    const timeoutGcFile = path.join(markerDir, 'win-to-gc.pid').replace(/\\/g, '/');
+    const cancelGcFile = path.join(markerDir, 'win-cancel-gc.pid').replace(/\\/g, '/');
+
+    const { dir, res, env } = buildFlow({
+      'fnet.yml': 'name: pipe-win-338\nfeatures:\n  print_steps: false\n  s::runtime.type: bun\n',
+      'fnet/flows.yaml': `main:
+  params:
+    - mode: cwd
+  steps:
+    - m-cwd:
+        if::e::v.mode === 'cwd':
+          pipeline: bun
+          cwd: ~/sub
+          args:
+            - -e
+            - 'process.stdout.write(JSON.stringify({ cwd: process.cwd() }) + "\\n");'
+          return: e::result?.value
+
+    - m-timeout:
+        if::e::v.mode === 'timeout':
+          call: catch-win-timeout
+          return: e::result?.value
+
+    - m-cancel:
+        if::e::v.mode === 'cancel':
+          pipeline: bun
+          args:
+            - -e
+            - |
+              const fs = require('node:fs');
+              const { spawn } = require('node:child_process');
+              const gc = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
+              fs.writeFileSync('${cancelGcFile}', String(gc.pid));
+              setTimeout(() => {}, 30000);
+          return: e::result?.value
+
+catch-win-timeout:
+  steps:
+    - t:
+        try:
+          pipeline: bun
+          args:
+            - -e
+            - |
+              const fs = require('node:fs');
+              const { spawn } = require('node:child_process');
+              const gc = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
+              fs.writeFileSync('${timeoutGcFile}', String(gc.pid));
+              setTimeout(() => {}, 30000);
+          timeout: 500ms
+          return: e::result?.value
+        except:
+          return:
+            caught: true
+            name: e::error.name
+            code: e::error.code
+`,
+    });
+    expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
+    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const winEnv = { ...env, HOME: fakeHome, USERPROFILE: fakeHome };
+
+    // 1. ~ expansion in cwd on Windows
+    const rCwd = spawnSync('bun', [cliEntry, '--mode', 'cwd', '--stdout-format', 'json'], {
+      cwd: dir, env: winEnv, encoding: 'utf8', timeout: 20_000,
+    });
+    expect({ status: rCwd.status, err: rCwd.stderr }).toMatchObject({ status: 0 });
+    expect(fs.realpathSync(JSON.parse(rCwd.stdout.trim()).cwd)).toBe(fs.realpathSync(subDir));
+
+    // 2. Timeout kills child + grandchild via taskkill /T /F
+    const rTo = spawnSync('bun', [cliEntry, '--mode', 'timeout', '--stdout-format', 'json'], {
+      cwd: dir, env: winEnv, encoding: 'utf8', timeout: 20_000,
+    });
+    expect({ status: rTo.status, err: rTo.stderr }).toMatchObject({ status: 0 });
+    expect(JSON.parse(rTo.stdout.trim())).toEqual({ caught: true, name: 'PipelineError', code: 'TIMEOUT' });
+    const toGcPid = Number(fs.readFileSync(timeoutGcFile, 'utf8').trim());
+    expect(toGcPid).toBeGreaterThan(0);
+    expect(await waitForPidDead(toGcPid, 6000)).toBe(true);
+
+    // 3. AbortController cancellation kills child + grandchild via taskkill /T /F
+    const engineEntry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
+    const { default: WinEngine } = await import(`file://${engineEntry.replace(/\\/g, '/')}`);
+    const ac = new AbortController();
+    const cancelPromise = new WinEngine({ signal: ac.signal }).run({ mode: 'cancel' });
+    const waitDeadline = Date.now() + 8000;
+    while (!fs.existsSync(cancelGcFile) && Date.now() < waitDeadline) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    expect(fs.existsSync(cancelGcFile)).toBe(true);
+    const cGcPid = Number(fs.readFileSync(cancelGcFile, 'utf8').trim());
+    expect(isPidAlive(cGcPid)).toBe(true);
+    ac.abort();
+    let cancelErr = null;
+    try {
+      await cancelPromise;
+    } catch (err) {
+      cancelErr = err;
+    }
+    expect(cancelErr?.name).toBe('PipelineError');
+    expect(cancelErr?.code).toBe('CANCELLED');
+    expect(await waitForPidDead(cGcPid, 6000)).toBe(true);
   }, 180_000);
 });

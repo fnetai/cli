@@ -22,7 +22,8 @@ $meta:
       "500ms" or "30s"), stderr: forward (forwards child stderr live prefixed
       with [<step>] instead of discarding on success), and isolate: true (runs
       the child in its own process group instead of keeping the controlling
-      terminal).
+      terminal; recommended when a pipeline spawns background jobs that must be
+      torn down reliably on terminal Ctrl+C or in containers without /proc/ps).
 
 $play:
   entry: program
