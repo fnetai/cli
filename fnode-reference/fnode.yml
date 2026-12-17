@@ -63,6 +63,12 @@ t::python-pipeline::s::features.runtime.type: python
 t::python-pipeline::s::features.runtime.typed_flags: true
 t::python-pipeline::s::features.cli.pipeline.enabled: true
 t::python-pipeline::entry: ./src/python/matrix.py
+t::python-http::s::features.runtime.type: python
+t::python-http::s::features.cli.http.enabled: true
+t::python-http::entry: ./src/python/hello.py
+t::python-webhook::s::features.runtime.type: python
+t::python-webhook::s::features.cli.webhook.enabled: true
+t::python-webhook::entry: ./src/python/hello.py
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
