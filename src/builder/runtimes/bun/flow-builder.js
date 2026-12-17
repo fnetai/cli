@@ -18,6 +18,7 @@ import createCli from "../../api/create-cli/index.js";
 import createPlay, { playListsOf } from "../../api/create-play/index.js";
 import { checkSecretReads, checkPlaySecrets, createSecrets } from "../../common/secrets.js";
 import { createAsk } from "../../common/ask.js";
+import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
 import createRollup from "../../api/create-rollup/index.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
@@ -2049,6 +2050,30 @@ class Builder {
       }
       return atom;
     }
+    else if (parsedUrl.protocol === 'bin:') {
+      const runtimeType = this.#atom?.doc?.features?.runtime?.type;
+      if (runtimeType !== 'bun') {
+        throw new Error(`call: bin: is built for the bun runtime (features: runtime: type: bun), and this project is built for ${runtimeType || 'node'}. The node runtime is deprecated (fnetai/cli#196): move the project to bun (fnet migrate).`);
+      }
+      if (!libRef?.definition || Reflect.has(libRef.definition, 'form')) {
+        throw new Error(`${url} names an installed binary and cannot be used as a form. Write call: bin:<name>.`);
+      }
+      if (Reflect.has(libRef.definition, 'new') || Reflect.has(libRef.definition, 'from') || Reflect.has(libRef.definition, 'import')) {
+        throw new Error(`Cannot combine ${url} with new:, from:, or import:. call: bin:<name> invokes an fbin-installed binary directly.`);
+      }
+      const binName = parseBinTarget(url);
+      this.#atom.doc.features = this.#atom.doc.features || {};
+      this.#atom.doc.features.call_bin_enabled = true;
+      const atom = {
+        name: binName,
+        doc: {
+          type: "workflow.bin",
+          dependencies: [],
+        },
+        protocol: parsedUrl.protocol,
+      };
+      return atom;
+    }
     else if (parsedUrl.protocol === 'ac:') {
       throw new Error(`'${url}' names a library kept in the earlier Atom (ac:), which the Flownet CLI no longer reads (since 1.36.0). Call a file of src/, or a package (npm:<name>).`);
     }
@@ -2189,6 +2214,9 @@ class Builder {
         // nothing
         // console.log('USE:', atomLib.name);
       }
+      else if (atomLib.protocol === 'bin:') {
+        // Handled by self-contained src/default/call-bin.js written in createEngine.
+      }
       else {
         const atomLibPath = `${projectDir}/src/libs/${atomLib.id}.js`;
         const content = atomLib.doc.contents?.find(w => w.format === 'esm') || atomLib.doc;
@@ -2246,6 +2274,8 @@ class Builder {
     await createSecrets({ atom: this.#atom, projectDir: this.#context.projectDir });
     // The local ask runtime (src/default/ask.js), written only when a flow has receive: { ask }.
     await createAsk({ atom: this.#atom, projectDir: this.#context.projectDir });
+    // The call/1 binary caller (src/default/call-bin.js), written only when a flow has call: bin:.
+    await createCallBin({ atom: this.#atom, projectDir: this.#context.projectDir });
 
     const templateDir = this.#context.templateDir;
     const template = nunjucks.compile(

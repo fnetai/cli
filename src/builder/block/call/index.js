@@ -1,6 +1,8 @@
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import { warn, stepPath } from '../../common/report.js';
+import { getProcessor } from '../../expression/index.js';
+import { isBinTarget, parseBinTarget, parseDurationMs } from '../../common/call-bin.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('call');
@@ -19,11 +21,84 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
   node.context.transform = node.context.transform || structuredClone(node.definition);
   const transform = node.context.transform;
 
+  const called = node.definition.call;
+  const where = stepPath(node);
+
+  // bin:<name> (fnetai/cli#317, Phase 7.2): static call to an fbin-installed binary via call/1.
+  if (isBinTarget(node.definition.from) || isBinTarget(node.definition.import)) {
+    throw new Error(`Step ${where} cannot use bin: with from: or import:. Write call: bin:<name> directly.`);
+  }
+  if (isBinTarget(called)) {
+    if (Reflect.has(node.definition, 'new') || Reflect.has(node.definition, 'from') || Reflect.has(node.definition, 'import')) {
+      throw new Error(`Step ${where} cannot combine call: ${called} with new:, from:, or import:. call: bin:<name> invokes an fbin-installed binary directly.`);
+    }
+    const binName = parseBinTarget(called, where);
+
+    // Validate args: omitted sends {}; literal non-object is refused at build time;
+    // computed expressions (e::, v::, etc.) are validated at runtime before spawning.
+    if (Reflect.has(node.definition, 'args') && node.definition.args !== undefined) {
+      const rawArgs = node.definition.args;
+      const isComputed = typeof rawArgs === 'string' && getProcessor(rawArgs) !== null;
+      if (!isComputed && (rawArgs === null || typeof rawArgs !== 'object' || Array.isArray(rawArgs))) {
+        throw new Error(`Step ${where} calls ${called} with non-object args (${JSON.stringify(rawArgs)}). call: bin: requires an object (or omitted args, which sends {}).`);
+      }
+      node.context.binHasArgs = true;
+      transform.args = await transformExpression(transform.args);
+    } else {
+      node.context.binHasArgs = false;
+    }
+
+    // Optional timeout: positive ms number, duration string (e.g. "30s", "500ms", "2m"), or expression.
+    if (Reflect.has(node.definition, 'timeout') && node.definition.timeout !== undefined) {
+      const rawTimeout = node.definition.timeout;
+      const isComputed = typeof rawTimeout === 'string' && getProcessor(rawTimeout) !== null;
+      if (isComputed) {
+        transform.timeout = await transformExpression(transform.timeout);
+      } else {
+        const ms = parseDurationMs(rawTimeout);
+        if (ms === null) {
+          throw new Error(`Step ${where} calls ${called} with invalid timeout (${JSON.stringify(rawTimeout)}). Expected a positive ms number or duration string such as "30s", "500ms", or "2m".`);
+        }
+        transform.timeout = String(ms);
+      }
+    }
+
+    // Optional maxBytes: positive safe integer or expression.
+    if (Reflect.has(node.definition, 'maxBytes') && node.definition.maxBytes !== undefined) {
+      const rawMaxBytes = node.definition.maxBytes;
+      const isComputed = typeof rawMaxBytes === 'string' && getProcessor(rawMaxBytes) !== null;
+      if (isComputed) {
+        transform.maxBytes = await transformExpression(transform.maxBytes);
+      } else if (typeof rawMaxBytes === 'number' && Number.isSafeInteger(rawMaxBytes) && rawMaxBytes > 0) {
+        transform.maxBytes = String(rawMaxBytes);
+      } else {
+        throw new Error(`Step ${where} calls ${called} with invalid maxBytes (${JSON.stringify(rawMaxBytes)}). Expected a positive integer.`);
+      }
+    }
+
+    // Optional env and cwd
+    if (Reflect.has(node.definition, 'env') && node.definition.env !== undefined) {
+      transform.env = await transformExpression(transform.env);
+    }
+    if (Reflect.has(node.definition, 'cwd') && node.definition.cwd !== undefined) {
+      transform.cwd = await transformExpression(transform.cwd);
+    }
+
+    const root = node.workflow.parent;
+    node.context.lib = root.context.libs.find(w => w.name === called);
+    node.context.isBinCall = true;
+    node.context.binName = binName;
+
+    await initCommonResolve({ node, transformExpression });
+    await resolveTypeCommon({ node });
+    resolveNextBlock({ node });
+    return;
+  }
+
   // new: next to call: makes an object from the class that import: names, and call: names a
   // method of it. A call: that names a package or an expression there is no method: the step
   // cannot run. With a package it could not even be written (fnetai/cli#160), so the build
   // stops and says which form is meant; with use: it builds as before, and the build warns.
-  const called = node.definition.call;
   if (Reflect.has(node.definition, 'new') && typeof called === 'string' && /^[a-z]+:/.test(called)
     && !Reflect.has(node.definition, 'from') && !Reflect.has(node.definition, 'import')) {
     const said = `tep ${stepPath(node)} has new: next to call: ${called}. With new:, import: names the class and call: names a method of the new object: `

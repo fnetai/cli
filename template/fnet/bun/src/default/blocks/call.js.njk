@@ -11,6 +11,19 @@
 
 {% call block.definition() %}
 
+  {% if context.isBinCall %}
+    const result = await callBin({
+      name: {{ context.binName | dump | safe }},
+      step: {{ (name or indexKey) | dump | safe }},
+      hasArgs: {{ 'true' if context.binHasArgs else 'false' }},
+      {% if context.binHasArgs %}args: {{ context.transform.args | safe }},{% endif %}
+      {% if context.transform.timeout !== undefined %}timeout: {{ context.transform.timeout | safe }},{% endif %}
+      {% if context.transform.maxBytes !== undefined %}maxBytes: {{ context.transform.maxBytes | safe }},{% endif %}
+      {% if context.transform.env !== undefined %}env: {{ context.transform.env | safe }},{% endif %}
+      {% if context.transform.cwd !== undefined %}cwd: {{ context.transform.cwd | safe }},{% endif %}
+      signal: engine?.signal,
+    });
+  {% else %}
   {# NEW: Check if 'new' keyword is present for constructor call #}
   {% if context.transform.new !== undefined %}
     {# Constructor instantiation with 'new' keyword #}
@@ -125,6 +138,7 @@
         const result = await callLib();
       {% endif %}
     {% endif %}
+  {% endif %}
   {% endif %}
 
 {% endcall %}

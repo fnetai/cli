@@ -1,0 +1,21 @@
+{
+  "name": "Flownet",
+  "uri": "http://flownet.ai/bpmn",
+  "prefix": "flownet",
+  "xml": {
+    "tagAlias": "lowerCase"
+  },
+  "types": [
+    {
+      "name": "CallExtension",
+      "extends": ["bpmn:ServiceTask"],
+      "properties": [
+        {
+          "name": "call",
+          "type": "String",
+          "isAttr": true
+        }
+      ]
+    }
+  ]
+}
