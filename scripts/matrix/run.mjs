@@ -362,7 +362,7 @@ export const PROBES = {
     assert(out.includes('Caller name') && out.includes('Item count'), `help missing descriptions: ${out}`);
     assert(out.includes('required') && out.includes('user') && out.includes('admin'), `help missing required/enum: ${out}`);
     assert(out.includes('User id'), `help missing nested user.id description: ${out}`);
-    if (rt === 'rust') {
+    if (rt === 'rust' || rt === 'python') {
       const countLine = out.split('\n').find((l) => l.includes('--count '));
       assert(countLine && countLine.includes('[default: 1]'), `expected [default: 1] on --count line, got: ${out}`);
       assert(out.includes('--user.id <integer>'), `expected dotted --user.id line: ${out}`);

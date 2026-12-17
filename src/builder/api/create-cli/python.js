@@ -19,7 +19,7 @@ export default async function createCliPython({ atom, setProgress, context, pack
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
   await fnetRender({
-    pattern: ["index.py.njk", "__init__.py.njk"],
+    pattern: ["index.py.njk", "__init__.py.njk", "_flownet.py.njk"],
     dir: path.join(templateDir, 'src', 'cli'),
     outDir,
     context: templateContext,

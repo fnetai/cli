@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
 import fnetAutoCondaEnv from "@fnet/auto-conda-env";
+import nunjucks from "nunjucks";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
+import { computePythonCliMeta } from '../../api/init-features/python.js';
+import { renderTemplate } from '../../common/render-template.js';
 
 export default async ({
   atom,
@@ -65,6 +68,35 @@ export default async ({
   // rename destPackageDir
   fs.renameSync(destPackageDir, path.resolve(outDir, params.package_name));
   destPackageDir = path.resolve(outDir, params.package_name);
+
+  // Render the shared Python CLI & package-local runtime module (`_flownet.py`)
+  // from `template/fnode/python/src/cli/` so PyPI packages match workspace CLI behavior.
+  const sharedCliDir = resolveTemplatePath('./template/fnode/python/src/cli');
+  const njEnv = nunjucks.configure(sharedCliDir, { watch: false });
+  const pythonCli = atom?.pythonCli || computePythonCliMeta(atom?.doc || {});
+  const cliCtx = {
+    atom: atom || { doc: {} },
+    pythonCli,
+    isPypiPackage: true,
+    packageName: params.package_name,
+    cliName: params.name || params.package_name,
+    cliVersion: params.version,
+  };
+
+  const flownetTpl = nunjucks.compile(fs.readFileSync(path.join(sharedCliDir, '_flownet.py.njk'), 'utf8'), njEnv);
+  fs.writeFileSync(
+    path.join(destPackageDir, '_flownet.py'),
+    await renderTemplate(flownetTpl, cliCtx, '_flownet.py.njk'),
+    'utf8'
+  );
+
+  const cliIndexTpl = nunjucks.compile(fs.readFileSync(path.join(sharedCliDir, 'index.py.njk'), 'utf8'), njEnv);
+  fs.mkdirSync(path.join(destPackageDir, 'cli'), { recursive: true });
+  fs.writeFileSync(
+    path.join(destPackageDir, 'cli', 'index.py'),
+    await renderTemplate(cliIndexTpl, cliCtx, 'index.py.njk'),
+    'utf8'
+  );
 
   if (dryRun === true) {
     return {

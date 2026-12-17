@@ -1,4 +1,5 @@
 from {{params.package_name}}.lib import default
 from {{params.package_name}}.cli import main
+from {{params.package_name}}._flownet import FlowError
 
-__all__ = ["default", "main"]
+__all__ = ["default", "main", "FlowError"]

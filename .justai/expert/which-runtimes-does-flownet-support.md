@@ -111,7 +111,7 @@ to build at all (fnetai/cli#50).
 
 ## Python nodes (`fnode --runtime python`)
 
-The generated Python CLI runs `def default` and awaits `async def default` Cores via `asyncio.run`. It handles `--version` and `--stdout-format json|pretty` (indented UTF-8 JSON; unknown or missing values fall back to default `print(result)`), unless the Core explicitly declares a `version` or `stdout_format` parameter, in which case those flags continue reaching the Core.
+The generated Python CLI runs `def default` and awaits `async def default` Cores via `asyncio.run`, handling `-V`/`--version`, `-h`/`--help` (curated from `input:` schema when declared), `--json '<object>'` (deep-merged with CLI flags unless the Core or `input:` declares `json`), and `--stdout-format json|pretty` (compact JSON for `json`, indented for `pretty`). Uncaught exceptions print `Error: <message>` to stderr with exit code `1` (set `FLOWNET_TRACEBACK=1` for full tracebacks; structured errors can raise `FlowError` from the package-local `_flownet` module), `BrokenPipeError` exits `0` quietly, and `SIGINT` uses the OS default signal disposition. Typed flag coercion and positional-argument rejection are opt-in via `features.runtime.typed_flags: true` (written automatically by `fnode create --runtime python`) so existing Python nodes keep receiving raw string flags unchanged. `type: pypi` packages share the exact same generated CLI and `_flownet` module inside `<package_name>/`.
 
 ## Related
 
