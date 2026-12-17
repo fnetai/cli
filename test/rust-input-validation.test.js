@@ -35,34 +35,10 @@ afterAll(() => {
   }
 });
 
-const SAMPLE_CORE_RS = `use serde::{Deserialize, Serialize};
+const ECHO_CORE_RS = `use serde_json::Value;
 
-#[derive(Deserialize)]
-pub struct Input {
-    pub name: String,
-    #[serde(default)]
-    pub count: i64,
-    #[serde(default)]
-    pub role: String,
-    #[serde(default)]
-    pub email: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct Output {
-    pub name: String,
-    pub count: i64,
-    pub role: String,
-    pub email: Option<String>,
-}
-
-pub fn default(input: Input) -> Result<Output, Box<dyn std::error::Error>> {
-    Ok(Output {
-        name: input.name,
-        count: input.count,
-        role: input.role,
-        email: input.email,
-    })
+pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(input)
 }
 `;
 
@@ -76,7 +52,20 @@ input:
     Email:
       type: string
       format: email
+    WithTargetDefault:
+      type: string
+      default: target-only
+    Node:
+      type: object
+      properties:
+        child:
+          $ref: "#/$defs/Node"
   required: [name]
+  allOf:
+    - properties:
+        fromAllOf:
+          type: integer
+          default: 7
   properties:
     name:
       type: string
@@ -91,6 +80,13 @@ input:
       default: user
     email:
       $ref: "#/$defs/Email"
+    siblingDef:
+      $ref: "#/$defs/WithTargetDefault"
+      default: sibling-wins
+    targetOnlyDef:
+      $ref: "#/$defs/WithTargetDefault"
+    tree:
+      $ref: "#/$defs/Node"
 `;
 
 describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
@@ -104,10 +100,10 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(fnodeYml).toContain('s::runtime.validate_input: true');
   });
 
-  test('existing Rust project without validate_input omits jsonschema and keeps backward-compatible generation', () => {
+  test('existing Rust project without validate_input omits jsonschema and does NOT resolve $ref in schema_type', () => {
     const dir = makeTempDir('fnet-rust-no-val-', {
-      'fnode.yml': `name: rust-legacy\nfeatures:\n  s::runtime.type: rust\ninput:\n  type: object\n  required: [name]\n  properties:\n    name: { type: string }\n    count: { type: integer, minimum: 1 }\n`,
-      'src/index.rs': SAMPLE_CORE_RS,
+      'fnode.yml': `name: rust-legacy\nfeatures:\n  s::runtime.type: rust\ninput:\n  type: object\n  $defs:\n    Tag: { type: string }\n    Node:\n      type: object\n      properties:\n        child: { $ref: "#/$defs/Node" }\n  required: [name]\n  properties:\n    name: { type: string }\n    tag: { $ref: "#/$defs/Tag" }\n    tree: { $ref: "#/$defs/Node" }\n`,
+      'src/index.rs': ECHO_CORE_RS,
     });
 
     const r = runFnode(dir, ['build', '--mode', 'file']);
@@ -117,12 +113,13 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cargoToml).not.toContain('jsonschema');
     expect(cliRs).not.toContain('validate_input_value');
+    expect(cliRs).not.toContain('"tag" => Some("string")');
   });
 
-  test.if(HAS_CARGO)('validates required, minimum, minLength, enum, $ref + format:email, applies defaults, and reports Ajv-shaped errors', () => {
+  test.if(HAS_CARGO)('validates Ajv-parity formats, defaults (sibling + allOf, not $ref target), coercion type errors, cyclic $ref, and Ajv params/messages', () => {
     const dir = makeTempDir('fnet-rust-val-run-', {
       'fnode.yml': VALIDATED_FNODE_YML,
-      'src/index.rs': SAMPLE_CORE_RS,
+      'src/index.rs': ECHO_CORE_RS,
     });
 
     const build = runFnode(dir, ['build', '--dev']);
@@ -134,7 +131,8 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const binPath = path.join(dir, '.workspace', '.bin', `rust-val${EXE_EXT}`);
     expect(fs.existsSync(binPath)).toBe(true);
 
-    // 1. Valid input applies schema defaults (count=5, role="user")
+    // 1. Valid input applies property defaults (count=5, role=user), sibling {$ref, default} (siblingDef),
+    //    and allOf defaults (fromAllOf=7), while NOT filling target-only $ref default (targetOnlyDef absent).
     const ok = spawnSync(binPath, ['--name', 'Ada', '--email', 'ada@example.com', '--stdout-format', 'json'], { encoding: 'utf8' });
     expect(ok.status).toBe(0);
     expect(JSON.parse(ok.stdout)).toEqual({
@@ -142,26 +140,42 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
       count: 5,
       role: 'user',
       email: 'ada@example.com',
+      siblingDef: 'sibling-wins',
+      fromAllOf: 7,
     });
 
-    // 2. Missing required field fails with exit 1 and Ajv-shaped Validation Errors
+    // 2. Missing required field: Ajv params + message on stderr, exit 1
     const missing = spawnSync(binPath, ['--count', '2'], { encoding: 'utf8' });
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain('Validation Errors:');
     expect(missing.stderr).toContain('keyword: required');
-    expect(missing.stderr).toContain('schemaPath: #/required');
+    expect(missing.stderr).toContain('missingProperty: name');
+    expect(missing.stderr).toContain("message: must have required property 'name'");
 
-    // 3. Multiple violations collected in one run (minLength + minimum + enum + $ref/format)
+    // 3. ajv-formats "full" parity: email rejects `a@b` (no dot in domain)
+    const shortEmail = spawnSync(binPath, ['--name', 'Ada', '--email', 'a@b'], { encoding: 'utf8' });
+    expect(shortEmail.status).toBe(1);
+    expect(shortEmail.stderr).toContain('keyword: format');
+    expect(shortEmail.stderr).toContain('format: email');
+    expect(shortEmail.stderr).toContain('message: must match format "email"');
+
+    // 4. Coercion failure (--count abc) produces Ajv Validation Errors type error instead of early parse error
+    const badType = spawnSync(binPath, ['--name', 'Ada', '--count', 'abc'], { encoding: 'utf8' });
+    expect(badType.status).toBe(1);
+    expect(badType.stderr).toContain('Validation Errors:');
+    expect(badType.stderr).toContain('instancePath: /count');
+    expect(badType.stderr).toContain('keyword: type');
+    expect(badType.stderr).toContain('type: integer');
+    expect(badType.stderr).toContain('message: must be integer');
+
+    // 5. Multiple violations with Ajv params + wording
     const multi = spawnSync(binPath, ['--name', 'A', '--count', '0', '--role', 'guest', '--email', 'bad-email'], { encoding: 'utf8' });
     expect(multi.status).toBe(1);
     expect(multi.stderr).toContain('Validation Errors:');
-    expect(multi.stderr).toContain('instancePath: /name');
-    expect(multi.stderr).toContain('keyword: minLength');
-    expect(multi.stderr).toContain('instancePath: /count');
-    expect(multi.stderr).toContain('keyword: minimum');
-    expect(multi.stderr).toContain('instancePath: /role');
-    expect(multi.stderr).toContain('keyword: enum');
-    expect(multi.stderr).toContain('instancePath: /email');
-    expect(multi.stderr).toContain('keyword: format');
+    expect(multi.stderr).toContain('message: must NOT have fewer than 2 characters');
+    expect(multi.stderr).toContain('comparison: >=');
+    expect(multi.stderr).toContain('message: must be >= 1');
+    expect(multi.stderr).toContain('message: must be equal to one of the allowed values');
+    expect(multi.stderr).toContain('message: must match format "email"');
   }, 180_000);
 });

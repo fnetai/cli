@@ -96,6 +96,7 @@ export default async function initDependenciesRust(apiContext) {
 
   if (rust.validateInput) {
     depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
+    depMap.set('regex', '1');
   }
 
   // Merge user-declared dependencies from fnode.yml (supports map or array form)

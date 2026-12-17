@@ -36,6 +36,8 @@ queries:
   - "features.runtime.type: rust"
   - "features.runtime.profile"
   - "features.runtime.async"
+  - "features.runtime.validate_input"
+  - "validate_input"
   - "src/index.rs"
 
   # Imperative/task forms
@@ -172,7 +174,9 @@ The generated binary supports:
 
 When `fnode.yml` defines an `input:` JSON Schema, the CLI parses each flag according to its declared property type — for example, a `string` property always stays a string (`--name 007` → `"007"`, `--name true` → `"true"`), and an `integer` property parses directly as `i64`/`u64` without floating-point precision loss. Without an `input:` schema, the raw-string fallback retries all CLI flags as strings at once (so mixed typed structs like `{ name: String, count: i64 }` should declare `input:` to type each field individually). Unexpected positional arguments fail with an error rather than being ignored.
 
-When `features.runtime.validate_input: true` is set (written automatically by `fnode create --runtime rust`; opt-in for existing projects so rebuilds stay backward-compatible), Flownet adds the `jsonschema` crate (Draft 2020-12 / Draft 7, `$ref`/`$defs`, `format`, `pattern`, combinators, etc.) to `.workspace/Cargo.toml`, applies schema `default` values to missing properties (matching Bun's Ajv `useDefaults`), and validates CLI inputs before calling `core::default`. Violations print `Validation Errors:` (`instancePath` / `schemaPath` / `keyword` / `message`) to stderr and exit with code `1`.
+When `features.runtime.validate_input: true` is set (written automatically by `fnode create --runtime rust`; opt-in for existing projects so rebuilds stay byte-identical), Flownet adds the `jsonschema` crate (Draft 2020-12 / Draft 7, `$ref`/`$defs`, `pattern`, combinators, and custom format validators aligned with Bun's `ajv-formats` `"full"` mode) to `.workspace/Cargo.toml`, applies property-level and `allOf` schema `default` values (matching Ajv `useDefaults` — defaults only on a `$ref` target are not filled), and validates CLI inputs before calling `core::default`. Type-coercion failures on CLI flags (e.g. `--count abc`) flow into schema validation as `type` errors rather than aborting early. Violations are printed to stderr in Ajv's `Validation Errors:` shape (`instancePath`, `schemaPath`, `keyword`, `params`, `message`) with exit code `1`.
+
+Known CLI difference vs Bun: passing a single value for an `array`-typed flag (`--tags x`) wraps it as `["x"]` in Rust (matching repeated `--tags x --tags y`), whereas Bun's `@fnet/args` leaves a single `--tags x` as `"x"`.
 
 ### Pipeline mode (`--cli-mode pipeline`)
 

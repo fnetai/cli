@@ -14,9 +14,14 @@ t::python-01::entry: ./src/python/hello.py
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
   type: object
+  $defs:
+    Tag:
+      type: string
   properties:
     name:
       type: string
+    tag:
+      $ref: "#/$defs/Tag"
 t::rust-02::entry: ./src/rust/dynamic.rs
 t::rust-03::entry: ./src/rust/error.rs
 t::rust-04::entry: ./src/rust/async.rs

@@ -155,14 +155,17 @@ function detectAsyncCore(coreFilePath) {
   return /\bpub\s+async\s+fn\s+default\b/.test(topLevel);
 }
 
+const MAX_SCHEMA_DEPTH = 16;
+
 /**
  * Resolve a local JSON Pointer `#/...` within `rootSchema` (with cycle guard).
  */
-function resolveLocalRef(rootSchema, schema, seen = new Set()) {
+export function resolveLocalRef(rootSchema, schema, seen = new Set()) {
   if (!schema || typeof schema !== 'object' || typeof schema.$ref !== 'string') return schema;
   const ref = schema.$ref;
   if (!ref.startsWith('#/') || seen.has(ref)) return schema;
-  seen.add(ref);
+  const nextSeen = new Set(seen);
+  nextSeen.add(ref);
   let cur = rootSchema;
   for (const rawSeg of ref.slice(2).split('/')) {
     const seg = rawSeg.replace(/~1/g, '/').replace(/~0/g, '~');
@@ -172,22 +175,42 @@ function resolveLocalRef(rootSchema, schema, seen = new Set()) {
       return schema;
     }
   }
-  return resolveLocalRef(rootSchema, cur, seen);
+  return resolveLocalRef(rootSchema, cur, nextSeen);
 }
 
 /**
  * Flatten JSON Schema `properties` into a lookup list of `(dottedKey, type, itemType)`
  * so the generated Rust CLI parses flag values according to the project's `input:` schema.
- * Resolves local `#/...` `$ref` pointers.
+ * `$ref` resolution is gated on `resolveRefs` (only enabled when `validate_input: true`) so
+ * flag-off existing projects stay byte-identical; cyclic `$ref`s are stopped via `visitedRefs` + depth limit.
  */
-function extractInputSchemaFields(schema, prefix = '', out = [], rootSchema = schema) {
-  const resolved = resolveLocalRef(rootSchema, schema);
+function extractInputSchemaFields(
+  schema,
+  { prefix = '', out = [], rootSchema = schema, resolveRefs = false, visitedRefs = new Set(), depth = 0 } = {}
+) {
+  if (!schema || typeof schema !== 'object' || depth > MAX_SCHEMA_DEPTH) return out;
+  let activeVisited = visitedRefs;
+  let resolved = schema;
+  if (resolveRefs && typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
+    if (visitedRefs.has(schema.$ref)) return out;
+    activeVisited = new Set(visitedRefs);
+    activeVisited.add(schema.$ref);
+    resolved = resolveLocalRef(rootSchema, schema, visitedRefs);
+  }
   if (!resolved || typeof resolved !== 'object') return out;
   const props = resolved.properties;
   if (!props || typeof props !== 'object') return out;
 
   for (const [key, rawProp] of Object.entries(props)) {
-    const prop = resolveLocalRef(rootSchema, rawProp);
+    if (!rawProp || typeof rawProp !== 'object') continue;
+    let propVisited = activeVisited;
+    let prop = rawProp;
+    if (resolveRefs && typeof rawProp.$ref === 'string' && rawProp.$ref.startsWith('#/')) {
+      if (activeVisited.has(rawProp.$ref)) continue;
+      propVisited = new Set(activeVisited);
+      propVisited.add(rawProp.$ref);
+      prop = resolveLocalRef(rootSchema, rawProp, activeVisited);
+    }
     if (!prop || typeof prop !== 'object') continue;
     const fullKey = prefix ? `${prefix}.${key}` : key;
     const rawType = Array.isArray(prop.type)
@@ -196,7 +219,7 @@ function extractInputSchemaFields(schema, prefix = '', out = [], rootSchema = sc
 
     let itemType = null;
     if (rawType === 'array' && prop.items && typeof prop.items === 'object') {
-      const resolvedItems = resolveLocalRef(rootSchema, prop.items);
+      const resolvedItems = resolveRefs ? resolveLocalRef(rootSchema, prop.items, propVisited) : prop.items;
       itemType = Array.isArray(resolvedItems?.type)
         ? resolvedItems.type.find(t => t !== 'null') || resolvedItems.type[0]
         : (resolvedItems?.type || null);
@@ -206,7 +229,14 @@ function extractInputSchemaFields(schema, prefix = '', out = [], rootSchema = sc
       out.push({ key: fullKey, type: rawType, itemType });
     }
     if (prop.properties && typeof prop.properties === 'object') {
-      extractInputSchemaFields(prop, fullKey, out, rootSchema);
+      extractInputSchemaFields(prop, {
+        prefix: fullKey,
+        out,
+        rootSchema,
+        resolveRefs,
+        visitedRefs: propVisited,
+        depth: depth + 1,
+      });
     }
   }
   return out;
@@ -251,9 +281,9 @@ export default async function initFeaturesRust(apiContext) {
   const description = String(atom.doc.description || atom.doc.title || `${crateName} (Flownet Rust node)`);
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
-  const inputSchemaFields = extractInputSchemaFields(atom.doc.input);
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
   const validateInput = features.runtime.validate_input === true && hasInputSchema;
+  const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
 
   features.rust = {
     crateName,
