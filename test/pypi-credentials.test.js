@@ -115,6 +115,35 @@ describe('type: pypi credentials resolution and --non-interactive twine upload (
     });
     expect(rRc.source).toBe('pypirc');
     expect(rRc.childEnv).toEqual({});
+
+    // 7. params.credentials: twine delegates to twine's keyring / provider; invalid values rejected
+    const rTwineProvider = await resolvePypiCredentials({
+      target: { name: 'pypi-default', params: { credentials: 'twine' } },
+      projectDir: emptyProj,
+      env: {},
+      homeDir: emptyHome,
+    });
+    expect(rTwineProvider).toEqual({ source: 'twine-provider', configName: null, childEnv: {} });
+
+    await expect(
+      resolvePypiCredentials({
+        target: { name: 'pypi-default', params: { credentials: 'bogus' } },
+        projectDir: emptyProj,
+        env: {},
+        homeDir: emptyHome,
+      })
+    ).rejects.toThrow(/invalid params\.credentials/);
+
+    // 8. Never exposes raw config object on return value and never mutates process.env.HOME
+    const originalHome = process.env.HOME;
+    const rClean = await resolvePypiCredentials({
+      target: { name: 'pypi-default' },
+      projectDir: projPypi,
+      env: {},
+      homeDir: emptyHome,
+    });
+    expect(rClean).not.toHaveProperty('config');
+    expect(process.env.HOME).toBe(originalHome);
   });
 
   test('deployToPypi fails fast BEFORE staging/building on live publish without credentials, while dryRun stays credential-free', async () => {
