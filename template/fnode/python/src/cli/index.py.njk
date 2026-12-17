@@ -11,6 +11,8 @@
 {%- set _wsEnabled = _pyCli.wsEnabled === true -%}
 {%- set _mcpEnabled = _pyCli.mcpEnabled === true -%}
 {%- set _mcpNeedsValidation = _pyCli.mcpNeedsValidation === true -%}
+{%- set _mcpHttpEndpointEnabled = _pyCli.mcpHttpEndpointEnabled === true -%}
+{%- set _mcpWsEndpointEnabled = _pyCli.mcpWsEndpointEnabled === true -%}
 {%- set _mcpResources = atom.doc.features.mcp_project_resources or [] -%}
 {%- set _httpServerEnabled = _pyCli.httpServerEnabled === true -%}
 {%- set _anyServerEnabled = _pyCli.anyServerEnabled === true -%}
@@ -45,10 +47,15 @@ if any(_a in ("--cli-mode=mcp", "--cli_mode=mcp") or (_i > 0 and _preload_sys.ar
     # never shadow stdlib modules while keeping the entry directory first on sys.path.
     import anyio as _preload_anyio  # noqa: F401
     import anyio._backends._asyncio as _preload_anyio_asyncio  # noqa: F401
+    import h11 as _preload_h11  # noqa: F401
     import mcp.server as _preload_mcp_server  # noqa: F401
+    import mcp.server.streamable_http_manager as _preload_mcp_http  # noqa: F401
     import mcp.shared.exceptions as _preload_mcp_exc  # noqa: F401
     import mcp.shared.message as _preload_mcp_msg  # noqa: F401
     import mcp.types as _preload_mcp_types  # noqa: F401
+{%- if _mcpWsEndpointEnabled %}
+    import websockets.server as _preload_ws_server  # noqa: F401
+{%- endif %}
 {%- if _mcpNeedsValidation %}
     import jsonschema.validators as _preload_jsonschema  # noqa: F401
 {%- endif %}
@@ -102,7 +109,7 @@ import inspect
 import ipaddress
 {%- endif %}
 import json
-{%- if _wsEnabled %}
+{%- if _wsEnabled or _mcpEnabled %}
 import logging
 {%- endif %}
 {%- if _typedFlags or _validateInput or _anyServerEnabled or _mcpEnabled %}
@@ -118,6 +125,9 @@ import socket
 {%- endif %}
 import sys
 import traceback
+{%- if _mcpEnabled %}
+import urllib.parse
+{%- endif %}
 
 NAME = {{ _name | dump | safe }}
 VERSION = {{ _version | dump | safe }}
@@ -619,7 +629,8 @@ def _print_help(cli_handles_version, cli_handles_json, cli_handles_stdout_format
     lines.append("  --ws-heartbeat <ms>         WebSocket heartbeat interval in ms (default: 30000, 0 disables)")
 {%- endif %}
 {%- if _mcpEnabled %}
-    lines.append("  --mcp-transport <type>      MCP transport: stdio")
+    lines.append("  --mcp-transport <type>      MCP transport: stdio | http")
+    lines.append("  --cli-verbose               Log MCP HTTP requests and session lifecycle")
 {%- endif %}
     if cli_handles_json:
         lines.append("  --json <object>             JSON input (deep-merged with CLI flags)")
@@ -1893,6 +1904,21 @@ _MCP_TOOL_ANNOTATIONS_JSON = {{ (_pyCli.mcpToolAnnotationsJson | dump | safe) if
 _MCP_MAX_STDIO_LINE = 16 * 1024 * 1024
 _MCP_I64_MIN = -(1 << 63)
 _MCP_I64_MAX = (1 << 63) - 1
+_MCP_HTTP_PATH = {{ _pyCli.mcpPath | dump | safe }}
+_MCP_SESSION_IDLE_SECONDS = {{ _pyCli.mcpSessionIdleSeconds }}
+_MCP_HOSTS = {{ (_pyCli.mcpHosts | dump | safe) if _pyCli.mcpHosts else 'None' }}
+_MCP_ORIGINS = {{ (_pyCli.mcpOrigins | dump | safe) if _pyCli.mcpOrigins else 'None' }}
+_MCP_HTTP_MAX_BODY = 4 * 1024 * 1024
+_MCP_INPUT_MAX_BODY = 128 * 1024 * 1024
+_MCP_WS_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+_MCP_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$", re.ASCII)
+_MCP_SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28")
+{%- if _mcpHttpEndpointEnabled %}
+_MCP_HTTP_INPUT_PATH = {{ _pyCli.mcpHttpInputPath | dump | safe }}
+{%- endif %}
+{%- if _mcpWsEndpointEnabled %}
+_MCP_WS_PATH = {{ _pyCli.mcpWsPath | dump | safe }}
+{%- endif %}
 {%- if _mcpResources.length > 0 %}
 _MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON = {{ _pyCli.mcpToolInputSchemaPrettyJson | dump | safe }}
 _MCP_PROJECT_RESOURCES = [
@@ -2587,6 +2613,7 @@ def _build_mcp_server():
                         }
                     ],
                     "isError": True,
+                    "resultType": "complete",
                 }
         try:
             if inspect.iscoroutinefunction(default):
@@ -2602,6 +2629,7 @@ def _build_mcp_server():
             res = {
                 "content": [{"type": "text", "text": f"Error: {msg}"}],
                 "isError": True,
+                "resultType": "complete",
             }
             facts = _mcp_error_facts(err)
             if facts:
@@ -2620,6 +2648,7 @@ def _build_mcp_server():
                     }
                 ],
                 "isError": True,
+                "resultType": "complete",
             }
         out_errors = [_format_mcp_ajv_error(e) for e in output_validator.iter_errors(sanitized)]
         if out_errors:
@@ -2631,14 +2660,17 @@ def _build_mcp_server():
                     }
                 ],
                 "isError": True,
+                "resultType": "complete",
             }
         return {
             "content": [{"type": "text", "text": serialized}],
             "structuredContent": sanitized,
+            "resultType": "complete",
         }
 {%- else %}
         return {
             "content": [{"type": "text", "text": serialized}],
+            "resultType": "complete",
         }
 {%- endif %}
 
@@ -2683,13 +2715,54 @@ def _build_mcp_server():
         server_kwargs["on_list_resource_templates"] = on_list_resource_templates
         server_kwargs["on_read_resource"] = on_read_resource
 
-    server = Server(_MCP_SERVER_NAME, **server_kwargs)
-    init_opts = server.create_initialization_options(
-        notification_options=NotificationOptions(
-            tools_changed=True,
-            resources_changed=bool(_MCP_PROJECT_RESOURCES),
-        )
-    )
+    class _FlownetMcpServer(Server):
+        def get_capabilities(
+            self,
+            notification_options=None,
+            experimental_capabilities=None,
+            extensions=None,
+            *,
+            protocol_version=None,
+        ):
+            if notification_options is None:
+                notification_options = NotificationOptions(
+                    tools_changed=True,
+                    resources_changed=bool(_MCP_PROJECT_RESOURCES),
+                )
+            caps = super().get_capabilities(
+                notification_options=notification_options,
+                experimental_capabilities=experimental_capabilities,
+                extensions=extensions,
+                protocol_version=protocol_version,
+            )
+            if caps.tools is not None:
+                caps.tools = types.ToolsCapability(list_changed=True)
+            if caps.resources is not None and _MCP_PROJECT_RESOURCES:
+                caps.resources = types.ResourcesCapability(
+                    subscribe=bool(caps.resources.subscribe),
+                    list_changed=True,
+                )
+            return caps
+
+        def create_initialization_options(
+            self,
+            notification_options=None,
+            experimental_capabilities=None,
+            extensions=None,
+        ):
+            if notification_options is None:
+                notification_options = NotificationOptions(
+                    tools_changed=True,
+                    resources_changed=bool(_MCP_PROJECT_RESOURCES),
+                )
+            return super().create_initialization_options(
+                notification_options=notification_options,
+                experimental_capabilities=experimental_capabilities,
+                extensions=extensions,
+            )
+
+    server = _FlownetMcpServer(_MCP_SERVER_NAME, **server_kwargs)
+    init_opts = server.create_initialization_options()
     return server, init_opts
 
 
@@ -2697,6 +2770,1110 @@ async def _run_mcp_stdio_async():
     server, init_opts = _build_mcp_server()
     async with _flownet_stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, init_opts)
+
+
+def _mcp_is_loopback_host(host):
+    if host is None:
+        return False
+    h = host.strip().lower()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    return h in ("127.0.0.1", "localhost", "::1")
+
+
+def _mcp_jsonrpc_error_bytes(code, message):
+    return _encode_json_error({
+        "jsonrpc": "2.0",
+        "error": {"code": code, "message": message},
+        "id": None,
+    })
+
+
+def _mcp_parse_host_header(raw):
+    if not raw or any(ch in raw for ch in ("@", "/", "?", "#")) or any(ch.isspace() for ch in raw):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(f"http://{raw}")
+        _ = parsed.port
+    except ValueError:
+        return None
+    netloc = parsed.netloc
+    if not netloc or "@" in netloc:
+        return None
+    if netloc.startswith("["):
+        rb = netloc.find("]")
+        if rb == -1:
+            return None
+        rest = netloc[rb + 1:]
+        if rest and not rest.startswith(":"):
+            return None
+        host = netloc[:rb + 1].lower()
+    else:
+        host = netloc.split(":", 1)[0].lower()
+    return host if host else None
+
+
+def _mcp_parse_origin_header(raw):
+    if not raw or any(ch.isspace() for ch in raw):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        _ = parsed.port
+    except ValueError:
+        return None
+    scheme = (parsed.scheme or "").lower()
+    netloc = parsed.netloc or ""
+    if not scheme or not netloc or "@" in netloc:
+        return None
+    if netloc.startswith("["):
+        rb = netloc.find("]")
+        if rb == -1:
+            return None
+        rest = netloc[rb + 1:]
+        if rest and not rest.startswith(":"):
+            return None
+        host = netloc[:rb + 1].lower()
+    else:
+        host = netloc.split(":", 1)[0].lower()
+    if not host:
+        return None
+    return scheme, host
+
+
+def _mcp_check_host_origin(raw_headers, is_loopback_bind):
+    allowed_hosts = (["localhost", "127.0.0.1", "[::1]"] + (_MCP_HOSTS or [])) if is_loopback_bind else _MCP_HOSTS
+    allowed_origins = (["localhost", "127.0.0.1", "[::1]"] + (_MCP_ORIGINS or [])) if is_loopback_bind else _MCP_ORIGINS
+    if allowed_hosts is None and allowed_origins is None:
+        return None
+
+    host_vals = []
+    origin_vals = []
+    for k_b, v_b in raw_headers:
+        k = k_b.decode("latin1").lower()
+        if k == "host":
+            host_vals.append(v_b.decode("latin1"))
+        elif k == "origin":
+            origin_vals.append(v_b.decode("latin1"))
+
+    if allowed_hosts is not None:
+        if len(host_vals) > 1:
+            return "Invalid Host header: duplicate Host headers"
+        if len(host_vals) == 0 or not host_vals[0].strip():
+            return "Missing Host header"
+        raw_host = host_vals[0].strip()
+        hostname = _mcp_parse_host_header(raw_host)
+        if hostname is None:
+            return f"Invalid Host header: {raw_host}"
+        if hostname not in allowed_hosts:
+            return f"Invalid Host: {hostname}"
+
+    if allowed_origins is not None:
+        if len(origin_vals) > 1:
+            return "Invalid Origin header: duplicate Origin headers"
+        if len(origin_vals) == 1:
+            raw_origin = origin_vals[0].strip()
+            if raw_origin:
+                parsed_origin = _mcp_parse_origin_header(raw_origin)
+                if parsed_origin is None:
+                    return f"Invalid Origin header: {raw_origin}"
+                scheme, origin_host = parsed_origin
+                scheme_wildcard = f"{scheme}://*"
+                allowed_by_scheme = (
+                    scheme not in ("http", "https")
+                    and scheme_wildcard in allowed_origins
+                )
+                allowed_by_host = origin_host in allowed_origins
+                if not allowed_by_scheme and not allowed_by_host:
+                    return f"Invalid Origin: {origin_host}"
+
+    return None
+
+
+def _mcp_parse_verbose_flag(argv):
+    for arg in argv:
+        if arg == "--":
+            break
+        if arg in ("--cli-verbose", "--cli_verbose"):
+            return True
+    return False
+
+
+async def _mcp_send_h11_simple(conn, writer, status, headers, body, *, head_only=False):
+    import h11
+
+    out_headers = list(headers)
+    has_cl = any(k.lower() == "content-length" for k, _ in out_headers)
+    if not has_cl:
+        out_headers.append(("Content-Length", str(len(body))))
+    writer.write(conn.send(h11.Response(status_code=status, headers=out_headers)))
+    if body and not head_only:
+        writer.write(conn.send(h11.Data(data=body)))
+    writer.write(conn.send(h11.EndOfMessage()))
+    await writer.drain()
+
+
+async def _mcp_graceful_abort(reader, writer, *, drain_timeout=1.0, max_drain_bytes=8 * 1024 * 1024):
+    """Half-close and drain unread request body so an early 413/403 is not lost to TCP RST."""
+    try:
+        if writer.can_write_eof():
+            writer.write_eof()
+    except OSError:
+        pass
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + drain_timeout
+    drained = 0
+    while drained < max_drain_bytes:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            break
+        try:
+            chunk = await asyncio.wait_for(reader.read(65536), timeout=remaining)
+        except (asyncio.TimeoutError, OSError, BrokenPipeError, ConnectionResetError):
+            break
+        if not chunk:
+            break
+        drained += len(chunk)
+
+
+async def _mcp_asgi_collect(mgr, scope, body_bytes):
+    import anyio
+
+    sent_body = False
+    done_ev = anyio.Event()
+
+    async def receive():
+        nonlocal sent_body
+        if not sent_body:
+            sent_body = True
+            return {"type": "http.request", "body": body_bytes, "more_body": False}
+        await done_ev.wait()
+        return {"type": "http.disconnect"}
+
+    status = 500
+    resp_headers = []
+    chunks = []
+
+    async def send(event):
+        nonlocal status, resp_headers
+        ev_type = event["type"]
+        if ev_type == "http.response.start":
+            status = event["status"]
+            resp_headers = [
+                (k.decode("latin1"), v.decode("latin1"))
+                for k, v in event.get("headers", [])
+            ]
+        elif ev_type == "http.response.body":
+            chunk = event.get("body", b"")
+            if chunk:
+                chunks.append(chunk)
+            if not event.get("more_body", False):
+                done_ev.set()
+
+    await mgr.handle_request(scope, receive, send)
+    done_ev.set()
+    return status, resp_headers, b"".join(chunks)
+
+
+async def _mcp_asgi_stream_sse(mgr, scope, conn, reader, writer):
+    import anyio
+    import h11
+
+    disconnect_ev = anyio.Event()
+    sent_body = False
+    headers_sent = False
+
+    async def receive():
+        nonlocal sent_body
+        if not sent_body:
+            sent_body = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await disconnect_ev.wait()
+        return {"type": "http.disconnect"}
+
+    async def watch_disconnect():
+        try:
+            while not disconnect_ev.is_set():
+                data = await reader.read(1024)
+                if not data:
+                    disconnect_ev.set()
+                    return
+        except (OSError, asyncio.CancelledError):
+            disconnect_ev.set()
+
+    async def send(event):
+        nonlocal headers_sent
+        ev_type = event["type"]
+        if ev_type == "http.response.start":
+            status = event["status"]
+            raw_hdrs = [
+                (k.decode("latin1"), v.decode("latin1"))
+                for k, v in event.get("headers", [])
+                if k.decode("latin1").lower() not in ("transfer-encoding", "connection")
+            ]
+            has_cl = any(k.lower() == "content-length" for k, _ in raw_hdrs)
+            if status == 200 and not has_cl:
+                raw_hdrs.append(("Transfer-Encoding", "chunked"))
+            raw_hdrs.append(("Connection", "close"))
+            writer.write(conn.send(h11.Response(status_code=status, headers=raw_hdrs)))
+            headers_sent = True
+            if status == 200:
+                writer.write(conn.send(h11.Data(data=b"retry: 5000\n\n")))
+            await writer.drain()
+        elif ev_type == "http.response.body":
+            chunk = event.get("body", b"")
+            if chunk and headers_sent:
+                writer.write(conn.send(h11.Data(data=chunk)))
+                await writer.drain()
+            if not event.get("more_body", False):
+                if headers_sent:
+                    try:
+                        writer.write(conn.send(h11.EndOfMessage()))
+                        await writer.drain()
+                    except (h11.LocalProtocolError, OSError):
+                        pass
+                disconnect_ev.set()
+
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        await mgr.handle_request(scope, receive, send)
+    except (OSError, BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        disconnect_ev.set()
+        watcher.cancel()
+        try:
+            await watcher
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
+{%- if _mcpWsEndpointEnabled %}
+
+
+async def _serve_mcp_ws_upgraded(raw_head, reader, writer):
+    import websockets.frames as ws_frames
+    import websockets.server as ws_proto_mod
+
+    ws_logger = logging.getLogger("flownet.mcp.websocket")
+    ws_logger.handlers = [logging.NullHandler()]
+    ws_logger.propagate = False
+
+    proto = ws_proto_mod.ServerProtocol(
+        max_size=_MCP_WS_MAX_MESSAGE_BYTES,
+        extensions=[],
+        logger=ws_logger,
+    )
+    proto.receive_data(raw_head)
+    events = proto.events_received()
+    if not events:
+        writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        return
+    req_ev = events[0]
+    resp = proto.accept(req_ev)
+    proto.send_response(resp)
+    for out_chunk in proto.data_to_send():
+        if out_chunk:
+            writer.write(out_chunk)
+    await writer.drain()
+    if resp.status_code != 101:
+        return
+
+    send_lock = asyncio.Lock()
+    in_flight = set()
+
+    async def flush_proto():
+        chunks = proto.data_to_send()
+        for ch in chunks:
+            if ch:
+                writer.write(ch)
+        if chunks:
+            await writer.drain()
+
+    async def dispatch_msg(payload_bytes, is_text):
+        text = payload_bytes.decode("utf-8", errors="replace") if not is_text else payload_bytes.decode("utf-8")
+        try:
+            parsed = _loads_strict_json(text)
+        except ValueError as err:
+            reply = _encode_json_error({"error": f"JSON Parse error: {err}"}).decode("ascii")
+            async with send_lock:
+                try:
+                    proto.send_text(reply.encode("utf-8"))
+                    await flush_proto()
+                except Exception:
+                    pass
+            return
+        try:
+            if not isinstance(parsed, dict):
+                # Python Cores take keyword arguments, so a message that is not a JSON
+                # object is refused the same way /<path>/input and the WebSocket mode refuse it.
+                raise ValueError("Message must be a JSON object")
+            result = await _invoke_server_core(parsed)
+            reply = _encode_json_success(result).decode("utf-8")
+        except BaseException as err:
+            if isinstance(err, (KeyboardInterrupt, asyncio.CancelledError)):
+                raise
+            msg = err.message if isinstance(err, FlowError) else (str(err) or type(err).__name__)
+            reply = _encode_json_error({"error": msg}).decode("ascii")
+        async with send_lock:
+            try:
+                proto.send_text(reply.encode("utf-8"))
+                await flush_proto()
+            except Exception:
+                pass
+
+    frag_opcode = None
+    frag_buf = bytearray()
+    try:
+        while True:
+            chunk = await reader.read(65536)
+            if not chunk:
+                proto.receive_eof()
+                async with send_lock:
+                    await flush_proto()
+                break
+            async with send_lock:
+                proto.receive_data(chunk)
+                frames = proto.events_received()
+                await flush_proto()
+            closed = False
+            for frame in frames:
+                op = frame.opcode
+                if op == ws_frames.Opcode.CLOSE:
+                    closed = True
+                    break
+                if op in (ws_frames.Opcode.PING, ws_frames.Opcode.PONG):
+                    continue
+                if op in (ws_frames.Opcode.TEXT, ws_frames.Opcode.BINARY):
+                    if frame.fin:
+                        t = asyncio.create_task(dispatch_msg(bytes(frame.data), op == ws_frames.Opcode.TEXT))
+                        in_flight.add(t)
+                        t.add_done_callback(in_flight.discard)
+                    else:
+                        frag_opcode = op
+                        frag_buf = bytearray(frame.data)
+                        if len(frag_buf) > _MCP_WS_MAX_MESSAGE_BYTES:
+                            async with send_lock:
+                                proto.fail(ws_frames.CloseCode.MESSAGE_TOO_BIG, "Message too big")
+                                await flush_proto()
+                            closed = True
+                            break
+                elif op == ws_frames.Opcode.CONT and frag_opcode is not None:
+                    if len(frag_buf) + len(frame.data) > _MCP_WS_MAX_MESSAGE_BYTES:
+                        async with send_lock:
+                            proto.fail(ws_frames.CloseCode.MESSAGE_TOO_BIG, "Message too big")
+                            await flush_proto()
+                        closed = True
+                        break
+                    frag_buf.extend(frame.data)
+                    if frame.fin:
+                        done_data = bytes(frag_buf)
+                        done_is_text = frag_opcode == ws_frames.Opcode.TEXT
+                        frag_opcode = None
+                        frag_buf.clear()
+                        if done_is_text:
+                            try:
+                                done_data.decode("utf-8")
+                            except UnicodeDecodeError:
+                                async with send_lock:
+                                    proto.fail(ws_frames.CloseCode.INVALID_DATA, "Invalid UTF-8")
+                                    await flush_proto()
+                                closed = True
+                                break
+                        t = asyncio.create_task(dispatch_msg(done_data, done_is_text))
+                        in_flight.add(t)
+                        t.add_done_callback(in_flight.discard)
+            if closed or proto.close_code is not None:
+                break
+    except (OSError, BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        for t in list(in_flight):
+            t.cancel()
+{%- endif %}
+
+
+async def _serve_mcp_http(host, port, verbose):
+    import h11
+    import mcp.types as types
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+
+    server, _init_opts = _build_mcp_server()
+
+    class _FlownetMcpSessionManager(StreamableHTTPSessionManager):
+        async def _discard_session(self, session_id, transport):
+            existed = session_id in self._server_instances
+            await super()._discard_session(session_id, transport)
+            if existed and verbose:
+                _write_server_log_line(f"[MCP] session closed {session_id}")
+
+    mgr = _FlownetMcpSessionManager(
+        app=server,
+        session_idle_timeout=_MCP_SESSION_IDLE_SECONDS,
+        max_request_body_size=_MCP_HTTP_MAX_BODY,
+    )
+    is_loopback_bind = _mcp_is_loopback_host(host)
+
+    def make_scope(method, pathname, query_bytes, raw_headers):
+        return {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": pathname,
+            "raw_path": pathname.encode("latin1"),
+            "query_string": query_bytes,
+            "headers": [(k.lower(), v) for k, v in raw_headers],
+        }
+
+    def header_first(raw_headers, name_lower):
+        for k, v in raw_headers:
+            if k.decode("latin1").lower() == name_lower:
+                return v.decode("latin1")
+        return None
+
+    async def handle_mcp_post(pathname, query_bytes, raw_headers, raw_body):
+        accept_val = (header_first(raw_headers, "accept") or "").lower()
+        if "application/json" not in accept_val or "text/event-stream" not in accept_val:
+            return 406, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                -32000,
+                "Not Acceptable: Client must accept both application/json and text/event-stream",
+            )
+
+        ct_val = (header_first(raw_headers, "content-type") or "").split(";", 1)[0].strip().lower()
+        if ct_val != "application/json":
+            return 415, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                -32000,
+                "Unsupported Media Type: Content-Type must be application/json",
+            )
+
+        proto_ver = header_first(raw_headers, "mcp-protocol-version")
+        if proto_ver is not None and proto_ver.strip() not in _MCP_SUPPORTED_PROTOCOL_VERSIONS:
+            return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                -32000,
+                f"Bad Request: Unsupported protocol version: {proto_ver.strip()}",
+            )
+
+        try:
+            parsed = _loads_strict_json(raw_body.decode("utf-8", errors="replace"))
+        except ValueError:
+            return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                -32700,
+                "Parse error: Invalid JSON",
+            )
+
+        sid = header_first(raw_headers, "mcp-session-id")
+
+        if isinstance(parsed, list):
+            if len(parsed) == 0:
+                return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                    -32600,
+                    "Bad Request: empty JSON-RPC batch",
+                )
+            has_26 = (proto_ver is not None and proto_ver.strip() == "2026-07-28") or any(
+                isinstance(it, dict)
+                and isinstance(it.get("params"), dict)
+                and isinstance(it["params"].get("_meta"), dict)
+                and it["params"]["_meta"].get("io.modelcontextprotocol/protocolVersion") == "2026-07-28"
+                for it in parsed
+            )
+            if has_26:
+                return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                    -32600,
+                    "Bad Request: batches may not contain 2026-07-28 requests",
+                )
+            # Atomic validation of every batch element before executing anything
+            for item in parsed:
+                if not isinstance(item, dict) or item.get("jsonrpc") != "2.0":
+                    return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32600,
+                        "Bad Request: JSON-RPC batch contains an invalid message",
+                    )
+                if "id" in item:
+                    ok_id, norm_id = _mcp_normalize_id(item["id"])
+                    if not ok_id:
+                        return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                            -32600,
+                            "Bad Request: JSON-RPC batch contains an invalid message",
+                        )
+                    item["id"] = norm_id
+                if "method" in item:
+                    if "result" in item or "error" in item:
+                        return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                            -32600,
+                            "Bad Request: JSON-RPC batch contains an invalid message",
+                        )
+                    if not isinstance(item["method"], str) or not item["method"]:
+                        return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                            -32600,
+                            "Bad Request: JSON-RPC batch contains an invalid message",
+                        )
+                    if "params" in item and not isinstance(item["params"], dict):
+                        return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                            -32600,
+                            "Bad Request: JSON-RPC batch contains an invalid message",
+                        )
+                elif not ("id" in item and ("result" in item or "error" in item)):
+                    return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32600,
+                        "Bad Request: JSON-RPC batch contains an invalid message",
+                    )
+                try:
+                    types.jsonrpc_message_adapter.validate_python(item, by_name=False)
+                except Exception:
+                    return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32600,
+                        "Bad Request: JSON-RPC batch contains an invalid message",
+                    )
+
+            has_init = any(item.get("method") == "initialize" for item in parsed)
+            if sid:
+                if sid not in mgr._server_instances:
+                    return 404, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32001,
+                        "Session not found",
+                    )
+                if has_init:
+                    return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32600,
+                        "Invalid Request: Server already initialized",
+                    )
+            else:
+                if not has_init or parsed[0].get("method") != "initialize":
+                    return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32000,
+                        "Bad Request: Server not initialized",
+                    )
+
+            eff_sid = sid
+            sse_parts = []
+            any_request = False
+            for item in parsed:
+                item_bytes = _encode_json_success(item)
+                item_headers = [
+                    (k, v)
+                    for k, v in raw_headers
+                    if k.decode("latin1").lower() not in ("content-length", "mcp-session-id")
+                ]
+                item_headers.append((b"content-length", str(len(item_bytes)).encode("ascii")))
+                if eff_sid:
+                    item_headers.append((b"mcp-session-id", eff_sid.encode("latin1")))
+                st, rh, rb = await _mcp_asgi_collect(
+                    mgr,
+                    make_scope("POST", pathname, query_bytes, item_headers),
+                    item_bytes,
+                )
+                rh_map = {k.lower(): v for k, v in rh}
+                if not eff_sid and "mcp-session-id" in rh_map:
+                    eff_sid = rh_map["mcp-session-id"]
+                    if verbose:
+                        _write_server_log_line(f"[MCP] session {eff_sid}")
+                if st >= 400:
+                    return st, [("Content-Type", "application/json")], rb
+                if "id" in item and "method" in item:
+                    any_request = True
+                    if rb:
+                        sse_parts.append(rb)
+
+            if not any_request:
+                hdrs = []
+                if eff_sid:
+                    hdrs.append(("Mcp-Session-Id", eff_sid))
+                return 202, hdrs, b""
+
+            hdrs = [
+                ("Content-Type", "text/event-stream"),
+                ("Cache-Control", "no-cache, no-transform"),
+            ]
+            if eff_sid:
+                hdrs.append(("Mcp-Session-Id", eff_sid))
+            return 200, hdrs, b"".join(sse_parts)
+
+        if not isinstance(parsed, dict):
+            return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                -32600,
+                "Invalid Request",
+            )
+
+        is_stateless_26 = (
+            not sid
+            and (
+                (proto_ver is not None and proto_ver.strip() == "2026-07-28")
+                or (
+                    isinstance(parsed.get("params"), dict)
+                    and isinstance(parsed["params"].get("_meta"), dict)
+                    and parsed["params"]["_meta"].get("io.modelcontextprotocol/protocolVersion") == "2026-07-28"
+                )
+            )
+        )
+        if not is_stateless_26:
+            is_init = parsed.get("method") == "initialize" and "id" in parsed
+            if sid:
+                if sid not in mgr._server_instances:
+                    return 404, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32001,
+                        "Session not found",
+                    )
+                if is_init:
+                    return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32600,
+                        "Invalid Request: Server already initialized",
+                    )
+            else:
+                if not is_init:
+                    return 400, [("Content-Type", "application/json")], _mcp_jsonrpc_error_bytes(
+                        -32000,
+                        "Bad Request: Server not initialized",
+                    )
+
+        st, rh, rb = await _mcp_asgi_collect(
+            mgr,
+            make_scope("POST", pathname, query_bytes, raw_headers),
+            raw_body,
+        )
+        rh_clean = [
+            (k, v)
+            for k, v in rh
+            if k.lower() not in ("transfer-encoding", "connection", "content-length")
+        ]
+        rh_map = {k.lower(): v for k, v in rh_clean}
+        if not is_stateless_26 and not sid and st == 200 and "mcp-session-id" in rh_map and verbose:
+            _write_server_log_line(f"[MCP] session {rh_map['mcp-session-id']}")
+        return st, rh_clean, rb
+
+    async def handle_client(reader, writer):
+        conn = h11.Connection(h11.SERVER, max_incomplete_event_size=_HTTP_HEADER_CAP)
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                req = None
+                body_chunks = bytearray()
+                header_bytes_seen = 0
+                header_complete = False
+                framing_bytes_seen = 0
+                raw_head_snapshot = bytearray()
+                expect_continue = False
+                body_cap = _MCP_HTTP_MAX_BODY
+                header_deadline = loop.time() + _HTTP_HEADER_TIMEOUT
+
+                while True:
+                    before_trailing = len(conn.trailing_data[0])
+                    try:
+                        event = conn.next_event()
+                    except h11.RemoteProtocolError as err:
+                        err_lower = str(err).lower()
+                        if (
+                            (is_loopback_bind or _MCP_HOSTS is not None)
+                            and "host" in err_lower
+                            and ("multiple" in err_lower or "duplicate" in err_lower)
+                        ):
+                            err_body = _mcp_jsonrpc_error_bytes(
+                                -32000, "Invalid Host header: duplicate Host headers"
+                            )
+                            try:
+                                writer.write(
+                                    b"HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\n"
+                                    + f"Content-Length: {len(err_body)}\r\nConnection: close\r\n\r\n".encode("ascii")
+                                    + err_body
+                                )
+                                await writer.drain()
+                                await _mcp_graceful_abort(reader, writer)
+                            except OSError:
+                                pass
+                            return
+                        is_431 = (err.error_status_hint == 431) or ("receive buffer too long" in err_lower)
+                        status = 431 if is_431 else 400
+                        try:
+                            writer.write(
+                                f"HTTP/1.1 {status} {'Request Header Fields Too Large' if status == 431 else 'Bad Request'}\r\n"
+                                f"Content-Length: 0\r\nConnection: close\r\n\r\n".encode("ascii")
+                            )
+                            await writer.drain()
+                        except OSError:
+                            pass
+                        return
+                    after_trailing = len(conn.trailing_data[0])
+                    consumed = max(0, before_trailing - after_trailing)
+
+                    if event is h11.NEED_DATA:
+                        if after_trailing > _HTTP_HEADER_CAP:
+                            writer.write(
+                                b"HTTP/1.1 431 Request Header Fields Too Large\r\n"
+                                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            await writer.drain()
+                            return
+                        if not header_complete:
+                            remaining = header_deadline - loop.time()
+                            if remaining <= 0:
+                                return
+                            read_timeout = remaining
+                        else:
+                            read_timeout = _HTTP_HEADER_TIMEOUT
+                        try:
+                            data = await asyncio.wait_for(reader.read(65536), timeout=read_timeout)
+                        except asyncio.TimeoutError:
+                            return
+                        if not data:
+                            return
+                        if not header_complete and len(raw_head_snapshot) < _HTTP_HEADER_CAP + 16:
+                            raw_head_snapshot.extend(data[:_HTTP_HEADER_CAP + 16 - len(raw_head_snapshot)])
+                        conn.receive_data(data)
+                        continue
+
+                    if isinstance(event, h11.Request):
+                        header_bytes_seen += consumed
+                        if header_bytes_seen > _HTTP_HEADER_CAP:
+                            writer.write(
+                                b"HTTP/1.1 431 Request Header Fields Too Large\r\n"
+                                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            await writer.drain()
+                            return
+                        header_complete = True
+                        req = event
+                        has_cl = False
+                        has_te = False
+                        has_host = False
+                        for k_b, _ in req.headers:
+                            k_str = k_b.decode("latin1")
+                            if not _MCP_HEADER_NAME_RE.fullmatch(k_str):
+                                writer.write(
+                                    b"HTTP/1.1 400 Bad Request\r\n"
+                                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                                )
+                                await writer.drain()
+                                return
+                            k_low = k_str.lower()
+                            if k_low == "content-length":
+                                has_cl = True
+                            elif k_low == "transfer-encoding":
+                                has_te = True
+                            elif k_low == "host":
+                                has_host = True
+
+                        # Protocol smuggling & HTTP/1.1 mandatory Host guards (#274 / #289)
+                        if (has_cl and has_te) or (req.http_version == b"1.1" and not has_host):
+                            writer.write(
+                                b"HTTP/1.1 400 Bad Request\r\n"
+                                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            await writer.drain()
+                            return
+
+                        target_str = req.target.decode("latin1")
+                        if "?" in target_str:
+                            pathname, qs = target_str.split("?", 1)
+                            query_bytes = qs.encode("latin1")
+                        else:
+                            pathname = target_str
+                            query_bytes = b""
+
+                        # Pre-body Host & Origin DNS-rebinding guard (before reading any body!)
+                        guard_err = _mcp_check_host_origin(req.headers, is_loopback_bind)
+                        if guard_err is not None:
+                            err_body = _mcp_jsonrpc_error_bytes(-32000, guard_err)
+                            await _mcp_send_h11_simple(
+                                conn,
+                                writer,
+                                403,
+                                [("Content-Type", "application/json"), ("Connection", "close")],
+                                err_body,
+                                head_only=(req.method == b"HEAD"),
+                            )
+                            await _mcp_graceful_abort(reader, writer)
+                            return
+
+                        # Pre-body optional /<path>/ws upgrade (only on _MCP_WS_PATH with WS upgrade headers)
+{%- if _mcpWsEndpointEnabled %}
+                        if pathname == _MCP_WS_PATH:
+                            c_toks = [
+                                tok.strip().lower()
+                                for k_b, v_b in req.headers
+                                if k_b.decode("latin1").lower() == "connection"
+                                for tok in v_b.decode("latin1").split(",")
+                                if tok.strip()
+                            ]
+                            u_toks = [
+                                tok.strip().lower()
+                                for k_b, v_b in req.headers
+                                if k_b.decode("latin1").lower() == "upgrade"
+                                for tok in v_b.decode("latin1").split(",")
+                                if tok.strip()
+                            ]
+                            if "upgrade" in c_toks and len(u_toks) == 1 and u_toks[0] == "websocket":
+                                if req.http_version != b"1.1" or conn.trailing_data[0]:
+                                    writer.write(
+                                        b"HTTP/1.1 400 Bad Request\r\n"
+                                        b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                                    )
+                                    await writer.drain()
+                                    return
+                                if req.method != b"GET":
+                                    writer.write(
+                                        b"HTTP/1.1 405 Method Not Allowed\r\n"
+                                        b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                                    )
+                                    await writer.drain()
+                                    return
+                                sep = raw_head_snapshot.find(b"\r\n\r\n")
+                                ws_head = bytes(raw_head_snapshot[:sep + 4]) if sep != -1 else (
+                                    req.method + b" " + req.target + b" HTTP/1.1\r\n"
+                                    + b"".join(k + b": " + v + b"\r\n" for k, v in req.headers)
+                                    + b"\r\n"
+                                )
+                                await _serve_mcp_ws_upgraded(ws_head, reader, writer)
+                                return
+{%- endif %}
+
+                        # Pre-body size limit check on Content-Length
+                        if pathname == _MCP_HTTP_PATH:
+                            body_cap = _MCP_HTTP_MAX_BODY
+{%- if _mcpHttpEndpointEnabled %}
+                        elif pathname == _MCP_HTTP_INPUT_PATH:
+                            body_cap = _MCP_INPUT_MAX_BODY
+{%- endif %}
+                        else:
+                            body_cap = _MCP_HTTP_MAX_BODY
+
+                        cl_str = header_first(req.headers, "content-length")
+                        if cl_str is not None:
+                            try:
+                                cl_val = int(cl_str.strip())
+                            except ValueError:
+                                cl_val = 0
+                            if cl_val > body_cap:
+                                if pathname == _MCP_HTTP_PATH:
+                                    err_body = _mcp_jsonrpc_error_bytes(
+                                        -32000,
+                                        f"Payload Too Large: Request body must not exceed {_MCP_HTTP_MAX_BODY} bytes",
+                                    )
+                                else:
+                                    err_body = _encode_json_error({"error": "Payload Too Large"})
+                                await _mcp_send_h11_simple(
+                                    conn,
+                                    writer,
+                                    413,
+                                    [("Content-Type", "application/json"), ("Connection", "close")],
+                                    err_body,
+                                    head_only=(req.method == b"HEAD"),
+                                )
+                                await _mcp_graceful_abort(reader, writer)
+                                return
+
+                        exp_val = header_first(req.headers, "expect")
+                        if exp_val is not None and exp_val.strip().lower() == "100-continue" and req.http_version == b"1.1":
+                            expect_continue = True
+                            writer.write(conn.send(h11.InformationalResponse(status_code=100, headers=[])))
+                            await writer.drain()
+                        continue
+
+                    if isinstance(event, h11.Data):
+                        framing_overhead = max(0, consumed - len(event.data))
+                        framing_bytes_seen += framing_overhead
+                        if framing_bytes_seen > _HTTP_HEADER_CAP:
+                            writer.write(
+                                b"HTTP/1.1 431 Request Header Fields Too Large\r\n"
+                                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            await writer.drain()
+                            return
+                        if len(body_chunks) + len(event.data) > body_cap:
+                            target_p = req.target.decode("latin1").split("?", 1)[0]
+                            if target_p == _MCP_HTTP_PATH:
+                                err_body = _mcp_jsonrpc_error_bytes(
+                                    -32000,
+                                    f"Payload Too Large: Request body must not exceed {_MCP_HTTP_MAX_BODY} bytes",
+                                )
+                            else:
+                                err_body = _encode_json_error({"error": "Payload Too Large"})
+                            await _mcp_send_h11_simple(
+                                conn,
+                                writer,
+                                413,
+                                [("Content-Type", "application/json"), ("Connection", "close")],
+                                err_body,
+                                head_only=(req.method == b"HEAD"),
+                            )
+                            await _mcp_graceful_abort(reader, writer)
+                            return
+                        body_chunks.extend(event.data)
+                        continue
+
+                    if isinstance(event, h11.EndOfMessage):
+                        framing_bytes_seen += consumed
+                        if framing_bytes_seen > _HTTP_HEADER_CAP:
+                            writer.write(
+                                b"HTTP/1.1 431 Request Header Fields Too Large\r\n"
+                                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            await writer.drain()
+                            return
+                        break
+
+                method = req.method.decode("ascii", errors="replace").upper()
+                target_str = req.target.decode("latin1")
+                if "?" in target_str:
+                    pathname, qs = target_str.split("?", 1)
+                    query_bytes = qs.encode("latin1")
+                else:
+                    pathname = target_str
+                    query_bytes = b""
+
+                conn_hdr = (header_first(req.headers, "connection") or "").lower()
+                close_conn = (req.http_version != b"1.1") or ("close" in conn_hdr)
+
+                if pathname == _MCP_HTTP_PATH:
+                    if verbose:
+                        _write_server_log_line(f"[MCP] {method} {pathname}")
+
+                    if method not in ("GET", "POST", "DELETE"):
+                        err_body = _mcp_jsonrpc_error_bytes(-32000, "Method not allowed.")
+                        hdrs = [("Content-Type", "application/json"), ("Allow", "GET, POST, DELETE")]
+                        if close_conn:
+                            hdrs.append(("Connection", "close"))
+                        await _mcp_send_h11_simple(conn, writer, 405, hdrs, err_body, head_only=(method == "HEAD"))
+                    elif method == "GET":
+                        accept_val = (header_first(req.headers, "accept") or "").lower()
+                        sid = header_first(req.headers, "mcp-session-id")
+                        if "text/event-stream" not in accept_val:
+                            err_body = _mcp_jsonrpc_error_bytes(-32000, "Not Acceptable: Client must accept text/event-stream")
+                            hdrs = [("Content-Type", "application/json")]
+                            if close_conn:
+                                hdrs.append(("Connection", "close"))
+                            await _mcp_send_h11_simple(conn, writer, 406, hdrs, err_body)
+                        elif not sid:
+                            err_body = _mcp_jsonrpc_error_bytes(-32000, "Bad Request: Server not initialized")
+                            hdrs = [("Content-Type", "application/json")]
+                            if close_conn:
+                                hdrs.append(("Connection", "close"))
+                            await _mcp_send_h11_simple(conn, writer, 400, hdrs, err_body)
+                        elif sid not in mgr._server_instances:
+                            err_body = _mcp_jsonrpc_error_bytes(-32001, "Session not found")
+                            hdrs = [("Content-Type", "application/json")]
+                            if close_conn:
+                                hdrs.append(("Connection", "close"))
+                            await _mcp_send_h11_simple(conn, writer, 404, hdrs, err_body)
+                        else:
+                            await _mcp_asgi_stream_sse(
+                                mgr,
+                                make_scope("GET", pathname, query_bytes, req.headers),
+                                conn,
+                                reader,
+                                writer,
+                            )
+                            return
+                    elif method == "DELETE":
+                        sid = header_first(req.headers, "mcp-session-id")
+                        if not sid:
+                            err_body = _mcp_jsonrpc_error_bytes(-32000, "Bad Request: Server not initialized")
+                            hdrs = [("Content-Type", "application/json")]
+                            if close_conn:
+                                hdrs.append(("Connection", "close"))
+                            await _mcp_send_h11_simple(conn, writer, 400, hdrs, err_body)
+                        elif sid not in mgr._server_instances:
+                            err_body = _mcp_jsonrpc_error_bytes(-32001, "Session not found")
+                            hdrs = [("Content-Type", "application/json")]
+                            if close_conn:
+                                hdrs.append(("Connection", "close"))
+                            await _mcp_send_h11_simple(conn, writer, 404, hdrs, err_body)
+                        else:
+                            st, rh, rb = await _mcp_asgi_collect(
+                                mgr,
+                                make_scope("DELETE", pathname, query_bytes, req.headers),
+                                b"",
+                            )
+                            rh_clean = [
+                                (k, v)
+                                for k, v in rh
+                                if k.lower() not in ("transfer-encoding", "connection", "content-length")
+                            ]
+                            if close_conn:
+                                rh_clean.append(("Connection", "close"))
+                            await _mcp_send_h11_simple(conn, writer, st, rh_clean, rb)
+                    else:
+                        st, rh, rb = await handle_mcp_post(pathname, query_bytes, req.headers, bytes(body_chunks))
+                        if close_conn:
+                            rh = list(rh) + [("Connection", "close")]
+                        await _mcp_send_h11_simple(conn, writer, st, rh, rb)
+{%- if _mcpHttpEndpointEnabled %}
+                elif pathname == _MCP_HTTP_INPUT_PATH:
+                    if method != "POST":
+                        err_body = b"Not found"
+                        hdrs = [("Content-Type", "text/plain")]
+                        if close_conn:
+                            hdrs.append(("Connection", "close"))
+                        await _mcp_send_h11_simple(conn, writer, 404, hdrs, err_body, head_only=(method == "HEAD"))
+                    else:
+                        try:
+                            parsed_in = _loads_strict_json(bytes(body_chunks).decode("utf-8", errors="replace"))
+                            if not isinstance(parsed_in, dict):
+                                raise ValueError("Request body must be a JSON object")
+                            res_in = await _invoke_server_core(parsed_in)
+                            resp_body = _encode_json_success(res_in)
+                            hdrs = [("Content-Type", "application/json")]
+                            if close_conn:
+                                hdrs.append(("Connection", "close"))
+                            await _mcp_send_h11_simple(conn, writer, 200, hdrs, resp_body)
+                        except Exception as err:
+                            msg = err.message if isinstance(err, FlowError) else str(err)
+                            err_body = _encode_json_error({"error": msg})
+                            hdrs = [("Content-Type", "application/json")]
+                            if close_conn:
+                                hdrs.append(("Connection", "close"))
+                            await _mcp_send_h11_simple(conn, writer, 500, hdrs, err_body)
+{%- endif %}
+                else:
+                    err_body = b"Not found"
+                    hdrs = [("Content-Type", "text/plain")]
+                    if close_conn:
+                        hdrs.append(("Connection", "close"))
+                    await _mcp_send_h11_simple(conn, writer, 404, hdrs, err_body, head_only=(method == "HEAD"))
+
+                if close_conn or conn.our_state is h11.MUST_CLOSE:
+                    return
+                conn.start_next_cycle()
+        except (OSError, BrokenPipeError, ConnectionResetError, h11.LocalProtocolError):
+            pass
+        finally:
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except OSError:
+                pass
+
+    try:
+        if host is None:
+            sock = _bind_dual_stack_socket(port, fallback_ipv4=True)
+        else:
+            sock = _bind_explicit_host_socket(host, port)
+        tcp_server = await asyncio.start_server(handle_client, sock=sock, backlog=_LISTEN_BACKLOG)
+    except OSError as err:
+        bind_label = host if host is not None else "*"
+        _write_server_stderr(f"Error: Failed to bind MCP HTTP server on {bind_label}:{port}: {err}\n")
+        sys.exit(1)
+
+    bound_port = tcp_server.sockets[0].getsockname()[1] if tcp_server.sockets else port
+    display_host = host if host is not None else "0.0.0.0"
+    if ":" in display_host and not display_host.startswith("["):
+        display_host = f"[{display_host}]"
+
+    async with mgr.run():
+        _write_server_log_line("MCP server started with Streamable HTTP transport")
+        _write_server_log_line(f"MCP endpoint: http://{display_host}:{bound_port}{_MCP_HTTP_PATH}")
+{%- if _mcpHttpEndpointEnabled %}
+        _write_server_log_line(f"HTTP endpoint: http://{display_host}:{bound_port}{_MCP_HTTP_INPUT_PATH}")
+{%- endif %}
+{%- if _mcpWsEndpointEnabled %}
+        _write_server_log_line(f"WebSocket endpoint: ws://{display_host}:{bound_port}{_MCP_WS_PATH}")
+{%- endif %}
+        _write_server_log_line(f"Listening on {display_host}:{bound_port}")
+        if host is None:
+            _write_server_stderr("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict\n")
+
+        async with tcp_server:
+            await tcp_server.serve_forever()
 
 
 def _parse_mcp_transport(argv):
@@ -2723,14 +3900,19 @@ def _parse_mcp_transport(argv):
 
 def _run_mcp_server(argv):
     transport = _parse_mcp_transport(argv)
-    if transport != "stdio":
+    if transport not in ("stdio", "http"):
         sys.stderr.write(f"Unknown MCP transport type: {transport}\n")
-        sys.stderr.write("Supported types: stdio\n")
+        sys.stderr.write("Supported types: stdio, http\n")
         sys.exit(1)
     if hasattr(signal, "SIG_DFL"):
         signal.signal(signal.SIGINT, signal.SIG_DFL)
     import anyio
-    anyio.run(_run_mcp_stdio_async)
+    if transport == "http":
+        port, host = _parse_http_bind_opts(argv)
+        verbose = _mcp_parse_verbose_flag(argv)
+        anyio.run(_serve_mcp_http, host, port, verbose, backend="asyncio")
+    else:
+        anyio.run(_run_mcp_stdio_async, backend="asyncio")
 {%- endif %}
 
 

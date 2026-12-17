@@ -170,8 +170,10 @@ export function computePythonCliMeta(doc = {}) {
       (Array.isArray(mcpResourcesOpt) &&
         mcpResourcesOpt.some((one) => String(one) === 'readme' || String(one) === 'input')));
   const mcpEnabled = cli.mcp?.enabled === true || mcpImpliedByResources;
+  const mcpHttpEndpointEnabled = mcpEnabled && cli.mcp?.http === true;
+  const mcpWsEndpointEnabled = mcpEnabled && cli.mcp?.ws === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
-  const anyServerEnabled = httpServerEnabled || wsEnabled;
+  const anyServerEnabled = httpServerEnabled || wsEnabled || mcpEnabled;
 
   let mcpToolConfig = {};
   if (mcpEnabled) {
@@ -260,8 +262,11 @@ export function computePythonCliMeta(doc = {}) {
   if (httpServerEnabled) {
     assertSafePythonH11Pin(doc.dependencies);
     requiredPackages.push({ package: 'h11', version: PYTHON_H11_VERSION });
+  } else if (mcpEnabled) {
+    // mcp==2.3.0 pulls h11>=0.16 transitively; still enforce the CVE-2025-43859 floor on user pins.
+    assertSafePythonH11Pin(doc.dependencies);
   }
-  if (wsEnabled) {
+  if (wsEnabled || mcpWsEndpointEnabled) {
     assertSafePythonWebsocketsPin(doc.dependencies);
     requiredPackages.push({ package: 'websockets', version: PYTHON_WEBSOCKETS_VERSION });
   }
@@ -270,6 +275,15 @@ export function computePythonCliMeta(doc = {}) {
     requiredPackages.push({ package: 'mcp', version: PYTHON_MCP_VERSION });
   }
 
+  const rawMcpPath = String(cli.mcp?.path || 'mcp').replace(/^\/+/, '');
+  const mcpPath = rawMcpPath ? `/${rawMcpPath}` : '/mcp';
+  const rawSessionIdle = Number(cli.mcp?.session_idle ?? 1800);
+  const mcpSessionIdleSeconds =
+    Number.isFinite(rawSessionIdle) && rawSessionIdle > 0
+      ? Math.max(0.1, rawSessionIdle)
+      : 1800;
+  const mcpHosts = Array.isArray(cli.mcp?.hosts) ? cli.mcp.hosts.map(String) : null;
+  const mcpOrigins = Array.isArray(cli.mcp?.origins) ? cli.mcp.origins.map(String) : null;
   return {
     typedFlags,
     validateInput,
@@ -279,6 +293,8 @@ export function computePythonCliMeta(doc = {}) {
     wsEnabled,
     mcpEnabled,
     mcpNeedsValidation,
+    mcpHttpEndpointEnabled,
+    mcpWsEndpointEnabled,
     httpServerEnabled,
     anyServerEnabled,
     httpPath,
@@ -303,6 +319,12 @@ export function computePythonCliMeta(doc = {}) {
       mcpToolInputSchemaPrettyJson: JSON.stringify(mcpInputSchema, null, 2),
       mcpToolOutputSchemaJson: mcpToolConfig.output ? JSON.stringify(mcpToolConfig.output) : null,
       mcpToolAnnotationsJson: mcpToolConfig.annotations ? JSON.stringify(mcpToolConfig.annotations) : null,
+      mcpPath,
+      mcpSessionIdleSeconds,
+      mcpHosts,
+      mcpOrigins,
+      mcpHttpInputPath: `${mcpPath}/input`,
+      mcpWsPath: `${mcpPath}/ws`,
     } : {}),
   };
 }

@@ -89,6 +89,15 @@ t::python-mcp::s::features.cli.mcp.resources: true
 t::python-mcp::s::features.cli.mcp.tool.title: "Greet"
 t::python-mcp::s::features.cli.mcp.tool.output: true
 t::python-mcp::s::features.cli.mcp.tool.annotations.readOnlyHint: true
+t::python-mcp-http::s::features.runtime.type: python
+t::python-mcp-http::entry: ./src/python/hello.py
+t::python-mcp-http::s::features.cli.host: 127.0.0.1
+t::python-mcp-http::s::features.cli.port: 3000
+t::python-mcp-http::s::features.cli.mcp.enabled: true
+t::python-mcp-http::s::features.cli.mcp.resources: true
+t::python-mcp-http::s::features.cli.mcp.http: true
+t::python-mcp-http::s::features.cli.mcp.ws: true
+t::python-mcp-http::s::features.cli.mcp.session_idle: 60
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
