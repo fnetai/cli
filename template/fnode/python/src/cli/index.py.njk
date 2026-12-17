@@ -75,6 +75,8 @@ INPUT_SCHEMA_FIELDS = {}
 
 _STRICT_INT_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)$", re.ASCII)
 _STRICT_NUM_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$", re.ASCII)
+_TYPED_INT_RE = re.compile(r"^[+-]?[0-9]+$", re.ASCII)
+_TYPED_NUM_RE = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$", re.ASCII)
 {%- endif %}
 
 
@@ -165,11 +167,11 @@ def _coerce_typed_value(key, raw, schema_type, item_type=None):
             return False
         raise ValueError(f"Invalid boolean value for --{key}: {raw}")
     if schema_type == "integer":
-        if _STRICT_INT_RE.match(raw):
+        if _TYPED_INT_RE.match(raw):
             return int(raw)
         raise ValueError(f"Invalid integer value for --{key}: {raw}")
     if schema_type == "number":
-        if _STRICT_NUM_RE.match(raw):
+        if _TYPED_NUM_RE.match(raw):
             num = float(raw)
             if math.isfinite(num):
                 return int(num) if num.is_integer() else num
@@ -344,26 +346,22 @@ def _parse_typed_args(argv, *, cli_handles_version, cli_handles_json, cli_handle
             parsed_json = json.loads(json_raw)
         except ValueError as exc:
             raise ValueError(f"Invalid JSON for --json: {exc}") from exc
-        if isinstance(parsed_json, dict):
-            return {
-                "action": "run",
-                "kwargs": _deep_merge(parsed_json, flags_obj),
-                "positional": None,
-                "stdout_format": stdout_format,
-            }
-        if flags_obj:
-            sys.stderr.write("Warning: non-object --json value ignored because CLI flags were also provided\n")
-            return {"action": "run", "kwargs": flags_obj, "positional": None, "stdout_format": stdout_format}
-        return {"action": "run", "kwargs": None, "positional": parsed_json, "stdout_format": stdout_format}
+        if not isinstance(parsed_json, dict):
+            raise ValueError("Invalid JSON for --json: expected a JSON object")
+        return {
+            "action": "run",
+            "kwargs": _deep_merge(parsed_json, flags_obj),
+            "stdout_format": stdout_format,
+        }
 
-    return {"action": "run", "kwargs": flags_obj, "positional": None, "stdout_format": stdout_format}
+    return {"action": "run", "kwargs": flags_obj, "stdout_format": stdout_format}
 {%- else %}
 
 
 def _build_legacy_epilog():
     parts = []
     if INPUT_SCHEMA_HELP:
-        parts.append("Input:\n" + "\n".join(INPUT_SCHEMA_HELP))
+        parts.append("Input:\n" + "\n".join(line.replace("%", "%%") for line in INPUT_SCHEMA_HELP))
     parts.append("CLI options: --version, --stdout-format json|pretty")
     return "\n\n".join(parts)
 {%- endif %}
@@ -392,10 +390,7 @@ def main():
             _write_stdout(f"{NAME} {VERSION}")
             return
 
-        if parsed["kwargs"] is not None:
-            result = default(**parsed["kwargs"])
-        else:
-            result = default(parsed["positional"])
+        result = default(**parsed["kwargs"])
         if inspect.isawaitable(result):
             result = asyncio.run(result)
 

@@ -312,11 +312,11 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     }
   });
 
-  test('non-typed project with input: schema still shows curated --help', () => {
+  test('non-typed project with input: schema still shows curated --help (including % in descriptions)', () => {
     if (!PYTHON_BIN) return;
 
     const dir = makeTempDir('fnet-py-legacy-help-', {
-      'fnode.yml': `name: py-legacy-help\nfeatures:\n  s::runtime.type: python\n${SAMPLE_SCHEMA_YAML}`,
+      'fnode.yml': `name: py-legacy-help\nfeatures:\n  s::runtime.type: python\n${SAMPLE_SCHEMA_YAML}    discount:\n      type: number\n      description: "100% discount %(prog)s rate"\n`,
       'src/index.py': 'def default(**kwargs):\n    return kwargs\n',
     });
     expect(spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], { cwd: dir }).status).toBe(0);
@@ -329,6 +329,7 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     expect(rHelp.stdout).toContain('[enum: "user", "admin"]');
     expect(rHelp.stdout).toContain('--user.id <integer>');
     expect(rHelp.stdout).toContain('Contact email address');
+    expect(rHelp.stdout).toContain('100% discount %(prog)s rate');
   });
 
   test('typed_flags: true matches Rust/Bun rules (strict numbers/bools, leading zero, whole number, --no-*, --, JSON array/object)', () => {
@@ -385,10 +386,13 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     expect(oStrict.undeclared).toBe(false);
     expect(oStrict.flag).toBe(false);
 
-    // Typed integer rejects 1_000, Unicode digits, leading zeros; typed boolean rejects True/TRUE
+    // Typed integer accepts leading zeros (--count 007 -> 7, matching Rust) while rejecting 1_000 and Unicode digits; typed boolean rejects True/TRUE
+    const rZeroInt = runPyCli(dir, ['--name', 'Ada', '--count', '007', '--stdout-format', 'json']);
+    expect(rZeroInt.status).toBe(0);
+    expect(JSON.parse(rZeroInt.stdout).count).toBe(7);
+
     expect(runPyCli(dir, ['--name', 'Ada', '--count', '1_000']).status).toBe(1);
     expect(runPyCli(dir, ['--name', 'Ada', '--count', '١٢٣']).status).toBe(1);
-    expect(runPyCli(dir, ['--name', 'Ada', '--count', '01234']).status).toBe(1);
     expect(runPyCli(dir, ['--name', 'Ada', '--flag', 'True']).status).toBe(1);
     expect(runPyCli(dir, ['--name', 'Ada', '--flag', 'TRUE']).status).toBe(1);
 
@@ -430,7 +434,7 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     expect(rLongVer.stdout.trim()).toBe('py-typed 1.2.3');
   });
 
-  test('--json deep-merges, passes through non-object with no flags, warns when non-object dropped, and steps aside for own json', () => {
+  test('--json deep-merges, refuses non-object values matching Bun, and steps aside for own json', () => {
     if (!PYTHON_BIN) return;
 
     const dir = makeTempDir('fnet-py-json-', {
@@ -460,21 +464,14 @@ describe('Phase 6.1a: Python CLI FlowError, typed_flags, --help, --json, and to-
     expect(rBad.status).toBe(1);
     expect(rBad.stderr).toContain('Error: Invalid JSON for --json:');
 
-    // Non-object --json with CLI flags warns on stderr and uses CLI flags
-    const rNonObj = runPyCli(dir, ['--json', '[1,2,3]', '--name', 'Ada', '--stdout-format', 'json']);
-    expect(rNonObj.status).toBe(0);
-    expect(rNonObj.stderr).toContain('Warning: non-object --json value ignored');
-    expect(JSON.parse(rNonObj.stdout).name).toBe('Ada');
+    // Non-object --json is refused with exit 1 matching Bun (both alone and with CLI flags)
+    const rNonObjAlone = runPyCli(dir, ['--json', '[1,2,3]']);
+    expect(rNonObjAlone.status).toBe(1);
+    expect(rNonObjAlone.stderr.trim()).toBe('Error: Invalid JSON for --json: expected a JSON object');
 
-    // Non-object --json with NO other flags passes through to Core (matches Rust)
-    const dirPassthrough = makeTempDir('fnet-py-json-nonobj-', {
-      'fnode.yml': 'name: py-nonobj\nfeatures:\n  s::runtime.type: python\n  s::runtime.typed_flags: true\n',
-      'src/index.py': 'def default(value):\n    return {"got": value}\n',
-    });
-    expect(spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], { cwd: dirPassthrough }).status).toBe(0);
-    const rArr = runPyCli(dirPassthrough, ['--json', '[1,2,3]', '--stdout-format', 'json']);
-    expect(rArr.status).toBe(0);
-    expect(JSON.parse(rArr.stdout)).toEqual({ got: [1, 2, 3] });
+    const rNonObjWithFlags = runPyCli(dir, ['--json', '[1,2,3]', '--name', 'Ada']);
+    expect(rNonObjWithFlags.status).toBe(1);
+    expect(rNonObjWithFlags.stderr.trim()).toBe('Error: Invalid JSON for --json: expected a JSON object');
 
     // Core declaring a `json` parameter receives `--json` directly without hijacking
     const dirOwnJson = makeTempDir('fnet-py-own-json-', {
