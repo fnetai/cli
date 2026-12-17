@@ -1346,7 +1346,24 @@ fn extract_call_panic_message(payload: Box<dyn std::any::Any + Send>) -> String 
 {%- endif %}
 }
 
-fn has_overlong_json_integer(text: &str) -> bool {
+fn parse_hex4_bytes(bytes: &[u8], pos: usize) -> Option<u16> {
+    if pos + 4 > bytes.len() {
+        return None;
+    }
+    let mut val: u16 = 0;
+    for k in 0..4 {
+        let d = match bytes[pos + k] {
+            b'0'..=b'9' => (bytes[pos + k] - b'0') as u16,
+            b'A'..=b'F' => (bytes[pos + k] - b'A' + 10) as u16,
+            b'a'..=b'f' => (bytes[pos + k] - b'a' + 10) as u16,
+            _ => return None,
+        };
+        val = (val << 4) | d;
+    }
+    Some(val)
+}
+
+fn validate_call_json_tokens(text: &str) -> Result<(), &'static str> {
     let bytes = text.as_bytes();
     let n = bytes.len();
     let mut i = 0usize;
@@ -1355,6 +1372,26 @@ fn has_overlong_json_integer(text: &str) -> bool {
         let b = bytes[i];
         if in_string {
             if b == b'\\' {
+                if i + 1 < n && bytes[i + 1] == b'u' {
+                    if let Some(code) = parse_hex4_bytes(bytes, i + 2) {
+                        if (0xD800..=0xDBFF).contains(&code) {
+                            if i + 7 < n && bytes[i + 6] == b'\\' && bytes[i + 7] == b'u' {
+                                if let Some(low) = parse_hex4_bytes(bytes, i + 8) {
+                                    if (0xDC00..=0xDFFF).contains(&low) {
+                                        i += 12;
+                                        continue;
+                                    }
+                                }
+                            }
+                            return Err("Input JSON contains an unpaired surrogate");
+                        }
+                        if (0xDC00..=0xDFFF).contains(&code) {
+                            return Err("Input JSON contains an unpaired surrogate");
+                        }
+                        i += 6;
+                        continue;
+                    }
+                }
                 i += 2;
                 continue;
             }
@@ -1396,14 +1433,14 @@ fn has_overlong_json_integer(text: &str) -> bool {
                     i - start
                 };
                 if digits > 4300 {
-                    return true;
+                    return Err("Input JSON integer exceeds maximum of 4300 digits");
                 }
             }
             continue;
         }
         i += 1;
     }
-    false
+    Ok(())
 }
 
 fn parse_call_stdin_input() -> Result<Value, String> {
@@ -1419,13 +1456,15 @@ fn parse_call_stdin_input() -> Result<Value, String> {
     if text.trim().is_empty() {
         return Err(String::from("Input JSON is empty"));
     }
-    if has_overlong_json_integer(text) {
-        return Err(String::from("Input JSON integer exceeds maximum of 4300 digits"));
-    }
+    validate_call_json_tokens(text).map_err(String::from)?;
     let parsed: Value = serde_json::from_str(text).map_err(|e| {
         let msg = e.to_string();
         if msg.contains("recursion limit exceeded") {
             String::from("Input JSON exceeds maximum nesting depth of 128")
+        } else if msg.contains("number out of range") {
+            String::from("Input JSON number is out of range")
+        } else if msg.contains("lone leading surrogate") || msg.contains("surrogate") {
+            String::from("Input JSON contains an unpaired surrogate")
         } else {
             format!("Invalid JSON input: {msg}")
         }

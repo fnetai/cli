@@ -130,8 +130,6 @@ function createFdProtocolStream(savedFd) {
 }
 
 function createFallbackProtocolStream() {
-  const realWrite = process.stdout.write.bind(process.stdout);
-
   // Rebind console to a stderr-only Console so console.log/count/group/trace/table/dir/etc. all go to stderr.
   try {
     const ConsoleCtor = console.Console;
@@ -196,39 +194,14 @@ function createFallbackProtocolStream() {
 
   const stream = new Writable({
     write(chunk, encoding, callback) {
-      let done = false;
-      const finish = (err) => {
-        if (done) return;
-        done = true;
-        process.stdout.off('error', onErr);
-        callback(err || null);
-      };
-      const onErr = (err) => finish(err);
-      process.stdout.once('error', onErr);
-      try {
-        realWrite(chunk, encoding, (err) => finish(err));
-      } catch (err) {
-        finish(err);
-      }
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding || 'utf8');
+      writeBufferAsync(1, buf, callback);
     },
   });
   stream.writeProtocol = (text) =>
     new Promise((resolve, reject) => {
-      let done = false;
-      const finish = (err) => {
-        if (done) return;
-        done = true;
-        process.stdout.off('error', onErr);
-        if (err) reject(err);
-        else resolve();
-      };
-      const onErr = (err) => finish(err);
-      process.stdout.once('error', onErr);
-      try {
-        realWrite(String(text), 'utf8', (err) => finish(err));
-      } catch (err) {
-        finish(err);
-      }
+      const buf = Buffer.isBuffer(text) ? text : Buffer.from(String(text), 'utf8');
+      writeBufferAsync(1, buf, (err) => (err ? reject(err) : resolve()));
     });
   stream.writeProtocolSync = (text) => {
     const buf = Buffer.isBuffer(text) ? text : Buffer.from(String(text), 'utf8');
