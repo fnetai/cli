@@ -30,6 +30,9 @@ $play:
     - run: [--name, Ada, --stdout-format, json]
     - prints: { hello: Ada }
     - exit: 0
+    - run: [--json, '{"name":"Grace"}', --stdout-format, json]
+    - prints: { hello: Grace }
+    - exit: 0
     - run: --stdout-format json
     - prints: { hello: world }
     - run: [--name, ""]

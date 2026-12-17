@@ -2692,6 +2692,8 @@ class Builder {
         });
         await createTsConfig(this.#apiContext);
         await createGitIgnore(this.#apiContext);
+        const cliEntryFlow = this.#root?.childs?.find(f => f.name === 'cli') || this.#root?.childs?.find(f => f.name === 'main');
+        this.#apiContext.cliEntryFlowParams = cliEntryFlow?.definition?.params;
         await createInputArgs(this.#apiContext);
         await createCli(this.#apiContext);
         await createApp(this.#apiContext);

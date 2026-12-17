@@ -164,7 +164,7 @@ features:
     feature: "`--json '<object>'` CLI input flag"
     probe: json-input-flag
     cells:
-      bun:    { status: no, level: run, note: "Reverse parity gap: Bun CLI does not parse --json '<object>'" }
+      bun:    { status: yes, level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (Ajv-validated); skipped if no input/params or json is declared" }
       rust:   { status: yes, level: run, note: "Merges --json '<object>' with CLI flags" }
       python: { status: no, level: run, note: "Leaks --json into **kwargs" }
       node:   { status: no, level: file, note: "Not present in generated CLI" }
