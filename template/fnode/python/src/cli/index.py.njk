@@ -4194,6 +4194,10 @@ def _call_exceeds_json_depth(src, max_depth):
     return False
 
 
+class _CallInputError(Exception):
+    pass
+
+
 def _call_reject_json_constant(token):
     raise ValueError(f"Invalid JSON constant: {token}")
 
@@ -4201,18 +4205,21 @@ def _call_reject_json_constant(token):
 def _call_parse_strict_float(raw):
     val = float(raw)
     if not math.isfinite(val):
-        raise ValueError("Input JSON number is out of range")
+        raise _CallInputError("Input JSON number is out of range")
     return val
 
 
 def _call_parse_strict_int(raw):
+    digits = raw[1:] if raw.startswith("-") else raw
+    if len(digits) > 4300:
+        raise _CallInputError("Input JSON integer exceeds maximum of 4300 digits")
     val = int(raw)
     try:
         fval = float(val)
     except OverflowError:
-        raise ValueError("Input JSON integer is out of range")
+        raise _CallInputError("Input JSON number is out of range")
     if not math.isfinite(fval):
-        raise ValueError("Input JSON integer is out of range")
+        raise _CallInputError("Input JSON number is out of range")
     return val
 
 
@@ -4221,7 +4228,7 @@ def _call_check_no_lone_surrogates(value):
         try:
             value.encode("utf-8", errors="strict")
         except UnicodeEncodeError:
-            raise ValueError("Input JSON contains an unpaired surrogate")
+            raise _CallInputError("Input JSON contains an unpaired surrogate")
     elif isinstance(value, dict):
         for k, v in value.items():
             _call_check_no_lone_surrogates(k)
@@ -4423,6 +4430,8 @@ def _run_call_mode():
             parse_int=_call_parse_strict_int,
         )
         _call_check_no_lone_surrogates(parsed)
+    except _CallInputError as err:
+        _fail(str(err), name="InputError")
     except (ValueError, RecursionError) as err:
         _fail(f"Invalid JSON input: {err}", name="InputError")
 

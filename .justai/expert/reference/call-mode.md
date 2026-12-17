@@ -37,7 +37,7 @@ No input, flags, or secrets are passed in `argv` (keeping process listings clean
     - **Rust:** sync and async panics (`catch_unwind` on the main thread, preserving main-thread stack size) → `name: "Panic"`.
     - **Python:** `SystemExit` (`name: "SystemExit"`), `GeneratorExit` (`name: "GeneratorExit"`), `asyncio.CancelledError` (`name: "CancelledError"`), and unencodable results (circular references, deep `RecursionError`, tuple dict keys `TypeError`) → exception class name.
     - **Bun:** uncaught exceptions and unhandled rejections while the result has not yet been written, plus unencodable results (`TypeError`). Note: in `call` mode, an unhandled promise rejection terminates the call immediately with an exit-`1` envelope even if Core would have attached a `.catch()` handler on a later turn.
-- **Exit `2` (or other non-`0`/non-`1` exit / signal):** crash. If writing the result or error envelope to real stdout fails (e.g. closed stdout or `EPIPE`), all three runtimes write a diagnostic to stderr and exit **`2`** (never exit `0` with no result).
+- **Exit `2` (or other non-`0`/non-`1` exit / signal):** crash. If writing the result or error envelope to real stdout fails (for example `EPIPE` on a broken pipe), all three runtimes write a diagnostic to stderr and exit **`2`** (never exit `0` with no result). Note: when Unix fd `1` is closed before startup (`1>&-`), Python detects `EBADF` and exits **`2`**, while Bun and Rust runtimes sanitize a closed fd `1` to `/dev/null` before user code runs, so writes succeed silently and the process exits `0` (or `1` on error) with nothing written on stdout.
 
 ## Stdout diversion & per-runtime limits
 
@@ -62,6 +62,7 @@ Core log output must never corrupt the result line on stdout. All three runtimes
 
 ## Known cross-runtime differences
 
+- **Closed fd `1` at process start (`1>&-`):** On Unix, both Bun and Rust's standard library reopen a closed fd `1` onto `/dev/null` before user code runs, so starting a binary with `1>&-` exits `0` (or `1` on error) with nothing written rather than exiting `2`; Python leaves fd `1` closed and exits `2`. Broken stdout pipes (`EPIPE`) exit `2` in all three runtimes.
 - **Large integers (`> 2^53` and `> u64::MAX`):** JavaScript `JSON.parse` (Bun) decodes integers above `Number.MAX_SAFE_INTEGER` (`2^53 - 1`) as IEEE 754 `f64` (losing low-bit precision). Rust (`serde_json`) preserves exact signed/unsigned 64-bit integers (`i64::MIN..=u64::MAX`) and converts larger integers to `f64` (for example `18446744073709551617` → `1.8446744073709552e+19`). Python preserves exact arbitrary-precision `int` values up to IEEE 754 `f64` range (`±~1.797e308`).
 - **Bun unhandled rejections:** In `call` mode, an unhandled promise rejection terminates the call immediately with an exit-`1` envelope even if Core later attaches a `.catch()` handler.
 - **Rust JSON number formatting:** Whole-valued floats format with `.0` (e.g. `1.0`) per `serde_json` (tracked in `#276`).

@@ -38,6 +38,27 @@ export const resolveProjectBinName = (context, explicitName) => {
 };
 
 /**
+ * Resolve the compiled or dev CLI entry file for JS/Bun projects, honoring
+ * `features.cli.input.file`, `features.cli.output.file`, `features.cli.folder`,
+ * and (for non-Bun runtimes) `features.cli.format` (#330 L-i).
+ */
+export const resolveCliEntry = (context, { dev = false } = {}) => {
+  const { projectDir } = context;
+  const parsed = context.project?.projectFileParsed || {};
+  const cli = parsed.features?.cli || {};
+  const runtimeType = context.project?.runtime?.type;
+  if (dev) {
+    return path.resolve(projectDir, cli.input?.file || 'src/cli/index.js');
+  }
+  if (cli.output?.file) {
+    return path.resolve(projectDir, cli.output.file);
+  }
+  const folder = cli.folder || 'esm';
+  const ext = (runtimeType !== 'bun' && cli.format === 'cjs') ? 'cjs' : 'js';
+  return path.resolve(projectDir, `dist/cli/${folder}/index.${ext}`);
+};
+
+/**
  * @param {Object} context - the command's context (projectDir: the project's .workspace/)
  * @param {{ name?: string, force?: boolean, yes?: boolean }} argv
  */
@@ -81,7 +102,7 @@ export const installProject = async (context, argv) => {
     });
     compiledFile = staged.file;
   } else {
-    const entry = path.join(projectDir, 'dist/cli/esm/index.js');
+    const entry = resolveCliEntry(context);
     if (!fs.existsSync(entry)) throw new Error(`CLI entry point not found: ${entry}`);
 
     console.log(chalk.blue('Compiling project...'));

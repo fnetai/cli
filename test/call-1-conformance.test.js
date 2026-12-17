@@ -501,4 +501,113 @@ console.log(JSON.stringify({ bin: bs.getBinDirectory(), meta: bs.getMetadataDire
     expect({ status: rDirectInst.status, out: rDirectInst.stdout, err: rDirectInst.stderr }).toMatchObject({ status: 0 });
     expect(rDirectInst.stdout).toContain('Using binary name: proj-canonical');
   }, 180_000);
+
+  test('#330 L-b & L-i: JS fallback writes call/1 stdout under Node and cli:compile/install honor features.cli.folder', () => {
+    const fakeHome = makeTempDir('fnet-330-home-');
+    const env = { ...process.env, NO_COLOR: '1', HOME: fakeHome, USERPROFILE: fakeHome, BUN_INSTALL_CACHE_DIR };
+
+    // L-i: custom features.cli.folder without explicit output.file
+    const nodeDir = makeTempDir('fnet-330-folder-', {
+      'fnode.yml': `name: custom-folder-node
+version: "1.0.0"
+features:
+  s::runtime.type: bun
+  s::cli.folder: custom-cli
+`,
+      'src/index.js': `import fs from 'node:fs';
+export default async function ({ name = 'world', fail = false } = {}) {
+  console.log('NODE_CONSOLE_LOG');
+  process.stdout.write('NODE_STDOUT_WRITE\\n');
+  fs.writeSync(1, 'NODE_FS_WRITE_1\\n');
+  if (fail) {
+    const e = new Error('boom from fallback');
+    e.name = 'FallbackError';
+    e.code = 'FB_ERR';
+    e.status = 422;
+    throw e;
+  }
+  return { ok: true, name };
+}
+`,
+    });
+
+    const rBuild = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: nodeDir, env, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: rBuild.status, err: rBuild.stderr }).toMatchObject({ status: 0 });
+    const customCliEntry = path.join(nodeDir, '.workspace', 'dist', 'cli', 'custom-cli', 'index.js');
+    expect(fs.existsSync(customCliEntry)).toBe(true);
+
+    const rCompile = spawnSync('bun', [FNODE_CLI, 'cli:compile'], { cwd: nodeDir, env, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: rCompile.status, out: rCompile.stdout, err: rCompile.stderr }).toMatchObject({ status: 0 });
+
+    const rInstall = spawnSync('bun', [FNODE_CLI, 'install', '--yes'], { cwd: nodeDir, env, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: rInstall.status, out: rInstall.stdout, err: rInstall.stderr }).toMatchObject({ status: 0 });
+    const reg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.fnet', 'metadata', 'binaries.json'), 'utf8'));
+    const rec = reg.binaries['custom-folder-node'] || reg.binaries['custom-folder-node.exe'];
+    expect(rec?.protocols).toEqual(['call/1']);
+    expect(rec?.runtime).toBe('bun');
+
+    // L-b: Run the Bun-built CLI under Node (non-FFI JS fallback path in divert.js)
+    const hasNode = spawnSync('node', ['--version'], { stdio: 'ignore' }).status === 0;
+    if (hasNode) {
+      const rOk = spawnSync('node', [customCliEntry, '--cli-mode', 'call'], {
+        cwd: nodeDir,
+        env,
+        input: '{"name":"Ada"}',
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      expect({ status: rOk.status, out: rOk.stdout, err: rOk.stderr }).toMatchObject({ status: 0 });
+      expect(rOk.stdout).toBe('{"ok":true,"name":"Ada"}\n');
+      expect(rOk.stderr).toContain('NODE_CONSOLE_LOG');
+      expect(rOk.stderr).toContain('NODE_STDOUT_WRITE');
+      expect(rOk.stderr).toContain('NODE_FS_WRITE_1');
+      expect(rOk.stderr).not.toContain('{"ok":true');
+
+      const rErr = spawnSync('node', [customCliEntry, '--cli-mode', 'call'], {
+        cwd: nodeDir,
+        env,
+        input: '{"fail":true}',
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      expect(rErr.status).toBe(1);
+      expect(JSON.parse(rErr.stdout.trim())).toEqual({
+        error: { message: 'boom from fallback', name: 'FallbackError', code: 'FB_ERR', status: 422 },
+      });
+
+      // Also test Bun flow divert.js fallback under Node
+      const flowDir = makeTempDir('fnet-330-flow-node-', {
+        'fnet.yml': `name: fallback-flow
+features:
+  s::runtime.type: bun
+  print_steps: false
+`,
+        'fnet/flows.yaml': `main:
+  params:
+    - name: world
+  steps:
+    - noisy:
+        assign:
+          - ignored: e::(console.log('FLOW_CONSOLE_LOG'), true)
+    - done:
+        return:
+          ok: true
+          name: v::name
+`,
+      });
+      const rFlowBuild = spawnSync('bun', [FNET_CLI, 'build'], { cwd: flowDir, env, encoding: 'utf8', timeout: 120_000 });
+      expect({ status: rFlowBuild.status, err: rFlowBuild.stderr }).toMatchObject({ status: 0 });
+      const flowCliEntry = path.join(flowDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const rFlowNode = spawnSync('node', [flowCliEntry, '--cli-mode', 'call'], {
+        cwd: flowDir,
+        env,
+        input: '{"name":"Grace"}',
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      expect({ status: rFlowNode.status, out: rFlowNode.stdout, err: rFlowNode.stderr }).toMatchObject({ status: 0 });
+      expect(rFlowNode.stdout).toBe('{"ok":true,"name":"Grace"}\n');
+      expect(rFlowNode.stderr).toContain('FLOW_CONSOLE_LOG');
+    }
+  }, 180_000);
 });

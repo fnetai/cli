@@ -386,15 +386,12 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
 
         // Bun (and JS) projects: compile in-process with this CLI's own fbin so the sidecar
         // always gets protocols: ["call/1"] and runtime: "bun" regardless of what fbin is on PATH (#317 L6).
-        const { resolveProjectBinName } = await import('./fbin/install-project.js');
+        const { resolveProjectBinName, resolveCliEntry } = await import('./fbin/install-project.js');
         const { compileBinary } = await import('./fbin/compile.js');
         const { checkName } = await import('./fbin/install.js');
-        const { binaryName, runtimeType, parsed } = resolveProjectBinName(context);
+        const { binaryName, runtimeType } = resolveProjectBinName(context);
         const isBun = runtimeType === 'bun';
-        const relEntry = dev
-          ? (parsed?.features?.cli?.input?.file || 'src/cli/index.js')
-          : (parsed?.features?.cli?.output?.file || 'dist/cli/esm/index.js');
-        const entry = path.resolve(projectDir, relEntry);
+        const entry = resolveCliEntry(context, { dev });
         if (!fs.existsSync(entry)) {
           throw new Error(`CLI entry point not found: ${entry}`);
         }
