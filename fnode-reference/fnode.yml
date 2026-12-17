@@ -68,6 +68,31 @@ t::rust-mcp-http::s::features.cli.mcp.origins: [app.example.com]
 t::rust-mcp-http::s::features.cli.mcp.session_idle: 600
 t::rust-mcp-http::s::features.cli.mcp.http: true
 t::rust-mcp-http::s::features.cli.mcp.ws: true
+t::rust-secrets::entry: ./src/rust/secrets.rs
+t::rust-secrets::secrets:
+  api_key:
+    description: Test API key
+t::rust-secrets-async::entry: ./src/rust/secrets_async.rs
+t::rust-secrets-async::secrets:
+  api_key:
+    description: Test API key for async FlowError Core
+t::rust-secrets-async-http::entry: ./src/rust/async.rs
+t::rust-secrets-async-http::s::features.cli.http.enabled: true
+t::rust-secrets-async-http::secrets:
+  api_key:
+    description: Test API key for async Box<dyn Error> Core in HTTP mode
+t::rust-secrets-async-mcp::entry: ./src/rust/async.rs
+t::rust-secrets-async-mcp::s::features.cli.mcp.enabled: true
+t::rust-secrets-async-mcp::secrets:
+  api_key:
+    description: Test API key for async Box<dyn Error> Core in MCP mode
+t::rust-output::entry: ./src/rust/hello.rs
+t::rust-output::output:
+  type: object
+  required: [message, runtime]
+  properties:
+    message: { type: string }
+    runtime: { type: string }
 
 # Matrix probe tags (used by matrix/runtime-features.yml and scripts/matrix/run.mjs).
 t::mx-bun-core::s::features.runtime.type: bun
@@ -348,6 +373,20 @@ commands:
         }
         '
 
+  rust-secrets:
+    description: Rust Core reading declared secrets via Context::secret
+    usage: frun rust-secrets
+    steps:
+      - fnode build --ftag rust-secrets --dev
+      - sh -c 'API_KEY=frun-secret-4242 fnode cli --name Ada --stdout-format json | grep -q "\"tail\":\"4242\""'
+
+  rust-output:
+    description: "Rust node carrying output: JSON Schema metadata in lib.rs"
+    usage: frun rust-output
+    steps:
+      - fnode build --ftag rust-output --dev
+      - fnode cli --name Ada --stdout-format json
+
   rust:
     description: Run all Rust reference node examples
     usage: frun rust
@@ -358,6 +397,8 @@ commands:
       - frun rust-04
       - frun rust-05
       - frun rust-mcp-http
+      - frun rust-secrets
+      - frun rust-output
 
   bun:
     description: Run all Bun reference node examples

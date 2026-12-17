@@ -69,6 +69,853 @@ impl std::fmt::Display for CallError {
 }
 
 impl std::error::Error for CallError {}
+{%- if atom.doc.features.rust.outputSchemaLiteral %}
+
+/// The project's `output:` JSON Schema (inline `output:` in `fnode.yml`, or `fnet/output.yaml`),
+/// serialized as compact JSON.
+pub const OUTPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.outputSchemaLiteral | safe }};
+
+/// Parses and returns the project's `output:` JSON Schema as a `serde_json::Value`.
+pub fn output_schema() -> serde_json::Value {
+    serde_json::from_str(OUTPUT_SCHEMA_JSON).expect("valid output JSON Schema")
+}
+{%- endif %}
+{%- if atom.doc.features.rust.secretsEnabled %}
+
+/// The names of the secrets declared in `secrets:` of the project file, in declaration order.
+pub const SECRETS: &[&str] = &[
+{%- for entry in atom.doc.features.rust.secretEntries %}
+    {{ entry.nameLiteral | safe }},
+{%- endfor %}
+];
+
+/// The declared secret names paired with their sanitized single-line descriptions (<= 200 chars).
+pub const SECRETS_SAID: &[(&str, &str)] = &[
+{%- for entry in atom.doc.features.rust.secretEntries %}
+    ({{ entry.nameLiteral | safe }}, {{ entry.saidLiteral | safe }}),
+{%- endfor %}
+];
+
+const SECRET_SHORTEST: usize = 4;
+const SECRET_ATOM_NOTE: &str = "In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet).";
+
+static EVER_READ_SECRETS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, String>>,
+> = std::sync::OnceLock::new();
+
+fn ever_read_secrets() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    EVER_READ_SECRETS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn record_secret(name: &str, value: &str) {
+    if value.encode_utf16().count() < SECRET_SHORTEST {
+        return;
+    }
+    let mut guard = ever_read_secrets()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.insert(value.to_string(), name.to_string());
+}
+
+/// Replaces every secret value (4+ UTF-16 code units, matching Bun's `.length`) read in this
+/// process — both raw and as JSON writes it inside a string — with `[secret <name>]`, matching
+/// longest values first.
+pub fn redact(text: &str) -> String {
+    let entries: Vec<(String, String)> = {
+        let guard = ever_read_secrets()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.is_empty() {
+            return text.to_string();
+        }
+        guard
+            .iter()
+            .map(|(v, n)| (v.clone(), n.clone()))
+            .collect()
+    };
+    let mut sorted = entries;
+    sorted.sort_by(|a, b| {
+        b.0.encode_utf16()
+            .count()
+            .cmp(&a.0.encode_utf16().count())
+            .then_with(|| b.0.len().cmp(&a.0.len()))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let mut out = text.to_string();
+    for (value, name) in sorted {
+        let marker = format!("[secret {name}]");
+        if out.contains(&value) {
+            out = out.replace(&value, &marker);
+        }
+        if let Ok(json_quoted) = serde_json::to_string(&value) {
+            if let Some(escaped) = json_quoted
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+            {
+                if escaped != value && out.contains(escaped) {
+                    out = out.replace(escaped, &marker);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug)]
+struct RedactedError(String);
+
+impl std::fmt::Display for RedactedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for RedactedError {}
+
+fn redact_core_error(err: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    match err.downcast::<FlowError>() {
+        Ok(mut fe) => {
+            fe.message = redact(&fe.message);
+            if let Some(ref name) = fe.name {
+                fe.name = Some(redact(name));
+            }
+            if let Some(ref code) = fe.code {
+                fe.code = Some(redact(code));
+            }
+            fe
+        }
+        Err(other) => {
+            let msg = other.to_string();
+            let redacted = redact(&msg);
+            if redacted == msg {
+                other
+            } else {
+                Box::new(RedactedError(redacted))
+            }
+        }
+    }
+}
+
+enum SecretLookupFileResult {
+    Missing,
+    Found(String),
+    NotText(&'static str),
+}
+
+enum SecretYamlNode {
+    Null,
+    Text(String),
+    Number,
+    Bool,
+    Sequence(Vec<usize>),
+    Mapping(Vec<(Option<String>, usize)>),
+}
+
+const MAX_SECRET_YAML_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SECRET_YAML_DEPTH: usize = 1_024;
+const MAX_SECRET_YAML_NODES: usize = 1_000_000;
+const MAX_SECRET_YAML_ALIASES: usize = 1_024;
+const MAX_SECRET_YAML_ALIAS_EXPANDED: usize = 10_000;
+const MAX_SECRET_YAML_MERGE_STEPS: usize = 4_096;
+
+fn yaml_unreadable_error(file: &std::path::Path) -> FlowError {
+    FlowError::new(format!(
+        "{} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.",
+        file.display()
+    ))
+}
+
+fn yaml_not_map_error(file: &std::path::Path) -> FlowError {
+    FlowError::new(format!(
+        "{} is not a map of name: value lines, so the secrets in it were not looked at.",
+        file.display()
+    ))
+}
+
+fn is_bun_yaml_number(raw: &str) -> bool {
+    if matches!(raw, ".nan" | ".NaN" | ".NAN") {
+        return true;
+    }
+    let s = raw
+        .strip_prefix('+')
+        .or_else(|| raw.strip_prefix('-'))
+        .unwrap_or(raw);
+    if s.is_empty() {
+        return false;
+    }
+    if matches!(s, ".inf" | ".Inf" | ".INF") {
+        return true;
+    }
+    if let Some(oct) = s.strip_prefix("0o") {
+        return !oct.is_empty() && oct.bytes().all(|b| matches!(b, b'0'..=b'7'));
+    }
+    if let Some(hex) = s.strip_prefix("0x") {
+        return !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    let (mantissa, exp) = match s.find(['e', 'E']) {
+        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
+        None => (s, None),
+    };
+    if let Some(e) = exp {
+        let e = e
+            .strip_prefix('+')
+            .or_else(|| e.strip_prefix('-'))
+            .unwrap_or(e);
+        if e.is_empty() || !e.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    if mantissa.is_empty() {
+        return false;
+    }
+    if let Some(dot) = mantissa.find('.') {
+        let before = &mantissa[..dot];
+        let after = &mantissa[dot + 1..];
+        if before.is_empty() && after.is_empty() {
+            return false;
+        }
+        before.bytes().all(|b| b.is_ascii_digit()) && after.bytes().all(|b| b.is_ascii_digit())
+    } else {
+        mantissa.bytes().all(|b| b.is_ascii_digit())
+    }
+}
+
+fn classify_bun_yaml_scalar(
+    raw: &str,
+    style: saphyr_parser::ScalarStyle,
+    tag: Option<&saphyr_parser::Tag>,
+) -> SecretYamlNode {
+    if style != saphyr_parser::ScalarStyle::Plain {
+        return SecretYamlNode::Text(raw.to_string());
+    }
+    if let Some(t) = tag {
+        if !t.is_yaml_core_schema() {
+            return SecretYamlNode::Text(raw.to_string());
+        }
+        return match t.suffix.as_str() {
+            "str" | "binary" => SecretYamlNode::Text(raw.to_string()),
+            "null" => {
+                if raw.is_empty() || matches!(raw, "null" | "Null" | "NULL" | "~") {
+                    SecretYamlNode::Null
+                } else {
+                    SecretYamlNode::Text(raw.to_string())
+                }
+            }
+            "bool" => {
+                if matches!(raw, "true" | "True" | "TRUE" | "false" | "False" | "FALSE") {
+                    SecretYamlNode::Bool
+                } else {
+                    SecretYamlNode::Text(raw.to_string())
+                }
+            }
+            "int" | "float" => {
+                if is_bun_yaml_number(raw) {
+                    SecretYamlNode::Number
+                } else {
+                    SecretYamlNode::Text(raw.to_string())
+                }
+            }
+            _ => SecretYamlNode::Text(raw.to_string()),
+        };
+    }
+    if raw.is_empty() || matches!(raw, "null" | "Null" | "NULL" | "~") {
+        SecretYamlNode::Null
+    } else if matches!(raw, "true" | "True" | "TRUE" | "false" | "False" | "FALSE") {
+        SecretYamlNode::Bool
+    } else if is_bun_yaml_number(raw) {
+        SecretYamlNode::Number
+    } else {
+        SecretYamlNode::Text(raw.to_string())
+    }
+}
+
+fn resolve_mapping_key(
+    arena: &[SecretYamlNode],
+    root_map_id: usize,
+    target: &str,
+) -> Result<Option<usize>, ()> {
+    let mut stack: Vec<usize> = vec![root_map_id];
+    let mut visited = std::collections::HashSet::new();
+    let mut steps: usize = 0;
+
+    while let Some(map_id) = stack.pop() {
+        if !visited.insert(map_id) {
+            continue;
+        }
+        steps += 1;
+        if steps > MAX_SECRET_YAML_MERGE_STEPS {
+            return Err(());
+        }
+        let SecretYamlNode::Mapping(entries) = &arena[map_id] else {
+            continue;
+        };
+
+        // Explicit keys always take precedence over merged keys (last duplicate wins, matching Bun).
+        let mut explicit_match: Option<usize> = None;
+        for (k, v_id) in entries {
+            if k.as_deref() == Some(target) {
+                explicit_match = Some(*v_id);
+            }
+        }
+        if explicit_match.is_some() {
+            return Ok(explicit_match);
+        }
+
+        // Collect merge sources (`<<`) in priority order (first `<<` and earlier sequence elements win),
+        // then push in reverse so LIFO DFS visits highest-priority sources first (matching Bun).
+        let mut merge_targets: Vec<usize> = Vec::new();
+        for (k, v_id) in entries {
+            if k.as_deref() != Some("<<") {
+                continue;
+            }
+            match &arena[*v_id] {
+                SecretYamlNode::Mapping(_) => merge_targets.push(*v_id),
+                SecretYamlNode::Sequence(items) => {
+                    for &item_id in items {
+                        if matches!(arena[item_id], SecretYamlNode::Mapping(_)) {
+                            merge_targets.push(item_id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for &m_id in merge_targets.iter().rev() {
+            stack.push(m_id);
+        }
+    }
+    Ok(None)
+}
+
+fn lookup_secret_in_yaml_file(
+    file: &std::path::Path,
+    name: &str,
+) -> Result<SecretLookupFileResult, FlowError> {
+    use saphyr_parser::{Event, Parser};
+
+    if let Ok(meta) = std::fs::metadata(file) {
+        if meta.len() > MAX_SECRET_YAML_BYTES as u64 {
+            return Err(yaml_unreadable_error(file));
+        }
+    }
+    let raw_bytes = std::fs::read(file).map_err(|_| yaml_unreadable_error(file))?;
+    if raw_bytes.len() > MAX_SECRET_YAML_BYTES {
+        return Err(yaml_unreadable_error(file));
+    }
+    let lossy = String::from_utf8_lossy(&raw_bytes);
+    let text = lossy.strip_prefix('\u{feff}').unwrap_or(lossy.as_ref());
+
+    enum BuildFrame {
+        Seq {
+            anchor_id: usize,
+            items: Vec<usize>,
+            weight: usize,
+        },
+        Map {
+            anchor_id: usize,
+            entries: Vec<(Option<String>, usize)>,
+            pending_key: Option<Option<String>>,
+            weight: usize,
+        },
+    }
+
+    let mut arena: Vec<SecretYamlNode> = Vec::new();
+    let mut weights: Vec<usize> = Vec::new();
+    let mut raw_keys: Vec<Option<String>> = Vec::new();
+    let mut anchors: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut frames: Vec<BuildFrame> = Vec::new();
+    let mut doc_roots: Vec<Option<usize>> = Vec::new();
+    let mut in_doc = false;
+    let mut alias_count: usize = 0;
+    let mut alias_expanded: usize = 0;
+
+    let attach = |node_id: usize,
+                  node_weight: usize,
+                  key_str: Option<String>,
+                  frames: &mut Vec<BuildFrame>,
+                  doc_roots: &mut Vec<Option<usize>>| {
+        if let Some(parent) = frames.last_mut() {
+            match parent {
+                BuildFrame::Seq { items, weight, .. } => {
+                    *weight = weight.saturating_add(node_weight);
+                    items.push(node_id);
+                }
+                BuildFrame::Map {
+                    entries,
+                    pending_key,
+                    weight,
+                    ..
+                } => {
+                    *weight = weight.saturating_add(node_weight);
+                    if let Some(k) = pending_key.take() {
+                        entries.push((k, node_id));
+                    } else {
+                        *pending_key = Some(key_str);
+                    }
+                }
+            }
+        } else if let Some(slot) = doc_roots.last_mut() {
+            *slot = Some(node_id);
+        }
+    };
+
+    let mut parser = Parser::new_from_str(text);
+    for item in &mut parser {
+        let (ev, _span) = item.map_err(|_| yaml_unreadable_error(file))?;
+        match ev {
+            Event::StreamStart | Event::StreamEnd | Event::Nothing => {}
+            Event::DocumentStart(_) => {
+                if doc_roots.len() >= 2 {
+                    return Err(yaml_not_map_error(file));
+                }
+                doc_roots.push(None);
+                anchors.clear();
+                in_doc = true;
+            }
+            Event::DocumentEnd => {
+                in_doc = false;
+            }
+            Event::Scalar(val, style, anchor_id, tag) => {
+                if !in_doc {
+                    continue;
+                }
+                if arena.len() >= MAX_SECRET_YAML_NODES {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let key_str = val.to_string();
+                let node = classify_bun_yaml_scalar(&key_str, style, tag.as_deref());
+                let id = arena.len();
+                arena.push(node);
+                weights.push(1);
+                raw_keys.push(Some(key_str.clone()));
+                if anchor_id > 0 {
+                    anchors.insert(anchor_id, id);
+                }
+                attach(id, 1, Some(key_str), &mut frames, &mut doc_roots);
+            }
+            Event::Alias(anchor_id) => {
+                if !in_doc {
+                    continue;
+                }
+                alias_count += 1;
+                if alias_count > MAX_SECRET_YAML_ALIASES {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let Some(&target_id) = anchors.get(&anchor_id) else {
+                    return Err(yaml_unreadable_error(file));
+                };
+                let target_weight = weights[target_id];
+                alias_expanded = alias_expanded
+                    .checked_add(target_weight)
+                    .ok_or_else(|| yaml_unreadable_error(file))?;
+                if alias_expanded > MAX_SECRET_YAML_ALIAS_EXPANDED {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let key_str = raw_keys[target_id].clone();
+                attach(target_id, target_weight, key_str, &mut frames, &mut doc_roots);
+            }
+            Event::SequenceStart(anchor_id, _tag) => {
+                if !in_doc {
+                    continue;
+                }
+                if frames.len() >= MAX_SECRET_YAML_DEPTH {
+                    return Err(yaml_unreadable_error(file));
+                }
+                frames.push(BuildFrame::Seq {
+                    anchor_id,
+                    items: Vec::new(),
+                    weight: 1,
+                });
+            }
+            Event::SequenceEnd => {
+                let Some(BuildFrame::Seq {
+                    anchor_id,
+                    items,
+                    weight,
+                }) = frames.pop()
+                else {
+                    return Err(yaml_unreadable_error(file));
+                };
+                if arena.len() >= MAX_SECRET_YAML_NODES {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let id = arena.len();
+                arena.push(SecretYamlNode::Sequence(items));
+                weights.push(weight);
+                raw_keys.push(None);
+                if anchor_id > 0 {
+                    anchors.insert(anchor_id, id);
+                }
+                attach(id, weight, None, &mut frames, &mut doc_roots);
+            }
+            Event::MappingStart(anchor_id, _tag) => {
+                if !in_doc {
+                    continue;
+                }
+                if frames.len() >= MAX_SECRET_YAML_DEPTH {
+                    return Err(yaml_unreadable_error(file));
+                }
+                frames.push(BuildFrame::Map {
+                    anchor_id,
+                    entries: Vec::new(),
+                    pending_key: None,
+                    weight: 1,
+                });
+            }
+            Event::MappingEnd => {
+                let Some(BuildFrame::Map {
+                    anchor_id,
+                    entries,
+                    pending_key,
+                    weight,
+                }) = frames.pop()
+                else {
+                    return Err(yaml_unreadable_error(file));
+                };
+                if pending_key.is_some() || arena.len() >= MAX_SECRET_YAML_NODES {
+                    return Err(yaml_unreadable_error(file));
+                }
+                let id = arena.len();
+                arena.push(SecretYamlNode::Mapping(entries));
+                weights.push(weight);
+                raw_keys.push(None);
+                if anchor_id > 0 {
+                    anchors.insert(anchor_id, id);
+                }
+                attach(id, weight, None, &mut frames, &mut doc_roots);
+            }
+        }
+    }
+
+    if doc_roots.is_empty() {
+        return Ok(SecretLookupFileResult::Missing);
+    }
+    if doc_roots.len() > 1 {
+        return Err(yaml_not_map_error(file));
+    }
+    let Some(root_id) = doc_roots[0] else {
+        return Ok(SecretLookupFileResult::Missing);
+    };
+    match &arena[root_id] {
+        SecretYamlNode::Null => Ok(SecretLookupFileResult::Missing),
+        SecretYamlNode::Mapping(_) => {
+            let found = resolve_mapping_key(&arena, root_id, name)
+                .map_err(|_| yaml_unreadable_error(file))?;
+            match found.map(|id| &arena[id]) {
+                None | Some(SecretYamlNode::Null) => Ok(SecretLookupFileResult::Missing),
+                Some(SecretYamlNode::Text(s)) if s.is_empty() => Ok(SecretLookupFileResult::Missing),
+                Some(SecretYamlNode::Text(s)) => Ok(SecretLookupFileResult::Found(s.clone())),
+                Some(SecretYamlNode::Number) => Ok(SecretLookupFileResult::NotText("a number")),
+                Some(SecretYamlNode::Bool) => Ok(SecretLookupFileResult::NotText("true or false")),
+                Some(SecretYamlNode::Sequence(_) | SecretYamlNode::Mapping(_)) => {
+                    Ok(SecretLookupFileResult::NotText("a list or a map"))
+                }
+            }
+        }
+        _ => Err(yaml_not_map_error(file)),
+    }
+}
+
+fn places_of_secrets() -> Vec<std::path::PathBuf> {
+    let mut places: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(mut dir) = std::env::current_dir() {
+        for _ in 0..4 {
+            let candidate = dir.join(".fnet").join("secrets.fnet");
+            if !places.contains(&candidate) {
+                places.push(candidate);
+            }
+            match dir.parent() {
+                Some(parent) if parent != dir => dir = parent.to_path_buf(),
+                _ => break,
+            }
+        }
+    }
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()));
+    if let Some(h) = home {
+        let candidate = std::path::PathBuf::from(h)
+            .join(".fnet")
+            .join("secrets.fnet");
+        if !places.contains(&candidate) {
+            places.push(candidate);
+        }
+    }
+    places
+}
+
+type SecretProvider = std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// Runtime context passed as an opt-in second argument to `core::default` when `secrets:` is
+/// declared in `fnode.yml`.
+#[derive(Clone)]
+pub struct Context {
+    host_secret: Option<SecretProvider>,
+}
+
+impl std::fmt::Debug for Context {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Context")
+            .field("has_host_secret", &self.host_secret.is_some())
+            .finish()
+    }
+}
+
+impl Context {
+    /// Creates a context reading declared secrets from the environment and `.fnet/secrets.fnet`.
+    pub fn new() -> Self {
+        Self { host_secret: None }
+    }
+
+    /// Creates a host-backed context (Atom stub): asks only `provider` for declared secrets and
+    /// never reads environment variables or `.fnet/secrets.fnet`.
+    pub fn with_secret_provider<F>(provider: F) -> Self
+    where
+        F: Fn(&str) -> Option<String> + Send + Sync + 'static,
+    {
+        Self {
+            host_secret: Some(std::sync::Arc::new(provider)),
+        }
+    }
+
+    /// Reads a declared secret by name, following Flownet's lookup order.
+    pub fn secret(&self, name: &str) -> Result<String, FlowError> {
+        if !SECRETS.contains(&name) {
+            let declared = if SECRETS.is_empty() {
+                "none".to_string()
+            } else {
+                SECRETS.join(", ")
+            };
+            return Err(FlowError::new(format!(
+                "The secret {name} is not declared in secrets: of the project file (declared: {declared})."
+            )));
+        }
+
+        if let Some(provider) = self.host_secret.as_ref() {
+            if let Some(val) = provider(name) {
+                if !val.is_empty() {
+                    record_secret(name, &val);
+                    return Ok(val);
+                }
+            }
+            return Err(FlowError::new(format!(
+                "The secret {name} is declared, and the host gave none when it was asked (context.secret). {SECRET_ATOM_NOTE}"
+            )));
+        }
+
+        let env_var = name.to_ascii_uppercase();
+        if let Ok(val) = std::env::var(&env_var) {
+            if !val.is_empty() {
+                record_secret(name, &val);
+                return Ok(val);
+            }
+        }
+
+        let places = places_of_secrets();
+        for file in &places {
+            if !file.exists() {
+                continue;
+            }
+            match lookup_secret_in_yaml_file(file, name)? {
+                SecretLookupFileResult::Missing => continue,
+                SecretLookupFileResult::Found(val) => {
+                    record_secret(name, &val);
+                    return Ok(val);
+                }
+                SecretLookupFileResult::NotText(kind) => {
+                    return Err(FlowError::new(format!(
+                        "The secret {name} in {} is not text: YAML reads it as {kind}. Quote it: {name}: \"...\".",
+                        file.display()
+                    )));
+                }
+            }
+        }
+
+        let place_strings: Vec<String> = places.iter().map(|p| p.display().to_string()).collect();
+        let where_looked = if place_strings.is_empty() {
+            " (no files here)".to_string()
+        } else {
+            format!(", then {}", place_strings.join(", "))
+        };
+        Err(FlowError::new(format!(
+            "The secret {name} is declared and was found nowhere. Looked at: the environment variable {env_var}{where_looked}. {SECRET_ATOM_NOTE}"
+        )))
+    }
+}
+
+#[allow(dead_code)]
+struct CoreArity1;
+#[allow(dead_code)]
+struct CoreArity2;
+{%- if atom.doc.features.rust.isAsync %}
+
+#[diagnostic::on_unimplemented(
+    message = "`core::default` has an unsupported async signature for a Flownet Rust node",
+    label = "expected `pub async fn default(input: I) -> Result<O, E>` or `pub async fn default(input: I, ctx: &crate::Context) -> Result<O, E>`",
+    note = "where `I: serde::de::DeserializeOwned`, `O: serde::Serialize`, and `E: Into<Box<dyn std::error::Error + 'static>>`"
+)]
+trait InvokeCoreAsync<'a, M, I, O, E, Fut>
+where
+    Fut: std::future::Future<Output = Result<O, E>>,
+{
+    fn invoke_core(self, input: I, ctx: &'a Context) -> Fut;
+}
+
+impl<'a, I, O, E, Fut, F> InvokeCoreAsync<'a, CoreArity1, I, O, E, Fut> for F
+where
+    Fut: std::future::Future<Output = Result<O, E>>,
+    F: FnOnce(I) -> Fut,
+{
+    fn invoke_core(self, input: I, _ctx: &'a Context) -> Fut {
+        self(input)
+    }
+}
+
+impl<'a, I, O, E, Fut, F> InvokeCoreAsync<'a, CoreArity2, I, O, E, Fut> for F
+where
+    Fut: std::future::Future<Output = Result<O, E>>,
+    F: FnOnce(I, &'a Context) -> Fut,
+{
+    fn invoke_core(self, input: I, ctx: &'a Context) -> Fut {
+        self(input, ctx)
+    }
+}
+
+async fn invoke_async_with_context<'a, M, I, O, E, Fut, F>(
+    f: F,
+    input: serde_json::Value,
+    ctx: &'a Context,
+) -> Result<serde_json::Value, CallError>
+where
+    I: serde::de::DeserializeOwned,
+    O: serde::Serialize,
+    E: Into<Box<dyn std::error::Error + 'static>>,
+    Fut: std::future::Future<Output = Result<O, E>>,
+    F: InvokeCoreAsync<'a, M, I, O, E, Fut>,
+{
+    let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
+    let output: O = f
+        .invoke_core(typed_input, ctx)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))?;
+    serde_json::to_value(output).map_err(|e| CallError::Core(redact_core_error(Box::new(e))))
+}
+
+/// Checked JSON entry point with an explicit `Context`.
+pub async fn call_checked_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError> {
+    invoke_async_with_context(core::default, input, ctx).await
+}
+
+/// Checked JSON entry point separating input deserialization errors from Core errors.
+pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    call_checked_with_context(input, &ctx).await
+}
+
+/// Uniform JSON entry point with an explicit `Context`.
+pub async fn call_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + 'static>> {
+    call_checked_with_context(input, ctx).await.map_err(|e| match e {
+        CallError::InvalidInput(err) => Box::new(err) as Box<dyn std::error::Error + 'static>,
+        CallError::Core(err) => err,
+    })
+}
+
+/// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.
+/// Works identically whether `core::default` takes typed serde structs or `serde_json::Value`.
+pub async fn call(
+    input: serde_json::Value,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + 'static>> {
+    let ctx = Context::new();
+    call_with_context(input, &ctx).await
+}
+{%- else %}
+
+#[diagnostic::on_unimplemented(
+    message = "`core::default` has an unsupported signature for a Flownet Rust node",
+    label = "expected `pub fn default(input: I) -> Result<O, E>` or `pub fn default(input: I, ctx: &crate::Context) -> Result<O, E>`",
+    note = "where `I: serde::de::DeserializeOwned`, `O: serde::Serialize`, and `E: Into<Box<dyn std::error::Error + 'static>>`"
+)]
+trait InvokeCoreSync<M, I, O, E> {
+    fn invoke_core(self, input: I, ctx: &Context) -> Result<O, E>;
+}
+
+impl<I, O, E, F> InvokeCoreSync<CoreArity1, I, O, E> for F
+where
+    F: FnOnce(I) -> Result<O, E>,
+{
+    fn invoke_core(self, input: I, _ctx: &Context) -> Result<O, E> {
+        self(input)
+    }
+}
+
+impl<I, O, E, F> InvokeCoreSync<CoreArity2, I, O, E> for F
+where
+    F: FnOnce(I, &Context) -> Result<O, E>,
+{
+    fn invoke_core(self, input: I, ctx: &Context) -> Result<O, E> {
+        self(input, ctx)
+    }
+}
+
+fn invoke_with_context<M, I, O, E, F>(
+    f: F,
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError>
+where
+    I: serde::de::DeserializeOwned,
+    O: serde::Serialize,
+    E: Into<Box<dyn std::error::Error + 'static>>,
+    F: InvokeCoreSync<M, I, O, E>,
+{
+    let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
+    let output: O = f
+        .invoke_core(typed_input, ctx)
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))?;
+    serde_json::to_value(output).map_err(|e| CallError::Core(redact_core_error(Box::new(e))))
+}
+
+/// Checked JSON entry point with an explicit `Context`.
+pub fn call_checked_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError> {
+    invoke_with_context(core::default, input, ctx)
+}
+
+/// Checked JSON entry point separating input deserialization errors from Core errors.
+pub fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    call_checked_with_context(input, &ctx)
+}
+
+/// Uniform JSON entry point with an explicit `Context`.
+pub fn call_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + 'static>> {
+    call_checked_with_context(input, ctx).map_err(|e| match e {
+        CallError::InvalidInput(err) => Box::new(err) as Box<dyn std::error::Error + 'static>,
+        CallError::Core(err) => err,
+    })
+}
+
+/// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.
+/// Works identically whether `core::default` takes typed serde structs or `serde_json::Value`.
+pub fn call(
+    input: serde_json::Value,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + 'static>> {
+    let ctx = Context::new();
+    call_with_context(input, &ctx)
+}
+{%- endif %}
+{%- else %}
 
 {% if atom.doc.features.rust.isAsync %}
 async fn invoke_async<I, O, E, Fut, F>(
@@ -134,3 +981,4 @@ pub fn call(
     })
 }
 {% endif %}
+{%- endif %}

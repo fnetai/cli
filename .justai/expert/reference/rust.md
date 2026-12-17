@@ -287,7 +287,7 @@ features:
 
 ### MCP server mode (`--cli-mode mcp`)
 
-Enable MCP mode in `fnode.yml` with `features.cli.mcp.enabled: true` (or by setting `features.cli.mcp.resources: true`, which also turns MCP mode on). When enabled, Flownet pins the official Rust MCP SDK (`rmcp = "=3.15.0"`, requiring Rust `1.88+`) with both `transport-io` and `transport-streamable-http-server` along with `tokio`, `libc`, `socket2`, `hyper`, `hyper-util`, `http-body-util`, and — when needed — `jsonschema` + `regex` (when `input:` or `cli.mcp.tool.output` is set) and `tokio-tungstenite` + `futures-util` (only when `cli.mcp.ws: true`), strictly in MCP-enabled projects:
+Enable MCP mode in `fnode.yml` with `features.cli.mcp.enabled: true` (or by setting `features.cli.mcp.resources: true`, which also turns MCP mode on). When enabled, Flownet pins the official Rust MCP SDK (`rmcp = "=3.15.0"`, requiring Rust `1.89+` due to its `uuid 1.29` dependency) with both `transport-io` and `transport-streamable-http-server` along with `tokio`, `libc`, `socket2`, `hyper`, `hyper-util`, `http-body-util`, and — when needed — `jsonschema` + `regex` (when `input:` or `cli.mcp.tool.output` is set) and `tokio-tungstenite` + `futures-util` (only when `cli.mcp.ws: true`), strictly in MCP-enabled projects:
 
 ```yaml
 name: quote-node
@@ -326,7 +326,7 @@ features:
 - **Project resources (`cli.mcp.resources`):** supports `true` or a list of `readme` / `input`, advertising the `resources` capability (`listChanged: true`) and serving `flownet://<name>/readme` (`text/markdown`) and `flownet://<name>/input` (`application/schema+json`) over `resources/list` and `resources/read`. Unknown URIs return JSON-RPC `-32602` (`Resource not found: <uri>`) with `data: { "uri": "<uri>" }`, matching Bun.
 - **Cancellation, progress tokens & malformed JSON:** `notifications/cancelled` aborts in-flight async Cores immediately (`tokio::task::JoinHandle::abort`); sync Cores run on `spawn_blocking` and finish in the background while the cancelled MCP call returns. `_meta.progressToken` is accepted cleanly on tool calls (single-node projects emit no step progress). Invalid UTF-8 bytes in incoming lines are decoded lossily (`U+FFFD`, matching Bun). Malformed JSON lines, JSON-RPC batches, non-`2.0` versions, and invalid JSON-RPC envelopes (missing `jsonrpc`/`method`, non-object `params`, invalid or out-of-`i64`-range `id`) are dropped before reaching `rmcp` without closing the stream, matching Bun. Lines exceeding 16 MiB are discarded with a single stderr notice (and answered with JSON-RPC `-32600` `"Request too large"` whenever a valid top-level `"id"` appears anywhere in the line) so clients fail fast instead of timing out.
 - Known differences vs Bun in MCP mode:
-  - Requires Rust `1.88+` for MCP-enabled projects (`rmcp 3.15.0` MSRV).
+  - Requires Rust `1.89+` for MCP-enabled projects (`rmcp 3.15.0` pulls `uuid 1.29.3`, whose MSRV is `1.89`).
   - Windows stdio builds do not redirect `println!` away from stdout.
   - Incoming stdio line cap: Rust caps lines at 16 MiB (discards, logs stderr, replies `-32600` `"Request too large"` when a valid top-level `"id"` is seen anywhere in the line, and stays open), whereas Bun's SDK caps at 10 MiB and exits.
   - Streamable HTTP (`--mcp-transport http`):
@@ -347,6 +347,41 @@ features:
   - A request with an unknown top-level field gets an answer from Rust, while Bun drops it.
   - Passing `"arguments": null` on `tools/call` produces different error wording.
   - Rare JSON Schema validation keyword details come from Rust `jsonschema` rather than Ajv.
+
+## Secrets (`secrets:`)
+
+Declare secrets in `fnode.yml` identically to Bun (names matching `^[a-z][a-z0-9_]{0,63}$`, each with a non-empty `description:` and no other keys — never a value):
+
+```yaml
+name: billing-node
+features:
+  s::runtime.type: rust
+secrets:
+  payment_key:
+    description: API key for the payment provider
+```
+
+- When `secrets:` is omitted, nothing secret-related is generated (`lib.rs`, `cli.rs`, and `Cargo.toml` stay unchanged).
+- When `secrets:` is declared, Flownet pins `saphyr-parser = "=0.4.1"` (`default-features = false`, MSRV `1.85+`; pulls `arraydeque` and `thiserror`, omitting `encoding_rs`) in `.workspace/Cargo.toml` and generates `pub struct Context` (with private fields, no `Default` derive), `pub const SECRETS: &[&str]`, `pub const SECRETS_SAID: &[(&str, &str)]` (single-line plain text, 200 chars max), `pub fn redact(&str) -> String`, and `call_with_context` / `call_checked_with_context` in `lib.rs`:
+  - **Opt-in second Core parameter:** a Core may accept `ctx: &crate::Context` as a second argument — `pub fn default(input: Input, ctx: &crate::Context) -> Result<Output, E>` (sync or async, returning `FlowError` or `Box<dyn Error>`) — while existing one-argument Cores continue compiling unchanged (including in async server modes).
+  - **Lookup order (matches Bun word for word):**
+    1. Undeclared name → refused (`The secret <name> is not declared in secrets: of the project file (declared: ...).`).
+    2. Host provider (`Context::with_secret_provider`, Atom stub): asks **only** the provider and never reads env or files; `None` or `Some("")` is refused (`... the host gave none when it was asked (context.secret).`).
+    3. Environment variable `<NAME>` in upper case (`PAYMENT_KEY`); empty strings fall through.
+    4. `.fnet/secrets.fnet` in the working directory and up to 3 parent folders, then `~/.fnet/secrets.fnet` (`HOME`, fallback `USERPROFILE`), read lossily as UTF-8 and parsed with an iterative, bounded `saphyr-parser` event reader matching `Bun.YAML.parse` (`TRUE`/`True`/`FALSE`/`False` booleans, `Null`/`NULL`/`~`/empty null fallthrough, string-compared keys including `null`/`true`/`false`, `<<` merge keys, anchors/aliases, block scalars, `!!str`/`!!binary`/`!!null x`, quoted keys, other non-secret keys in a shared file; refusing non-text scalars on the requested secret with `Quote it: <name>: "..."` and non-map documents with `is not a map of name: value lines`).
+    5. Found nowhere → refused, listing the environment variable and every file path checked.
+  - **Redaction (matches Bun):** every read secret value of 4 or more UTF-16 code units (matching Bun's `.length`) is tracked process-wide and replaced longest-first (both raw and JSON-escaped forms) with `[secret <name>]` in returned errors (`FlowError` `message`, `name`, and `code` — including MCP `_meta["ai.flownet/error"]` — and plain errors) and in caught/hooked panics across all CLI modes (preserving `RUST_BACKTRACE`). Return values (`Ok(...)`) and direct `println!` output from the Core are not redacted.
+  - **Known differences vs Bun in `secrets:`:**
+    - `secrets.fnet` enforces hard bounds against YAML bombs and deep nesting, refusing offending files with `cannot be read as YAML of name: value lines`: max 16 MiB file size, max 1,024 block nesting depth (Bun reads up to ~4,000), max 255 flow nesting depth (`saphyr-parser` limit), max 1,000,000 nodes, max 1,024 aliases, max 10,000 alias-expanded elements (plain collections without aliases are bounded only by file size and node cap), and max 4,096 merge steps.
+    - Minimum Rust toolchain per feature: plain sync nodes require Rust `1.71+`; async Cores, `http`, `webhook`, `websocket`, and `secrets:` require Rust `1.85+`; `validate_input` requires Rust `1.88+` (`icu_provider 2.4.0`); `mcp` requires Rust `1.89+` (`uuid 1.29.3`).
+
+## Output schema (`output:`)
+
+Declare an `output:` JSON Schema inline in `fnode.yml` or in `fnet/output.yaml` (resolved in that order — inline `output:` first, then `fnet/output.yaml`, matching Bun's `schemaOf`):
+
+- When present, `lib.rs` exports `pub const OUTPUT_SCHEMA_JSON: &str` and `pub fn output_schema() -> serde_json::Value` (with zero extra Cargo crates; omitted when no output schema is declared).
+- `cli.mcp.tool.output: true` reads inline `output:` from `fnode.yml` (matching Bun) to advertise MCP `outputSchema`, return `structuredContent`, and validate tool output.
+- Default, pipeline, HTTP, webhook, and WebSocket CLI modes do not validate outputs against `output:`, matching Bun.
 
 ## Profiles, `fnode cargo`, and `fnode install`
 

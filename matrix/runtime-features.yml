@@ -145,7 +145,7 @@ features:
     probe: output-schema
     cells:
       bun:    { status: partial, level: file, note: "Used for MCP outputSchema & Atom metadata; no default CLI validator" }
-      rust:   { status: no, level: file, note: "output: ignored in generated lib.rs and cli.rs" }
+      rust:   { status: partial, level: file, note: "Emits OUTPUT_SCHEMA_JSON / output_schema() in lib.rs + MCP outputSchema; no default CLI validator (matches Bun)" }
       python: { status: no, level: file, note: "output: ignored in generated index.py" }
       node:   { status: partial, level: file, note: "Carried in generated CLI/MCP metadata" }
 
@@ -290,10 +290,10 @@ features:
     feature: "`secrets:` declaration, runtime lookup & build guard"
     probe: secrets
     cells:
-      bun:    { status: yes, level: run, note: "Generates src/default/secrets.js and reads env/.fnet/secrets.fnet" }
-      rust:   { status: no, level: run, note: "Refused at build (bun runtime only)" }
-      python: { status: no, level: run, note: "Refused at build (bun runtime only)" }
-      node:   { status: no, level: file, note: "Refused at build (bun runtime only)" }
+      bun:    { status: yes, level: run, note: "Generates src/default/secrets.js and reads env/.fnet/secrets.fnet/host provider" }
+      rust:   { status: yes, level: run, note: "Generates Context::secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/panic redaction" }
+      python: { status: no, level: run, note: "Refused at build (bun/rust runtimes only)" }
+      node:   { status: no, level: file, note: "Refused at build (bun/rust runtimes only)" }
 
   - id: host-bundle
     group: Runtime Primitives & Types

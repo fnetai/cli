@@ -759,10 +759,78 @@ export const PROBES = {
       return;
     }
     ensureRuntimeBuilt(rt, 'secrets');
-    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--stdout-format', 'json'], { env: { ...BASE_ENV, API_KEY: 'matrix-secret-val' } });
-    assert(r.status === 0, r.stderr || r.stdout);
-    const o = JSON.parse(r.stdout);
-    assert(o.hasSecret === true, `expected secret lookup hasSecret=true, got: ${r.stdout}`);
+
+    const runSecretCli = (args, { cwd, env }) => {
+      if (rt === 'bun') {
+        return runCmd('bun', [wsPath('dist', 'cli', 'esm', 'index.js'), ...args], { cwd, env });
+      }
+      if (rt === 'rust') {
+        return runCmd(wsPath('.bin', 'fnode-reference'), args, { cwd, env });
+      }
+      return runCmd('fnode', ['cli', ...args], { cwd: FNODE_REF, env });
+    };
+
+    const isoRoot = fs.mkdtempSync(path.join(SCRATCH, `secrets-${rt}-`));
+    const isoHome = path.join(isoRoot, 'home');
+    const emptyCwd = path.join(isoRoot, 'empty');
+    const fileCwd = path.join(isoRoot, 'with-file');
+    fs.mkdirSync(isoHome, { recursive: true });
+    fs.mkdirSync(emptyCwd, { recursive: true });
+    fs.mkdirSync(path.join(fileCwd, '.fnet'), { recursive: true });
+    fs.writeFileSync(path.join(fileCwd, '.fnet', 'secrets.fnet'), 'api_key: "file-secret-7890"\n', 'utf8');
+
+    const cleanEnv = { ...BASE_ENV, HOME: isoHome };
+    delete cleanEnv.API_KEY;
+
+    // 1. Env var source
+    const rEnv = runSecretCli(['--name', 'Ada', '--stdout-format', 'json'], {
+      cwd: emptyCwd,
+      env: { ...cleanEnv, API_KEY: 'matrix-secret-val' },
+    });
+    assert(rEnv.status === 0, rEnv.stderr || rEnv.stdout);
+    const oEnv = JSON.parse(rEnv.stdout);
+    assert(oEnv.hasSecret === true && oEnv.tail === '-val', `expected env secret lookup, got: ${rEnv.stdout}`);
+
+    // 2. Missing secret everywhere (env unset, no .fnet/secrets.fnet)
+    const rMissing = runSecretCli(['--name', 'Ada', '--stdout-format', 'json'], {
+      cwd: emptyCwd,
+      env: cleanEnv,
+    });
+    assert(rMissing.status !== 0, `expected missing secret to fail, got status=0: ${rMissing.stdout}`);
+    assert(
+      `${rMissing.stderr}\n${rMissing.stdout}`.includes('The secret api_key is declared and was found nowhere. Looked at: the environment variable API_KEY, then '),
+      `unexpected missing secret error: ${rMissing.stderr || rMissing.stdout}`,
+    );
+
+    // 3. .fnet/secrets.fnet file source
+    const rFile = runSecretCli(['--name', 'Ada', '--stdout-format', 'json'], {
+      cwd: fileCwd,
+      env: cleanEnv,
+    });
+    assert(rFile.status === 0, rFile.stderr || rFile.stdout);
+    const oFile = JSON.parse(rFile.stdout);
+    assert(oFile.hasSecret === true && oFile.tail === '7890', `expected file secret lookup, got: ${rFile.stdout}`);
+
+    // 4. Host-provider-empty (must refuse even when API_KEY is set in env)
+    if (rt === 'bun') {
+      const hostMod = wsPath('dist', 'host', 'esm', 'index.js');
+      const rHost = runCmd(
+        'bun',
+        ['-e', `const { default: Host } = await import(${JSON.stringify(hostMod)}); try { await new Host({ secret: async () => undefined }).flow('main').run({ name: 'Ada' }); process.exit(2); } catch (e) { console.log(e.message); }`],
+        { cwd: fileCwd, env: { ...cleanEnv, API_KEY: 'env-must-not-be-used' } },
+      );
+      assert(
+        rHost.status === 0 && rHost.stdout.includes('The secret api_key is declared, and the host gave none when it was asked (context.secret).'),
+        `expected Bun host-empty refusal, got status=${rHost.status}: ${rHost.stdout} ${rHost.stderr}`,
+      );
+    } else if (rt === 'rust') {
+      const rHost = runCmd(
+        'fnode',
+        ['cargo', 'test', '--lib', 'host_provider_empty_refuses_even_when_env_is_set'],
+        { cwd: FNODE_REF, env: { ...BASE_ENV, API_KEY: 'env-must-not-be-used' } },
+      );
+      assert(rHost.status === 0, `expected Rust host-empty unit test to pass: ${rHost.stderr || rHost.stdout}`);
+    }
   },
 
   'host-bundle': async (rt) => {
