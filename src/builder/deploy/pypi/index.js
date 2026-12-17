@@ -1,6 +1,7 @@
 import fnetConfig from '@fnet/config';
 import fnetDeploy from './deployer.js';
 import semver from 'semver';
+import { normalizePythonDependencies } from '../../common/python-requirements.js';
 
 export default async function deployToPypi({
   atom,
@@ -42,7 +43,7 @@ export default async function deployToPypi({
   const nextVersion = semver.inc(target.version || "0.1.0", "patch");
   const params = structuredClone(target.params || {});
   params.version = nextVersion;
-  params.dependencies = structuredClone(dependencies);
+  params.dependencies = normalizePythonDependencies(structuredClone(dependencies || []));
 
   const args = {
     atom,

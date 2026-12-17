@@ -1,6 +1,7 @@
 import path from 'node:path';
 import fnetAutoCondaEnv from '@fnet/auto-conda-env';
 import fnetRender from '@fnet/render-templates-dir';
+import { normalizePythonDependencies } from '../../common/python-requirements.js';
 
 export default async function installPythonPackages(args) {
 
@@ -32,14 +33,19 @@ export default async function installPythonPackages(args) {
 
   // console.log(detectedDependencies);
 
-  const userDependencies = atom.doc.dependencies || [];
+  const rawDeps = atom.doc.dependencies;
+  const userDependencies = Array.isArray(rawDeps)
+    ? rawDeps.map(dep => (dep && typeof dep === 'object' ? { ...dep } : dep))
+    : normalizePythonDependencies(rawDeps);
 
   // expand userDependencies with detectedDependencies if not already present
   for (const dep of detectedDependencies) {
-    if (!userDependencies.some(userDep => userDep.package === dep.package)) {
+    if (!userDependencies.some(userDep => (typeof userDep === 'string' ? userDep.split(/[=<>!~@\s]/)[0] : userDep?.package) === dep.package)) {
       userDependencies.push(dep);
     }
   }
+
+  const normalizedDependencies = normalizePythonDependencies(userDependencies);
 
   // project workspace
   const condaDir = path.join(projectDir, '.conda');
@@ -53,7 +59,7 @@ export default async function installPythonPackages(args) {
 
   context.pythonEnv = pythonEnv;
 
-  args.packageDependencies = userDependencies;
+  args.packageDependencies = normalizedDependencies;
 
   // TODO: move to a separate plugin
   const dirs = atom.doc.features.render?.dirs || [];
@@ -70,7 +76,7 @@ export default async function installPythonPackages(args) {
   tmplCtx.params.version = "0.1.0";
   tmplCtx.params.bin_name = atom.doc.name;
   tmplCtx.params.python_requires = atom.doc.features.runtime.version || ">=3.12";
-  tmplCtx.params.dependencies = userDependencies;
+  tmplCtx.params.dependencies = normalizedDependencies;
   tmplCtx.params.scripts = JSON.stringify({
     "cli": `PYTHONPATH='${path.join('src')}' '${path.relative(context.projectDir, pythonEnv.pythonBin)}' '${path.join('src', 'cli', 'index.py')}'`
   });
