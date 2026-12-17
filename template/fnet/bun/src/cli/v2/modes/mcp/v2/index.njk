@@ -171,7 +171,7 @@ if (cliMode === 'mcp') {
   }
 
   if (transportType === 'http') {
-    const port = Number(args['cli-port'] || args.cli_port{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %} || {{ atom.doc.features.cli.port }}{% endif %}{% endif %} || 3000);
+    const port = Number([args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false));
     const host = String(args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %} || '0.0.0.0');
     const basePath = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
     const mcpEndpoint = `/${basePath}`;
@@ -252,7 +252,7 @@ if (cliMode === 'mcp') {
     const wsEndpoint = `/${basePath}/ws`;
     {% endif %}
 
-    Bun.serve({
+    const httpServer = Bun.serve({
       port,
       hostname: host,
       // A stream (the progress of a long tool call, a session's own stream) stays open however
@@ -314,15 +314,16 @@ if (cliMode === 'mcp') {
       {% endif %}
     });
 
+    const boundPort = httpServer.port ?? port;
     console.log(`MCP server started with Streamable HTTP transport`);
-    console.log(`MCP endpoint: http://${host}:${port}${mcpEndpoint}`);
+    console.log(`MCP endpoint: http://${host}:${boundPort}${mcpEndpoint}`);
     {% if atom.doc.features.cli.mcp.http === true %}
-    console.log(`HTTP endpoint: http://${host}:${port}${httpEndpoint}`);
+    console.log(`HTTP endpoint: http://${host}:${boundPort}${httpEndpoint}`);
     {% endif %}
     {% if atom.doc.features.cli.mcp.ws === true %}
-    console.log(`WebSocket endpoint: ws://${host}:${port}${wsEndpoint}`);
+    console.log(`WebSocket endpoint: ws://${host}:${boundPort}${wsEndpoint}`);
     {% endif %}
-    console.log(`Listening on ${host}:${port}`);
+    console.log(`Listening on ${host}:${boundPort}`);
     return;
   }
 
