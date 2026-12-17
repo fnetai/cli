@@ -175,9 +175,19 @@ features:
     probe: cli-help-version
     cells:
       bun:    { status: yes, level: run, note: "Prints usage/schema on --help and version on --version" }
-      rust:   { status: yes, level: run, note: "Prints usage on --help and <name> <version> on --version" }
+      rust:   { status: yes, level: run, note: "Prints usage + curated input schema on --help and <name> <version> on --version" }
       python: { status: yes, level: run, note: "CLI handles --help and --version (unless Core declares version) without running Core" }
       node:   { status: yes, level: file, note: "Generated CLI wires @fnet/args (--help/--version)" }
+
+  - id: cli-help-from-schema
+    group: Schema, Validation & Output
+    feature: "`fnode cli --help` generated from `input:` schema (names, types, descriptions, defaults, required)"
+    probe: cli-help-from-schema
+    cells:
+      bun:    { status: yes, level: run, note: "@fnet/args prints raw input: schema as YAML (names, types, descriptions, defaults, enums, required)" }
+      rust:   { status: yes, level: run, note: "print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref" }
+      python: { status: no, level: run, note: "argparse prints generic usage/epilog only (schema-driven help is Phase 6)" }
+      node:   { status: yes, level: file, note: "Generated CLI passes inputSchema to @fnet/args" }
 
   # =========================================================================
   # CLI Modes & Protocols

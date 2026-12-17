@@ -441,6 +441,11 @@ fn print_help() {
     println!("  {NAME} [--<key> <value> ...] [--json '<object>'] [--stdout-format json|pretty]");
     println!("  {% raw %}echo '{{\"key\":\"value\"}}'{% endraw %} | {NAME} --cli-mode pipeline");
     println!();
+{%- if atom.doc.features.rust.inputSchemaHelpLiterals %}
+    println!("Input:");
+{% for lit in atom.doc.features.rust.inputSchemaHelpLiterals %}    println!("{}", {{ lit | safe }});
+{% endfor %}    println!();
+{%- endif %}
     println!("Options:");
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
     println!("  --json <json>               Pass raw JSON object as input");
