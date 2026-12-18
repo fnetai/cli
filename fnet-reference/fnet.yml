@@ -40,6 +40,13 @@ features:
   t::call-13::print_steps: false
   # pipeline: what the program prints is looked at, so the steps are not printed among it.
   t::pipeline-01::print_steps: false
+  # rust: native Rust flow reference twins (#253 Phase 8b.1).
+  t::rust-01::print_steps: false
+  t::rust-01::s::runtime.type: rust
+  t::rust-02::print_steps: false
+  t::rust-02::s::runtime.type: rust
+  t::rust-03::print_steps: false
+  t::rust-03::s::runtime.type: rust
   # program: the modes of the command line program that are switched on in the project file.
   t::program-02::s::cli.pipeline.enabled: true
   t::program-03::s::cli.http.enabled: true
@@ -276,6 +283,11 @@ t::program-05::flows: g::file://./fnet/program/05.yml
 
 t::schedule-01::flows: g::file://./fnet/schedule/01.yml
 t::pipeline-01::flows: g::file://./fnet/pipeline/01.yml
+
+# Native Rust flow reference twins (#253 Phase 8b.1).
+t::rust-01::flows: g::file://./fnet/rust/01.yml
+t::rust-02::flows: g::file://./fnet/rust/02.yml
+t::rust-03::flows: g::file://./fnet/rust/03.yml
 
 # The one file an Atom runs at an address (features: host: true), played as an Atom runs it
 # (entry: host): `frun host`.

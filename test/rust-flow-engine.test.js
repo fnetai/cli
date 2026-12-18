@@ -26,17 +26,35 @@ function buildAndRunRust(name, flowsYaml, cliArgs = ['--stdout-format', 'json'],
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
 
   const env = { ...process.env, CARGO_TARGET_DIR: SHARED_CARGO_TARGET, ...extraEnv };
-  const build = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'build', '--dev'], {
+  const gen = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], {
     cwd: dir,
     encoding: 'utf8',
     env,
   });
-  if (build.status !== 0) {
-    throw new Error(`Rust flow build failed (${name}):\nSTDOUT:\n${build.stdout}\nSTDERR:\n${build.stderr}`);
+  if (gen.status !== 0) {
+    throw new Error(`Rust flow generate failed (${name}):\nSTDOUT:\n${gen.stdout}\nSTDERR:\n${gen.stderr}`);
   }
-  // Ensure our generated Rust flow code compiles with zero warnings
-  expect(build.stderr).not.toMatch(/warning:.*src\/flows\//);
-  expect(build.stderr).not.toMatch(/warning:.*src\/flow_engine\.rs/);
+
+  // Real warning check via `cargo build --message-format=json` (#349 M8): fail on ANY compiler warning.
+  const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
+    cwd: path.join(dir, '.workspace'),
+    encoding: 'utf8',
+    env,
+  });
+  if (cargo.status !== 0) {
+    throw new Error(`Rust flow cargo build failed (${name}):\nSTDOUT:\n${cargo.stdout}\nSTDERR:\n${cargo.stderr}`);
+  }
+  const compilerWarnings = [];
+  for (const line of (cargo.stdout || '').split('\n')) {
+    if (!line.trim().startsWith('{')) continue;
+    try {
+      const msg = JSON.parse(line);
+      if (msg.reason === 'compiler-message' && msg.message?.level === 'warning') {
+        compilerWarnings.push(msg.message.rendered || msg.message.message);
+      }
+    } catch {}
+  }
+  expect(compilerWarnings).toEqual([]);
 
   const ext = process.platform === 'win32' ? '.exe' : '';
   const binPath = path.join(SHARED_CARGO_TARGET, 'debug', `${name}${ext}`);
@@ -152,8 +170,9 @@ describe('Phase 8b.1: Rust flow engine & e:: marker compilation (cargo build + r
   steps:
     - helpers:
         modules:
-          - triple:
-              return: e::args.as_i64().unwrap_or(0) * 3
+          triple:
+            export: true
+            return: e::input.as_i64().unwrap_or(0) * 3
     - classify:
         if::e::v::score.as_i64().unwrap() >= 90:
           assign:
@@ -165,7 +184,8 @@ describe('Phase 8b.1: Rust flow engine & e:: marker compilation (cargo build + r
           assign:
             - grade: C
     - jump_test:
-        next: e::if v::grade.as_str() == Some("B") { "after_skip" } else { "skipped" }
+        if::e::v::grade.as_str() == Some("B"):
+          next: after_skip
     - skipped:
         assign:
           - should_not_run: true
@@ -221,7 +241,7 @@ describe('Phase 8b.1: Rust flow engine & e:: marker compilation (cargo build + r
           recovered: v::recovered
           tries: v::tries
           fn_out: v::fn_out
-          sub_out: v::sub_out
+          sub_out: v::sub_out.value
 fail_sub:
   steps:
     - boom:
@@ -238,7 +258,6 @@ add_one:
     expect(res.status).toBe(0);
     expect(res.json).toEqual({
       grade: 'B',
-      skipped: null,
       err_msg: 'Structured boom',
       err_code: 'E_DOM',
       err_status: 422,

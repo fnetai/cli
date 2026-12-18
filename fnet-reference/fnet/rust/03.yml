@@ -1,0 +1,31 @@
+main:
+  steps:
+    - setup:
+        assign:
+          - log: []
+    - run_all:
+        parallel:
+          - slow:
+              sleep: 40
+              assign:
+                - log: 'e::{ let mut a = v::log.as_array().cloned().unwrap_or_default(); a.push(serde_json::json!("slow")); a }'
+              return: from-slow
+          - fast:
+              sleep: 10
+              assign:
+                - log: 'e::{ let mut a = v::log.as_array().cloned().unwrap_or_default(); a.push(serde_json::json!("fast")); a }'
+              return: from-fast
+        result: all_res
+    - run_settled:
+        parallel:
+          - ok_branch:
+              return: ok
+          - err_branch:
+              raise: boom
+        strategy: allsettled
+        result: settled_res
+    - done:
+        return:
+          log: v::log
+          all_res: v::all_res
+          settled_res: v::settled_res

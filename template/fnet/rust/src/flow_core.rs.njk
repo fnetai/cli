@@ -12,13 +12,19 @@ pub async fn default(
     ctx: &crate::Context,
 ) -> Result<serde_json::Value, crate::FlowError> {
     let flow_ctx = flow_engine::FlowContext::with_secrets(ctx);
-    flows::run_main(input, &flow_ctx).await
+    let raw = flows::run_main(input, &flow_ctx)
+        .await
+        .map_err(|e| e.into_crate_error())?;
+    Ok(flow_engine::strip_undefined_for_json(raw).unwrap_or_else(flow_engine::undefined))
 }
 {% else %}
 pub async fn default(
     input: serde_json::Value,
 ) -> Result<serde_json::Value, crate::FlowError> {
     let flow_ctx = flow_engine::FlowContext::new();
-    flows::run_main(input, &flow_ctx).await
+    let raw = flows::run_main(input, &flow_ctx)
+        .await
+        .map_err(|e| e.into_crate_error())?;
+    Ok(flow_engine::strip_undefined_for_json(raw).unwrap_or_else(flow_engine::undefined))
 }
 {% endif %}

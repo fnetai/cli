@@ -933,6 +933,11 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             }
             let parsed: Value = serde_json::from_str(&args[i])
                 .map_err(|e| format!("Invalid JSON for --json: {e}"))?;
+{%- if atom.doc.features.rust.isFlow %}
+            if !parsed.is_object() {
+                return Err("Invalid JSON for --json: expected a JSON object".to_string());
+            }
+{%- endif %}
             json_override = Some(parsed);
             i += 1;
             continue;
@@ -940,6 +945,11 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         if let Some(val) = arg.strip_prefix("--json=") {
             let parsed: Value = serde_json::from_str(val)
                 .map_err(|e| format!("Invalid JSON for --json: {e}"))?;
+{%- if atom.doc.features.rust.isFlow %}
+            if !parsed.is_object() {
+                return Err("Invalid JSON for --json: expected a JSON object".to_string());
+            }
+{%- endif %}
             json_override = Some(parsed);
             i += 1;
             continue;
@@ -1099,6 +1109,11 @@ fn write_stdout_line(s: &str) {
 }
 
 fn write_output(value: &Value, format: &str) {
+{%- if atom.doc.features.rust.isFlow %}
+    if {{ atom.doc.features.rust.libIdent }}::core::flow_engine::is_undefined(value) {
+        return;
+    }
+{%- endif %}
     if format == "json" {
         match serde_json::to_string(value) {
             Ok(s) => write_stdout_line(&s),
@@ -1535,14 +1550,24 @@ async fn run_call_mode() {
     }
 {% endif %}    // Poll on the main thread (same stack size as default mode) with catch_unwind containment.
     match CatchUnwindFuture({{ atom.doc.features.rust.libIdent }}::call_checked(parsed)).await {
-        Ok(Ok(val)) => match serde_json::to_string(&val) {
+{% if atom.doc.features.rust.isFlow %}        Ok(Ok(val)) => {
+            let val = if {{ atom.doc.features.rust.libIdent }}::core::flow_engine::is_undefined(&val) { Value::Null } else { val };
+            match serde_json::to_string(&val) {
+                Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
+                Err(e) => {
+                    write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
+                    std::process::exit(1);
+                }
+            }
+        }
+{% else %}        Ok(Ok(val)) => match serde_json::to_string(&val) {
             Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
             Err(e) => {
                 write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
                 std::process::exit(1);
             }
         },
-        Ok(Err(err)) => {
+{% endif %}        Ok(Err(err)) => {
             let (msg, name, code, status) = extract_call_error_tuple(err);
             write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
             std::process::exit(1);
@@ -5093,8 +5118,35 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
     }
 }
 
-#[tokio::main]
+{% if atom.doc.features.rust.isFlow %}fn main() {
+    let builder = std::thread::Builder::new()
+        .name("fnet-main".to_string())
+        .stack_size(64 * 1024 * 1024);
+    let handle = builder
+        .spawn(|| {
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(64 * 1024 * 1024)
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!("Error: Failed to start async runtime: {e}");
+                    std::process::exit(1);
+                }
+            };
+            rt.block_on(run_flow_main());
+        })
+        .expect("failed to spawn main flow thread");
+    if handle.join().is_err() {
+        std::process::exit(1);
+    }
+}
+
+async fn run_flow_main() {
+{%- else %}#[tokio::main]
 async fn main() {
+{%- endif %}
 {%- if atom.doc.features.rust.secretsEnabled %}
     install_redacting_panic_hook();
 {%- endif %}
@@ -5113,16 +5165,24 @@ async fn main() {
                 std::process::exit(1);
             }
             match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
-                Ok(result) => write_output(&result, &opts.stdout_format),
-                Err(e) => {
+{% if atom.doc.features.rust.isFlow %}                Ok(result) => {
+                    write_output(&result, &opts.stdout_format);
+                    {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+                }
+{% else %}                Ok(result) => write_output(&result, &opts.stdout_format),
+{% endif %}                Err(e) => {
                     eprintln!("Error: {e}");
                     std::process::exit(1);
                 }
             }
         }
 {% else %}        "default" => match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
-            Ok(result) => write_output(&result, &opts.stdout_format),
-            Err(e) => {
+{% if atom.doc.features.rust.isFlow %}            Ok(result) => {
+                write_output(&result, &opts.stdout_format);
+                {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+            }
+{% else %}            Ok(result) => write_output(&result, &opts.stdout_format),
+{% endif %}            Err(e) => {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
             }

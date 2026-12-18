@@ -49,7 +49,7 @@ function synthesizeInputSchemaFromParams(params) {
         : def === null
           ? undefined
           : typeof def === 'number'
-            ? (Number.isInteger(def) ? 'integer' : 'number')
+            ? 'number'
             : ['string', 'boolean', 'object'].includes(typeof def)
               ? typeof def
               : undefined;
@@ -286,7 +286,9 @@ class RustFlowBuilder {
       await this.#renderFlowTemplate(path.join('src', 'flow_engine.rs.njk'), path.join('src', 'flow_engine.rs'));
       await this.#renderFlowTemplate(path.join('src', 'flow_core.rs.njk'), path.join('src', 'flow_core.rs'));
 
-      const { modRs, flowFiles } = generateRustFlowsFromIR(this.#ir);
+      const { modRs, flowFiles } = generateRustFlowsFromIR(this.#ir, {
+        printSteps: Boolean(this.#atom.doc.features?.print_steps),
+      });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');
       fs.writeFileSync(path.join(flowsDir, 'mod.rs'), modRs, 'utf8');
       for (const file of flowFiles) {

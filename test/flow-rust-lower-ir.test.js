@@ -65,7 +65,7 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     expect(lowered).toContain('"v::after_lifetime"');
     // Unprotected markers MUST be substituted
     expect(lowered).toContain('flow.get_var("real")');
-    expect(lowered).toContain('flow.get_var_path("user.id").as_i64().unwrap()');
+    expect(lowered).toContain('flow.get_var_path("user.id")?.as_i64().unwrap()');
     expect(lowered).toContain('count-flow.get_var("total").as_i64().unwrap()');
   });
 
@@ -73,7 +73,7 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     const src = 'std::cmp::max(v::items[0].as_i64().unwrap(), for::row.count.as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()';
     const lowered = substituteRustMarkers(src);
     expect(lowered).toBe(
-      'std::cmp::max(flow.get_var_path("items[0]").as_i64().unwrap(), flow.get_for_path("row.count").as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()'
+      'std::cmp::max(flow.get_var_path("items[0]")?.as_i64().unwrap(), flow.get_for_path("row.count")?.as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()'
     );
 
     // Turbofish method calls on path markers must not swallow the method name
@@ -85,27 +85,29 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
   test('substituteRustMarkers rewrites m:: module calls with zero, single, and multiple args', () => {
     const opts = { resolveModule: (name) => (name === 'double' ? 'mod_double' : name === 'add' ? 'mod_add' : null) };
     expect(substituteRustMarkers('m::double(21)', opts)).toBe(
-      'mod_double(flow, ctx, crate::core::flow_engine::into_json_value(21)?).await?'
+      '{ let __ma0 = WrapValue(Some(21)).into_flow_result()?; mod_double(flow, ctx, __ma0.clone(), __ma0).await? }'
     );
     expect(substituteRustMarkers('m::double()', opts)).toBe(
-      'mod_double(flow, ctx, serde_json::Value::Null).await?'
+      'mod_double(flow, ctx, serde_json::Value::Array(Vec::new()), crate::core::flow_engine::undefined()).await?'
     );
     expect(substituteRustMarkers('m::add(v::a, for::b)', opts)).toBe(
-      'mod_add(flow, ctx, serde_json::Value::Array(vec![crate::core::flow_engine::into_json_value(flow.get_var("a"))?, crate::core::flow_engine::into_json_value(flow.get_for("b"))?])).await?'
+      '{ let __margs = vec![WrapValue(Some(flow.get_var("a"))).into_flow_result()?, WrapValue(Some(flow.get_for("b"))).into_flow_result()?]; let __min = __margs.first().cloned().unwrap_or_else(crate::core::flow_engine::undefined); mod_add(flow, ctx, serde_json::Value::Array(__margs), __min).await? }'
     );
-    expect(() => substituteRustMarkers('m::missing(1)', opts)).toThrow("Unknown Flownet module 'm::missing'");
+    expect(() => substituteRustMarkers('m::missing(1)', opts)).toThrow("Module 'm::missing' is not in scope");
   });
 
-  test('emitRustExpr lowers every ExprIR kind cleanly and refuses form expressions (f::)', () => {
+  test('emitRustExpr lowers every ExprIR kind cleanly, avoids doubled braces, and refuses form expressions (f::)', () => {
     expect(emitRustExpr(parseExprIR(null))).toBe('serde_json::Value::Null');
     expect(emitRustExpr(parseExprIR(true))).toBe('serde_json::Value::Bool(true)');
     expect(emitRustExpr(parseExprIR(42))).toBe('serde_json::json!(42_i64)');
     expect(emitRustExpr(parseExprIR(3.5))).toBe('serde_json::json!(3.5_f64)');
     expect(emitRustExpr(parseExprIR(-0))).toBe('serde_json::json!(-0.0_f64)');
     expect(emitRustExpr(parseExprIR('hello'))).toBe('serde_json::Value::String("hello".to_string())');
-    expect(emitRustExpr(parseExprIR('v::user.id'))).toBe('flow.get_var_path("user.id")');
-    expect(emitRustExpr(parseExprIR('for::item.name'))).toBe('flow.get_for_path("item.name")');
-    expect(emitRustExpr(parseExprIR('e::1 + 2'))).toBe('crate::core::flow_engine::into_json_value(1 + 2)?');
+    expect(emitRustExpr(parseExprIR('v::user.id'))).toBe('flow.get_var_path("user.id")?');
+    expect(emitRustExpr(parseExprIR('for::item.name'))).toBe('flow.get_for_path("item.name")?');
+    expect(emitRustExpr(parseExprIR('e::1 + 2'))).toBe('WrapValue(Some(1 + 2)).into_flow_result()?');
+    // M8: block expression already wrapped in `{ ... }` must not be double-wrapped `{ { ... } }`
+    expect(emitRustExpr(parseExprIR('e::{ let x = 1; x + 2 }'))).toBe('WrapValue(Some({ let x = 1; x + 2 })).into_flow_result()?');
     expect(emitRustExpr(parseExprIR(new Date('2020-01-02T03:04:05.000Z')))).toBe(
       'serde_json::Value::String("2020-01-02T03:04:05.000Z".to_string())'
     );
@@ -113,7 +115,7 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     const objIr = parseExprIR({ 'e::sum': '1 + 2', label: 'v::name', 'e::__proto__': '{ polluted: true }' });
     const objRs = emitRustExpr(objIr);
     expect(objRs).toContain('"label".to_string(), flow.get_var("name")');
-    expect(objRs).toContain('"sum".to_string(), crate::core::flow_engine::into_json_value(1 + 2)?');
+    expect(objRs).toContain('"sum".to_string(), WrapValue(Some(1 + 2)).into_flow_result()?');
     expect(objRs).not.toContain('__proto__');
 
     expect(emitRustKeyExpr('plain')).toBe('"plain"');
@@ -124,10 +126,13 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
 });
 
 describe('Phase 8b.1: RustFlowBuilder file generation, refusals & BPMN/IR parity', () => {
-  test('refuses npm:, node:, form:, new:, receive:, schedule:, and http: with clear build-time errors', () => {
+  test('refuses npm:, node:, shell:, misspelled subflows, non-exported modules, form:, new:, receive:, schedule:, and http: with clear build-time errors', () => {
     const cases = [
       ['npm:lodash', `main:\n  steps:\n    - c:\n        call: npm:lodash\n`, 'cannot call npm packages'],
       ['node:fs', `main:\n  steps:\n    - c:\n        call: node:fs\n`, 'cannot call Node.js built-ins'],
+      ['shell:', `main:\n  steps:\n    - s:\n        shell: echo hi\n`, "uses 'shell:'"],
+      ['typo-subflow', `main:\n  steps:\n    - c:\n        call: mispelled_sub\nhelper:\n  steps:\n    - h:\n        return: 1\n`, 'Available flows: main, helper'],
+      ['non-exported-mod', `main:\n  steps:\n    - def:\n        modules:\n          priv:\n            return: 1\n    - use:\n        return: e::m::priv()\n`, "Module 'm::priv' is not in scope"],
       ['form:', `main:\n  steps:\n    - f:\n        form: login\n`, "uses 'form:'"],
       ['new:', `main:\n  steps:\n    - n:\n        new: []\n        from: widget\n        import: Widget\n`, "uses 'new:'"],
       ['receive:', `main:\n  steps:\n    - w:\n        receive:\n          message: paid\n`, "uses 'receive:'"],

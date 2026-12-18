@@ -215,27 +215,27 @@ function emitVarAccess(pathStr, kind) {
   const isBareIdent = /^[A-Za-z_][A-Za-z0-9_]*$/.test(pathStr);
   const lit = toRustStringLiteral(pathStr);
   if (kind === 'for') {
-    return isBareIdent ? `flow.get_for(${lit})` : `flow.get_for_path(${lit})`;
+    return isBareIdent ? `flow.get_for(${lit})` : `flow.get_for_path(${lit})?`;
   }
-  return isBareIdent ? `flow.get_var(${lit})` : `flow.get_var_path(${lit})`;
+  return isBareIdent ? `flow.get_var(${lit})` : `flow.get_var_path(${lit})?`;
 }
 
 function emitModuleCall(modName, rawArgs, opts) {
   const resolveModule = opts?.resolveModule;
   const fnIdent = typeof resolveModule === 'function' ? resolveModule(modName) : null;
   if (!fnIdent) {
-    throw new Error(`Unknown Flownet module 'm::${modName}' referenced in Rust flow expression.`);
+    throw new Error(`Module 'm::${modName}' is not in scope (either undefined or not marked with 'export:').`);
   }
   const args = splitTopLevelArgs(rawArgs);
   if (args.length === 0) {
-    return `${fnIdent}(flow, ctx, serde_json::Value::Null).await?`;
+    return `${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), crate::core::flow_engine::undefined()).await?`;
   }
   if (args.length === 1) {
     const loweredArg = substituteRustMarkers(args[0], opts);
-    return `${fnIdent}(flow, ctx, crate::core::flow_engine::into_json_value(${loweredArg})?).await?`;
+    return `{ let __ma0 = WrapValue(Some(${wrapRustExpr(loweredArg)})).into_flow_result()?; ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await? }`;
   }
-  const loweredItems = args.map((a) => `crate::core::flow_engine::into_json_value(${substituteRustMarkers(a, opts)})?`);
-  return `${fnIdent}(flow, ctx, serde_json::Value::Array(vec![${loweredItems.join(', ')}])).await?`;
+  const loweredItems = args.map((a) => `WrapValue(Some(${wrapRustExpr(substituteRustMarkers(a, opts))})).into_flow_result()?`);
+  return `{ let __margs = vec![${loweredItems.join(', ')}]; let __min = __margs.first().cloned().unwrap_or_else(crate::core::flow_engine::undefined); ${fnIdent}(flow, ctx, serde_json::Value::Array(__margs), __min).await? }`;
 }
 
 /**
@@ -317,8 +317,26 @@ export function substituteRustMarkers(source, opts = {}) {
   });
 }
 
+function hasOuterBraces(trimmed) {
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false;
+  const ranges = rustLiteralRanges(trimmed);
+  let depth = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    if (inRanges(ranges, i)) continue;
+    if (trimmed[i] === '{') depth++;
+    else if (trimmed[i] === '}') {
+      depth--;
+      if (depth === 0) return i === trimmed.length - 1;
+    }
+  }
+  return false;
+}
+
 function wrapRustExpr(code) {
   const trimmed = code.trim();
+  if (hasOuterBraces(trimmed)) {
+    return trimmed;
+  }
   if (trimmed.includes(';') || trimmed.includes('\n')) {
     return `{ ${trimmed} }`;
   }
@@ -381,11 +399,11 @@ export function emitRustExpr(expr, opts = {}) {
         throw new Error(`Form expression 'f::${expr.path}' is not supported in the Rust runtime (forms require a browser/Bun runtime).`);
       case 'e': {
         const rustCode = substituteRustMarkers(expr.source, opts);
-        return `crate::core::flow_engine::into_json_value(${wrapRustExpr(rustCode)})?`;
+        return `WrapValue(Some(${wrapRustExpr(rustCode)})).into_flow_result()?`;
       }
       case 'raw-e': {
         const rustCode = substituteRustMarkers(expr.source, opts);
-        return `crate::core::flow_engine::into_json_value(${wrapRustExpr(rustCode)})?`;
+        return `WrapValue(Some(${wrapRustExpr(rustCode)})).into_flow_result()?`;
       }
       case 'object':
         return emitRustObjectEntries(expr.entries, opts);
