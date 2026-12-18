@@ -921,6 +921,57 @@ function createSequenceFlows(context) {
   });
 }
 
+function computeBoundaryWaypoints(fromBounds, toBounds) {
+  const sx = fromBounds.x + fromBounds.width / 2;
+  const sy = fromBounds.y + fromBounds.height;
+  if (!toBounds) {
+    return [{ x: sx, y: sy }, { x: sx, y: sy + 40 }];
+  }
+
+  const txCenter = toBounds.x + toBounds.width / 2;
+  const tyTop = toBounds.y;
+  const tyCenter = toBounds.y + toBounds.height / 2;
+  const tyBottom = toBounds.y + toBounds.height;
+
+  // Target is below the boundary event
+  if (tyTop >= sy) {
+    // Straight vertical line if boundary x aligns with target's top interior (avoids crossing a
+    // parallel center-to-center edge from the same host, e.g. receive: until: -> next task).
+    if (sx >= toBounds.x + 12 && sx <= toBounds.x + toBounds.width - 12) {
+      return [
+        { x: sx, y: sy },
+        { x: sx, y: tyTop },
+      ];
+    }
+    // Small target (e.g. 36x36 EndEvent) directly below host while boundary is offset right/left:
+    // enter its right or left side cleanly with a single 90-degree elbow.
+    if (toBounds.width < 60 && Math.abs(sx - txCenter) <= 60) {
+      const sideX = sx > txCenter ? toBounds.x + toBounds.width : toBounds.x;
+      return [
+        { x: sx, y: sy },
+        { x: sx, y: tyCenter },
+        { x: sideX, y: tyCenter },
+      ];
+    }
+    const midY = Math.round((sy + tyTop) / 2);
+    return [
+      { x: sx, y: sy },
+      { x: sx, y: midY },
+      { x: txCenter, y: midY },
+      { x: txCenter, y: tyTop },
+    ];
+  }
+
+  // Target is beside or above the boundary event: drop below host/boundary, then turn orthogonally.
+  const dropY = Math.max(sy, tyBottom) + 24;
+  return [
+    { x: sx, y: sy },
+    { x: sx, y: dropY },
+    { x: txCenter, y: dropY },
+    { x: txCenter, y: tyBottom },
+  ];
+}
+
 function createDiagram(context) {
   const { targetNode, targetFlowElementsContainer, targetPlaneElement, moddle, elementIndex, nodeIndex } = context;
 
@@ -944,7 +995,16 @@ function createDiagram(context) {
 
   dagreGraph.setGraph({ rankdir: "TB", nodesep: nodeSep, ranksep: rankSep, xranker: "longest-path" });
 
+  // Boundary events attach to their host's perimeter rather than participating as independent
+  // Dagre vertices (#337). Keep non-boundary layout 100% identical when none are present.
+  const containerNodeIds = new Set(targetFlowElementsContainer.$nodes.map((node) => node.id));
+  const boundaryNodes = targetFlowElementsContainer.$nodes.filter(
+    (node) => node.$type === 'bpmn:BoundaryEvent' && node.attachedToRef && containerNodeIds.has(node.attachedToRef.id)
+  );
+  const boundaryIdSet = new Set(boundaryNodes.map((node) => node.id));
+
   targetFlowElementsContainer.$nodes.forEach((node) => {
+    if (boundaryIdSet.has(node.id)) return;
     dagreGraph.setNode(node.id, {
       width: node.$node?.bpmn.width || nodeSep,
       height: node.$node?.bpmn.height || rankSep,
@@ -952,26 +1012,100 @@ function createDiagram(context) {
     });
   });
 
+  const normalOutgoingHosts = new Set();
   targetFlowElementsContainer.$edges.forEach((edge) => {
+    if (boundaryIdSet.has(edge.from.id)) {
+      const host = edge.from.attachedToRef;
+      if (host && !boundaryIdSet.has(host.id) && !boundaryIdSet.has(edge.to.id) && !dagreGraph.hasEdge(host.id, edge.to.id)) {
+        // Layout-only edge so Dagre ranks the boundary target relative to the host.
+        dagreGraph.setEdge(host.id, edge.to.id);
+      }
+      return;
+    }
+    if (boundaryIdSet.has(edge.to.id)) return;
+    normalOutgoingHosts.add(edge.from.id);
     dagreGraph.setEdge(edge.from.id, edge.to.id);
   });
 
   dagre.layout(dagreGraph);
 
+  // Compute bounds for all non-boundary shapes first so boundary events can anchor to their host.
+  const boundsById = new Map();
   targetFlowElementsContainer.$nodes.forEach((node) => {
+    if (boundaryIdSet.has(node.id)) return;
     const layout = dagreGraph.node(node.id);
+    boundsById.set(node.id, {
+      x: xOffset + layout.x - layout.width / 2,
+      y: yOffset + layout.y - layout.height / 2,
+      width: layout.width,
+      height: layout.height,
+    });
+  });
 
-    let width = layout.width;
-    let height = layout.height;
+  // Group boundary events by host and anchor their centers on the host's bottom edge.
+  const boundaryTargetById = new Map();
+  targetFlowElementsContainer.$edges.forEach((edge) => {
+    if (boundaryIdSet.has(edge.from.id) && !boundaryTargetById.has(edge.from.id)) {
+      boundaryTargetById.set(edge.from.id, edge.to.id);
+    }
+  });
+  const boundariesByHost = new Map();
+  for (const bNode of boundaryNodes) {
+    const hostId = bNode.attachedToRef?.id;
+    let list = boundariesByHost.get(hostId);
+    if (!list) {
+      list = [];
+      boundariesByHost.set(hostId, list);
+    }
+    list.push(bNode);
+  }
+  for (const [hostId, list] of boundariesByHost.entries()) {
+    const hb = boundsById.get(hostId);
+    if (!hb) continue;
+    const hbCenter = hb.x + hb.width / 2;
+    const targetCenterX = (bNode) => {
+      const tb = boundsById.get(boundaryTargetById.get(bNode.id));
+      return tb ? tb.x + tb.width / 2 : hbCenter;
+    };
+    if (list.length > 1) {
+      list.sort((a, b) => targetCenterX(a) - targetCenterX(b));
+    }
+    const n = list.length;
+    const hostHasNormalOut = normalOutgoingHosts.has(hostId);
+    list.forEach((bNode, k) => {
+      const bw = bNode.$node?.bpmn.width || 36;
+      const bh = bNode.$node?.bpmn.height || 36;
+      let frac;
+      if (n === 1) {
+        if (!hostHasNormalOut) {
+          frac = 0.5;
+        } else {
+          frac = targetCenterX(bNode) < hbCenter - 1 ? 0.25 : 0.75;
+        }
+      } else {
+        frac = (k + 1) / (n + 1);
+      }
+      const cx = Math.round(hb.x + hb.width * frac);
+      const cy = hb.y + hb.height;
+      boundsById.set(bNode.id, {
+        x: cx - bw / 2,
+        y: cy - bh / 2,
+        width: bw,
+        height: bh,
+      });
+    });
+  }
 
+  targetFlowElementsContainer.$nodes.forEach((node) => {
+    const b = boundsById.get(node.id);
     const shape = moddle.create("bpmndi:BPMNShape", {
       id: `shape.${node.id}`,
       bpmnElement: node,
       bounds: moddle.create("dc:Bounds", {
-        x: xOffset + layout.x - layout.width / 2,
-        y: yOffset + layout.y - layout.height / 2,
-        width: width,
-        height: height
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height
       }),
       label: moddle.create('bpmndi:BPMNLabel')
     });
@@ -984,23 +1118,27 @@ function createDiagram(context) {
   });
 
   targetFlowElementsContainer.$edges.forEach((edge) => {
-    const layout = dagreGraph.edge(edge.from.id, edge.to.id);
-
     const shape = moddle.create("bpmndi:BPMNEdge", {
       id: `edge.${edge.from.id}_${edge.to.id}`,
       bpmnElement: edge.flow,
       label: moddle.create('bpmndi:BPMNLabel')
     });
 
-    layout.points.forEach(point => {
-
-      const waypoint = moddle.create("dc:Point", {
-        x: xOffset + point.x,
-        y: yOffset + point.y
+    if (boundaryIdSet.has(edge.from.id)) {
+      const points = computeBoundaryWaypoints(boundsById.get(edge.from.id), boundsById.get(edge.to.id));
+      points.forEach((point) => {
+        shape.get('waypoint').push(moddle.create("dc:Point", { x: point.x, y: point.y }));
       });
-
-      shape.get('waypoint').push(waypoint);
-    });
+    } else {
+      const layout = dagreGraph.edge(edge.from.id, edge.to.id);
+      layout.points.forEach((point) => {
+        const waypoint = moddle.create("dc:Point", {
+          x: xOffset + point.x,
+          y: yOffset + point.y
+        });
+        shape.get('waypoint').push(waypoint);
+      });
+    }
 
     const planeElement = targetPlaneElement.get('planeElement');
     planeElement.push(shape);
