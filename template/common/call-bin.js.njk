@@ -70,6 +70,8 @@ const recentlyExitedTrees = new Map(); // pid -> { trackedPids: Map<number, stri
 const lingeringGroups = new Map(); // pid -> termination record
 let inFlightAsyncSnapshot = null;
 let inFlightBaselineSnapshot = null;
+let preSpawnBaselineCount = 0;
+let cachedHasControllingTty = null;
 let sharedLiveTrackTimer = null;
 let sharedLiveTrackDueAt = 0;
 let sharedLiveTrackInFlight = false;
@@ -582,13 +584,23 @@ function snapshotProcessesAsync() {
   return p;
 }
 
-// Fresh pre-spawn baseline snapshot for non-isolated POSIX `pipeline:` steps (#339 #470):
+function hasControllingTty() {
+  if (cachedHasControllingTty === null) {
+    cachedHasControllingTty = Boolean(
+      process.stdin?.isTTY || process.stdout?.isTTY || process.stderr?.isTTY
+    );
+  }
+  return cachedHasControllingTty;
+}
+
+// Fresh pre-spawn baseline snapshot for non-isolated POSIX `pipeline:` steps (#339 #470, #473):
 // Never reuses an older in-flight live-tracker snapshot; coalesces only concurrent pre-spawn
 // callers within the same JS turn (e.g. `parallel:` steps) so every sequential step sees
 // processes left by earlier steps even within the same wall-clock second.
 function snapshotPreSpawnBaselineAsync() {
   if (process.platform === 'win32') return Promise.resolve({ snapshot: null, reason: 'win32' });
   if (inFlightBaselineSnapshot) return inFlightBaselineSnapshot;
+  preSpawnBaselineCount += 1;
   const p = snapshotProcessesAsyncUncached();
   inFlightBaselineSnapshot = p;
   queueMicrotask(() => {
@@ -2157,12 +2169,14 @@ export async function runPipeline({
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
   };
 
-  // For non-isolated POSIX `pipeline:` steps ONLY, take a fresh pre-spawn pgid baseline
-  // (`pid -> startId` for every process in the flow's own pgid, with any ppid) so parent-signal
-  // pgid adoption never touches earlier-step jobs or shell-pipeline siblings started in the same
-  // wall-clock second (#339 #470). If the baseline fails, pgid adoption stays disabled for this step.
+  // For non-isolated POSIX `pipeline:` steps in an interactive terminal ONLY (`hasControllingTty()`),
+  // take a fresh pre-spawn pgid baseline (`pid -> startId` for every process in the flow's own pgid,
+  // with any ppid) so parent-signal pgid adoption never touches earlier-step jobs or shell-pipeline
+  // siblings started in the same wall-clock second (#339 #470, #473).
+  // Without a controlling TTY (servers, CI, non-interactive loops), skip both the baseline and pgid
+  // adoption completely (zero added per-step latency). If the baseline fails, pgid adoption stays disabled.
   let preSpawnPgidBaseline = null;
-  if (!isolated && process.platform !== 'win32') {
+  if (!isolated && process.platform !== 'win32' && hasControllingTty()) {
     const baseRes = await snapshotPreSpawnBaselineAsync();
     if (signal?.aborted) {
       throw makeFlowError(`Pipeline '${binary}' cancelled`, { name: 'PipelineError', code: 'CANCELLED' });
@@ -2545,9 +2559,10 @@ export async function runPipeline({
   });
 }
 
-// Internal pure helpers exposed for unit-testing PID-identity verification and snapshot parsers (#338).
+// Internal pure helpers exposed for unit-testing PID-identity verification and snapshot parsers (#338, #339).
 export const __processTreeInternals = {
   parseProcStat,
   parsePsOutput,
   reconcileTrackedTree,
+  getPreSpawnBaselineCount: () => preSpawnBaselineCount,
 };

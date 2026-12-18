@@ -1047,7 +1047,7 @@ two-steps-same-second:
         pipeline: sh
         args:
           - -c
-          - 'sleep 60 >/dev/null 2>&1 & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; echo ok'
+          - 'trap "" HUP; sleep 60 >/dev/null 2>&1 & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; echo ok'
           - _
           - e::String(v.earlier_pidfile)
         format: text
@@ -1349,110 +1349,202 @@ fi
       expect(psCount).toBeLessThanOrEqual(4);
     }
 
-    // #339 D×δ killpg(SIGINT) matrix (no PTY): background job started at D=0.2s and D=1.5s
-    // (younger than the backed-off live snapshot!), killed via killpg(SIGINT) δ=50ms later -> NO ORPHAN!
-    for (const [label, delay, stdio] of [
-      ['d02-held', '0.2', 'held'],
-      ['d15-held', '1.5', 'held'],
-      ['d15-closed', '1.5', 'closed'],
-    ]) {
-      const kPidFile = path.join(markerDir, `killpg-${label}.pid`);
-      const parent = spawn(
-        process.execPath,
-        [cliEntry, '--mode', 'killpg-delay', '--delay', delay, '--pidfile', kPidFile, '--stdio', stdio, '--stdout-format', 'json'],
-        { cwd: dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
-      );
-      const waitReady = Date.now() + 10_000;
-      while (!fs.existsSync(kPidFile) && Date.now() < waitReady) {
-        await new Promise((r) => setTimeout(r, 15));
+    // #339 #473 latency guard: with NO controlling TTY (piped stdio), non-isolated pipeline: steps
+    // MUST NOT call the pre-spawn baseline snapshot (asserted via injected counter, not timing).
+    {
+      const callBinSrc = path.join(dir, '.workspace', 'src', 'default', 'call-bin.js');
+      const noTtyBin = makeTempDir('fnet-339-notty-ps-');
+      const noTtyPsLog = path.join(markerDir, 'notty-ps.count');
+      const realPs = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
+      if (process.platform !== 'linux') {
+        fs.writeFileSync(
+          path.join(noTtyBin, 'ps'),
+          `#!/bin/sh\necho x >> "${noTtyPsLog}"\nexec "${realPs}" "$@"\n`,
+          { mode: 0o755 }
+        );
       }
-      expect(fs.existsSync(kPidFile)).toBe(true);
-      const bgPid = Number(fs.readFileSync(kPidFile, 'utf8').trim());
-      expect(bgPid).toBeGreaterThan(1);
-      expect(isPidAlive(bgPid)).toBe(true);
-      // δ = 50 ms after background job spawned, send SIGINT to the whole process group (no PTY).
-      await new Promise((r) => setTimeout(r, 50));
-      process.kill(-parent.pid, 'SIGINT');
-      const exitInfo = await new Promise((resolve) => {
-        parent.once('exit', (code, sig) => resolve({ code, sig }));
-      });
-      expect(exitInfo.sig === 'SIGINT' || exitInfo.code === 130).toBe(true);
-      expect(await waitForPidDead(bgPid, 6000)).toBe(true);
-    }
-
-    // #339 #470 safety repro 1: a background job left by an EARLIER pipeline: step in the same
-    // wall-clock second MUST survive killpg(SIGINT) on the next step (excluded by pre-spawn baseline),
-    // while the current step's own background job IS killed.
-    const earlierPidFile = path.join(markerDir, 'earlier-step.pid');
-    const nextStepPidFile = path.join(markerDir, 'next-step.pid');
-    let earlierBgPid = 0;
-    try {
-      const parent = spawn(
+      const noTtyCheck = spawnSync(
         process.execPath,
-        [cliEntry, '--mode', 'earlier-step-survives', '--earlier_pidfile', earlierPidFile, '--pidfile', nextStepPidFile, '--stdout-format', 'json'],
-        { cwd: dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
+        [
+          '-e',
+          `import { pathToFileURL } from 'node:url';
+const mod = await import(pathToFileURL(process.argv[1]).href);
+for (let i = 0; i < 5; i++) {
+  await mod.runPipeline({ binary: 'true', format: 'text' });
+}
+console.log(JSON.stringify({
+  isTTY: Boolean(process.stdin.isTTY || process.stdout.isTTY || process.stderr.isTTY),
+  baselines: mod.__processTreeInternals.getPreSpawnBaselineCount(),
+}));`,
+          callBinSrc,
+        ],
+        {
+          cwd: dir,
+          env: process.platform !== 'linux' ? { ...env, PATH: `${noTtyBin}:${env.PATH || ''}` } : env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          encoding: 'utf8',
+          timeout: 15_000,
+        }
       );
-      const dl = Date.now() + 10_000;
-      while (!fs.existsSync(nextStepPidFile) && Date.now() < dl) {
-        await new Promise((r) => setTimeout(r, 15));
-      }
-      expect(fs.existsSync(earlierPidFile)).toBe(true);
-      expect(fs.existsSync(nextStepPidFile)).toBe(true);
-      earlierBgPid = Number(fs.readFileSync(earlierPidFile, 'utf8').trim());
-      const nextBgPid = Number(fs.readFileSync(nextStepPidFile, 'utf8').trim());
-      expect(isPidAlive(earlierBgPid)).toBe(true);
-      expect(isPidAlive(nextBgPid)).toBe(true);
-      await new Promise((r) => setTimeout(r, 50));
-      process.kill(-parent.pid, 'SIGINT');
-      const exitInfo = await new Promise((resolve) => {
-        parent.once('exit', (code, sig) => resolve({ code, sig }));
-      });
-      expect(exitInfo.sig === 'SIGINT' || exitInfo.code === 130).toBe(true);
-      expect(await waitForPidDead(nextBgPid, 6000)).toBe(true);
-      // Earlier step's same-second background job MUST still be alive!
-      expect(isPidAlive(earlierBgPid)).toBe(true);
-    } finally {
-      if (earlierBgPid > 1) {
-        try { process.kill(earlierBgPid, 'SIGKILL'); } catch {}
+      expect({ status: noTtyCheck.status, err: noTtyCheck.stderr }).toMatchObject({ status: 0 });
+      expect(JSON.parse(noTtyCheck.stdout.trim())).toEqual({ isTTY: false, baselines: 0 });
+      if (process.platform !== 'linux') {
+        const psCalls = fs.existsSync(noTtyPsLog)
+          ? fs.readFileSync(noTtyPsLog, 'utf8').trim().split('\n').filter(Boolean).length
+          : 0;
+        expect(psCalls).toBe(0);
       }
     }
 
-    // #339 #470 safety repro 2: a same-second shell-pipeline sibling (`sh -c 'sleep 60 ... &' | flow`)
-    // MUST survive killpg(SIGINT) (excluded by pre-spawn baseline), while the flow's own step job IS killed.
-    const sibPidFile = path.join(markerDir, 'shell-sib.pid');
-    const afterSibPidFile = path.join(markerDir, 'after-sib.pid');
-    let sibBgPid = 0;
-    let shellPipePid = 0;
-    try {
-      const shellCmd = `(sleep 60 >/dev/null 2>&1 & p=$!; printf '%s' "$p" > "${sibPidFile}.tmp"; mv "${sibPidFile}.tmp" "${sibPidFile}"; sleep 60) | "${process.execPath}" "${cliEntry}" --mode pipe-sibling --earlier_pidfile "${sibPidFile}" --pidfile "${afterSibPidFile}" --stdout-format json`;
-      const shellProc = spawn(shBin, ['-c', shellCmd], {
-        cwd: dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      shellPipePid = shellProc.pid;
-      const dl = Date.now() + 10_000;
-      while (!fs.existsSync(afterSibPidFile) && Date.now() < dl) {
-        await new Promise((r) => setTimeout(r, 15));
+    // #339 D×δ killpg(SIGINT) matrix + #470 same-second safety repros under a real PTY (interactive
+    // terminal where controlling TTY is true, pre-spawn baseline runs, and pgid adoption is active):
+    if (HAS_PYTHON3) {
+      // Helper: runs argv under pty.fork(), waits for wait_pid_file, sleeps delta_ms, sends SIGINT
+      // to the foreground process group (killpg), and exits with the child's exit code (130 on SIGINT).
+      const pyPtyKillpg = `
+import os, pty, select, signal, sys, time
+wait_file = sys.argv[1]
+delta_s = float(sys.argv[2]) / 1000.0
+argv = sys.argv[3:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(argv[0], argv)
+deadline = time.time() + 12.0
+sent = False
+status = None
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.015)
+    if r:
+        try:
+            data = os.read(fd, 4096)
+            if not data:
+                break
+        except OSError:
+            break
+    if not sent and os.path.exists(wait_file) and os.path.getsize(wait_file) > 0:
+        time.sleep(delta_s)
+        os.killpg(pid, signal.SIGINT)
+        sent = True
+    wpid, st = os.waitpid(pid, os.WNOHANG)
+    if wpid != 0:
+        status = st
+        break
+else:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    sys.exit(124)
+if status is None:
+    _, status = os.waitpid(pid, 0)
+if os.WIFSIGNALED(status):
+    sys.exit(128 + os.WTERMSIG(status))
+sys.exit(os.WEXITSTATUS(status))
+`;
+
+      // 1. D×δ matrix: background job started at D=0.2s and D=1.5s (held & closed stdio),
+      //    killpg(SIGINT) δ=50ms later -> NO ORPHAN!
+      for (const [label, delay, stdio] of [
+        ['d02-held', '0.2', 'held'],
+        ['d15-held', '1.5', 'held'],
+        ['d15-closed', '1.5', 'closed'],
+      ]) {
+        const kPidFile = path.join(markerDir, `killpg-${label}.pid`);
+        const r = spawnSync(
+          'python3',
+          [
+            '-c',
+            pyPtyKillpg,
+            kPidFile,
+            '50',
+            process.execPath,
+            cliEntry,
+            '--mode',
+            'killpg-delay',
+            '--delay',
+            delay,
+            '--pidfile',
+            kPidFile,
+            '--stdio',
+            stdio,
+            '--stdout-format',
+            'json',
+          ],
+          { cwd: dir, env, encoding: 'utf8', timeout: 20_000 }
+        );
+        expect({ label, status: r.status, err: r.stderr }).toMatchObject({ label, status: 130 });
+        expect(fs.existsSync(kPidFile)).toBe(true);
+        const bgPid = Number(fs.readFileSync(kPidFile, 'utf8').trim());
+        expect(bgPid).toBeGreaterThan(1);
+        expect(await waitForPidDead(bgPid, 6000)).toBe(true);
       }
-      expect(fs.existsSync(sibPidFile)).toBe(true);
-      expect(fs.existsSync(afterSibPidFile)).toBe(true);
-      sibBgPid = Number(fs.readFileSync(sibPidFile, 'utf8').trim());
-      const flowStepBgPid = Number(fs.readFileSync(afterSibPidFile, 'utf8').trim());
-      expect(isPidAlive(sibBgPid)).toBe(true);
-      expect(isPidAlive(flowStepBgPid)).toBe(true);
-      await new Promise((r) => setTimeout(r, 50));
-      process.kill(-shellProc.pid, 'SIGINT');
-      await new Promise((resolve) => {
-        shellProc.once('exit', () => resolve());
-      });
-      expect(await waitForPidDead(flowStepBgPid, 6000)).toBe(true);
-      // Shell-pipeline sibling's same-second background job MUST still be alive!
-      expect(isPidAlive(sibBgPid)).toBe(true);
-    } finally {
-      if (sibBgPid > 1) {
-        try { process.kill(sibBgPid, 'SIGKILL'); } catch {}
+
+      // 2. #470 safety repro 1: a background job left by an EARLIER pipeline: step in the same
+      //    wall-clock second MUST survive killpg(SIGINT) on the next step (excluded by pre-spawn
+      //    baseline), while the current step's own background job IS killed.
+      const earlierPidFile = path.join(markerDir, 'earlier-step.pid');
+      const nextStepPidFile = path.join(markerDir, 'next-step.pid');
+      let earlierBgPid = 0;
+      try {
+        const r = spawnSync(
+          'python3',
+          [
+            '-c',
+            pyPtyKillpg,
+            nextStepPidFile,
+            '50',
+            process.execPath,
+            cliEntry,
+            '--mode',
+            'earlier-step-survives',
+            '--earlier_pidfile',
+            earlierPidFile,
+            '--pidfile',
+            nextStepPidFile,
+            '--stdout-format',
+            'json',
+          ],
+          { cwd: dir, env, encoding: 'utf8', timeout: 20_000 }
+        );
+        expect({ status: r.status, err: r.stderr }).toMatchObject({ status: 130 });
+        expect(fs.existsSync(earlierPidFile)).toBe(true);
+        expect(fs.existsSync(nextStepPidFile)).toBe(true);
+        earlierBgPid = Number(fs.readFileSync(earlierPidFile, 'utf8').trim());
+        const nextBgPid = Number(fs.readFileSync(nextStepPidFile, 'utf8').trim());
+        expect(await waitForPidDead(nextBgPid, 6000)).toBe(true);
+        // Earlier step's same-second background job MUST still be alive!
+        expect(isPidAlive(earlierBgPid)).toBe(true);
+      } finally {
+        if (earlierBgPid > 1) {
+          try { process.kill(earlierBgPid, 'SIGKILL'); } catch {}
+        }
       }
-      if (shellPipePid > 1) {
-        try { process.kill(-shellPipePid, 'SIGKILL'); } catch {}
+
+      // 3. #470 safety repro 2: a same-second shell-pipeline sibling (`sh -c 'sleep 60 ... &' | flow`)
+      //    in a real PTY (flow stdout/stderr is TTY -> baseline active) MUST survive killpg(SIGINT),
+      //    while the flow's own step job IS killed.
+      const sibPidFile = path.join(markerDir, 'shell-sib.pid');
+      const afterSibPidFile = path.join(markerDir, 'after-sib.pid');
+      let sibBgPid = 0;
+      try {
+        const shellCmd = `(trap "" HUP; sleep 60 >/dev/null 2>&1 & p=$!; printf '%s' "$p" > "${sibPidFile}.tmp"; mv "${sibPidFile}.tmp" "${sibPidFile}"; sleep 60) | "${process.execPath}" "${cliEntry}" --mode pipe-sibling --earlier_pidfile "${sibPidFile}" --pidfile "${afterSibPidFile}" --stdout-format json`;
+        const r = spawnSync(
+          'python3',
+          ['-c', pyPtyKillpg, afterSibPidFile, '50', shBin, '-c', shellCmd],
+          { cwd: dir, env, encoding: 'utf8', timeout: 20_000 }
+        );
+        expect(r.status).not.toBe(124);
+        expect(fs.existsSync(sibPidFile)).toBe(true);
+        expect(fs.existsSync(afterSibPidFile)).toBe(true);
+        sibBgPid = Number(fs.readFileSync(sibPidFile, 'utf8').trim());
+        const flowStepBgPid = Number(fs.readFileSync(afterSibPidFile, 'utf8').trim());
+        expect(await waitForPidDead(flowStepBgPid, 6000)).toBe(true);
+        // Shell-pipeline sibling's same-second background job MUST still be alive!
+        expect(isPidAlive(sibBgPid)).toBe(true);
+      } finally {
+        if (sibBgPid > 1) {
+          try { process.kill(sibBgPid, 'SIGKILL'); } catch {}
+        }
       }
     }
   }, 180_000);
