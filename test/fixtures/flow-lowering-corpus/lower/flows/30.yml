@@ -1,0 +1,10 @@
+main:
+  steps:
+    - f:
+        form: login
+        from: forms/all
+        props: { title: "e::`Hi ${v::name}`", e::k: v.k, "": 0 }
+    - n:
+        next: e::v::go ? "a" : "b"
+    - a: { assign: [ { x: 1 } ] }
+    - b: { assign: [ { "e::dyn": "v::val" } ] }

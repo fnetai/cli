@@ -1,0 +1,26 @@
+main:
+  steps:
+    - a: { return: 1 }
+order:
+  resource:
+    uri: cafe://orders/{id}
+    list: open-orders
+  params:
+    - id: ""
+  steps:
+    - r: { return: v::id }
+table:
+  resource:
+    uri: cafe://tables/{seat}
+    complete:
+      seat: seats
+  params:
+    - seat: ""
+  steps:
+    - r: { return: v::seat }
+open-orders:
+  steps:
+    - r: { return: [] }
+seats:
+  steps:
+    - r: { return: [1, 2] }

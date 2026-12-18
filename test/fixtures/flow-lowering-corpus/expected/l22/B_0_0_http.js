@@ -1,0 +1,182 @@
+// BLOCK: /main/h
+
+import Message from "../../core/message.js";
+
+export default function Block(context) {
+  if (this.constructor !== Block) throw Error(Message.USE_CONSTRUCTOR);
+
+  this.context = context;
+
+  const { engine, flow, caller, error } = context || {};
+
+  const _this = this;
+
+  this.run = function () {
+    const args = Array.from(arguments);
+    const input = arguments[0];
+
+    return new Promise((resolve, reject) => {
+      (async () => {
+        try {
+          const v = flow.get();
+
+          const m = null;
+
+          const form = null;
+
+          const c = {
+            caller,
+            resolve,
+            reject,
+            args,
+            get form() {
+              return form || caller?.form;
+            },
+
+            get module() {
+              return m || caller?.module;
+            },
+
+            get for() {
+              // Proxy pattern for nested loop variable resolution with closure semantics
+              // Inner loops shadow outer loops, but parent scope is accessible via fallback
+              return caller?.for || {};
+            },
+          };
+
+          if (engine?.signal?.aborted)
+            throw Object.assign(new Error("The run was stopped."), {
+              code: "RUN_STOPPED",
+            });
+
+          engine?.step?.("/main/h");
+
+          // HTTP configuration
+          let url = "https://x.test/" + v.id;
+          let method = "POST";
+          let headers = { "Content-Type": "application/json", "X-Id": v.id };
+          let timeout = 5000;
+
+          let body = { a: v.a, "": 1 };
+
+          // Create HTTP context for modules
+          const httpContext = {
+            url,
+            method,
+            headers,
+            timeout,
+            params: undefined,
+            body: body,
+          };
+
+          // If any property is a module function (m::), call it with HTTP context
+          if (typeof url === "function") {
+            url = await url(httpContext);
+          }
+
+          if (typeof method === "function") {
+            method = await method(httpContext);
+          }
+
+          if (typeof headers === "function") {
+            headers = await headers(httpContext);
+          }
+
+          if (typeof timeout === "function") {
+            timeout = await timeout(httpContext);
+          }
+
+          if (typeof body === "function") {
+            body = await body(httpContext);
+          }
+
+          // Build URL with query parameters if provided
+          let finalUrl = url;
+
+          // Prepare fetch options
+          const fetchOptions = {
+            method: method,
+            headers: headers,
+          };
+
+          // Add body if present (and not GET/HEAD)
+
+          if (body !== undefined && method !== "GET" && method !== "HEAD") {
+            // Auto JSON.stringify if body is object
+            if (typeof body === "object" && body !== null) {
+              fetchOptions.body = JSON.stringify(body);
+              // Auto set Content-Type if not already set
+              if (
+                !fetchOptions.headers["Content-Type"] &&
+                !fetchOptions.headers["content-type"]
+              ) {
+                fetchOptions.headers["Content-Type"] = "application/json";
+              }
+            } else {
+              fetchOptions.body = body;
+            }
+          }
+
+          // Create abort controller for timeout
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), timeout);
+          fetchOptions.signal = controller.signal;
+
+          let result;
+
+          try {
+            // Execute HTTP request
+            const response = await fetch(finalUrl, fetchOptions);
+            clearTimeout(timeoutId);
+
+            // Check if response is successful (2xx)
+            if (!response.ok) {
+              throw new Error(
+                `HTTP ${response.status}: ${response.statusText}`,
+              );
+            }
+
+            // Parse response based on Content-Type
+            const contentType = response.headers.get("content-type");
+
+            if (contentType && contentType.includes("application/json")) {
+              result = await response.json();
+            } else if (contentType && contentType.includes("text/")) {
+              result = await response.text();
+            } else {
+              // Try JSON first, fallback to text
+              try {
+                result = await response.json();
+              } catch (e) {
+                result = await response.text();
+              }
+            }
+          } catch (error) {
+            clearTimeout(timeoutId);
+
+            // Handle timeout error
+            if (error.name === "AbortError") {
+              const timeoutError = new Error(
+                `HTTP request timeout after ${timeout}ms: ${finalUrl}`,
+              );
+              return reject(timeoutError);
+            }
+
+            // Handle other errors
+            return reject(error);
+          }
+
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      })();
+    });
+  };
+
+  Object.freeze(this);
+}
+
+Block.TypeId = "51d3cd4e-936d-db38-21c1-b596953d81b2";
+Block.ParentTypeId = "f7c52b59-ff2a-8f45-b60a-4ee53e5d1e77";
+Block.IndexKey = "/main/h";

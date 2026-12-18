@@ -1,0 +1,6 @@
+main:
+  steps:
+    - a:
+        assign:
+          - inj: "$::process.exit(3)::"
+          - pair: ["$::", "v::x"]

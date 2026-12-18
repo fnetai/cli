@@ -1,0 +1,8 @@
+main:
+  steps:
+    - a:
+        assign:
+          - nest: e::e::v::x
+          - vv: v::m::y
+          - colon: e::a ? "::" : v::b
+          - end: e::foo::

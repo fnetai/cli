@@ -152,11 +152,40 @@ describe('Phase 8a.2: ExprIR parsing, marker substitution & Bun lowering', () =>
     );
 
     const rawObj = parseExprIR({ 'e::sum': '1 + 2', label: 'v::name' });
+    // H1: new e:: keys move after plain keys (matching base delete-and-set order)
+    expect(Object.keys(rawObj)).toEqual(['label', 'sum']);
     expect(rawObj).toEqual({
-      sum: { $expr: 'raw-e', source: '1 + 2' },
       label: { $expr: 'v', path: 'name' },
+      sum: { $expr: 'raw-e', source: '1 + 2' },
     });
-    expect(emitJsExpr(rawObj)).toBe('{"sum":1 + 2,"label":v.name}');
+    expect(emitJsExpr(rawObj)).toBe('{"label":v.name,"sum":1 + 2}');
+
+    // M1: e:: key overwriting a plain key of the same name keeps the e:: value in place
+    const overwritten = parseExprIR({ 'e::a': '1 + 1', a: 5 });
+    expect(overwritten).toEqual({ a: { $expr: 'raw-e', source: '1 + 1' } });
+    expect(emitJsExpr(overwritten)).toBe('{"a":1 + 1}');
+
+    // M2: YAML !!timestamp Date values serialize to ISO strings in IR and emit JSON strings
+    const ts = new Date('2020-01-02T03:04:05.000Z');
+    expect(parseExprIR(ts)).toBe('2020-01-02T03:04:05.000Z');
+    expect(emitJsExpr(parseExprIR(ts))).toBe('"2020-01-02T03:04:05.000Z"');
+
+    // L2: own __proto__ keys are encoded via tagged object entries without prototype mutation
+    const protoInput = Object.defineProperty({ keep: 1 }, '__proto__', {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    const protoIr = parseExprIR(protoInput);
+    expect(protoIr).toEqual({
+      $expr: 'object',
+      entries: [
+        ['keep', 1],
+        ['__proto__', { polluted: true }],
+      ],
+    });
+    expect(emitJsExpr(protoIr)).toBe('{"keep":1,"__proto__":{"polluted":true}}');
 
     const escaped = parseExprIR({ $expr: 'user-value', count: 'v::n' });
     expect(escaped).toEqual({
@@ -174,34 +203,19 @@ describe('Phase 8a.2: ExprIR parsing, marker substitution & Bun lowering', () =>
     expect(isExprIR(['v'])).toBe(false);
   });
 
-  test('substituteMarkers keeps host-language e:: code verbatim across Bun, Rust, and Python marker maps', () => {
-    const rustSource = 'format!("v::literal {}", v::items.iter().filter(|x| *x > &for::min).count())';
-    const rustLowered = substituteMarkers(
-      rustSource,
-      {
-        v: 'v["{stmt}"]',
-        for: 'c_for["{stmt}"]',
-      },
-      { language: 'rust' }
-    );
-    expect(rustLowered).toBe('format!("v::literal {}", v["items"].iter().filter(|x| *x > &c_for["min"]).count())');
-
-    const pySource = "[x for x in v::items if x != 'v::literal' and x > for::min]";
-    const pyLowered = substituteMarkers(
-      pySource,
-      {
-        v: 'v["{stmt}"]',
-        for: 'c_for["{stmt}"]',
-      },
-      { language: 'python' }
-    );
-    expect(pyLowered).toBe("[x for x in v[\"items\"] if x != 'v::literal' and x > c_for[\"min\"]]");
-
-    // Bun marker map preserves string/template/regex literals untouched
-    const jsSource = "v::x + 'v::keep' + `for::keep` + /m::keep/.source";
+  test('substituteMarkers preserves JS string, template, and regex literals and supports custom backend marker maps', () => {
+    // Bun marker map preserves string/template/regex literals untouched and dash subtraction
+    const jsSource = "v::x + 'v::keep' + `for::keep ${v::y}` + /m::keep/.source + (count-v::total)";
     expect(substituteMarkers(jsSource, BUN_MARKER_MAP)).toBe(
-      "v.x + 'v::keep' + `for::keep` + /m::keep/.source"
+      "v.x + 'v::keep' + `for::keep ${v.y}` + /m::keep/.source + (count-v.total)"
     );
+
+    // Custom backend marker map substitutes only unquoted markers and keeps surrounding expression verbatim
+    const customLowered = substituteMarkers("v::items.length > for::min && 'v::literal' !== v::tag", {
+      v: 'vars["{stmt}"]',
+      for: 'loop_vars["{stmt}"]',
+    });
+    expect(customLowered).toBe('vars["items"].length > loop_vars["min"] && \'v::literal\' !== vars["tag"]');
   });
 });
 

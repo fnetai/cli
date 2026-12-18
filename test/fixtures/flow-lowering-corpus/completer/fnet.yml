@@ -1,0 +1,7 @@
+name: completer-order
+features:
+  runtime:
+    type: bun
+  cli:
+    mcp:
+      enabled: true

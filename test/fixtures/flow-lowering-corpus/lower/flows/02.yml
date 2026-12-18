@@ -1,0 +1,5 @@
+main:
+  steps:
+    - a:
+        assign:
+          - msg: "e::`sum ${v::a} v::b` + 'for::x' + v::c"

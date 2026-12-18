@@ -1,0 +1,10 @@
+main:
+  steps:
+    - a:
+        assign:
+          - n: null
+          - t: ~
+          - arr: [null, 1, "x"]
+          - empty: ""
+          - f: false
+          - z: 0

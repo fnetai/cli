@@ -1,0 +1,6 @@
+main:
+  steps:
+    - a:
+        assign:
+          - left: e::count-v::total
+          - left2: e::v::count-v::total-1

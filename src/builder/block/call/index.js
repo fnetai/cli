@@ -153,7 +153,7 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
     if (Reflect.has(transform, 'from') || Reflect.has(transform, 'import')) {
       if (transform.call.startsWith('use:e::')) {
         const substr = transform.call.substring(7);
-        transform.libExp = await transformExpression(`e::LIBRARY.${substr}`);
+        transform.libExp = await transformExpression(`e::${substr}`);
         // The member that is read first (use:e::format.bind(...) reads format): the step looks
         // for it where the package has it, its default or its named exports.
         transform.libMember = /^[\p{ID_Start}_$][\p{ID_Continue}$]*/u.exec(substr)?.[0];

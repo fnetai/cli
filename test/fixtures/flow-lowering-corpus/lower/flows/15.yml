@@ -1,0 +1,6 @@
+main:
+  steps:
+    - a:
+        assign:
+          - d: !!timestamp 2020-01-02T03:04:05Z
+          - inobj: { when: !!timestamp 2021-05-06 }

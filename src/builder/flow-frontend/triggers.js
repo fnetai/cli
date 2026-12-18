@@ -451,7 +451,7 @@ export function initCompleters({ root, features }) {
       completions.resources.push({ uri: resource.uri, variable, ...resolve(spec, `The variable '${variable}' of the resource ${resource.uri}`) });
     }
     // The flow that lists the resources of the template: an entry of its own, as a completer.
-    if (resource.list) resource.listFlow = resolve({ flow: resource.list }, `The resource template ${resource.uri}`, 'is listed by').flow;
+    if (resource.list) resolve({ flow: resource.list }, `The resource template ${resource.uri}`, 'is listed by');
   }
   // What a completion may name: every prompt, and every resource (a static one gives none).
   completions.knownPrompts = (features.mcp_prompts || []).map(prompt => prompt.name);

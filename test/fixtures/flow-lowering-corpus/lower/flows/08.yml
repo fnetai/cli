@@ -1,0 +1,7 @@
+main:
+  steps:
+    - a:
+        assign:
+          - obj:
+              e::a: 1 + 1
+              a: 5

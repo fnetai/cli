@@ -110,7 +110,9 @@ function lowerNodeToBun(node) {
           else if (Reflect.has(t, 'import')) t.import = emitJsExpr(t.import);
           else if (Reflect.has(t, 'call')) t.call = emitJsExpr(t.call);
         } else if (Reflect.has(t, 'libExp')) {
-          t.libExp = emitJsExpr(t.libExp);
+          t.libExp = isExprIR(t.libExp) && t.libExp.$expr === 'e'
+            ? emitJsExpr({ $expr: 'e', source: `LIBRARY.${t.libExp.source}` })
+            : emitJsExpr(t.libExp);
         }
         if (t.args) t.args = emitJsExpr(t.args);
         if (t.new) t.new = emitJsExpr(t.new);

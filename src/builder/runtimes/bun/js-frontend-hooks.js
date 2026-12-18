@@ -133,17 +133,18 @@ export function assignJsTriggerEntries({ root, features }) {
         delete item.flow;
       }
     }
-    for (const item of completions.resources || []) {
-      if (item.flow) {
+  }
+  // Interleave per resource (its complete: flows, then its list: flow) to match base numbering.
+  for (const resource of resources) {
+    if (!resource.template) continue;
+    for (const item of completions?.resources || []) {
+      if (item.uri === resource.uri && item.flow) {
         item.module = ensureCompleterEntry(item.flow);
         delete item.flow;
       }
     }
-  }
-  for (const resource of resources) {
-    if (resource.listFlow) {
-      resource.listModule = ensureCompleterEntry(resource.listFlow);
-      delete resource.listFlow;
+    if (resource.list) {
+      resource.listModule = ensureCompleterEntry(resource.list);
     }
   }
 

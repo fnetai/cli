@@ -1,0 +1,7 @@
+main:
+  steps:
+    - a:
+        assign:
+          - p:
+              __proto__: { polluted: true }
+              keep: 1

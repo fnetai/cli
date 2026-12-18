@@ -1,0 +1,5 @@
+main:
+  steps:
+    - a:
+        assign:
+          - msg: e::"total is v::total and " + v::total

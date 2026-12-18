@@ -1,0 +1,6 @@
+main:
+  steps:
+    - a:
+        assign:
+          - tagged: { $expr: v, path: x }
+          - nested: { a: { $expr: e, source: "1+1" } }

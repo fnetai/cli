@@ -1,0 +1,8 @@
+main:
+  steps:
+    - a:
+        assign:
+          - mix: e::m::fmt(for::item, f::email, v::x)
+          - only_m: m::double(21)
+          - only_for: for::item.name
+          - only_f: f::email

@@ -1,0 +1,11 @@
+main:
+  steps:
+    - a:
+        assign:
+          - headers:
+              Content-Type: application/json
+              $schema: x
+              "": empty
+              "a.b": 1
+              "with space": v::s
+              "v::notakey": 2

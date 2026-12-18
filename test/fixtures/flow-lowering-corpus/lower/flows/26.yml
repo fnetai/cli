@@ -1,0 +1,9 @@
+main:
+  steps:
+    - p:
+        retry: { attempts: "e::v::n", delay: "v::d", onRetry: "e::console.log(v::n)" }
+        call: helper
+        args: { a: [1, 2, { b: "e::v::c" }] }
+helper:
+  steps:
+    - r: { return: 1 }

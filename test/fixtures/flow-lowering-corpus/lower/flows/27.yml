@@ -1,0 +1,5 @@
+main:
+  steps:
+    - s:
+        schedule: { cron: "e::v::cron", timezone: "v::tz" }
+        assign: [ { x: 1 } ]

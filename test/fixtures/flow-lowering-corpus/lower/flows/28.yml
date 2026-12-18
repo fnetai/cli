@@ -1,0 +1,16 @@
+main:
+  steps:
+    - b:
+        call: "bin:fx-rate"
+        args: { pair: v::pair, opts: { e::k: v.k } }
+        timeout: 30s
+        maxBytes: 1024
+        env: { A: v::a }
+        cwd: e::v::dir
+    - p:
+        pipeline: fx
+        input: { e::x: v.x }
+        args: ["--a", "v::a"]
+        timeout: "v::t"
+        isolate: false
+        env: { B: "1" }

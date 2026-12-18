@@ -1,0 +1,10 @@
+main:
+  steps:
+    - a:
+        assign:
+          - big: 1e400
+          - negz: -0
+          - bigint: 12345678901234567890
+          - inf: .inf
+          - nan: .nan
+          - small: 5e-324

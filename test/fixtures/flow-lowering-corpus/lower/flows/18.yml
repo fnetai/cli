@@ -1,0 +1,5 @@
+main:
+  steps:
+    - a:
+        assign:
+          - ls: "e::'a b' + v::x"
