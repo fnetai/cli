@@ -1,0 +1,52 @@
+{# call/1 stdin JSON reader and CallError tuple extractor; included by cli/modes/call/index.rs.njk #}
+
+fn parse_call_stdin_input() -> Result<Value, String> {
+    let mut raw_bytes = Vec::new();
+    io::stdin()
+        .read_to_end(&mut raw_bytes)
+        .map_err(|e| format!("Failed to read stdin: {e}"))?;
+    if raw_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Err(String::from("Input JSON must not start with a UTF-8 BOM"));
+    }
+    let text = std::str::from_utf8(&raw_bytes)
+        .map_err(|_| String::from("Input is not valid UTF-8"))?;
+    if text.trim().is_empty() {
+        return Err(String::from("Input JSON is empty"));
+    }
+    validate_call_json_tokens(text).map_err(String::from)?;
+    let parsed: Value = serde_json::from_str(text).map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("recursion limit exceeded") {
+            String::from("Input JSON exceeds maximum nesting depth of 128")
+        } else if msg.contains("number out of range") {
+            String::from("Input JSON number is out of range")
+        } else if msg.contains("lone leading surrogate") || msg.contains("surrogate") {
+            String::from("Input JSON contains an unpaired surrogate")
+        } else {
+            format!("Invalid JSON input: {msg}")
+        }
+    })?;
+    if !parsed.is_object() {
+        return Err(String::from("Input JSON must be an object"));
+    }
+    Ok(parsed)
+}
+
+fn extract_call_error_tuple(err: CallError) -> (String, Option<String>, Option<String>, Option<u16>) {
+    match err {
+        CallError::Core(e) => {
+            let msg = e.to_string();
+            if let Some(fe) = e.downcast_ref::<{{ rust.libIdent }}::FlowError>() {
+                (
+                    fe.message.clone(),
+                    fe.name.clone(),
+                    fe.code.clone(),
+                    fe.status,
+                )
+            } else {
+                (msg, None, None, None)
+            }
+        }
+        CallError::InvalidInput(e) => (e.to_string(), None, None, None),
+    }
+}
