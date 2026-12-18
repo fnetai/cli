@@ -208,6 +208,7 @@ export function computePythonCliMeta(doc = {}, { resolvedOutputSchema = undefine
   const mcpWsEndpointEnabled = mcpEnabled && cli.mcp?.ws === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
   const anyServerEnabled = httpServerEnabled || wsEnabled || mcpEnabled;
+  const anyExtraMode = Boolean(pipelineEnabled || anyServerEnabled);
 
   let mcpToolConfig = {};
   if (mcpEnabled) {
@@ -336,7 +337,7 @@ export function computePythonCliMeta(doc = {}, { resolvedOutputSchema = undefine
     mcpWsEndpointEnabled,
     httpServerEnabled,
     anyServerEnabled,
-    anyExtraMode: Boolean(pipelineEnabled || anyServerEnabled),
+    anyExtraMode,
     needsSchemaValidator,
     httpPath,
     cliServes,

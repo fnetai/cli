@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderPartialFile } from '../../../common/render-template.js';
-import { buildRustTemplateContext } from './init-features.js';
+import { buildRustTemplateContext } from './template-context.js';
 
 const sq = (s) => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 

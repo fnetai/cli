@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderPartialFile } from '../../../common/render-template.js';
-import { buildRustTemplateContext } from './init-features.js';
+import { buildRustTemplateContext } from './template-context.js';
 
 export default async function createCliRs({ atom, context, njEnv, setProgress }) {
   if (atom.doc.features?.cli?.enabled !== true) return;

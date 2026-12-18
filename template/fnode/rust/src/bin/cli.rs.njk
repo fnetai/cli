@@ -463,11 +463,7 @@ fn print_help() {
 {% endfor %}    println!();
 {%- endif %}
     println!("Options:");
-{%- if rust.availableModes.length == 2 %}
-    println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
-{%- else %}
     println!("  --cli-mode <mode>           Execution mode: default (default), {% for m in rust.availableModes %}{% if m != 'default' %}{% if loop.last %}or {{ m }}{% else %}{{ m }}, {% endif %}{% endif %}{% endfor %}");
-{%- endif %}
 {%- if rust.httpEnabled and not rust.webhookEnabled and not rust.websocketEnabled and not rust.mcpEnabled %}
     println!("  --cli-port <port>           HTTP server port (default: {{ rust.cliPort or 3000 }})");
     println!("  --cli-host <host>           HTTP server bind host (default: {{ rust.cliHost or 'all interfaces' }})");
@@ -1058,7 +1054,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
 {%- endif %}
 {%- if rust.anyServerEnabled %}
 
-    let (cli_port, cli_host) = if {{ rust.serverModes | join(' || ') | safe }} {
+    let (cli_port, cli_host) = if {% for m in rust.serverModes %}{% if not loop.first %} || {% endif %}{% if m == 'mcp' %}cli_mode == "mcp" && mcp_transport == "http"{% else %}cli_mode == "{{ m }}"{% endif %}{% endfor %} {
         extract_http_bind_opts(&raw_flag_map)?
     } else {
         (3000u16, None)
@@ -3131,7 +3127,7 @@ struct McpProjectResource {
 }
 
 const MCP_PROJECT_RESOURCES: &[McpProjectResource] = &[
-{% for resource in atom.doc.features.mcp_project_resources %}    McpProjectResource {
+{% for resource in rust.mcpProjectResources %}    McpProjectResource {
         name: {{ resource.name | dump | safe }},
         uri: {{ resource.uri | dump | safe }},
         title: {{ resource.metadata.title | dump | safe }},

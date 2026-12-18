@@ -1,3 +1,5 @@
+import { rustViewFlags } from './template-context.js';
+
 /**
  * Refuse unquoted non-integer YAML float versions (e.g. `itertools: 0.10` becomes float `0.1`,
  * losing trailing zeros and selecting the wrong crate release). Integer versions (`serde: 1`)
@@ -150,7 +152,7 @@ export default async function initDependenciesRust(apiContext) {
     }
   }
 
-  if (rust.validateInput || (rust.mcpEnabled && (rust.mcpToolHasInputSchema || rust.mcpToolOutputSchemaJson || rust.mcpFlowTools))) {
+  if (rustViewFlags(rust).needsSchemaValidator) {
     depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
     depMap.set('regex', '1');
   }

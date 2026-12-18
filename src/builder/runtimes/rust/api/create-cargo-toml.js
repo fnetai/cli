@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderPartialFile } from '../../../common/render-template.js';
-import { buildRustTemplateContext } from './init-features.js';
+import { buildRustTemplateContext } from './template-context.js';
 
 export default async function createCargoToml({ atom, context, njEnv, setProgress }) {
   await setProgress({ message: 'Creating Cargo.toml.' });
