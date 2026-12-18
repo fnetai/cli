@@ -1384,7 +1384,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
         cwd: pcDir, encoding: 'utf8', timeout: 15_000,
       });
       expect(rTty.status).toBe(0);
-      expect(rTty.stdout).toContain('"tty":"from-rust-tty"');
+      expect(rTty.stdout).toContain('"tty": "from-rust-tty"');
 
       const pyPtyKillpg = `
 import os, pty, select, signal, sys, time

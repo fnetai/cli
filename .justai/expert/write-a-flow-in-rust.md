@@ -129,7 +129,7 @@ main:
 
 ## 4. What is supported
 
-- **All core flow steps:** `assign:`, `return:`, `output:` / `input`, `if::` / `elif::` / `else:`, `switch:`, `for:` (array, object, range, `break`, `continue`), `steps:`, `next:`, `enabled:`, `parallel:` (`all`, `race`, `any`), `retry:` (`fixed`, `linear`, `exponential`, `maxDelay`), `sleep:`, `try:` / `except:` / `onerror:` / `raise:`, `modules:` (`use:m::`), `print:`, and subflow `call:`.
+- **All core flow steps:** `assign:`, `return:`, `output:` / `input`, `if::` / `elseif::` / `else:`, `switch:`, `for:` (arrays), `steps:`, `next:`, `enabled:`, `parallel:` (`all`, `race`, `any`), `retry:` (`fixed`, `linear`, `exponential`, `maxDelay`), `sleep:`, `try:` / `except:` / `onerror:` / `raise:`, `modules:` (`use:m::`), `print:`, and subflow `call:`. (Both Bun and Rust refuse iterating objects with `for:`, and Flownet has no `for:` range or `break`/`continue`.)
 - **Local Rust modules (`call: src:<module>`):** call top-level `pub [async] fn` functions in `src/<name>.rs` or `src/<dir>/mod.rs` (default function `default`, or named functions via `import: src:<module>` + `call: <fn>`). Supports typed `serde` parameters or `serde_json::Value`, list `args` spread across parameters, optional `&crate::Context` when `secrets:` is declared, structured `FlowError`, and panic catching. Only referenced `src/` modules are compiled.
 - **Cargo crates (`call: crate:<name>::<fn>`):** declare crates under `dependencies:` in `fnet.yml` and call them with `call: crate:<name>::<fn>` or `import: crate:<name>` + `call: <fn>`.
 - **Installed Flownet binaries (`call: bin:<name>`):** invoke any `fbin`-installed Rust, Python, or Bun binary over `call/1` with SHA-256 verification, `timeout:`, `maxBytes:`, `env:`, `cwd:`, and `[<step>]` stderr forwarding.
@@ -145,7 +145,7 @@ Flownet enforces strict runtime isolation and fails fast at `fnet build` with ac
 - **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused (use Bun for browser UI / form flows).
 - **Not yet supported in Rust flows:** `http:` steps (use a Cargo crate or `call: bin:`), `wait:` / `signal:` steps and modifiers, `receive:` (Atom durable wait), `schedule:`, flow-level `resource:`, `prompt-template:`, `skill:` (A2A), and `prompt:` (MCP elicitation).
 - **Unsupported `@fnet/shell-flow` features in `shell:`:** `steps:`, `parallel:`, `retry::`, `each::`, `when:`, `fork:`, `json::`, `file::`, `http::`, `echo:`, and `{{...}}` templates.
-- **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, non-`Serialize` return types, and name collisions between flows and `src/*.rs` modules.
+- **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, and name collisions between flows and `src/*.rs` modules. (A callee returning a type that does not implement `serde::Serialize` fails during Cargo compilation with a `rustc` `E0277` error rather than a pre-Cargo refusal.)
 
 ## 6. Known differences vs Bun
 
@@ -158,6 +158,9 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **MCP `resources/list` when `resources: false`** | `rmcp` `-32601` method-not-found message | MCP SDK `-32601` method-not-found message |
 | **Panics vs runtime type errors** | Caught as `FlowStepError` (`name: "Panic"`) at any recursion depth | JS runtime faults throw `TypeError` |
 | **Integers above `2^53` (`#276`)** | Exact 64-bit integer (`i64`/`u64`, e.g. `12345678901234567`) | IEEE-754 float64 rounds above `Number.MAX_SAFE_INTEGER` |
+| **Floats (`1.0`, `-0`)** | `1.0` formats as `1.0`; `-0` formats as `-0.0` | `1.0` formats as `1`; `-0` formats as `0` (`--stdout-format json`) or `-0` (default output) |
+| **Lone surrogates in `--json`** | Refused with exit 1 | Accepted |
+| **No return value in server & pipeline modes** | `http`, `webhook`, and `websocket` send `null`; `pipeline` prints `null` | `http`, `webhook`, and `websocket` send an empty body; `pipeline` prints `undefined` |
 | **`print:` output** | Compact JSON or raw string to `stderr` (keeps `stdout` clean) | Writes to `stdout` |
 | **Plain-object `raise:`** | Reads `name`, `code`, and `status` on any raised plain object | Reads `name`/`code`/`status` only on map-form `raise:` |
 | **Recursion depth cap** | Capped at 50,000 frames → clean `RangeError` (`Maximum call stack size exceeded`) | Bounded by JS call stack |
@@ -166,7 +169,7 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **Bare top-level list `shell:`** | Runs each command in the list sequentially | Treated as a no-op |
 | **`$params` CLI-internal flags (`#321`)** | Excludes `--stdout-format` and `--cli-mode` from `$params` | Includes `stdout-format` / `stdoutFormat` in `$params` |
 | **`--cli-mode call` detached tasks** | Drains detached parallel background tasks (e.g. `race` losers) before exiting | Exits immediately once the response is written |
-| **Default stdout (without `--stdout-format json`)** | Non-strings printed as 2-space pretty JSON | Non-strings printed via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
+| **Default stdout (without `--stdout-format json`)** | Top-level `null` prints nothing; other non-strings print as 2-space pretty JSON | Top-level `null` prints `null`; other non-strings print via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
 
 ## Related
 
