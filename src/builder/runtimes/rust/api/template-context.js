@@ -30,7 +30,8 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   if (base.mcpEnabled) availableModes.push('mcp');
   availableModes.push('call');
 
-  // Pure mode names that accept `--cli-port` / `--cli-host` (rendered into Rust conditions in cli.rs.njk)
+  // Pure mode names that accept `--cli-port` / `--cli-host`
+  // (rendered into Rust conditions in cli/core/args/parse-cli, cli/core/help, and cli/core/main-*)
   const serverModes = [];
   if (base.httpEnabled) serverModes.push('http');
   if (base.webhookEnabled) serverModes.push('webhook');

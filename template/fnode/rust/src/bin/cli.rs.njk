@@ -23,7 +23,7 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- include "./cli/core/net/strict-http1.rs.njk" %}
 {%- endif %}
 {%- if rust.httpServerEnabled %}
-{%- include "./cli/modes/http/response.rs.njk" %}
+{%- include "./cli/core/server/response.rs.njk" %}
 {%- if rust.serverHelpersSite == 'http' %}
 {%- include "./cli/core/server/helpers.rs.njk" %}
 {%- endif %}

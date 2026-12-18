@@ -2,7 +2,7 @@
 {%- include "./parse-value.rs.njk" %}
 {%- include "./options.rs.njk" %}
 {%- if rust.httpEnabled %}
-{%- include "../../modes/http/args.rs.njk" %}
+{%- include "../../modes/http/constants.rs.njk" %}
 {%- endif %}
 {%- if rust.anyServerEnabled %}
 {%- include "./raw-opt.rs.njk" %}
