@@ -1,0 +1,533 @@
+{
+  "version": 1,
+  "project": {
+    "name": "ir-fixture-control-flow-and-exprs",
+    "bundleName": "IR_FIXTURE_CONTROL_FLOW_AND_EXPRS",
+    "runtime": "bun"
+  },
+  "flows": [
+    "/main",
+    "/helper"
+  ],
+  "libs": [],
+  "nodes": {
+    "/main": {
+      "kind": "workflow",
+      "name": "main",
+      "indexKey": "/main",
+      "pathKey": "0",
+      "codeKey": "B_0_workflow",
+      "typeId": "1420acb6-46cd-1353-ff9d-87bbd13efe45",
+      "params": [
+        {
+          "key": "name",
+          "hasDefault": false
+        },
+        {
+          "key": "limit",
+          "hasDefault": true,
+          "default": 5,
+          "type": "number"
+        }
+      ],
+      "entryStep": "/main/helpers",
+      "children": [
+        "/main/helpers",
+        "/main/expr-matrix",
+        "/main/loop-items",
+        "/main/branch-if",
+        "/main/branch-switch",
+        "/main/fan-out",
+        "/main/emit-out",
+        "/main/finish"
+      ]
+    },
+    "/main/helpers": {
+      "kind": "modules",
+      "name": "helpers",
+      "indexKey": "/main/helpers",
+      "pathKey": "0.0",
+      "codeKey": "B_0_0_modules",
+      "typeId": "b16fd259-ab8d-ae99-1d6e-fc5e6e16cf47",
+      "hasModules": true,
+      "next": "/main/expr-matrix",
+      "children": [
+        "/main/helpers/double"
+      ],
+      "payload": {}
+    },
+    "/main/helpers/double": {
+      "kind": "assign",
+      "name": "double",
+      "indexKey": "/main/helpers/double",
+      "pathKey": "0.0.0",
+      "codeKey": "B_0_0_0_assign",
+      "typeId": "c65edb35-f1f4-2a92-a24e-33b490ac15ba",
+      "module": true,
+      "hasReturn": true,
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "out",
+            "value": {
+              "$expr": "e",
+              "source": "v::x * 2"
+            }
+          }
+        ],
+        "return": {
+          "$expr": "v",
+          "path": "out"
+        }
+      }
+    },
+    "/main/expr-matrix": {
+      "kind": "assign",
+      "name": "expr-matrix",
+      "indexKey": "/main/expr-matrix",
+      "pathKey": "0.1",
+      "codeKey": "B_0_1_assign",
+      "typeId": "77a3bb16-8c6e-93da-4a59-b5756b7269a1",
+      "next": "/main/loop-items",
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "plainStr",
+            "value": "hello"
+          },
+          {
+            "key": "plainNum",
+            "value": 42
+          },
+          {
+            "key": "plainBool",
+            "value": true
+          },
+          {
+            "key": "plainNull",
+            "value": null
+          },
+          {
+            "key": "varRef",
+            "value": {
+              "$expr": "v",
+              "path": "name"
+            }
+          },
+          {
+            "key": "modRef",
+            "value": {
+              "$expr": "m",
+              "path": "double(3)"
+            }
+          },
+          {
+            "key": "formRef",
+            "value": {
+              "$expr": "f",
+              "path": "email"
+            }
+          },
+          {
+            "key": "exprEmbedded",
+            "value": {
+              "$expr": "e",
+              "source": "v::limit + m::double(1)"
+            }
+          },
+          {
+            "key": "exprLiteralGuard",
+            "value": {
+              "$expr": "e",
+              "source": "'see v::name and count-v::limit'"
+            }
+          },
+          {
+            "key": "exprMultiline",
+            "value": {
+              "$expr": "e",
+              "source": "(() => {\n  const n = v::limit;\n  return n + 1;\n})()"
+            }
+          },
+          {
+            "key": {
+              "$expr": "e",
+              "source": "dynamicKey"
+            },
+            "value": {
+              "$expr": "e",
+              "source": "v::limit * 10"
+            }
+          },
+          {
+            "key": "rawExprObj",
+            "value": {
+              "computed": {
+                "$expr": "raw-e",
+                "source": "1 + 2"
+              }
+            }
+          },
+          {
+            "key": "escapedExprObj",
+            "value": {
+              "$expr": "object",
+              "entries": [
+                [
+                  "$expr",
+                  "custom-user-tag"
+                ],
+                [
+                  "nested",
+                  {
+                    "$expr": "v",
+                    "path": "name"
+                  }
+                ]
+              ]
+            }
+          },
+          {
+            "key": "nestedList",
+            "value": [
+              {
+                "$expr": "v",
+                "path": "name"
+              },
+              {
+                "$expr": "e",
+                "source": "v::limit + 1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "/main/loop-items": {
+      "kind": "for",
+      "name": "loop-items",
+      "indexKey": "/main/loop-items",
+      "pathKey": "0.2",
+      "codeKey": "B_0_2_for",
+      "typeId": "1f3eb1db-a6af-8873-ea46-f84284f0ade3",
+      "next": "/main/branch-if",
+      "children": [
+        "/main/loop-items/capture"
+      ],
+      "payload": {
+        "as": "item",
+        "in": {
+          "$expr": "e",
+          "source": "[1, 2, 3]"
+        }
+      }
+    },
+    "/main/loop-items/capture": {
+      "kind": "assign",
+      "name": "capture",
+      "indexKey": "/main/loop-items/capture",
+      "pathKey": "0.2.0",
+      "codeKey": "B_0_2_0_assign",
+      "typeId": "24cdb6bc-80c1-52a6-4308-14d56663cf1c",
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "lastItem",
+            "value": {
+              "$expr": "for",
+              "path": "item"
+            }
+          },
+          {
+            "key": "doubled",
+            "value": {
+              "$expr": "e",
+              "source": "for::item * 2"
+            }
+          }
+        ]
+      }
+    },
+    "/main/branch-if": {
+      "kind": "switch",
+      "name": "branch-if",
+      "indexKey": "/main/branch-if",
+      "pathKey": "0.3",
+      "codeKey": "B_0_3_switch",
+      "typeId": "90d0352e-59ed-d6ca-6cce-9864ce5af15e",
+      "next": null,
+      "children": [
+        "/main/branch-if/then",
+        "/main/branch-if/elseif-1",
+        "/main/branch-if/default"
+      ],
+      "payload": {
+        "hasDefault": true
+      }
+    },
+    "/main/branch-if/then": {
+      "kind": "assign",
+      "name": "then",
+      "indexKey": "/main/branch-if/then",
+      "pathKey": "0.3.0",
+      "codeKey": "B_0_3_0_assign",
+      "typeId": "6ecd9960-f571-95a0-bda9-1f01f12e30be",
+      "branchCondition": {
+        "$expr": "e",
+        "source": "v::limit > 10"
+      },
+      "next": "/main/branch-switch",
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "tier",
+            "value": "high"
+          }
+        ]
+      }
+    },
+    "/main/branch-if/elseif-1": {
+      "kind": "assign",
+      "name": "elseif-1",
+      "indexKey": "/main/branch-if/elseif-1",
+      "pathKey": "0.3.1",
+      "codeKey": "B_0_3_1_assign",
+      "typeId": "326bf24f-e768-0896-8a76-95df306f6d1f",
+      "branchCondition": {
+        "$expr": "e",
+        "source": "v::limit > 3"
+      },
+      "next": "/main/branch-switch",
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "tier",
+            "value": "medium"
+          }
+        ]
+      }
+    },
+    "/main/branch-if/default": {
+      "kind": "assign",
+      "name": "default",
+      "indexKey": "/main/branch-if/default",
+      "pathKey": "0.3.2",
+      "codeKey": "B_0_3_2_assign",
+      "typeId": "f1672e1d-b2e1-db62-2175-542737f79cd0",
+      "next": "/main/branch-switch",
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "tier",
+            "value": "low"
+          }
+        ]
+      }
+    },
+    "/main/branch-switch": {
+      "kind": "switch",
+      "name": "branch-switch",
+      "indexKey": "/main/branch-switch",
+      "pathKey": "0.4",
+      "codeKey": "B_0_4_switch",
+      "typeId": "898466af-25db-02ee-ab3b-5bcc63bf5900",
+      "next": null,
+      "children": [
+        "/main/branch-switch/case-1",
+        "/main/branch-switch/default"
+      ],
+      "payload": {
+        "hasDefault": true
+      }
+    },
+    "/main/branch-switch/case-1": {
+      "kind": "next",
+      "name": "case-1",
+      "indexKey": "/main/branch-switch/case-1",
+      "pathKey": "0.4.0",
+      "codeKey": "B_0_4_0_next",
+      "typeId": "889e7db4-5493-9a22-e351-092e478c8ad9",
+      "branchCondition": {
+        "$expr": "e",
+        "source": "v::tier === 'high'"
+      },
+      "next": "/main/fan-out",
+      "children": [],
+      "payload": {
+        "target": "fan-out"
+      }
+    },
+    "/main/branch-switch/default": {
+      "kind": "steps",
+      "name": "default",
+      "indexKey": "/main/branch-switch/default",
+      "pathKey": "0.4.1",
+      "codeKey": "B_0_4_1_steps",
+      "typeId": "369acf51-a3a0-242a-a8c4-fe1257fe08ba",
+      "next": "/main/branch-switch/default/mark-default",
+      "children": [
+        "/main/branch-switch/default/mark-default"
+      ],
+      "payload": {}
+    },
+    "/main/branch-switch/default/mark-default": {
+      "kind": "assign",
+      "name": "mark-default",
+      "indexKey": "/main/branch-switch/default/mark-default",
+      "pathKey": "0.4.1.0",
+      "codeKey": "B_0_4_1_0_assign",
+      "typeId": "6a4fa20d-6aa6-1d9a-5d01-af8b4d177725",
+      "next": "/main/fan-out",
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "usedDefault",
+            "value": true
+          }
+        ]
+      }
+    },
+    "/main/fan-out": {
+      "kind": "parallel",
+      "name": "fan-out",
+      "indexKey": "/main/fan-out",
+      "pathKey": "0.5",
+      "codeKey": "B_0_5_parallel",
+      "typeId": "77ec7da9-7da5-3c30-56dd-79e257be6593",
+      "next": "/main/emit-out",
+      "children": [
+        "/main/fan-out/worker-a",
+        "/main/fan-out/worker-b"
+      ],
+      "payload": {}
+    },
+    "/main/fan-out/worker-a": {
+      "kind": "signal",
+      "name": "worker-a",
+      "indexKey": "/main/fan-out/worker-a",
+      "pathKey": "0.5.0",
+      "codeKey": "B_0_5_0_signal",
+      "typeId": "2d125bb6-8589-9686-c5a7-e6582eec36f5",
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "signal": "ready"
+      }
+    },
+    "/main/fan-out/worker-b": {
+      "kind": "wait",
+      "name": "worker-b",
+      "indexKey": "/main/fan-out/worker-b",
+      "pathKey": "0.5.1",
+      "codeKey": "B_0_5_1_wait",
+      "typeId": "cad5ffdd-d068-a997-5eb4-c4100da63b65",
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "wait": "ready"
+      }
+    },
+    "/main/emit-out": {
+      "kind": "output",
+      "name": "emit-out",
+      "indexKey": "/main/emit-out",
+      "pathKey": "0.6",
+      "codeKey": "B_0_6_output",
+      "typeId": "173c2677-142e-1462-9a7c-d2e87ae4cf95",
+      "next": "/main/finish",
+      "children": [],
+      "payload": {},
+      "common": {
+        "output": {
+          "tier": {
+            "$expr": "v",
+            "path": "tier"
+          },
+          "lastItem": {
+            "$expr": "v",
+            "path": "lastItem"
+          }
+        }
+      }
+    },
+    "/main/finish": {
+      "kind": "return",
+      "name": "finish",
+      "indexKey": "/main/finish",
+      "pathKey": "0.7",
+      "codeKey": "B_0_7_return",
+      "typeId": "e3850463-b2fb-6101-0011-7787b78b4e74",
+      "hasReturn": true,
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "return": {
+          "ok": true,
+          "tier": {
+            "$expr": "v",
+            "path": "tier"
+          },
+          "doubled": {
+            "$expr": "v",
+            "path": "doubled"
+          }
+        }
+      }
+    },
+    "/helper": {
+      "kind": "subworkflow",
+      "name": "helper",
+      "indexKey": "/helper",
+      "pathKey": "1",
+      "codeKey": "B_1_subworkflow",
+      "typeId": "01e054a8-f863-cd5b-46d9-49c3c88eed01",
+      "params": [
+        {
+          "key": "x",
+          "hasDefault": false
+        }
+      ],
+      "entryStep": "/helper/done",
+      "children": [
+        "/helper/done"
+      ]
+    },
+    "/helper/done": {
+      "kind": "return",
+      "name": "done",
+      "indexKey": "/helper/done",
+      "pathKey": "1.0",
+      "codeKey": "B_1_0_return",
+      "typeId": "0a4c2719-e276-4bf6-3d00-de259d101ceb",
+      "hasReturn": true,
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "return": {
+          "$expr": "v",
+          "path": "x"
+        }
+      }
+    }
+  }
+}

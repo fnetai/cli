@@ -80,7 +80,7 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
         if (ms === null) {
           throw new Error(`Step ${where} calls ${called} with invalid timeout (${JSON.stringify(rawTimeout)}). Expected a positive ms number or duration string such as "30s", "500ms", or "2m".`);
         }
-        transform.timeout = String(ms);
+        transform.timeout = ms;
       }
     }
 
@@ -91,7 +91,7 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
       if (isComputed) {
         transform.maxBytes = await transformExpression(transform.maxBytes);
       } else if (typeof rawMaxBytes === 'number' && Number.isSafeInteger(rawMaxBytes) && rawMaxBytes > 0) {
-        transform.maxBytes = String(rawMaxBytes);
+        transform.maxBytes = rawMaxBytes;
       } else {
         throw new Error(`Step ${where} calls ${called} with invalid maxBytes (${JSON.stringify(rawMaxBytes)}). Expected a positive integer.`);
       }

@@ -22,15 +22,7 @@ const CONTROL = /[\u0000-\u001f]/;
  * @param {string} inner - The text between "$:: and ::", JSON-escaped.
  * @returns {string} - The expression for the generated code.
  */
-export default function restoreExpression(inner) {
-  let text;
-  try {
-    text = JSON.parse(`"${inner}"`);
-  } catch {
-    // Not a whole JSON string body: leave it as it was
-    return inner;
-  }
-
+export function restoreControlChars(text) {
   if (!CONTROL.test(text)) return text;
 
   const literals = literalRanges(text);
@@ -51,4 +43,16 @@ export default function restoreExpression(inner) {
     out += inLiteral ? JSON.stringify(ch).slice(1, -1) : ch;
   }
   return out;
+}
+
+export default function restoreExpression(inner) {
+  let text;
+  try {
+    text = JSON.parse(`"${inner}"`);
+  } catch {
+    // Not a whole JSON string body: leave it as it was
+    return inner;
+  }
+
+  return restoreControlChars(text);
 }

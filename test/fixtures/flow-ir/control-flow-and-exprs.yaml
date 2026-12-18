@@ -1,0 +1,85 @@
+main:
+  params:
+    - name
+    - limit: 5
+  steps:
+    - helpers:
+        modules:
+          - double:
+              assign:
+                - out: e::v::x * 2
+              return: v::out
+    - expr-matrix:
+        assign:
+          - plainStr: hello
+          - plainNum: 42
+          - plainBool: true
+          - plainNull: null
+          - varRef: v::name
+          - modRef: m::double(3)
+          - formRef: f::email
+          - exprEmbedded: e::v::limit + m::double(1)
+          - exprLiteralGuard: e::'see v::name and count-v::limit'
+          - exprMultiline: |
+              e::(() => {
+                const n = v::limit;
+                return n + 1;
+              })()
+          - e::dynamicKey: e::v::limit * 10
+          - rawExprObj:
+              e::computed: 1 + 2
+          - escapedExprObj:
+              $expr: custom-user-tag
+              nested: v::name
+          - nestedList:
+              - v::name
+              - e::v::limit + 1
+    - loop-items:
+        for:
+          in: e::[1, 2, 3]
+          as: item
+          steps:
+            - capture:
+                assign:
+                  - lastItem: for::item
+                  - doubled: e::for::item * 2
+    - branch-if:
+        if::e::v::limit > 10:
+          assign:
+            - tier: high
+        elseif::e::v::limit > 3:
+          assign:
+            - tier: medium
+        else:
+          assign:
+            - tier: low
+    - branch-switch:
+        switch:
+          - condition: e::v::tier === 'high'
+            next: fan-out
+          - default:
+              steps:
+                - mark-default:
+                    assign:
+                      - usedDefault: true
+    - fan-out:
+        parallel:
+          - worker-a:
+              signal: ready
+          - worker-b:
+              wait: ready
+    - emit-out:
+        output:
+          tier: v::tier
+          lastItem: v::lastItem
+    - finish:
+        return:
+          ok: true
+          tier: v::tier
+          doubled: v::doubled
+helper:
+  params:
+    - x
+  steps:
+    - done:
+        return: v::x

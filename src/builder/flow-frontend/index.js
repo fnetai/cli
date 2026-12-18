@@ -1,15 +1,18 @@
 import fnetYaml from '@fnet/yaml';
-import initFeatures from '../api/init-features/index.js';
+import fnetParseNodeUrl from '@fnet/parse-node-url';
 import { playListsOf } from '../api/create-play/index.js';
 import { readProjectResources } from '../api/project-resources/index.js';
-import { checkSecretReads, checkPlaySecrets } from '../common/secrets.js';
+import { initSecrets, checkSecretReads, checkPlaySecrets } from '../common/secrets.js';
+import { warnExtraKeys } from '../common/report.js';
+import { parseBinTarget } from '../common/call-bin.js';
 import resolveNextBlock from '../block-api/resolve-next-block/index.js';
 import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from '../bpmn/index.js';
 import { createBlockRegistry } from './block-registry.js';
+import { parseExprIR, isExprIR, substituteMarkers } from './expr-ir.js';
+import { buildFlowProgramIR } from './ir.js';
 import {
   RESERVED_FLOW_KEYS,
   ENTRY_FLOWS,
-  EMPTY_FUNCTION,
   checkMainFlow,
   transformWorkflow,
   initNodeTree,
@@ -23,38 +26,32 @@ import {
 } from './tree.js';
 import {
   initReceives,
-  initHost,
   initFeaturesFromNodes,
-  initEntryFiles,
   initTools,
   initResources,
   initCompleters,
   initChanges,
   initPromptTemplates,
-  checkResourceRuntime,
-  checkToolSchemas,
   initSkills,
 } from './triggers.js';
 
 export {
   RESERVED_FLOW_KEYS,
   ENTRY_FLOWS,
-  EMPTY_FUNCTION,
   createBlockRegistry,
+  parseExprIR,
+  isExprIR,
+  substituteMarkers,
+  buildFlowProgramIR,
 };
 
 /**
- * Runtime-independent flow compiler front-end (Phase 8a.1).
+ * Runtime-independent flow compiler front-end (Phase 8a).
  *
  * Parses flows, builds and indexes the step tree, discovers calls/forms/receives/triggers,
- * and validates project features and schemas without depending on any runtime's code emitter
- * or templates.
- *
- * Note (Phase 8a.1): `compile()` stops before control-flow (`next`) and expression resolution,
- * which remain in the runtime builder (`resolveNodeTree`) until Phase 8a.2 moves resolution
- * into the front-end. Full BPMN generation with sequence flows therefore runs via the builder
- * after `resolveNodeTree()` in 8a.1; standalone resolved `next` links and standalone BPMN
- * arrive with Phase 8a.2.
+ * resolves control-flow links and ExprIR payloads, emits JSON-serialisable FlowProgramIR,
+ * and drives BPMN diagram generation without depending on any runtime's bundler, templates,
+ * entry file names, or code emitter.
  */
 export class FlowFrontend {
   #context;
@@ -82,6 +79,9 @@ export class FlowFrontend {
       }),
       cloneDeep: structuredClone,
       resolveNextBlock,
+      resolveTypeCommon: this.resolveTypeCommon.bind(this),
+      transformExpression: async (value) => parseExprIR(value),
+      transformValue: async (value) => parseExprIR(value),
       ...(blockBuilderContext || {}),
     };
   }
@@ -115,7 +115,7 @@ export class FlowFrontend {
     return { atom: this.#atom, workflow: this.#workflow };
   }
 
-  async compile({ apiContext, buildMode = false, protocol } = {}) {
+  async compile({ apiContext, buildMode = false, protocol, srcFileConflict, onBeforeTriggers, onAfterTriggers, validateSecrets = true } = {}) {
     const effectiveApiContext = apiContext || {
       packageDependencies: [],
       packageDevDependencies: [],
@@ -169,6 +169,7 @@ export class FlowFrontend {
       blockBuilderContext: this.#blockBuilderContext,
       atomName,
       typeIdsMet: this.#typeIdsMet,
+      srcFileConflict,
     });
     await initNodeCallLibs({ root });
 
@@ -176,7 +177,9 @@ export class FlowFrontend {
     await initNodeFormLibs({ root });
     initReceives({ root, flowsAsWritten: this.#flowsAsWritten, atom: this.#atom });
 
-    await initEntryFiles({ root, features: this.#atom.doc.features });
+    if (typeof onBeforeTriggers === 'function') {
+      await onBeforeTriggers({ root, features: this.#atom.doc.features });
+    }
     initTools({ root, features: this.#atom.doc.features });
     initResources({ root, features: this.#atom.doc.features });
     readProjectResources({
@@ -188,15 +191,17 @@ export class FlowFrontend {
     initPromptTemplates({ root, features: this.#atom.doc.features });
     initCompleters({ root, features: this.#atom.doc.features });
     initChanges({ root, features: this.#atom.doc.features });
-    initSkills({ root, features: this.#atom.doc.features, runtime: project.runtime.type });
+    initSkills({ root, features: this.#atom.doc.features });
+    if (typeof onAfterTriggers === 'function') {
+      await onAfterTriggers({ root, features: this.#atom.doc.features });
+    }
     await initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
-    await initFeatures(effectiveApiContext);
-    checkSecretReads({ flows: this.#flowsAsWritten, names: this.#atom.doc.features.secret_names });
-    checkPlaySecrets({ lists: effectiveApiContext.playLists, names: this.#atom.doc.features.secret_names });
-    const hostFlows = initHost({ root, features: this.#atom.doc.features, apiContext: effectiveApiContext });
-    checkToolSchemas({ features: this.#atom.doc.features });
-    checkResourceRuntime({ features: this.#atom.doc.features, runtime: project.runtime.type });
+    if (validateSecrets) {
+      initSecrets({ atom: this.#atom, runtime: project?.runtime?.type });
+      checkSecretReads({ flows: this.#flowsAsWritten, names: this.#atom.doc.features.secret_names });
+      checkPlaySecrets({ lists: effectiveApiContext.playLists, names: this.#atom.doc.features.secret_names });
+    }
 
     this.#root = root;
 
@@ -207,14 +212,111 @@ export class FlowFrontend {
       srcFlowsNotRun: this.#srcFlowsNotRun,
       root: this.#root,
       playLists,
-      hostFlows,
     };
   }
 
   /**
-   * Generate BPMN 2.0 XML from the front-end graph.
-   * Note (Phase 8a.1): full sequence flows require `next` pointers populated by the builder's
-   * `resolveNodeTree()` pass; standalone resolution arrives in Phase 8a.2.
+   * Resolve all flows and steps into ExprIR payloads and control-flow links (runtime-independent).
+   */
+  async resolve() {
+    if (!this.#root) {
+      throw new Error('FlowFrontend.compile() must be called before resolve().');
+    }
+
+    // When resolve() is called standalone (without a runtime's package/atom resolver),
+    // populate minimal protocol metadata on unresolved atom libs so `use:`, `bin:`, `src:`,
+    // `npm:`, and `node:` steps resolve identically to a full build.
+    const defaultProtocol = this.#context.protocol || 'src:';
+    for (const lib of this.#root.context?.libs || []) {
+      if (lib.type !== 'atom' || lib.atom) continue;
+      const parsedUrl = fnetParseNodeUrl({ url: lib.name });
+      if (!parsedUrl) continue;
+      const protocol = parsedUrl.protocol || defaultProtocol;
+      if (protocol === 'use:') {
+        lib.atom = { name: parsedUrl.pathname, doc: { type: 'function', dependencies: [] }, protocol };
+      } else if (protocol === 'bin:') {
+        lib.atom = { name: parseBinTarget(lib.name), doc: { type: 'workflow.bin', dependencies: [] }, protocol };
+      } else {
+        lib.atom = { name: parsedUrl.pathname, doc: { type: 'workflow.lib', dependencies: [] }, protocol };
+      }
+    }
+
+    for await (const node of this.#root.childs) {
+      await this.resolveTypeWorkflow({ node });
+    }
+    return this.#root;
+  }
+
+  async resolveTypeWorkflow({ node }) {
+    node.context.transform = node.context.transform || structuredClone(node.definition);
+    const transform = node.context.transform;
+    for (let i = 0; i < transform.params?.length; i++) {
+      const param = transform.params[i];
+      if (typeof param === 'string') {
+        transform.params[i] = { key: param, hasDefault: false };
+      } else {
+        if (Object.keys(param).length === 0) {
+          transform.params.splice(i, 1);
+          i--;
+          continue;
+        }
+        warnExtraKeys({ item: param, what: 'a params item', where: `flow '${node.name}'`, advice: 'Write one param per item.' });
+        const paramKey = Object.keys(param)[0];
+        transform.params[i] = { key: paramKey, hasDefault: true, default: param[paramKey], type: typeof param[paramKey] };
+      }
+    }
+
+    node.context.next = node.childs[0];
+
+    for await (const child of node.childs) {
+      await this.resolveType({ node: child });
+    }
+  }
+
+  async resolveType({ node }) {
+    const api = { ...this.#blockBuilderContext, node };
+
+    if (typeof node.resolve === 'function') await node.resolve(api);
+
+    for await (const child of node.childs) {
+      await this.resolveType({ node: child });
+    }
+  }
+
+  async resolveTypeCommon({ node }) {
+    const transform = node.context.transform;
+    const lower = this.#blockBuilderContext.transformExpression;
+
+    if (Object.prototype.hasOwnProperty.call(transform, 'page')) {
+      transform.page = await lower(transform.page);
+    }
+    if (Object.prototype.hasOwnProperty.call(transform, 'print')) {
+      transform.print = await lower(transform.print);
+    }
+    if (Object.prototype.hasOwnProperty.call(transform, 'sleep')) {
+      transform.sleep = await lower(transform.sleep);
+    }
+    if (Object.prototype.hasOwnProperty.call(transform, 'assert')) {
+      transform.assert = await lower(transform.assert);
+    }
+  }
+
+  /**
+   * Build the full JSON-serialisable FlowProgramIR (version 1) after resolve().
+   */
+  buildIR({ runtime } = {}) {
+    if (!this.#root) {
+      throw new Error('FlowFrontend.compile() must be called before buildIR().');
+    }
+    return buildFlowProgramIR({
+      root: this.#root,
+      atom: this.#atom,
+      runtime: runtime ?? this.#context.project?.runtime?.type,
+    });
+  }
+
+  /**
+   * Generate BPMN 2.0 XML from the compiled front-end graph.
    */
   async generateBpmn({ perFlow = false } = {}) {
     if (!this.#root) {
@@ -227,9 +329,8 @@ export class FlowFrontend {
   }
 
   /**
-   * Produce a cycle-free, JSON-serialisable view of the compiled flow tree using
+   * Produce a cycle-free, JSON-serialisable view of the compiled flow graph using
    * indexKey references instead of object pointers.
-   * Note (Phase 8a.1): control-flow `next` links are resolved in Phase 8a.2 (`buildIR()`).
    */
   toSerializableGraph() {
     if (!this.#root) return null;
@@ -242,6 +343,7 @@ export class FlowFrontend {
       typeId: node.typeId,
       ...(node.module ? { module: true } : {}),
       ...(node.context?._rewroteOnError ? { sugar: node.context._rewroteOnError } : {}),
+      next: node.context?.next?.indexKey ?? null,
       children: (node.childs || []).filter((c) => !c.virtual).map((c) => c.indexKey),
     });
 

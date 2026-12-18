@@ -116,7 +116,7 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
         );
         delete transform.timeout;
       } else {
-        transform.timeout = String(ms);
+        transform.timeout = ms;
       }
     }
   }

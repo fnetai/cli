@@ -1,0 +1,406 @@
+{
+  "version": 1,
+  "project": {
+    "name": "ir-fixture-calls-bins-and-forms",
+    "bundleName": "IR_FIXTURE_CALLS_BINS_AND_FORMS",
+    "runtime": "bun"
+  },
+  "flows": [
+    "/main",
+    "/sub"
+  ],
+  "libs": [
+    {
+      "kind": "atom",
+      "name": "use:e::Math.max",
+      "protocol": "use:"
+    },
+    {
+      "kind": "subworkflow",
+      "name": "sub",
+      "indexKey": "/sub"
+    },
+    {
+      "kind": "atom",
+      "name": "bin:echo-tool",
+      "protocol": "bin:"
+    },
+    {
+      "kind": "atom",
+      "name": "npm:@fnet/prompt",
+      "protocol": "npm:"
+    },
+    {
+      "kind": "atom",
+      "name": "widget",
+      "protocol": "src:"
+    },
+    {
+      "kind": "atom",
+      "name": "confirm-form",
+      "protocol": "src:"
+    }
+  ],
+  "nodes": {
+    "/main": {
+      "kind": "workflow",
+      "name": "main",
+      "indexKey": "/main",
+      "pathKey": "0",
+      "codeKey": "B_0_workflow",
+      "typeId": "04d70a79-68f0-2f28-2f81-0ed7b285bd83",
+      "params": [
+        {
+          "key": "items",
+          "hasDefault": false
+        }
+      ],
+      "entryStep": "/main/fn-call",
+      "children": [
+        "/main/fn-call",
+        "/main/sub-call",
+        "/main/bin-call",
+        "/main/pipe-step",
+        "/main/prompt-call",
+        "/main/make-instance",
+        "/main/show-form",
+        "/main/finish"
+      ]
+    },
+    "/main/fn-call": {
+      "kind": "call",
+      "name": "fn-call",
+      "indexKey": "/main/fn-call",
+      "pathKey": "0.0",
+      "codeKey": "B_0_0_call",
+      "typeId": "7818ad2b-283d-0306-b90d-63ab11b3ef1d",
+      "next": "/main/sub-call",
+      "children": [],
+      "payload": {
+        "callKind": "function",
+        "lib": null,
+        "call": {
+          "$expr": "e",
+          "source": "Math.max"
+        },
+        "args": [
+          3,
+          42,
+          7
+        ],
+        "asks": false
+      },
+      "common": {
+        "result": [
+          {
+            "key": "maxVal",
+            "value": {
+              "$expr": "e",
+              "source": "result"
+            }
+          }
+        ]
+      }
+    },
+    "/main/sub-call": {
+      "kind": "call",
+      "name": "sub-call",
+      "indexKey": "/main/sub-call",
+      "pathKey": "0.1",
+      "codeKey": "B_0_1_call",
+      "typeId": "9a6175f8-3fc2-b2e2-79bd-ae98aea41d7a",
+      "next": "/main/bin-call",
+      "children": [],
+      "payload": {
+        "callKind": "subworkflow",
+        "lib": {
+          "kind": "subworkflow",
+          "name": "sub",
+          "indexKey": "/sub"
+        },
+        "call": "sub",
+        "args": {
+          "n": {
+            "$expr": "v",
+            "path": "maxVal"
+          }
+        },
+        "asks": false
+      },
+      "common": {
+        "result": [
+          {
+            "key": "subRes",
+            "value": {
+              "$expr": "e",
+              "source": "result"
+            }
+          }
+        ]
+      }
+    },
+    "/main/bin-call": {
+      "kind": "call",
+      "name": "bin-call",
+      "indexKey": "/main/bin-call",
+      "pathKey": "0.2",
+      "codeKey": "B_0_2_call",
+      "typeId": "bbb4c16f-c98b-e91a-1eff-ef6059968f36",
+      "next": "/main/pipe-step",
+      "children": [],
+      "payload": {
+        "callKind": "bin",
+        "binName": "echo-tool",
+        "stepLabel": "bin-call",
+        "hasArgs": true,
+        "args": {
+          "value": {
+            "$expr": "v",
+            "path": "subRes"
+          }
+        },
+        "timeout": 5000,
+        "maxBytes": 65536,
+        "env": {
+          "MODE": "test"
+        },
+        "cwd": "/tmp"
+      },
+      "common": {
+        "result": [
+          {
+            "key": "binRes",
+            "value": {
+              "$expr": "e",
+              "source": "result"
+            }
+          }
+        ]
+      }
+    },
+    "/main/pipe-step": {
+      "kind": "pipeline",
+      "name": "pipe-step",
+      "indexKey": "/main/pipe-step",
+      "pathKey": "0.3",
+      "codeKey": "B_0_3_pipeline",
+      "typeId": "390a4e61-e267-2691-332f-9bd828f3a945",
+      "next": "/main/prompt-call",
+      "children": [],
+      "payload": {
+        "binaryName": "jq-like",
+        "format": "json",
+        "stderr": "forward",
+        "stepLabel": "pipe-step",
+        "hasInput": true,
+        "input": {
+          "$expr": "v",
+          "path": "items"
+        },
+        "hasArgs": true,
+        "args": [
+          "-c",
+          "."
+        ],
+        "timeout": 10000,
+        "isolate": true,
+        "env": {
+          "LC_ALL": "C"
+        },
+        "cwd": "/tmp"
+      },
+      "common": {
+        "result": [
+          {
+            "key": "pipeRes",
+            "value": {
+              "$expr": "e",
+              "source": "result"
+            }
+          }
+        ]
+      }
+    },
+    "/main/prompt-call": {
+      "kind": "call",
+      "name": "prompt-call",
+      "indexKey": "/main/prompt-call",
+      "pathKey": "0.4",
+      "codeKey": "B_0_4_call",
+      "typeId": "95fa807a-9c0d-cf25-dea1-2b0e945121c8",
+      "next": "/main/make-instance",
+      "children": [],
+      "payload": {
+        "callKind": "atom",
+        "lib": {
+          "kind": "atom",
+          "name": "npm:@fnet/prompt",
+          "protocol": "npm:"
+        },
+        "call": "npm:@fnet/prompt",
+        "args": {
+          "message": "Enter your name"
+        },
+        "asks": true
+      },
+      "common": {
+        "result": [
+          {
+            "key": "answer",
+            "value": {
+              "$expr": "e",
+              "source": "result"
+            }
+          }
+        ]
+      }
+    },
+    "/main/make-instance": {
+      "kind": "new",
+      "name": "make-instance",
+      "indexKey": "/main/make-instance",
+      "pathKey": "0.5",
+      "codeKey": "B_0_5_new",
+      "typeId": "1f67a165-b0af-5a0e-95db-b06b87345fb5",
+      "next": "/main/show-form",
+      "children": [],
+      "payload": {
+        "lib": {
+          "kind": "atom",
+          "name": "widget",
+          "protocol": "src:"
+        },
+        "from": "widget",
+        "import": "Widget",
+        "new": [
+          {
+            "$expr": "v",
+            "path": "answer"
+          }
+        ]
+      },
+      "common": {
+        "result": [
+          {
+            "key": "widget",
+            "value": {
+              "$expr": "e",
+              "source": "result"
+            }
+          }
+        ]
+      }
+    },
+    "/main/show-form": {
+      "kind": "form",
+      "name": "show-form",
+      "indexKey": "/main/show-form",
+      "pathKey": "0.6",
+      "codeKey": "B_0_6_form",
+      "typeId": "728b9eb8-9ecb-c50b-adb0-4c74ec8f3576",
+      "next": "/main/finish",
+      "children": [],
+      "payload": {
+        "lib": {
+          "kind": "atom",
+          "name": "confirm-form",
+          "protocol": "src:"
+        },
+        "form": "confirm-form",
+        "props": {
+          "title": {
+            "$expr": "e",
+            "source": "'Confirm ' + v::answer"
+          }
+        },
+        "screen": {
+          "index": 0,
+          "of": 1,
+          "kind": "steps"
+        },
+        "transition": {
+          "value": "fade"
+        }
+      },
+      "common": {
+        "result": [
+          {
+            "key": "formData",
+            "value": {
+              "$expr": "e",
+              "source": "result"
+            }
+          }
+        ]
+      }
+    },
+    "/main/finish": {
+      "kind": "return",
+      "name": "finish",
+      "indexKey": "/main/finish",
+      "pathKey": "0.7",
+      "codeKey": "B_0_7_return",
+      "typeId": "5f058a68-2aae-0cb8-9e11-034332ec6768",
+      "hasReturn": true,
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "return": {
+          "maxVal": {
+            "$expr": "v",
+            "path": "maxVal"
+          },
+          "binRes": {
+            "$expr": "v",
+            "path": "binRes"
+          },
+          "pipeRes": {
+            "$expr": "v",
+            "path": "pipeRes"
+          },
+          "formData": {
+            "$expr": "v",
+            "path": "formData"
+          }
+        }
+      }
+    },
+    "/sub": {
+      "kind": "subworkflow",
+      "name": "sub",
+      "indexKey": "/sub",
+      "pathKey": "1",
+      "codeKey": "B_1_subworkflow",
+      "typeId": "1e98aeb3-7942-7d43-d2bd-aba185a8f1d0",
+      "params": [
+        {
+          "key": "n",
+          "hasDefault": false
+        }
+      ],
+      "entryStep": "/sub/inc",
+      "children": [
+        "/sub/inc"
+      ]
+    },
+    "/sub/inc": {
+      "kind": "return",
+      "name": "inc",
+      "indexKey": "/sub/inc",
+      "pathKey": "1.0",
+      "codeKey": "B_1_0_return",
+      "typeId": "477b612d-dacb-d325-438d-29899d59ba2d",
+      "hasReturn": true,
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "return": {
+          "$expr": "e",
+          "source": "v::n + 1"
+        }
+      }
+    }
+  }
+}

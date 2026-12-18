@@ -1,0 +1,69 @@
+main:
+  features:
+    progress: steps
+    transition: fade
+  params:
+    - items
+  steps:
+    - fn-call:
+        call: use:e::Math.max
+        args:
+          - 3
+          - 42
+          - 7
+        result: maxVal
+    - sub-call:
+        call: sub
+        args:
+          n: v::maxVal
+        result: subRes
+    - bin-call:
+        call: bin:echo-tool
+        args:
+          value: v::subRes
+        timeout: 5s
+        maxBytes: 65536
+        env:
+          MODE: test
+        cwd: /tmp
+        result: binRes
+    - pipe-step:
+        pipeline: jq-like
+        input: v::items
+        args:
+          - -c
+          - '.'
+        timeout: 10s
+        isolate: true
+        stderr: forward
+        format: json
+        env:
+          LC_ALL: C
+        cwd: /tmp
+        result: pipeRes
+    - prompt-call:
+        prompt: Enter your name
+        result: answer
+    - make-instance:
+        new:
+          - v::answer
+        from: widget
+        import: Widget
+        result: widget
+    - show-form:
+        form: confirm-form
+        props:
+          title: e::'Confirm ' + v::answer
+        result: formData
+    - finish:
+        return:
+          maxVal: v::maxVal
+          binRes: v::binRes
+          pipeRes: v::pipeRes
+          formData: v::formData
+sub:
+  params:
+    - n
+  steps:
+    - inc:
+        return: e::v::n + 1

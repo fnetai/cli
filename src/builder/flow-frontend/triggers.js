@@ -1,10 +1,5 @@
 import { createHash } from 'node:crypto';
-import Ajv from 'ajv';
-import Ajv2019 from 'ajv/dist/2019.js';
-import Ajv2020 from 'ajv/dist/2020.js';
-import addFormats from 'ajv-formats';
 import { warn, stepPath, closestName } from '../common/report.js';
-import { warnProjectResourcesOnSdk1 } from '../api/project-resources/index.js';
 
 // The input schema of a tool whose flow does not write one: its params. A param with a
 // default is that kind of value and has it as its default; a param without one is asked for
@@ -128,47 +123,6 @@ export function initReceives({ root, flowsAsWritten, atom }) {
   }
 }
 
-/**
- * host: true. Which flows of the build an Atom can run from the one file, and whether the
- * file is built at all. The file holds the library's engine, which is that of main: when main
- * can show forms, the engine asks for a page before any flow runs, so nothing of the file
- * runs in an Atom, and it is not built. A flow with a form step has no page there either,
- * and one with a schedule step would leave its task behind: they are in the file, as they
- * are in the library, and are not named among the flows to run.
- * @param {Object} root - The tree of the flows.
- * @param {Object} features - The features of the project, after initFeatures.
- */
-export function initHost({ root, features, apiContext }) {
-  if (features.host_enabled !== true) return;
-
-  const main = root.childs.find(flow => flow.name === 'main');
-  if (features.form_enabled === true && main?.definition?.features?.server !== true) {
-    console.warn("Warning: host: a flow of this project shows forms and 'main' does not say features: server: true, so the engine of the project asks for a page and no flow of it runs in an Atom. The one file an Atom runs is not built; give main that line (the forms stay with the app flow).");
-    features.host_enabled = false;
-    return;
-  }
-
-  // A flow is not one to run there when a step of it shows a form (no page), or sets a task
-  // on a schedule (the task would outlive the run, in a process the runs share), or when it
-  // calls a flow of the file that does.
-  const byName = new Map(root.childs.map(flow => [flow.name, flow]));
-  const stepsOf = (node) => (node.childs || []).flatMap(child => [child, ...stepsOf(child)]);
-  const unfit = new Set(root.childs.filter(flow => stepsOf(flow).some(step => step.type === 'form' || step.type === 'schedule')).map(flow => flow.name));
-  const calls = (flow) => stepsOf(flow).map(step => step.definition?.call).filter(name => typeof name === 'string' && byName.has(name));
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const flow of root.childs) {
-      if (!unfit.has(flow.name) && calls(flow).some(name => unfit.has(name))) { unfit.add(flow.name); grew = true; }
-    }
-  }
-  // The atom target names the others in its doc (entries.host.flows).
-  const hostFlows = root.childs.filter(flow => !unfit.has(flow.name)).map(flow => flow.name);
-  if (apiContext) apiContext.hostFlows = hostFlows;
-  // ... and the build says them.
-  features.host_flows = hostFlows;
-  return hostFlows;
-}
-
 export async function initFeaturesFromNodes({ childs, features }) {
 
   for await (const child of childs) {
@@ -176,27 +130,6 @@ export async function initFeaturesFromNodes({ childs, features }) {
     if (child.type === 'form' && !Reflect.has(features, 'form')) features.form = true;
 
     await initFeaturesFromNodes({ childs: child.childs, features });
-  }
-}
-
-export async function initEntryFiles({ root, features }) {
-
-  for await (const flow of root.childs) {
-
-    let fileName;
-
-    if (flow.name === 'main') fileName = `index.js`;
-    else if (flow.name === 'cli') fileName = `cli.js`;
-    else if (flow.name === 'app') fileName = `app.js`;
-    else if (flow.name === 'api') fileName = `api.js`;
-    else continue;
-
-    // main has two entries: index.js is the library of the package, which also gives the
-    // other flows by name (engine.flow(name), fnetai/cli#146); main.js is main alone, and is
-    // what the page and the command line program import.
-    features[`${flow.name}_default_entry_file`] = flow.name === 'main' ? 'main.js' : fileName;
-
-    flow.entryFile = fileName;
   }
 }
 
@@ -298,8 +231,6 @@ export function initTools({ root, features }) {
       input: tool.input || inputOfParams(flow.definition.params),
       output: tool.output,
       annotations: tool.annotations,
-      entryFile: `tool_${flow.codeKey}.js`,
-      module: `Tool_${tools.length}`,
     };
     // What tools/list gives for it, as MCP names it.
     flow.tool.definition = {
@@ -465,9 +396,6 @@ export function initResources({ root, features }) {
       // The flow the command line program runs: with cli/index.js of the project, its reads
       // go through it, as the program's own runs (and the calls of its tool) do.
       entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
-      // The entry of a flow that is offered: the one its tool has, when it is a tool too.
-      entryFile: flow.tool?.entryFile || `tool_${flow.codeKey}.js`,
-      module: flow.tool?.module || `Resource_${resources.length}`,
     };
     // What resources/list (or resources/templates/list) gives for it, besides its URI and name.
     flow.resource.metadata = Object.fromEntries(Object.entries({
@@ -503,20 +431,14 @@ export function initResources({ root, features }) {
  */
 export function initCompleters({ root, features }) {
   const completions = { prompts: [], resources: [] };
-  let completers = 0;
   const resolve = (spec, where, verb = 'is completed by') => {
     if (spec.values) return { values: spec.values };
     const flow = root.childs.find(one => one.name === spec.flow);
     if (!flow) throw new Error(`${where} ${verb} the flow '${spec.flow}', and the flows file has no flow of that name.`);
     if (!flow.completer) {
-      const shared = flow.tool || flow.resource || flow.promptTemplate;
-      flow.completer = {
-        flow: flow.name,
-        entryFile: shared?.entryFile || `tool_${flow.codeKey}.js`,
-        module: shared?.module || `Completer_${completers++}`,
-      };
+      flow.completer = { flow: flow.name };
     }
-    return { module: flow.completer.module };
+    return { flow: flow.name };
   };
   for (const prompt of features.mcp_prompts || []) {
     for (const [argument, spec] of Object.entries(prompt.complete || {})) {
@@ -529,7 +451,7 @@ export function initCompleters({ root, features }) {
       completions.resources.push({ uri: resource.uri, variable, ...resolve(spec, `The variable '${variable}' of the resource ${resource.uri}`) });
     }
     // The flow that lists the resources of the template: an entry of its own, as a completer.
-    if (resource.list) resource.listModule = resolve({ flow: resource.list }, `The resource template ${resource.uri}`, 'is listed by').module;
+    if (resource.list) resource.listFlow = resolve({ flow: resource.list }, `The resource template ${resource.uri}`, 'is listed by').flow;
   }
   // What a completion may name: every prompt, and every resource (a static one gives none).
   completions.knownPrompts = (features.mcp_prompts || []).map(prompt => prompt.name);
@@ -696,7 +618,6 @@ export function initPromptTemplates({ root, features }) {
 
     const complete = readComplete({ said: Object.keys(completing).length ? completing : undefined, names: Object.keys(params.properties), what: `the prompt-template of flow '${flow.name}'`, of: 'argument' });
 
-    const shared = flow.tool || flow.resource;
     flow.promptTemplate = {
       flow: flow.name,
       name,
@@ -708,9 +629,6 @@ export function initPromptTemplates({ root, features }) {
       // The flow the command line program runs: with cli/index.js of the project, it goes
       // through it, as the program's own runs do.
       entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
-      // The entry of a flow that is offered: the one its tool or resource has, when it is one.
-      entryFile: shared?.entryFile || `tool_${flow.codeKey}.js`,
-      module: shared?.module || `Prompt_${prompts.length}`,
     };
     prompts.push(flow.promptTemplate);
   }
@@ -728,63 +646,6 @@ export function initPromptTemplates({ root, features }) {
 
   features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
   features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
-}
-
-/**
- * The resources need the SDK v2 (the bun runtime); a server built with the SDK v1 lists none.
- * @param {Object} features - The features of the project, after initFeatures.
- */
-export function checkResourceRuntime({ features, runtime }) {
-  if (features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk === 2) return;
-  const why = runtime === 'bun' ? 'cli.mcp.sdk: 1' : 'the node runtime';
-  const resources = features.mcp_resources || [];
-  if (resources.length) {
-    warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of the MCP server, which is built with the SDK v1 (${why}); it lists no resources. The bun runtime builds it with the SDK v2.`);
-  }
-  warnProjectResourcesOnSdk1({ features, runtime });
-  const changing = (features.mcp_tools || []).filter(tool => tool.changes?.length);
-  if (changing.length) {
-    warn(`${changing.map(one => `'${one.flow}'`).join(', ')} ${changing.length > 1 ? 'say' : 'says'} changes:, and the MCP server is built with the SDK v1 (${why}); it takes no subscriptions and tells of no changes. The bun runtime builds it with the SDK v2.`);
-  }
-  const prompts = features.mcp_prompts || [];
-  if (prompts.length) {
-    warn(`${prompts.map(one => `'${one.flow}'`).join(', ')} ${prompts.length > 1 ? 'are prompts' : 'is a prompt'} of the MCP server, which is built with the SDK v1 (${why}); it lists no prompts. The bun runtime builds it with the SDK v2.`);
-  }
-}
-
-/**
- * Compiles the input and output schemas of the tools as the SDK v2 compiles them when the
- * server starts, so that a schema it cannot compile stops the build with the name of its
- * tool, instead of every request of the server failing (the SDK v1 listed any schema as it
- * was written, and it is not checked for it). The engine is the one the SDK chooses: no
- * $schema or 2020-12, Ajv2020; 2019-09, Ajv2019; draft-07 or draft-06, Ajv; any other
- * dialect is refused.
- * @param {Object} features - The features of the project, after initFeatures.
- */
-export function checkToolSchemas({ features }) {
-  if (features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk !== 2) return;
-  const engines = {};
-  const engineOf = (schema) => {
-    const dialect = typeof schema.$schema === 'string' ? schema.$schema.replace(/#$/, '') : undefined;
-    if (!dialect || /2020-12/.test(dialect)) return engines.v2020 ||= new Ajv2020({ strict: false, validateSchema: false, allErrors: true });
-    if (/2019-09/.test(dialect)) return engines.v2019 ||= new Ajv2019({ strict: false, validateSchema: false, allErrors: true });
-    if (/draft-0[67]/.test(dialect)) {
-      if (!engines.v7) { engines.v7 = new Ajv({ strict: false, validateFormats: true, validateSchema: false, allErrors: true, logger: false }); addFormats(engines.v7); }
-      return engines.v7;
-    }
-    throw new Error(`its $schema is ${schema.$schema}, a dialect the MCP SDK does not take (2020-12, 2019-09, draft-07 or draft-06)`);
-  };
-  for (const tool of features.mcp_tools || []) {
-    for (const [key, schema] of [['input', tool.input], ['output', tool.output]]) {
-      if (!schema) continue;
-      try {
-        engineOf(schema).compile(schema);
-      }
-      catch (error) {
-        throw new Error(`The ${key} schema of the tool '${tool.name}' (flow '${tool.flow}') cannot be compiled, so its MCP server could not start: ${error.message}`);
-      }
-    }
-  }
 }
 
 /**
@@ -822,7 +683,7 @@ export function checkToolSchemas({ features }) {
  * @param {Object} features - The features of the project file.
  * @param {string} runtime - The runtime of the project.
  */
-export function initSkills({ root, features, runtime }) {
+export function initSkills({ root, features }) {
   const KEYS = ['id', 'name', 'description', 'tags', 'examples', 'inputModes', 'outputModes', 'steps'];
   const skills = [];
   const texts = (value, what, flow) => {
@@ -863,9 +724,6 @@ export function initSkills({ root, features, runtime }) {
     flow.skill = {
       flow: flow.name,
       id,
-      // The entry of a flow that is offered: the one its tool has, when it is a tool too.
-      entryFile: flow.tool?.entryFile || `tool_${flow.codeKey}.js`,
-      module: flow.tool?.module || `Skill_${skills.length}`,
       entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
       // Each step the flow starts is the status of its task (working), unless it says steps: false.
       steps: skill.steps !== false,
@@ -908,9 +766,6 @@ export function initSkills({ root, features, runtime }) {
     }
     desk = {
       flow: flow.name,
-      // The entry of a flow that is offered: the one its tool or skill has, when it is one.
-      entryFile: flow.tool?.entryFile || flow.skill?.entryFile || `tool_${flow.codeKey}.js`,
-      module: flow.tool?.module || flow.skill?.module || 'Agent_0',
       entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
       steps: agent.steps !== false,
       description: agent.description === undefined ? undefined : String(agent.description),
@@ -922,30 +777,4 @@ export function initSkills({ root, features, runtime }) {
   features.a2a_agent = desk;
   // The flows that show no step of their own (steps: false), also when the desk calls them.
   features.a2a_quiet_flows = [...skills.filter(skill => !skill.steps).map(skill => skill.flow), ...(desk && !desk.steps ? [desk.flow] : [])];
-  // The entries the command line program imports: each offered flow once, a tool, a skill or
-  // the front desk.
-  const offered = [...(features.mcp_tools || []), ...(features.mcp_resources || []), ...(features.mcp_prompts || []), ...(features.mcp_completers || []), ...skills, ...(desk ? [desk] : [])];
-  features.offered_entries = offered.filter((one, index) => offered.findIndex(other => other.module === one.module) === index).map(one => ({ module: one.module, entryFile: one.entryFile }));
-  if (skills.length === 0 && !desk) return;
-  // Who the warnings below name: the skills, and the front desk.
-  const named = [...skills, ...(desk && !skills.some(skill => skill.flow === desk.flow) ? [desk] : [])];
-  const who = named.length === skills.length
-    ? `${skills.map(skill => `'${skill.flow}'`).join(', ')} ${skills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent`
-    : `${named.map(one => `'${one.flow}'`).join(', ')} ${named.length > 1 ? 'are flows' : 'is a flow'} of an A2A agent (skill:, agent:)`;
-
-  const cli = features.cli;
-  const a2a = cli?.a2a;
-  if (a2a === false || a2a?.enabled === false) return;
-  if (cli === false || cli?.enabled === false) {
-    warn(`${who}, and the project has no command line program (features: cli is off), which is the agent; nothing serves ${named.length > 1 ? 'them' : 'it'}.`);
-    return;
-  }
-  if (runtime !== 'bun') {
-    warn(`${who}, which needs the bun runtime; this project runs on ${runtime || 'node'}, so no agent is built.`);
-    // Not even when the project file switches it on: the agent is served by Bun.serve.
-    if (a2a !== null && typeof a2a === 'object') a2a.enabled = false;
-    return;
-  }
-  features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
-  features.cli.a2a = { ...(a2a !== null && typeof a2a === 'object' ? a2a : {}), enabled: true };
 }

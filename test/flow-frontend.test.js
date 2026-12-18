@@ -12,7 +12,7 @@ import flownetJson from '../src/builder/bpmn/flownet.json' with { type: 'json' }
 const TMP_DIRS = [];
 
 function makeProject(flowsYaml, fnetYml = 'name: frontend-unit-test\nfeatures:\n  s::runtime.type: bun\n') {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-8a1-frontend-')));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-8a2-frontend-')));
   TMP_DIRS.push(dir);
   fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'fnet.yml'), fnetYml, 'utf8');
@@ -20,13 +20,14 @@ function makeProject(flowsYaml, fnetYml = 'name: frontend-unit-test\nfeatures:\n
   return dir;
 }
 
-async function compileStandalone(dir, argv = { mode: 'file', bpmn: true }) {
+async function compileStandalone(dir, argv = { mode: 'file', bpmn: true }, { resolve = true } = {}) {
   const origCwd = process.cwd();
   process.chdir(dir);
   try {
     const context = await createContext(argv, { build: true });
     const frontend = new FlowFrontend(context);
     const compiled = await frontend.compile({ buildMode: argv.mode === 'build' });
+    if (resolve) await frontend.resolve();
     return { frontend, compiled };
   } finally {
     process.chdir(origCwd);
@@ -46,14 +47,28 @@ async function buildBpmnViaBuilder(dir, argv = { mode: 'bpmn', bpmn: true }) {
   }
 }
 
+function collectBpmnEdges(proc) {
+  const edges = [];
+  const walk = (container, prefix = '') => {
+    for (const el of container.flowElements || []) {
+      if (el.$type === 'bpmn:SequenceFlow') {
+        edges.push(`${prefix}${el.sourceRef?.name || el.sourceRef?.$type} -> ${el.targetRef?.name || el.targetRef?.$type}`);
+      }
+      if (el.flowElements) walk(el, `${prefix}${el.name}/`);
+    }
+  };
+  walk(proc);
+  return edges;
+}
+
 afterAll(() => {
   for (const d of TMP_DIRS) {
     try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
   }
 });
 
-describe('Phase 8a.1: FlowFrontend extraction, serialisable tree & builder BPMN path', () => {
-  test('compiles a multi-flow project without Bun builder and produces a JSON-serialisable indexKey tree', async () => {
+describe('Phase 8a: FlowFrontend standalone compile + resolve, serialisable graph & BPMN', () => {
+  test('compiles and resolves a multi-flow project without Bun builder and produces a JSON-serialisable indexKey graph', async () => {
     const dir = makeProject(`main:
   params:
     - x
@@ -84,7 +99,6 @@ helper:
     expect(Object.keys(compiled.flowsAsWritten)).toEqual(['main', 'helper']);
 
     const graph = frontend.toSerializableGraph();
-    // Must round-trip through JSON with zero circular references
     const roundTripped = JSON.parse(JSON.stringify(graph));
     expect(roundTripped).toEqual(graph);
     expect(roundTripped.project.name).toBe('frontend-unit-test');
@@ -92,11 +106,11 @@ helper:
     expect(roundTripped.nodes['/main/guard'].kind).toBe('tryexcept');
     expect(roundTripped.nodes['/main/guard'].sugar).toBe('onerror');
     expect(roundTripped.nodes['/main/guard'].children).toEqual(['/main/guard/try', '/main/guard/except']);
-    expect(roundTripped.nodes['/main/guard'].next).toBeUndefined();
+    expect(roundTripped.nodes['/main/guard/try'].next).toBe('/main/done');
     expect(roundTripped.nodes['/helper/calc'].kind).toBe('assign');
   });
 
-  test('builder path emits valid zero-warning BPMN with complete sequence flows across branches and error boundaries', async () => {
+  test('standalone FlowFrontend.generateBpmn() after resolve() matches builder-path BPMN sequence flows', async () => {
     const dir = makeProject(`main:
   params:
     - x
@@ -118,33 +132,31 @@ helper:
         return: v::label
 `);
 
-    const { diagramXML } = await buildBpmnViaBuilder(dir);
     const moddle = new BpmnModdle({ atom: atomJson, flownet: flownetJson });
-    const { rootElement, warnings } = await moddle.fromXML(diagramXML);
-    expect(warnings).toEqual([]);
-    const proc = rootElement.rootElements.find((e) => e.$type === 'bpmn:Process' && e.name === 'main');
-    expect(proc).toBeDefined();
 
-    const edges = [];
-    const collectFlows = (container, prefix = '') => {
-      for (const el of container.flowElements || []) {
-        if (el.$type === 'bpmn:SequenceFlow') {
-          edges.push(`${prefix}${el.sourceRef?.name || el.sourceRef?.$type} -> ${el.targetRef?.name || el.targetRef?.$type}`);
-        }
-        if (el.flowElements) collectFlows(el, `${prefix}${el.name}/`);
-      }
-    };
-    collectFlows(proc);
+    const { frontend } = await compileStandalone(dir);
+    const standalone = await frontend.generateBpmn();
+    const viaBuilder = await buildBpmnViaBuilder(dir);
 
-    // Verify top-level edges, if/else branch exits, and error boundary -> except -> finish
-    expect(edges).toContain('bpmn:StartEvent -> decide');
-    expect(edges).toContain('decide -> guard');
-    expect(edges).toContain('guard -> finish');
-    expect(edges).toContain('decide/e::v.x > 0 -> /main/guard');
-    expect(edges).toContain('decide/default -> /main/guard');
-    expect(edges).toContain('guard/try -> /main/finish');
-    expect(edges).toContain('guard/bpmn:BoundaryEvent -> except');
-    expect(edges).toContain('guard/except -> /main/finish');
+    const parsedStandalone = await moddle.fromXML(standalone.diagramXML);
+    const parsedBuilder = await moddle.fromXML(viaBuilder.diagramXML);
+    expect(parsedStandalone.warnings).toEqual([]);
+    expect(parsedBuilder.warnings).toEqual([]);
+
+    const procStandalone = parsedStandalone.rootElement.rootElements.find((e) => e.$type === 'bpmn:Process' && e.name === 'main');
+    const procBuilder = parsedBuilder.rootElement.rootElements.find((e) => e.$type === 'bpmn:Process' && e.name === 'main');
+
+    const standaloneEdges = collectBpmnEdges(procStandalone);
+    const builderEdges = collectBpmnEdges(procBuilder);
+    expect(standaloneEdges).toEqual(builderEdges);
+    expect(standaloneEdges).toContain('bpmn:StartEvent -> decide');
+    expect(standaloneEdges).toContain('decide -> guard');
+    expect(standaloneEdges).toContain('guard -> finish');
+    expect(standaloneEdges).toContain('decide/e::v.x > 0 -> /main/guard');
+    expect(standaloneEdges).toContain('decide/default -> /main/guard');
+    expect(standaloneEdges).toContain('guard/try -> /main/finish');
+    expect(standaloneEdges).toContain('guard/bpmn:BoundaryEvent -> except');
+    expect(standaloneEdges).toContain('guard/except -> /main/finish');
   });
 
   test('FlowFrontend enforces front-end validation and preserves exact error messages for non-map flows', async () => {

@@ -9,11 +9,8 @@ import { warn, stepPath, checkStepItem } from '../common/report.js';
 // The top-level keys of a flows file that describe the file; every other key is a flow.
 export const RESERVED_FLOW_KEYS = ['$meta', '$play', '$project', '$features', '$input', '$output', '$commands'];
 
-// The flows that are entries of the built package (see initEntryFiles).
+// The flows that are entries of the built package (see runtime backend entry-file assignment).
 export const ENTRY_FLOWS = ['main', 'cli', 'app', 'api'];
-
-// What the build writes for `call: <name>` when nothing has that name: src/<name>.js.
-export const EMPTY_FUNCTION = 'export default async (input)=>{\n}';
 
 export function checkMainFlow({ workflow, buildMode = false }) {
   if (workflow === null || typeof workflow !== 'object' || Array.isArray(workflow)) {
@@ -310,6 +307,7 @@ export async function addFlowsFromSrc({
   blockBuilderContext,
   atomName,
   typeIdsMet,
+  srcFileConflict,
 }) {
   if (protocol !== 'src:') return;
 
@@ -353,19 +351,9 @@ export async function addFlowsFromSrc({
     const shown = path.join('src', path.basename(file));
     const isFlowOf = (w) => w !== null && typeof w === 'object' && Array.isArray(w.steps);
 
-    const jsFile = path.resolve(srcDir, `${name}.js`);
-    if (fs.existsSync(jsFile)) {
-      if (fs.readFileSync(jsFile, 'utf8').trim() === EMPTY_FUNCTION.trim()) {
-        let beside;
-        try { beside = (await fnetYaml({ file, tags })).parsed; } catch { /* not ours to read */ }
-        if (isFlowOf(beside) && beside.enabled !== false) {
-          warn(
-            `call: ${name} runs src/${name}.js, the empty function a build created, and not the flow in ${shown}. ` +
-            `Delete src/${name}.js to run the flow.`
-          );
-        }
-      }
-      continue;
+    if (typeof srcFileConflict === 'function') {
+      const handled = await srcFileConflict({ name, projectSrcDir: srcDir, file, shown, tags, isFlowOf });
+      if (handled) continue;
     }
 
     let flow;
