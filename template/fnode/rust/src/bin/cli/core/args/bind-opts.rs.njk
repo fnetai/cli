@@ -1,0 +1,44 @@
+{# Server --cli-port and --cli-host option extractor; included by cli/core/args/index.rs.njk when rust.anyServerEnabled #}
+
+fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<String>), String> {
+    let cli_port_opt = extract_raw_opt(raw_map, "cli-port", "cli_port")?;
+    let port: u16 = if let Some(raw_port) = cli_port_opt {
+        raw_port
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| format!("Invalid value for --cli-port: {raw_port}"))?
+    } else {
+{%- if rust.cliServes %}
+        if let Ok(env_port) = std::env::var({{ rust.cliServes.port_env | dump | safe }}) {
+            let trimmed = env_port.trim();
+            if !trimmed.is_empty() {
+                trimmed
+                    .parse::<u16>()
+                    .map_err(|_| format!("Invalid port in {{ rust.cliServes.port_env }}: {env_port}"))?
+            } else {
+                {{ rust.cliPort or 3000 }}u16
+            }
+        } else {
+            {{ rust.cliPort or 3000 }}u16
+        }
+{%- else %}
+        {{ rust.cliPort or 3000 }}u16
+{%- endif %}
+    };
+
+    let cli_host_opt = extract_raw_opt(raw_map, "cli-host", "cli_host")?;
+    let host: Option<String> = if let Some(raw_host) = cli_host_opt {
+        Some(raw_host)
+    } else {
+{%- if rust.cliServes %}
+        match std::env::var({{ rust.cliServes.host_env | dump | safe }}) {
+            Ok(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
+            _ => {% if rust.cliHost %}Some(String::from({{ rust.cliHost | dump | safe }})){% else %}None{% endif %},
+        }
+{%- else %}
+        {% if rust.cliHost %}Some(String::from({{ rust.cliHost | dump | safe }})){% else %}None{% endif %}
+{%- endif %}
+    };
+
+    Ok((port, host))
+}

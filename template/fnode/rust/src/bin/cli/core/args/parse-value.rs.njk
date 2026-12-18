@@ -1,0 +1,193 @@
+{# CLI flag value parsing, nested dot-path insertion, and JSON deep-merge helpers; included by cli/core/args/index.rs.njk #}
+
+fn has_leading_zero(raw: &str) -> bool {
+    let digits = raw.strip_prefix('-').unwrap_or(raw);
+    digits.len() > 1 && digits.starts_with('0') && digits.as_bytes()[1].is_ascii_digit()
+}
+
+fn parse_integer(raw: &str) -> Option<Value> {
+    if has_leading_zero(raw) {
+        return None;
+    }
+    if let Ok(i) = raw.parse::<i64>() {
+        return Some(Value::Number(i.into()));
+    }
+    if let Ok(u) = raw.parse::<u64>() {
+        return Some(Value::Number(u.into()));
+    }
+    None
+}
+
+fn parse_float(raw: &str) -> Option<Value> {
+    if !raw.contains('.') && !raw.contains('e') && !raw.contains('E') {
+        return None;
+    }
+    if let Ok(f) = raw.parse::<f64>() {
+        if f.is_finite() {
+            if let Some(num) = serde_json::Number::from_f64(f) {
+                return Some(Value::Number(num));
+            }
+        }
+    }
+    None
+}
+
+fn parse_untyped(raw: &str) -> Value {
+{%- if rust.isFlow %}
+    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        if !hex.is_empty() {
+            if let Ok(i) = i64::from_str_radix(hex, 16) {
+                return Value::Number(i.into());
+            }
+            if let Ok(u) = u64::from_str_radix(hex, 16) {
+                return Value::Number(u.into());
+            }
+        }
+    }
+
+    if let Some(num) = parse_integer(raw) {
+        return num;
+    }
+    if let Some(num) = parse_float(raw) {
+        return num;
+    }
+
+    Value::String(raw.to_string())
+{%- else %}
+    match raw {
+        "true" => return Value::Bool(true),
+        "false" => return Value::Bool(false),
+        "null" => return Value::Null,
+        _ => {}
+    }
+
+    if raw.starts_with('{') || raw.starts_with('[') || raw.starts_with('"') {
+        if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+            return parsed;
+        }
+    }
+
+    if let Some(num) = parse_integer(raw) {
+        return num;
+    }
+    if let Some(num) = parse_float(raw) {
+        return num;
+    }
+
+    Value::String(raw.to_string())
+{%- endif %}
+}
+
+fn parse_with_type(key: &str, raw: &str, expected: &str) -> Result<Value, String> {
+    match expected {
+        "string" => Ok(Value::String(raw.to_string())),
+        "boolean" => match raw {
+            "true" | "1" => Ok(Value::Bool(true)),
+            "false" | "0" => Ok(Value::Bool(false)),
+            _ => Err(format!("Invalid boolean value for --{key}: {raw}")),
+        },
+        "integer" => {
+            if let Ok(i) = raw.parse::<i64>() {
+                Ok(Value::Number(i.into()))
+            } else if let Ok(u) = raw.parse::<u64>() {
+                Ok(Value::Number(u.into()))
+            } else {
+                Err(format!("Invalid integer value for --{key}: {raw}"))
+            }
+        }
+        "number" => {
+            if let Ok(i) = raw.parse::<i64>() {
+                Ok(Value::Number(i.into()))
+            } else if let Ok(u) = raw.parse::<u64>() {
+                Ok(Value::Number(u.into()))
+            } else if let Ok(f) = raw.parse::<f64>() {
+                serde_json::Number::from_f64(f)
+                    .map(Value::Number)
+                    .ok_or_else(|| format!("Invalid number value for --{key}: {raw}"))
+            } else {
+                Err(format!("Invalid number value for --{key}: {raw}"))
+            }
+        }
+        "array" => {
+            if raw.starts_with('[') {
+                serde_json::from_str::<Value>(raw)
+                    .map_err(|e| format!("Invalid JSON array for --{key}: {e}"))
+            } else if let Some(item_ty) = schema_item_type(key) {
+                parse_with_type(key, raw, item_ty)
+            } else {
+                Ok(parse_untyped(raw))
+            }
+        }
+        "object" => serde_json::from_str::<Value>(raw)
+            .map_err(|e| format!("Invalid JSON object for --{key}: {e}")),
+        _ => Ok(parse_untyped(raw)),
+    }
+}
+
+fn insert_nested(root: &mut Map<String, Value>, key: &str, value: Value, force_array: bool) {
+    let parts: Vec<&str> = key.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return;
+    }
+
+    let mut current = root;
+    for part in &parts[..parts.len() - 1] {
+        let entry = current
+            .entry((*part).to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Map::new());
+        }
+        current = entry.as_object_mut().unwrap();
+    }
+
+    let leaf = parts[parts.len() - 1].to_string();
+    match current.get_mut(&leaf) {
+        Some(Value::Array(arr)) => {
+            if let Value::Array(mut extra) = value {
+                arr.append(&mut extra);
+            } else {
+                arr.push(value);
+            }
+        }
+        Some(existing) => {
+            let prev = std::mem::replace(existing, Value::Null);
+            *existing = Value::Array(vec![prev, value]);
+        }
+        None => {
+            if force_array && !value.is_array() {
+                current.insert(leaf, Value::Array(vec![value]));
+            } else {
+                current.insert(leaf, value);
+            }
+        }
+    }
+}
+
+fn deep_merge_object(target: &mut Map<String, Value>, source: Map<String, Value>) {
+    for (k, v) in source {
+        match (target.get_mut(&k), v) {
+            (Some(Value::Object(t_obj)), Value::Object(s_obj)) => {
+                deep_merge_object(t_obj, s_obj);
+            }
+            (_, other) => {
+                target.insert(k, other);
+            }
+        }
+    }
+}
+
+fn merge_into(base: &Option<Value>, flags: Map<String, Value>, warn_on_drop: bool) -> Value {
+    let mut input = base.clone().unwrap_or_else(|| Value::Object(Map::new()));
+    if !flags.is_empty() {
+        if let Value::Object(ref mut obj) = input {
+            deep_merge_object(obj, flags);
+        } else {
+            if warn_on_drop {
+                eprintln!("Warning: non-object --json value ignored because CLI flags were also provided");
+            }
+            input = Value::Object(flags);
+        }
+    }
+    input
+}

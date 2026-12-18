@@ -1,0 +1,28 @@
+{# Raw string option extractor shared by server mode flag parsers; included by cli/core/args/index.rs.njk when rust.anyServerEnabled #}
+
+fn extract_raw_opt(
+    raw_map: &Map<String, Value>,
+    hyphen_key: &str,
+    underscore_key: &str,
+) -> Result<Option<String>, String> {
+    for key in [hyphen_key, underscore_key] {
+        if let Some(val) = raw_map.get(key) {
+            let resolved = match val {
+                Value::String(s) if !s.is_empty() => Some(s.clone()),
+                Value::String(_) | Value::Bool(false) | Value::Null => None,
+                Value::Array(arr) => match arr.last() {
+                    Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+                    Some(Value::String(_)) | Some(Value::Bool(false)) | Some(Value::Null) | None => None,
+                    Some(Value::Bool(true)) => return Err(format!("Missing value for --{key}")),
+                    Some(other) => Some(other.to_string()),
+                },
+                Value::Bool(true) => return Err(format!("Missing value for --{key}")),
+                other => Some(other.to_string()),
+            };
+            if resolved.is_some() {
+                return Ok(resolved);
+            }
+        }
+    }
+    Ok(None)
+}

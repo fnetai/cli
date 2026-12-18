@@ -1,0 +1,26 @@
+{# Pipeline CLI option extractor (--pipeline-mode/format); included by cli/core/args/index.rs.njk #}
+
+fn extract_pipeline_opt(
+    raw_map: &Map<String, Value>,
+    hyphen_key: &str,
+    underscore_key: &str,
+    default_val: &str,
+) -> Result<String, String> {
+    for key in [hyphen_key, underscore_key] {
+        if let Some(val) = raw_map.get(key) {
+            return match val {
+                Value::String(s) if !s.is_empty() => Ok(s.clone()),
+                Value::String(_) => Ok(default_val.to_string()),
+                Value::Array(arr) => match arr.last() {
+                    Some(Value::String(s)) if !s.is_empty() => Ok(s.clone()),
+                    Some(Value::String(_)) => Ok(default_val.to_string()),
+                    Some(other) => Ok(other.to_string()),
+                    None => Ok(default_val.to_string()),
+                },
+                Value::Bool(true) => Err(format!("Missing value for --{key}")),
+                other => Ok(other.to_string()),
+            };
+        }
+    }
+    Ok(default_val.to_string())
+}

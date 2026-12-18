@@ -1,0 +1,23 @@
+{# CLI argument parsing orchestrator (core parsers and per-mode option extractors); included by cli.rs.njk #}
+{%- include "./parse-value.rs.njk" %}
+{%- include "./options.rs.njk" %}
+{%- if rust.httpEnabled %}
+{%- include "../../modes/http/args.rs.njk" %}
+{%- endif %}
+{%- if rust.anyServerEnabled %}
+{%- include "./raw-opt.rs.njk" %}
+{%- endif %}
+{%- if rust.anyServerEnabled %}
+{%- include "./bind-opts.rs.njk" %}
+{%- endif %}
+{%- if rust.webhookEnabled %}
+{%- include "../../modes/webhook/args.rs.njk" %}
+{%- endif %}
+{%- if rust.websocketEnabled %}
+{%- include "../../modes/websocket/args.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpEnabled %}
+{%- include "../../modes/mcp/args.rs.njk" %}
+{%- endif %}
+{%- include "../../modes/pipeline/args.rs.njk" %}
+{%- include "./parse-cli.rs.njk" %}

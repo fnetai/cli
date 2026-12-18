@@ -1,0 +1,29 @@
+{# Parsed CLI options struct across active runtime modes; included by cli/core/args/index.rs.njk #}
+
+struct CliOptions {
+    cli_mode: String,
+    pipeline_mode: String,
+    pipeline_format: String,
+{%- if rust.anyServerEnabled %}
+    cli_port: u16,
+    cli_host: Option<String>,
+{%- endif %}
+{%- if rust.webhookEnabled %}
+    webhook_path: String,
+    webhook_secret: Option<String>,
+    webhook_signature_header: String,
+{%- endif %}
+{%- if rust.websocketEnabled %}
+    ws_heartbeat: u64,
+{%- endif %}
+{%- if rust.mcpEnabled %}
+    mcp_transport: String,
+    cli_verbose: bool,
+{%- endif %}
+    input: Value,
+{%- if rust.isFlow %}
+    #[allow(dead_code)]
+{%- endif %}
+    raw_fallback_input: Option<Value>,
+    stdout_format: String,
+}

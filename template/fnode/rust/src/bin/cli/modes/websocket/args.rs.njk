@@ -1,0 +1,11 @@
+{# WebSocket CLI option extractor (--ws-heartbeat); included by cli/core/args/index.rs.njk when rust.websocketEnabled #}
+
+fn extract_ws_heartbeat_opt(raw_map: &Map<String, Value>) -> Result<u64, String> {
+    match extract_raw_opt(raw_map, "ws-heartbeat", "ws_heartbeat")? {
+        Some(raw) => raw
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| format!("Invalid value for --ws-heartbeat: {raw}")),
+        None => Ok(30_000),
+    }
+}
