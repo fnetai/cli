@@ -81,13 +81,13 @@ jobs:
 
   unit-call-bin-windows:
     # Windows verification of `call: bin:` lookup (<name>/.exe/.cmd), .cmd invocation,
-    # Python direct spawn (bypassing cmd.exe), `pipeline:` block behavior, and taskkill /T /F
-    # on timeout/cancellation (#317 decision 3, #338 item 6).
+    # Python direct spawn (bypassing cmd.exe), `pipeline:` block behavior, taskkill /T /F
+    # on timeout/cancellation (#317 decision 3, #338 item 6), and Rust flow F6 parity.
     name: call-bin (windows)
     needs: plan
     if: needs.plan.outputs.run_fast == 'true'
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -95,7 +95,7 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --ignore-scripts
       - name: Run call-bin and pipeline tests on Windows
-        run: bun test test/call-bin.test.js test/pipeline-block.test.js
+        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js
 
   matrix-doc:
     name: matrix doc check

@@ -832,6 +832,19 @@ pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_j
     let ctx = Context::new();
     call_checked_opt_with_context(input, &ctx).await
 }
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+
+/// Checked JSON entry point for Rust flows carrying a cooperative cancellation token.
+pub async fn call_checked_with_cancel(
+    input: serde_json::Value,
+    cancel: core::flow_engine::CancelToken,
+) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    core::default_with_cancel(input, &ctx, cancel)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))
+}
+{%- endif %}
 {%- endif %}
 
 /// Uniform JSON entry point with an explicit `Context`.
@@ -965,6 +978,18 @@ pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_j
         .await
         .map_err(|e| CallError::Core(e.into()))
 }
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+
+/// Checked JSON entry point for Rust flows carrying a cooperative cancellation token.
+pub async fn call_checked_with_cancel(
+    input: serde_json::Value,
+    cancel: core::flow_engine::CancelToken,
+) -> Result<serde_json::Value, CallError> {
+    core::default_with_cancel(input, cancel)
+        .await
+        .map_err(|e| CallError::Core(e.into()))
+}
+{%- endif %}
 {%- endif %}
 
 /// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.

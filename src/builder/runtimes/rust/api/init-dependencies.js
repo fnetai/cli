@@ -101,6 +101,13 @@ export default async function initDependenciesRust(apiContext) {
     }
     const flowTokio = { version: '1', features: flowFeatures };
     depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), flowTokio) : flowTokio);
+    if (rust.flowNeedsCallBin) {
+      if (rust.webhookEnabled) {
+        depMap.set('sha2_callbin', { package: 'sha2', version: '0.11' });
+      } else {
+        depMap.set('sha2', '0.11');
+      }
+    }
   }
 
   if (rust.httpServerEnabled || rust.websocketEnabled) {

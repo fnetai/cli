@@ -187,6 +187,20 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(rCfgTest.status).not.toBe(0);
     expect(`${rCfgTest.stderr}\n${rCfgTest.stdout}`).toContain('#[cfg(test)]');
 
+    // 8b. Non-Serialize local struct return type -> pre-cargo message suggesting #[derive(serde::Serialize)]
+    const nonSerDir = makeProject(
+      `main:\n  steps:\n    - c:\n        import: src:ns\n        call: make_raw\n`,
+      {
+        name: 'non-ser-ret',
+        files: {
+          'src/ns.rs': 'pub struct RawBox { pub n: i64 }\npub fn make_raw() -> RawBox { RawBox { n: 1 } }\n',
+        },
+      }
+    );
+    const rNonSer = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: nonSerDir, encoding: 'utf8' });
+    expect(rNonSer.status).not.toBe(0);
+    expect(`${rNonSer.stderr}\n${rNonSer.stdout}`).toContain('serde::Serialize');
+
     // 9. Only referenced src/ modules are staged: unrelated broken src/broken.rs is ignored
     const selective = makeProject(
       `main:\n  steps:\n    - c:\n        call: src:good\n        return: 1\n`,
@@ -242,14 +256,27 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     const cargo = fs.readFileSync(path.join(plain, '.workspace', 'Cargo.toml'), 'utf8');
     expect(cargo).not.toContain('"process"');
     expect(cargo).not.toContain('"signal"');
+    expect(cargo).not.toContain('sha2');
     // Zero-bloat byte-identical checks: no extra blank lines in flow_core.rs and no false flags in fnet.yml
     const flowCore = fs.readFileSync(path.join(plain, '.workspace', 'src', 'flow_core.rs'), 'utf8');
     expect(flowCore).toContain('#[path = "flow_engine.rs"]\npub mod flow_engine;\n\n#[path = "flows/mod.rs"]\npub mod flows;');
     const fnetYml = fs.readFileSync(path.join(plain, '.workspace', 'fnet.yml'), 'utf8');
     expect(fnetYml).not.toContain('flowNeedsProcess');
+    expect(fnetYml).not.toContain('flowNeedsCallBin');
     expect(fnetYml).not.toContain('flowHasUserSrc');
     const cliRs = fs.readFileSync(path.join(plain, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliRs).not.toContain('get_shell_exit_code');
+    const engineRs = fs.readFileSync(path.join(plain, '.workspace', 'src', 'flow_engine.rs'), 'utf8');
+    expect(engineRs).not.toContain('CancelToken');
+
+    // pipeline:-only flow adds tokio process/signal, but MUST NOT add sha2 crate (F5 gating)
+    const pipeOnly = makeProject(`main:\n  steps:\n    - p:\n        pipeline: echo\n        format: text\n        return: v::out\n`, { name: 'pipe-only-guard' });
+    const rPipe = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: pipeOnly, encoding: 'utf8' });
+    expect(rPipe.status).toBe(0);
+    const cargoPipe = fs.readFileSync(path.join(pipeOnly, '.workspace', 'Cargo.toml'), 'utf8');
+    expect(cargoPipe).toContain('"process"');
+    expect(cargoPipe).toContain('"signal"');
+    expect(cargoPipe).not.toContain('sha2');
 
     const withBin = makeProject(`main:\n  steps:\n    - c:\n        call: bin:my-tool\n        return: v::out\n`, { name: 'with-bin' });
     const r2 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: withBin, encoding: 'utf8' });
@@ -258,6 +285,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     const cargo2 = fs.readFileSync(path.join(withBin, '.workspace', 'Cargo.toml'), 'utf8');
     expect(cargo2).toContain('"process"');
     expect(cargo2).toContain('"signal"');
+    expect(cargo2).toContain('sha2');
   });
 
   test('shell: shorthand builds natively in Rust (with IR shorthand: "shell") while other npm: blocks remain refused', () => {

@@ -201,6 +201,10 @@ pub fn greet(name: String) -> String {
         call: one
         args: v::list_arg
         result: from_one_dyn
+    - unit_call:
+        import: src:math
+        call: do_nothing
+        result: from_unit
     - nested_call:
         import: src:utils/fmt
         call: shout
@@ -242,6 +246,7 @@ pub fn greet(name: String) -> String {
           from_typed: v::from_typed
           from_one_lit: v::from_one_lit
           from_one_dyn: v::from_one_dyn
+          from_unit: v::from_unit
           from_nested: v::from_nested
           caught_name: v::caught_name
           caught_code: v::caught_code
@@ -274,6 +279,8 @@ pub fn one(x: i64) -> i64 {
     x * 10
 }
 
+pub fn do_nothing() {}
+
 pub fn fail_structured(_input: Value) -> Result<Value, crate::FlowError> {
     Err(crate::FlowError::new("bad math").with_name("MathError").with_code("E_MATH").with_status(400))
 }
@@ -295,6 +302,8 @@ pub fn boom_panic(_input: Value) -> Value {
 
     const res = runRustBin(binPath);
     expect(res.status).toBe(0);
+    // `do_nothing()` returns `()` -> absent (omitted from return object, NOT null!)
+    expect(Object.prototype.hasOwnProperty.call(res.json, 'from_unit')).toBe(false);
     expect(res.json).toEqual({
       from_default: { squared: 49 },
       from_async: { doubled: 22 },
@@ -392,6 +401,14 @@ if (input.mode === 'ok') {
 if (input.mode === 'flow_error') {
   process.stdout.write(JSON.stringify({ error: { message: 'domain nope', name: 'DomainError', code: 'E_DOM', status: 422 } }) + '\\n');
   process.exit(1);
+}
+if (input.mode === 'num_code_error') {
+  process.stdout.write(JSON.stringify({ error: { message: 'numeric code', name: 'NumErr', code: 42 } }) + '\\n');
+  process.exit(1);
+}
+if (input.mode === 'crash5') {
+  console.error('crashed5');
+  process.exit(5);
 }
 if (input.mode === 'bad_exit1') {
   console.error('crash hint');
@@ -492,6 +509,22 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
         except:
           assign:
             - flow_err_out: ${e('e::serde_json::json!({ "name": error["name"], "code": error["code"], "status": error["status"], "message": error["message"] })', 'e::({ name: error.name, code: error.code, status: error.status, message: error.message })')}
+    - num_code_err:
+        try:
+          call: bin:mock-ok
+          args:
+            mode: num_code_error
+        except:
+          assign:
+            - num_code_out: ${e('e::serde_json::json!({ "name": error["name"], "code": error["code"], "isNum": error["code"].is_number() })', 'e::({ name: error.name, code: error.code, isNum: typeof error.code === "number" })')}
+    - crash5_err:
+        try:
+          call: bin:mock-ok
+          args:
+            mode: crash5
+        except:
+          assign:
+            - crash5_out: ${e('e::serde_json::json!({ "name": error["name"], "code": error["code"], "isNum": error["code"].is_number() })', 'e::({ name: error.name, code: error.code, isNum: typeof error.code === "number" })')}
     - bad_exit1:
         try:
           call: bin:mock-ok
@@ -600,6 +633,8 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
           sym_res: v::sym_res
           rust_res: v::rust_res
           flow_err_out: v::flow_err_out
+          num_code_out: v::num_code_out
+          crash5_out: v::crash5_out
           bad_exit1_out: v::bad_exit1_out
           timeout_out: v::timeout_out
           maxbytes_out: v::maxbytes_out
@@ -644,6 +679,9 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
       status: 422,
       message: 'domain nope',
     });
+    // F3: numeric codes stay JSON numbers (#317 decision 5)
+    expect(rustRes.json.num_code_out).toEqual({ name: 'NumErr', code: 42, isNum: true });
+    expect(rustRes.json.crash5_out).toEqual({ name: 'BinaryCallError', code: 5, isNum: true });
     expect(rustRes.json.timeout_out).toEqual({ name: 'BinaryCallError', code: 'TIMEOUT' });
     expect(rustRes.json.maxbytes_out).toEqual({ name: 'BinaryCallError', code: 'OUTPUT_TOO_LARGE' });
     // Stderr forwarding prefix `[ok_step] trace line 1` and `[try_prefix_check] trace line 1` (#317 L1) match Bun identically!
@@ -684,6 +722,9 @@ if (mode === 'sleep') {
   await Bun.sleep(5000);
   process.stdout.write('{}');
 }
+if (mode === 'sigkill_self') {
+  process.kill(process.pid, 'SIGKILL');
+}
 `
     );
 
@@ -713,6 +754,28 @@ if (mode === 'sleep') {
           assign:
             - fail_msg: ${runtime === 'rust' ? 'e::error["message"].clone()' : 'e::error.message'}
             - fail_name: ${runtime === 'rust' ? 'e::error["name"].clone()' : 'e::error.name'}
+            - fail_code: ${runtime === 'rust' ? 'e::error["code"].clone()' : 'e::error.code'}
+            - fail_code_is_num: ${runtime === 'rust' ? 'e::error["code"].is_number()' : 'e::typeof error.code === "number"'}
+    - p_enoent:
+        try:
+          pipeline: "/no/such/fnet-pipe-binary-xyz"
+        except:
+          assign:
+            - enoent_name: ${runtime === 'rust' ? 'e::error["name"].clone()' : 'e::error.name'}
+            - enoent_code: ${runtime === 'rust' ? 'e::error["code"].clone()' : 'e::error.code'}
+            - enoent_msg: ${runtime === 'rust' ? 'e::error["message"].clone()' : 'e::error.message'}
+    - p_sigkill:
+        try:
+          pipeline: ${JSON.stringify(pipeBin)}
+          args: ["sigkill_self"]
+        except:
+          assign:
+            - sigkill_code: ${runtime === 'rust' ? 'e::error["code"].clone()' : 'e::error.code'}
+            - sigkill_signal: ${runtime === 'rust' ? 'e::error["signal"].clone()' : 'e::error.signal'}
+    - p_js_args:
+        pipeline: ${JSON.stringify(pipeBin)}
+        args: ["argv", [1, 2, 3], { a: 1 }, true, null]
+        result: js_args_out
     - p_badjson:
         try:
           pipeline: ${JSON.stringify(pipeBin)}
@@ -745,16 +808,26 @@ if (mode === 'sleep') {
         except:
           assign:
             - bad_env_name: ${runtime === 'rust' ? 'e::error["name"].clone()' : 'e::error.name'}
+            - bad_env_msg: ${runtime === 'rust' ? 'e::error["message"].clone()' : 'e::error.message'}
     - finish:
         return:
           json_out: v::json_out
           text_out: v::text_out
           fail_msg: v::fail_msg
           fail_name: v::fail_name
+          fail_code: v::fail_code
+          fail_code_is_num: v::fail_code_is_num
+          enoent_name: v::enoent_name
+          enoent_code: v::enoent_code
+          enoent_msg: v::enoent_msg
+          sigkill_code: v::sigkill_code
+          sigkill_signal: v::sigkill_signal
+          js_args_out: v::js_args_out
           badjson_ok: v::badjson_ok
           timeout_code: v::timeout_code
           utf8_out: v::utf8_out
           bad_env_name: v::bad_env_name
+          bad_env_msg: v::bad_env_msg
 `;
 
     const { binPath: rustPipeBin } = buildRustFlow('rs-pipe-conf', pipeYaml('rust'));
@@ -772,6 +845,20 @@ if (mode === 'sleep') {
     expect(rustRes.json.text_out).toBe('hello text world');
     expect(rustRes.json.fail_name).toBe('PipelineError');
     expect(rustRes.json.fail_msg).toBe(`Pipeline '${pipeBin}' exited with code 7: boom-stderr`);
+    // F3: pipeline exit code is a JSON number
+    expect(rustRes.json.fail_code).toBe(7);
+    expect(rustRes.json.fail_code_is_num).toBe(true);
+    // F4: spawn ENOENT, signal death error.signal, JS String() args, exact Bun InputError env wording
+    expect(rustRes.json.enoent_name).toBe('PipelineError');
+    expect(rustRes.json.enoent_code).toBe('ENOENT');
+    expect(rustRes.json.enoent_msg).toBe("Failed to execute pipeline '/no/such/fnet-pipe-binary-xyz': ENOENT: no such file or directory, posix_spawn '/no/such/fnet-pipe-binary-xyz'");
+    if (!IS_WIN) {
+      expect(rustRes.json.sigkill_code).toBe('SIGKILL');
+      expect(rustRes.json.sigkill_signal).toBe('SIGKILL');
+    }
+    expect(rustRes.json.js_args_out.argv).toEqual(['argv', '1,2,3', '[object Object]', 'true', 'null']);
+    expect(rustRes.json.bad_env_name).toBe('InputError');
+    expect(rustRes.json.bad_env_msg).toBe(`pipeline '${pipeBin}' env.NESTED must be a string, finite number, or boolean`);
     expect(rustRes.json.badjson_ok).toBe(true);
     expect(rustRes.json.timeout_code).toBe('TIMEOUT');
     // Default stderr discarded on success; opt-in `stderr: forward` emits `[p_text] fwd-line`
@@ -1409,4 +1496,217 @@ sys.exit(os.WEXITSTATUS(status))
       }
     }
   }, 240_000);
+
+  test.skipIf(IS_WIN)('F1 & F2 Bun-vs-Rust twins: MCP notifications/cancelled kills call:bin & pipeline process trees, and timeout drains pipes without SIGPIPE before TERM handler finishes', async () => {
+    const workDir = makeTempDir('fnet-f1-f2-');
+    const fakeHome = makeTempDir('fnet-f1-home-');
+    const binsDir = path.join(fakeHome, '.fnet', 'bin');
+    const metaDir = path.join(fakeHome, '.fnet', 'metadata');
+    fs.mkdirSync(binsDir, { recursive: true });
+    fs.mkdirSync(metaDir, { recursive: true });
+
+    // --- F2: Pipe drain through termination grace (got-TERM -> done-TERM, NO SIGPIPE!) ---
+    const f2Script = path.join(workDir, 'term-handler.sh');
+    fs.writeFileSync(
+      f2Script,
+      `#!/bin/sh
+LOG="$1"
+trap '
+  echo "got-TERM-stdout"
+  echo "got-TERM-stderr" >&2
+  printf "got-TERM\\n" >> "$LOG"
+  sleep 0.15
+  echo "done-TERM-stdout"
+  echo "done-TERM-stderr" >&2
+  printf "done-TERM\\n" >> "$LOG"
+  exit 0
+' TERM
+sleep 30 &
+wait
+`,
+      'utf8'
+    );
+    fs.chmodSync(f2Script, 0o755);
+
+    const f2RustLog = path.join(workDir, 'f2-rust.log');
+    const f2BunLog = path.join(workDir, 'f2-bun.log');
+    const f2Yaml = (logPath) => `main:
+  steps:
+    - p:
+        try:
+          pipeline: ${JSON.stringify(f2Script)}
+          args: [${JSON.stringify(logPath)}]
+          timeout: 250ms
+        except:
+          return:
+            code: ${logPath === f2RustLog ? 'e::error["code"].clone()' : 'e::error.code'}
+`;
+    const { binPath: f2RustBin } = buildRustFlow('rs-f2-drain', f2Yaml(f2RustLog));
+    const { entry: f2BunEntry } = buildBunFlow('bun-f2-drain', f2Yaml(f2BunLog));
+    const f2Rs = runRustBin(f2RustBin);
+    const f2Bn = runBunFlow(f2BunEntry);
+    expect(f2Rs.status).toBe(0);
+    expect(f2Bn.status).toBe(0);
+    expect(f2Rs.json).toEqual({ code: 'TIMEOUT' });
+    expect(f2Bn.json).toEqual({ code: 'TIMEOUT' });
+    // Wait briefly for the 150ms TERM handler in both runs to finish logging done-TERM
+    const waitLog = async (p) => {
+      const dl = Date.now() + 3000;
+      while (Date.now() < dl) {
+        if (fs.existsSync(p) && fs.readFileSync(p, 'utf8').includes('done-TERM')) return fs.readFileSync(p, 'utf8');
+        await Bun.sleep(40);
+      }
+      return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
+    };
+    const rsLogTxt = await waitLog(f2RustLog);
+    const bnLogTxt = await waitLog(f2BunLog);
+    expect(rsLogTxt).toContain('got-TERM');
+    expect(rsLogTxt).toContain('done-TERM');
+    expect(bnLogTxt).toContain('got-TERM');
+    expect(bnLogTxt).toContain('done-TERM');
+
+    // --- F1: MCP notifications/cancelled kills call: bin: callee + grandchild on BOTH Bun & Rust ---
+    const slowCallee = makeExecutableScript(
+      binsDir,
+      'slow-mcp-bin',
+      `
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const raw = await new Response(Bun.stdin.stream()).text();
+const input = JSON.parse(raw || '{}');
+const gc = spawn('/bin/sh', ['-c', 'sleep 60'], { stdio: 'ignore' });
+fs.writeFileSync(input.pidFile, JSON.stringify({ callee: process.pid, gc: gc.pid }));
+await Bun.sleep(60000);
+process.stdout.write('{"done":true}\\n');
+`
+    );
+    fs.writeFileSync(
+      path.join(metaDir, 'binaries.json'),
+      JSON.stringify({
+        binaries: {
+          'slow-mcp-bin': {
+            name: 'slow-mcp-bin',
+            path: slowCallee,
+            protocols: ['call/1'],
+            sha256: sha256File(slowCallee),
+            isSymlink: false,
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    const mcpFlowsYaml = `main:
+  params:
+    - pidFile
+  steps:
+    - call_slow:
+        call: bin:slow-mcp-bin
+        args:
+          pidFile: v::pidFile
+        result: out
+    - finish:
+        return: v::out
+`;
+    // Build Rust MCP flow + Bun MCP flow
+    const { binPath: rsMcpBin } = buildRustFlow('rs-mcp-cancel', mcpFlowsYaml, {
+      fnetExtra: `  cli:\n    mcp:\n      enabled: true\n`,
+    });
+    const bunMcpDir = makeTempDir('fnet-bun-mcp-cancel-');
+    fs.mkdirSync(path.join(bunMcpDir, 'fnet'), { recursive: true });
+    fs.writeFileSync(
+      path.join(bunMcpDir, 'fnet.yml'),
+      `name: bun-mcp-cancel\nfeatures:\n  app: false\n  print_steps: false\n  s::runtime.type: bun\n  cli:\n    mcp:\n      enabled: true\n`,
+      'utf8'
+    );
+    fs.writeFileSync(path.join(bunMcpDir, 'fnet', 'flows.yaml'), mcpFlowsYaml, 'utf8');
+    const bunBuild = spawnSync('bun', [FNET_CLI, 'build'], { cwd: bunMcpDir, encoding: 'utf8' });
+    if (bunBuild.status !== 0) {
+      throw new Error(`bun mcp build failed: ${bunBuild.stdout}\n${bunBuild.stderr}`);
+    }
+    const bunMcpEntry = path.join(bunMcpDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+
+    const runMcpCancelCheck = async (cmd, cmdArgs, toolName, pidFile) => {
+      const server = spawn(cmd, cmdArgs, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, HOME: fakeHome },
+      });
+      const send = (obj) => server.stdin.write(JSON.stringify(obj) + '\n');
+      let stdoutBuf = '';
+      const lines = [];
+      server.stdout.on('data', (d) => {
+        stdoutBuf += d.toString();
+        let idx;
+        while ((idx = stdoutBuf.indexOf('\n')) >= 0) {
+          const line = stdoutBuf.slice(0, idx).trim();
+          stdoutBuf = stdoutBuf.slice(idx + 1);
+          if (line) lines.push(line);
+        }
+      });
+
+      try {
+        send({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'test', version: '0.1.0' },
+          },
+        });
+        const initDl = Date.now() + 8000;
+        while (lines.length === 0 && Date.now() < initDl) await Bun.sleep(25);
+        expect(lines.length).toBeGreaterThan(0);
+
+        send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        send({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: toolName, arguments: { pidFile } },
+        });
+
+        let pids = null;
+        const spawnDl = Date.now() + 8000;
+        while (Date.now() < spawnDl) {
+          if (fs.existsSync(pidFile)) {
+            try {
+              pids = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+              if (pids?.callee > 0 && pids?.gc > 0) break;
+            } catch {}
+          }
+          await Bun.sleep(40);
+        }
+        expect(pids?.callee).toBeGreaterThan(0);
+        expect(pids?.gc).toBeGreaterThan(0);
+
+        send({
+          jsonrpc: '2.0',
+          method: 'notifications/cancelled',
+          params: { requestId: 2, reason: 'user cancelled' },
+        });
+
+        const isAlive = (p) => {
+          try { process.kill(p, 0); return true; } catch { return false; }
+        };
+        const waitDead = async (p, ms) => {
+          const dl = Date.now() + ms;
+          while (Date.now() < dl) {
+            if (!isAlive(p)) return true;
+            await Bun.sleep(50);
+          }
+          return !isAlive(p);
+        };
+        expect(await waitDead(pids.callee, 3000)).toBe(true);
+        expect(await waitDead(pids.gc, 3000)).toBe(true);
+      } finally {
+        try { server.stdin.end(); } catch {}
+        try { server.kill('SIGTERM'); } catch {}
+      }
+    };
+
+    await runMcpCancelCheck(rsMcpBin, ['--cli-mode', 'mcp'], 'rs-mcp-cancel', path.join(workDir, 'rs-mcp.pids.json'));
+    await runMcpCancelCheck('bun', [bunMcpEntry, '--cli-mode', 'mcp'], 'bun-mcp-cancel', path.join(workDir, 'bun-mcp.pids.json'));
+  }, 180_000);
 });

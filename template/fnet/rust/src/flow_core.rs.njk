@@ -33,6 +33,20 @@ pub async fn default(
 ) -> Result<serde_json::Value, crate::FlowError> {
     Ok(default_opt(input, ctx).await?.unwrap_or(serde_json::Value::Null))
 }
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+
+pub async fn default_with_cancel(
+    input: serde_json::Value,
+    ctx: &crate::Context,
+    cancel: flow_engine::CancelToken,
+) -> Result<serde_json::Value, crate::FlowError> {
+    let flow_ctx = flow_engine::FlowContext::with_secrets_and_cancel(ctx, cancel);
+    Ok(flows::run_main(input, &flow_ctx)
+        .await
+        .map_err(|e| e.into_crate_error())?
+        .unwrap_or(serde_json::Value::Null))
+}
+{%- endif %}
 {% else %}
 pub async fn default_opt(
     input: serde_json::Value,
@@ -48,4 +62,17 @@ pub async fn default(
 ) -> Result<serde_json::Value, crate::FlowError> {
     Ok(default_opt(input).await?.unwrap_or(serde_json::Value::Null))
 }
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+
+pub async fn default_with_cancel(
+    input: serde_json::Value,
+    cancel: flow_engine::CancelToken,
+) -> Result<serde_json::Value, crate::FlowError> {
+    let flow_ctx = flow_engine::FlowContext::with_cancel(cancel);
+    Ok(flows::run_main(input, &flow_ctx)
+        .await
+        .map_err(|e| e.into_crate_error())?
+        .unwrap_or(serde_json::Value::Null))
+}
+{%- endif %}
 {% endif %}

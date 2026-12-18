@@ -373,6 +373,9 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsProcess) {
       this.#atom.doc.features.rust.flowNeedsProcess = true;
     }
+    if (this.#flowReqs.needsCallBin) {
+      this.#atom.doc.features.rust.flowNeedsCallBin = true;
+    }
     if (this.#referencedSrcModules.size > 0) {
       this.#atom.doc.features.rust.flowHasUserSrc = true;
     }
@@ -524,18 +527,27 @@ class RustFlowBuilder {
         try {
           await runCargoBuild(this.#apiContext);
         } catch (err) {
-          const registryCalls = (this.#flowReqs?.crateCalls || []).filter(
-            (c) => !this.#pathCrates.has(c.crateName) && !this.#pathCrates.has(c.crateIdent)
-          );
-          if (registryCalls.length > 0 && err instanceof Error) {
-            const matched = registryCalls.filter(
-              (c) => err.message.includes(c.rustPath) || err.message.includes(c.crateIdent)
+          const allCalls = [
+            ...(this.#flowReqs?.crateCalls || []).map((c) => ({
+              stepKey: c.stepKey,
+              label: `crate:${c.crateName}::${c.memberName}`,
+              matchTokens: [c.rustPath, c.crateIdent],
+            })),
+            ...(this.#flowReqs?.srcCalls || []).map((s) => ({
+              stepKey: s.stepKey,
+              label: `src:${s.moduleName}::${s.memberName}`,
+              matchTokens: [s.moduleName, s.memberName],
+            })),
+          ];
+          if (allCalls.length > 0 && err instanceof Error) {
+            const matched = allCalls.filter((c) =>
+              c.matchTokens.some((tok) => tok && err.message.includes(tok))
             );
-            const targets = matched.length > 0 ? matched : registryCalls;
+            const targets = matched.length > 0 ? matched : allCalls;
             const stepHint = targets
-              .map((c) => `step ${c.stepKey} ('crate:${c.crateName}::${c.memberName}')`)
+              .map((c) => `step ${c.stepKey} ('${c.label}')`)
               .join(', ');
-            const hintLine = `Hint: Cargo build failed while compiling external crate call at ${stepHint}. Check the crate dependency and function signature.`;
+            const hintLine = `Hint: Cargo build failed while compiling Rust call at ${stepHint}. Check the dependency, argument types (serde::Deserialize), and return type (serde::Serialize).`;
             console.error(hintLine);
             err.message = `${hintLine}\n${err.message}`;
           }

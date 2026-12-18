@@ -185,8 +185,13 @@ export function diagnoseRustFn(source, fnName) {
     const arrowIdx = after.indexOf('->');
     const returnType = arrowIdx >= 0 ? after.slice(arrowIdx + 2).trim() : '';
     const returnsResult = /(?:^|::)Result\s*</.test(returnType);
+    const normalizedRet = returnType.replace(/\s+/g, '');
+    const returnsUnit =
+      normalizedRet === '' ||
+      normalizedRet === '()' ||
+      /^(?:[A-Za-z0-9_]+::)*Result<\(\)(?:,|>)/.test(normalizedRet);
 
-    return { ok: true, reason: null, sig: { isAsync, returnsResult, returnType, params, hasGenerics } };
+    return { ok: true, reason: null, sig: { isAsync, returnsResult, returnType, returnsUnit, params, hasGenerics } };
   }
   if (sawCfgTest) return { ok: false, reason: 'cfg_test', sig: null };
   if (sawNested) return { ok: false, reason: 'nested', sig: null };
@@ -250,6 +255,7 @@ function parseCrateCallRef(p) {
  */
 export function detectRustFlowRequirements(ir) {
   let needsProcess = false;
+  let needsCallBin = false;
   const srcCalls = [];
   const crateCalls = [];
 
@@ -260,7 +266,12 @@ export function detectRustFlowRequirements(ir) {
     }
     if (node.kind === 'call') {
       const p = node.payload || {};
-      if (p.callKind === 'bin' || p.shorthand === 'shell') {
+      if (p.callKind === 'bin') {
+        needsProcess = true;
+        needsCallBin = true;
+        continue;
+      }
+      if (p.shorthand === 'shell') {
         needsProcess = true;
         continue;
       }
@@ -280,7 +291,7 @@ export function detectRustFlowRequirements(ir) {
     }
   }
 
-  return { needsProcess, srcCalls, crateCalls };
+  return { needsProcess, needsCallBin, srcCalls, crateCalls };
 }
 
 const UNSUPPORTED_SHELL_PROCESSORS = new Set([
@@ -475,7 +486,54 @@ function validateRustShellArgs(stepKey, args) {
   }
 }
 
-function validateRustFnSignature(stepKey, targetLabel, relFile, memberName, diag) {
+function extractUnwrappedReturnType(returnType, returnsResult) {
+  let inner = String(returnType || '').trim();
+  if (!inner) return '';
+  if (returnsResult) {
+    const lt = inner.indexOf('<');
+    const gt = inner.lastIndexOf('>');
+    if (lt >= 0 && gt > lt) {
+      const parts = splitTopLevelCommas(inner.slice(lt + 1, gt));
+      if (parts.length > 0) inner = parts[0].trim();
+    }
+  }
+  return inner;
+}
+
+function checkLocalReturnTypeSerialize(source, returnType, returnsResult) {
+  const inner = extractUnwrappedReturnType(returnType, returnsResult);
+  if (!inner || inner === '()') return null;
+  const normalized = inner.replace(/\s+/g, '');
+  if (/^(?:std::fs::File|std::io::(?:Stdin|Stdout|Stderr)|std::process::Child)$/.test(normalized)) {
+    return inner;
+  }
+  if (!/^[A-Z][A-Za-z0-9_]*$/.test(normalized)) return null;
+  if (['String', 'Value'].includes(normalized)) return null;
+
+  const clean = stripRustLiterals(source);
+  const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const defRe = new RegExp(`\\b(?:pub(?:\\s*\\([^)]*\\))?\\s+)?(?:struct|enum)\\s+${escaped}\\b`, 'g');
+  const m = defRe.exec(clean);
+  if (!m) return null;
+
+  // Check preceding attributes on the struct/enum for derive(...Serialize...)
+  let start = m.index;
+  while (start > 0) {
+    const ch = clean[start - 1];
+    if (ch === ';' || ch === '{' || ch === '}') break;
+    start--;
+  }
+  const attrs = clean.slice(start, m.index);
+  if (/derive\s*\([^)]*\bSerialize\b/.test(attrs)) return null;
+
+  // Check for manual `impl ... Serialize for <Type>`
+  const implRe = new RegExp(`\\bimpl\\b[^{;]*\\bSerialize\\b[^{;]*\\bfor\\s+${escaped}\\b`);
+  if (implRe.test(clean)) return null;
+
+  return inner;
+}
+
+function validateRustFnSignature(stepKey, targetLabel, relFile, memberName, diag, source) {
   if (!diag.ok) {
     if (diag.reason === 'cfg_test') {
       throw new Error(
@@ -501,6 +559,15 @@ function validateRustFnSignature(stepKey, targetLabel, relFile, memberName, diag
     if (param.isBorrowedStr) {
       throw new Error(
         `Step ${stepKey} calls '${memberName}' in '${targetLabel}' (${relFile}), which takes a borrowed '&str' parameter ('${param.name}: ${param.typeText}'). Flow arguments are owned deserialized values — change the parameter type to 'String' (or 'serde_json::Value').`
+      );
+    }
+  }
+  if (typeof source === 'string' && !sig.returnsUnit) {
+    const nonSer = checkLocalReturnTypeSerialize(source, sig.returnType, sig.returnsResult);
+    if (nonSer) {
+      throw new Error(
+        `Step ${stepKey} calls '${memberName}' in '${targetLabel}' (${relFile}), whose return type '${nonSer}' does not appear to implement 'serde::Serialize'. ` +
+        `Add '#[derive(serde::Serialize)]' to '${nonSer}' (or return 'serde_json::Value').`
       );
     }
   }
@@ -604,7 +671,7 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
             const crateInfo = pathCrates.get(ref.crateName) || pathCrates.get(ref.crateIdent);
             if (crateInfo?.source && ref.memberName && ref.rustPath.split('::').length === 2) {
               const diag = diagnoseRustFn(crateInfo.source, ref.memberName);
-              validateRustFnSignature(key, `crate:${ref.crateName}`, crateInfo.absPath, ref.memberName, diag);
+              validateRustFnSignature(key, `crate:${ref.crateName}`, crateInfo.absPath, ref.memberName, diag, crateInfo.source);
             }
             break;
           }
@@ -623,7 +690,7 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
               );
             }
             const diag = diagnoseRustFn(modInfo.source, memberName);
-            validateRustFnSignature(key, `src:${moduleName}`, modInfo.relFile, memberName, diag);
+            validateRustFnSignature(key, `src:${moduleName}`, modInfo.relFile, memberName, diag, modInfo.source);
             break;
           }
           throw new Error(
@@ -882,7 +949,12 @@ function emitRustNativeCall({ rustPath, sig, args, opts, stepKey, secretsEnabled
     if (sig.returnsResult) {
       expr = `${expr}.map_err(crate::core::flow_engine::IntoFlowStepError::into_flow_step_error)?`;
     }
-    lines.push(`let __step_result: Option<serde_json::Value> = Some(crate::core::flow_engine::into_json_value(${expr})?);`);
+    if (sig.returnsUnit) {
+      lines.push(`let () = ${expr};`);
+      lines.push(`let __step_result: Option<serde_json::Value> = None;`);
+    } else {
+      lines.push(`let __step_result: Option<serde_json::Value> = Some(crate::core::flow_engine::into_json_value(${expr})?);`);
+    }
     return lines;
   }
 
@@ -1323,6 +1395,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, codegenCtx = {}) {
       lines.push(`    isolate: ${isolateOpt},`);
       lines.push(`    env: ${envOpt},`);
       lines.push(`    cwd: ${cwdOpt},`);
+      lines.push(`    cancel: Some(ctx.cancel.clone()),`);
       lines.push(`}).await?);`);
       lines.push(`let __null_res = serde_json::Value::Null;`);
       lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
@@ -1351,6 +1424,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, codegenCtx = {}) {
         lines.push(`    max_bytes: ${maxBytesOpt},`);
         lines.push(`    env: ${envOpt},`);
         lines.push(`    cwd: ${cwdOpt},`);
+        lines.push(`    cancel: Some(ctx.cancel.clone()),`);
         lines.push(`}).await?);`);
         lines.push(`let __null_res = serde_json::Value::Null;`);
         lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
@@ -1364,7 +1438,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, codegenCtx = {}) {
             ? `(${emitRustExpr(p.args, opts)}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))`
             : 'serde_json::Value::Object(serde_json::Map::new())';
         lines.push(`let __shell_args = ${argsExpr};`);
-        lines.push(`let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::run_shell(__shell_args, ${toRustStringLiteral(node.name || node.indexKey)}).await?);`);
+        lines.push(`let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::run_shell(__shell_args, ${toRustStringLiteral(node.name || node.indexKey)}, Some(ctx.cancel.clone())).await?);`);
         lines.push(`let __null_res = serde_json::Value::Null;`);
         lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
         lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
