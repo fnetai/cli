@@ -1506,49 +1506,92 @@ sys.exit(os.WEXITSTATUS(status))
     fs.mkdirSync(metaDir, { recursive: true });
 
     // --- F2: Pipe drain through termination grace (got-TERM -> done-TERM, NO SIGPIPE!) ---
-    const f2Script = path.join(workDir, 'term-handler.sh');
+    // Use a single-process Python script (no `sh` + `sleep 30 &; wait` Ubuntu dash race where
+    // deepest-descendant-first SIGTERM kills `sleep` and lets `dash` exit before receiving SIGTERM).
+    // For Rust ("strict"), explicitly restore SIGPIPE=SIG_DFL and write >64KB to stdout & stderr
+    // inside the SIGTERM handler so both early-close (SIGPIPE) and stopped-drain (pipe buffer full)
+    // fail deterministically. Bun's call-bin destroys stdio on failAbort, so the Bun twin uses
+    // "tolerant" mode to still verify matching TIMEOUT + SIGTERM delivery without touching Bun.
+    const f2Script = path.join(workDir, 'term-handler.py');
     fs.writeFileSync(
       f2Script,
-      `#!/bin/sh
-LOG="$1"
-trap '
-  echo "got-TERM-stdout"
-  echo "got-TERM-stderr" >&2
-  printf "got-TERM\\n" >> "$LOG"
-  sleep 0.15
-  echo "done-TERM-stdout"
-  echo "done-TERM-stderr" >&2
-  printf "done-TERM\\n" >> "$LOG"
-  exit 0
-' TERM
-sleep 30 &
-wait
+      `#!/usr/bin/env python3
+import os, signal, sys, time
+
+log_path = sys.argv[1]
+ready_path = sys.argv[2]
+mode = sys.argv[3]
+
+if mode == "strict":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+burst = ("x" * 1023 + "\\n") * 128  # 128KB (> Linux 64KB pipe buffer)
+
+def append_log(line):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(line + "\\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+def write_stream(stream, text):
+    if mode == "strict":
+        stream.write(text)
+        stream.flush()
+    else:
+        try:
+            stream.write(text)
+            stream.flush()
+        except BrokenPipeError:
+            pass
+
+def on_term(_signum, _frame):
+    write_stream(sys.stdout, "got-TERM-stdout\\n" + (burst if mode == "strict" else ""))
+    write_stream(sys.stderr, "got-TERM-stderr\\n" + (burst if mode == "strict" else ""))
+    append_log("got-TERM")
+    time.sleep(0.15)
+    write_stream(sys.stdout, "done-TERM-stdout\\n")
+    write_stream(sys.stderr, "done-TERM-stderr\\n")
+    append_log("done-TERM")
+    os._exit(0)
+
+signal.signal(signal.SIGTERM, on_term)
+tmp_ready = ready_path + ".tmp"
+with open(tmp_ready, "w", encoding="utf-8") as f:
+    f.write(str(os.getpid()))
+    f.flush()
+os.replace(tmp_ready, ready_path)
+
+while True:
+    time.sleep(1.0)
 `,
       'utf8'
     );
     fs.chmodSync(f2Script, 0o755);
 
     const f2RustLog = path.join(workDir, 'f2-rust.log');
+    const f2RustReady = path.join(workDir, 'f2-rust.ready');
     const f2BunLog = path.join(workDir, 'f2-bun.log');
-    const f2Yaml = (logPath) => `main:
+    const f2BunReady = path.join(workDir, 'f2-bun.ready');
+    const f2Yaml = (logPath, readyPath, mode) => `main:
   steps:
     - p:
         try:
           pipeline: ${JSON.stringify(f2Script)}
-          args: [${JSON.stringify(logPath)}]
-          timeout: 250ms
+          args: [${JSON.stringify(logPath)}, ${JSON.stringify(readyPath)}, ${JSON.stringify(mode)}]
+          timeout: 600ms
         except:
           return:
             code: ${logPath === f2RustLog ? 'e::error["code"].clone()' : 'e::error.code'}
 `;
-    const { binPath: f2RustBin } = buildRustFlow('rs-f2-drain', f2Yaml(f2RustLog));
-    const { entry: f2BunEntry } = buildBunFlow('bun-f2-drain', f2Yaml(f2BunLog));
+    const { binPath: f2RustBin } = buildRustFlow('rs-f2-drain', f2Yaml(f2RustLog, f2RustReady, 'strict'));
+    const { entry: f2BunEntry } = buildBunFlow('bun-f2-drain', f2Yaml(f2BunLog, f2BunReady, 'tolerant'));
     const f2Rs = runRustBin(f2RustBin);
     const f2Bn = runBunFlow(f2BunEntry);
     expect(f2Rs.status).toBe(0);
     expect(f2Bn.status).toBe(0);
     expect(f2Rs.json).toEqual({ code: 'TIMEOUT' });
     expect(f2Bn.json).toEqual({ code: 'TIMEOUT' });
+    expect(fs.existsSync(f2RustReady)).toBe(true);
+    expect(fs.existsSync(f2BunReady)).toBe(true);
     // Wait briefly for the 150ms TERM handler in both runs to finish logging done-TERM
     const waitLog = async (p) => {
       const dl = Date.now() + 3000;
