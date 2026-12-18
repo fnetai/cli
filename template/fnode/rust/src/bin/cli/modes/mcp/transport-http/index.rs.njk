@@ -82,5 +82,8 @@ async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::
 {%- include "./guards.rs.njk" %}
 {%- include "./response.rs.njk" %}
 {%- include "./state.rs.njk" %}
+{%- if rust.mcpWsEndpointEnabled %}
+{%- include "./ws.rs.njk" %}
+{%- endif %}
 {%- include "./handler.rs.njk" %}
 {%- include "./run.rs.njk" %}

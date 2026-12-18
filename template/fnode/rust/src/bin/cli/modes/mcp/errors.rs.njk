@@ -1,4 +1,4 @@
-{# MCP call error extraction and stdio fd redirect helper; included by index.rs.njk when rust.mcpEnabled #}
+{# MCP call error extraction and stdio fd redirect helper; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
 
 fn extract_mcp_call_error(err: &CallError) -> (String, Option<Map<String, Value>>) {
     let message = err.to_string();

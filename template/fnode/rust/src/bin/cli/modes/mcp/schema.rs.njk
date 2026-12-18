@@ -1,4 +1,4 @@
-{# MCP JSON Schema validation helpers; included by index.rs.njk when rust.mcpNeedsValidation #}
+{# MCP JSON Schema validation helpers; included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsValidation #}
 
 fn format_mcp_validation_error(err: &jsonschema::ValidationError<'_>) -> String {
     use jsonschema::error::{TypeKind, ValidationErrorKind};

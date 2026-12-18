@@ -1,4 +1,4 @@
-{# MCP stdio transport filter, stdout mux, and server runner; included by index.rs.njk when rust.mcpEnabled #}
+{# MCP stdio transport filter, stdout mux, and server runner; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
 
 fn spawn_filtered_mcp_stdin(
     oversized_err_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
