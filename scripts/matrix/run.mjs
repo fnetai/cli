@@ -3,7 +3,7 @@
  * Truth-enforcing runner for `matrix/runtime-features.yml` (fnetai/cli#253).
  *
  * Every feature has ONE behavioral probe parameterised by runtime: `PROBES[probeId](rt, { level })`.
- * The same behavioural assertion decides `yes` for Bun and `no` for Rust/Python so that:
+ * The same behavioural assertion decides `yes` for Bun and `no` for Rust so that:
  *   - `yes` / `partial` -> probe MUST pass.
  *   - `no`              -> probe MUST fail (flips automatically the instant a feature really works!).
  *   - `n/a`             -> skipped (must have a non-empty `note`).
@@ -38,7 +38,6 @@ const BASE_ENV = {
 const TAGS = {
   bun:    { base: 'bun-01',    core: 'mx-bun-core',  mcp: 'mx-bun-mcp',  ws: 'mx-bun-ws',   secrets: 'mx-bun-secrets',  async: 'bun-01',      buildArgs: [] },
   rust:   { base: 'rust-01',   core: 'mx-rust-core', mcp: 'mx-rust-core', ws: 'mx-rust-core', secrets: 'mx-rust-secrets', async: 'rust-04',     buildArgs: ['--dev'] },
-  python: { base: 'python-01', core: 'mx-py-core',   mcp: 'mx-py-core',  ws: 'mx-py-core',  secrets: 'mx-py-secrets',   async: 'mx-py-async', buildArgs: [] },
   node:   { base: 'mx-node-core', core: 'mx-node-core', mcp: 'mx-node-core', ws: 'mx-node-core', secrets: 'mx-node-secrets', async: 'mx-node-core', buildArgs: ['--mode', 'file'] },
 };
 
@@ -167,12 +166,12 @@ function parseJsonRpcResponses(stdout) {
 /**
  * Shared per-feature probes parameterised by runtime: `PROBES[id](rt, { level })`.
  * Every live (`level: 'run'`) check executes the EXACT SAME behavioural assertion across
- * Bun, Rust, and Python so `no` cells flip automatically when real support lands.
+ * Bun and Rust so `no` cells flip automatically when real support lands.
  */
 export const PROBES = {
   // === Core & Build ===
   'fnode-create': async (rt) => {
-    const expectedSrc = rt === 'rust' ? 'index.rs' : rt === 'python' ? 'index.py' : 'index.js';
+    const expectedSrc = rt === 'rust' ? 'index.rs' : 'index.js';
     const dir = path.join(SCRATCH, `create-${rt}-${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
     const r = runCmd('fnode', ['create', '--name', `demo-${rt}`, '--runtime', rt, '--no-build', '--no-git'], { cwd: dir, input: '' });
@@ -192,8 +191,6 @@ export const PROBES = {
       assert(fs.existsSync(wsPath('build.js')) && fs.existsSync(wsPath('package.json')), 'missing Bun build files');
     } else if (rt === 'rust') {
       assert(fs.existsSync(wsPath('Cargo.toml')) && fs.existsSync(wsPath('src', 'lib.rs')) && fs.existsSync(wsPath('src', 'bin', 'cli.rs')), 'missing Rust build files');
-    } else if (rt === 'python') {
-      assert(fs.existsSync(wsPath('src', 'cli', 'index.py')) && fs.existsSync(wsPath('fnode.yml')) && fs.existsSync(wsPath('src', 'default')), 'missing Python build files');
     } else {
       assert(fs.existsSync(wsPath('rollup.config.mjs')) && fs.existsSync(wsPath('package.json')), 'missing Node Rollup files');
     }
@@ -204,7 +201,6 @@ export const PROBES = {
     ensureRuntimeBuilt(rt, 'core');
     if (rt === 'bun') assert(fs.existsSync(wsPath('dist', 'cli', 'esm', 'index.js')), 'missing dist/cli/esm/index.js');
     else if (rt === 'rust') assert(fs.existsSync(wsPath('.bin', 'fnode-reference')), 'missing .bin/fnode-reference');
-    else if (rt === 'python') assert(fs.existsSync(wsPath('.conda', 'bin', 'python')) || fs.existsSync(wsPath('.conda', 'python.exe')), 'missing .conda python');
   },
 
   'custom-entry': async (rt, { level }) => {
@@ -249,7 +245,6 @@ export const PROBES = {
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--name', 'Ada', '--fail', 'true']);
     assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('The counter has no matcha'), `expected error exit, got status=${r.status}`);
-    assert(!r.stderr.includes('Traceback (most recent call last)'), `raw Python traceback leaked: ${r.stderr.slice(0, 120)}`);
   },
 
   'readme-generation': async (rt) => {
@@ -300,10 +295,6 @@ export const PROBES = {
     if (rt === 'rust') {
       const src = fs.readFileSync(wsPath('src', 'lib.rs'), 'utf8') + fs.readFileSync(wsPath('src', 'bin', 'cli.rs'), 'utf8');
       assert(/output_schema|validate_output/i.test(src), 'output: schema absent from Rust lib.rs/cli.rs');
-    } else if (rt === 'python') {
-      const flownetPy = fs.existsSync(wsPath('src', '_flownet.py')) ? fs.readFileSync(wsPath('src', '_flownet.py'), 'utf8') : '';
-      const src = flownetPy + fs.readFileSync(wsPath('src', 'cli', 'index.py'), 'utf8');
-      assert(/output_schema|validate_output/i.test(src), 'output: schema absent from Python _flownet.py/index.py');
     } else {
       const cli = fs.readFileSync(wsPath('src', 'cli', 'index.js'), 'utf8');
       assert(cli.includes('output'), 'output schema absent from generated CLI');
@@ -363,7 +354,7 @@ export const PROBES = {
     assert(out.includes('Caller name') && out.includes('Item count'), `help missing descriptions: ${out}`);
     assert(out.includes('required') && out.includes('user') && out.includes('admin'), `help missing required/enum: ${out}`);
     assert(out.includes('User id'), `help missing nested user.id description: ${out}`);
-    if (rt === 'rust' || rt === 'python') {
+    if (rt === 'rust') {
       const countLine = out.split('\n').find((l) => l.includes('--count '));
       assert(countLine && countLine.includes('[default: 1]'), `expected [default: 1] on --count line, got: ${out}`);
       assert(out.includes('--user.id <integer>'), `expected dotted --user.id line: ${out}`);
@@ -649,7 +640,7 @@ export const PROBES = {
     assert(tools.some((t) => t.name === 'fnode-reference') && JSON.stringify(callOk || '').includes('McpAda'), `MCP tools/call failed: ${r.stdout.slice(0, 200)}`);
     assert(callInvalid?.isError === true, `MCP invalid input should return isError: ${JSON.stringify(callInvalid)}`);
     assert(callFail?.isError === true && JSON.stringify(callFail).includes('The counter has no matcha'), `MCP Core error should return isError: ${JSON.stringify(callFail)}`);
-    if (rt === 'rust' || rt === 'python') {
+    if (rt === 'rust') {
       const facts = callFail?._meta?.['ai.flownet/error'];
       assert(facts?.name === 'item.unknown' && facts?.code === 'NOT_ON_MENU' && facts?.status === 404, `MCP ${rt} FlowError _meta mismatch: ${JSON.stringify(callFail)}`);
     }
@@ -770,13 +761,6 @@ export const PROBES = {
       if (rt === 'rust') {
         return runCmd(wsPath('.bin', 'fnode-reference'), args, { cwd, env });
       }
-      if (rt === 'python') {
-        const pyBin = wsPath('.conda', process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python'));
-        return runCmd(pyBin, [wsPath('src', 'cli', 'index.py'), ...args], {
-          cwd,
-          env: { ...env, PYTHONPATH: wsPath('src') },
-        });
-      }
       return runCmd('fnode', ['cli', ...args], { cwd: FNODE_REF, env });
     };
 
@@ -840,17 +824,6 @@ export const PROBES = {
         { cwd: FNODE_REF, env: { ...BASE_ENV, API_KEY: 'env-must-not-be-used' } },
       );
       assert(rHost.status === 0, `expected Rust host-empty unit test to pass: ${rHost.stderr || rHost.stdout}`);
-    } else if (rt === 'python') {
-      const pyBin = wsPath('.conda', process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python'));
-      const rHost = runCmd(
-        pyBin,
-        ['-c', 'import _flownet; _flownet.Context(secret_provider=lambda n: None).secret("api_key")'],
-        { cwd: fileCwd, env: { ...cleanEnv, PYTHONPATH: wsPath('src'), API_KEY: 'env-must-not-be-used' } },
-      );
-      assert(
-        rHost.status !== 0 && `${rHost.stdout}\n${rHost.stderr}`.includes('The secret api_key is declared, and the host gave none when it was asked (context.secret).'),
-        `expected Python host-empty refusal, got status=${rHost.status}: ${rHost.stdout} ${rHost.stderr}`,
-      );
     }
   },
 
@@ -877,22 +850,6 @@ export const PROBES = {
     else if (rt === 'rust') {
       const lib = fs.readFileSync(wsPath('src', 'lib.rs'), 'utf8');
       assert(lib.includes('pub mod core') && lib.includes('pub struct FlowError'), 'missing Rust public API');
-    } else if (rt === 'python') {
-      const { default: deployToPypi } = await import(path.join(CLI_ROOT, 'src', 'builder', 'deploy', 'pypi', 'index.js'));
-      const stageDir = path.join(SCRATCH, 'types-py-pkg');
-      fs.rmSync(stageDir, { recursive: true, force: true });
-      fs.mkdirSync(path.join(stageDir, 'src', 'default'), { recursive: true });
-      fs.copyFileSync(path.join(FNODE_REF, 'src', 'python', 'hello.py'), path.join(stageDir, 'src', 'default', 'index.py'));
-      await deployToPypi({
-        atom: { doc: { name: 'types_probe', version: '0.1.0', features: { runtime: { type: 'python' } } } },
-        target: { name: 'pypi', type: 'pypi', enabled: true, dryRun: true, version: '0.1.0', params: { name: 'types_probe' } },
-        projectDir: stageDir,
-        dependencies: [],
-        context: { project: { projectDir: stageDir } },
-        yamlTarget: { set() {} },
-      });
-      const pkgDir = path.join(stageDir, '.out', 'types_probe', 'types_probe');
-      assert(fs.existsSync(path.join(pkgDir, 'py.typed')) && fs.existsSync(path.join(pkgDir, '__init__.pyi')), 'missing Python PyPI PEP 561 py.typed / __init__.pyi stubs');
     } else {
       assert(fs.readFileSync(wsPath('package.json'), 'utf8').includes('types'), 'missing types in node package.json');
     }
@@ -944,9 +901,6 @@ export const PROBES = {
     } else if (rt === 'rust') {
       const r = runCmd('fnode', ['cargo', 'test']);
       assert(r.status === 0, r.stderr || r.stdout);
-    } else if (rt === 'python') {
-      const r = runCmd('fnode', ['python', '-c', 'import unittest; print("ok-py")']);
-      assert(r.status === 0 && r.stdout.includes('ok-py'), r.stderr || r.stdout);
     }
   },
 
@@ -961,7 +915,7 @@ export const PROBES = {
   // === Deploy & Flows ===
   'deploy-native-dryrun': async (rt, { level }) => {
     if (level === 'file') return PROBES['build-mode-file'](rt, { level });
-    const targetType = rt === 'rust' ? 'crates' : rt === 'python' ? 'pypi' : 'npm';
+    const targetType = rt === 'rust' ? 'crates' : 'npm';
     const dir = path.join(SCRATCH, `dep-${rt}-${targetType}`);
     fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
@@ -972,10 +926,6 @@ export const PROBES = {
       ensureRuntimeBuilt('rust', 'core');
       fs.copyFileSync(path.join(FNODE_REF, 'src', 'rust', 'hello.rs'), path.join(dir, 'src', 'index.rs'));
       if (fs.existsSync(wsPath('target'))) fs.symlinkSync(wsPath('target'), path.join(dir, '.workspace', 'target'));
-    } else if (rt === 'python') {
-      ensureRuntimeBuilt('python', 'core');
-      fs.copyFileSync(path.join(FNODE_REF, 'src', 'python', 'hello.py'), path.join(dir, 'src', 'index.py'));
-      fs.symlinkSync(wsPath('.conda'), path.join(dir, '.workspace', '.conda'));
     }
     const pkgName = targetType === 'npm' ? `@fnet/dep-${rt}-${targetType}` : `dep-${rt}-${targetType}`;
     const extraMeta = rt === 'rust' ? 'description: "Matrix Rust crate dry-run probe"\nlicense: MIT\n' : '';
@@ -993,13 +943,6 @@ export const PROBES = {
       assert(fs.existsSync(cargoToml), `missing staged ${cargoToml}`);
       assert(fs.existsSync(crateFile), `missing verified ${crateFile}`);
       assert(r.stdout.includes('Packaged files'), 'expected cargo package --list output in dryRun summary');
-      const targetsYaml = fs.readFileSync(path.join(dir, 'fnet', 'targets.yaml'), 'utf8');
-      assert(targetsYaml.includes('version: "0.1.0"'), 'dryRun unexpectedly mutated fnet/targets.yaml version');
-    } else if (rt === 'python') {
-      const setupPy = path.join(dir, '.workspace', '.out', pkgName, 'setup.py');
-      assert(fs.existsSync(setupPy), `missing staged ${setupPy}`);
-      const setupContent = fs.readFileSync(setupPy, 'utf8');
-      assert(setupContent.includes('version="0.1.1"'), `expected version="0.1.1" in ${setupPy}`);
       const targetsYaml = fs.readFileSync(path.join(dir, 'fnet', 'targets.yaml'), 'utf8');
       assert(targetsYaml.includes('version: "0.1.0"'), 'dryRun unexpectedly mutated fnet/targets.yaml version');
     }
@@ -1024,10 +967,6 @@ export const PROBES = {
         ensureRuntimeBuilt('rust', 'core');
         fs.copyFileSync(path.join(FNODE_REF, 'src', 'rust', 'hello.rs'), path.join(dir, 'src', 'index.rs'));
         if (fs.existsSync(wsPath('target'))) fs.symlinkSync(wsPath('target'), path.join(dir, '.workspace', 'target'));
-      } else if (rt === 'python') {
-        ensureRuntimeBuilt('python', 'core');
-        fs.copyFileSync(path.join(FNODE_REF, 'src', 'python', 'hello.py'), path.join(dir, 'src', 'index.py'));
-        fs.symlinkSync(wsPath('.conda'), path.join(dir, '.workspace', '.conda'));
       }
       fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: dep-${rt}-atom\nfeatures:\n  s::runtime.type: ${rt}\n  app: false\n  cli: false\n  host: true\n`);
       fs.writeFileSync(path.join(dir, 'fnet', 'targets.yaml'), `t1:\n  type: atom\n  enabled: true\n  dryRun: true\n  version: "0.1.0"\n  params:\n    name: "@fnet/dep-${rt}-atom"\n`);
@@ -1071,7 +1010,6 @@ export const PROBES = {
     const ws = path.join(dir, '.workspace');
     if (rt === 'bun') assert(fs.existsSync(path.join(ws, 'build.js')) && !fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected native Bun flow');
     else if (rt === 'rust') assert(fs.existsSync(path.join(ws, 'Cargo.toml')), 'expected Rust flow Cargo.toml');
-    else if (rt === 'python') assert(!fs.existsSync(path.join(ws, 'rollup.config.mjs')) && fs.existsSync(path.join(ws, 'src', 'cli', 'index.py')), 'fnet fell back to Node/Rollup JS instead of native Python');
     else assert(fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected deprecated Rollup flow');
   },
 
@@ -1160,10 +1098,6 @@ export const PROBES = {
     const r = runCmd('fnet', ['build', '--mode', 'file'], { cwd: dir });
     if (rt === 'rust') {
       assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('does not support flow projects'), `expected clear rust flow refusal, got status=${r.status}: ${r.stderr || r.stdout}`);
-    } else if (rt === 'python') {
-      assert(r.status === 0, `fnet python fallback unexpectedly failed (${r.status}): ${r.stderr || r.stdout}`);
-      assert(fs.existsSync(path.join(dir, '.workspace', 'rollup.config.mjs')), 'expected backward-compatible node/rollup fallback build');
-      assert(/Warning:.*python.*deprecated/is.test(r.stderr), `expected deprecation warning on stderr, got: ${r.stderr}`);
     } else {
       assert(false, `unexpected runtime for fnet-unsupported-runtime-guard: ${rt}`);
     }
@@ -1271,7 +1205,7 @@ async function main() {
   }
 
   // Group by runtime so each runtime's workspace build cache stays hot.
-  const order = ['bun', 'rust', 'python', 'node'];
+  const order = ['bun', 'rust', 'node'];
   cells.sort((a, b) => order.indexOf(a.runtime) - order.indexOf(b.runtime));
 
   const t0 = Date.now();

@@ -17,8 +17,13 @@ describe('deploy types that are gone', () => {
     expect(said('nextjs')).toContain('which built a Next.js app');
   });
 
-  test('turned off, a removed type is passed over; the types that stay are not stopped', () => {
+  test('turned off, a removed type is passed over; the types that stay are not stopped; unknown types fail generically', () => {
     expect(() => assertTargetsCanRun({ app: { enabled: false, type: 'ios' } })).not.toThrow();
-    for (const type of ['npm', 'docker', 'gcs', 'gitlab', 'pypi', 'rust']) expect(said(type)).toBe('runs');
+    for (const type of ['npm', 'docker', 'gcs', 'gitlab', 'rust', 'rust-warp', 'crates', 'binary']) {
+      const runtime = (type === 'crates' || type === 'binary') ? 'rust' : 'bun';
+      expect(() => assertTargetsCanRun({ app: { enabled: true, type } }, { runtime })).not.toThrow();
+    }
+    expect(said('pypi')).toContain("Unsupported deploy target type 'pypi'");
+    expect(said('pypi')).toContain('Supported: atom, npm, crates, binary, docker, gcs, gitlab, rust-warp');
   });
 });

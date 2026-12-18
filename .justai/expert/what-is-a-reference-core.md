@@ -19,23 +19,22 @@ queries:
   - "How do I move a Flownet node to another language?"
   - "Why is a Core easy to port to another language?"
   - "Do I have to translate the whole project to switch language?"
-  - "Can the same node exist in JavaScript and in Python?"
+  - "Can the same node exist in JavaScript and in Rust?"
   - "Does Flownet support Rust?"
-  - "Can a flow be built as Python?"
   - "Can a Bun flow use a Rust node?"
 
   # Noun/keyword phrases
   - "Reference core"
   - "Reference kernel"
   - "Language portability"
-  - "Port a node to Python"
+  - "Port a node to Rust"
   - "Core without Layers"
   - "Switch framework"
   - "Rust runtime"
 
   # Imperative/task forms
   - "Explain what a reference core is"
-  - "Move a node from JavaScript to Python"
+  - "Move a node from JavaScript to Rust"
   - "Understand why Core and Layers make a language switch cheap"
   - "Check which languages a node can be written in"
 
@@ -67,19 +66,15 @@ sitting, with the original beside it as the reference.
 
 | Project | Can be written in |
 | --- | --- |
-| node (`fnode`) | JavaScript (runtime `bun`, or the deprecated `node`), Python (runtime `python`), Rust (runtime `rust`, since 1.47.0) |
-| flow (`fnet`) | YAML, built to JavaScript (runtime `bun`, or the deprecated `node`); `rust` is refused |
+| node (`fnode`) | JavaScript (runtime `bun`, or the deprecated `node`), Rust (runtime `rust`, since 1.47.0) |
+| flow (`fnet`) | YAML, built to JavaScript (runtime `bun`, or the deprecated `node`) or Rust (runtime `rust`) |
 
-A language becomes available to nodes when its templates exist in the CLI. The Layers each
-runtime generates today are not the same yet: a Rust node has the command line program
-(flags from `input:`, pipeline mode) but not the HTTP or MCP modes; see `reference/rust.md`.
-
-One node can hold a JavaScript Core and a Python Core side by side; see
-`keep-a-javascript-and-a-python-core-in-one-node.md`.
+A language becomes available to nodes and flows when its templates exist in the CLI; see
+`reference/rust.md` and `reference/runtime-feature-matrix.md` for what each runtime supports.
 
 ## Runtimes do not mix
 
-Each runtime is a space of its own. A Bun flow cannot import a Rust or a Python node, and a
+Each runtime is a space of its own. A Bun flow cannot import a Rust node, and a
 Rust node cannot import a Bun one. The only bridge is a process: the node is built into a
 binary (beforehand, or by the build) and the other side runs that binary. Without that, a
 Core is used only inside its own runtime.

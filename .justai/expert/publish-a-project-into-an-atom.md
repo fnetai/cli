@@ -145,8 +145,6 @@ A deploy whose answer was lost is run again as it is: the same files build to th
 (since 1.38.0 also in a flow project), the Atom sees the same content and answers with the
 version that is there, and the deploy writes it down.
 
-A python node is not published this way yet.
-
 ## Running what was published
 
 A project that says `features: host: true` also carries the one file an Atom runs

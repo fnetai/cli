@@ -94,7 +94,7 @@ Flownet compiles every flow through the shared `FlowProgramIR` v1 frontend (`fne
 The generated crate uses the same Tokio + `cli.rs` shell as Rust nodes, so every compiled flow binary supports all 8 CLI modes out of the box:
 
 - **Default CLI:** typed/untyped flags, `--json '<object>'` (automatically disabled if `main.params` or `input:` declares `json`), `--help`, `--version`, and `--stdout-format json` (2-space pretty JSON, byte-identical to Bun).
-- **`--cli-mode call` (`call/1`):** callable by other Bun, Rust, or Python flows via `call: bin:<name>`, draining detached background tasks before exiting.
+- **`--cli-mode call` (`call/1`):** callable by other Bun or Rust flows via `call: bin:<name>`, draining detached background tasks before exiting.
 - **`--cli-mode pipeline`:** `--pipeline-mode lines|full` and `--pipeline-format json|text`.
 - **`--cli-mode http`:** `POST /<name>` JSON server with CORS and `--cli-port` / `--cli-host`.
 - **`--cli-mode webhook`:** raw-bytes HMAC-SHA256 (`x-hub-signature-256`) webhook server.
@@ -132,7 +132,7 @@ main:
 - **All core flow steps:** `assign:`, `return:`, `output:` / `input`, `if::` / `elseif::` / `else:`, `switch:`, `for:` (arrays), `steps:`, `next:`, `enabled:`, `parallel:` (`all`, `race`, `any`), `retry:` (`fixed`, `linear`, `exponential`, `maxDelay`), `sleep:`, `try:` / `except:` / `onerror:` / `raise:`, `modules:` (`use:m::`), `print:`, and subflow `call:`. (Both Bun and Rust refuse iterating objects with `for:`, and Flownet has no `for:` range or `break`/`continue`.)
 - **Local Rust modules (`call: src:<module>`):** call top-level `pub [async] fn` functions in `src/<name>.rs` or `src/<dir>/mod.rs` (default function `default`, or named functions via `import: src:<module>` + `call: <fn>`). Supports typed `serde` parameters or `serde_json::Value`, list `args` spread across parameters, optional `&crate::Context` when `secrets:` is declared, structured `FlowError`, and panic catching. Only referenced `src/` modules are compiled.
 - **Cargo crates (`call: crate:<name>::<fn>`):** declare crates under `dependencies:` in `fnet.yml` and call them with `call: crate:<name>::<fn>` or `import: crate:<name>` + `call: <fn>`.
-- **Installed Flownet binaries (`call: bin:<name>`):** invoke any `fbin`-installed Rust, Python, or Bun binary over `call/1` with SHA-256 verification, `timeout:`, `maxBytes:`, `env:`, `cwd:`, and `[<step>]` stderr forwarding.
+- **Installed Flownet binaries (`call: bin:<name>`):** invoke any `fbin`-installed Rust or Bun binary over `call/1` with SHA-256 verification, `timeout:`, `maxBytes:`, `env:`, `cwd:`, and `[<step>]` stderr forwarding.
 - **External processes (`pipeline:` and `shell:`):** `pipeline:` runs executables directly without injecting extra flags; `shell:` implements the native subset (`capture::<name>::<cmd>`, `wdir:`, `env:`, `onError: stop|continue|throw`). Both preserve `/dev/tty` by default (`isolate: true` opts into a new process group) and clean up descendant trees on timeout or parent `SIGINT`/`SIGTERM`.
 - **Secrets (`secrets:`):** declare secret names in `fnet.yml`, read them via `ctx.secret("my_secret")?` in `e::` or `&crate::Context` in `src:` modules, with automatic error and panic redaction across all 8 CLI modes.
 - **Multi-tool MCP flows (`tool:`):** attach `tool:` metadata to any flow to expose multiple MCP tools from one binary alongside `cli.mcp.resources: true`.

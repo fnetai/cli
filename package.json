@@ -13,7 +13,7 @@
     "build": "bun run build.js",
     "build:dev": "DEVELOPMENT=1 bun run build.js",
     "watch": "DEVELOPMENT=1 bun run build.js --watch",
-    "test:fast": "bun scripts/matrix/generate-doc.mjs --check && bun test test --path-ignore-patterns 'test/rust-*.test.js' --path-ignore-patterns 'test/python-*.test.js' --path-ignore-patterns 'test/pypi-*.test.js' --path-ignore-patterns 'test/default-loopback-host.test.js'",
+    "test:fast": "bun scripts/matrix/generate-doc.mjs --check && bun test test --path-ignore-patterns 'test/rust-*.test.js' --path-ignore-patterns 'test/default-loopback-host.test.js'",
     "deploy": "bun publish --access public",
     "postinstall": "node scripts/postinstall.js"
   },
@@ -25,7 +25,6 @@
   "dependencies": {
     "@babel/parser": "^7.28.4",
     "@fnet/atom-registry": "^0.1.3",
-    "@fnet/auto-conda-env": "^0.2.4",
     "@fnet/config": "^0.2.33",
     "@fnet/files-to-gcs": "^0.3.12",
     "@fnet/is-redis-online": "^0.1.16",

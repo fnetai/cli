@@ -54,7 +54,7 @@ The build puts it together from files of the project, in this order:
 | the introduction | `readme.md`, at the root of the project | yes |
 | the developer guide | `fnet/how-to.md` | no |
 | `# Input Schema` | `fnet/input.yaml` | no |
-| `# Output Schema` | `fnet/output.yaml` | no (not in a Python project) |
+| `# Output Schema` | `fnet/output.yaml` | no |
 
 ```text
 hello/

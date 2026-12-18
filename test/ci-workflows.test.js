@@ -89,7 +89,7 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(ciStep).toBeDefined();
     expect(ciStep.env?.GITHUB_EVENT_NAME).toBe('${{ github.event_name }}');
 
-    // Fast-tier legs gate on run_fast (and has_base_sha + summary outputs for rust/python compares)
+    // Fast-tier legs gate on run_fast (and has_base_sha + summary outputs for rust compares)
     for (const leg of FAST_LEGS) {
       expect(String(jobs[leg].if || '')).toContain("needs.plan.outputs.run_fast == 'true'");
       expect(String(jobs[leg].if || '')).not.toContain('run_full');
@@ -364,7 +364,7 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
 
     const fastPlan = computePlan({
       eventName: 'pull_request',
-      changedPaths: ['src/builder/api/init-features/python.js', '.justai/expert.md'],
+      changedPaths: ['src/builder/runtimes/rust/api/init-features.js', '.justai/expert.md'],
       prBaseSha: 'abc1234',
     });
     expect(fastPlan.tier).toBe('fast');

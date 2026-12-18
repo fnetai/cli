@@ -1,10 +1,10 @@
 # Tiered CI for the Flownet CLI (RT1–RT4, RT12):
 # - One required check: `ci` (runs `if: always()`).
 # - On `pull_request`: fast tier (~1–2 min): fast unit tests, matrix doc `--check`,
-#   compare-generated-rust, compare-generated-python. Docs-only PRs skip heavy jobs and pass `ci` in seconds.
+#   compare-generated-rust, compare-generated-rust-flows, compare-rust-flow-ir. Docs-only PRs skip heavy jobs and pass `ci` in seconds.
 # - On `merge_group`, `push` to `main`, `schedule`, and `workflow_dispatch`: full tier including
 #   all 5 play groups, Bun `generated code against main`, `node packages against main`,
-#   `fnode-reference`, live `runtime x feature matrix`, Rust e2e, Python e2e, `install-no-node`,
+#   `fnode-reference`, live `runtime x feature matrix`, Rust e2e, `install-no-node`,
 #   and the cross-platform `fbin` lifecycle (including the macOS lane).
 # - Failures on `main` (`push`, `schedule`, `workflow_dispatch`) open or update a `main-red` issue.
 name: regression
@@ -59,7 +59,7 @@ jobs:
   # ---------------------------------------------------------------------------
 
   unit:
-    # Fast unit and Bun-only tests (no cargo/conda builds); keeps the check name `unit tests`.
+    # Fast unit and Bun-only tests (no cargo builds); keeps the check name `unit tests`.
     name: unit tests
     needs: plan
     if: needs.plan.outputs.run_fast == 'true'
@@ -75,13 +75,11 @@ jobs:
         run: |
           bun test test \
             --path-ignore-patterns 'test/rust-*.test.js' \
-            --path-ignore-patterns 'test/python-*.test.js' \
-            --path-ignore-patterns 'test/pypi-*.test.js' \
             --path-ignore-patterns 'test/default-loopback-host.test.js'
 
   unit-call-bin-windows:
     # Windows verification of `call: bin:` lookup (<name>/.exe/.cmd), .cmd invocation,
-    # Python direct spawn (bypassing cmd.exe), `pipeline:` block behavior, taskkill /T /F
+    # `pipeline:` block behavior, taskkill /T /F
     # on timeout/cancellation (#317 decision 3, #338 item 6), and Rust flow F6 parity.
     name: call-bin (windows)
     needs: plan
@@ -148,42 +146,6 @@ jobs:
             echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-rust summary)." >> "$GITHUB_OUTPUT"
           fi
 
-  compare-generated-python:
-    name: compare-generated-python
-    needs: plan
-    if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      summary: ${{ steps.compare.outputs.summary }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: pr
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.base_sha }}
-          path: base
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - run: bun install --ignore-scripts
-        working-directory: pr
-      - run: bun install --ignore-scripts
-        working-directory: base
-      - name: Compare generated Python files
-        id: compare
-        run: |
-          OUT=$(bash pr/.github/scripts/compare-generated-python.sh base pr)
-          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
-          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Python reference tags' || echo 'Python compare complete')
-          if printf '%s\n' "$OUT" | grep -q 'No generated file differs.'; then
-            echo "summary=${COUNT} No generated file differs." >> "$GITHUB_OUTPUT"
-          else
-            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
-            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-python summary)." >> "$GITHUB_OUTPUT"
-          fi
-
   compare-generated-rust-flows:
     name: compare-generated-rust-flows
     needs: plan
@@ -218,42 +180,6 @@ jobs:
           else
             DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
             echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-rust-flows summary)." >> "$GITHUB_OUTPUT"
-          fi
-
-  compare-generated-pypi:
-    name: compare-generated-pypi
-    needs: plan
-    if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      summary: ${{ steps.compare.outputs.summary }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: pr
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.base_sha }}
-          path: base
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - run: bun install --ignore-scripts
-        working-directory: pr
-      - run: bun install --ignore-scripts
-        working-directory: base
-      - name: Compare staged PyPI package files
-        id: compare
-        run: |
-          OUT=$(bash pr/.github/scripts/compare-generated-pypi.sh base pr)
-          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
-          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Python reference tags staged' || echo 'PyPI compare complete')
-          if printf '%s\n' "$OUT" | grep -q 'No staged PyPI file differs.'; then
-            echo "summary=${COUNT} No staged PyPI file differs." >> "$GITHUB_OUTPUT"
-          else
-            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
-            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-pypi summary)." >> "$GITHUB_OUTPUT"
           fi
 
   compare-rust-flow-ir:
@@ -363,7 +289,7 @@ jobs:
   generated-node:
     # Node projects (fnode) of both runtimes: real node packages of fnetai, pinned to a commit,
     # are built with both CLIs and compared (.github/scripts/compare-generated-packages.sh).
-    # Rust and Python byte-identity proofs run in the fast tier above.
+    # Rust byte-identity proofs run in the fast tier above.
     name: node packages against main
     needs: plan
     if: needs.plan.outputs.run_full == 'true' && needs.plan.outputs.has_base_sha == 'true'
@@ -390,7 +316,7 @@ jobs:
       - run: bash pr/.github/scripts/compare-generated-packages.sh base pr >> "$GITHUB_STEP_SUMMARY"
 
   fnode-reference:
-    name: fnode-reference (bun, python, rust)
+    name: fnode-reference (bun, rust)
     needs: plan
     if: needs.plan.outputs.run_full == 'true'
     runs-on: ubuntu-latest
@@ -404,19 +330,11 @@ jobs:
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
-      - uses: conda-incubator/setup-miniconda@v4
-        with:
-          auto-activate: true
       - run: bun install --ignore-scripts
       - run: bun run build
-      - name: Add CLI bin and conda to PATH
-        run: |
-          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
-          if [ -n "${CONDA:-}" ]; then
-            [ -d "$CONDA/condabin" ] && echo "$CONDA/condabin" >> "$GITHUB_PATH"
-            [ -d "$CONDA/bin" ] && echo "$CONDA/bin" >> "$GITHUB_PATH"
-          fi
-      - run: fnode --version && rustc --version && cargo --version && conda --version
+      - name: Add CLI bin to PATH
+        run: echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+      - run: fnode --version && rustc --version && cargo --version
       - name: frun all
         working-directory: fnode-reference
         run: frun all
@@ -430,7 +348,7 @@ jobs:
   runtime-matrix:
     # Verifies the permanent RUNTIME x FEATURE MATRIX (matrix/runtime-features.yml, #253):
     # - Fails if `.justai/expert/reference/runtime-feature-matrix.md` drifts from the data file.
-    # - Runs every probe across Bun, Rust, Python (via conda), and Node (deprecated, file-level)
+    # - Runs every probe across Bun, Rust, and Node (deprecated, file-level)
     #   and fails if a `yes`/`partial` probe fails OR if a `no` probe unexpectedly passes.
     name: runtime x feature matrix
     needs: plan
@@ -446,18 +364,10 @@ jobs:
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
-      - uses: conda-incubator/setup-miniconda@v4
-        with:
-          auto-activate: true
       - run: bun install --ignore-scripts
       - run: bun run build
-      - name: Add CLI bin and conda to PATH
-        run: |
-          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
-          if [ -n "${CONDA:-}" ]; then
-            [ -d "$CONDA/condabin" ] && echo "$CONDA/condabin" >> "$GITHUB_PATH"
-            [ -d "$CONDA/bin" ] && echo "$CONDA/bin" >> "$GITHUB_PATH"
-          fi
+      - name: Add CLI bin to PATH
+        run: echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
       - name: Verify matrix doc is in sync
         run: bun scripts/matrix/generate-doc.mjs --check
       - name: Verify matrix probes match reality
@@ -508,32 +418,6 @@ jobs:
           '
       - name: Run Rust e2e tests
         run: bun test test/rust-*.test.js test/default-loopback-host.test.js
-
-  unit-python:
-    # Python and PyPI unit + conda end-to-end tests, split out from `unit tests` with conda available
-    # so Phase 6 validation/server/MCP/secrets tests run live in parallel.
-    name: unit tests (python e2e)
-    needs: plan
-    if: needs.plan.outputs.run_full == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - uses: conda-incubator/setup-miniconda@v4
-        with:
-          auto-activate: true
-      - run: bun install --ignore-scripts
-      - name: Add conda to PATH
-        run: |
-          if [ -n "${CONDA:-}" ]; then
-            [ -d "$CONDA/condabin" ] && echo "$CONDA/condabin" >> "$GITHUB_PATH"
-            [ -d "$CONDA/bin" ] && echo "$CONDA/bin" >> "$GITHUB_PATH"
-          fi
-      - name: Run Python & PyPI tests
-        run: bun test test/python-*.test.js test/pypi-*.test.js
 
   install-no-node:
     # Proves the CLI itself runs without Node.js (#229):
@@ -695,9 +579,7 @@ jobs:
       - unit-call-bin-windows
       - matrix-doc
       - compare-generated-rust
-      - compare-generated-python
       - compare-generated-rust-flows
-      - compare-generated-pypi
       - compare-rust-flow-ir
       - play
       - generated
@@ -705,7 +587,6 @@ jobs:
       - fnode-reference
       - runtime-matrix
       - unit-rust
-      - unit-python
       - install-no-node
     runs-on: ubuntu-latest
     timeout-minutes: 5

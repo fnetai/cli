@@ -4,10 +4,10 @@ import { readRuntime, rewriteProjectFile } from '../src/utils/migrate-runtime.js
 
 // The project file is edited line by line: only the lines migrate needs change.
 test('no runtime said: the node runtime, and runtime.type: bun goes first under features', () => {
-  const text = 'name: x\n\nfeatures:\n  # a comment\n  cli: false\n  t::py::s::runtime.type: python\n';
+  const text = 'name: x\n\nfeatures:\n  # a comment\n  cli: false\n  t::rs::s::runtime.type: rust\n';
   expect(readRuntime(text).type).toBe(null);
   const { text: out, changed } = rewriteProjectFile(text, { cjs: false });
-  expect(out).toBe('name: x\n\nfeatures:\n  s::runtime.type: bun\n  # a comment\n  cli: false\n  t::py::s::runtime.type: python\n');
+  expect(out).toBe('name: x\n\nfeatures:\n  s::runtime.type: bun\n  # a comment\n  cli: false\n  t::rs::s::runtime.type: rust\n');
   expect(changed).toEqual(['s::runtime.type: bun']);
 });
 
@@ -65,7 +65,7 @@ test('--no-cjs (cjs: false) turns off an existing cjs: true line and preserves c
 
 test('top-level s::features.runtime.type is detected and rewritten in place', () => {
   expect(readRuntime('name: x\ns::features.runtime.type: bun\n').type).toBe('bun');
-  expect(readRuntime('name: x\ns::features.runtime.type: python\n').type).toBe('python');
+  expect(readRuntime('name: x\ns::features.runtime.type: rust\n').type).toBe('rust');
   const nodeTop = 'name: x\ns::features.runtime.type: node\n';
   expect(readRuntime(nodeTop).type).toBe('node');
   expect(rewriteProjectFile(nodeTop, { cjs: true }).text).toBe('name: x\ns::features.runtime.type: bun\ns::features.cjs: true\n');
@@ -78,7 +78,7 @@ test('CRLF line endings are preserved', () => {
 });
 
 test('a tagged runtime and a commented one are not the project runtime', () => {
-  const text = 'features:\n  # s::runtime.type: "bun"\n  t::py::s::runtime.type: "python"\n';
+  const text = 'features:\n  # s::runtime.type: "bun"\n  t::rs::s::runtime.type: "rust"\n';
   expect(readRuntime(text).type).toBe(null);
 });
 

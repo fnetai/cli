@@ -57,7 +57,7 @@ export function initSecrets({ atom, runtime }) {
       throw new Error(`secrets: ${name} in the project file has no description. Say what the secret is for, so that whoever gives it (a person, an Atom that asks for it ahead) knows which one: description: The key the payment provider gave us.`);
   }
 
-  if (runtime !== 'bun' && runtime !== 'rust' && runtime !== 'python')
+  if (runtime !== 'bun' && runtime !== 'rust')
     throw new Error(`secrets: is built for the bun runtime (features: runtime: type: bun), and this project is built for ${runtime || 'node'}. The node runtime is deprecated (fnetai/cli#196): move the project to bun (fnet migrate / fnode migrate).`);
 
   atom.doc.features = atom.doc.features || {};

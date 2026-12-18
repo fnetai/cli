@@ -91,8 +91,8 @@ Only the lines it needs, so the file's comments and order stay:
 - with no runtime said, `s::runtime.type: bun` goes first under `features:`;
 - `s::cjs: true` goes after it, or a `cjs:` directly under `features:` becomes `true`.
 
-A tagged runtime (`t::py::s::runtime.type: python`) and a commented line are left as they are.
-A project on another runtime (python, rust) is refused; one already on bun is told so.
+A tagged runtime (`t::rs::s::runtime.type: rust`) and a commented line are left as they are.
+A project on another runtime (rust) is refused; one already on bun is told so.
 
 ## After it
 

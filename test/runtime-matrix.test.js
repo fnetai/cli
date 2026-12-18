@@ -12,8 +12,8 @@ const VALID_LEVELS = new Set(['run', 'file']);
 describe('RUNTIME x FEATURE MATRIX integrity', () => {
   const matrix = loadMatrix();
 
-  test('has expected runtimes (bun, rust, python, node), last_verified metadata, and non-empty features', () => {
-    expect(matrix.runtimes.map((r) => r.id)).toEqual(['bun', 'rust', 'python', 'node']);
+  test('has expected runtimes (bun, rust, node), last_verified metadata, and non-empty features', () => {
+    expect(matrix.runtimes.map((r) => r.id)).toEqual(['bun', 'rust', 'node']);
     expect(typeof matrix.last_verified?.date).toBe('string');
     expect(typeof matrix.last_verified?.commit).toBe('string');
     expect(matrix.features.length).toBeGreaterThanOrEqual(35);

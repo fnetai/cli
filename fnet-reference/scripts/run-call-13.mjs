@@ -2,10 +2,10 @@
 /**
  * Cross-platform runner for the cross-runtime `call: bin:` showcase (fnet-reference/fnet/call/13.yml).
  *
- * - Requires both `cargo` (Rust) and `conda` (Python) and fails loudly if either is missing.
+ * - Requires `cargo` (Rust) and fails loudly if missing.
  * - Isolates `~/.fnet` in a temporary HOME/USERPROFILE directory (never touches the user's real ~/.fnet)
- *   while preserving toolchain caches (CARGO_HOME, RUSTUP_HOME, BUN_INSTALL_CACHE_DIR, CONDA*).
- * - Builds and installs the three showcase nodes (Bun, Rust, Python) into the temporary HOME.
+ *   while preserving toolchain caches (CARGO_HOME, RUSTUP_HOME, BUN_INSTALL_CACHE_DIR).
+ * - Builds and installs the two showcase nodes (Bun, Rust) into the temporary HOME.
  * - Plays `fnet-reference/fnet/call/13.yml` via `fnet play --ftag call-13`.
  * - Always cleans up the temporary HOME and node `.workspace` directories in `finally`.
  */
@@ -24,7 +24,6 @@ const FNET_CLI = path.join(REPO_ROOT, 'src', 'fnet-cli', 'index.js');
 const SHOWCASE_NODES = [
   { dir: path.join(REF_DIR, 'nodes', 'quote-bun'), binName: 'ref-quote-bun', runtime: 'bun' },
   { dir: path.join(REF_DIR, 'nodes', 'tax-rust'), binName: 'ref-tax-rust', runtime: 'rust' },
-  { dir: path.join(REF_DIR, 'nodes', 'format-python'), binName: 'ref-format-python', runtime: 'python' },
 ];
 
 function fail(message) {
@@ -84,7 +83,6 @@ function findRegistryRecord(binaries, binName) {
 
 // 1. Verify required toolchains loudly (never skip).
 requireTool('cargo', ['--version'], 'Rust (cargo)');
-requireTool('conda', ['--version'], 'Python (conda)');
 
 if (!fs.existsSync(FNODE_CLI) || !fs.existsSync(FNET_CLI)) {
   fail(`Expected CLI entrypoints at ${FNODE_CLI} and ${FNET_CLI}`);
@@ -94,7 +92,7 @@ const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-call-13-home-'));
 const isolatedEnv = buildIsolatedEnv(tmpHome);
 
 try {
-  // 2. Build and install all three showcase nodes into the temporary HOME.
+  // 2. Build and install both showcase nodes into the temporary HOME.
   for (const node of SHOWCASE_NODES) {
     runChecked(process.execPath, [FNODE_CLI, 'build'], {
       cwd: node.dir,
@@ -108,7 +106,7 @@ try {
     });
   }
 
-  // 3. Verify all three binaries are registered with call/1 protocol in the temporary registry.
+  // 3. Verify both binaries are registered with call/1 protocol in the temporary registry.
   const registryPath = path.join(tmpHome, '.fnet', 'metadata', 'binaries.json');
   if (!fs.existsSync(registryPath)) {
     fail(`Expected fbin registry at ${registryPath}`);

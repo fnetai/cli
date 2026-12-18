@@ -5,24 +5,22 @@ tags:
   - call
   - bin
   - rust
-  - python
   - bun
   - fbin
   - cross-runtime
 
 summary: |
   A step with `call: bin:<name>` in a Bun flow runs an `fbin`-installed Flownet binary
-  (Rust, Python, or Bun) over the `call/1` protocol. Supports `args:`, `timeout:` (new
+  (Rust or Bun) over the `call/1` protocol. Supports `args:`, `timeout:` (new
   duration grammar), `maxBytes:`, `env:`, and `cwd:`, with structured `BinaryNotCallable`,
   `BinaryCallError`, `InputError`, and callee `FlowError` error handling.
 
 queries:
   # Questions
   - "How do I call a Rust node from a flow?"
-  - "How do I call a Python node from a flow?"
   - "How does a flow call a compiled binary?"
   - "How do I call an fbin-installed binary from a flow?"
-  - "How do I compose Rust, Python, and Bun nodes in one flow?"
+  - "How do I compose Rust and Bun nodes in one flow?"
   - "What options does call: bin: accept?"
   - "What errors can call: bin: throw?"
   - "How does timeout work on call: bin:?"
@@ -43,7 +41,6 @@ queries:
 
   # Imperative/task forms
   - "Call a Rust node from a Bun flow"
-  - "Call a Python node from a Bun flow"
   - "Call an installed binary from a flow"
   - "Set a timeout or maxBytes limit on a binary call"
   - "Handle BinaryNotCallable and BinaryCallError in except"
@@ -58,11 +55,11 @@ queries:
 
 # Call a node binary from a flow (`call: bin:<name>`)
 
-A Bun flow can invoke any `fbin`-installed Flownet binary — whether built from a **Rust** node, a **Python** node, or a **Bun** node or flow — using `call: bin:<name>`.
+A Bun flow can invoke any `fbin`-installed Flownet binary — whether built from a **Rust** node or a **Bun** node or flow — using `call: bin:<name>`.
 
 ## 1. Build and install the node with `fbin`
 
-In your Rust, Python, or Bun node project:
+In your Rust or Bun node project:
 
 ```bash
 fnode build
@@ -142,7 +139,7 @@ Catch errors with `try:` / `except:` and inspect `error.name`, `error.code`, `er
 | `BinaryCallError` | `"OUTPUT_TOO_LARGE"` | Callee stdout exceeded `maxBytes:` (default 128 MiB). |
 | `BinaryCallError` | `"INVALID_OUTPUT"` | Callee exited `0` but stdout was not valid UTF-8 or valid JSON. |
 | `BinaryCallError` | `"SPAWN_ERROR"` (or OS code) | Spawning the binary failed. |
-| `BinaryCallError` | numeric exit code (e.g. `2`, `126`, `1`) | Callee exited non-zero without a valid `call/1` error envelope (exit `1` without a valid envelope, exit `2` on broken stdout, exit `126` when a Python launcher's `.conda` is missing, etc.). Error message includes up to the last 4 KiB of stderr. |
+| `BinaryCallError` | numeric exit code (e.g. `2`, `1`) | Callee exited non-zero without a valid `call/1` error envelope (exit `1` without a valid envelope, exit `2` on broken stdout, etc.). Error message includes up to the last 4 KiB of stderr. |
 | `BinaryCallError` | signal name (e.g. `"SIGKILL"`, `"SIGSEGV"`) | Callee was terminated by a signal. Error message includes up to the last 4 KiB of stderr. |
 | *(callee `FlowError`)* | *(callee code)* | Callee exited `1` with a valid `call/1` envelope `{"error":{"message":...,"name":...,"code":...,"status":...}}`. Reconstructed as a `FlowError` (`code: "RUN_STOPPED"` is stripped so a callee cannot impersonate an engine stop). |
 
@@ -169,19 +166,17 @@ For every non-symlink record (`isSymlink !== true`), `callBin` requires a non-em
 ## Windows notes
 
 - **Registry lookup order:** `call: bin:<name>` looks up `<name>`, then `<name>.exe`, then `<name>.cmd` in `%USERPROFILE%\.fnet\metadata\binaries.json`.
-- **Python launchers bypass `cmd.exe`:** Because `cmd.exe` expands `%VAR%` even inside double quotes (and `%` is valid in Windows user names), Python records (`runtime: "python"`) spawn the recorded `python.exe` directly with `.workspace/src/cli/index.py --cli-mode call` and `PYTHONPATH=.workspace/src`, never invoking `cmd.exe`.
-- **Other `.cmd` / `.bat` binaries:** Non-Python `.cmd`/`.bat` targets are invoked via `cmd.exe /d /s /c`. If the target path contains `%`, `callBin` refuses with `BinaryNotCallable` rather than risking `%VAR%` expansion.
+- **`.cmd` / `.bat` binaries:** `.cmd`/`.bat` targets are invoked via `cmd.exe /d /s /c`. If the target path contains `%`, `callBin` refuses with `BinaryNotCallable` rather than risking `%VAR%` expansion.
 - **Termination:** Timeouts, cancellations, and parent shutdown terminate the entire process tree with `taskkill /PID <pid> /T /F`.
 
-## Working example (Bun + Rust + Python)
+## Working example (Bun + Rust)
 
-See `fnet-reference/fnet/call/13.yml` together with the three standalone showcase nodes under `fnet-reference/nodes/`:
+See `fnet-reference/fnet/call/13.yml` together with the two standalone showcase nodes under `fnet-reference/nodes/`:
 
 - `fnet-reference/nodes/quote-bun/` (`ref-quote-bun`, Bun runtime) — calculates order subtotal and raises a structured `OrderError` (`INVALID_QTY`, `400`) on non-positive quantities.
 - `fnet-reference/nodes/tax-rust/` (`ref-tax-rust`, Rust runtime) — computes regional tax and raises a structured `TaxError` (`UNKNOWN_REGION`, `404`) on unknown regions.
-- `fnet-reference/nodes/format-python/` (`ref-format-python`, Python runtime with `typed_flags: true` and `validate_input: true`) — formats the receipt and enforces schema validation (`ValidationError`).
 
-The flow demonstrates both a sequential Bun → Rust → Python pipeline and a `parallel:` fan-out running Rust and Python concurrently after the Bun quote, plus live `[<step>]` stderr forwarding and `try:`/`except:` error handling for all three runtimes. Run it end-to-end in an isolated temporary `HOME` (requiring `cargo` and `conda`) with:
+The flow demonstrates both a sequential Bun → Rust pipeline and a `parallel:` fan-out running two independent Rust tax calculations concurrently (EU and US regions) after the Bun quote, plus live `[<step>]` stderr forwarding and `try:`/`except:` error handling for both runtimes. Run it end-to-end in an isolated temporary `HOME` (requiring `cargo`) with:
 
 ```bash
 cd fnet-reference

@@ -5,7 +5,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runCall1Conformance } from './fixtures/call-1-conformance.js';
 import { compileBinary, readCompileRecord } from '../src/utils/fbin/compile.js';
-import { compilePythonLauncher } from '../src/builder/runtimes/python/api/compile-launcher.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
@@ -372,7 +371,7 @@ export default async function ({ mode = 'divert_all' } = {}, ctx) {
     }
   }, 180_000);
 
-  test('H1/L5/L6/L9: bare fbin omits protocols; cli:compile/cli:install/install use project name & in-process fbin; Python launcher missing .conda exits 126', async () => {
+  test('H1/L5/L6: bare fbin omits protocols; cli:compile/cli:install/install use project name & in-process fbin', async () => {
     // 1. Bare fbin compile on an arbitrary script MUST NOT claim protocols: ["call/1"]
     const bareDir = makeTempDir('fnet-bare-fbin-', {
       'script.js': 'console.log("plain script");\n',
@@ -387,61 +386,9 @@ export default async function ({ mode = 'divert_all' } = {}, ctx) {
     const readRec = await readCompileRecord(compiled.file);
     expect(readRec.protocols).toBeUndefined();
 
-    // 2. Python compilePythonLauncher stages exec launcher + .fbin.json with protocols: ["call/1"], relocatable: false
-    const pyWs = makeTempDir('fnet-py-launcher-ws-', {
-      'src/cli/index.py': 'print("ok")\n',
-      '.conda/bin/python': '#!/bin/sh\nexit 0\n',
-    });
-    if (process.platform !== 'win32') {
-      fs.chmodSync(path.join(pyWs, '.conda', 'bin', 'python'), 0o755);
-    } else {
-      fs.writeFileSync(path.join(pyWs, '.conda', 'python.exe'), '', 'utf8');
-    }
-
-    const staged = await compilePythonLauncher({
-      workspaceDir: pyWs,
-      binName: 'demo-py',
-      projectName: 'demo-py',
-      projectVersion: '0.2.0',
-    });
-    expect(staged.record.protocols).toEqual(['call/1']);
-    expect(staged.record.runtime).toBe('python');
-    expect(staged.record.relocatable).toBe(false);
-    const launcherText = fs.readFileSync(staged.file, 'utf8');
-    if (process.platform !== 'win32') {
-      expect(launcherText).toContain('exec ');
-      expect(launcherText).toContain('PYTHONPATH=');
-    } else {
-      expect(staged.file.endsWith('.cmd')).toBe(true);
-    }
-
-    // Install via subprocess with isolated HOME/USERPROFILE (H1: never mutate real ~/.fnet)
-    const fakeHome = makeTempDir('fnet-py-launcher-home-');
+    // Isolated HOME/USERPROFILE (H1: never mutate real ~/.fnet)
+    const fakeHome = makeTempDir('fnet-fbin-home-');
     const isolatedEnv = { ...process.env, NO_COLOR: '1', HOME: fakeHome, USERPROFILE: fakeHome, BUN_INSTALL_CACHE_DIR };
-    const rInst = spawnSync('bun', [FBIN_CLI, 'install', staged.file, '--name', 'demo-py', '--replace'], {
-      env: isolatedEnv,
-      encoding: 'utf8',
-    });
-    expect({ status: rInst.status, err: rInst.stderr }).toMatchObject({ status: 0 });
-    const reg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.fnet', 'metadata', 'binaries.json'), 'utf8'));
-    const rec = reg.binaries['demo-py'] || reg.binaries['demo-py.cmd'];
-    expect(rec).toBeDefined();
-    expect(rec.path.startsWith(fakeHome)).toBe(true);
-    expect(rec.protocols).toEqual(['call/1']);
-    expect(rec.runtime).toBe('python');
-    expect(rec.relocatable).toBe(false);
-    expect(rec.sha256).toBe(staged.record.sha256);
-
-    // L9: removing .conda after staging causes the launcher to print "run `fnode build`" and exit 126
-    fs.rmSync(path.join(pyWs, '.conda'), { recursive: true, force: true });
-    const rNoConda = spawnSync(rec.path, ['--cli-mode', 'call'], {
-      env: isolatedEnv,
-      input: '{}\n',
-      encoding: 'utf8',
-      shell: process.platform === 'win32',
-    });
-    expect(rNoConda.status).toBe(126);
-    expect(rNoConda.stderr).toContain('run `fnode build`');
 
     // L5 (#323) & L6: folder name != project name -> fnode cli:compile + cli:install + install all use project name & in-process fbin
     const nameDir = makeTempDir('fnet-folder-differs-', {

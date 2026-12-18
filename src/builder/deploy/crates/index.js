@@ -245,7 +245,7 @@ export function validateCrateName(name, targetName = 'crates') {
 }
 
 /**
- * Resolve the crate version to publish, matching npm/atom/pypi versioning rules:
+ * Resolve the crate version to publish, matching npm/atom versioning rules:
  * - When `target.version` is set: patch-bump it and track it for persistence on live publish.
  * - When `target.version` is omitted: use `fnode.yml` `cargo::version` / `version` verbatim
  *   without ever mutating the root `version:` field.

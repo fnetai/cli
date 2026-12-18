@@ -367,7 +367,7 @@ The action is the key that says what the step is. A step has one action.
 | `modules` | defines small functions written as steps; the other steps call one through `m::<name>` when it has `export` | `modules/` |
 
 The shorthand keys are `config`, `yaml`, `prompt`, `html-link`, `html-script`, `http-server`,
-`shell`, `list-files`, `up-list-files`, `auto-conda-env`, `ollama-chat`, `ai`, `invoke`,
+`shell`, `list-files`, `up-list-files`, `ollama-chat`, `ai`, `invoke`,
 `fetch` and `filemap`.
 
 **How `call` finds its target.**

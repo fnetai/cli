@@ -209,7 +209,7 @@ t::call-09::flows: g::file://./fnet/call/09.yml
 t::call-10::flows: g::file://./fnet/call/10.yml
 t::call-11::flows: g::file://./fnet/call/11.yml
 t::call-12::flows: g::file://./fnet/call/12.yml
-# call/13: Bun flow calling Bun, Rust, and Python fbin binaries over call/1 (run via `frun call-13`).
+# call/13: Bun flow calling Bun and Rust fbin binaries over call/1 (run via `frun call-13`).
 t::call-13::flows: g::file://./fnet/call/13.yml
 
 t::params-01::flows: g::file://./fnet/params/01.yml
@@ -1103,8 +1103,8 @@ commands:
   call-10: frun play --category call --index 10
   call-11: frun play --category call --index 11
   call-12: frun play --category call --index 12
-  # Cross-runtime showcase (Bun + Rust + Python): kept out of `frun all` / `frun call` because
-  # it requires Rust (cargo) and Python (conda); run directly or in the full-tier toolchain job.
+  # Cross-runtime showcase (Bun + Rust): kept out of `frun all` / `frun call` because
+  # it requires Rust (cargo); run directly or in the full-tier toolchain job.
   call-13: bun ./scripts/run-call-13.mjs
 
   params-01: frun base --category params --index 01

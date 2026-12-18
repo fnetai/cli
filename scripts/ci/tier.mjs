@@ -10,9 +10,7 @@ const GENERATED_DOC_PATHS = new Set([
 export const FAST_LEGS = ['unit', 'unit-call-bin-windows', 'matrix-doc'];
 export const FAST_COMPARE_LEGS = [
   'compare-generated-rust',
-  'compare-generated-python',
   'compare-generated-rust-flows',
-  'compare-generated-pypi',
   'compare-rust-flow-ir',
 ];
 // Note: `fbin` (macOS/Ubuntu/Windows) intentionally does NOT gate `ci` / `merge_group` so a
@@ -22,7 +20,6 @@ export const FULL_LEGS = [
   'fnode-reference',
   'runtime-matrix',
   'unit-rust',
-  'unit-python',
   'install-no-node',
 ];
 export const FULL_COMPARE_LEGS = ['generated', 'generated-node'];

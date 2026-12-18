@@ -4,7 +4,7 @@
  *
  * All structural references (`flows`, `entryStep`, `next`, `children`, `tryNode`, `exceptNode`,
  * `targetFlow`) are string `indexKey` values — never live JS object pointers — so the IR can be
- * written directly to `.workspace/flow.ir.json` and consumed by Bun, Rust, or Python backends.
+ * written directly to `.workspace/flow.ir.json` and consumed by Bun or Rust backends.
  */
 
 function omitUndefined(obj) {

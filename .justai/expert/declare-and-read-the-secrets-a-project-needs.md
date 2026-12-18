@@ -98,10 +98,9 @@ another key (`value:`), a step that reads a name the project does not declare
 code of an expression (after `e::`): not inside a text (`'see engine.secret(1)'`), not a method of
 another name (`myengine.secret(`), and a name made by a template literal
 (`` `payment_${v.which}` ``) is checked when the run reads it. `secrets:` is built by the bun
-runtime (flows and nodes), the rust runtime (nodes, via an opt-in second `ctx: &crate::Context`
-argument with `ctx.secret("name")`), and the python runtime (nodes, via an opt-in `context`
-parameter on `default` with `context.secret("name")`): a project of the node runtime (deprecated)
-that says it is refused, not built without it.
+runtime (flows and nodes) and the rust runtime (nodes, via an opt-in second `ctx: &crate::Context`
+argument with `ctx.secret("name")`): a project of the node runtime (deprecated) that says it is
+refused, not built without it.
 
 ## Read one
 

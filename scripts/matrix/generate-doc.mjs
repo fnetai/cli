@@ -59,33 +59,30 @@ export function renderMatrixDoc(matrix) {
   lines.push('  - runtime');
   lines.push('  - bun');
   lines.push('  - rust');
-  lines.push('  - python');
   lines.push('  - matrix');
   lines.push('  - parity');
   lines.push('  - reference');
   lines.push('');
   lines.push('summary: |');
   lines.push('  The permanent, CI-verified Runtime x Feature Matrix for `@fnet/cli` across Bun, Rust,');
-  lines.push('  Python, and Node (deprecated). Generated directly from `matrix/runtime-features.yml` and');
+  lines.push('  and Node (deprecated). Generated directly from `matrix/runtime-features.yml` and');
   lines.push('  checked on every pull request by `scripts/matrix/run.mjs` using shared per-feature');
   lines.push('  behavioural probes parameterised by runtime so no cell can go stale. Covers the');
-  lines.push('  runtime-isolation principle (Bun, Rust, and Python do not mix in-process; cross-runtime');
+  lines.push('  runtime-isolation principle (Bun and Rust do not mix in-process; cross-runtime');
   lines.push('  composition happens through process orchestration), per-cell verification level (run vs');
   lines.push('  file), and how to run the matrix probes locally.');
   lines.push('');
   lines.push('queries:');
   lines.push('  # Questions');
   lines.push('  - "What features does the Rust runtime support in Flownet?"');
-  lines.push('  - "What features does the Python runtime support in Flownet?"');
   lines.push('  - "Does a Rust node support HTTP, MCP, webhook, or secrets?"');
-  lines.push('  - "Can I build a flow project (fnet) in Rust or Python?"');
-  lines.push('  - "Why are UI and browser features n/a for Python?"');
+  lines.push('  - "Can I build a flow project (fnet) in Rust?"');
   lines.push('  - "Can a Bun flow call a Rust node?"');
   lines.push('  - "How does Flownet keep the runtime feature matrix accurate?"');
   lines.push('');
   lines.push('  # Noun/keyword phrases');
   lines.push('  - "runtime feature matrix"');
-  lines.push('  - "Bun Rust Python parity"');
+  lines.push('  - "Bun Rust parity"');
   lines.push('  - "isolated runtimes principle"');
   lines.push('  - "matrix/runtime-features.yml"');
   lines.push('');
@@ -100,11 +97,10 @@ export function renderMatrixDoc(matrix) {
   lines.push('');
   lines.push(`Last verified baseline: **${lastVerified}** (re-verified on every push and pull request by the \`runtime x feature matrix\` CI job).`);
   lines.push('');
-  lines.push('Flownet treats each runtime (**Bun**, **Rust**, **Python**, and the deprecated **Node** runtime) as an **isolated space**:');
+  lines.push('Flownet treats each runtime (**Bun**, **Rust**, and the deprecated **Node** runtime) as an **isolated space**:');
   lines.push('');
-  lines.push('- A Bun flow cannot import a Rust or Python node in-process; cross-runtime orchestration happens only across a process boundary (a compiled/installed binary invoked via `pipeline:` or `shell:`).');
+  lines.push('- A Bun flow cannot import a Rust node in-process; cross-runtime orchestration happens only across a process boundary (a compiled/installed binary invoked via `call: bin:<name>`, `pipeline:`, or `shell:`).');
   lines.push('- **Bun** and **Rust** target full parity inside their own spaces.');
-  lines.push('- **Python** targets full parity for every non-UX capability (browser/React/form features are `n/a` by design).');
   lines.push('- **Node** is deprecated (`fnetai/cli#196`) and kept for backward-compatibility maintenance only (checked offline at the generated-file level).');
   lines.push('');
   lines.push('Every feature row has **one shared behavioural probe** parameterised by runtime (`scripts/matrix/run.mjs`):');
@@ -125,8 +121,8 @@ export function renderMatrixDoc(matrix) {
   for (const group of groups) {
     lines.push(`## ${group}`);
     lines.push('');
-    lines.push('| Feature | Probe | Bun | Rust | Python | Node (deprecated) | Notes |');
-    lines.push('| --- | --- | --- | --- | --- | --- | --- |');
+    lines.push('| Feature | Probe | Bun | Rust | Node (deprecated) | Notes |');
+    lines.push('| --- | --- | --- | --- | --- | --- |');
     for (const feat of byGroup.get(group)) {
       const cells = runtimeIds.map((rt) => {
         const cell = feat.cells[rt];
@@ -139,7 +135,7 @@ export function renderMatrixDoc(matrix) {
         .map((rt) => {
           const n = feat.cells[rt].note;
           if (!n) return null;
-          const label = rt === 'python' ? 'Py' : rt[0].toUpperCase() + rt.slice(1);
+          const label = rt[0].toUpperCase() + rt.slice(1);
           return `**${label}:** ${n}`;
         })
         .filter(Boolean)

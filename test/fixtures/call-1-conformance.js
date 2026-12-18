@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 /**
  * Shared `call/1` protocol conformance cases (fnetai/cli#317, Phase 7.1 of #253).
  *
- * Every runtime that implements `--cli-mode call` (Bun node, Bun flow, Rust,
- * Python) is tested against this exact case table so wire framing, UTF-8/BOM
+ * Every runtime that implements `--cli-mode call` (Bun node, Bun flow, Rust)
+ * is tested against this exact case table so wire framing, UTF-8/BOM
  * handling, depth caps, error envelopes, FlowError facts, secrets redaction,
  * stdout diversion, and contained faults stay identical across runtimes.
  *
@@ -19,7 +19,7 @@ import { spawnSync } from 'node:child_process';
  *   - "plain_err":      raises/returns a plain error `"plain boom"` (no name/code/status)
  *   - "flow_err":       raises/returns a FlowError `"no matcha"` with name `"item.unknown"`, code `"NOT_ON_MENU"`, status `404`
  *   - "secret_err":     reads secret `api_key`, raises/returns a FlowError whose message, name, and code contain the secret
- *   - "fault":          triggers a runtime-contained fault containing the secret (Rust panic!, Python SystemExit, Bun TypeError)
+ *   - "fault":          triggers a runtime-contained fault containing the secret (Rust panic!, Bun TypeError)
  */
 
 export function makeNestedObjectJson(depth) {
@@ -29,7 +29,7 @@ export function makeNestedObjectJson(depth) {
 export const CALL_1_SECRET_VALUE = 'sk-call1-secret-98765';
 
 /**
- * Conformance cases run against every runtime (Bun node, Bun flow, Rust, Python).
+ * Conformance cases run against every runtime (Bun node, Bun flow, Rust).
  *
  * Each case specifies:
  * - `id`: unique case identifier
@@ -283,25 +283,12 @@ export const CALL_1_CONFORMANCE_CASES = [
       messageIncludes: '[secret api_key]',
       mustNotContain: CALL_1_SECRET_VALUE,
       // Runtime-specific expected fault name checked by runner:
-      // Rust -> "Panic", Python -> "SystemExit", Bun -> "TypeError"
+      // Rust -> "Panic", Bun -> "TypeError"
       expectedFaultNameByRuntime: {
         bun: 'TypeError',
         'bun-flow': 'TypeError',
         rust: 'Panic',
-        python: 'SystemExit',
       },
-    },
-  },
-  {
-    id: 'python-generatorexit-contained',
-    runtimes: ['python'],
-    stdin: '{"mode":"genexit"}',
-    env: { API_KEY: CALL_1_SECRET_VALUE },
-    expectExit: 1,
-    expectError: {
-      name: 'GeneratorExit',
-      messageIncludes: '[secret api_key]',
-      mustNotContain: CALL_1_SECRET_VALUE,
     },
   },
 ];

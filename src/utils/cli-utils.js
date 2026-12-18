@@ -90,128 +90,6 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
 }
 
 /**
- * Bind a conda context command to a yargs builder
- *
- * @param {Object} builder - Yargs builder
- * @param {Object} options - Command options
- * @param {string} options.name - Command name
- * @param {string} [options.bin] - Binary to execute (defaults to name)
- * @param {Array} [options.preArgs=[]] - Arguments to prepend to the command
- * @param {Function} options.createContext - Function to create context
- * @returns {Object} Updated yargs builder
- */
-export function bindCondaContextCommand(builder, { name, bin, preArgs = [], createContext, processManager }) {
-  return builder.command(
-    `${name || bin} [commands..]`, `${bin} ${preArgs.join(' ')}`,
-    (yargs) => {
-      return yargs
-        .help(false)
-        .version(false);
-    },
-    async (argv) => {
-      try {
-        const context = await createContext(argv);
-        const { projectDir } = context;
-
-        // The arguments go to the program as they were typed. The program is started without a
-        // shell, so an argument with a space needs no quoting: quotes added here would reach
-        // the program as part of the value.
-        const rawArgs = process.argv.slice(3);
-
-        bin = path.join(projectDir, '.conda', 'bin', bin || name);
-
-        const subprocess = spawn(bin, [...preArgs, ...rawArgs], {
-          cwd: projectDir,
-          stdio: 'inherit',
-          shell: false,
-          env: {
-            "PYTHONPATH": projectDir
-          }
-        });
-
-        // Track subprocess with centralized ProcessManager
-        if (processManager) {
-          processManager.track(subprocess);
-        }
-
-        // Wait for subprocess to complete
-        const exitCode = await new Promise((resolve) => {
-          subprocess.on('close', (code) => {
-            resolve(code);
-          });
-        });
-        passExitCode(exitCode);
-      } catch (error) {
-        console.error(error.message);
-        process.exit(1);
-      }
-    }
-  );
-}
-
-/**
- * Bind a conda bin command to a yargs builder
- * This allows running any binary from the conda environment
- *
- * @param {Object} builder - Yargs builder
- * @param {Object} options - Command options
- * @param {string} options.name - Command name (e.g., 'bin')
- * @param {Function} options.createContext - Function to create context
- * @returns {Object} Updated yargs builder
- */
-export function bindCondaBinCommand(builder, { name, createContext, processManager }) {
-  return builder.command(
-    `${name} <binary> [commands..]`,
-    `Run a binary from conda environment`,
-    (yargs) => {
-      return yargs
-        .positional('binary', {
-          type: 'string',
-          describe: 'Binary name to run from .conda/bin'
-        })
-        .help(false)
-        .version(false);
-    },
-    async (argv) => {
-      try {
-        const context = await createContext(argv);
-        const { projectDir } = context;
-
-        const binaryName = argv.binary;
-        const rawArgs = process.argv.slice(4); // Skip 'fnode', 'bin', and binary name; as typed, see above
-
-        const bin = path.join(projectDir, '.conda', 'bin', binaryName);
-
-        const subprocess = spawn(bin, rawArgs, {
-          cwd: projectDir,
-          stdio: 'inherit',
-          shell: false,
-          env: {
-            "PYTHONPATH": projectDir
-          }
-        });
-
-        // Track subprocess with centralized ProcessManager
-        if (processManager) {
-          processManager.track(subprocess);
-        }
-
-        // Wait for subprocess to complete
-        const exitCode = await new Promise((resolve) => {
-          subprocess.on('close', (code) => {
-            resolve(code);
-          });
-        });
-        passExitCode(exitCode);
-      } catch (error) {
-        console.error(error.message);
-        process.exit(1);
-      }
-    }
-  );
-}
-
-/**
  * Bind a with context command to a yargs builder
  *
  * @param {Object} builder - Yargs builder
@@ -367,23 +245,6 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           return;
         }
 
-        const { readPythonWorkspaceMeta, compilePythonLauncher } = await import('../builder/runtimes/python/api/compile-launcher.js');
-        const pyMeta = readPythonWorkspaceMeta(projectDir);
-        if (pyMeta) {
-          console.log(chalk.blue('Creating Python CLI launcher...'));
-          const staged = await compilePythonLauncher({
-            workspaceDir: projectDir,
-            binName: pyMeta.binName,
-            projectName: pyMeta.projectName,
-            projectVersion: pyMeta.projectVersion,
-            projectDir: pyMeta.projectDir,
-            entry: pyMeta.entry || context.project?.entryPath,
-            cliEnabled: pyMeta.cliEnabled,
-          });
-          console.log(chalk.green(`Python launcher ready: ${path.relative(projectDir, staged.file)}`));
-          return;
-        }
-
         // Bun (and JS) projects: compile in-process with this CLI's own fbin so the sidecar
         // always gets protocols: ["call/1"] and runtime: "bun" regardless of what fbin is on PATH (#317 L6).
         const { resolveProjectBinName, resolveCliEntry } = await import('./fbin/install-project.js');
@@ -415,7 +276,7 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
 
 /**
  * Bind `cli:install` to a yargs builder. Installs the already-staged `.workspace/.bin/<name>`
- * binary using this CLI's own in-process `fbin` (works for Bun, Rust, and Python, and ensures
+ * binary using this CLI's own in-process `fbin` (works for Bun and Rust, and ensures
  * `protocols`/`runtime`/`relocatable` metadata is always propagated regardless of PATH fbin).
  */
 export function bindCliInstallCommand(builder, { name = 'cli:install', createContext }) {
