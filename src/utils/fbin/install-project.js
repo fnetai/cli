@@ -73,7 +73,8 @@ export const installProject = async (context, argv) => {
   if (runtimeType === 'rust') {
     const cargoToml = path.join(projectDir, 'Cargo.toml');
     if (!fs.existsSync(cargoToml)) {
-      throw new Error(`Rust workspace not built yet (missing ${cargoToml}). Run 'fnode build' first.`);
+      const buildCmd = context.project?.workflowAtom ? 'fnet build' : 'fnode build';
+      throw new Error(`Rust workspace not built yet (missing ${cargoToml}). Run '${buildCmd}' first.`);
     }
     const crateBinName = binName || defaultName;
     console.log(chalk.blue('Compiling Rust project (release)...'));

@@ -221,41 +221,6 @@ function checkRustSrcConflict({ name, projectSrcDir }) {
 }
 
 /**
- * Synthesize a JSON Schema `input:` object from `main` flow `params:` when `fnet.yml`
- * does not declare an explicit `input:` schema, so `cli.rs` generates typed flags and `--help`.
- */
-function synthesizeInputSchemaFromParams(params) {
-  if (!Array.isArray(params) || params.length === 0) return null;
-  const properties = {};
-  const required = [];
-  for (const param of params) {
-    if (!param || typeof param.key !== 'string' || !param.key) continue;
-    if (param.hasDefault) {
-      const def = param.default;
-      const type = Array.isArray(def)
-        ? 'array'
-        : def === null
-          ? undefined
-          : typeof def === 'number'
-            ? 'number'
-            : ['string', 'boolean', 'object'].includes(typeof def)
-              ? typeof def
-              : undefined;
-      properties[param.key] = { ...(type ? { type } : {}), default: def };
-    } else {
-      properties[param.key] = {};
-      required.push(param.key);
-    }
-  }
-  if (Object.keys(properties).length === 0) return null;
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-  };
-}
-
-/**
  * Rust-specific flow builder (`fnet` with `features.runtime.type: rust`, #253 Phase 8b).
  *
  * Consumes `FlowProgramIR` produced by the shared runtime-independent `FlowFrontend`,
@@ -351,11 +316,17 @@ class RustFlowBuilder {
       this.#flowReqs.srcCalls
     );
 
-    // Synthesize `input:` schema from `main` flow params if none is declared on `fnet.yml`.
-    if (!this.#atom.doc.input) {
-      const mainFlow = this.#ir.nodes['/main'];
-      const synthetic = synthesizeInputSchemaFromParams(mainFlow?.params);
-      if (synthetic) this.#atom.doc.input = synthetic;
+    // Mirror Bun's `create-input-args`: disable `--json '<object>'` hijack when `input.properties`
+    // or `main.params` declares a `json` parameter. Never synthesize `atom.doc.input` from
+    // `main.params` — flows without an explicit `input:` schema keep an empty schema, matching Bun.
+    const mainFlow = this.#ir.nodes['/main'];
+    const mainParams = Array.isArray(mainFlow?.params) ? mainFlow.params : [];
+    const schemaDeclaresJson = Boolean(
+      this.#atom.doc.input?.properties && Object.hasOwn(this.#atom.doc.input.properties, 'json')
+    );
+    const flowParamDeclaresJson = mainParams.some((p) => p && p.key === 'json');
+    if (schemaDeclaresJson || flowParamDeclaresJson) {
+      this.#apiContext.flowDisableJsonFlag = true;
     }
 
     // Rust flows always execute inside an async Tokio runtime via `flow_core.rs`.
@@ -475,7 +446,13 @@ class RustFlowBuilder {
 
       await this.#writeBpmn(network);
       await this.#createProjectYaml();
-      await createProjectReadme(this.#apiContext);
+      await createProjectReadme({
+        ...this.#apiContext,
+        context: {
+          ...this.#apiContext.context,
+          templateDir: this.#flowTemplateDir,
+        },
+      });
 
       if (this.#atom.doc.features?.mcp_project_resources?.length > 0) {
         await fillProjectResources({

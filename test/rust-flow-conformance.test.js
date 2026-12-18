@@ -110,11 +110,20 @@ function assertTwinsMatch(name, { shared, bun, rust, runs = [{ name: 'default', 
   for (const r of runs) {
     const a = runTwin('bun', bb, r.args);
     const c = runTwin('rust', rb, r.args);
-    expect({ case: `${name}/${r.name}`, status: c.status, signal: c.signal, json: stableJson(c.json) }).toEqual({
+    // Compare raw JSON bytes preserving exact object key insertion order (no key sorting!).
+    // Bun `--stdout-format json` pretty-prints (2-space indent) while Rust emits compact JSON,
+    // so compact Bun's JSON via JSON.stringify(JSON.parse(...)) (which preserves key order in JS)
+    // and assert Rust's raw stdout bytes equal it directly.
+    const normalizeWsOnly = (raw) => {
+      const t = raw.trim();
+      if (!t) return '';
+      try { return JSON.stringify(JSON.parse(t)); } catch { return raw; }
+    };
+    expect({ case: `${name}/${r.name}`, status: c.status, signal: c.signal, rawJson: normalizeWsOnly(c.stdout) }).toEqual({
       case: `${name}/${r.name}`,
       status: a.status,
       signal: a.signal,
-      json: stableJson(a.json),
+      rawJson: normalizeWsOnly(a.stdout),
     });
   }
 }

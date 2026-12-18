@@ -252,10 +252,11 @@ export default async function initFeaturesRust(apiContext) {
   const websocketEnabled = features.cli?.websocket?.enabled === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
 
-  // Project resources (cli.mcp.resources): only invoke when declared so non-MCP Rust projects
-  // keep byte-identical `.workspace/fnode.yml`.
+  // Project resources (cli.mcp.resources): for workflows, FlowFrontend.compile() already ran
+  // readProjectResources(..., kind: 'flow') preserving readme/input/flows/bpmn. Only invoke
+  // kind: 'node' here for fnode projects so non-MCP Rust projects keep byte-identical `.workspace/fnode.yml`.
   const mcpResourcesOpt = features.cli?.mcp?.resources;
-  if (mcpResourcesOpt !== undefined && mcpResourcesOpt !== null && mcpResourcesOpt !== false) {
+  if (atom.type !== 'workflow' && mcpResourcesOpt !== undefined && mcpResourcesOpt !== null && mcpResourcesOpt !== false) {
     readProjectResources({ features, name: atom.doc.name || crateName, kind: 'node' });
   }
 
@@ -300,7 +301,8 @@ export default async function initFeaturesRust(apiContext) {
     : detectAsyncCore(atom.coreFilePath);
 
   const version = String(atom.doc['cargo::version'] || atom.doc.version || '0.1.0');
-  const description = String(atom.doc.description || atom.doc.title || `${crateName} (Flownet Rust node)`);
+  const kindLabel = atom.type === 'workflow' ? 'flow' : 'node';
+  const description = String(atom.doc.description || atom.doc.title || `${crateName} (Flownet Rust ${kindLabel})`);
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
@@ -320,6 +322,7 @@ export default async function initFeaturesRust(apiContext) {
     isAsync,
     inputSchemaFields,
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
+    ...(apiContext.flowDisableJsonFlag ? { disableJsonFlag: true } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
     ...(resolvedOutputSchema ? { outputSchemaLiteral: toRustStringLiteral(JSON.stringify(resolvedOutputSchema)) } : {}),
     ...(secretsEnabled ? { secretsEnabled: true, secretEntries } : {}),
@@ -345,6 +348,25 @@ export default async function initFeaturesRust(apiContext) {
         : null;
       const mcpHttpEndpointEnabled = features.cli.mcp.http === true;
       const mcpWsEndpointEnabled = features.cli.mcp.ws === true;
+      const rawFlowTools = Array.isArray(features.mcp_tools) && features.mcp_tools.length > 0
+        ? features.mcp_tools
+        : null;
+      const mcpFlowTools = rawFlowTools
+        ? rawFlowTools.map((t) => {
+            const toolInput = (t.input && typeof t.input === 'object' && !Array.isArray(t.input))
+              ? t.input
+              : { type: 'object', properties: {} };
+            return {
+              flowNameLiteral: toRustStringLiteral(t.flow),
+              nameLiteral: toRustStringLiteral(t.name),
+              ...(t.title !== undefined ? { titleLiteral: toRustStringLiteral(t.title) } : {}),
+              descriptionLiteral: toRustStringLiteral(t.description || ''),
+              inputSchemaJson: JSON.stringify(toolInput),
+              ...(t.output ? { outputSchemaJson: JSON.stringify(t.output) } : {}),
+              ...(t.annotations ? { annotationsJson: JSON.stringify(t.annotations) } : {}),
+            };
+          })
+        : null;
       return {
         mcpEnabled: true,
         mcpServerNameLiteral: toRustStringLiteral(features.cli.mcp.name || atom.doc.name || crateName),
@@ -357,6 +379,7 @@ export default async function initFeaturesRust(apiContext) {
         mcpToolHasInputSchema: hasInputSchema,
         ...(mcpToolConfig.output ? { mcpToolOutputSchemaJson: JSON.stringify(mcpToolConfig.output) } : {}),
         ...(mcpToolConfig.annotations ? { mcpToolAnnotationsJson: JSON.stringify(mcpToolConfig.annotations) } : {}),
+        ...(mcpFlowTools ? { mcpFlowTools } : {}),
         mcpPathLiteral: toRustStringLiteral(mcpPath),
         mcpSessionIdleMs,
         ...(mcpHosts ? { mcpHostLiterals: mcpHosts.map(toRustStringLiteral) } : {}),

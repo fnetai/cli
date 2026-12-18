@@ -35,7 +35,7 @@ const command = {
       .option('runtime', {
         type: 'string',
         default: 'bun',
-        choices: ['node', 'bun'],
+        choices: ['node', 'bun', 'rust'],
         describe: 'Runtime environment'
       })
       .option('build', {
