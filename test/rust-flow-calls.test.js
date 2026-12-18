@@ -3,7 +3,29 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+
+const IS_WIN = process.platform === 'win32';
+const HAS_PYTHON3 = !IS_WIN && spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
+
+function isPidAlive(pid) {
+  if (!pid || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+async function waitForPidDead(pid, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isPidAlive(pid)) return true;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  return !isPidAlive(pid);
+}
 
 const FNET_CLI = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-8b2-target-'));
@@ -769,4 +791,462 @@ if (mode === 'sleep') {
       stop_exit: 4,
     });
   }, 120_000);
+
+  test.skipIf(IS_WIN)('#338/#339/#342 Rust process-control unit + PTY /dev/tty + descendant cleanup + parent SIGTERM (143, no except:) + D×δ killpg + same-second survivors + 30x closed-stdio SIGINT', async () => {
+    const markerDir = makeTempDir('fnet-rs-procctrl-');
+    const timeoutGcPidFile = path.join(markerDir, 'timeout-gc.pid');
+    const isolateGcPidFile = path.join(markerDir, 'isolate-gc.pid');
+    const sigtermGcPidFile = path.join(markerDir, 'sigterm-gc.pid');
+    const exceptRanMarker = path.join(markerDir, 'except-ran.flag');
+
+    // 1. Build a Rust flow covering every process-control mode + attach Rust unit tests for
+    //    parse_proc_stat, parse_ps_output, and reconcile_tracked_tree (#338/#339).
+    const { dir: pcDir, binPath: pcBin } = buildRustFlow(
+      'rs-procctrl',
+      `main:
+  params:
+    - mode: tty
+    - delay: "0.2"
+    - pidfile: ""
+    - earlier_pidfile: ""
+    - stdio: held
+  steps:
+    - m_tty:
+        if::e::v::mode == "tty":
+          pipeline: sh
+          args:
+            - -c
+            - 'read line < /dev/tty; printf "{\\"tty\\":\\"%s\\"}\\n" "$line"'
+          result: out
+          return: v::out
+    - m_timeout:
+        if::e::v::mode == "timeout":
+          try:
+            pipeline: sh
+            args:
+              - -c
+              - 'sleep 30 & echo $! > ${timeoutGcPidFile}; wait'
+            timeout: 300ms
+            return: v::result
+          except:
+            return:
+              caught: true
+              name: e::error["name"].clone()
+              code: e::error["code"].clone()
+    - m_iso_timeout:
+        if::e::v::mode == "isolate-timeout":
+          try:
+            pipeline: sh
+            args:
+              - -c
+              - 'sleep 30 & echo $! > ${isolateGcPidFile}; wait'
+            isolate: true
+            timeout: 300ms
+            return: v::result
+          except:
+            return:
+              caught: true
+              name: e::error["name"].clone()
+              code: e::error["code"].clone()
+    - m_sigterm_parent:
+        if::e::v::mode == "sigterm-parent":
+          try:
+            pipeline: sh
+            args:
+              - -c
+              - 'sleep 30 & echo $! > ${sigtermGcPidFile}; echo "READY" >&2; wait'
+            stderr: forward
+            return: v::result
+          except:
+            assign:
+              - wrote: 'e::{ let _ = std::fs::write(${JSON.stringify(exceptRanMarker)}, "1"); true }'
+            return:
+              caught: true
+    - m_killpg_delay:
+        if::e::v::mode == "killpg-delay":
+          pipeline: sh
+          args:
+            - -c
+            - 'trap "" HUP; sleep "$1"; if [ "$3" = "closed" ]; then (trap "" HUP; sleep 60 </dev/null >/dev/null 2>&1) & else (trap "" HUP; sleep 60) & fi; p=$!; printf "%s" "$p" > "$2.tmp"; mv "$2.tmp" "$2"; sleep 60'
+            - _
+            - v::delay
+            - v::pidfile
+            - v::stdio
+          result: out
+          return: v::out
+    - m_earlier_survives:
+        if::e::v::mode == "earlier-step-survives":
+          steps:
+            - first_bg:
+                pipeline: sh
+                args:
+                  - -c
+                  - 'trap "" HUP; (trap "" HUP; sleep 60 </dev/null >/dev/null 2>&1) & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; echo "{}"'
+                  - _
+                  - v::earlier_pidfile
+                result: r1
+            - second_bg:
+                pipeline: sh
+                args:
+                  - -c
+                  - 'trap "" HUP; (trap "" HUP; sleep 60 </dev/null >/dev/null 2>&1) & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; sleep 60'
+                  - _
+                  - v::pidfile
+                result: r2
+                return: v::r2
+    - m_pipe_sib:
+        if::e::v::mode == "pipe-sibling":
+          pipeline: sh
+          args:
+            - -c
+            - 'while [ ! -s "$1" ]; do sleep 0.01; done; trap "" HUP; (trap "" HUP; sleep 60 </dev/null >/dev/null 2>&1) & p=$!; printf "%s" "$p" > "$2.tmp"; mv "$2.tmp" "$2"; sleep 60'
+            - _
+            - v::earlier_pidfile
+            - v::pidfile
+          result: out
+          return: v::out
+    - m_ctrlc:
+        if::e::v::mode == "ctrlc":
+          pipeline: sh
+          args:
+            - -c
+            - 'trap "" HUP; (trap "" HUP; sleep 60 </dev/null >/dev/null 2>&1) & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; sleep 60'
+            - _
+            - v::pidfile
+          result: out
+          return: v::out
+    - m_third_party_term:
+        if::e::v::mode == "third-party-term":
+          try:
+            pipeline: sh
+            args:
+              - -c
+              - 'printf "%s" "$$" > "$1.tmp"; mv "$1.tmp" "$1"; sleep 60'
+              - _
+              - v::pidfile
+            result: out
+            return:
+              caught: false
+              out: v::out
+          except:
+            return:
+              caught: true
+              name: e::error["name"].clone()
+              code: e::error["code"].clone()
+              message: e::error["message"].clone()
+`
+    );
+
+    // 1a. Pure Rust unit test of parse_proc_stat, parse_ps_output, and reconcile_tracked_tree (PID reuse,
+    //     reparented grandchild + post-snapshot fork, and parent-signal pgid init-orphan baseline exclusion).
+    const testDir = path.join(pcDir, '.workspace', 'tests');
+    fs.mkdirSync(testDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(testDir, 'proc_tree_unit.rs'),
+      `use std::collections::HashMap;
+use rs_procctrl::core::call_bin::{parse_proc_stat, parse_ps_lstart_sec, parse_ps_output, reconcile_tracked_tree, ReconcileOpts};
+
+#[test]
+fn pid_identity_reuse_reparent_and_baseline() {
+    let stat_line = "4242 (my (weird) proc) S 1000 555 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765432 1024 10 18446744073709551615 0 0";
+    let p = parse_proc_stat(stat_line).expect("parse_proc_stat");
+    assert_eq!(p.pid, 4242);
+    assert_eq!(p.ppid, 1000);
+    assert_eq!(p.pgid, 555);
+    assert!(!p.zombie);
+    assert_eq!(p.start_id, "proc:98765432");
+    assert_eq!(p.start_tick, Some(98765432));
+
+    let z = parse_proc_stat("4243 (defunct) Z 1000 555 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765499 0 0").unwrap();
+    assert!(z.zombie);
+
+    let snap1 = parse_ps_output(
+        "  1000     1  555 S    Thu Dec 17 23:00:01 2026\\n\
+           2000  1000  555 S    Thu Dec 17 23:00:02 2026\\n\
+           3000  2000  555 S    Thu Dec 17 23:00:03 2026\\n"
+    ).unwrap();
+    let mut tracked = HashMap::new();
+    let r1 = reconcile_tracked_tree(&mut tracked, &snap1, ReconcileOpts {
+        root_pid: 1000, root_exited: false, root_start_id: None,
+        adopt_init_orphans_in_pgid: false, pre_spawn_pgid_baseline: None,
+        step_spawn_epoch_sec: None, step_spawn_start_tick: None,
+        self_pid: 99999, self_pgid_override: None,
+    });
+    assert_eq!(r1.verified_pids, vec![3000, 2000, 1000]);
+
+    // PID 1000 & 2000 reused (newer lstart, unrelated child 2999), 3000 reparented to init & forked 4000
+    let snap2 = parse_ps_output(
+        "  1000     1  999 S    Thu Dec 17 23:00:05 2026\\n\
+           2000     1  999 S    Thu Dec 17 23:00:05 2026\\n\
+           2999  2000  999 S    Thu Dec 17 23:00:05 2026\\n\
+           3000     1  555 S    Thu Dec 17 23:00:03 2026\\n\
+           4000  3000  555 S    Thu Dec 17 23:00:04 2026\\n"
+    ).unwrap();
+    let r2 = reconcile_tracked_tree(&mut tracked, &snap2, ReconcileOpts {
+        root_pid: 1000, root_exited: true, root_start_id: r1.root_start_id,
+        adopt_init_orphans_in_pgid: false, pre_spawn_pgid_baseline: None,
+        step_spawn_epoch_sec: None, step_spawn_start_tick: None,
+        self_pid: 99999, self_pgid_override: None,
+    });
+    assert_eq!(r2.verified_pids, vec![4000, 3000]);
+    assert_eq!(r2.newly_added, vec![4000]);
+    assert!(!tracked.contains_key(&1000));
+    assert!(!tracked.contains_key(&2000));
+    assert!(!tracked.contains_key(&2999));
+
+    // Parent-signal pgid init-orphan adoption with pre-spawn baseline excluding same-second PID 507
+    let step_sec = parse_ps_lstart_sec("Thu Dec 17 23:00:10 2026").unwrap();
+    let snap_pgid = parse_ps_output(
+        "   500     1  555 S    Thu Dec 17 23:00:05 2026\\n\
+            501     1  555 S    Thu Dec 17 23:00:08 2026\\n\
+            502     1  777 S    Thu Dec 17 23:00:12 2026\\n\
+            503   888  555 S    Thu Dec 17 23:00:12 2026\\n\
+            504     1  555 S    Thu Dec 17 23:00:10 2026\\n\
+            505   504  555 S    Thu Dec 17 23:00:11 2026\\n\
+            506     1  555 Z    Thu Dec 17 23:00:12 2026\\n\
+            507     1  555 S    Thu Dec 17 23:00:10 2026\\n"
+    ).unwrap();
+    let mut baseline = HashMap::new();
+    baseline.insert(500, "ps:Thu Dec 17 23:00:05 2026".to_string());
+    baseline.insert(501, "ps:Thu Dec 17 23:00:08 2026".to_string());
+    baseline.insert(507, "ps:Thu Dec 17 23:00:10 2026".to_string());
+
+    let mut t_timeout = HashMap::new();
+    let r_to = reconcile_tracked_tree(&mut t_timeout, &snap_pgid, ReconcileOpts {
+        root_pid: 600, root_exited: true, root_start_id: None,
+        adopt_init_orphans_in_pgid: false, pre_spawn_pgid_baseline: Some(&baseline),
+        step_spawn_epoch_sec: Some(step_sec), step_spawn_start_tick: None,
+        self_pid: 500, self_pgid_override: Some(555),
+    });
+    assert!(r_to.verified_pids.is_empty());
+
+    let mut t_sig = HashMap::new();
+    let r_sig = reconcile_tracked_tree(&mut t_sig, &snap_pgid, ReconcileOpts {
+        root_pid: 600, root_exited: true, root_start_id: None,
+        adopt_init_orphans_in_pgid: true, pre_spawn_pgid_baseline: Some(&baseline),
+        step_spawn_epoch_sec: Some(step_sec), step_spawn_start_tick: None,
+        self_pid: 500, self_pgid_override: Some(555),
+    });
+    assert_eq!(r_sig.verified_pids, vec![505, 504]);
+    assert!(!t_sig.contains_key(&507));
+}
+`,
+      'utf8'
+    );
+    const cargoUnit = spawnSync('cargo', ['test', '--test', 'proc_tree_unit'], {
+      cwd: path.join(pcDir, '.workspace'),
+      encoding: 'utf8',
+      env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
+    });
+    expect({ status: cargoUnit.status, out: cargoUnit.stdout, err: cargoUnit.stderr }).toMatchObject({ status: 0 });
+
+    // 2. Non-isolated & isolated timeout kill grandchildren cleanly
+    const rTo = runRustBin(pcBin, ['--json', '{"mode":"timeout"}']);
+    expect(rTo.status).toBe(0);
+    expect(rTo.json).toEqual({ caught: true, name: 'PipelineError', code: 'TIMEOUT' });
+    const timeoutGcPid = Number(fs.readFileSync(timeoutGcPidFile, 'utf8').trim());
+    expect(await waitForPidDead(timeoutGcPid, 6000)).toBe(true);
+
+    const rIsoTo = runRustBin(pcBin, ['--json', '{"mode":"isolate-timeout"}']);
+    expect(rIsoTo.status).toBe(0);
+    expect(rIsoTo.json).toEqual({ caught: true, name: 'PipelineError', code: 'TIMEOUT' });
+    const isoGcPid = Number(fs.readFileSync(isolateGcPidFile, 'utf8').trim());
+    expect(await waitForPidDead(isoGcPid, 6000)).toBe(true);
+
+    // 3. Parent SIGTERM kills non-isolated child + grandchild, exits 143/SIGTERM, and skips except:
+    const parent = spawn(pcBin, ['--json', '{"mode":"sigterm-parent"}', '--stdout-format', 'json'], {
+      cwd: pcDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for READY stderr')), 10_000);
+      let errBuf = '';
+      parent.stderr.on('data', (chunk) => {
+        errBuf += chunk.toString('utf8');
+        if (errBuf.includes('READY') && fs.existsSync(sigtermGcPidFile)) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+    const sigtermGcPid = Number(fs.readFileSync(sigtermGcPidFile, 'utf8').trim());
+    expect(isPidAlive(sigtermGcPid)).toBe(true);
+    parent.kill('SIGTERM');
+    const parentExit = await new Promise((resolve) => {
+      parent.once('exit', (code, sig) => resolve({ code, sig }));
+    });
+    expect(parentExit.sig === 'SIGTERM' || parentExit.code === 143).toBe(true);
+    expect(await waitForPidDead(sigtermGcPid, 6000)).toBe(true);
+    expect(fs.existsSync(exceptRanMarker)).toBe(false);
+
+    // 4. Third-party SIGTERM directly to child (parent NOT signaled) still rejects normally after 50ms defer
+    const termPidFile = path.join(markerDir, 'third-party-term.pid');
+    const tpProc = spawn(
+      pcBin,
+      ['--json', JSON.stringify({ mode: 'third-party-term', pidfile: termPidFile }), '--stdout-format', 'json'],
+      { cwd: pcDir, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    let tpOut = '';
+    tpProc.stdout.on('data', (c) => { tpOut += c.toString('utf8'); });
+    const tpDeadline = Date.now() + 8000;
+    while (!fs.existsSync(termPidFile) && Date.now() < tpDeadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const targetChildPid = Number(fs.readFileSync(termPidFile, 'utf8').trim());
+    process.kill(targetChildPid, 'SIGTERM');
+    const tpExit = await new Promise((resolve) => tpProc.once('close', (code) => resolve(code)));
+    expect(tpExit).toBe(0);
+    const tpJson = JSON.parse(tpOut.trim());
+    expect(tpJson.caught).toBe(true);
+    expect(tpJson.name).toBe('PipelineError');
+    expect(tpJson.code).toBe('SIGTERM');
+    expect(tpJson.message).toContain('terminated by signal SIGTERM');
+
+    // 5. Real PTY tests: /dev/tty preserved, D×δ killpg matrix, same-second survivors, 30x closed-stdio SIGINT
+    if (HAS_PYTHON3) {
+      // 5a. /dev/tty preserved by default
+      const pyPtyTty = `
+import os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+time.sleep(0.2)
+os.write(fd, b'from-rust-tty\\n')
+chunks = []
+deadline = time.time() + 10
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.2)
+    if r:
+        try:
+            data = os.read(fd, 4096)
+            if not data: break
+            chunks.append(data)
+        except OSError:
+            break
+    else:
+        wpid, status = os.waitpid(pid, os.WNOHANG)
+        if wpid != 0: break
+else:
+    os.kill(pid, 9); sys.exit(124)
+try: _, status = os.waitpid(pid, 0)
+except ChildProcessError: pass
+sys.stdout.buffer.write(b''.join(chunks))
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+      const rTty = spawnSync('python3', ['-c', pyPtyTty, pcBin, '--json', '{"mode":"tty"}', '--stdout-format', 'json'], {
+        cwd: pcDir, encoding: 'utf8', timeout: 15_000,
+      });
+      expect(rTty.status).toBe(0);
+      expect(rTty.stdout).toContain('"tty":"from-rust-tty"');
+
+      const pyPtyKillpg = `
+import os, pty, select, signal, sys, time
+wait_file = sys.argv[1]
+delta_s = float(sys.argv[2]) / 1000.0
+argv = sys.argv[3:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(argv[0], argv)
+deadline = time.time() + 12.0
+sent = False
+status = None
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.01)
+    if r:
+        try:
+            data = os.read(fd, 4096)
+            if not data: break
+        except OSError:
+            break
+    if not sent and os.path.exists(wait_file) and os.path.getsize(wait_file) > 0:
+        time.sleep(delta_s)
+        os.killpg(pid, signal.SIGINT)
+        sent = True
+    wpid, st = os.waitpid(pid, os.WNOHANG)
+    if wpid != 0:
+        status = st
+        break
+else:
+    try: os.killpg(pid, signal.SIGKILL)
+    except OSError: pass
+    sys.exit(124)
+if status is None:
+    _, status = os.waitpid(pid, 0)
+if os.WIFSIGNALED(status):
+    sys.exit(128 + os.WTERMSIG(status))
+sys.exit(os.WEXITSTATUS(status))
+`;
+
+      // 5b. D×δ killpg(SIGINT) matrix
+      for (const [label, delay, stdio] of [
+        ['d02-held', '0.2', 'held'],
+        ['d15-held', '1.5', 'held'],
+        ['d15-closed', '1.5', 'closed'],
+      ]) {
+        const kPidFile = path.join(markerDir, `rs-killpg-${label}.pid`);
+        const r = spawnSync(
+          'python3',
+          ['-c', pyPtyKillpg, kPidFile, '50', pcBin, '--json', JSON.stringify({ mode: 'killpg-delay', delay, pidfile: kPidFile, stdio }), '--stdout-format', 'json'],
+          { cwd: pcDir, encoding: 'utf8', timeout: 20_000 }
+        );
+        expect({ label, status: r.status, err: r.stderr }).toMatchObject({ label, status: 130 });
+        const bgPid = Number(fs.readFileSync(kPidFile, 'utf8').trim());
+        expect(await waitForPidDead(bgPid, 6000)).toBe(true);
+      }
+
+      // 5c. Same-second survivor 1: earlier step's background job survives killpg(SIGINT)
+      const earlierPidFile = path.join(markerDir, 'rs-earlier.pid');
+      const nextPidFile = path.join(markerDir, 'rs-next.pid');
+      let earlierBgPid = 0;
+      try {
+        const r = spawnSync(
+          'python3',
+          ['-c', pyPtyKillpg, nextPidFile, '50', pcBin, '--json', JSON.stringify({ mode: 'earlier-step-survives', earlier_pidfile: earlierPidFile, pidfile: nextPidFile }), '--stdout-format', 'json'],
+          { cwd: pcDir, encoding: 'utf8', timeout: 20_000 }
+        );
+        expect({ status: r.status, err: r.stderr }).toMatchObject({ status: 130 });
+        earlierBgPid = Number(fs.readFileSync(earlierPidFile, 'utf8').trim());
+        const nextBgPid = Number(fs.readFileSync(nextPidFile, 'utf8').trim());
+        expect(await waitForPidDead(nextBgPid, 6000)).toBe(true);
+        expect(isPidAlive(earlierBgPid)).toBe(true);
+      } finally {
+        if (earlierBgPid > 1) {
+          try { process.kill(earlierBgPid, 'SIGKILL'); } catch {}
+        }
+      }
+
+      // 5d. Same-second survivor 2: shell-pipeline sibling survives killpg(SIGINT)
+      const sibPidFile = path.join(markerDir, 'rs-sib.pid');
+      const afterSibPidFile = path.join(markerDir, 'rs-after-sib.pid');
+      let sibBgPid = 0;
+      try {
+        const shellCmd = `(trap "" HUP; sleep 60 >/dev/null 2>&1 & p=$!; printf '%s' "$p" > "${sibPidFile}.tmp"; mv "${sibPidFile}.tmp" "${sibPidFile}"; sleep 60) | "${pcBin}" --json '${JSON.stringify({ mode: 'pipe-sibling', earlier_pidfile: sibPidFile, pidfile: afterSibPidFile })}' --stdout-format json`;
+        const r = spawnSync('python3', ['-c', pyPtyKillpg, afterSibPidFile, '50', '/bin/sh', '-c', shellCmd], {
+          cwd: pcDir, encoding: 'utf8', timeout: 20_000,
+        });
+        expect(r.status).not.toBe(124);
+        sibBgPid = Number(fs.readFileSync(sibPidFile, 'utf8').trim());
+        const flowBgPid = Number(fs.readFileSync(afterSibPidFile, 'utf8').trim());
+        expect(await waitForPidDead(flowBgPid, 6000)).toBe(true);
+        expect(isPidAlive(sibBgPid)).toBe(true);
+      } finally {
+        if (sibBgPid > 1) {
+          try { process.kill(sibBgPid, 'SIGKILL'); } catch {}
+        }
+      }
+
+      // 5e. 30x closed-stdio killpg(SIGINT) settle-defer race stress test (#339 / #342)
+      for (let i = 0; i < 30; i++) {
+        const pidFile = path.join(markerDir, `rs-race-${i}.pid`);
+        const r = spawnSync(
+          'python3',
+          ['-c', pyPtyKillpg, pidFile, '15', pcBin, '--json', JSON.stringify({ mode: 'ctrlc', pidfile: pidFile }), '--stdout-format', 'json'],
+          { cwd: pcDir, encoding: 'utf8', timeout: 20_000 }
+        );
+        expect({ iter: i, status: r.status, err: r.stderr }).toMatchObject({ iter: i, status: 130 });
+        const bgPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+        expect(await waitForPidDead(bgPid, 6000)).toBe(true);
+      }
+    }
+  }, 240_000);
 });

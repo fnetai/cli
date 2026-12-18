@@ -8,11 +8,12 @@
 #![allow(dead_code)]
 
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -22,6 +23,16 @@ const POST_EXIT_GRACE_MS: u64 = 5000;
 const PIPELINE_POST_EXIT_IDLE_MS: u64 = 5000;
 const STDERR_EXIT0_DRAIN_MS: u64 = 50;
 const KILL_GRACE_MS: u64 = 5000;
+const ISOLATED_POLL_MS: u64 = 50;
+const TREE_POLL_ALIVE_MS: u64 = 100;
+const TREE_RESCAN_INTERVAL_MS: u64 = 250;
+const LIVE_TRACK_INITIAL_MS: u64 = 100;
+const LIVE_TRACK_MIN_MS: u64 = 250;
+const LIVE_TRACK_POST_INIT_MS: u64 = 1000;
+const LIVE_TRACK_MAX_MS: u64 = 3500;
+const RECENT_EXIT_HOLD_MS: u64 = 500;
+const CTRL_C_SETTLE_DEFER_MS: u64 = 50;
+const PS_TIMEOUT_MS: u64 = 2000;
 const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 const SHA256_CACHE_MAX: usize = 256;
 
@@ -430,153 +441,1475 @@ impl StderrForwarder {
 }
 
 // ============================================================================
-// Cross-platform process-group & descendant-tree termination
+// Cross-platform process-group, PID-identity descendant-tree & signal coordinator
+// (exact Rust port of Bun's #338 / #339 / #342 process-control contract)
 // ============================================================================
 
 #[cfg(unix)]
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
+    fn isatty(fd: i32) -> i32;
+    fn signal(sig: i32, handler: usize) -> usize;
+    fn raise(sig: i32) -> i32;
 }
 
 #[cfg(unix)]
-fn unix_signal(pid: i32, sig: i32) -> bool {
-    unsafe { kill(pid, sig) == 0 }
+const SIG_INT: i32 = 2;
+#[cfg(unix)]
+const SIG_KILL: i32 = 9;
+#[cfg(unix)]
+const SIG_TERM: i32 = 15;
+
+#[cfg(unix)]
+fn unix_kill_errno(pid: i32, sig: i32) -> Result<(), i32> {
+    if unsafe { kill(pid, sig) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
+    }
 }
 
 #[cfg(unix)]
-fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    match unix_kill_errno(pid as i32, 0) {
+        Ok(()) => true,
+        Err(1) => true, // EPERM -> alive
+        Err(_) => false,
+    }
+}
+
+#[cfg(unix)]
+fn is_group_alive(pid: u32, root_exited: bool) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    match unix_kill_errno(-(pid as i32), 0) {
+        Ok(()) => true,
+        Err(1) => true, // EPERM -> alive
+        Err(_) => !root_exited && is_pid_alive(pid),
+    }
+}
+
+#[cfg(unix)]
+fn has_controlling_tty() -> bool {
+    static CACHED: OnceLock<bool> = OnceLock::new();
+    *CACHED.get_or_init(|| unsafe { isatty(0) != 0 || isatty(1) != 0 || isatty(2) != 0 })
+}
+
+#[cfg(not(unix))]
+fn has_controlling_tty() -> bool {
+    false
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone)]
+pub struct ProcInfo {
+    pub pid: u32,
+    pub ppid: u32,
+    pub pgid: u32,
+    pub zombie: bool,
+    pub start_id: String,
+    pub start_tick: Option<u64>,
+    pub start_sec: Option<i64>,
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone)]
+pub struct ProcSnapshot {
+    pub by_pid: HashMap<u32, ProcInfo>,
+    pub children_by_ppid: HashMap<u32, Vec<u32>>,
+}
+
+#[cfg(unix)]
+fn build_snapshot_from_entries(infos: Vec<ProcInfo>) -> Option<ProcSnapshot> {
+    if infos.is_empty() {
+        return None;
+    }
+    let mut by_pid = HashMap::with_capacity(infos.len());
     let mut children_by_ppid: HashMap<u32, Vec<u32>> = HashMap::new();
+    for info in infos {
+        children_by_ppid.entry(info.ppid).or_default().push(info.pid);
+        by_pid.insert(info.pid, info);
+    }
+    Some(ProcSnapshot {
+        by_pid,
+        children_by_ppid,
+    })
+}
 
+/// Parse a single Linux `/proc/<pid>/stat` line handling spaces and parens inside `<comm>`.
+#[cfg(unix)]
+pub fn parse_proc_stat(text: &str) -> Option<ProcInfo> {
+    let lparen = text.find('(')?;
+    let rparen = text.rfind(')')?;
+    if lparen == 0 || rparen <= lparen {
+        return None;
+    }
+    let pid: u32 = text[..lparen].trim().parse().ok()?;
+    if pid == 0 {
+        return None;
+    }
+    let rest: Vec<&str> = text[rparen + 1..].split_whitespace().collect();
+    // Fields after `)`: [0]=state, [1]=ppid, [2]=pgrp, [19]=starttime (field 22).
+    if rest.len() < 20 {
+        return None;
+    }
+    let state = rest[0];
+    let ppid: u32 = rest[1].parse().ok()?;
+    let pgid: u32 = rest[2].parse().ok()?;
+    let starttime_str = rest[19];
+    let start_tick: u64 = starttime_str.parse().ok()?;
+    Some(ProcInfo {
+        pid,
+        ppid,
+        pgid,
+        zombie: state == "Z" || state == "X",
+        start_id: format!("proc:{starttime_str}"),
+        start_tick: Some(start_tick),
+        start_sec: None,
+    })
+}
+
+/// Pure-Rust civil date to Unix epoch seconds (Howard Hinnant algorithm, UTC).
+#[cfg(unix)]
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let d = day as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + (doe as i64) - 719468
+}
+
+/// Parse `LC_ALL=C TZ=UTC` `ps` `lstart` (e.g. `Thu Dec 17 23:00:02 2026`) into UTC epoch seconds.
+#[cfg(unix)]
+pub fn parse_ps_lstart_sec(raw: &str) -> Option<i64> {
+    let s = raw.strip_prefix("ps:").unwrap_or(raw).trim();
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() != 5 {
+        return None;
+    }
+    let month = match parts[1] {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let day: i64 = parts[2].parse().ok()?;
+    let hms: Vec<&str> = parts[3].split(':').collect();
+    if hms.len() != 3 {
+        return None;
+    }
+    let hour: i64 = hms[0].parse().ok()?;
+    let min: i64 = hms[1].parse().ok()?;
+    let sec: i64 = hms[2].parse().ok()?;
+    let year: i64 = parts[4].parse().ok()?;
+    let days = days_from_civil(year, month, day);
+    Some(days * 86400 + hour * 3600 + min * 60 + sec)
+}
+
+#[cfg(unix)]
+fn parse_proc_start_tick(start_id: &str) -> Option<u64> {
+    start_id.strip_prefix("proc:")?.parse::<u64>().ok()
+}
+
+/// Parse `LC_ALL=C TZ=UTC ps -o pid=,ppid=,pgid=,state=,lstart= -ax` output.
+#[cfg(unix)]
+pub fn parse_ps_output(stdout: &str) -> Option<ProcSnapshot> {
+    let mut infos = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut iter = trimmed.split_whitespace();
+        let Some(p_s) = iter.next() else { continue };
+        let Some(pp_s) = iter.next() else { continue };
+        let Some(pg_s) = iter.next() else { continue };
+        let Some(state) = iter.next() else { continue };
+        let lstart_parts: Vec<&str> = iter.collect();
+        if lstart_parts.is_empty() {
+            continue;
+        }
+        let Ok(pid) = p_s.parse::<u32>() else { continue };
+        let Ok(ppid) = pp_s.parse::<u32>() else { continue };
+        let Ok(pgid) = pg_s.parse::<u32>() else { continue };
+        if pid == 0 {
+            continue;
+        }
+        let lstart = lstart_parts.join(" ");
+        let start_sec = parse_ps_lstart_sec(&lstart);
+        infos.push(ProcInfo {
+            pid,
+            ppid,
+            pgid,
+            zombie: state.starts_with('Z') || state.starts_with('X'),
+            start_id: format!("ps:{lstart}"),
+            start_tick: None,
+            start_sec,
+        });
+    }
+    build_snapshot_from_entries(infos)
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_start_id_sync(pid: u32) -> Option<String> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_proc_stat(&text).map(|p| p.start_id)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn read_linux_start_id_sync(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_uptime_ticks_sync() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/uptime").ok()?;
+    let sec: f64 = text.split_whitespace().next()?.parse().ok()?;
+    if !sec.is_finite() {
+        return None;
+    }
+    Some(((sec - 1.0).max(0.0) * 100.0).floor() as u64)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn read_linux_uptime_ticks_sync() -> Option<u64> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_proc_snapshot_sync() -> Option<ProcSnapshot> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    let mut infos = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else { continue };
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(format!("/proc/{s}/stat")) {
+            if let Some(info) = parse_proc_stat(&text) {
+                infos.push(info);
+            }
+        }
+    }
+    build_snapshot_from_entries(infos)
+}
+
+#[cfg(unix)]
+fn read_ps_snapshot_sync() -> (Option<ProcSnapshot>, Option<String>) {
+    match std::process::Command::new("ps")
+        .args(["-o", "pid=,ppid=,pgid=,state=,lstart=", "-ax"])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(out) => {
+            if !out.status.success() {
+                return (
+                    None,
+                    Some(format!(
+                        "ps exited with status {}",
+                        out.status
+                            .code()
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "unknown".to_string())
+                    )),
+                );
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            match parse_ps_output(&stdout) {
+                Some(snap) => (Some(snap), None),
+                None => (None, Some("ps output could not be parsed".to_string())),
+            }
+        }
+        Err(e) => {
+            let reason = if e.kind() == std::io::ErrorKind::NotFound {
+                "ps not found".to_string()
+            } else {
+                format!("ps failed ({e})")
+            };
+            (None, Some(reason))
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn read_ps_snapshot_async() -> (Option<ProcSnapshot>, Option<String>) {
+    let mut cmd = Command::new("ps");
+    cmd.args(["-o", "pid=,ppid=,pgid=,state=,lstart=", "-ax"])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let reason = if e.kind() == std::io::ErrorKind::NotFound {
+                "ps not found".to_string()
+            } else {
+                format!("ps failed ({e})")
+            };
+            return (None, Some(reason));
+        }
+    };
+    match tokio::time::timeout(Duration::from_millis(PS_TIMEOUT_MS), child.wait_with_output()).await {
+        Ok(Ok(out)) => {
+            if !out.status.success() {
+                return (
+                    None,
+                    Some(format!(
+                        "ps exited with status {}",
+                        out.status
+                            .code()
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "unknown".to_string())
+                    )),
+                );
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            match parse_ps_output(&stdout) {
+                Some(snap) => (Some(snap), None),
+                None => (None, Some("ps output could not be parsed".to_string())),
+            }
+        }
+        Ok(Err(e)) => (None, Some(format!("ps failed ({e})"))),
+        Err(_) => (None, Some("ps timed out".to_string())),
+    }
+}
+
+#[cfg(unix)]
+fn snapshot_processes_sync() -> (Option<ProcSnapshot>, Option<String>) {
     #[cfg(target_os = "linux")]
-    let populated = {
-        let mut ok = false;
-        if let Ok(entries) = std::fs::read_dir("/proc") {
-            ok = true;
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let Some(s) = name.to_str() else { continue };
-                let Ok(pid) = s.parse::<u32>() else { continue };
-                let stat_path = format!("/proc/{pid}/stat");
-                let Ok(text) = std::fs::read_to_string(&stat_path) else {
+    {
+        if let Some(snap) = read_linux_proc_snapshot_sync() {
+            return (Some(snap), None);
+        }
+        let (ps_snap, ps_err) = read_ps_snapshot_sync();
+        if ps_snap.is_some() {
+            return (ps_snap, None);
+        }
+        return (
+            None,
+            Some(format!(
+                "/proc unreadable and {}",
+                ps_err.unwrap_or_else(|| "ps failed".to_string())
+            )),
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        read_ps_snapshot_sync()
+    }
+}
+
+#[cfg(unix)]
+async fn snapshot_processes_async_uncached() -> (Option<ProcSnapshot>, Option<String>) {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(Some(snap)) = tokio::task::spawn_blocking(read_linux_proc_snapshot_sync).await {
+            return (Some(snap), None);
+        }
+        let (ps_snap, ps_err) = read_ps_snapshot_async().await;
+        if ps_snap.is_some() {
+            return (ps_snap, None);
+        }
+        return (
+            None,
+            Some(format!(
+                "/proc unreadable and {}",
+                ps_err.unwrap_or_else(|| "ps failed".to_string())
+            )),
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        read_ps_snapshot_async().await
+    }
+}
+
+#[cfg(unix)]
+pub struct ReconcileOpts<'a> {
+    pub root_pid: u32,
+    pub root_exited: bool,
+    pub root_start_id: Option<String>,
+    pub adopt_init_orphans_in_pgid: bool,
+    pub pre_spawn_pgid_baseline: Option<&'a HashMap<u32, String>>,
+    pub step_spawn_epoch_sec: Option<i64>,
+    pub step_spawn_start_tick: Option<u64>,
+    pub self_pid: u32,
+    pub self_pgid_override: Option<u32>,
+}
+
+#[cfg(unix)]
+pub struct ReconcileResult {
+    pub verified_pids: Vec<u32>,
+    pub newly_added: Vec<u32>,
+    pub root_start_id: Option<String>,
+}
+
+/// Reconcile `tracked_pids` (`pid -> start_id`) against a fresh snapshot (#338 / #339):
+/// - Prunes dead, zombie, or reused PIDs (`start_id` mismatch).
+/// - Seeds `root_pid` only while unreaped.
+/// - On parent-signal path only (with valid pre-spawn pgid baseline), adopts `ppid == 1` orphans
+///   in our own `pgid` absent from baseline and started >= step spawn.
+/// - BFS walks descendants from all surviving verified PIDs (catching reparented & post-snapshot forks).
+/// - Returns verified & newly-added PIDs ordered deepest-descendant-first.
+#[cfg(unix)]
+pub fn reconcile_tracked_tree(
+    tracked_pids: &mut HashMap<u32, String>,
+    snapshot: &ProcSnapshot,
+    opts: ReconcileOpts<'_>,
+) -> ReconcileResult {
+    let mut next_root_start_id = opts.root_start_id;
+    let self_pid = opts.self_pid;
+
+    let mut surviving = Vec::new();
+    let mut pruned_reused = HashSet::new();
+    let existing: Vec<(u32, String)> = tracked_pids
+        .iter()
+        .map(|(&p, s)| (p, s.clone()))
+        .collect();
+    for (p, expected_start_id) in existing {
+        if p <= 1 || p == self_pid || (p == opts.root_pid && opts.root_exited) {
+            tracked_pids.remove(&p);
+            continue;
+        }
+        match snapshot.by_pid.get(&p) {
+            Some(info) if !info.zombie && info.start_id == expected_start_id => {
+                surviving.push(p);
+            }
+            Some(info) => {
+                if info.start_id != expected_start_id {
+                    pruned_reused.insert(p);
+                }
+                tracked_pids.remove(&p);
+            }
+            None => {
+                tracked_pids.remove(&p);
+            }
+        }
+    }
+
+    // 2. Seed root_pid only while unreaped.
+    if opts.root_pid > 1 && opts.root_pid != self_pid && !opts.root_exited {
+        if let Some(root_info) = snapshot.by_pid.get(&opts.root_pid) {
+            if !root_info.zombie {
+                if next_root_start_id.is_none() {
+                    next_root_start_id = Some(root_info.start_id.clone());
+                }
+                if next_root_start_id.as_deref() == Some(root_info.start_id.as_str())
+                    && !tracked_pids.contains_key(&opts.root_pid)
+                {
+                    tracked_pids.insert(opts.root_pid, root_info.start_id.clone());
+                    surviving.push(opts.root_pid);
+                }
+            }
+        }
+    }
+
+    let mut newly_added_set = HashSet::new();
+
+    // 3. Parent-signal path ONLY: adopt init-reparented orphans in self_pgid absent from baseline.
+    if opts.adopt_init_orphans_in_pgid {
+        if let Some(baseline) = opts.pre_spawn_pgid_baseline {
+            let self_pgid = opts
+                .self_pgid_override
+                .or_else(|| snapshot.by_pid.get(&self_pid).map(|i| i.pgid));
+            if let Some(pgid) = self_pgid.filter(|&g| g > 1) {
+                let min_tick = next_root_start_id
+                    .as_deref()
+                    .and_then(parse_proc_start_tick)
+                    .or(opts.step_spawn_start_tick);
+                let min_sec = next_root_start_id
+                    .as_deref()
+                    .and_then(parse_ps_lstart_sec)
+                    .or(opts.step_spawn_epoch_sec);
+                for info in snapshot.by_pid.values() {
+                    let p = info.pid;
+                    if p <= 1
+                        || p == self_pid
+                        || (p == opts.root_pid && opts.root_exited)
+                        || info.zombie
+                        || info.pgid != pgid
+                        || info.ppid != 1
+                        || tracked_pids.contains_key(&p)
+                        || pruned_reused.contains(&p)
+                        || baseline.get(&p).map(|s| s.as_str()) == Some(info.start_id.as_str())
+                    {
+                        continue;
+                    }
+                    let started_at_or_after = if let Some(tick) = info.start_tick {
+                        min_tick.map(|mt| tick >= mt).unwrap_or(false)
+                    } else if let Some(sec) = info.start_sec {
+                        min_sec.map(|ms| sec >= ms).unwrap_or(false)
+                    } else {
+                        false
+                    };
+                    if !started_at_or_after {
+                        continue;
+                    }
+                    tracked_pids.insert(p, info.start_id.clone());
+                    surviving.push(p);
+                    newly_added_set.insert(p);
+                }
+            }
+        }
+    }
+
+    // 4. BFS descendants from all verified surviving PIDs.
+    let mut queue: VecDeque<u32> = surviving.iter().copied().collect();
+    let mut visited: HashSet<u32> = surviving.iter().copied().collect();
+    while let Some(cur) = queue.pop_front() {
+        if let Some(kids) = snapshot.children_by_ppid.get(&cur) {
+            for &kid in kids {
+                if kid <= 1 || kid == self_pid || visited.contains(&kid) {
+                    continue;
+                }
+                let Some(kid_info) = snapshot.by_pid.get(&kid) else {
                     continue;
                 };
-                if let Some(rparen) = text.rfind(')') {
-                    let rest: Vec<&str> = text[rparen + 1..].split_whitespace().collect();
-                    if rest.len() >= 2 {
-                        if let Ok(ppid) = rest[1].parse::<u32>() {
-                            children_by_ppid.entry(ppid).or_default().push(pid);
-                        }
-                    }
+                if kid_info.zombie {
+                    continue;
                 }
+                visited.insert(kid);
+                if !tracked_pids.contains_key(&kid) {
+                    tracked_pids.insert(kid, kid_info.start_id.clone());
+                    newly_added_set.insert(kid);
+                }
+                queue.push_back(kid);
             }
         }
-        ok
+    }
+
+    // 5. Order deepest-descendant-first.
+    let depth_of = |pid: u32| -> usize {
+        let mut depth = 0usize;
+        let mut cur = pid;
+        let mut seen = HashSet::new();
+        seen.insert(pid);
+        while depth < 256 {
+            let Some(ppid) = snapshot.by_pid.get(&cur).map(|i| i.ppid) else {
+                break;
+            };
+            if ppid == 0 || !tracked_pids.contains_key(&ppid) || !seen.insert(ppid) {
+                break;
+            }
+            depth += 1;
+            cur = ppid;
+        }
+        depth
     };
 
-    #[cfg(not(target_os = "linux"))]
-    let populated = false;
+    let mut verified_pids: Vec<u32> = tracked_pids.keys().copied().collect();
+    verified_pids.sort_by(|a, b| depth_of(*b).cmp(&depth_of(*a)));
+    let mut newly_added: Vec<u32> = newly_added_set.into_iter().collect();
+    newly_added.sort_by(|a, b| depth_of(*b).cmp(&depth_of(*a)));
 
-    if !populated {
-        if let Ok(out) = std::process::Command::new("ps")
-            .args(["-o", "pid=,ppid=", "-ax"])
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-        {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                for line in text.lines() {
-                    let mut parts = line.split_whitespace();
-                    if let (Some(p), Some(pp)) = (parts.next(), parts.next()) {
-                        if let (Ok(pid), Ok(ppid)) = (p.parse::<u32>(), pp.parse::<u32>()) {
-                            children_by_ppid.entry(ppid).or_default().push(pid);
-                        }
-                    }
-                }
-            }
-        }
+    ReconcileResult {
+        verified_pids,
+        newly_added,
+        root_start_id: next_root_start_id,
     }
-
-    let mut result = Vec::new();
-    let mut seen = HashSet::new();
-    let mut queue = vec![root_pid];
-    seen.insert(root_pid);
-    while let Some(cur) = queue.pop() {
-        if let Some(kids) = children_by_ppid.get(&cur) {
-            for &kid in kids {
-                if seen.insert(kid) {
-                    result.push(kid);
-                    queue.push(kid);
-                }
-            }
-        }
-    }
-    result
 }
 
-fn terminate_process_tree(pid: u32, isolated: bool) {
+#[cfg(unix)]
+fn signal_process_group(pid: u32, sig: i32, root_exited: bool) {
     if pid == 0 {
         return;
     }
-    #[cfg(unix)]
-    {
-        const SIGTERM: i32 = 15;
-        const SIGKILL: i32 = 9;
-        let target_i32 = pid as i32;
-        if isolated {
-            let _ = unix_signal(-target_i32, SIGTERM);
-            let _ = unix_signal(target_i32, SIGTERM);
+    if let Err(err) = unix_kill_errno(-(pid as i32), sig) {
+        if err == 3 && !root_exited {
+            // ESRCH -> fall back to direct pid if unreaped
+            let _ = unix_kill_errno(pid as i32, sig);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn signal_pid_list(pids: &[u32], sig: i32) {
+    let self_pid = std::process::id();
+    for &p in pids {
+        if p <= 1 || p == self_pid {
+            continue;
+        }
+        let _ = unix_kill_errno(p as i32, sig);
+    }
+}
+
+#[cfg(unix)]
+fn warn_walk_unavailable(step_label: &str, reason: &str, warned: &AtomicBool) {
+    if !warned.swap(true, Ordering::SeqCst) {
+        eprintln!(
+            "[{step_label}] warning: unable to walk descendant processes ({reason}); only the direct child will be signaled (use isolate: true for process-group cleanup)"
+        );
+    }
+}
+
+struct ActiveChildEntry {
+    id: u64,
+    pid: u32,
+    isolated: bool,
+    step_label: String,
+    root_exited: AtomicBool,
+    terminating: AtomicBool,
+    signal_cancelled: AtomicBool,
+    warned_walk_unavailable: AtomicBool,
+    cancel_notify: tokio::sync::Notify,
+    tracked_pids: Mutex<HashMap<u32, String>>,
+    root_start_id: Mutex<Option<String>>,
+    pre_spawn_pgid_baseline: Option<Arc<HashMap<u32, String>>>,
+    step_spawn_epoch_sec: Option<i64>,
+    step_spawn_start_tick: Option<u64>,
+}
+
+impl ActiveChildEntry {
+    fn is_root_exited(&self) -> bool {
+        self.root_exited.load(Ordering::SeqCst)
+    }
+
+    fn mark_root_exited(&self) {
+        self.root_exited.store(true, Ordering::SeqCst);
+        if let Ok(mut m) = self.tracked_pids.lock() {
+            m.remove(&self.pid);
+        }
+    }
+
+    fn cancel_by_signal(&self) {
+        if !self.signal_cancelled.swap(true, Ordering::SeqCst) {
+            self.cancel_notify.notify_waiters();
+        }
+    }
+
+    fn is_signal_cancelled(&self) -> bool {
+        self.signal_cancelled.load(Ordering::SeqCst)
+    }
+
+    fn snapshot_tracked(&self) -> HashMap<u32, String> {
+        self.tracked_pids
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default()
+    }
+
+    fn get_root_start_id(&self) -> Option<String> {
+        self.root_start_id.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+struct RecentExitedTree {
+    pid: u32,
+    step_label: String,
+    tracked_pids: HashMap<u32, String>,
+    root_start_id: Option<String>,
+    pre_spawn_pgid_baseline: Option<Arc<HashMap<u32, String>>>,
+    step_spawn_epoch_sec: Option<i64>,
+    step_spawn_start_tick: Option<u64>,
+    warned_walk_unavailable: bool,
+    expires_at: Instant,
+}
+
+struct LingeringGroup {
+    pid: u32,
+    isolated: bool,
+    step_label: String,
+    from_parent_signal: bool,
+    entry: Option<Arc<ActiveChildEntry>>,
+    tracked_pids: Mutex<HashMap<u32, String>>,
+    root_start_id: Mutex<Option<String>>,
+    pre_spawn_pgid_baseline: Option<Arc<HashMap<u32, String>>>,
+    step_spawn_epoch_sec: Option<i64>,
+    step_spawn_start_tick: Option<u64>,
+    warned_walk_unavailable: AtomicBool,
+    cancelled: AtomicBool,
+    done: AtomicBool,
+}
+
+impl LingeringGroup {
+    fn is_root_exited(&self) -> bool {
+        self.entry
+            .as_ref()
+            .map(|e| e.is_root_exited())
+            .unwrap_or(true)
+    }
+}
+
+struct ProcessCoordinator {
+    next_id: AtomicU64,
+    shutdown_signal: AtomicI32,
+    signal_listener_started: AtomicBool,
+    live_tracker_started: AtomicBool,
+    live_tracker_notify: tokio::sync::Notify,
+    active_children: Mutex<HashMap<u64, Arc<ActiveChildEntry>>>,
+    live_tracked: Mutex<HashMap<u64, Arc<ActiveChildEntry>>>,
+    recently_exited: Mutex<HashMap<u32, RecentExitedTree>>,
+    lingering: Mutex<HashMap<u32, Arc<LingeringGroup>>>,
+}
+
+fn coordinator() -> &'static Arc<ProcessCoordinator> {
+    static COORD: OnceLock<Arc<ProcessCoordinator>> = OnceLock::new();
+    COORD.get_or_init(|| {
+        Arc::new(ProcessCoordinator {
+            next_id: AtomicU64::new(1),
+            shutdown_signal: AtomicI32::new(0),
+            signal_listener_started: AtomicBool::new(false),
+            live_tracker_started: AtomicBool::new(false),
+            live_tracker_notify: tokio::sync::Notify::new(),
+            active_children: Mutex::new(HashMap::new()),
+            live_tracked: Mutex::new(HashMap::new()),
+            recently_exited: Mutex::new(HashMap::new()),
+            lingering: Mutex::new(HashMap::new()),
+        })
+    })
+}
+
+impl ProcessCoordinator {
+    fn is_shutting_down(&self) -> bool {
+        self.shutdown_signal.load(Ordering::SeqCst) != 0
+    }
+
+    fn ensure_signal_listener(self: &Arc<Self>) {
+        if self.signal_listener_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            let coord = Arc::clone(self);
             tokio::spawn(async move {
-                let deadline = Instant::now() + Duration::from_millis(KILL_GRACE_MS);
-                while Instant::now() < deadline {
-                    if !unix_signal(-target_i32, 0) && !unix_signal(target_i32, 0) {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                use tokio::signal::unix::{signal as unix_sig, SignalKind};
+                let Ok(mut sigint) = unix_sig(SignalKind::interrupt()) else {
+                    return;
+                };
+                let Ok(mut sigterm) = unix_sig(SignalKind::terminate()) else {
+                    return;
+                };
+                loop {
+                    let sig = tokio::select! {
+                        Some(()) = sigint.recv() => SIG_INT,
+                        Some(()) = sigterm.recv() => SIG_TERM,
+                        else => break,
+                    };
+                    coord.on_parent_signal(sig);
                 }
-                let _ = unix_signal(-target_i32, SIGKILL);
-                let _ = unix_signal(target_i32, SIGKILL);
             });
-        } else {
-            let descendants = collect_descendant_pids(pid);
-            let _ = unix_signal(target_i32, SIGTERM);
-            for &d in &descendants {
-                let _ = unix_signal(d as i32, SIGTERM);
-            }
+        }
+        #[cfg(windows)]
+        {
+            let coord = Arc::clone(self);
             tokio::spawn(async move {
-                let deadline = Instant::now() + Duration::from_millis(KILL_GRACE_MS);
-                let mut tracked: HashSet<u32> = descendants.into_iter().collect();
-                while Instant::now() < deadline {
-                    for d in collect_descendant_pids(pid) {
-                        if tracked.insert(d) {
-                            let _ = unix_signal(d as i32, SIGTERM);
-                        }
+                loop {
+                    if tokio::signal::ctrl_c().await.is_ok() {
+                        coord.on_parent_signal(2);
+                    } else {
+                        break;
                     }
-                    let any_alive = unix_signal(target_i32, 0)
-                        || tracked.iter().any(|&d| unix_signal(d as i32, 0));
-                    if !any_alive {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                let _ = unix_signal(target_i32, SIGKILL);
-                for d in tracked {
-                    let _ = unix_signal(d as i32, SIGKILL);
                 }
             });
         }
     }
-    #[cfg(windows)]
-    {
-        let _ = isolated;
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+
+    #[cfg(unix)]
+    fn ensure_live_tracker(self: &Arc<Self>) {
+        if self.live_tracker_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let coord = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut backoff_ms = LIVE_TRACK_MIN_MS;
+            loop {
+                let has_entries = coord
+                    .live_tracked
+                    .lock()
+                    .map(|m| !m.is_empty())
+                    .unwrap_or(false);
+                if !has_entries {
+                    backoff_ms = LIVE_TRACK_MIN_MS;
+                    coord.live_tracker_notify.notified().await;
+                    tokio::time::sleep(Duration::from_millis(LIVE_TRACK_INITIAL_MS)).await;
+                }
+
+                let entries: Vec<Arc<ActiveChildEntry>> = coord
+                    .live_tracked
+                    .lock()
+                    .map(|m| m.values().cloned().collect())
+                    .unwrap_or_default();
+                if entries.is_empty() {
+                    continue;
+                }
+
+                let (snap_opt, _reason) = snapshot_processes_async_uncached().await;
+                let Some(snap) = snap_opt else {
+                    if let Ok(mut m) = coord.live_tracked.lock() {
+                        m.clear();
+                    }
+                    backoff_ms = LIVE_TRACK_MIN_MS;
+                    continue;
+                };
+
+                let mut any_initial_only = false;
+                let mut any_changed_after_init = false;
+                let self_pid = std::process::id();
+                for entry in entries {
+                    if entry.pid == 0 || entry.is_root_exited() {
+                        if let Ok(mut m) = coord.live_tracked.lock() {
+                            m.remove(&entry.id);
+                        }
+                        continue;
+                    }
+                    let mut tracked = entry
+                        .tracked_pids
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    let prev_size = tracked.len();
+                    let cur_root_start = entry.get_root_start_id();
+                    let rec = reconcile_tracked_tree(
+                        &mut tracked,
+                        &snap,
+                        ReconcileOpts {
+                            root_pid: entry.pid,
+                            root_exited: entry.is_root_exited(),
+                            root_start_id: cur_root_start,
+                            adopt_init_orphans_in_pgid: false,
+                            pre_spawn_pgid_baseline: None,
+                            step_spawn_epoch_sec: None,
+                            step_spawn_start_tick: None,
+                            self_pid,
+                            self_pgid_override: None,
+                        },
+                    );
+                    if let Ok(mut g) = entry.root_start_id.lock() {
+                        *g = rec.root_start_id;
+                    }
+                    let new_size = tracked.len();
+                    if let Ok(mut g) = entry.tracked_pids.lock() {
+                        *g = tracked;
+                    }
+                    if !rec.newly_added.is_empty() || new_size != prev_size {
+                        if prev_size == 0 {
+                            any_initial_only = true;
+                        } else {
+                            any_changed_after_init = true;
+                        }
+                    }
+                }
+
+                if any_changed_after_init {
+                    backoff_ms = LIVE_TRACK_MIN_MS;
+                } else if any_initial_only {
+                    backoff_ms = LIVE_TRACK_POST_INIT_MS;
+                } else {
+                    backoff_ms = (backoff_ms * 4).min(LIVE_TRACK_MAX_MS);
+                }
+
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                    _ = coord.live_tracker_notify.notified() => {
+                        backoff_ms = LIVE_TRACK_MIN_MS;
+                        tokio::time::sleep(Duration::from_millis(LIVE_TRACK_INITIAL_MS)).await;
+                    }
+                }
+            }
+        });
     }
+
+    fn register_active(self: &Arc<Self>, entry: &Arc<ActiveChildEntry>) {
+        self.ensure_signal_listener();
+        if let Ok(mut m) = self.active_children.lock() {
+            m.insert(entry.id, Arc::clone(entry));
+        }
+        #[cfg(unix)]
+        if !entry.isolated && entry.pid > 0 {
+            if let Ok(mut m) = self.live_tracked.lock() {
+                m.insert(entry.id, Arc::clone(entry));
+            }
+            self.ensure_live_tracker();
+            self.live_tracker_notify.notify_one();
+        }
+    }
+
+    fn unregister_active(&self, entry: &Arc<ActiveChildEntry>) {
+        if let Ok(mut m) = self.active_children.lock() {
+            m.remove(&entry.id);
+        }
+        if let Ok(mut m) = self.live_tracked.lock() {
+            m.remove(&entry.id);
+        }
+    }
+
+    fn record_recent_exit(&self, entry: &Arc<ActiveChildEntry>) {
+        let mut descendants = entry.snapshot_tracked();
+        descendants.remove(&entry.pid);
+        let now = Instant::now();
+        let rec = RecentExitedTree {
+            pid: entry.pid,
+            step_label: entry.step_label.clone(),
+            tracked_pids: descendants,
+            root_start_id: entry.get_root_start_id(),
+            pre_spawn_pgid_baseline: entry.pre_spawn_pgid_baseline.clone(),
+            step_spawn_epoch_sec: entry.step_spawn_epoch_sec,
+            step_spawn_start_tick: entry.step_spawn_start_tick,
+            warned_walk_unavailable: entry.warned_walk_unavailable.load(Ordering::SeqCst),
+            expires_at: now + Duration::from_millis(RECENT_EXIT_HOLD_MS),
+        };
+        if let Ok(mut m) = self.recently_exited.lock() {
+            m.retain(|_, v| v.expires_at > now);
+            m.insert(entry.pid, rec);
+        }
+    }
+
+    fn begin_termination(
+        self: &Arc<Self>,
+        pid: u32,
+        isolated: bool,
+        step_label: String,
+        from_parent_signal: bool,
+        entry: Option<Arc<ActiveChildEntry>>,
+        initial_tracked: HashMap<u32, String>,
+        root_start_id: Option<String>,
+        pre_spawn_pgid_baseline: Option<Arc<HashMap<u32, String>>>,
+        step_spawn_epoch_sec: Option<i64>,
+        step_spawn_start_tick: Option<u64>,
+        warned_walk_unavailable: bool,
+    ) {
+        if pid == 0 {
+            return;
+        }
+        let group = Arc::new(LingeringGroup {
+            pid,
+            isolated,
+            step_label,
+            from_parent_signal,
+            entry,
+            tracked_pids: Mutex::new(initial_tracked),
+            root_start_id: Mutex::new(root_start_id),
+            pre_spawn_pgid_baseline,
+            step_spawn_epoch_sec,
+            step_spawn_start_tick,
+            warned_walk_unavailable: AtomicBool::new(warned_walk_unavailable),
+            cancelled: AtomicBool::new(false),
+            done: AtomicBool::new(false),
+        });
+        {
+            let Ok(mut m) = self.lingering.lock() else {
+                return;
+            };
+            if m.contains_key(&pid) {
+                return;
+            }
+            m.insert(pid, Arc::clone(&group));
+        }
+
+        let coord = Arc::clone(self);
+        let handle = tokio::spawn(async move {
+            #[cfg(windows)]
+            {
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+                group.done.store(true, Ordering::SeqCst);
+                if let Ok(mut m) = coord.lingering.lock() {
+                    m.remove(&pid);
+                }
+                return;
+            }
+
+            #[cfg(unix)]
+            {
+                let deadline = Instant::now() + Duration::from_millis(KILL_GRACE_MS);
+                if group.isolated {
+                    signal_process_group(pid, SIG_TERM, group.is_root_exited());
+                    while !group.cancelled.load(Ordering::SeqCst) {
+                        if !is_group_alive(pid, group.is_root_exited()) {
+                            break;
+                        }
+                        if Instant::now() >= deadline {
+                            signal_process_group(pid, SIG_KILL, group.is_root_exited());
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(ISOLATED_POLL_MS)).await;
+                    }
+                    group.done.store(true, Ordering::SeqCst);
+                    if let Ok(mut m) = coord.lingering.lock() {
+                        m.remove(&pid);
+                    }
+                    return;
+                }
+
+                // Non-isolated POSIX descendant tree cleanup (#338 / #339)
+                let self_pid = std::process::id();
+                let mut walk_unavailable = false;
+                let mut last_scan = Instant::now() - Duration::from_secs(10);
+                let mut is_initial = true;
+
+                while !group.cancelled.load(Ordering::SeqCst) {
+                    let now = Instant::now();
+                    let at_deadline = now >= deadline;
+
+                    if walk_unavailable {
+                        if group.is_root_exited() || !is_pid_alive(pid) {
+                            break;
+                        }
+                        if at_deadline {
+                            if !group.is_root_exited() && is_pid_alive(pid) {
+                                signal_pid_list(&[pid], SIG_KILL);
+                            }
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(TREE_POLL_ALIVE_MS)).await;
+                        continue;
+                    }
+
+                    let any_fast_alive = {
+                        let tracked_alive = group
+                            .tracked_pids
+                            .lock()
+                            .map(|m| m.keys().any(|&p| p > 1 && p != self_pid && is_pid_alive(p)))
+                            .unwrap_or(false);
+                        tracked_alive || (!group.is_root_exited() && is_pid_alive(pid))
+                    };
+
+                    let due_rescan =
+                        is_initial || at_deadline || !any_fast_alive || now.duration_since(last_scan) >= Duration::from_millis(TREE_RESCAN_INTERVAL_MS);
+
+                    if due_rescan {
+                        let (snap_opt, reason) = snapshot_processes_async_uncached().await;
+                        last_scan = Instant::now();
+                        if group.cancelled.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match snap_opt {
+                            None => {
+                                walk_unavailable = true;
+                                warn_walk_unavailable(
+                                    &group.step_label,
+                                    reason.as_deref().unwrap_or("snapshot unavailable"),
+                                    &group.warned_walk_unavailable,
+                                );
+                                if at_deadline || Instant::now() >= deadline {
+                                    if !group.is_root_exited() && is_pid_alive(pid) {
+                                        signal_pid_list(&[pid], SIG_KILL);
+                                    }
+                                    break;
+                                }
+                                if is_initial && !group.is_root_exited() && is_pid_alive(pid) {
+                                    signal_pid_list(&[pid], SIG_TERM);
+                                }
+                                if group.is_root_exited() || !is_pid_alive(pid) {
+                                    break;
+                                }
+                            }
+                            Some(snap) => {
+                                let mut tracked = group
+                                    .tracked_pids
+                                    .lock()
+                                    .map(|g| g.clone())
+                                    .unwrap_or_default();
+                                let cur_root_start = group
+                                    .root_start_id
+                                    .lock()
+                                    .ok()
+                                    .and_then(|g| g.clone());
+                                let rec = reconcile_tracked_tree(
+                                    &mut tracked,
+                                    &snap,
+                                    ReconcileOpts {
+                                        root_pid: pid,
+                                        root_exited: group.is_root_exited(),
+                                        root_start_id: cur_root_start,
+                                        adopt_init_orphans_in_pgid: group.from_parent_signal,
+                                        pre_spawn_pgid_baseline: group
+                                            .pre_spawn_pgid_baseline
+                                            .as_deref(),
+                                        step_spawn_epoch_sec: group.step_spawn_epoch_sec,
+                                        step_spawn_start_tick: group.step_spawn_start_tick,
+                                        self_pid,
+                                        self_pgid_override: None,
+                                    },
+                                );
+                                if let Ok(mut g) = group.root_start_id.lock() {
+                                    *g = rec.root_start_id;
+                                }
+                                if let Ok(mut g) = group.tracked_pids.lock() {
+                                    *g = tracked;
+                                }
+                                if rec.verified_pids.is_empty() {
+                                    break;
+                                }
+                                if at_deadline || Instant::now() >= deadline {
+                                    signal_pid_list(&rec.verified_pids, SIG_KILL);
+                                    break;
+                                }
+                                if is_initial {
+                                    signal_pid_list(&rec.verified_pids, SIG_TERM);
+                                } else if !rec.newly_added.is_empty() {
+                                    signal_pid_list(&rec.newly_added, SIG_TERM);
+                                }
+                            }
+                        }
+                        is_initial = false;
+                    }
+
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        continue;
+                    }
+                    tokio::time::sleep(remaining.min(Duration::from_millis(TREE_POLL_ALIVE_MS)))
+                        .await;
+                }
+
+                group.done.store(true, Ordering::SeqCst);
+                if let Ok(mut m) = coord.lingering.lock() {
+                    m.remove(&pid);
+                }
+            }
+        });
+        crate::core::flow_engine::register_detached(handle);
+    }
+
+    fn kill_all_tracked_groups_now(&self) {
+        let now = Instant::now();
+        let lingering_list: Vec<Arc<LingeringGroup>> = self
+            .lingering
+            .lock()
+            .map(|mut m| m.drain().map(|(_, v)| v).collect())
+            .unwrap_or_default();
+        let active_list: Vec<Arc<ActiveChildEntry>> = self
+            .active_children
+            .lock()
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default();
+        let recent_list: Vec<RecentExitedTree> = self
+            .recently_exited
+            .lock()
+            .map(|mut m| {
+                m.drain()
+                    .filter_map(|(_, v)| if v.expires_at > now { Some(v) } else { None })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for g in &lingering_list {
+            g.cancelled.store(true, Ordering::SeqCst);
+        }
+
+        #[cfg(windows)]
+        {
+            let mut seen = HashSet::new();
+            for g in lingering_list {
+                if seen.insert(g.pid) {
+                    let _ = std::process::Command::new("taskkill")
+                        .args(["/PID", &g.pid.to_string(), "/T", "/F"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
+            for e in active_list {
+                if e.pid > 0 && seen.insert(e.pid) {
+                    let _ = std::process::Command::new("taskkill")
+                        .args(["/PID", &e.pid.to_string(), "/T", "/F"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
+            let _ = recent_list;
+            return;
+        }
+
+        #[cfg(unix)]
+        {
+            let from_signal = self.is_shutting_down();
+            let needs_snap = lingering_list.iter().any(|g| !g.isolated)
+                || active_list.iter().any(|e| !e.isolated)
+                || !recent_list.is_empty();
+            let (sync_snap, sync_reason) = if needs_snap {
+                snapshot_processes_sync()
+            } else {
+                (None, None)
+            };
+            let self_pid = std::process::id();
+            let mut seen = HashSet::new();
+
+            for g in lingering_list {
+                if !seen.insert(g.pid) {
+                    continue;
+                }
+                if g.isolated {
+                    if is_group_alive(g.pid, g.is_root_exited()) {
+                        signal_process_group(g.pid, SIG_KILL, g.is_root_exited());
+                    }
+                } else if let Some(ref snap) = sync_snap {
+                    let mut tracked = g
+                        .tracked_pids
+                        .lock()
+                        .map(|m| m.clone())
+                        .unwrap_or_default();
+                    let root_start = g.root_start_id.lock().ok().and_then(|s| s.clone());
+                    let rec = reconcile_tracked_tree(
+                        &mut tracked,
+                        snap,
+                        ReconcileOpts {
+                            root_pid: g.pid,
+                            root_exited: g.is_root_exited(),
+                            root_start_id: root_start,
+                            adopt_init_orphans_in_pgid: g.from_parent_signal || from_signal,
+                            pre_spawn_pgid_baseline: g.pre_spawn_pgid_baseline.as_deref(),
+                            step_spawn_epoch_sec: g.step_spawn_epoch_sec,
+                            step_spawn_start_tick: g.step_spawn_start_tick,
+                            self_pid,
+                            self_pgid_override: None,
+                        },
+                    );
+                    signal_pid_list(&rec.verified_pids, SIG_KILL);
+                } else {
+                    warn_walk_unavailable(
+                        &g.step_label,
+                        sync_reason.as_deref().unwrap_or("snapshot unavailable"),
+                        &g.warned_walk_unavailable,
+                    );
+                    if !g.is_root_exited() && is_pid_alive(g.pid) {
+                        signal_pid_list(&[g.pid], SIG_KILL);
+                    }
+                }
+            }
+
+            for e in active_list {
+                if e.pid == 0 || !seen.insert(e.pid) {
+                    continue;
+                }
+                if e.isolated {
+                    if is_group_alive(e.pid, e.is_root_exited()) {
+                        signal_process_group(e.pid, SIG_KILL, e.is_root_exited());
+                    }
+                } else if let Some(ref snap) = sync_snap {
+                    let mut tracked = e.snapshot_tracked();
+                    let rec = reconcile_tracked_tree(
+                        &mut tracked,
+                        snap,
+                        ReconcileOpts {
+                            root_pid: e.pid,
+                            root_exited: e.is_root_exited(),
+                            root_start_id: e.get_root_start_id(),
+                            adopt_init_orphans_in_pgid: from_signal,
+                            pre_spawn_pgid_baseline: e.pre_spawn_pgid_baseline.as_deref(),
+                            step_spawn_epoch_sec: e.step_spawn_epoch_sec,
+                            step_spawn_start_tick: e.step_spawn_start_tick,
+                            self_pid,
+                            self_pgid_override: None,
+                        },
+                    );
+                    signal_pid_list(&rec.verified_pids, SIG_KILL);
+                } else {
+                    warn_walk_unavailable(
+                        &e.step_label,
+                        sync_reason.as_deref().unwrap_or("snapshot unavailable"),
+                        &e.warned_walk_unavailable,
+                    );
+                    if !e.is_root_exited() && is_pid_alive(e.pid) {
+                        signal_pid_list(&[e.pid], SIG_KILL);
+                    }
+                }
+            }
+
+            for r in recent_list {
+                if r.pid == 0 || !seen.insert(r.pid) {
+                    continue;
+                }
+                if let Some(ref snap) = sync_snap {
+                    let mut tracked = r.tracked_pids;
+                    let rec = reconcile_tracked_tree(
+                        &mut tracked,
+                        snap,
+                        ReconcileOpts {
+                            root_pid: r.pid,
+                            root_exited: true,
+                            root_start_id: r.root_start_id,
+                            adopt_init_orphans_in_pgid: true,
+                            pre_spawn_pgid_baseline: r.pre_spawn_pgid_baseline.as_deref(),
+                            step_spawn_epoch_sec: r.step_spawn_epoch_sec,
+                            step_spawn_start_tick: r.step_spawn_start_tick,
+                            self_pid,
+                            self_pgid_override: None,
+                        },
+                    );
+                    signal_pid_list(&rec.verified_pids, SIG_KILL);
+                }
+            }
+        }
+    }
+
+    fn re_raise_and_exit(sig: i32) -> ! {
+        #[cfg(unix)]
+        {
+            unsafe {
+                signal(sig, 0); // SIG_DFL
+                raise(sig);
+            }
+            std::process::exit(128 + sig);
+        }
+        #[cfg(not(unix))]
+        {
+            std::process::exit(if sig == 2 { 130 } else { 143 });
+        }
+    }
+
+    fn on_parent_signal(self: &Arc<Self>, sig: i32) {
+        let prev = self.shutdown_signal.compare_exchange(
+            0,
+            sig,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+        if prev.is_err() {
+            // Second signal: skip 5s grace, SIGKILL all verified trees immediately, re-raise.
+            self.kill_all_tracked_groups_now();
+            Self::re_raise_and_exit(sig);
+        }
+
+        let now = Instant::now();
+        let active_list: Vec<Arc<ActiveChildEntry>> = self
+            .active_children
+            .lock()
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default();
+        let recent_list: Vec<RecentExitedTree> = self
+            .recently_exited
+            .lock()
+            .map(|mut m| {
+                m.drain()
+                    .filter_map(|(_, v)| if v.expires_at > now { Some(v) } else { None })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let has_lingering = self
+            .lingering
+            .lock()
+            .map(|m| !m.is_empty())
+            .unwrap_or(false);
+
+        if active_list.is_empty() && recent_list.is_empty() && !has_lingering {
+            Self::re_raise_and_exit(sig);
+        }
+
+        for entry in &active_list {
+            entry.cancel_by_signal();
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                self.begin_termination(
+                    entry.pid,
+                    entry.isolated,
+                    entry.step_label.clone(),
+                    true,
+                    Some(Arc::clone(entry)),
+                    entry.snapshot_tracked(),
+                    entry.get_root_start_id(),
+                    entry.pre_spawn_pgid_baseline.clone(),
+                    entry.step_spawn_epoch_sec,
+                    entry.step_spawn_start_tick,
+                    entry.warned_walk_unavailable.load(Ordering::SeqCst),
+                );
+            }
+        }
+
+        for r in recent_list {
+            self.begin_termination(
+                r.pid,
+                false,
+                r.step_label,
+                true,
+                None,
+                r.tracked_pids,
+                r.root_start_id,
+                r.pre_spawn_pgid_baseline,
+                r.step_spawn_epoch_sec,
+                r.step_spawn_start_tick,
+                r.warned_walk_unavailable,
+            );
+        }
+
+        let coord = Arc::clone(self);
+        tokio::spawn(async move {
+            let deadline = Instant::now() + Duration::from_millis(KILL_GRACE_MS);
+            loop {
+                let any_lingering = coord
+                    .lingering
+                    .lock()
+                    .map(|m| m.values().any(|g| !g.done.load(Ordering::SeqCst)))
+                    .unwrap_or(false);
+                if !any_lingering || Instant::now() >= deadline {
+                    coord.kill_all_tracked_groups_now();
+                    Self::re_raise_and_exit(sig);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+    }
+}
+
+#[cfg(unix)]
+async fn capture_pre_spawn_pgid_baseline(isolated: bool) -> Option<Arc<HashMap<u32, String>>> {
+    if isolated || !has_controlling_tty() {
+        return None;
+    }
+    let (snap_opt, _) = snapshot_processes_async_uncached().await;
+    let snap = snap_opt?;
+    let self_pid = std::process::id();
+    let self_pgid = snap.by_pid.get(&self_pid).map(|i| i.pgid)?;
+    if self_pgid <= 1 {
+        return None;
+    }
+    let mut baseline = HashMap::new();
+    for info in snap.by_pid.values() {
+        if info.pgid == self_pgid && !info.zombie {
+            baseline.insert(info.pid, info.start_id.clone());
+        }
+    }
+    Some(Arc::new(baseline))
+}
+
+#[cfg(not(unix))]
+async fn capture_pre_spawn_pgid_baseline(_isolated: bool) -> Option<Arc<HashMap<u32, String>>> {
+    None
+}
+
+fn current_epoch_sec() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn spawn_reaper(mut child: tokio::process::Child, entry: Arc<ActiveChildEntry>) {
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+        entry.mark_root_exited();
+    });
 }
 
 fn exit_signal_name(status: &std::process::ExitStatus) -> Option<String> {
@@ -912,6 +2245,10 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
         None
     };
 
+    if coordinator().is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+
     // 2. Resolve binary record + verify capability + integrity.
     let record = resolve_callable_binary(name)?;
 
@@ -924,6 +2261,27 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
     })?;
 
     let pid = child.id().unwrap_or(0);
+    let coord = coordinator();
+    let entry = Arc::new(ActiveChildEntry {
+        id: coord.next_id.fetch_add(1, Ordering::SeqCst),
+        pid,
+        isolated: true,
+        step_label: step_label.clone(),
+        root_exited: AtomicBool::new(false),
+        terminating: AtomicBool::new(false),
+        signal_cancelled: AtomicBool::new(false),
+        warned_walk_unavailable: AtomicBool::new(false),
+        cancel_notify: tokio::sync::Notify::new(),
+        tracked_pids: Mutex::new(HashMap::new()),
+        root_start_id: Mutex::new(None),
+        pre_spawn_pgid_baseline: None,
+        step_spawn_epoch_sec: None,
+        step_spawn_start_tick: None,
+    });
+    if pid > 0 {
+        coord.register_active(&entry);
+    }
+
     let mut stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -936,7 +2294,7 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
         }
     });
 
-    let overflow_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+    let overflow_notify = Arc::new(tokio::sync::Notify::new());
     let overflow_notify_tx = overflow_notify.clone();
     let stdout_task = tokio::spawn(async move {
         let mut out = Vec::new();
@@ -961,7 +2319,7 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
         (out, overflowed)
     });
 
-    let stderr_tail_shared = std::sync::Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stderr_tail_shared = Arc::new(Mutex::new(Vec::<u8>::new()));
     let stderr_tail_clone = stderr_tail_shared.clone();
     let step_label_clone = step_label.clone();
     let stderr_task = tokio::spawn(async move {
@@ -988,6 +2346,7 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
         Exited(std::process::ExitStatus),
         TimedOut(u64),
         Overflow,
+        SignalShutdown,
     }
 
     let outcome = if let Some(ms) = timeout_ms {
@@ -998,6 +2357,8 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
                 match res {
                     Ok(st) => WaitOutcome::Exited(st),
                     Err(e) => {
+                        entry.mark_root_exited();
+                        coord.unregister_active(&entry);
                         stdin_task.abort();
                         stdout_task.abort();
                         stderr_task.abort();
@@ -1007,6 +2368,7 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
                     }
                 }
             }
+            _ = entry.cancel_notify.notified() => WaitOutcome::SignalShutdown,
             _ = overflow_notify.notified() => WaitOutcome::Overflow,
             _ = &mut sleep => WaitOutcome::TimedOut(ms),
         }
@@ -1016,6 +2378,8 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
                 match res {
                     Ok(st) => WaitOutcome::Exited(st),
                     Err(e) => {
+                        entry.mark_root_exited();
+                        coord.unregister_active(&entry);
                         stdin_task.abort();
                         stdout_task.abort();
                         stderr_task.abort();
@@ -1025,17 +2389,41 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
                     }
                 }
             }
+            _ = entry.cancel_notify.notified() => WaitOutcome::SignalShutdown,
             _ = overflow_notify.notified() => WaitOutcome::Overflow,
         }
     };
 
     match outcome {
+        WaitOutcome::SignalShutdown => {
+            stdin_task.abort();
+            stdout_task.abort();
+            stderr_task.abort();
+            spawn_reaper(child, Arc::clone(&entry));
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
         WaitOutcome::TimedOut(ms) => {
             stdin_task.abort();
             stdout_task.abort();
             stderr_task.abort();
-            terminate_process_tree(pid, true);
-            let _ = child.kill().await;
+            coord.unregister_active(&entry);
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    pid,
+                    true,
+                    step_label.clone(),
+                    false,
+                    Some(Arc::clone(&entry)),
+                    HashMap::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                );
+            }
+            spawn_reaper(child, entry);
             return Err(
                 crate::FlowError::new(format!("bin:{name} timed out after {ms}ms"))
                     .with_name("BinaryCallError")
@@ -1046,8 +2434,23 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
             stdin_task.abort();
             stdout_task.abort();
             stderr_task.abort();
-            terminate_process_tree(pid, true);
-            let _ = child.kill().await;
+            coord.unregister_active(&entry);
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    pid,
+                    true,
+                    step_label.clone(),
+                    false,
+                    Some(Arc::clone(&entry)),
+                    HashMap::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                );
+            }
+            spawn_reaper(child, entry);
             return Err(crate::FlowError::new(format!(
                 "bin:{name} output larger than {output_cap} bytes"
             ))
@@ -1055,7 +2458,14 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
             .with_code("OUTPUT_TOO_LARGE"));
         }
         WaitOutcome::Exited(status) => {
+            entry.mark_root_exited();
+            coord.unregister_active(&entry);
             stdin_task.abort();
+            if entry.is_signal_cancelled() || coord.is_shutting_down() {
+                stdout_task.abort();
+                stderr_task.abort();
+                std::future::pending::<()>().await;
+            }
             let exit_sig = exit_signal_name(&status);
             let exit_code = status.code();
 
@@ -1073,7 +2483,21 @@ pub async fn call_bin(opts: CallBinOpts) -> Result<Value, crate::FlowError> {
 
             if overflowed {
                 stderr_task.abort();
-                terminate_process_tree(pid, true);
+                if !entry.terminating.swap(true, Ordering::SeqCst) {
+                    coord.begin_termination(
+                        pid,
+                        true,
+                        step_label.clone(),
+                        false,
+                        Some(Arc::clone(&entry)),
+                        HashMap::new(),
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                    );
+                }
                 return Err(crate::FlowError::new(format!(
                     "bin:{name} output larger than {output_cap} bytes"
                 ))
@@ -1314,6 +2738,26 @@ pub async fn run_pipeline(opts: PipelineOpts) -> Result<Value, crate::FlowError>
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    let coord = coordinator();
+    if coord.is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+
+    // TTY-gated fresh pre-spawn pgid baseline (#339 #470, #473): zero cost when not on a TTY.
+    let pre_spawn_pgid_baseline = capture_pre_spawn_pgid_baseline(isolated).await;
+    if coord.is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+    let step_spawn_epoch_sec = Some(current_epoch_sec());
+    #[cfg(unix)]
+    let step_spawn_start_tick = if !isolated {
+        read_linux_uptime_ticks_sync()
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let step_spawn_start_tick: Option<u64> = None;
+
     let mut child = cmd.spawn().map_err(|e| {
         crate::FlowError::new(format!("Failed to execute pipeline '{binary}': {e}"))
             .with_name("PipelineError")
@@ -1321,6 +2765,35 @@ pub async fn run_pipeline(opts: PipelineOpts) -> Result<Value, crate::FlowError>
     })?;
 
     let pid = child.id().unwrap_or(0);
+    #[cfg(unix)]
+    let initial_root_start_id = if !isolated && pid > 0 {
+        read_linux_start_id_sync(pid)
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let initial_root_start_id: Option<String> = None;
+
+    let entry = Arc::new(ActiveChildEntry {
+        id: coord.next_id.fetch_add(1, Ordering::SeqCst),
+        pid,
+        isolated,
+        step_label: step_label.clone(),
+        root_exited: AtomicBool::new(false),
+        terminating: AtomicBool::new(false),
+        signal_cancelled: AtomicBool::new(false),
+        warned_walk_unavailable: AtomicBool::new(false),
+        cancel_notify: tokio::sync::Notify::new(),
+        tracked_pids: Mutex::new(HashMap::new()),
+        root_start_id: Mutex::new(initial_root_start_id),
+        pre_spawn_pgid_baseline,
+        step_spawn_epoch_sec,
+        step_spawn_start_tick,
+    });
+    if pid > 0 {
+        coord.register_active(&entry);
+    }
+
     let mut stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -1353,7 +2826,7 @@ pub async fn run_pipeline(opts: PipelineOpts) -> Result<Value, crate::FlowError>
         }
     });
 
-    let stderr_buf_shared = std::sync::Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stderr_buf_shared = Arc::new(Mutex::new(Vec::<u8>::new()));
     let stderr_buf_clone = stderr_buf_shared.clone();
     let forward_stderr = opts.stderr_forward;
     let step_label_clone = step_label.clone();
@@ -1385,52 +2858,48 @@ pub async fn run_pipeline(opts: PipelineOpts) -> Result<Value, crate::FlowError>
         }
     });
 
-    // Collect stdout concurrently while waiting for child exit + optional timeout.
+    // Collect stdout concurrently while waiting for child exit + optional timeout + parent signal.
     let mut stdout_collected = Vec::<u8>::new();
     let mut stdout_closed = false;
 
-    let status_res: Result<std::process::ExitStatus, crate::FlowError> = if let Some(ms) = timeout_ms {
+    enum PipeWait {
+        Exited(std::process::ExitStatus),
+        WaitErr(std::io::Error),
+        TimedOut(u64),
+        SignalShutdown,
+    }
+
+    let wait_res = if let Some(ms) = timeout_ms {
         let deadline = tokio::time::sleep(Duration::from_millis(ms));
         tokio::pin!(deadline);
         loop {
             tokio::select! {
                 res = child.wait() => {
-                    break res.map_err(|e| {
-                        crate::FlowError::new(format!("Failed to execute pipeline '{binary}': {e}"))
-                            .with_name("PipelineError")
-                            .with_code("SPAWN_ERROR")
-                    });
+                    break match res {
+                        Ok(st) => PipeWait::Exited(st),
+                        Err(e) => PipeWait::WaitErr(e),
+                    };
                 }
+                _ = entry.cancel_notify.notified() => break PipeWait::SignalShutdown,
                 maybe_chunk = stdout_rx.recv(), if !stdout_closed => {
                     match maybe_chunk {
                         Some(chunk) => stdout_collected.extend_from_slice(&chunk),
                         None => stdout_closed = true,
                     }
                 }
-                _ = &mut deadline => {
-                    stdin_task.abort();
-                    stdout_reader_task.abort();
-                    stderr_task.abort();
-                    terminate_process_tree(pid, isolated);
-                    let _ = child.kill().await;
-                    break Err(crate::FlowError::new(format!(
-                        "Pipeline '{binary}' timed out after {ms}ms"
-                    ))
-                    .with_name("PipelineError")
-                    .with_code("TIMEOUT"));
-                }
+                _ = &mut deadline => break PipeWait::TimedOut(ms),
             }
         }
     } else {
         loop {
             tokio::select! {
                 res = child.wait() => {
-                    break res.map_err(|e| {
-                        crate::FlowError::new(format!("Failed to execute pipeline '{binary}': {e}"))
-                            .with_name("PipelineError")
-                            .with_code("SPAWN_ERROR")
-                    });
+                    break match res {
+                        Ok(st) => PipeWait::Exited(st),
+                        Err(e) => PipeWait::WaitErr(e),
+                    };
                 }
+                _ = entry.cancel_notify.notified() => break PipeWait::SignalShutdown,
                 maybe_chunk = stdout_rx.recv(), if !stdout_closed => {
                     match maybe_chunk {
                         Some(chunk) => stdout_collected.extend_from_slice(&chunk),
@@ -1441,36 +2910,125 @@ pub async fn run_pipeline(opts: PipelineOpts) -> Result<Value, crate::FlowError>
         }
     };
 
-    let status = status_res?;
+    let status = match wait_res {
+        PipeWait::SignalShutdown => {
+            stdin_task.abort();
+            stdout_reader_task.abort();
+            stderr_task.abort();
+            spawn_reaper(child, Arc::clone(&entry));
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
+        PipeWait::TimedOut(ms) => {
+            stdin_task.abort();
+            stdout_reader_task.abort();
+            stderr_task.abort();
+            coord.unregister_active(&entry);
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    pid,
+                    isolated,
+                    step_label.clone(),
+                    false,
+                    Some(Arc::clone(&entry)),
+                    entry.snapshot_tracked(),
+                    entry.get_root_start_id(),
+                    entry.pre_spawn_pgid_baseline.clone(),
+                    entry.step_spawn_epoch_sec,
+                    entry.step_spawn_start_tick,
+                    entry.warned_walk_unavailable.load(Ordering::SeqCst),
+                );
+            }
+            spawn_reaper(child, entry);
+            return Err(crate::FlowError::new(format!(
+                "Pipeline '{binary}' timed out after {ms}ms"
+            ))
+            .with_name("PipelineError")
+            .with_code("TIMEOUT"));
+        }
+        PipeWait::WaitErr(e) => {
+            entry.mark_root_exited();
+            coord.unregister_active(&entry);
+            stdin_task.abort();
+            stdout_reader_task.abort();
+            stderr_task.abort();
+            return Err(
+                crate::FlowError::new(format!("Failed to execute pipeline '{binary}': {e}"))
+                    .with_name("PipelineError")
+                    .with_code("SPAWN_ERROR"),
+            );
+        }
+        PipeWait::Exited(st) => st,
+    };
+
+    entry.mark_root_exited();
     stdin_task.abort();
 
-    // B2: Post-exit stdout drain with 5s idle timer reset on every chunk.
+    let exit_sig = exit_signal_name(&status);
+    let exit_code = status.code();
+
+    // Hold non-isolated SIGINT/SIGTERM exit trees briefly BEFORE unregistering from active_children
+    // so there is zero gap where both maps are empty during a killpg(SIGINT) race (#338 / #339 / #342).
+    let hold_recent_for_ctrl_c = !isolated
+        && cfg!(unix)
+        && pid > 0
+        && matches!(exit_sig.as_deref(), Some("SIGINT") | Some("SIGTERM"))
+        && !entry.terminating.load(Ordering::SeqCst)
+        && !coord.is_shutting_down();
+    if hold_recent_for_ctrl_c {
+        coord.record_recent_exit(&entry);
+    }
+    coord.unregister_active(&entry);
+
+    if entry.is_signal_cancelled() || coord.is_shutting_down() {
+        stdout_reader_task.abort();
+        stderr_task.abort();
+        std::future::pending::<()>().await;
+    }
+
+    // B2: Post-exit stdout drain with 5s idle timer reset on every chunk (cancelled immediately on parent signal).
     while !stdout_closed {
-        match tokio::time::timeout(Duration::from_millis(PIPELINE_POST_EXIT_IDLE_MS), stdout_rx.recv()).await {
-            Ok(Some(chunk)) => stdout_collected.extend_from_slice(&chunk),
-            Ok(None) => stdout_closed = true,
-            Err(_) => {
-                eprintln!("[{step_label}] stopped waiting for output 5 s after exit; a background process still holds stdout");
+        tokio::select! {
+            _ = entry.cancel_notify.notified() => {
                 stdout_reader_task.abort();
-                break;
+                stderr_task.abort();
+                std::future::pending::<()>().await;
+            }
+            res = tokio::time::timeout(Duration::from_millis(PIPELINE_POST_EXIT_IDLE_MS), stdout_rx.recv()) => {
+                match res {
+                    Ok(Some(chunk)) => stdout_collected.extend_from_slice(&chunk),
+                    Ok(None) => stdout_closed = true,
+                    Err(_) => {
+                        eprintln!("[{step_label}] stopped waiting for output 5 s after exit; a background process still holds stdout");
+                        stdout_reader_task.abort();
+                        break;
+                    }
+                }
             }
         }
     }
     stdout_reader_task.abort();
 
-    let exit_sig = exit_signal_name(&status);
-    let exit_code = status.code();
     let stderr_grace = if exit_code == Some(0) && exit_sig.is_none() {
         STDERR_EXIT0_DRAIN_MS
     } else {
         POST_EXIT_GRACE_MS
     };
     let mut stderr_handle = stderr_task;
-    if tokio::time::timeout(Duration::from_millis(stderr_grace), &mut stderr_handle)
-        .await
-        .is_err()
-    {
-        stderr_handle.abort();
+    tokio::select! {
+        _ = entry.cancel_notify.notified() => {
+            stderr_handle.abort();
+            std::future::pending::<()>().await;
+        }
+        res = tokio::time::timeout(Duration::from_millis(stderr_grace), &mut stderr_handle) => {
+            if res.is_err() {
+                stderr_handle.abort();
+            }
+        }
+    }
+
+    if entry.is_signal_cancelled() || coord.is_shutting_down() {
+        std::future::pending::<()>().await;
     }
 
     let full_stderr = stderr_buf_shared
@@ -1479,6 +3037,14 @@ pub async fn run_pipeline(opts: PipelineOpts) -> Result<Value, crate::FlowError>
         .unwrap_or_default();
 
     if let Some(sig) = exit_sig {
+        if hold_recent_for_ctrl_c {
+            // #339 / #342 settle-defer window: let parent's SIGINT/SIGTERM handler run first on
+            // terminal/killpg Ctrl+C; if third-party killed child, reject normally after 50ms.
+            tokio::time::sleep(Duration::from_millis(CTRL_C_SETTLE_DEFER_MS)).await;
+            if entry.is_signal_cancelled() || coord.is_shutting_down() {
+                std::future::pending::<()>().await;
+            }
+        }
         return Err(crate::FlowError::new(format!(
             "Pipeline '{binary}' terminated by signal {sig}: {full_stderr}"
         ))
@@ -1546,12 +3112,51 @@ async fn run_one_shell_command(
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     }
 
+    let coord = coordinator();
+    if coord.is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+    let pre_spawn_pgid_baseline = capture_pre_spawn_pgid_baseline(false).await;
+    let step_spawn_epoch_sec = Some(current_epoch_sec());
+    #[cfg(unix)]
+    let step_spawn_start_tick = read_linux_uptime_ticks_sync();
+    #[cfg(not(unix))]
+    let step_spawn_start_tick: Option<u64> = None;
+
     let mut child = cmd.spawn().map_err(|e| {
         crate::FlowError::new(format!("Failed to execute shell command: {e}"))
             .with_name("ShellError")
             .with_code("SPAWN_ERROR")
     })?;
     let pid = child.id().unwrap_or(0);
+    #[cfg(unix)]
+    let initial_root_start_id = if pid > 0 {
+        read_linux_start_id_sync(pid)
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let initial_root_start_id: Option<String> = None;
+
+    let entry = Arc::new(ActiveChildEntry {
+        id: coord.next_id.fetch_add(1, Ordering::SeqCst),
+        pid,
+        isolated: false,
+        step_label: "shell".to_string(),
+        root_exited: AtomicBool::new(false),
+        terminating: AtomicBool::new(false),
+        signal_cancelled: AtomicBool::new(false),
+        warned_walk_unavailable: AtomicBool::new(false),
+        cancel_notify: tokio::sync::Notify::new(),
+        tracked_pids: Mutex::new(HashMap::new()),
+        root_start_id: Mutex::new(initial_root_start_id),
+        pre_spawn_pgid_baseline,
+        step_spawn_epoch_sec,
+        step_spawn_start_tick,
+    });
+    if pid > 0 {
+        coord.register_active(&entry);
+    }
 
     let out_handle = child.stdout.take();
     let err_handle = child.stderr.take();
@@ -1571,19 +3176,49 @@ async fn run_one_shell_command(
     });
 
     let status = if let Some(ms) = timeout_ms {
-        match tokio::time::timeout(Duration::from_millis(ms), child.wait()).await {
-            Ok(Ok(st)) => st,
-            Ok(Err(e)) => {
-                out_task.abort();
-                err_task.abort();
-                return Err(crate::FlowError::new(format!("Shell command wait failed: {e}"))
-                    .with_name("ShellError"));
+        let deadline = tokio::time::sleep(Duration::from_millis(ms));
+        tokio::pin!(deadline);
+        tokio::select! {
+            res = child.wait() => {
+                match res {
+                    Ok(st) => st,
+                    Err(e) => {
+                        entry.mark_root_exited();
+                        coord.unregister_active(&entry);
+                        out_task.abort();
+                        err_task.abort();
+                        return Err(crate::FlowError::new(format!("Shell command wait failed: {e}"))
+                            .with_name("ShellError"));
+                    }
+                }
             }
-            Err(_) => {
+            _ = entry.cancel_notify.notified() => {
                 out_task.abort();
                 err_task.abort();
-                terminate_process_tree(pid, false);
-                let _ = child.kill().await;
+                spawn_reaper(child, Arc::clone(&entry));
+                std::future::pending::<()>().await;
+                unreachable!()
+            }
+            _ = &mut deadline => {
+                out_task.abort();
+                err_task.abort();
+                coord.unregister_active(&entry);
+                if !entry.terminating.swap(true, Ordering::SeqCst) {
+                    coord.begin_termination(
+                        pid,
+                        false,
+                        "shell".to_string(),
+                        false,
+                        Some(Arc::clone(&entry)),
+                        entry.snapshot_tracked(),
+                        entry.get_root_start_id(),
+                        entry.pre_spawn_pgid_baseline.clone(),
+                        entry.step_spawn_epoch_sec,
+                        entry.step_spawn_start_tick,
+                        entry.warned_walk_unavailable.load(Ordering::SeqCst),
+                    );
+                }
+                spawn_reaper(child, entry);
                 return Err(
                     crate::FlowError::new(format!("Shell command timed out after {ms}ms"))
                         .with_name("ShellError")
@@ -1592,12 +3227,37 @@ async fn run_one_shell_command(
             }
         }
     } else {
-        child.wait().await.map_err(|e| {
-            out_task.abort();
-            err_task.abort();
-            crate::FlowError::new(format!("Shell command wait failed: {e}")).with_name("ShellError")
-        })?
+        tokio::select! {
+            res = child.wait() => {
+                match res {
+                    Ok(st) => st,
+                    Err(e) => {
+                        entry.mark_root_exited();
+                        coord.unregister_active(&entry);
+                        out_task.abort();
+                        err_task.abort();
+                        return Err(crate::FlowError::new(format!("Shell command wait failed: {e}"))
+                            .with_name("ShellError"));
+                    }
+                }
+            }
+            _ = entry.cancel_notify.notified() => {
+                out_task.abort();
+                err_task.abort();
+                spawn_reaper(child, Arc::clone(&entry));
+                std::future::pending::<()>().await;
+                unreachable!()
+            }
+        }
     };
+
+    entry.mark_root_exited();
+    coord.unregister_active(&entry);
+    if entry.is_signal_cancelled() || coord.is_shutting_down() {
+        out_task.abort();
+        err_task.abort();
+        std::future::pending::<()>().await;
+    }
 
     let stdout = out_task.await.unwrap_or_default();
     let stderr = err_task.await.unwrap_or_default();

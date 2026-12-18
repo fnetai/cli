@@ -97,6 +97,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(fs.existsSync(path.join(plain, '.workspace', 'src', 'call_bin.rs'))).toBe(false);
     const cargo = fs.readFileSync(path.join(plain, '.workspace', 'Cargo.toml'), 'utf8');
     expect(cargo).not.toContain('"process"');
+    expect(cargo).not.toContain('"signal"');
 
     const withBin = makeProject(`main:\n  steps:\n    - c:\n        call: bin:my-tool\n        return: v::out\n`, { name: 'with-bin' });
     const r2 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: withBin, encoding: 'utf8' });
@@ -104,6 +105,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(fs.existsSync(path.join(withBin, '.workspace', 'src', 'call_bin.rs'))).toBe(true);
     const cargo2 = fs.readFileSync(path.join(withBin, '.workspace', 'Cargo.toml'), 'utf8');
     expect(cargo2).toContain('"process"');
+    expect(cargo2).toContain('"signal"');
   });
 
   test('shell: shorthand builds natively in Rust (with IR shorthand: "shell") while other npm: blocks remain refused', () => {
