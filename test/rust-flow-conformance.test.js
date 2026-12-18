@@ -110,20 +110,22 @@ function assertTwinsMatch(name, { shared, bun, rust, runs = [{ name: 'default', 
   for (const r of runs) {
     const a = runTwin('bun', bb, r.args);
     const c = runTwin('rust', rb, r.args);
-    // Compare raw JSON bytes preserving exact object key insertion order (no key sorting!).
-    // Bun `--stdout-format json` pretty-prints (2-space indent) while Rust emits compact JSON,
-    // so compact Bun's JSON via JSON.stringify(JSON.parse(...)) (which preserves key order in JS)
-    // and assert Rust's raw stdout bytes equal it directly.
-    const normalizeWsOnly = (raw) => {
-      const t = raw.trim();
-      if (!t) return '';
-      try { return JSON.stringify(JSON.parse(t)); } catch { return raw; }
-    };
-    expect({ case: `${name}/${r.name}`, status: c.status, signal: c.signal, rawJson: normalizeWsOnly(c.stdout) }).toEqual({
+    if (r.expectedRustStdout !== undefined && r.expectedBunStdout !== undefined) {
+      expect({ case: `${name}/${r.name}`, status: c.status, signal: c.signal, stdout: c.stdout }).toEqual({
+        case: `${name}/${r.name}`,
+        status: a.status,
+        signal: a.signal,
+        stdout: r.expectedRustStdout,
+      });
+      expect(a.stdout).toBe(r.expectedBunStdout);
+      continue;
+    }
+    // Compare raw stdout bytes directly (exact 2-space pretty JSON, key order, and trailing newline).
+    expect({ case: `${name}/${r.name}`, status: c.status, signal: c.signal, stdout: c.stdout }).toEqual({
       case: `${name}/${r.name}`,
       status: a.status,
       signal: a.signal,
-      rawJson: normalizeWsOnly(a.stdout),
+      stdout: a.stdout,
     });
   }
 }
@@ -217,7 +219,8 @@ describe('Phase 8b.1: Curated Bun-vs-Rust Differential Conformance Suite (#253, 
         { name: 'obj', args: ['--json', '{"val":{"a":{"b":[1]},"z":null}}', '--stdout-format', 'json'] },
         { name: 'empty-str', args: ['--json', '{"val":""}', '--stdout-format', 'json'] },
         { name: 'zero', args: ['--json', '{"val":0}', '--stdout-format', 'json'] },
-        { name: 'bigint', args: ['--json', '{"val":12345678901234567}', '--stdout-format', 'json'] },
+        // #276: Rust preserves exact i64 (> 2^53) whereas JS IEEE-754 float64 rounds 12345678901234567 -> 12345678901234568
+        { name: 'bigint', args: ['--json', '{"val":12345678901234567}', '--stdout-format', 'json'], expectedRustStdout: '12345678901234567\n', expectedBunStdout: '12345678901234568\n' },
         { name: 'unicode', args: ['--json', '{"val":"\\u011f\\u00fc\\u015f\\ud83d\\ude00"}', '--stdout-format', 'json'] },
         { name: 'noreturn', args: ['--json', '{"noret":true}', '--stdout-format', 'json'] },
       ],

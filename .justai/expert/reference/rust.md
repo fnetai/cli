@@ -9,11 +9,12 @@ tags:
   - reference
 
 summary: |
-  The reference for the Rust runtime of `fnode` (`features.runtime.type: rust`): how a Rust
-  Core is written (typed `serde` `Input`/`Output` structs or dynamic `serde_json::Value`),
-  structured errors (`FlowError`), async detection (`tokio`), Cargo crate dependencies in
-  `fnode.yml`, CLI flags, `input:` schema typing, `--cli-mode pipeline`, `fnode cargo`,
-  `fnode install` / `fbin`, custom profiles, and why `fnet` refuses `runtime.type: rust`.
+  The reference for the Rust runtime of `fnode` and `fnet` (`features.runtime.type: rust`):
+  how a Rust Core is written (typed `serde` `Input`/`Output` structs or dynamic
+  `serde_json::Value`), structured errors (`FlowError`), async detection (`tokio`), Cargo
+  crate dependencies in `fnode.yml` / `fnet.yml`, CLI flags, `input:` schema typing,
+  `--cli-mode pipeline` / `http` / `webhook` / `websocket` / `mcp` / `call`, `fnode cargo`,
+  `fnode install` / `fbin`, custom profiles, and native Rust flows (`fnet create --runtime rust`).
 
 queries:
   # Questions
@@ -26,6 +27,7 @@ queries:
   - "How do I run cargo inside a Flownet Rust project?"
   - "How do I install a Rust node as a binary with fnode install?"
   - "Can I build a flow project with runtime rust?"
+  - "How do I write a flow in Rust?"
   - "How does --cli-mode pipeline work on a Rust node?"
 
   # Noun/keyword phrases
@@ -49,11 +51,11 @@ queries:
   - "Compile and install a Rust node with fbin"
 ---
 
-# The Rust runtime (`fnode --runtime rust`)
+# The Rust runtime (`fnode --runtime rust` & `fnet --runtime rust`)
 
-The Rust runtime lets you write a node's **Core** in Rust (`src/index.rs`, or another file named with `entry:` / `--entry`), while Flownet generates the **Layers** around it under `.workspace/`: `Cargo.toml`, `src/lib.rs`, `src/bin/cli.rs`, `package.json`, and an `fbin`-ready binary in `.workspace/.bin/`.
+The Rust runtime lets you write a node's **Core** in Rust (`src/index.rs`, or another file named with `entry:` / `--entry`), or compile a **flow project** (`fnet.yml` + `src/index.yml` / `fnet/flows.yaml`) directly to a native Rust binary, while Flownet generates the **Layers** around it under `.workspace/`: `Cargo.toml`, `src/lib.rs`, `src/bin/cli.rs`, `package.json`, and an `fbin`-ready binary in `.workspace/.bin/`.
 
-The Rust runtime is for **`fnode`** projects. Flow projects (`fnet`) explicitly refuse `runtime.type: rust` because Flownet keeps each project's build/call chain strictly inside one runtime.
+Flownet keeps each project's build/call chain strictly inside one runtime: Rust nodes and Rust flows compile purely with Cargo (`dependencies:` crates and local `src/*.rs` modules) and invoke other runtimes only across process boundaries (`call: bin:<name>` over `call/1` or `pipeline:`). See `write-a-flow-in-rust.md` for the full Rust flow guide.
 
 ## Create and run a Rust node
 
@@ -445,7 +447,7 @@ bin_release:
 
 ## Native Rust flows (`fnet.yml` with `features.runtime.type: rust`)
 
-Flow projects (`fnet.yml` + `fnet/flows.yaml`) can compile directly to native Rust binaries by setting `features.runtime.type: rust`. The shared Flownet IR compiler (`FlowProgramIR` v1) parses the same YAML and emits byte-identical `fnet/flows.bpmn` diagrams across Bun and Rust, then lowers each step into native async Rust functions over the same Tokio + `cli.rs` shell (default, `call`, `pipeline`, `http`, `webhook`, `websocket`, and `mcp` modes).
+Flow projects (`fnet.yml` + `src/index.yml` or `fnet/flows.yaml`) compile directly to native Rust binaries with `fnet create --name <name> --runtime rust` or `features.runtime.type: rust`. The shared Flownet IR compiler (`FlowProgramIR` v1) parses the same YAML and emits byte-identical `fnet/flows.bpmn` diagrams across Bun and Rust, then lowers each step into native async Rust functions over the same Tokio + `cli.rs` shell (default with 2-space pretty `--stdout-format json`, `call`, `pipeline`, `http`, `webhook`, `websocket`, and `mcp` modes — including multi-tool `tool:` triggers and byte-identical `cli.mcp.resources: true` project resources). See `write-a-flow-in-rust.md` for the complete guide and full Bun-vs-Rust difference table.
 
 - **`e::` expressions are native Rust:** Flownet substitutes `v::`, `for::`, and `m::` markers outside Rust comments, strings, raw strings, byte/C strings, and char literals without touching standard Rust paths (`std::`, `serde_json::`) or lifetimes (`'a`). Inside `e::`, `v::` and `for::` markers evaluate infallibly to `serde_json::Value` (`Value::Null` when absent), so they work directly inside Rust closures (e.g. `.map(|x| x + v::cfg.offset.as_i64().unwrap_or(0))`). Plain `v::a.b` / `for::a.b` values outside `e::` raise a `TypeError` when traversing through a missing or non-object parent, matching Bun.
 - **External calls & process orchestration (Phase 8b.2):**
@@ -468,6 +470,7 @@ Flow projects (`fnet.yml` + `fnet/flows.yaml`) can compile directly to native Ru
 
 ## Related
 
+- `write-a-flow-in-rust.md`
 - `which-runtimes-does-flownet-support.md`
 - `choose-the-entry-file-of-a-node.md`
 - `what-is-fnode-reference.md`

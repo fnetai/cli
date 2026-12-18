@@ -1,0 +1,178 @@
+---
+tags:
+  - flownet
+  - flow
+  - fnet
+  - rust
+  - runtime
+  - cargo
+  - mcp
+  - fbin
+
+summary: |
+  Flow projects (`fnet.yml` + `src/index.yml` or `fnet/flows.yaml`) can target the native Rust
+  runtime with `fnet create --name <name> --runtime rust` or `features.runtime.type: rust`.
+  Flownet compiles the same YAML through `FlowProgramIR` v1 into byte-identical `flows.bpmn`
+  and a standalone Tokio + `cli.rs` Cargo binary with verbatim Rust `e::` expressions, local
+  `src:` / `crate:` / `bin:` / `pipeline:` / `shell:` calls, all 8 CLI modes (including
+  multi-tool MCP servers and project resources), strict runtime isolation, and documented
+  differences vs Bun.
+
+queries:
+  # Questions
+  - "How do I write a flow in Rust?"
+  - "Can I write a Flownet flow in Rust?"
+  - "How do I create a Rust flow project?"
+  - "Does fnet support runtime rust?"
+  - "How do e:: expressions work in a Rust flow?"
+  - "Which step kinds are supported in Rust flows?"
+  - "What is refused in a Rust flow?"
+  - "How does a Rust flow differ from a Bun flow?"
+  - "Can a Rust flow call Cargo crates or local Rust modules?"
+  - "Can a Rust flow serve MCP tools and resources?"
+
+  # Noun/keyword phrases
+  - "fnet create --runtime rust"
+  - "Rust flow"
+  - "native Rust flow"
+  - "features.runtime.type: rust in fnet.yml"
+  - "Rust flow differences vs Bun"
+  - "call: src: in Rust flow"
+  - "call: crate: in Rust flow"
+
+  # Imperative/task forms
+  - "Write a flow in Rust"
+  - "Create a flow project with the Rust runtime"
+  - "Compile a Flownet flow to a native Rust binary"
+  - "Expose Rust flows as MCP tools"
+  - "Call a Cargo crate or local .rs file from a Rust flow"
+
+  # Symptoms
+  - "Rust flows cannot call npm packages directly"
+  - "Rust flows cannot call Node.js built-ins directly"
+  - "which requires a browser UI and is not supported in the Rust runtime"
+  - "In Flownet, 'from:' without 'import:' does not select a named function"
+---
+
+# Write a flow in Rust
+
+Flow projects (`fnet`) can compile directly to native Rust binaries with zero Node.js or Bun runtime dependency at execution time.
+
+## 1. Quick start
+
+```bash
+fnet create --name hello-rust-flow --runtime rust
+cd hello-rust-flow
+fnet cli --stdout-format json
+```
+
+`fnet create --runtime rust` writes `fnet.yml` with `s::runtime.type: rust`, scaffolds `src/index.yml`, and builds the compiled binary under `.workspace/.bin/hello-rust-flow`.
+
+To switch an existing flow project to Rust, set `runtime.type: rust` in `fnet.yml`:
+
+```yaml
+# fnet.yml
+name: hello-rust-flow
+features:
+  s::runtime.type: rust
+  # profile: debug   # optional during development; release is the default
+flows: g::file://./src/index.yml
+```
+
+Build, run, and install as an `fbin` binary:
+
+```bash
+fnet build
+fnet cli --name Ada --stdout-format json
+fnet install --yes
+```
+
+## 2. How a Rust flow compiles
+
+Flownet compiles every flow through the shared `FlowProgramIR` v1 frontend (`fnet build --emit-ir` writes `.workspace/flow.ir.json`), emits byte-identical `fnet/flows.bpmn` diagrams across Bun and Rust, and lowers each flow and step into native async Rust modules inside `.workspace/src/flows/`.
+
+The generated crate uses the same Tokio + `cli.rs` shell as Rust nodes, so every compiled flow binary supports all 8 CLI modes out of the box:
+
+- **Default CLI:** typed/untyped flags, `--json '<object>'` (automatically disabled if `main.params` or `input:` declares `json`), `--help`, `--version`, and `--stdout-format json` (2-space pretty JSON, byte-identical to Bun).
+- **`--cli-mode call` (`call/1`):** callable by other Bun, Rust, or Python flows via `call: bin:<name>`, draining detached background tasks before exiting.
+- **`--cli-mode pipeline`:** `--pipeline-mode lines|full` and `--pipeline-format json|text`.
+- **`--cli-mode http`:** `POST /<name>` JSON server with CORS and `--cli-port` / `--cli-host`.
+- **`--cli-mode webhook`:** raw-bytes HMAC-SHA256 (`x-hub-signature-256`) webhook server.
+- **`--cli-mode websocket`:** concurrent JSON and plain-text WebSocket server with `--ws-heartbeat`.
+- **`--cli-mode mcp`:** stdio and Streamable HTTP MCP server (`rmcp`) supporting single-tool `main`, multi-tool `tool:` triggers on multiple flows, and `cli.mcp.resources: true` (`flownet://<name>/{readme,input,flows,bpmn}`, byte-identical to Bun).
+
+## 3. Variables and verbatim Rust `e::` expressions
+
+Plain YAML values and `v::` / `for::` / `m::` references work identically across Bun and Rust:
+
+```yaml
+main:
+  params:
+    - items: [1, 2, 3]
+    - factor: 10
+  steps:
+    - compute:
+        assign:
+          - total: >-
+              e::serde_json::json!(
+                v::items.as_array().map(|a| a.iter().filter_map(|x| x.as_i64()).sum::<i64>()).unwrap_or(0)
+                * v::factor.as_i64().unwrap_or(1)
+              )
+    - done:
+        return:
+          total: v::total
+```
+
+- **`e::` is verbatim native Rust:** Flownet rewrites `v::`, `for::`, and `m::` markers outside Rust strings, raw strings, byte/C strings, char literals, and comments without touching Rust paths (`std::`, `serde_json::`) or lifetimes (`'a`).
+- **Closure-safe inside `e::`:** `v::` and `for::` markers inside `e::` evaluate infallibly to `serde_json::Value` (`Value::Null` when absent), so they work directly inside closures without `?`.
+- **Strict traversal outside `e::`:** plain `v::a.b` / `for::a.b` values outside `e::` raise a `TypeError` when traversing through a missing or non-object parent, matching Bun.
+
+## 4. What is supported
+
+- **All core flow steps:** `assign:`, `return:`, `output:` / `input`, `if::` / `elif::` / `else:`, `switch:`, `for:` (array, object, range, `break`, `continue`), `steps:`, `next:`, `enabled:`, `parallel:` (`all`, `race`, `any`), `retry:` (`fixed`, `linear`, `exponential`, `maxDelay`), `sleep:`, `try:` / `except:` / `onerror:` / `raise:`, `modules:` (`use:m::`), `print:`, and subflow `call:`.
+- **Local Rust modules (`call: src:<module>`):** call top-level `pub [async] fn` functions in `src/<name>.rs` or `src/<dir>/mod.rs` (default function `default`, or named functions via `import: src:<module>` + `call: <fn>`). Supports typed `serde` parameters or `serde_json::Value`, list `args` spread across parameters, optional `&crate::Context` when `secrets:` is declared, structured `FlowError`, and panic catching. Only referenced `src/` modules are compiled.
+- **Cargo crates (`call: crate:<name>::<fn>`):** declare crates under `dependencies:` in `fnet.yml` and call them with `call: crate:<name>::<fn>` or `import: crate:<name>` + `call: <fn>`.
+- **Installed Flownet binaries (`call: bin:<name>`):** invoke any `fbin`-installed Rust, Python, or Bun binary over `call/1` with SHA-256 verification, `timeout:`, `maxBytes:`, `env:`, `cwd:`, and `[<step>]` stderr forwarding.
+- **External processes (`pipeline:` and `shell:`):** `pipeline:` runs executables directly without injecting extra flags; `shell:` implements the native subset (`capture::<name>::<cmd>`, `wdir:`, `env:`, `onError: stop|continue|throw`). Both preserve `/dev/tty` by default (`isolate: true` opts into a new process group) and clean up descendant trees on timeout or parent `SIGINT`/`SIGTERM`.
+- **Secrets (`secrets:`):** declare secret names in `fnet.yml`, read them via `ctx.secret("my_secret")?` in `e::` or `&crate::Context` in `src:` modules, with automatic error and panic redaction across all 8 CLI modes.
+- **Multi-tool MCP flows (`tool:`):** attach `tool:` metadata to any flow to expose multiple MCP tools from one binary alongside `cli.mcp.resources: true`.
+
+## 5. What is refused at build time
+
+Flownet enforces strict runtime isolation and fails fast at `fnet build` with actionable errors for unsupported constructs:
+
+- **JavaScript / Node imports:** `npm:` packages and `node:` built-ins are refused. Use Cargo `dependencies:`, local `src/<name>.rs` modules, or `call: bin:<name>`.
+- **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused (use Bun for browser UI / form flows).
+- **Not yet supported in Rust flows:** `http:` steps (use a Cargo crate or `call: bin:`), `wait:` / `signal:` steps and modifiers, `receive:` (Atom durable wait), `schedule:`, flow-level `resource:`, `prompt-template:`, `skill:` (A2A), and `prompt:` (MCP elicitation).
+- **Unsupported `@fnet/shell-flow` features in `shell:`:** `steps:`, `parallel:`, `retry::`, `each::`, `when:`, `fork:`, `json::`, `file::`, `http::`, `echo:`, and `{{...}}` templates.
+- **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, non-`Serialize` return types, and name collisions between flows and `src/*.rs` modules.
+
+## 6. Known differences vs Bun
+
+When migrating or maintaining twin flows across Bun and Rust, keep these intentional or runtime-level differences in mind:
+
+| Area | Rust flow | Bun flow |
+| --- | --- | --- |
+| **Input validation errors** | Plain `Validation Errors:` printed to `stderr` | Coloured `Validation Errors:` printed to `stdout` |
+| **HTTP 500 JSON parse errors** | `serde_json` parse error message in 500 JSON body | JS `SyntaxError` message in 500 JSON body |
+| **MCP `resources/list` when `resources: false`** | `rmcp` `-32601` method-not-found message | MCP SDK `-32601` method-not-found message |
+| **Panics vs runtime type errors** | Caught as `FlowStepError` (`name: "Panic"`) at any recursion depth | JS runtime faults throw `TypeError` |
+| **Integers above `2^53` (`#276`)** | Exact 64-bit integer (`i64`/`u64`, e.g. `12345678901234567`) | IEEE-754 float64 rounds above `Number.MAX_SAFE_INTEGER` |
+| **`print:` output** | Compact JSON or raw string to `stderr` (keeps `stdout` clean) | Writes to `stdout` |
+| **Plain-object `raise:`** | Reads `name`, `code`, and `status` on any raised plain object | Reads `name`/`code`/`status` only on map-form `raise:` |
+| **Recursion depth cap** | Capped at 50,000 frames → clean `RangeError` (`Maximum call stack size exceeded`) | Bounded by JS call stack |
+| **Missing values inside `e::`** | Absent `v::` / `for::` and missing error fields (`error["code"]`) evaluate to `Value::Null` (YAML `{ k: v::missing }` still omits `"k"`) | `undefined` (omitted by `JSON.stringify`) |
+| **`from:` without `import:`** | Refused at build time with a hint to use `import:` | Ignores `call: <fn>` and calls `default` / returns `null` |
+| **Bare top-level list `shell:`** | Runs each command in the list sequentially | Treated as a no-op |
+| **`$params` CLI-internal flags (`#321`)** | Excludes `--stdout-format` and `--cli-mode` from `$params` | Includes `stdout-format` / `stdoutFormat` in `$params` |
+| **`--cli-mode call` detached tasks** | Drains detached parallel background tasks (e.g. `race` losers) before exiting | Exits immediately once the response is written |
+| **Default stdout (without `--stdout-format json`)** | Non-strings printed as 2-space pretty JSON | Non-strings printed via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
+
+## Related
+
+- `reference/rust.md`
+- `which-runtimes-does-flownet-support.md`
+- `create-your-first-flow.md`
+- `call-a-node-binary-from-a-flow.md`
+- `give-a-flow-project-more-than-one-mcp-tool.md`
+- `reference/runtime-feature-matrix.md`
