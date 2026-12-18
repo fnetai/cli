@@ -85,7 +85,11 @@ function attachStepExtension(flowElement, child, moddle) {
   const stripped = stripStepDefinition(child);
   const body = serializePayloadYaml(stripped);
   const attrs = { key: child.name };
-  if (child.context?._rewroteOnError) attrs.sugar = 'onerror';
+  if (typeof child.context?._rewroteOnError === 'string') {
+    attrs.sugar = child.context._rewroteOnError;
+  } else if (child.context?._rewroteOnError) {
+    attrs.sugar = 'onerror';
+  }
   if (body !== undefined) attrs.body = body;
   const stepExt = moddle.create('flownet:Step', attrs);
   appendExtensionElement(flowElement, moddle, stepExt);
@@ -449,7 +453,6 @@ function createVirtualNodes(context) {
           parent: node,
           bpmnType: "bpmn:IntermediateThrowEvent",
           type: "raise",
-          name: node.definition?.title || node.name,
           attrs: {},
           definitions: [{ type: "bpmn:ErrorEventDefinition", error: errorOf(node) }]
         });
@@ -458,8 +461,13 @@ function createVirtualNodes(context) {
       } else if (isTryExceptBlock && !isSubProcess) {
         // Single-step try: or except: block (call, assign, return, pipeline, http, form, receive, raise in except, etc.):
         // keep the outer SubProcess (so BoundaryEvent attaches cleanly) and emit the real step as a virtual
-        // inner task/event so its BPMN type, name (title || stepKey), calledElement, and flownet:call attributes are preserved (#331, #337).
-        const innerName = node.definition?.title || node.name;
+        // inner task/event so its BPMN type, name, calledElement, and flownet:call attributes are preserved (#331).
+        const innerName =
+          node.definition?.title ||
+          node.context?.binName ||
+          node.context?.lib?.name ||
+          node.context?.binaryName ||
+          node.type;
         const definitions =
           node.type === 'raise'
             ? [{ type: "bpmn:ErrorEventDefinition", error: errorOf(node) }]

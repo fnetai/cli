@@ -31,10 +31,13 @@ async function init({ node, initNode }) {
     const { as, in: inValue, ...child } = node.definition.for;
     if (Object.keys(child).length === 0)
       throw new Error(`For step ${stepPath(node)} has nothing to run: write its steps under for, next to in and as.`);
-    // Create self object with only the reserved properties
+    // Create self object with only the reserved properties, preserving source key order
     const self = {};
-    if (as !== undefined) self.as = as;
-    if (inValue !== undefined) self.in = inValue;
+    for (const key of Object.keys(node.definition.for)) {
+      if ((key === 'as' || key === 'in') && node.definition.for[key] !== undefined) {
+        self[key] = node.definition.for[key];
+      }
+    }
 
     node.definition.for = self;
     node.definition.for.steps = [

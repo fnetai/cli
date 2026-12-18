@@ -115,7 +115,7 @@ describe('BPMN additive <flownet:step> and <flownet:flow> payloads (#337)', () =
     expect(yaml.parse(bumpStep.body)).toEqual({ assign: [{ total: 'e::v.item + 1' }] });
   });
 
-  test('marks onerror: sugar with sugar="onerror", strips try/except containers, and names single-step inner tasks via title || stepKey', async () => {
+  test('marks onerror: object vs string shorthand (onerror vs onerror-next), preserves inline for: key order, and keeps single-step inner names', async () => {
     const { xml } = buildBpmn(`main:
   steps:
     - price:
@@ -127,6 +127,17 @@ describe('BPMN additive <flownet:step> and <flownet:flow> payloads (#337)', () =
           call: bin:quote-fallback
           args:
             qty: 1
+    - jump_on_err:
+        call: bin:quote-bun
+        onerror: recover
+    - inline_for:
+        for:
+          in: e::[1, 2]
+          as: n
+          assign:
+            - sum: e::v.n
+    - recover:
+        return: { recovered: true }
     - explicit:
         try:
           assign:
@@ -153,16 +164,27 @@ describe('BPMN additive <flownet:step> and <flownet:flow> payloads (#337)', () =
       call: 'bin:quote-bun',
       args: { qty: 1 },
     });
-    // Single-step inner tasks use title || stepKey and do not duplicate <flownet:step>
+    // Single-step inner tasks keep title || old target/type name and do not duplicate <flownet:step>
     const innerTryTask = priceTry.flowElements.find((e) => e.$type === 'bpmn:ServiceTask');
-    expect(innerTryTask?.name).toBe('try');
+    expect(innerTryTask?.name).toBe('quote-bun');
     expect(getExt(innerTryTask, 'flownet:Step')).toBeUndefined();
 
     const innerExceptTask = priceExcept.flowElements.find((e) => e.$type === 'bpmn:ServiceTask');
     expect(innerExceptTask?.name).toBe('Fallback Quote');
     expect(getExt(innerExceptTask, 'flownet:Step')).toBeUndefined();
 
-    // Explicit try/except does NOT get sugar="onerror"
+    // String shorthand `onerror: recover` gets sugar="onerror-next"
+    const jumpSp = proc.flowElements.find((e) => e.name === 'jump_on_err');
+    const jumpStep = getExt(jumpSp, 'flownet:Step');
+    expect(jumpStep?.key).toBe('jump_on_err');
+    expect(jumpStep?.sugar).toBe('onerror-next');
+
+    // Inline for: preserves source key order (`in` before `as`)
+    const inlineForSp = proc.flowElements.find((e) => e.name === 'inline_for');
+    const inlineForData = yaml.parse(getExt(inlineForSp, 'flownet:Step').body);
+    expect(Object.keys(inlineForData.for)).toEqual(['in', 'as']);
+
+    // Explicit try/except does NOT get sugar
     const explicitSp = proc.flowElements.find((e) => e.name === 'explicit');
     const explicitStep = getExt(explicitSp, 'flownet:Step');
     expect(explicitStep?.key).toBe('explicit');

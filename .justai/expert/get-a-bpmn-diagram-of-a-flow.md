@@ -96,11 +96,21 @@ Every flow element keeps its own definition under `<bpmn:extensionElements>` in 
 `parallel`, `for.steps`, `modules`) stripped so BPMN remains the source of truth for control
 flow and nesting:
 
-- `<flownet:step key="<stepKey>" [sugar="onerror"]>` holds the step's own keys as YAML in the
-  same key order as the built step (empty self-closing tag when all keys are child containers).
-  `sugar="onerror"` marks a `try`/`except` block rewritten from `onerror:`.
+- `<flownet:step key="<stepKey>" [sugar="onerror"|"onerror-next"]>` holds the step's own keys as
+  YAML in the same key order as the built step (empty self-closing tag when all keys are child
+  containers). `sugar="onerror"` marks a `try`/`except` block rewritten from an object `onerror:`
+  handler; `sugar="onerror-next"` marks the string shorthand (`onerror: <step-name>`).
 - `<flownet:flow>` on `<bpmn:process>` holds flow-level keys (`params`, `tool`, `resource`,
   `prompt-template`, `skill`, `agent`, `changes`, `features`, etc.) as YAML when present.
+
+Because BPMN is generated from the built tree, a BPMN → flow reader sees the build's normalisations:
+
+- **Synthetic keys** created for unnamed or wrapped children: `then`, `default`, `case-N`,
+  `elseif-N` (with `condition:`), `*_retryable`, `*_scheduled`, `*_step`, and `props_*`.
+- **Filled-in defaults** on normalized `retry:` and `schedule:` objects.
+- **Expanded npm shorthand** (e.g. `prompt:` becomes `call: npm:@fnet/prompt` with `args:`).
+- **`if::` branches** come back as `switch` children (`then` / `elseif-N` with `condition:`, and
+  `default`).
 
 ## What a step becomes
 
@@ -109,7 +119,7 @@ flow and nesting:
 | a step that calls a function | a service task (`flownet:call="bin:<name>"` for `call: bin:<name>`); a call to a flow of the file is a call activity |
 | a `form:` step | a user task |
 | `return:` | an end event |
-| a step that contains steps (`steps`, `if`, `switch`, `try`, `for`, `parallel`) | a sub-process, with gateways for `if`/`switch` and `parallel`, a loop marker for `for`, and an error boundary event on `try` leading to `except`. A single-step `try:` or `except:` (including `onerror:`) is a sub-process containing its one task or event (keeping its real BPMN type, `title || stepKey` name, `calledElement`, and `flownet:call`) |
+| a step that contains steps (`steps`, `if`, `switch`, `try`, `for`, `parallel`) | a sub-process, with gateways for `if`/`switch` and `parallel`, a loop marker for `for`, and an error boundary event on `try` leading to `except`. A single-step `try:` or `except:` (including `onerror:`) is a sub-process containing its one task or event (keeping its real BPMN type, `name`, `calledElement`, and `flownet:call`) |
 | `next: <step>` out of a group | an end event in the group named with the path it goes to |
 | `next: end` (`stop`, `none`) | an end event after the step, named by what it ends: `end: flow`, `end: round` (a `for` loop goes on), `end: branch` (a `parallel` branch). Ending the flow from inside a group is a terminate end event |
 | `raise:` | the event of the step, and after it an end event named `ERROR` with an error event definition (a `try` that is one raise: an intermediate throw event with it). A raise that names its error (`raise: { name: drink.unknown, code: NOT_ON_MENU }`, written as it is, not as an expression) refers to an error of the diagram: `<bpmn:error id="error_drink.unknown" name="drink.unknown" errorCode="NOT_ON_MENU" />`, one root element for each name (since 1.38.0); two raises of one name are one error, with the code of the first |
