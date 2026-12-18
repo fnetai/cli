@@ -1,0 +1,355 @@
+{# Strict HTTP/1.1 framing stream wrapper (optional MCP WS upgrade passthrough); included by cli.rs.njk when rust.httpServerEnabled or rust.mcpEnabled #}
+
+enum Http1ScanState {
+    Headers { buf: Vec<u8> },
+    FixedBody { remaining: u64 },
+    ChunkSizeLine { line: Vec<u8> },
+    ChunkData { remaining: u64 },
+    ChunkTrailers { line: Vec<u8> },
+    Passthrough,
+}
+
+/// Inspects HTTP/1.1 request headers on the wire before hyper parses them so
+/// requests carrying both Content-Length and Transfer-Encoding are rejected
+/// with 400 Bad Request (matching Bun) instead of hyper silently stripping
+/// Content-Length.
+struct StrictHttp1Stream {
+    inner: tokio::net::TcpStream,
+    state: Http1ScanState,
+    pending_out: std::collections::VecDeque<u8>,
+{%- if rust.mcpWsEndpointEnabled %}
+    upgrade_armed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+{%- endif %}
+}
+
+impl StrictHttp1Stream {
+{%- if rust.httpServerEnabled or not rust.mcpWsEndpointEnabled %}
+    fn new(inner: tokio::net::TcpStream) -> Self {
+        Self {
+            inner,
+            state: Http1ScanState::Headers { buf: Vec::new() },
+            pending_out: std::collections::VecDeque::new(),
+{%- if rust.mcpWsEndpointEnabled %}
+            upgrade_armed: None,
+{%- endif %}
+        }
+    }
+{%- endif %}
+{%- if rust.mcpWsEndpointEnabled %}
+    fn new_for_mcp_ws(
+        inner: tokio::net::TcpStream,
+        upgrade_armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self {
+            inner,
+            state: Http1ScanState::Headers { buf: Vec::new() },
+            pending_out: std::collections::VecDeque::new(),
+            upgrade_armed: Some(upgrade_armed),
+        }
+    }
+{%- endif %}
+
+    fn process_bytes(&mut self, mut slice: &[u8]) {
+        // Strictly larger than hyper's max_buf_size (16 KiB), so hyper always rejects
+        // any oversized header/trailer with 431 and closes the connection before
+        // StrictHttp1Stream can ever fall through to Passthrough on size.
+        const MAX_HEADER_SCAN: usize = 17 * 1024;
+        const MAX_LINE_SCAN: usize = 17 * 1024;
+
+        while !slice.is_empty() {
+            match &mut self.state {
+                Http1ScanState::Passthrough => {
+                    self.pending_out.extend(slice);
+                    return;
+                }
+                Http1ScanState::Headers { buf } => {
+                    let old_len = buf.len();
+                    let room = MAX_HEADER_SCAN.saturating_sub(old_len);
+                    let take = slice.len().min(room);
+                    buf.extend_from_slice(&slice[..take]);
+                    let search_from = old_len.saturating_sub(3);
+                    if let Some(rel) = buf[search_from..].windows(4).position(|w| w == b"\r\n\r\n") {
+                        let pos = search_from + rel;
+                        let end = pos + 4;
+                        let consumed = end - old_len;
+                        buf.truncate(end);
+
+                        let mut has_cl = false;
+                        let mut has_te = false;
+{%- if rust.mcpWsEndpointEnabled %}
+                        let mut has_ws_upgrade = false;
+                        let mut has_conn_upgrade = false;
+{%- endif %}
+                        let mut cl_val: Option<u64> = None;
+                        let mut cl_bad = false;
+
+                        for raw_line in buf[..pos].split(|&b| b == b'\n').skip(1) {
+                            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+                            if let Some(colon) = line.iter().position(|&b| b == b':') {
+                                let name = &line[..colon];
+                                let val = &line[colon + 1..];
+                                if name.eq_ignore_ascii_case(b"content-length") {
+                                    has_cl = true;
+                                    match std::str::from_utf8(val)
+                                        .ok()
+                                        .and_then(|s| s.trim().parse::<u64>().ok())
+                                    {
+                                        Some(v) => {
+                                            if cl_val.is_some_and(|prev| prev != v) {
+                                                cl_bad = true;
+                                            } else {
+                                                cl_val = Some(v);
+                                            }
+                                        }
+                                        None => cl_bad = true,
+                                    }
+                                } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
+                                    has_te = true;
+{%- if rust.mcpWsEndpointEnabled %}
+                                } else if name.eq_ignore_ascii_case(b"upgrade") {
+                                    if std::str::from_utf8(val)
+                                        .ok()
+                                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("websocket"))
+                                    {
+                                        has_ws_upgrade = true;
+                                    }
+                                } else if name.eq_ignore_ascii_case(b"connection") {
+                                    if std::str::from_utf8(val).ok().is_some_and(|s| {
+                                        s.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade"))
+                                    }) {
+                                        has_conn_upgrade = true;
+                                    }
+{%- endif %}
+                                }
+                            }
+                        }
+{%- if rust.mcpWsEndpointEnabled %}
+
+                        let pipelined_after_ws_upgrade = if self.upgrade_armed.is_some()
+                            && has_ws_upgrade
+                            && has_conn_upgrade
+                            && !slice[consumed..].is_empty()
+                        {
+                            let req_line = buf[..pos]
+                                .split(|&b| b == b'\n')
+                                .next()
+                                .unwrap_or(&[]);
+                            let req_line = req_line.strip_suffix(b"\r").unwrap_or(req_line);
+                            let mut parts = req_line.split(|&b| b == b' ');
+                            let is_get = parts.next() == Some(b"GET");
+                            let target_path = parts
+                                .next()
+                                .map(|t| t.split(|&b| b == b'?').next().unwrap_or(t));
+                            is_get && target_path == Some(MCP_WS_PATH.as_bytes())
+                        } else {
+                            false
+                        };
+{%- endif %}
+
+                        if has_cl && has_te{% if rust.mcpWsEndpointEnabled %} || pipelined_after_ws_upgrade{% endif %} {
+                            // Inject an invalid header name right before the terminating CRLF so
+                            // hyper answers 400 Bad Request + Connection: close in wire order.
+                            self.pending_out.extend(&buf[..end - 2]);
+                            self.pending_out.extend(b"Bad Header: 1\r\n\r\n");
+                            self.pending_out.extend(&slice[consumed..]);
+                            self.state = Http1ScanState::Passthrough;
+                            return;
+                        }
+
+                        self.pending_out.extend(buf.iter().copied());
+                        slice = &slice[consumed..];
+                        self.state = if cl_bad {
+                            Http1ScanState::Passthrough
+                        } else if has_te {
+                            Http1ScanState::ChunkSizeLine { line: Vec::new() }
+                        } else if let Some(len) = cl_val {
+                            if len > 0 {
+                                Http1ScanState::FixedBody { remaining: len }
+                            } else {
+                                Http1ScanState::Headers { buf: Vec::new() }
+                            }
+                        } else {
+                            Http1ScanState::Headers { buf: Vec::new() }
+                        };
+                    } else if buf.len() >= MAX_HEADER_SCAN
+                        || buf[old_len.saturating_sub(1)..]
+                            .windows(2)
+                            .any(|w| w == b"\n\n")
+                    {
+                        self.pending_out.extend(buf.iter().copied());
+                        self.pending_out.extend(&slice[take..]);
+                        self.state = Http1ScanState::Passthrough;
+                        return;
+                    } else {
+                        slice = &slice[take..];
+                    }
+                }
+                Http1ScanState::FixedBody { remaining } => {
+                    let take = (*remaining).min(slice.len() as u64) as usize;
+                    self.pending_out.extend(&slice[..take]);
+                    *remaining -= take as u64;
+                    slice = &slice[take..];
+                    if *remaining == 0 {
+                        self.state = Http1ScanState::Headers { buf: Vec::new() };
+                    }
+                }
+                Http1ScanState::ChunkSizeLine { line } => {
+                    if let Some(idx) = slice.iter().position(|&b| b == b'\n') {
+                        let part = &slice[..=idx];
+                        self.pending_out.extend(part);
+                        line.extend_from_slice(part);
+                        slice = &slice[idx + 1..];
+                        let trimmed = line
+                            .strip_suffix(b"\n")
+                            .unwrap_or(line)
+                            .strip_suffix(b"\r")
+                            .unwrap_or(line);
+                        let size_bytes = match trimmed.iter().position(|&b| b == b';') {
+                            Some(semi) => &trimmed[..semi],
+                            None => trimmed,
+                        };
+                        let parsed = std::str::from_utf8(size_bytes)
+                            .ok()
+                            .and_then(|s| u64::from_str_radix(s.trim(), 16).ok());
+                        self.state = match parsed {
+                            Some(0) => Http1ScanState::ChunkTrailers { line: Vec::new() },
+                            Some(n) => Http1ScanState::ChunkData {
+                                remaining: n.saturating_add(2),
+                            },
+                            None => Http1ScanState::Passthrough,
+                        };
+                    } else {
+                        self.pending_out.extend(slice);
+                        line.extend_from_slice(slice);
+                        if line.len() > MAX_LINE_SCAN {
+                            self.state = Http1ScanState::Passthrough;
+                        }
+                        return;
+                    }
+                }
+                Http1ScanState::ChunkData { remaining } => {
+                    let take = (*remaining).min(slice.len() as u64) as usize;
+                    self.pending_out.extend(&slice[..take]);
+                    *remaining -= take as u64;
+                    slice = &slice[take..];
+                    if *remaining == 0 {
+                        self.state = Http1ScanState::ChunkSizeLine { line: Vec::new() };
+                    }
+                }
+                Http1ScanState::ChunkTrailers { line } => {
+                    if let Some(idx) = slice.iter().position(|&b| b == b'\n') {
+                        let part = &slice[..=idx];
+                        self.pending_out.extend(part);
+                        line.extend_from_slice(part);
+                        slice = &slice[idx + 1..];
+                        if line.as_slice() == b"\r\n" || line.as_slice() == b"\n" {
+                            self.state = Http1ScanState::Headers { buf: Vec::new() };
+                        } else {
+                            line.clear();
+                        }
+                    } else {
+                        self.pending_out.extend(slice);
+                        line.extend_from_slice(slice);
+                        if line.len() > MAX_LINE_SCAN {
+                            self.state = Http1ScanState::Passthrough;
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl tokio::io::AsyncRead for StrictHttp1Stream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        let this = self.get_mut();
+        loop {
+            if !this.pending_out.is_empty() {
+                let n = this.pending_out.len().min(buf.remaining());
+                let (s1, s2) = this.pending_out.as_slices();
+                let take1 = n.min(s1.len());
+                buf.put_slice(&s1[..take1]);
+                let rem = n - take1;
+                if rem > 0 {
+                    buf.put_slice(&s2[..rem]);
+                }
+                this.pending_out.drain(..n);
+                return std::task::Poll::Ready(Ok(()));
+            }
+
+            if matches!(this.state, Http1ScanState::Passthrough) {
+                return std::pin::Pin::new(&mut this.inner).poll_read(cx, buf);
+            }
+
+            let mut tmp = [0u8; 16_384];
+            let max_read = buf.remaining().min(tmp.len()).max(1);
+            let mut rbuf = tokio::io::ReadBuf::new(&mut tmp[..max_read]);
+            match std::pin::Pin::new(&mut this.inner).poll_read(cx, &mut rbuf) {
+                std::task::Poll::Pending => return std::task::Poll::Pending,
+                std::task::Poll::Ready(Err(e)) => return std::task::Poll::Ready(Err(e)),
+                std::task::Poll::Ready(Ok(())) => {
+                    let filled = rbuf.filled();
+                    if filled.is_empty() {
+                        if let Http1ScanState::Headers { buf: hbuf } = &mut this.state {
+                            if !hbuf.is_empty() {
+                                this.pending_out.extend(hbuf.drain(..));
+                                continue;
+                            }
+                        }
+                        return std::task::Poll::Ready(Ok(()));
+                    }
+                    this.process_bytes(filled);
+                }
+            }
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for StrictHttp1Stream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<io::Result<usize>> {
+{%- if rust.mcpWsEndpointEnabled %}
+        let this = self.get_mut();
+        if this
+            .upgrade_armed
+            .as_ref()
+            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
+            && buf.starts_with(b"HTTP/1.1 101 ")
+        {
+            if let Http1ScanState::Headers { buf: leftover } =
+                std::mem::replace(&mut this.state, Http1ScanState::Passthrough)
+            {
+                this.pending_out.extend(leftover);
+            }
+            if let Some(flag) = this.upgrade_armed.as_ref() {
+                flag.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+        std::pin::Pin::new(&mut this.inner).poll_write(cx, buf)
+{%- else %}
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+{%- endif %}
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
