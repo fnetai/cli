@@ -32,7 +32,7 @@ function buildCase(srcDir, tag, extraArgs = []) {
     filter: (s) => !s.includes('.workspace') && !s.includes('node_modules'),
   });
   const args = [CLI_ENTRY, 'build', '--mode', 'file', ...(tag ? ['--ftag', tag] : []), ...extraArgs];
-  const r = spawnSync('bun', args, { cwd: tmp, encoding: 'utf8' });
+  const r = spawnSync('bun', args, { cwd: tmp, encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } });
   const blocks = walkFiles(path.join(tmp, '.workspace/src/default/blocks'));
   const cliIndex = fs.existsSync(path.join(tmp, '.workspace/src/cli/index.js'))
     ? fs.readFileSync(path.join(tmp, '.workspace/src/cli/index.js'), 'utf8')
