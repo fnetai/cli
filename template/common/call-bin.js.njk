@@ -47,7 +47,8 @@ const LIVE_TRACK_MIN_MS = 250;
 const LIVE_TRACK_POST_INIT_MS = 1000;
 const LIVE_TRACK_MAX_MS = 3500;
 const RECENT_EXIT_HOLD_MS = 500;
-const SIGNAL_UNHOOK_DELAY_MS = 50;
+const CTRL_C_SETTLE_DEFER_MS = 50;
+const SIGNAL_UNHOOK_DELAY_MS = 150;
 const PS_TIMEOUT_MS = 2000;
 const POST_EXIT_GRACE_MS = 5000;
 const PIPELINE_POST_EXIT_IDLE_MS = 5000;
@@ -2296,6 +2297,8 @@ export async function runPipeline({
       registerLiveTrackedEntry(activeEntry);
     }
 
+    let heldForCtrlC = false;
+
     const cleanup = () => {
       unregisterLiveTrackedEntry(activeEntry);
       if (timeoutTimer) {
@@ -2324,6 +2327,7 @@ export async function runPipeline({
         (exitSignal === 'SIGINT' || exitSignal === 'SIGTERM') &&
         !terminating &&
         shutdownSignal === null;
+      heldForCtrlC = holdRecentForCtrlC;
       if (holdRecentForCtrlC) {
         const descendants = new Map(liveTrackedPids);
         descendants.delete(pid);
@@ -2416,7 +2420,19 @@ export async function runPipeline({
           code: exitSignal,
         });
         err.signal = exitSignal;
-        reject(attachStderrTail(err));
+        const finalErr = attachStderrTail(err);
+        if (heldForCtrlC) {
+          // Defer settling briefly when a non-isolated child died of SIGINT/SIGTERM so the parent's
+          // own signal handler (handleParentSignal) runs first on terminal/killpg Ctrl+C. If the
+          // parent was signalled, stay pending (N2) so escalation completes and re-raises 130/143;
+          // if the child was killed by a third party, reject normally after the defer window.
+          setTimeout(() => {
+            if (signalCancelled || shutdownSignal !== null) return;
+            reject(finalErr);
+          }, CTRL_C_SETTLE_DEFER_MS);
+          return;
+        }
+        reject(finalErr);
         return;
       }
 

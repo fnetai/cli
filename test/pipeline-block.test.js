@@ -1549,6 +1549,160 @@ sys.exit(os.WEXITSTATUS(status))
     }
   }, 180_000);
 
+  test.skipIf(IS_WIN || !HAS_PYTHON3)('#339 Ctrl+C settle-defer race: 30x closed-stdio killpg(SIGINT) always exits 130 with zero orphans, and third-party SIGTERM still rejects', async () => {
+    const markerDir = makeTempDir('fnet-339-ctrlc-race-');
+
+    const { dir, res, env } = buildFlow({
+      'fnet.yml': 'name: pipe-ctrlc-race-339\nfeatures:\n  print_steps: false\n  s::runtime.type: bun\n',
+      'fnet/flows.yaml': `main:
+  params:
+    - mode: ctrlc
+    - pidfile: ""
+  steps:
+    - m-ctrlc:
+        if::e::v.mode === 'ctrlc':
+          pipeline: sh
+          args:
+            - -c
+            - 'trap "" HUP; (trap "" HUP; sleep 60 </dev/null >/dev/null 2>&1) & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; sleep 60'
+            - _
+            - v::pidfile
+          result: out
+          return: v::out
+
+    - m-third-party-term:
+        if::e::v.mode === 'third-party-term':
+          try:
+            pipeline: sh
+            args:
+              - -c
+              - 'printf "%s" "$$" > "$1.tmp"; mv "$1.tmp" "$1"; sleep 60'
+              - _
+              - v::pidfile
+            result: out
+            return: { caught: false, out: v::out }
+          except:
+            return:
+              caught: true
+              name: e::error?.name
+              code: e::error?.code
+              message: e::error?.message
+`,
+    });
+    expect({ status: res.status, out: res.stdout, err: res.stderr }).toMatchObject({ status: 0 });
+
+    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+
+    // 1. 30-iteration stress test of the closed-stdio killpg(SIGINT) race under a real PTY:
+    //    every single iteration MUST exit 130 (never 1) and leave zero background orphans.
+    const pyPtyLoop = `
+import os, pty, select, signal, sys, time
+wait_file = sys.argv[1]
+delta_s = float(sys.argv[2]) / 1000.0
+argv = sys.argv[3:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(argv[0], argv)
+deadline = time.time() + 12.0
+sent = False
+status = None
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.01)
+    if r:
+        try:
+            data = os.read(fd, 4096)
+            if not data:
+                break
+            sys.stderr.buffer.write(data)
+        except OSError:
+            break
+    if not sent and os.path.exists(wait_file) and os.path.getsize(wait_file) > 0:
+        time.sleep(delta_s)
+        os.killpg(pid, signal.SIGINT)
+        sent = True
+    wpid, st = os.waitpid(pid, os.WNOHANG)
+    if wpid != 0:
+        status = st
+        break
+else:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    sys.exit(124)
+if status is None:
+    _, status = os.waitpid(pid, 0)
+if os.WIFSIGNALED(status):
+    sys.exit(128 + os.WTERMSIG(status))
+sys.exit(os.WEXITSTATUS(status))
+`;
+
+    for (let i = 0; i < 30; i++) {
+      const pidFile = path.join(markerDir, `race-${i}.pid`);
+      const r = spawnSync(
+        'python3',
+        [
+          '-c',
+          pyPtyLoop,
+          pidFile,
+          '15',
+          process.execPath,
+          cliEntry,
+          '--mode',
+          'ctrlc',
+          '--pidfile',
+          pidFile,
+          '--stdout-format',
+          'json',
+        ],
+        { cwd: dir, env, encoding: 'utf8', timeout: 20_000 }
+      );
+      expect({ iter: i, status: r.status, out: r.stdout, err: r.stderr }).toMatchObject({ iter: i, status: 130 });
+      expect(fs.existsSync(pidFile)).toBe(true);
+      const bgPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      expect(bgPid).toBeGreaterThan(1);
+      expect(await waitForPidDead(bgPid, 6000)).toBe(true);
+    }
+
+    // 2. Third-party SIGTERM directly to child (flow process is NOT signalled):
+    //    must still settle normally after the defer window and surface `terminated by signal SIGTERM` to except:.
+    const termPidFile = path.join(markerDir, 'third-party-term.pid');
+    const childProc = spawn(
+      process.execPath,
+      [cliEntry, '--mode', 'third-party-term', '--pidfile', termPidFile, '--stdout-format', 'json'],
+      { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    const outChunks = [];
+    const errChunks = [];
+    childProc.stdout.on('data', (c) => outChunks.push(c));
+    childProc.stderr.on('data', (c) => errChunks.push(c));
+
+    const waitDeadline = Date.now() + 8000;
+    while (!fs.existsSync(termPidFile) && Date.now() < waitDeadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(fs.existsSync(termPidFile)).toBe(true);
+    const targetChildPid = Number(fs.readFileSync(termPidFile, 'utf8').trim());
+    expect(targetChildPid).toBeGreaterThan(1);
+    process.kill(targetChildPid, 'SIGTERM');
+
+    const exitCode = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('third-party SIGTERM flow timed out')), 8000);
+      childProc.on('close', (code) => {
+        clearTimeout(t);
+        resolve(code);
+      });
+    });
+    const stdout = Buffer.concat(outChunks).toString('utf8').trim();
+    const stderr = Buffer.concat(errChunks).toString('utf8').trim();
+    expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
+    const parsed = JSON.parse(stdout);
+    expect(parsed.caught).toBe(true);
+    expect(parsed.name).toBe('PipelineError');
+    expect(parsed.code).toBe('SIGTERM');
+    expect(parsed.message).toContain('terminated by signal SIGTERM');
+  }, 120_000);
+
   test.skipIf(!IS_WIN)('#338 item 6 (Windows): pipeline timeout & AbortController kill child + grandchild via taskkill /T /F and expand ~ in cwd', async () => {
     const markerDir = makeTempDir('fnet-338-win-markers-');
     const fakeHome = makeTempDir('fnet-338-win-home-');
