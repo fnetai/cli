@@ -1,0 +1,16 @@
+main:
+  params:
+    - a: 1
+    - b: "hello"
+    - list: [10, 20, 30]
+  steps:
+    - work:
+        assign:
+          - list.1: 99
+          - sum: e::v::a.as_i64().unwrap_or(0) + v::list[1].as_i64().unwrap_or(0)
+          - greeting: e::format!("{}!", v::b.as_str().unwrap_or(""))
+    - done:
+        return:
+          sum: v::sum
+          greeting: v::greeting
+          list: v::list

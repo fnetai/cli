@@ -1,0 +1,53 @@
+main:
+  params:
+    - score: 85
+  steps:
+    - helpers:
+        modules:
+          triple:
+            export: true
+            return: e::input.as_i64().unwrap_or(0) * 3
+    - classify:
+        if::e::v::score.as_i64().unwrap_or(0) >= 90:
+          assign:
+            - grade: A
+        elseif::e::v::score.as_i64().unwrap_or(0) >= 80:
+          assign:
+            - grade: B
+        else:
+          assign:
+            - grade: C
+    - produce:
+        output:
+          grade: v::grade
+    - consume:
+        assign:
+          - passed_grade: e::input["grade"].clone()
+    - call_sub:
+        call: double_it
+        args:
+          n: e::m::triple(7)
+        result: sub
+    - guard:
+        try:
+          raise:
+            name: demo.err
+            code: 42
+            status: 422
+            message: handled
+        except:
+          assign:
+            - caught_code: e::error["code"].clone()
+            - caught_status: e::error["status"].clone()
+    - done:
+        return:
+          grade: v::passed_grade
+          doubled: v::sub.value
+          caught_code: v::caught_code
+          caught_status: v::caught_status
+double_it:
+  params:
+    - n: 0
+  steps:
+    - calc:
+        return: e::v::n.as_i64().unwrap_or(0) * 2

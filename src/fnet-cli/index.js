@@ -60,6 +60,7 @@ async function main() {
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'npm', createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'node', createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'bun', createContext, processManager });
+    cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'cargo', createContext, processManager });
 
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "serve", bin: 'bun', preArgs: ['run', 'serve', '--'], createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "watch", bin: 'bun', preArgs: ['run', 'watch', '--'], createContext, processManager });

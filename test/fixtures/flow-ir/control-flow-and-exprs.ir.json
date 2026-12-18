@@ -378,6 +378,7 @@
       "pathKey": "0.4.1",
       "codeKey": "B_0_4_1_steps",
       "typeId": "369acf51-a3a0-242a-a8c4-fe1257fe08ba",
+      "endsWithChildren": true,
       "next": "/main/branch-switch/default/mark-default",
       "children": [
         "/main/branch-switch/default/mark-default"

@@ -8,13 +8,20 @@ set -u
 BASE=$(cd "$1" && pwd); PR=$(cd "$2" && pwd)
 WORK=$(mktemp -d)
 cp -R "$BASE/fnet-reference" "$WORK/a"; cp -R "$PR/fnet-reference" "$WORK/b"
+base_tags=$(grep -oE '^t::[a-z0-9-]+::flows' "$BASE/fnet-reference/fnet.yml" | sed -E 's/^t::(.*)::flows/\1/')
 tags=$(grep -oE '^t::[a-z0-9-]+::flows' "$WORK/b/fnet.yml" | sed -E 's/^t::(.*)::flows/\1/')
-n=0; exits=""; : > "$WORK/files"; : > "$WORK/lines"
+n=0; exits=""; new_pass=""; : > "$WORK/files"; : > "$WORK/lines"
 for t in $tags; do
   n=$((n+1))
   (cd "$WORK/a" && bun "$BASE/src/fnet-cli/index.js" build --ftag "$t" --mode file >/dev/null 2>&1); ea=$?
   (cd "$WORK/b" && bun "$PR/src/fnet-cli/index.js" build --ftag "$t" --mode file >/dev/null 2>&1); eb=$?
-  [ "$ea" = "$eb" ] || exits="$exits $t($ea/$eb)"
+  if [ "$ea" != "$eb" ]; then
+    if [ "$eb" = "0" ] && ! printf '%s\n' "$base_tags" | grep -qx "$t"; then
+      new_pass="$new_pass $t($ea/$eb)"
+    else
+      exits="$exits $t($ea/$eb)"
+    fi
+  fi
   for part in src build.js package.json rollup.config.mjs; do
     [ -e "$WORK/a/.workspace/$part" ] || [ -e "$WORK/b/.workspace/$part" ] || continue
     diff -r "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 >> "$WORK/lines"
@@ -33,4 +40,5 @@ if [ -s "$WORK/files" ]; then
 else
   echo; echo "No generated file differs."
 fi
+[ -z "$new_pass" ] || { echo; echo "New PR tag(s) now building (base/pr):$new_pass"; }
 if [ -n "$exits" ]; then echo; echo "A build ended otherwise in the two (base/pr):$exits"; exit 1; fi
