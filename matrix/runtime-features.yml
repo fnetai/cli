@@ -15,8 +15,8 @@
 version: 2
 
 last_verified:
-  date: "2026-12-17"
-  commit: "d53c131"
+  date: "2026-12-18"
+  commit: "4b4a003"
 
 runtimes:
   - id: bun
@@ -155,7 +155,7 @@ features:
     probe: stdout-format-json
     cells:
       bun:    { status: yes, level: run, note: "Prints valid JSON (indented) on stdout" }
-      rust:   { status: yes, level: run, note: "Prints compact single-line JSON on stdout" }
+      rust:   { status: yes, level: run, note: "Prints compact single-line JSON for nodes and 2-space pretty JSON for flows (matching Bun)" }
       python: { status: yes, level: run, note: "CLI handles --stdout-format json/pretty without leaking into **kwargs" }
       node:   { status: yes, level: file, note: "Generated CLI includes --stdout-format handling" }
 
@@ -401,6 +401,16 @@ features:
       python: { status: no, level: run, note: "Refused: cannot publish a python node yet" }
       node:   { status: partial, level: file, note: "Deprecated; JS archive accepted by atom deployer" }
 
+  - id: fnet-flow-create
+    group: Deploy & Flows
+    feature: "`fnet create --runtime <rt>`"
+    probe: fnet-flow-create
+    cells:
+      bun:    { status: yes, level: run, note: "Scaffolds fnet.yml + src/index.yml with Bun runtime" }
+      rust:   { status: yes, level: run, note: "Scaffolds fnet.yml + src/index.yml with Rust runtime (s::runtime.type: rust)" }
+      python: { status: no, level: run, note: "Refused by fnet create (valid runtimes: node, bun, rust)" }
+      node:   { status: yes, level: file, note: "Deprecated; scaffolds fnet.yml with node runtime" }
+
   - id: fnet-flow-build
     group: Deploy & Flows
     feature: "Flow projects (`fnet build --mode file` with native runtime output)"
@@ -410,6 +420,26 @@ features:
       rust:   { status: yes, level: file, note: "Generates native Rust flow crate (Cargo.toml, flow_engine.rs, flows/*.rs)" }
       python: { status: no, level: file, note: "Deprecated fallback to Node/Rollup JS (warns on stderr; refusal is a 2.0 decision)" }
       node:   { status: yes, level: file, note: "Deprecated Rollup JS flow" }
+
+  - id: fnet-flow-run
+    group: Deploy & Flows
+    feature: "Flow execution (`fnet build` + `fnet cli --stdout-format json`)"
+    probe: fnet-flow-run
+    cells:
+      bun:    { status: yes, level: run, note: "Builds and runs native Bun flow returning 2-space pretty JSON on stdout" }
+      rust:   { status: yes, level: run, note: "Compiles native Rust flow crate and runs binary returning 2-space pretty JSON on stdout (byte-identical to Bun)" }
+      python: { status: no, level: file, note: "No native Python flow runtime (deprecated fallback to Node/Rollup JS)" }
+      node:   { status: partial, level: file, note: "Deprecated Rollup JS flow; offline file-level check only" }
+
+  - id: fnet-flow-mcp-tools
+    group: Deploy & Flows
+    feature: "Flow MCP multi-tool server (`tool:` triggers + project resources)"
+    probe: fnet-flow-mcp-tools
+    cells:
+      bun:    { status: yes, level: run, note: "Serves multiple flow tool: triggers + flownet://<name>/{readme,input,flows,bpmn} resources over MCP stdio & Streamable HTTP" }
+      rust:   { status: yes, level: run, note: "Serves multiple flow tool: triggers + byte-identical flownet://<name>/{readme,input,flows,bpmn} resources over MCP stdio & Streamable HTTP" }
+      python: { status: no, level: file, note: "No native Python flow runtime" }
+      node:   { status: no, level: file, note: "Deprecated runtime; multi-tool MCP flows require bun or rust" }
 
   - id: fnet-unsupported-runtime-guard
     group: Deploy & Flows

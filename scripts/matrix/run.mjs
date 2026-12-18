@@ -1041,6 +1041,26 @@ export const PROBES = {
     }
   },
 
+  'fnet-flow-create': async (rt, { level }) => {
+    const dir = path.join(SCRATCH, `fnet-create-${rt}-${Date.now()}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const r = runCmd('fnet', ['create', '--name', `demo-flow-${rt}`, '--runtime', rt, '--no-build', '--no-git', '--no-vscode'], { cwd: dir, input: '' });
+    assert(r.status === 0, `fnet create --runtime ${rt} exited ${r.status}: ${r.stderr || r.stdout}`);
+    const proj = path.join(dir, `demo-flow-${rt}`);
+    const fnetYml = path.join(proj, 'fnet.yml');
+    assert(fs.existsSync(fnetYml), 'fnet.yml not created');
+    assert(fs.existsSync(path.join(proj, 'src', 'index.yml')), 'src/index.yml not created');
+    const ymlText = fs.readFileSync(fnetYml, 'utf8');
+    if (rt === 'rust') {
+      assert(ymlText.includes('s::runtime.type: rust'), `expected s::runtime.type: rust in fnet.yml:\n${ymlText}`);
+    } else if (rt === 'bun') {
+      assert(ymlText.includes('s::runtime.type: bun'), `expected s::runtime.type: bun in fnet.yml:\n${ymlText}`);
+    }
+    if (level === 'file') return;
+    const rb = runCmd('fnet', ['build', '--mode', 'file'], { cwd: proj });
+    assert(rb.status === 0, `fnet build --mode file exited ${rb.status}: ${rb.stderr || rb.stdout}`);
+  },
+
   'fnet-flow-build': async (rt) => {
     const dir = path.join(SCRATCH, `flow-${rt}-${Date.now()}`);
     fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
@@ -1053,6 +1073,83 @@ export const PROBES = {
     else if (rt === 'rust') assert(fs.existsSync(path.join(ws, 'Cargo.toml')), 'expected Rust flow Cargo.toml');
     else if (rt === 'python') assert(!fs.existsSync(path.join(ws, 'rollup.config.mjs')) && fs.existsSync(path.join(ws, 'src', 'cli', 'index.py')), 'fnet fell back to Node/Rollup JS instead of native Python');
     else assert(fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected deprecated Rollup flow');
+  },
+
+  'fnet-flow-run': async (rt, { level }) => {
+    if (level === 'file') return PROBES['fnet-flow-build'](rt, { level });
+    const dir = path.join(SCRATCH, `flow-run-${rt}-${Date.now()}`);
+    fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    const profileYaml = rt === 'rust' ? '    profile: debug\n' : '';
+    fs.writeFileSync(
+      path.join(dir, 'fnet.yml'),
+      `name: flow-run-${rt}\nfeatures:\n  print_steps: false\n  runtime:\n    type: ${rt}\n${profileYaml}  app: false\n`
+    );
+    fs.writeFileSync(
+      path.join(dir, 'fnet', 'flows.yaml'),
+      `main:\n  params:\n    - who: world\n  steps:\n    - set:\n        assign:\n          - ok: true\n    - done:\n        return:\n          who: v::who\n          ok: v::ok\n`
+    );
+    const buildEnv = { ...BASE_ENV };
+    if (rt === 'rust') {
+      ensureRuntimeBuilt('rust', 'core');
+      buildEnv.CARGO_TARGET_DIR = wsPath('target');
+    }
+    const rb = runCmd('fnet', ['build'], { cwd: dir, env: buildEnv });
+    assert(rb.status === 0, `fnet build (${rt}) failed (${rb.status}): ${rb.stderr || rb.stdout}`);
+    const rr = runCmd('fnet', ['cli', '--who', 'Ada', '--stdout-format', 'json'], { cwd: dir, env: buildEnv });
+    assert(rr.status === 0, `fnet cli (${rt}) failed (${rr.status}): ${rr.stderr || rr.stdout}`);
+    const expectedPretty = JSON.stringify({ who: 'Ada', ok: true }, null, 2);
+    assert(rr.stdout === expectedPretty, `expected 2-space pretty JSON ${JSON.stringify(expectedPretty)}, got: ${JSON.stringify(rr.stdout)}`);
+  },
+
+  'fnet-flow-mcp-tools': async (rt, { level }) => {
+    if (level === 'file') {
+      assert(rt === 'bun' || rt === 'rust', `native multi-tool MCP flow server requires bun or rust (got ${rt})`);
+      return;
+    }
+    const dir = path.join(SCRATCH, `flow-mcp-${rt}-${Date.now()}`);
+    fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'README.md'), `# flow-mcp-${rt}\n`);
+    const profileYaml = rt === 'rust' ? '    profile: debug\n' : '';
+    fs.writeFileSync(
+      path.join(dir, 'fnet.yml'),
+      `name: flow-mcp-${rt}\nfeatures:\n  print_steps: false\n  runtime:\n    type: ${rt}\n${profileYaml}  app: false\n  cli:\n    mcp:\n      enabled: true\n      resources: true\n`
+    );
+    fs.writeFileSync(
+      path.join(dir, 'fnet', 'flows.yaml'),
+      `main:\n  steps:\n    - done:\n        return: { ok: true }\n\ngreet:\n  tool:\n    name: greet\n    description: Greet someone\n  params:\n    - who: world\n  steps:\n    - done:\n        return:\n          who: v::who\n\necho-tag:\n  tool:\n    name: echo_tag\n    description: Echo a tag\n  params:\n    - tag: v1\n  steps:\n    - done:\n        return:\n          tag: v::tag\n`
+    );
+    const buildEnv = { ...BASE_ENV };
+    if (rt === 'rust') {
+      ensureRuntimeBuilt('rust', 'mcp');
+      buildEnv.CARGO_TARGET_DIR = wsPath('target');
+    }
+    const rb = runCmd('fnet', ['build'], { cwd: dir, env: buildEnv });
+    assert(rb.status === 0, `fnet build mcp (${rt}) failed (${rb.status}): ${rb.stderr || rb.stdout}`);
+
+    const reqs = [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'matrix', version: '1.0' } } }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+      JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'greet', arguments: { who: 'Grace' } } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'echo_tag', arguments: { tag: 'rust-8d' } } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'resources/list', params: {} }),
+    ].join('\n') + '\n';
+    const r = runCmd('fnet', ['cli', '--cli-mode', 'mcp'], { cwd: dir, env: buildEnv, input: reqs, timeout: 15000 });
+    assert(r.status === 0, `fnet cli --cli-mode mcp (${rt}) exited ${r.status}: ${r.stderr || r.stdout}`);
+    const msgs = parseJsonRpcResponses(r.stdout);
+    const toolNames = (msgs.find((m) => m.id === 2)?.result?.tools || []).map((t) => t.name).sort();
+    assert(JSON.stringify(toolNames) === JSON.stringify(['echo_tag', 'greet']), `expected tools [echo_tag, greet], got: ${JSON.stringify(toolNames)}`);
+    const c1 = JSON.parse(msgs.find((m) => m.id === 3)?.result?.content?.[0]?.text || '{}');
+    const c2 = JSON.parse(msgs.find((m) => m.id === 4)?.result?.content?.[0]?.text || '{}');
+    assert(c1.who === 'Grace' && c2.tag === 'rust-8d', `unexpected tool results: ${JSON.stringify({ c1, c2 })}`);
+    const resUris = (msgs.find((m) => m.id === 5)?.result?.resources || []).map((x) => x.uri).sort();
+    const expectedUris = [
+      `flownet://flow-mcp-${rt}/bpmn`,
+      `flownet://flow-mcp-${rt}/flows`,
+      `flownet://flow-mcp-${rt}/input`,
+      `flownet://flow-mcp-${rt}/readme`,
+    ];
+    assert(JSON.stringify(resUris) === JSON.stringify(expectedUris), `expected 4 project resources ${JSON.stringify(expectedUris)}, got: ${JSON.stringify(resUris)}`);
   },
 
   'fnet-unsupported-runtime-guard': async (rt) => {

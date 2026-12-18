@@ -1139,7 +1139,7 @@ fn write_stdout_line(s: &str) {
 
 fn write_output(value: &Value, format: &str) {
     if format == "json" {
-        match serde_json::to_string(value) {
+        match serde_json::{% if atom.doc.features.rust.isFlow %}to_string_pretty{% else %}to_string{% endif %}(value) {
             Ok(s) => write_stdout_line(&s),
             Err(e) => {
                 eprintln!("Error: {e}");

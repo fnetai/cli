@@ -136,6 +136,7 @@ examples were run with the Flownet CLI 1.66.0, in projects made with `fnode crea
 | Document | Holds |
 | --- | --- |
 | `create-your-first-flow.md` | `fnet create`, the `main` flow, `fnet cli` |
+| `write-a-flow-in-rust.md` | `fnet create --runtime rust`, verbatim Rust `e::`, `src:`/`crate:`/`bin:`/`pipeline:`/`shell:`, multi-tool MCP, what is refused, and differences vs Bun |
 | `call-a-function-from-a-flow.md` | `call`, `args`, `result`, `params` |
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
 | `call-a-node-binary-from-a-flow.md` | `call: bin:<name>`: call a Rust, Python, or Bun node binary from a Bun flow (`timeout:`, `maxBytes:`, `env:`, `cwd:`, `BinaryNotCallable`, `BinaryCallError`, Windows notes) |
@@ -184,7 +185,7 @@ questions the short documents do not answer yet.
 | `reference/program.md` | the command line program of a project and its modes: with arguments (exit codes, `--stdout-format`), `pipeline`, `http`, `webhook`, `websocket`, `--cli-port` and `--cli-host`, what these servers are not, playing them (`entry: program`) |
 | `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
 | `reference/bun.md` | Bun's built-ins (fresh as of Bun 1.4.5): why Flownet and Atom reach for them first; for each built-in or family what it does, the Node API or npm package it replaces, its sharp edge checked by a probe, and the official page; files, processes and the shell, the HTTP server, SQL and SQLite, Redis, S3, YAML/TOML/JSON5/XML, glob, hashing, bundling and binaries, tests, TypeScript, semver, values, time and the 24.8-day timer limit, cron, `.env`, Markdown, FFI, cookies, the keychain, archives, images, the headless browser, `bunx` and workspaces; what the docs list that 1.4.5 lacks; how to refresh it |
-| `reference/rust.md` | the Rust runtime of `fnode`: typed vs `Value` Core, `FlowError`, auto-detected `async`/`tokio`, Cargo `dependencies:`, CLI flags & `input:` schema & `--cli-mode pipeline`, `fnode cargo`, `fnode install`/`fbin`, custom profiles |
+| `reference/rust.md` | the Rust runtime of `fnode` and `fnet`: typed vs `Value` Core, `FlowError`, auto-detected `async`/`tokio`, Cargo `dependencies:`, CLI flags & `input:` schema & all 8 CLI modes, `fnode cargo`, `fnode install`/`fbin`, custom profiles, and native Rust flows |
 | `reference/runtime-feature-matrix.md` | the permanent, CI-verified Runtime × Feature Matrix across Bun, Rust, Python (non-UX), and Node (deprecated), generated from `matrix/runtime-features.yml` |
 
 ## Writing knowledge for Flownet

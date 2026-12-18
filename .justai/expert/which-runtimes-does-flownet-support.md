@@ -9,14 +9,16 @@ tags:
 
 summary: |
   A node project runs on `bun` (the default), `node` (deprecated), `python` or `rust`. A flow
-  project runs on `bun` (the default) or `node`. The runtime is chosen when the project is
-  created and is written in the project file. The node runtime is deprecated and goes away in
-  2.0; `fnode migrate` / `fnet migrate` move a project to bun (move-a-project-from-the-node-runtime-to-bun.md).
+  project runs on `bun` (the default), `rust`, or `node` (deprecated). The runtime is chosen
+  when the project is created and is written in the project file. The node runtime is deprecated
+  and goes away in 2.0; `fnode migrate` / `fnet migrate` move a project to bun
+  (move-a-project-from-the-node-runtime-to-bun.md).
 
 queries:
   # Questions
   - "Which runtimes does Flownet support?"
   - "Can I write a Flownet node in Python?"
+  - "Can I write a Flownet flow in Rust?"
   - "Does Flownet support Bun?"
   - "How do I choose the runtime of a Flownet project?"
   - "Where is the runtime of a project set?"
@@ -43,7 +45,7 @@ queries:
 | Project | Runtimes |
 | --- | --- |
 | node (`fnode`) | `bun` (default), `node`, `python`, `rust` |
-| flow (`fnet`) | `bun` (default), `node` (`rust` is refused) |
+| flow (`fnet`) | `bun` (default), `rust`, `node` |
 
 Bun is where Flownet goes: the CLI itself runs on Bun (or as standalone compiled binaries, with no Node.js required — see `install-the-flownet-cli.md`), while the project-level `node` runtime (bundled with rollup) stays only for the projects that have it and gets no new features. Choose another when you create the project:
 
@@ -133,4 +135,5 @@ Declared `secrets:` (same build-time validation as Bun and Rust) pins `PyYAML==6
 - `what-is-a-reference-core.md`
 - `what-is-the-project-file-fnode-yml-or-fnet-yml.md`
 - `create-your-first-node.md`
+- `write-a-flow-in-rust.md`
 - `reference/rust.md`

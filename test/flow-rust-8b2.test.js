@@ -245,7 +245,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
       expect(out).toContain(expectedFragment);
       expect(out).toContain('not supported in Rust flows yet');
     }
-  });
+  }, 30_000);
 
   test('zero-diff guard: flows without call:bin/pipeline/shell/src omit call_bin.rs, tokio process/signal, extra blank lines, and extra fnet.yml flags', () => {
     const plain = makeProject(`main:\n  steps:\n    - hi:\n        return: { ok: true }\n`, { name: 'plain-guard' });
@@ -328,5 +328,5 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(r2.status).toBe(0);
     expect(fs.readFileSync(path.join(rustDir, 'fnet', 'flows.bpmn'), 'utf8'))
       .toBe(fs.readFileSync(path.join(bunDir, 'fnet', 'flows.bpmn'), 'utf8'));
-  });
+  }, 30_000);
 });

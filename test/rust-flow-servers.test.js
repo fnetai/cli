@@ -455,7 +455,7 @@ describe('Phase 8c: Rust flow CLI, untyped params, MCP tool: triggers, server mo
       const b = runBunEntry(bnP2.entry, args);
       expect(r.status).toBe(0);
       expect(b.status).toBe(0);
-      expectRawJsonBytesEqual(r.stdout.trim(), JSON.stringify(JSON.parse(b.stdout.trim())));
+      expectRawJsonBytesEqual(r.stdout, b.stdout);
     }
     const rBadJsonStr = runRustBin(rsP2.binPath, ['--json', 'not-json', '--stdout-format', 'json']);
     expect(rBadJsonStr.status).toBe(0);
@@ -470,7 +470,7 @@ describe('Phase 8c: Rust flow CLI, untyped params, MCP tool: triggers, server mo
     const bBare = runBunEntry(bnBare.entry, ['--json', '--stdout-format', 'json']);
     expect(rBare.status).toBe(0);
     expect(bBare.status).toBe(0);
-    expectRawJsonBytesEqual(rBare.stdout.trim(), JSON.stringify(JSON.parse(bBare.stdout.trim())));
+    expectRawJsonBytesEqual(rBare.stdout, bBare.stdout);
 
     // 5. `--cli-mode call` drains detached tasks (parallel race loser) before exiting
     const markerFile = path.join(makeTempDir('fnet-8c-call-marker-'), 'detached-done.txt');
