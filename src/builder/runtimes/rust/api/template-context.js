@@ -50,6 +50,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
 
   // First active server mode site that emits shared server helpers (write_server_log_line,
   // invoke_server_core, bind_dual_stack, bind_http_listener) while preserving exact output order.
+  // Intentionally mirrors cli.rs.njk's `rust.httpServerEnabled` guard so the two stay coupled.
   const serverHelpersSite = base.httpServerEnabled
     ? 'http'
     : base.websocketEnabled

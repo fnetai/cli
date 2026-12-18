@@ -1,4 +1,4 @@
-{# Shared TCP/server helpers (log line, core invocation, dual-stack listener bind); included by the first active server site via rust.serverHelpersSite #}
+{# Shared TCP/server helpers (log line, core invocation, dual-stack listener bind); included by cli.rs.njk, cli/modes/websocket/index.rs.njk, or cli/modes/mcp/transport-http/index.rs.njk via rust.serverHelpersSite #}
 
 fn write_server_log_line(s: &str) {
     let mut out = io::stdout().lock();

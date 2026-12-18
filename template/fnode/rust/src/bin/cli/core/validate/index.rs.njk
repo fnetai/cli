@@ -1,4 +1,4 @@
-{# Input JSON Schema validation orchestrator; included by cli.rs.njk when rust.needsSchemaValidator #}
+{# JSON Schema validation orchestrator (CLI input validator and shared AJV format validators); included by cli.rs.njk when rust.needsSchemaValidator #}
 {%- if rust.validateInput %}
 {%- include "./defaults.rs.njk" %}
 {%- endif %}

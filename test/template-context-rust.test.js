@@ -247,6 +247,15 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
               expect(out.includes('const MCP_PROJECT_RESOURCES:')).toBe(
                 Boolean(ctx.rust.mcpEnabled && ctx.rust.mcpHasProjectResources)
               );
+              expect(out.match(/\bfn write_server_log_line\(/g)?.length ?? 0).toBe(
+                ctx.rust.serverHelpersSite ? 1 : 0
+              );
+              expect(out.match(/\bfn bind_http_listener\(/g)?.length ?? 0).toBe(
+                ctx.rust.serverHelpersSite ? 1 : 0
+              );
+              expect(out.match(/\bfn invoke_server_core\(/g)?.length ?? 0).toBe(
+                ctx.rust.needsInvokeServerCore ? 1 : 0
+              );
               if (ctx.rust.anyServerEnabled) {
                 const expectedCond = ctx.rust.serverModes
                   .map((m) => (m === 'mcp' ? 'cli_mode == "mcp" && mcp_transport == "http"' : `cli_mode == "${m}"`))

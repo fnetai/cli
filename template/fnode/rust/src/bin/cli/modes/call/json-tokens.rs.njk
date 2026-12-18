@@ -1,4 +1,4 @@
-{# call/1 strict JSON token validator (surrogates, escapes, duplicate checks); included by cli/modes/call/index.rs.njk #}
+{# call/1 strict JSON token validator (unpaired UTF-16 surrogates and 4300-digit integer cap); included by cli/modes/call/index.rs.njk #}
 
 fn parse_hex4_bytes(bytes: &[u8], pos: usize) -> Option<u16> {
     if pos + 4 > bytes.len() {

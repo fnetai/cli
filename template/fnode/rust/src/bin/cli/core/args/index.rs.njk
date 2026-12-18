@@ -6,8 +6,6 @@
 {%- endif %}
 {%- if rust.anyServerEnabled %}
 {%- include "./raw-opt.rs.njk" %}
-{%- endif %}
-{%- if rust.anyServerEnabled %}
 {%- include "./bind-opts.rs.njk" %}
 {%- endif %}
 {%- if rust.webhookEnabled %}
