@@ -39,6 +39,16 @@ const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
 const STDERR_TAIL_CAP = 4096;
 const STDIN_CHUNK_SIZE = 64 * 1024;
 const KILL_GRACE_MS = 5000;
+const ISOLATED_POLL_MS = 50;
+const TREE_POLL_ALIVE_MS = 100;
+const TREE_RESCAN_INTERVAL_MS = 250;
+const LIVE_TRACK_INITIAL_MS = 100;
+const LIVE_TRACK_MIN_MS = 250;
+const LIVE_TRACK_POST_INIT_MS = 1000;
+const LIVE_TRACK_MAX_MS = 3500;
+const RECENT_EXIT_HOLD_MS = 500;
+const SIGNAL_UNHOOK_DELAY_MS = 50;
+const PS_TIMEOUT_MS = 2000;
 const POST_EXIT_GRACE_MS = 5000;
 const PIPELINE_POST_EXIT_IDLE_MS = 5000;
 const STDERR_EXIT0_DRAIN_MS = 50;
@@ -53,10 +63,22 @@ const MAX_TIMEOUT_MS = 2147483647;
 // in-place swaps (ctimeMs changes) and renames onto a new inode (ino changes).
 const sha256Cache = new Map();
 
-// Active calls and terminating targets awaiting SIGKILL escalation.
+// Active calls, recently signal-exited non-isolated trees (Ctrl+C race window), and terminating targets.
 const activeChildren = new Set();
-const lingeringGroups = new Map(); // pid -> { isolated: boolean, trackedPids: Set<number>, timer: any }
+const liveTrackedEntries = new Set();
+const recentlyExitedTrees = new Map(); // pid -> { trackedPids: Map<number, string>, rootStartId, stepLabel, timer }
+const lingeringGroups = new Map(); // pid -> termination record
+let inFlightAsyncSnapshot = null;
+let inFlightBaselineSnapshot = null;
+let preSpawnBaselineCount = 0;
+let cachedHasControllingTty = null;
+let sharedLiveTrackTimer = null;
+let sharedLiveTrackDueAt = 0;
+let sharedLiveTrackInFlight = false;
+let sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+let sharedLiveTrackPendingNewEntry = false;
 let signalHooksInstalled = false;
+let signalUnhookTimer = null;
 let exitHookInstalled = false;
 let shutdownSignal = null;
 let shutdownEntries = [];
@@ -248,68 +270,610 @@ function isPidAlive(pid) {
   }
 }
 
-function isGroupAlive(pid) {
+function isGroupAlive(pid, rootExited = false) {
   if (!pid) return false;
   if (process.platform === 'win32') {
-    return isPidAlive(pid);
+    return !rootExited && isPidAlive(pid);
   }
   try {
     process.kill(-pid, 0);
     return true;
   } catch (err) {
     if (err?.code === 'EPERM') return true;
-    return isPidAlive(pid);
+    return !rootExited && isPidAlive(pid);
   }
 }
 
-// Walk the descendant tree of `rootPid` via POSIX `ps` (for non-isolated `detached: false`
-// children that share the flow's process group and controlling terminal, #335 B1).
-// Returns PIDs deepest-descendant-first so children are signaled before parents.
-function collectDescendantPids(rootPid) {
-  if (!rootPid || process.platform === 'win32') return [];
-  const cp = getBuiltin('node:child_process');
-  if (!cp) return [rootPid];
+// Parse a single Linux `/proc/<pid>/stat` line into `{ pid, ppid, pgid, zombie, startId, startTick, startSec }`.
+// Uses `lastIndexOf(')')` because `<comm>` can contain spaces and parentheses.
+function parseProcStat(statText) {
+  if (typeof statText !== 'string' || !statText) return null;
+  const lparen = statText.indexOf('(');
+  const rparen = statText.lastIndexOf(')');
+  if (lparen <= 0 || rparen <= lparen) return null;
+  const pid = Number(statText.slice(0, lparen).trim());
+  const rest = statText.slice(rparen + 1).trim().split(/\s+/);
+  // Fields after `)` start at field 3 (`state`): [0]=state, [1]=ppid, [2]=pgrp (field 5), [19]=starttime (field 22).
+  if (rest.length < 20) return null;
+  const state = rest[0];
+  const ppid = Number(rest[1]);
+  const pgid = Number(rest[2]);
+  const starttime = rest[19];
+  const startTick = Number(starttime);
+  if (
+    !Number.isInteger(pid) ||
+    pid <= 0 ||
+    !Number.isInteger(ppid) ||
+    ppid < 0 ||
+    !Number.isInteger(pgid) ||
+    pgid < 0 ||
+    !/^\d+$/.test(starttime) ||
+    !Number.isFinite(startTick)
+  ) {
+    return null;
+  }
+  return {
+    pid,
+    ppid,
+    pgid,
+    zombie: state === 'Z' || state === 'X',
+    startId: `proc:${starttime}`,
+    startTick,
+    startSec: null,
+  };
+}
+
+function parsePsLstartSec(lstartOrStartId) {
+  if (typeof lstartOrStartId !== 'string' || !lstartOrStartId) return null;
+  const raw = lstartOrStartId.startsWith('ps:') ? lstartOrStartId.slice(3) : lstartOrStartId;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+function parseProcStartTick(startId) {
+  if (typeof startId !== 'string' || !startId.startsWith('proc:')) return null;
+  const n = Number(startId.slice(5));
+  return Number.isFinite(n) ? n : null;
+}
+
+function readLinuxStartIdForPidSync(fs, pid) {
+  if (process.platform !== 'linux' || !fs || !pid) return null;
   try {
-    const res = cp.spawnSync('ps', ['-o', 'pid=,ppid=', '-ax'], {
+    const parsed = parseProcStat(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'));
+    return parsed?.startId ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readLinuxUptimeTicksSync(fs) {
+  if (process.platform !== 'linux' || !fs) return null;
+  try {
+    const text = fs.readFileSync('/proc/uptime', 'utf8');
+    const sec = Number(text.trim().split(/\s+/)[0]);
+    // Linux USER_HZ is 100 ticks/sec in /proc/<pid>/stat; subtract 1 s margin for safety.
+    return Number.isFinite(sec) ? Math.max(0, Math.floor((sec - 1) * 100)) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Parse `LC_ALL=C ps -o pid=,ppid=,pgid=,state=,lstart= -ax` output into `{ byPid, childrenByPpid }`.
+function parsePsOutput(stdout) {
+  if (typeof stdout !== 'string' || !stdout) return null;
+  const byPid = new Map();
+  const childrenByPpid = new Map();
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const ppid = Number(m[2]);
+    const pgid = Number(m[3]);
+    const state = m[4];
+    const lstart = m[5].replace(/\s+/g, ' ').trim();
+    if (
+      !Number.isInteger(pid) ||
+      pid <= 0 ||
+      !Number.isInteger(ppid) ||
+      ppid < 0 ||
+      !Number.isInteger(pgid) ||
+      pgid < 0 ||
+      !lstart
+    ) {
+      continue;
+    }
+    const info = {
+      pid,
+      ppid,
+      pgid,
+      zombie: state.startsWith('Z') || state.startsWith('X'),
+      startId: `ps:${lstart}`,
+      startTick: null,
+      startSec: parsePsLstartSec(lstart),
+    };
+    byPid.set(pid, info);
+    let kids = childrenByPpid.get(ppid);
+    if (!kids) {
+      kids = [];
+      childrenByPpid.set(ppid, kids);
+    }
+    kids.push(pid);
+  }
+  return byPid.size > 0 ? { byPid, childrenByPpid } : null;
+}
+
+function buildSnapshotFromProcEntries(infos) {
+  const byPid = new Map();
+  const childrenByPpid = new Map();
+  for (const info of infos) {
+    if (!info) continue;
+    byPid.set(info.pid, info);
+    let kids = childrenByPpid.get(info.ppid);
+    if (!kids) {
+      kids = [];
+      childrenByPpid.set(info.ppid, kids);
+    }
+    kids.push(info.pid);
+  }
+  return byPid.size > 0 ? { byPid, childrenByPpid } : null;
+}
+
+function readLinuxProcSnapshotSync(fs) {
+  let names;
+  try {
+    names = fs.readdirSync('/proc');
+  } catch {
+    return null;
+  }
+  const infos = [];
+  for (const name of names) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const text = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
+      const parsed = parseProcStat(text);
+      if (parsed) infos.push(parsed);
+    } catch {
+      // Process exited between readdir and readFile, or permission denied.
+    }
+  }
+  return buildSnapshotFromProcEntries(infos);
+}
+
+async function readLinuxProcSnapshotAsync(fs) {
+  if (!fs?.promises) return readLinuxProcSnapshotSync(fs);
+  let names;
+  try {
+    names = await fs.promises.readdir('/proc');
+  } catch {
+    return null;
+  }
+  const numeric = names.filter((n) => /^\d+$/.test(n));
+  const infos = [];
+  const BATCH = 64;
+  for (let i = 0; i < numeric.length; i += BATCH) {
+    const slice = numeric.slice(i, i + BATCH);
+    const results = await Promise.all(
+      slice.map((name) =>
+        fs.promises
+          .readFile(`/proc/${name}/stat`, 'utf8')
+          .then(parseProcStat)
+          .catch(() => null)
+      )
+    );
+    for (const r of results) {
+      if (r) infos.push(r);
+    }
+  }
+  return buildSnapshotFromProcEntries(infos);
+}
+
+const PS_ARGS = ['-o', 'pid=,ppid=,pgid=,state=,lstart=', '-ax'];
+
+function readPsSnapshotSync(cp) {
+  if (!cp) return { snapshot: null, reason: 'child_process unavailable' };
+  try {
+    const res = cp.spawnSync('ps', PS_ARGS, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2000,
+      timeout: PS_TIMEOUT_MS,
+      env: { ...process.env, LC_ALL: 'C' },
     });
-    if (res.status !== 0 || !res.stdout) return [rootPid];
-    const childrenByPpid = new Map();
-    for (const line of res.stdout.split(/\r?\n/)) {
-      const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
-      if (!m) continue;
-      const p = Number(m[1]);
-      const pp = Number(m[2]);
-      let list = childrenByPpid.get(pp);
-      if (!list) {
-        list = [];
-        childrenByPpid.set(pp, list);
-      }
-      list.push(p);
+    if (res.error) {
+      const reason =
+        res.error.code === 'ENOENT'
+          ? 'ps not found'
+          : `ps failed (${res.error.code || res.error.message})`;
+      return { snapshot: null, reason };
     }
-    const order = [];
-    const queue = [rootPid];
-    const seen = new Set([rootPid]);
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      order.push(cur);
-      const kids = childrenByPpid.get(cur) || [];
-      for (const kid of kids) {
-        if (!seen.has(kid)) {
-          seen.add(kid);
-          queue.push(kid);
+    if (res.status !== 0 || !res.stdout) {
+      return { snapshot: null, reason: `ps exited with status ${res.status ?? 'unknown'}` };
+    }
+    const snapshot = parsePsOutput(res.stdout);
+    if (!snapshot) return { snapshot: null, reason: 'ps output could not be parsed' };
+    return { snapshot, reason: null };
+  } catch (err) {
+    return { snapshot: null, reason: err?.message || 'ps failed' };
+  }
+}
+
+function readPsSnapshotAsync(cp) {
+  if (!cp) return Promise.resolve({ snapshot: null, reason: 'child_process unavailable' });
+  return new Promise((resolve) => {
+    let settled = false;
+    let proc;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    let timer = null;
+    try {
+      proc = cp.spawn('ps', PS_ARGS, {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, LC_ALL: 'C' },
+      });
+    } catch (err) {
+      done({ snapshot: null, reason: err?.code === 'ENOENT' ? 'ps not found' : (err?.message || 'ps failed') });
+      return;
+    }
+    const chunks = [];
+    proc.stdout?.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+    proc.on('error', (err) => {
+      const reason =
+        err?.code === 'ENOENT' ? 'ps not found' : `ps failed (${err?.code || err?.message})`;
+      done({ snapshot: null, reason });
+    });
+    proc.on('close', (code) => {
+      if (code !== 0) {
+        done({ snapshot: null, reason: `ps exited with status ${code ?? 'unknown'}` });
+        return;
+      }
+      const stdout = Buffer.concat(chunks).toString('utf8');
+      const snapshot = parsePsOutput(stdout);
+      if (!snapshot) {
+        done({ snapshot: null, reason: 'ps output could not be parsed' });
+        return;
+      }
+      done({ snapshot, reason: null });
+    });
+    timer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch {}
+      done({ snapshot: null, reason: 'ps timed out' });
+    }, PS_TIMEOUT_MS);
+    timer.unref?.();
+  });
+}
+
+function snapshotProcessesSync() {
+  if (process.platform === 'win32') return { snapshot: null, reason: 'win32' };
+  const fs = getBuiltin('node:fs');
+  const cp = getBuiltin('node:child_process');
+  if (process.platform === 'linux' && fs) {
+    const snap = readLinuxProcSnapshotSync(fs);
+    if (snap) return { snapshot: snap, reason: null };
+    const psRes = readPsSnapshotSync(cp);
+    if (psRes.snapshot) return psRes;
+    return { snapshot: null, reason: `/proc unreadable and ${psRes.reason}` };
+  }
+  return readPsSnapshotSync(cp);
+}
+
+async function snapshotProcessesAsyncUncached() {
+  if (process.platform === 'win32') return { snapshot: null, reason: 'win32' };
+  const fs = getBuiltin('node:fs');
+  const cp = getBuiltin('node:child_process');
+  if (process.platform === 'linux' && fs) {
+    const snap = await readLinuxProcSnapshotAsync(fs);
+    if (snap) return { snapshot: snap, reason: null };
+    const psRes = await readPsSnapshotAsync(cp);
+    if (psRes.snapshot) return psRes;
+    return { snapshot: null, reason: `/proc unreadable and ${psRes.reason}` };
+  }
+  return readPsSnapshotAsync(cp);
+}
+
+// Coalesce concurrent async snapshots into one shared `/proc` or `ps` call (#339 review item 3).
+function snapshotProcessesAsync() {
+  if (process.platform === 'win32') return Promise.resolve({ snapshot: null, reason: 'win32' });
+  if (inFlightAsyncSnapshot) return inFlightAsyncSnapshot;
+  const p = snapshotProcessesAsyncUncached().finally(() => {
+    if (inFlightAsyncSnapshot === p) inFlightAsyncSnapshot = null;
+  });
+  inFlightAsyncSnapshot = p;
+  return p;
+}
+
+function hasControllingTty() {
+  if (cachedHasControllingTty === null) {
+    cachedHasControllingTty = Boolean(
+      process.stdin?.isTTY || process.stdout?.isTTY || process.stderr?.isTTY
+    );
+  }
+  return cachedHasControllingTty;
+}
+
+// Fresh pre-spawn baseline snapshot for non-isolated POSIX `pipeline:` steps (#339 #470, #473):
+// Never reuses an older in-flight live-tracker snapshot; coalesces only concurrent pre-spawn
+// callers within the same JS turn (e.g. `parallel:` steps) so every sequential step sees
+// processes left by earlier steps even within the same wall-clock second.
+function snapshotPreSpawnBaselineAsync() {
+  if (process.platform === 'win32') return Promise.resolve({ snapshot: null, reason: 'win32' });
+  if (inFlightBaselineSnapshot) return inFlightBaselineSnapshot;
+  preSpawnBaselineCount += 1;
+  const p = snapshotProcessesAsyncUncached();
+  inFlightBaselineSnapshot = p;
+  queueMicrotask(() => {
+    if (inFlightBaselineSnapshot === p) inFlightBaselineSnapshot = null;
+  });
+  return p;
+}
+
+// Shared live descendant tracker across all active non-isolated POSIX pipeline steps:
+// takes ONE snapshot per tick and backs off exponentially from 250 ms to 2.5 s while
+// trees stay unchanged, keeping CPU overhead minimal even with many concurrent steps.
+function scheduleSharedLiveTrack(delayMs) {
+  if (liveTrackedEntries.size === 0 || sharedLiveTrackInFlight) return;
+  const now = Date.now();
+  const dueAt = now + delayMs;
+  if (sharedLiveTrackTimer && sharedLiveTrackDueAt <= dueAt) return;
+  if (sharedLiveTrackTimer) {
+    clearTimeout(sharedLiveTrackTimer);
+    sharedLiveTrackTimer = null;
+  }
+  sharedLiveTrackDueAt = dueAt;
+  sharedLiveTrackTimer = setTimeout(runSharedLiveTrackTick, delayMs);
+  sharedLiveTrackTimer.unref?.();
+}
+
+function runSharedLiveTrackTick() {
+  sharedLiveTrackTimer = null;
+  sharedLiveTrackDueAt = 0;
+  if (liveTrackedEntries.size === 0 || sharedLiveTrackInFlight) return;
+
+  sharedLiveTrackInFlight = true;
+  sharedLiveTrackPendingNewEntry = false;
+
+  snapshotProcessesAsync().then((res) => {
+    sharedLiveTrackInFlight = false;
+    if (liveTrackedEntries.size === 0) return;
+
+    if (!res.snapshot) {
+      // Stop retrying missing ps during normal execution; termination still attempts once and warns.
+      liveTrackedEntries.clear();
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      return;
+    }
+
+    let anyInitialOnly = false;
+    let anyChangedAfterInit = false;
+    for (const entry of [...liveTrackedEntries]) {
+      if (!entry.pid || entry.isRootExited()) {
+        liveTrackedEntries.delete(entry);
+        continue;
+      }
+      const prevSize = entry.trackedPids.size;
+      const reconciled = reconcileTrackedTree(entry.trackedPids, res.snapshot, {
+        rootPid: entry.pid,
+        rootExited: entry.isRootExited(),
+        rootStartId: entry.getRootStartId(),
+      });
+      entry.setRootStartId(reconciled.rootStartId);
+      if (reconciled.newlyAdded.length > 0 || entry.trackedPids.size !== prevSize) {
+        if (prevSize === 0) {
+          anyInitialOnly = true;
+        } else {
+          anyChangedAfterInit = true;
         }
       }
     }
-    return order.reverse();
-  } catch {
-    return [rootPid];
+
+    if (liveTrackedEntries.size === 0) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      return;
+    }
+
+    if (sharedLiveTrackPendingNewEntry) {
+      sharedLiveTrackPendingNewEntry = false;
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      scheduleSharedLiveTrack(LIVE_TRACK_INITIAL_MS);
+      return;
+    }
+
+    if (anyChangedAfterInit) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+    } else if (anyInitialOnly) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_POST_INIT_MS;
+    } else {
+      sharedLiveTrackBackoffMs = Math.min(LIVE_TRACK_MAX_MS, sharedLiveTrackBackoffMs * 4);
+    }
+    scheduleSharedLiveTrack(sharedLiveTrackBackoffMs);
+  });
+}
+
+function registerLiveTrackedEntry(entry) {
+  if (!entry?.pid || entry.isolated || process.platform === 'win32') return;
+  liveTrackedEntries.add(entry);
+  sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+  if (sharedLiveTrackInFlight) {
+    sharedLiveTrackPendingNewEntry = true;
+  } else {
+    scheduleSharedLiveTrack(LIVE_TRACK_INITIAL_MS);
   }
 }
 
-function signalProcessGroup(pid, sig) {
+function unregisterLiveTrackedEntry(entry) {
+  liveTrackedEntries.delete(entry);
+  if (liveTrackedEntries.size === 0) {
+    if (sharedLiveTrackTimer) {
+      clearTimeout(sharedLiveTrackTimer);
+      sharedLiveTrackTimer = null;
+      sharedLiveTrackDueAt = 0;
+    }
+    sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+    sharedLiveTrackPendingNewEntry = false;
+  }
+}
+
+function warnWalkUnavailable(stepLabel, reason, warnState) {
+  if (warnState?.warnedWalkUnavailable) return;
+  if (warnState) warnState.warnedWalkUnavailable = true;
+  try {
+    process.stderr.write(
+      `[${stepLabel}] warning: unable to walk descendant processes (${reason}); only the direct child will be signaled (use isolate: true for process-group cleanup)\n`
+    );
+  } catch {
+    // ignore
+  }
+}
+
+// Reconcile `trackedPids` (Map<pid, startId>) against a fresh process-table snapshot (#338 items 1-3, #339):
+// - Removes any tracked PID that exited, became a zombie, or whose `startId` changed (PID reuse!).
+// - Seeds `rootPid` ONLY while `!rootExited` and its `startId` matches `rootStartId` (or records
+//   `rootStartId` on first sighting while unreaped).
+// - On the parent-signal path ONLY (`adoptInitOrphansInPgid: true`), also adopts any process in
+//   the flow's own `pgid` (excluding the flow itself) with `ppid === 1` that is ABSENT from the
+//   pre-spawn pgid baseline (`pid -> startId`) and started at or after the step's spawn, catching
+//   background jobs younger than the last live snapshot that were reparented to init when
+//   terminal/killpg SIGINT killed their parent simultaneously (while never touching earlier-step
+//   or shell-pipeline sibling processes started in the same wall-clock second).
+// - Walks `snapshot.childrenByPpid` from ALL verified surviving PIDs (not only `rootPid`) so
+//   reparented grandchildren and post-snapshot forks are tracked and signaled.
+// - Returns `{ verifiedPids, newlyAdded, rootStartId }` ordered deepest-descendant-first.
+function reconcileTrackedTree(
+  trackedPids,
+  snapshot,
+  {
+    rootPid,
+    rootExited = false,
+    rootStartId = null,
+    adoptInitOrphansInPgid = false,
+    preSpawnPgidBaseline = null,
+    stepSpawnEpochSec = null,
+    stepSpawnStartTick = null,
+    selfPidOverride = null,
+    selfPgidOverride = null,
+  } = {}
+) {
+  let nextRootStartId = rootStartId;
+  const selfPid = selfPidOverride ?? process.pid;
+
+  // 1. Verify every existing tracked PID against the fresh snapshot; prune dead, zombie, or reused PIDs.
+  const surviving = [];
+  const prunedReusedPids = new Set();
+  for (const [p, expectedStartId] of [...trackedPids.entries()]) {
+    if (!p || p <= 1 || p === selfPid || (p === rootPid && rootExited)) {
+      trackedPids.delete(p);
+      continue;
+    }
+    const info = snapshot.byPid.get(p);
+    if (!info || info.zombie || info.startId !== expectedStartId) {
+      if (info && info.startId !== expectedStartId) {
+        prunedReusedPids.add(p);
+      }
+      trackedPids.delete(p);
+      continue;
+    }
+    surviving.push(p);
+  }
+
+  // 2. Seed `rootPid` only if our direct child has NOT been reaped yet (kernel prevents PID reuse).
+  if (rootPid && rootPid > 1 && rootPid !== selfPid && !rootExited) {
+    const rootInfo = snapshot.byPid.get(rootPid);
+    if (rootInfo && !rootInfo.zombie) {
+      if (nextRootStartId === null) {
+        nextRootStartId = rootInfo.startId;
+      }
+      if (rootInfo.startId === nextRootStartId && !trackedPids.has(rootPid)) {
+        trackedPids.set(rootPid, rootInfo.startId);
+        surviving.push(rootPid);
+      }
+    }
+  }
+
+  const newlyAddedSet = new Set();
+
+  // 3. Parent-signal path ONLY: adopt reparented init-orphans (`ppid === 1`) in our own `pgid`
+  //    that are absent from the pre-spawn pgid baseline (`pid -> startId`) and started at or after
+  //    the step's spawn, closing the back-off window on `killpg(SIGINT)` without touching earlier
+  //    same-second processes (#339 #470). If the pre-spawn baseline failed (`null`), adoption is
+  //    disabled so nothing is adopted unverified.
+  if (adoptInitOrphansInPgid && preSpawnPgidBaseline instanceof Map) {
+    const selfPgid = selfPgidOverride ?? snapshot.byPid.get(selfPid)?.pgid ?? null;
+    if (selfPgid && selfPgid > 1) {
+      const minTick = parseProcStartTick(nextRootStartId) ?? stepSpawnStartTick;
+      const minSec = parsePsLstartSec(nextRootStartId) ?? stepSpawnEpochSec;
+      for (const info of snapshot.byPid.values()) {
+        const p = info.pid;
+        if (
+          !p ||
+          p <= 1 ||
+          p === selfPid ||
+          (p === rootPid && rootExited) ||
+          info.zombie ||
+          info.pgid !== selfPgid ||
+          info.ppid !== 1 ||
+          trackedPids.has(p) ||
+          prunedReusedPids.has(p) ||
+          preSpawnPgidBaseline.get(p) === info.startId
+        ) {
+          continue;
+        }
+        let startedAtOrAfterSpawn = false;
+        if (info.startTick !== null) {
+          startedAtOrAfterSpawn = minTick !== null && info.startTick >= minTick;
+        } else if (info.startSec !== null) {
+          startedAtOrAfterSpawn = minSec !== null && info.startSec >= minSec;
+        }
+        if (!startedAtOrAfterSpawn) continue;
+        trackedPids.set(p, info.startId);
+        surviving.push(p);
+        newlyAddedSet.add(p);
+      }
+    }
+  }
+
+  // 4. BFS descendants from ALL verified surviving PIDs so post-snapshot forks by reparented
+  //    grandchildren are discovered even after `rootPid` has exited (#338 item 3).
+  const queue = [...surviving];
+  const visited = new Set(surviving);
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    const kids = snapshot.childrenByPpid.get(cur) || [];
+    for (const kid of kids) {
+      if (!kid || kid <= 1 || kid === selfPid || visited.has(kid)) continue;
+      const kidInfo = snapshot.byPid.get(kid);
+      if (!kidInfo || kidInfo.zombie) continue;
+      visited.add(kid);
+      if (!trackedPids.has(kid)) {
+        trackedPids.set(kid, kidInfo.startId);
+        newlyAddedSet.add(kid);
+      }
+      queue.push(kid);
+    }
+  }
+
+  // 5. Order deepest-descendant-first so children are signaled before their parents.
+  const depthOf = (pid) => {
+    let depth = 0;
+    let cur = pid;
+    const seen = new Set([pid]);
+    while (depth < 256) {
+      const ppid = snapshot.byPid.get(cur)?.ppid;
+      if (!ppid || !trackedPids.has(ppid) || seen.has(ppid)) break;
+      seen.add(ppid);
+      depth += 1;
+      cur = ppid;
+    }
+    return depth;
+  };
+
+  const verifiedPids = [...trackedPids.keys()].sort((a, b) => depthOf(b) - depthOf(a));
+  const newlyAdded = [...newlyAddedSet].sort((a, b) => depthOf(b) - depthOf(a));
+  return { verifiedPids, newlyAdded, rootStartId: nextRootStartId };
+}
+
+function signalProcessGroup(pid, sig, rootExited = false) {
   if (!pid) return;
   if (process.platform === 'win32') {
     try {
@@ -328,7 +892,7 @@ function signalProcessGroup(pid, sig) {
   try {
     process.kill(-pid, sig);
   } catch (err) {
-    if (err?.code === 'ESRCH') {
+    if (err?.code === 'ESRCH' && !rootExited) {
       try {
         process.kill(pid, sig);
       } catch {
@@ -340,7 +904,7 @@ function signalProcessGroup(pid, sig) {
 
 function signalPidList(pids, sig) {
   for (const p of pids) {
-    if (!p || p === process.pid) continue;
+    if (!p || p <= 1 || p === process.pid) continue;
     try {
       process.kill(p, sig);
     } catch {
@@ -349,32 +913,68 @@ function signalPidList(pids, sig) {
   }
 }
 
-function isTargetAlive(pid, isolated, trackedPids) {
-  if (!pid) return false;
-  if (process.platform === 'win32') return isPidAlive(pid);
-  if (isolated) return isGroupAlive(pid);
-  if (trackedPids && trackedPids.size > 0) {
-    for (const p of trackedPids) {
-      if (p !== process.pid && isPidAlive(p)) return true;
-    }
-    return false;
+function hasAnyAliveTrackedPid(rec) {
+  if (!rec) return false;
+  if (rec.walkUnavailable) {
+    return !rec.isRootExited() && isPidAlive(rec.pid);
   }
-  return isPidAlive(pid);
+  for (const p of rec.trackedPids.keys()) {
+    if (p > 1 && p !== process.pid && isPidAlive(p)) return true;
+  }
+  return !rec.isRootExited() && isPidAlive(rec.pid);
+}
+
+function isLingeringRecordAlive(pid, rec) {
+  if (!rec) return false;
+  if (process.platform === 'win32') return true;
+  if (rec.isolated) return isGroupAlive(pid, rec.isRootExited());
+  // Keep waiting while initial or verification async snapshot is still in flight.
+  if (rec.pendingInit || rec.inFlightScan) return true;
+  return hasAnyAliveTrackedPid(rec);
 }
 
 function clearLingeringGroup(pid) {
   const rec = lingeringGroups.get(pid);
-  if (rec?.timer) clearTimeout(rec.timer);
+  if (rec) {
+    rec.cancelled = true;
+    if (rec.timer) {
+      clearTimeout(rec.timer);
+      rec.timer = null;
+    }
+  }
   lingeringGroups.delete(pid);
 }
 
-// Track a terminating child (process group when `isolated: true`, or descendant tree when
-// `isolated: false`) with a REF'd poll timer while alive so SIGKILL escalation at 5 s
-// is never lost if the flow exits first (H2, #335 B1).
-function beginGroupTermination(pid, { isolated = true } = {}) {
+// Track a terminating child (process group when `isolated: true`, or identity-verified descendant
+// tree when `isolated: false`) with a REF'd poll timer while alive so SIGKILL escalation at 5 s
+// is never lost if the flow exits first (H2, #335 B1, #338 items 1-5).
+function beginGroupTermination(
+  pid,
+  {
+    isolated = true,
+    initialTrackedPids = null,
+    rootStartId = null,
+    isRootExited = () => false,
+    stepLabel = String(pid),
+    warnedWalkUnavailable = false,
+    fromParentSignal = false,
+    preSpawnPgidBaseline = null,
+    stepSpawnEpochSec = null,
+    stepSpawnStartTick = null,
+  } = {}
+) {
   if (!pid || lingeringGroups.has(pid)) return;
   if (process.platform === 'win32') {
-    const rec = { isolated, trackedPids: new Set([pid]), timer: null };
+    const rec = {
+      pid,
+      isolated,
+      trackedPids: new Map(),
+      rootStartId: null,
+      isRootExited,
+      stepLabel,
+      timer: null,
+      cancelled: false,
+    };
     lingeringGroups.set(pid, rec);
     try {
       const cp = getBuiltin('node:child_process');
@@ -395,58 +995,261 @@ function beginGroupTermination(pid, { isolated = true } = {}) {
     return;
   }
 
-  const trackedPids = isolated ? new Set([pid]) : new Set(collectDescendantPids(pid));
-  const rec = { isolated, trackedPids, timer: null };
-  lingeringGroups.set(pid, rec);
-
   if (isolated) {
-    signalProcessGroup(pid, 'SIGTERM');
-  } else {
-    signalPidList([...trackedPids], 'SIGTERM');
+    const rec = {
+      pid,
+      isolated: true,
+      trackedPids: new Map(),
+      rootStartId: null,
+      isRootExited,
+      stepLabel,
+      timer: null,
+      cancelled: false,
+    };
+    lingeringGroups.set(pid, rec);
+    signalProcessGroup(pid, 'SIGTERM', isRootExited());
+
+    const deadline = Date.now() + KILL_GRACE_MS;
+    const pollIsolated = () => {
+      const cur = lingeringGroups.get(pid);
+      if (!cur || cur.cancelled) return;
+      if (!isGroupAlive(pid, cur.isRootExited())) {
+        lingeringGroups.delete(pid);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        signalProcessGroup(pid, 'SIGKILL', cur.isRootExited());
+        lingeringGroups.delete(pid);
+        return;
+      }
+      cur.timer = setTimeout(pollIsolated, ISOLATED_POLL_MS);
+    };
+    pollIsolated();
+    return;
   }
 
-  const deadline = Date.now() + KILL_GRACE_MS;
-  const poll = () => {
-    const cur = lingeringGroups.get(pid);
-    if (!cur) return;
-    if (!cur.isolated && isPidAlive(pid)) {
-      for (const p of collectDescendantPids(pid)) cur.trackedPids.add(p);
-    }
-    if (!isTargetAlive(pid, cur.isolated, cur.trackedPids)) {
-      lingeringGroups.delete(pid);
-      return;
-    }
-    if (Date.now() >= deadline) {
-      if (cur.isolated) {
-        signalProcessGroup(pid, 'SIGKILL');
-      } else {
-        for (const p of collectDescendantPids(pid)) cur.trackedPids.add(p);
-        signalPidList([...cur.trackedPids], 'SIGKILL');
-      }
-      lingeringGroups.delete(pid);
-      return;
-    }
-    // Intentionally ref'd while the process group/tree is still alive so escalation is never dropped.
-    cur.timer = setTimeout(poll, 50);
+  // Non-isolated (`detached: false`) POSIX descendant tree cleanup (#338 items 1-5):
+  // - Async snapshot (`/proc` on Linux, async `ps` elsewhere) avoids event-loop stalls.
+  // - Reconciles `trackedPids` (`pid -> startId`) on every scan so post-snapshot forks by
+  //   reparented grandchildren are caught even after `rootPid` exits.
+  // - Re-verifies every PID's `startId` against a fresh snapshot immediately before SIGKILL
+  //   so a reused PID is never killed.
+  const rec = {
+    pid,
+    isolated: false,
+    stepLabel,
+    trackedPids: initialTrackedPids ? new Map(initialTrackedPids) : new Map(),
+    rootStartId,
+    isRootExited,
+    fromParentSignal,
+    preSpawnPgidBaseline,
+    stepSpawnEpochSec,
+    stepSpawnStartTick,
+    walkUnavailable: false,
+    warnedWalkUnavailable,
+    pendingInit: true,
+    inFlightScan: false,
+    lastScanAt: 0,
+    timer: null,
+    cancelled: false,
   };
-  poll();
+  lingeringGroups.set(pid, rec);
+
+  const deadline = Date.now() + KILL_GRACE_MS;
+
+  const scheduleNextTick = (cur) => {
+    if (cur.cancelled || lingeringGroups.get(pid) !== cur) return;
+    const remaining = deadline - Date.now();
+    const delay = remaining <= 0 ? 0 : Math.min(TREE_POLL_ALIVE_MS, remaining);
+    // Intentionally ref'd while verified targets remain alive so SIGKILL escalation is never dropped.
+    cur.timer = setTimeout(tick, delay);
+  };
+
+  const runAsyncScan = (cur, { initial = false, atDeadline = false } = {}) => {
+    cur.inFlightScan = true;
+    snapshotProcessesAsync().then((res) => {
+      cur.inFlightScan = false;
+      if (initial) cur.pendingInit = false;
+      if (cur.cancelled || lingeringGroups.get(pid) !== cur) return;
+      cur.lastScanAt = Date.now();
+
+      if (!res.snapshot) {
+        cur.walkUnavailable = true;
+        warnWalkUnavailable(cur.stepLabel, res.reason, cur);
+        if (atDeadline || Date.now() >= deadline) {
+          // Never SIGKILL unverified descendants; only signal our unreaped direct child.
+          if (!cur.isRootExited() && isPidAlive(pid)) {
+            signalPidList([pid], 'SIGKILL');
+          }
+          lingeringGroups.delete(pid);
+          return;
+        }
+        if (initial && !cur.isRootExited() && isPidAlive(pid)) {
+          signalPidList([pid], 'SIGTERM');
+        }
+        if (cur.isRootExited() || !isPidAlive(pid)) {
+          lingeringGroups.delete(pid);
+          return;
+        }
+        scheduleNextTick(cur);
+        return;
+      }
+
+      const { verifiedPids, newlyAdded, rootStartId: nextRootStart } = reconcileTrackedTree(
+        cur.trackedPids,
+        res.snapshot,
+        {
+          rootPid: pid,
+          rootExited: cur.isRootExited(),
+          rootStartId: cur.rootStartId,
+          adoptInitOrphansInPgid: cur.fromParentSignal === true,
+          preSpawnPgidBaseline: cur.preSpawnPgidBaseline,
+          stepSpawnEpochSec: cur.stepSpawnEpochSec,
+          stepSpawnStartTick: cur.stepSpawnStartTick,
+        }
+      );
+      cur.rootStartId = nextRootStart;
+
+      if (verifiedPids.length === 0) {
+        lingeringGroups.delete(pid);
+        return;
+      }
+
+      if (atDeadline || Date.now() >= deadline) {
+        // Every PID in `verifiedPids` was just verified against the fresh snapshot above.
+        signalPidList(verifiedPids, 'SIGKILL');
+        lingeringGroups.delete(pid);
+        return;
+      }
+
+      if (initial) {
+        signalPidList(verifiedPids, 'SIGTERM');
+      } else if (newlyAdded.length > 0) {
+        // Immediately SIGTERM descendants forked after the previous snapshot (#338 item 3).
+        signalPidList(newlyAdded, 'SIGTERM');
+      }
+
+      scheduleNextTick(cur);
+    });
+  };
+
+  const tick = () => {
+    const cur = lingeringGroups.get(pid);
+    if (!cur || cur.cancelled) return;
+    cur.timer = null;
+    if (cur.inFlightScan) return;
+
+    const now = Date.now();
+    const atDeadline = now >= deadline;
+
+    if (cur.walkUnavailable) {
+      if (cur.isRootExited() || !isPidAlive(pid)) {
+        lingeringGroups.delete(pid);
+        return;
+      }
+      if (atDeadline) {
+        if (!cur.isRootExited()) signalPidList([pid], 'SIGKILL');
+        lingeringGroups.delete(pid);
+        return;
+      }
+      scheduleNextTick(cur);
+      return;
+    }
+
+    const anyFastAlive = hasAnyAliveTrackedPid(cur);
+    const dueForRescan = now - cur.lastScanAt >= TREE_RESCAN_INTERVAL_MS;
+    if (atDeadline || dueForRescan || !anyFastAlive) {
+      runAsyncScan(cur, { atDeadline });
+      return;
+    }
+
+    scheduleNextTick(cur);
+  };
+
+  runAsyncScan(rec, { initial: true });
 }
 
 function killAllTrackedGroupsNow() {
-  const targets = new Map(); // pid -> { isolated, trackedPids }
+  const fromSignal = shutdownSignal !== null;
+  const targets = new Map(); // pid -> { isolated, trackedPids, rootStartId, rootExited, stepLabel, warnState, fromParentSignal, preSpawnPgidBaseline, stepSpawnEpochSec, stepSpawnStartTick }
   for (const [pid, rec] of lingeringGroups.entries()) {
-    targets.set(pid, { isolated: rec.isolated, trackedPids: new Set(rec.trackedPids) });
+    targets.set(pid, {
+      isolated: rec.isolated,
+      trackedPids: new Map(rec.trackedPids),
+      rootStartId: rec.rootStartId,
+      rootExited: rec.isRootExited(),
+      stepLabel: rec.stepLabel,
+      warnState: rec,
+      fromParentSignal: rec.fromParentSignal === true || fromSignal,
+      preSpawnPgidBaseline: rec.preSpawnPgidBaseline ?? null,
+      stepSpawnEpochSec: rec.stepSpawnEpochSec ?? null,
+      stepSpawnStartTick: rec.stepSpawnStartTick ?? null,
+    });
   }
   for (const entry of activeChildren) {
     if (entry.pid && !targets.has(entry.pid)) {
-      targets.set(entry.pid, { isolated: entry.isolated !== false, trackedPids: null });
+      targets.set(entry.pid, {
+        isolated: entry.isolated !== false,
+        trackedPids: entry.trackedPids ? new Map(entry.trackedPids) : new Map(),
+        rootStartId: entry.getRootStartId?.() ?? null,
+        rootExited: entry.isRootExited?.() ?? false,
+        stepLabel: entry.stepLabel || String(entry.pid),
+        warnState: entry,
+        fromParentSignal: fromSignal,
+        preSpawnPgidBaseline: entry.preSpawnPgidBaseline ?? null,
+        stepSpawnEpochSec: entry.stepSpawnEpochSec ?? null,
+        stepSpawnStartTick: entry.stepSpawnStartTick ?? null,
+      });
     }
   }
   for (const entry of shutdownEntries) {
     if (entry.pid && !targets.has(entry.pid)) {
-      targets.set(entry.pid, { isolated: entry.isolated !== false, trackedPids: null });
+      targets.set(entry.pid, {
+        isolated: entry.isolated !== false,
+        trackedPids: entry.trackedPids ? new Map(entry.trackedPids) : new Map(),
+        rootStartId: entry.getRootStartId?.() ?? null,
+        rootExited: entry.isRootExited?.() ?? false,
+        stepLabel: entry.stepLabel || String(entry.pid),
+        warnState: entry,
+        fromParentSignal: true,
+        preSpawnPgidBaseline: entry.preSpawnPgidBaseline ?? null,
+        stepSpawnEpochSec: entry.stepSpawnEpochSec ?? null,
+        stepSpawnStartTick: entry.stepSpawnStartTick ?? null,
+      });
     }
   }
+  for (const [pid, recent] of recentlyExitedTrees.entries()) {
+    if (recent.timer) clearTimeout(recent.timer);
+    recentlyExitedTrees.delete(pid);
+    if (pid && !targets.has(pid)) {
+      targets.set(pid, {
+        isolated: false,
+        trackedPids: new Map(recent.trackedPids),
+        rootStartId: recent.rootStartId,
+        rootExited: true,
+        stepLabel: recent.stepLabel,
+        warnState: recent,
+        fromParentSignal: true,
+        preSpawnPgidBaseline: recent.preSpawnPgidBaseline ?? null,
+        stepSpawnEpochSec: recent.stepSpawnEpochSec ?? null,
+        stepSpawnStartTick: recent.stepSpawnStartTick ?? null,
+      });
+    }
+  }
+
+  let needsSyncSnapshot = false;
+  if (process.platform !== 'win32') {
+    for (const info of targets.values()) {
+      if (!info.isolated) {
+        needsSyncSnapshot = true;
+        break;
+      }
+    }
+  }
+  // Take one fresh synchronous snapshot shared across all non-isolated targets so every
+  // PID's identity (`startId`) is verified immediately before SIGKILL (#338 item 1).
+  const syncSnap = needsSyncSnapshot ? snapshotProcessesSync() : null;
+
   for (const [pid, info] of targets.entries()) {
     clearLingeringGroup(pid);
     if (process.platform === 'win32') {
@@ -460,13 +1263,26 @@ function killAllTrackedGroupsNow() {
         // ignore
       }
     } else if (info.isolated) {
-      if (isGroupAlive(pid)) {
-        signalProcessGroup(pid, 'SIGKILL');
+      if (isGroupAlive(pid, info.rootExited)) {
+        signalProcessGroup(pid, 'SIGKILL', info.rootExited);
       }
+    } else if (syncSnap?.snapshot) {
+      const { verifiedPids } = reconcileTrackedTree(info.trackedPids, syncSnap.snapshot, {
+        rootPid: pid,
+        rootExited: info.rootExited,
+        rootStartId: info.rootStartId,
+        adoptInitOrphansInPgid: info.fromParentSignal === true,
+        preSpawnPgidBaseline: info.preSpawnPgidBaseline,
+        stepSpawnEpochSec: info.stepSpawnEpochSec,
+        stepSpawnStartTick: info.stepSpawnStartTick,
+      });
+      signalPidList(verifiedPids, 'SIGKILL');
     } else {
-      const pids = new Set(info.trackedPids || []);
-      for (const p of collectDescendantPids(pid)) pids.add(p);
-      signalPidList([...pids], 'SIGKILL');
+      warnWalkUnavailable(info.stepLabel, syncSnap?.reason || 'process snapshot unavailable', info.warnState);
+      // Never SIGKILL unverified descendants; only signal our unreaped direct child.
+      if (!info.rootExited && isPidAlive(pid)) {
+        signalPidList([pid], 'SIGKILL');
+      }
     }
   }
 }
@@ -514,7 +1330,7 @@ function reRaiseSignal(sig) {
 }
 
 function handleParentSignal(sig) {
-  // Second signal during shutdown: skip the 5 s wait, SIGKILL every group, and re-raise immediately.
+  // Second signal during shutdown: skip the 5 s wait, SIGKILL every verified group/tree, and re-raise immediately.
   if (shutdownSignal !== null) {
     killAllTrackedGroupsNow();
     reRaiseSignal(sig);
@@ -525,37 +1341,64 @@ function handleParentSignal(sig) {
   installShutdownRejectionGuard();
   shutdownEntries = [...activeChildren];
 
-  // Mark every active call CANCELLED and SIGTERM every process group.
+  // Mark every active call CANCELLED and start termination on every group/tree.
   for (const entry of shutdownEntries) {
     entry.cancelBySignal(sig);
   }
 
-  // Wait up to 5 s (ref'd) for all groups/trees to terminate, escalate to SIGKILL, then re-raise sig.
+  // Also terminate any non-isolated tree whose direct child died of terminal SIGINT/SIGTERM
+  // just before this handler ran (leaving reparented background grandchildren, #338 item 2, #339).
+  for (const [pid, recent] of [...recentlyExitedTrees.entries()]) {
+    if (recent.timer) clearTimeout(recent.timer);
+    recentlyExitedTrees.delete(pid);
+    if (!lingeringGroups.has(pid)) {
+      beginGroupTermination(pid, {
+        isolated: false,
+        initialTrackedPids: recent.trackedPids,
+        rootStartId: recent.rootStartId,
+        isRootExited: () => true,
+        stepLabel: recent.stepLabel,
+        warnedWalkUnavailable: recent.warnedWalkUnavailable,
+        fromParentSignal: true,
+        preSpawnPgidBaseline: recent.preSpawnPgidBaseline ?? null,
+        stepSpawnEpochSec: recent.stepSpawnEpochSec,
+        stepSpawnStartTick: recent.stepSpawnStartTick,
+      });
+    }
+  }
+
+  // Wait up to 5 s (ref'd) for all groups/trees to terminate, escalate to verified SIGKILL, then re-raise sig.
   const deadline = Date.now() + KILL_GRACE_MS;
   const poll = () => {
     shutdownTimer = null;
     const anyAlive =
+      lingeringGroups.size > 0 ||
       shutdownEntries.some((entry) => {
         const rec = lingeringGroups.get(entry.pid);
-        return isTargetAlive(entry.pid, entry.isolated !== false, rec?.trackedPids);
-      }) ||
-      [...lingeringGroups.entries()].some(([pid, rec]) =>
-        isTargetAlive(pid, rec.isolated, rec.trackedPids)
-      );
+        if (rec) return isLingeringRecordAlive(entry.pid, rec);
+        if (entry.isolated !== false) {
+          return isGroupAlive(entry.pid, entry.isRootExited?.() ?? false);
+        }
+        return !(entry.isRootExited?.() ?? false) && isPidAlive(entry.pid);
+      });
     if (!anyAlive || Date.now() >= deadline) {
       killAllTrackedGroupsNow();
       reRaiseSignal(sig);
       return;
     }
-    shutdownTimer = setTimeout(poll, 25);
+    shutdownTimer = setTimeout(poll, 50);
   };
-  shutdownTimer = setTimeout(poll, 25);
+  shutdownTimer = setTimeout(poll, 50);
 }
 
 const onSigInt = () => handleParentSignal('SIGINT');
 const onSigTerm = () => handleParentSignal('SIGTERM');
 
 function ensureSignalHooks() {
+  if (signalUnhookTimer) {
+    clearTimeout(signalUnhookTimer);
+    signalUnhookTimer = null;
+  }
   if (signalHooksInstalled) return;
   signalHooksInstalled = true;
   process.on('SIGINT', onSigInt);
@@ -563,10 +1406,30 @@ function ensureSignalHooks() {
 }
 
 function removeSignalHooks() {
+  if (signalUnhookTimer) {
+    clearTimeout(signalUnhookTimer);
+    signalUnhookTimer = null;
+  }
   if (!signalHooksInstalled) return;
   signalHooksInstalled = false;
   process.off('SIGINT', onSigInt);
   process.off('SIGTERM', onSigTerm);
+}
+
+function scheduleRemoveSignalHooksIfIdle(delayMs = 0) {
+  if (activeChildren.size > 0 || shutdownSignal !== null) return;
+  if (delayMs <= 0) {
+    removeSignalHooks();
+    return;
+  }
+  if (signalUnhookTimer) clearTimeout(signalUnhookTimer);
+  signalUnhookTimer = setTimeout(() => {
+    signalUnhookTimer = null;
+    if (activeChildren.size === 0 && shutdownSignal === null) {
+      removeSignalHooks();
+    }
+  }, delayMs);
+  signalUnhookTimer.unref?.();
 }
 
 function appendStderrTail(tail, chunk) {
@@ -921,7 +1784,11 @@ export async function callBin({
       if (terminating) return;
       terminating = true;
       if (pid) {
-        beginGroupTermination(pid);
+        beginGroupTermination(pid, {
+          isolated: true,
+          isRootExited: () => exited,
+          stepLabel,
+        });
       }
     };
 
@@ -937,6 +1804,9 @@ export async function callBin({
 
     const activeEntry = {
       pid,
+      isolated: true,
+      stepLabel,
+      isRootExited: () => exited,
       terminate: terminateGroup,
       cancelBySignal: () => {
         if (signalCancelled) return;
@@ -971,10 +1841,8 @@ export async function callBin({
         signal.removeEventListener('abort', onAbort);
       }
       activeChildren.delete(activeEntry);
-      if (activeChildren.size === 0 && shutdownSignal === null) {
-        removeSignalHooks();
-      }
-      if (pid && lingeringGroups.has(pid) && !isGroupAlive(pid)) {
+      scheduleRemoveSignalHooksIfIdle(0);
+      if (pid && lingeringGroups.has(pid) && !isGroupAlive(pid, exited)) {
         clearLingeringGroup(pid);
       }
     };
@@ -1301,7 +2169,37 @@ export async function runPipeline({
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
   };
 
+  // For non-isolated POSIX `pipeline:` steps in an interactive terminal ONLY (`hasControllingTty()`),
+  // take a fresh pre-spawn pgid baseline (`pid -> startId` for every process in the flow's own pgid,
+  // with any ppid) so parent-signal pgid adoption never touches earlier-step jobs or shell-pipeline
+  // siblings started in the same wall-clock second (#339 #470, #473).
+  // Without a controlling TTY (servers, CI, non-interactive loops), skip both the baseline and pgid
+  // adoption completely (zero added per-step latency). If the baseline fails, pgid adoption stays disabled.
+  let preSpawnPgidBaseline = null;
+  if (!isolated && process.platform !== 'win32' && hasControllingTty()) {
+    const baseRes = await snapshotPreSpawnBaselineAsync();
+    if (signal?.aborted) {
+      throw makeFlowError(`Pipeline '${binary}' cancelled`, { name: 'PipelineError', code: 'CANCELLED' });
+    }
+    if (shutdownSignal !== null) {
+      return new Promise(() => {});
+    }
+    if (baseRes.snapshot) {
+      const selfPgid = baseRes.snapshot.byPid.get(process.pid)?.pgid ?? null;
+      if (selfPgid && selfPgid > 1) {
+        preSpawnPgidBaseline = new Map();
+        for (const info of baseRes.snapshot.byPid.values()) {
+          if (info.pgid === selfPgid && !info.zombie) {
+            preSpawnPgidBaseline.set(info.pid, info.startId);
+          }
+        }
+      }
+    }
+  }
+
   return new Promise((resolve, reject) => {
+    const stepSpawnEpochSec = Math.floor(Date.now() / 1000);
+    const stepSpawnStartTick = !isolated ? readLinuxUptimeTicksSync(mods.fs) : null;
     let proc;
     try {
       proc = mods.spawn(resolvedBinary, strArgs, spawnOpts);
@@ -1332,11 +2230,29 @@ export async function runPipeline({
     let stderrTail = Buffer.alloc(0);
     const stderrForwarder = forwardStderr ? createStderrForwarder(stepLabel) : null;
 
-    const terminateTarget = () => {
+    // Shared live async descendant tracking for non-isolated POSIX steps (#338 item 2, #339 review item 3):
+    // one shared snapshot per tick across all active steps with exponential back-off (250 ms -> 3.5 s).
+    const liveTrackedPids = new Map();
+    // On Linux, reading the single `/proc/<pid>/stat` file (~0.02 ms) gives exact kernel `starttime` immediately.
+    let rootStartId = !isolated ? readLinuxStartIdForPidSync(mods.fs, pid) : null;
+
+    const terminateTarget = ({ fromParentSignal = false } = {}) => {
       if (terminating) return;
       terminating = true;
+      unregisterLiveTrackedEntry(activeEntry);
       if (pid) {
-        beginGroupTermination(pid, { isolated });
+        beginGroupTermination(pid, {
+          isolated,
+          initialTrackedPids: liveTrackedPids,
+          rootStartId,
+          isRootExited: () => exited,
+          stepLabel,
+          warnedWalkUnavailable: activeEntry.warnedWalkUnavailable,
+          fromParentSignal,
+          preSpawnPgidBaseline,
+          stepSpawnEpochSec,
+          stepSpawnStartTick,
+        });
       }
     };
 
@@ -1346,13 +2262,22 @@ export async function runPipeline({
       try { proc.stdin?.destroy(); } catch {}
       try { proc.stdout?.destroy(); } catch {}
       try { proc.stderr?.destroy(); } catch {}
-      terminateTarget();
+      terminateTarget({ fromParentSignal: false });
       if (exited) finish();
     };
 
     const activeEntry = {
       pid,
       isolated,
+      stepLabel,
+      trackedPids: liveTrackedPids,
+      preSpawnPgidBaseline,
+      stepSpawnEpochSec,
+      stepSpawnStartTick,
+      warnedWalkUnavailable: false,
+      getRootStartId: () => rootStartId,
+      setRootStartId: (id) => { rootStartId = id; },
+      isRootExited: () => exited,
       terminate: terminateTarget,
       cancelBySignal: () => {
         if (signalCancelled) return;
@@ -1360,7 +2285,7 @@ export async function runPipeline({
         try { proc.stdin?.destroy(); } catch {}
         try { proc.stdout?.destroy(); } catch {}
         try { proc.stderr?.destroy(); } catch {}
-        terminateTarget();
+        terminateTarget({ fromParentSignal: true });
         if (exited) finish();
       },
     };
@@ -1368,9 +2293,11 @@ export async function runPipeline({
       ensureExitHook();
       activeChildren.add(activeEntry);
       ensureSignalHooks();
+      registerLiveTrackedEntry(activeEntry);
     }
 
     const cleanup = () => {
+      unregisterLiveTrackedEntry(activeEntry);
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
@@ -1387,11 +2314,41 @@ export async function runPipeline({
         signal.removeEventListener('abort', onAbort);
       }
       activeChildren.delete(activeEntry);
-      if (activeChildren.size === 0 && shutdownSignal === null) {
-        removeSignalHooks();
+      // If a non-isolated child died from SIGINT/SIGTERM (terminal/killpg Ctrl+C where the child's
+      // exit event arrived just before our own SIGINT handler), briefly retain the entry so
+      // handleParentSignal still cleans up tracked descendants and init-reparented pgid orphans (#338, #339).
+      const holdRecentForCtrlC =
+        !isolated &&
+        process.platform !== 'win32' &&
+        pid &&
+        (exitSignal === 'SIGINT' || exitSignal === 'SIGTERM') &&
+        !terminating &&
+        shutdownSignal === null;
+      if (holdRecentForCtrlC) {
+        const descendants = new Map(liveTrackedPids);
+        descendants.delete(pid);
+        const prev = recentlyExitedTrees.get(pid);
+        if (prev?.timer) clearTimeout(prev.timer);
+        const holdTimer = setTimeout(() => {
+          recentlyExitedTrees.delete(pid);
+        }, RECENT_EXIT_HOLD_MS);
+        holdTimer.unref?.();
+        recentlyExitedTrees.set(pid, {
+          trackedPids: descendants,
+          rootStartId,
+          preSpawnPgidBaseline,
+          stepSpawnEpochSec,
+          stepSpawnStartTick,
+          stepLabel,
+          warnedWalkUnavailable: activeEntry.warnedWalkUnavailable,
+          timer: holdTimer,
+        });
+        scheduleRemoveSignalHooksIfIdle(SIGNAL_UNHOOK_DELAY_MS);
+      } else {
+        scheduleRemoveSignalHooksIfIdle(0);
       }
       const rec = pid ? lingeringGroups.get(pid) : null;
-      if (rec && !isTargetAlive(pid, rec.isolated, rec.trackedPids)) {
+      if (rec && !isLingeringRecordAlive(pid, rec)) {
         clearLingeringGroup(pid);
       }
     };
@@ -1587,6 +2544,11 @@ export async function runPipeline({
       exited = true;
       exitCode = code;
       exitSignal = sig;
+      // Direct child is now reaped; immediately drop its PID from tracked maps so a reused PID is never signaled.
+      if (pid) {
+        liveTrackedPids.delete(pid);
+        lingeringGroups.get(pid)?.trackedPids?.delete(pid);
+      }
       maybeFinishAfterExit();
     });
 
@@ -1596,3 +2558,11 @@ export async function runPipeline({
     writeStdinWithBackpressure(proc.stdin, inputBuf, () => settled || Boolean(abortError));
   });
 }
+
+// Internal pure helpers exposed for unit-testing PID-identity verification and snapshot parsers (#338, #339).
+export const __processTreeInternals = {
+  parseProcStat,
+  parsePsOutput,
+  reconcileTrackedTree,
+  getPreSpawnBaselineCount: () => preSpawnBaselineCount,
+};

@@ -81,7 +81,8 @@ jobs:
 
   unit-call-bin-windows:
     # Windows verification of `call: bin:` lookup (<name>/.exe/.cmd), .cmd invocation,
-    # Python direct spawn (bypassing cmd.exe), and taskkill /T /F on timeout (#317 decision 3).
+    # Python direct spawn (bypassing cmd.exe), `pipeline:` block behavior, and taskkill /T /F
+    # on timeout/cancellation (#317 decision 3, #338 item 6).
     name: call-bin (windows)
     needs: plan
     if: needs.plan.outputs.run_fast == 'true'
@@ -93,8 +94,8 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --ignore-scripts
-      - name: Run call-bin tests on Windows
-        run: bun test test/call-bin.test.js
+      - name: Run call-bin and pipeline tests on Windows
+        run: bun test test/call-bin.test.js test/pipeline-block.test.js
 
   matrix-doc:
     name: matrix doc check
