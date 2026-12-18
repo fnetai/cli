@@ -335,6 +335,8 @@ export function computePythonCliMeta(doc = {}, { resolvedOutputSchema = undefine
     mcpWsEndpointEnabled,
     httpServerEnabled,
     anyServerEnabled,
+    anyExtraMode: Boolean(pipelineEnabled || anyServerEnabled),
+    needsSchemaValidator: Boolean(validateInput || mcpNeedsValidation),
     httpPath,
     cliServes,
     cliPort,

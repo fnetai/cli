@@ -7,7 +7,7 @@ use std::io::{self, BufRead, Read, Write};
 const NAME: &str = {{ (atom.doc.name or atom.doc.features.rust.crateName) | dump | safe }};
 const VERSION: &str = {{ atom.doc.features.rust.version | dump | safe }};
 const DESCRIPTION: &str = {{ atom.doc.features.rust.description | dump | safe }};
-{%- if atom.doc.features.rust.validateInput or (atom.doc.features.rust.mcpEnabled and (atom.doc.features.rust.mcpToolHasInputSchema or atom.doc.features.rust.mcpToolOutputSchemaJson or atom.doc.features.rust.mcpFlowTools)) %}
+{%- if rust.needsSchemaValidator %}
 {%- if atom.doc.features.rust.validateInput %}
 const INPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.inputSchemaJson | dump | safe }};
 
@@ -463,22 +463,15 @@ fn print_help() {
 {% endfor %}    println!();
 {%- endif %}
     println!("Options:");
-{%- set avail_modes = ['default'] -%}
-{%- if atom.doc.features.rust.httpEnabled %}{% set avail_modes = (avail_modes.push('http'), avail_modes) %}{% endif -%}
-{%- set avail_modes = (avail_modes.push('pipeline'), avail_modes) -%}
-{%- if atom.doc.features.rust.webhookEnabled %}{% set avail_modes = (avail_modes.push('webhook'), avail_modes) %}{% endif -%}
-{%- if atom.doc.features.rust.websocketEnabled %}{% set avail_modes = (avail_modes.push('websocket'), avail_modes) %}{% endif -%}
-{%- if atom.doc.features.rust.mcpEnabled %}{% set avail_modes = (avail_modes.push('mcp'), avail_modes) %}{% endif -%}
-{%- set avail_modes = (avail_modes.push('call'), avail_modes) -%}
-{%- if avail_modes.length == 2 %}
+{%- if rust.availableModes.length == 2 %}
     println!("  --cli-mode <mode>           Execution mode: default (default) or pipeline");
 {%- else %}
-    println!("  --cli-mode <mode>           Execution mode: default (default), {% for m in avail_modes %}{% if m != 'default' %}{% if loop.last %}or {{ m }}{% else %}{{ m }}, {% endif %}{% endif %}{% endfor %}");
+    println!("  --cli-mode <mode>           Execution mode: default (default), {% for m in rust.availableModes %}{% if m != 'default' %}{% if loop.last %}or {{ m }}{% else %}{{ m }}, {% endif %}{% endif %}{% endfor %}");
 {%- endif %}
 {%- if atom.doc.features.rust.httpEnabled and not atom.doc.features.rust.webhookEnabled and not atom.doc.features.rust.websocketEnabled and not atom.doc.features.rust.mcpEnabled %}
     println!("  --cli-port <port>           HTTP server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
     println!("  --cli-host <host>           HTTP server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
-{%- elif atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
+{%- elif rust.anyServerEnabled %}
     println!("  --cli-port <port>           Server port (default: {{ atom.doc.features.rust.cliPort or 3000 }})");
     println!("  --cli-host <host>           Server bind host (default: {{ atom.doc.features.rust.cliHost or 'all interfaces' }})");
 {%- endif %}
@@ -700,7 +693,7 @@ struct CliOptions {
     cli_mode: String,
     pipeline_mode: String,
     pipeline_format: String,
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
+{%- if rust.anyServerEnabled %}
     cli_port: u16,
     cli_host: Option<String>,
 {%- endif %}
@@ -727,7 +720,7 @@ struct CliOptions {
 
 const HTTP_PATH: &str = {{ atom.doc.features.rust.httpPath | dump | safe }};
 {%- endif %}
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
+{%- if rust.anyServerEnabled %}
 
 fn extract_raw_opt(
     raw_map: &Map<String, Value>,
@@ -756,7 +749,7 @@ fn extract_raw_opt(
     Ok(None)
 }
 {%- endif %}
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
+{%- if rust.anyServerEnabled %}
 
 fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<String>), String> {
     let cli_port_opt = extract_raw_opt(raw_map, "cli-port", "cli_port")?;
@@ -923,7 +916,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             i += 1;
             continue;
         }
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
+{%- if rust.anyServerEnabled %}
         if arg == "--cli_mode" {
             i += 1;
             if i >= args.len() {
@@ -1063,14 +1056,9 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         false
     };
 {%- endif %}
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
-{%- set srv_conds = [] -%}
-{%- if atom.doc.features.rust.httpEnabled %}{% set srv_conds = (srv_conds.push('cli_mode == "http"'), srv_conds) %}{% endif -%}
-{%- if atom.doc.features.rust.webhookEnabled %}{% set srv_conds = (srv_conds.push('cli_mode == "webhook"'), srv_conds) %}{% endif -%}
-{%- if atom.doc.features.rust.websocketEnabled %}{% set srv_conds = (srv_conds.push('cli_mode == "websocket"'), srv_conds) %}{% endif -%}
-{%- if atom.doc.features.rust.mcpEnabled %}{% set srv_conds = (srv_conds.push('cli_mode == "mcp" && mcp_transport == "http"'), srv_conds) %}{% endif %}
+{%- if rust.anyServerEnabled %}
 
-    let (cli_port, cli_host) = if {{ srv_conds | join(' || ') | safe }} {
+    let (cli_port, cli_host) = if {{ rust.serverModes | join(' || ') | safe }} {
         extract_http_bind_opts(&raw_flag_map)?
     } else {
         (3000u16, None)
@@ -1104,7 +1092,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         cli_mode,
         pipeline_mode,
         pipeline_format,
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
+{%- if rust.anyServerEnabled %}
         cli_port,
         cli_host,
 {%- endif %}
@@ -1190,7 +1178,7 @@ fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &s
         },
     }
 }
-{%- if atom.doc.features.rust.httpServerEnabled or atom.doc.features.rust.websocketEnabled or atom.doc.features.rust.mcpEnabled %}
+{%- if rust.anyServerEnabled %}
 
 fn write_server_stderr_line(s: &str) {
     let mut err = io::stderr().lock();
@@ -2950,11 +2938,7 @@ const MCP_TOOL_TITLE: &str = {{ atom.doc.features.rust.mcpToolTitleLiteral | saf
 const MCP_TOOL_DESCRIPTION: &str = {{ atom.doc.features.rust.mcpToolDescriptionLiteral | safe }};
 const MCP_TOOL_INPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.mcpToolInputSchemaJson | dump | safe }};
 {%- endif %}
-{%- set mcp_has_input_resource = false -%}
-{%- if atom.doc.features.mcp_project_resources -%}
-{%- for r in atom.doc.features.mcp_project_resources %}{% if r.kind === 'input' %}{% set mcp_has_input_resource = true %}{% endif %}{% endfor -%}
-{%- endif -%}
-{%- if mcp_has_input_resource %}
+{%- if rust.mcpHasInputResource %}
 const MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON: &str = {{ atom.doc.features.rust.mcpToolInputSchemaPrettyJson | dump | safe }};
 {%- endif %}
 {%- if not atom.doc.features.rust.mcpFlowTools %}
@@ -3135,7 +3119,7 @@ fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
     let std_file = unsafe { std::fs::File::from_raw_fd(saved_fd) };
     Ok(tokio::fs::File::from_std(std_file))
 }
-{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+{%- if rust.mcpHasProjectResources %}
 
 struct McpProjectResource {
     name: &'static str,
@@ -3241,7 +3225,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
         let caps = rmcp::model::ServerCapabilities::builder()
             .enable_tools()
             .enable_tool_list_changed()
-{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+{%- if rust.mcpHasProjectResources %}
             .enable_resources()
             .enable_resources_list_changed()
 {%- endif %}
@@ -3409,7 +3393,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
         }
     }
-{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+{%- if rust.mcpHasProjectResources %}
 
     fn list_resources(
         &self,
@@ -3466,7 +3450,7 @@ impl FlownetMcpServer {
         let input_schema_map: rmcp::model::JsonObject =
             serde_json::from_str(MCP_TOOL_INPUT_SCHEMA_JSON)
                 .map_err(|e| format!("Invalid input schema: {e}"))?;
-        let{% if atom.doc.features.rust.mcpToolTitleLiteral or atom.doc.features.rust.mcpToolOutputSchemaJson or atom.doc.features.rust.mcpToolAnnotationsJson %} mut{% endif %} tool = rmcp::model::Tool::new(
+        let{% if rust.mcpToolHasMeta %} mut{% endif %} tool = rmcp::model::Tool::new(
             MCP_TOOL_NAME,
             MCP_TOOL_DESCRIPTION,
             std::sync::Arc::new(input_schema_map),
@@ -3511,7 +3495,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
         let caps = rmcp::model::ServerCapabilities::builder()
             .enable_tools()
             .enable_tool_list_changed()
-{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+{%- if rust.mcpHasProjectResources %}
             .enable_resources()
             .enable_resources_list_changed()
 {%- endif %}
@@ -3563,7 +3547,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
 {%- endif %}
 
-{% if atom.doc.features.rust.isAsync %}{%- if atom.doc.features.rust.isFlow and atom.doc.features.rust.flowNeedsProcess %}            let cancel = {{ atom.doc.features.rust.libIdent }}::core::flow_engine::CancelToken::new();
+{% if atom.doc.features.rust.isAsync %}{%- if atom.doc.features.rust.flowNeedsProcess %}            let cancel = {{ atom.doc.features.rust.libIdent }}::core::flow_engine::CancelToken::new();
             let cancel_for_task = cancel.clone();
             let mut handle = tokio::spawn(async move {
                 match {{ atom.doc.features.rust.libIdent }}::call_checked_with_cancel(input, cancel_for_task).await {
@@ -3712,7 +3696,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
         }
     }
-{%- if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
+{%- if rust.mcpHasProjectResources %}
 
     fn list_resources(
         &self,
@@ -4274,7 +4258,7 @@ async fn run_mcp_stdio_server() {
     }
     stdin_handle.abort();
     let _ = stdout_mux_handle.await;
-{%- if atom.doc.features.rust.isFlow and atom.doc.features.rust.flowNeedsProcess %}
+{%- if atom.doc.features.rust.flowNeedsProcess %}
     {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
 {%- endif %}
     if exit_code != 0 {
@@ -5706,7 +5690,7 @@ async fn main() {
 {%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
-            eprintln!("Available modes: {{ avail_modes | join(', ') }}");
+            eprintln!("Available modes: {{ rust.availableModes | join(', ') }}");
             std::process::exit(1);
         }
     }
@@ -5927,7 +5911,7 @@ fn main() {
 {%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
-            eprintln!("Available modes: {{ avail_modes | join(', ') }}");
+            eprintln!("Available modes: {{ rust.availableModes | join(', ') }}");
             std::process::exit(1);
         }
     }

@@ -17,7 +17,8 @@
 {%- set _mcpResources = atom.doc.features.mcp_project_resources or [] -%}
 {%- set _httpServerEnabled = _pyCli.httpServerEnabled === true -%}
 {%- set _anyServerEnabled = _pyCli.anyServerEnabled === true -%}
-{%- set _anyExtraMode = _pipelineEnabled or _anyServerEnabled or _mcpEnabled -%}
+{%- set _anyExtraMode = _pyCli.anyExtraMode === true -%}
+{%- set _needsSchemaValidator = _pyCli.needsSchemaValidator === true -%}
 {%- set _availableModes = _pyCli.availableModes or ['default'] -%}
 {%- set _schemaFields = _pyCli.inputSchemaFields or [] -%}
 {%- set _helpLines = _pyCli.inputSchemaHelpLines or [] -%}
@@ -207,7 +208,7 @@ import hashlib
 import hmac
 {%- endif %}
 import inspect
-{%- if _validateInput or _mcpNeedsValidation %}
+{%- if _needsSchemaValidator %}
 import ipaddress
 {%- endif %}
 import json
@@ -257,7 +258,7 @@ _STRICT_NUM_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]
 _TYPED_INT_RE = re.compile(r"^[+-]?[0-9]+$", re.ASCII)
 _TYPED_NUM_RE = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$", re.ASCII)
 {%- endif %}
-{%- if _validateInput or _mcpNeedsValidation %}
+{%- if _needsSchemaValidator %}
 {%- if _validateInput %}
 INPUT_SCHEMA_JSON = {{ _pyCli.inputSchemaJson | dump | safe }}
 {%- endif %}

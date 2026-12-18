@@ -393,3 +393,54 @@ export default async function initFeaturesRust(apiContext) {
     ...(anyServerEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
   };
 }
+
+/**
+ * Builds the Nunjucks render context `{ atom, rust, ...extra }` for Rust templates without
+ * mutating `atom.doc.features.rust` (so `.workspace/fnode.yml` / `.workspace/fnet.yml` stay
+ * byte-identical). Computes derived template view flags once in JS instead of repeating
+ * compound expressions or `set`+`push` blocks inside templates.
+ */
+export function buildRustTemplateContext(atom, extra = {}) {
+  const base = atom?.doc?.features?.rust || {};
+  const projectResources = Array.isArray(atom?.doc?.features?.mcp_project_resources)
+    ? atom.doc.features.mcp_project_resources
+    : [];
+  const anyServerEnabled = Boolean(
+    base.httpServerEnabled || base.websocketEnabled || base.mcpEnabled
+  );
+  const availableModes = ['default'];
+  if (base.httpEnabled) availableModes.push('http');
+  availableModes.push('pipeline');
+  if (base.webhookEnabled) availableModes.push('webhook');
+  if (base.websocketEnabled) availableModes.push('websocket');
+  if (base.mcpEnabled) availableModes.push('mcp');
+  availableModes.push('call');
+
+  const serverModes = [];
+  if (base.httpEnabled) serverModes.push('cli_mode == "http"');
+  if (base.webhookEnabled) serverModes.push('cli_mode == "webhook"');
+  if (base.websocketEnabled) serverModes.push('cli_mode == "websocket"');
+  if (base.mcpEnabled) serverModes.push('cli_mode == "mcp" && mcp_transport == "http"');
+
+  const needsSchemaValidator = Boolean(
+    base.validateInput ||
+    (base.mcpEnabled && (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools))
+  );
+  const mcpHasProjectResources = projectResources.length > 0;
+  const mcpHasInputResource = mcpHasProjectResources && projectResources.some((r) => r.kind === 'input');
+  const mcpToolHasMeta = Boolean(
+    base.mcpToolTitleLiteral || base.mcpToolOutputSchemaJson || base.mcpToolAnnotationsJson
+  );
+
+  const rust = {
+    ...base,
+    anyServerEnabled,
+    availableModes,
+    serverModes,
+    needsSchemaValidator,
+    mcpHasProjectResources,
+    mcpHasInputResource,
+    mcpToolHasMeta,
+  };
+  return { atom, rust, ...extra };
+}
