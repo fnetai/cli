@@ -1066,6 +1066,59 @@ function computeBoundaryWaypoints(fromBounds, toBounds) {
   ];
 }
 
+function computeHostNormalWaypoints(hostBounds, toBounds, hostBoundaries, boundsById) {
+  const hbCenter = hostBounds.x + hostBounds.width / 2;
+  const sy = hostBounds.y + hostBounds.height;
+  if (!toBounds) {
+    return [{ x: hbCenter, y: sy }, { x: hbCenter, y: sy + 40 }];
+  }
+  const txCenter = toBounds.x + toBounds.width / 2;
+  const tyTop = toBounds.y;
+  const tyBottom = toBounds.y + toBounds.height;
+
+  // Target directly below host center (e.g. receive: until: -> next task or EndEvent):
+  // straight vertical center-to-center edge.
+  if (tyTop >= sy && Math.abs(txCenter - hbCenter) <= 1) {
+    return [
+      { x: hbCenter, y: sy },
+      { x: hbCenter, y: tyTop },
+    ];
+  }
+
+  // Exit on the opposite quarter of the host's bottom edge from a single attached boundary
+  // so the normal flow never passes behind or crosses the boundary event.
+  let sx = hbCenter;
+  if (hostBoundaries?.length === 1) {
+    const bb = boundsById.get(hostBoundaries[0].id);
+    if (bb) {
+      const bCx = bb.x + bb.width / 2;
+      if (txCenter < hbCenter - 1 && bCx >= hbCenter) {
+        sx = Math.round(hostBounds.x + hostBounds.width * 0.25);
+      } else if (txCenter > hbCenter + 1 && bCx <= hbCenter) {
+        sx = Math.round(hostBounds.x + hostBounds.width * 0.75);
+      }
+    }
+  }
+
+  if (tyTop >= sy) {
+    const midY = Math.round((sy + tyTop) / 2);
+    return [
+      { x: sx, y: sy },
+      { x: sx, y: midY },
+      { x: txCenter, y: midY },
+      { x: txCenter, y: tyTop },
+    ];
+  }
+
+  const dropY = Math.max(sy, tyBottom) + 32;
+  return [
+    { x: sx, y: sy },
+    { x: sx, y: dropY },
+    { x: txCenter, y: dropY },
+    { x: txCenter, y: tyBottom },
+  ];
+}
+
 function createDiagram(context) {
   const { targetNode, targetFlowElementsContainer, targetPlaneElement, moddle, elementIndex, nodeIndex } = context;
 
@@ -1192,6 +1245,18 @@ function createDiagram(context) {
 
   targetFlowElementsContainer.$nodes.forEach((node) => {
     const b = boundsById.get(node.id);
+    const label = moddle.create('bpmndi:BPMNLabel');
+    if (boundaryIdSet.has(node.id) && node.name) {
+      const hb = boundsById.get(node.attachedToRef?.id);
+      const labelW = Math.max(24, String(node.name).length * 7);
+      const labelH = 14;
+      label.bounds = moddle.create('dc:Bounds', {
+        x: b.x + b.width + 4,
+        y: hb ? hb.y + hb.height + 4 : b.y + Math.round((b.height - labelH) / 2),
+        width: labelW,
+        height: labelH,
+      });
+    }
     const shape = moddle.create("bpmndi:BPMNShape", {
       id: `shape.${node.id}`,
       bpmnElement: node,
@@ -1201,7 +1266,7 @@ function createDiagram(context) {
         width: b.width,
         height: b.height
       }),
-      label: moddle.create('bpmndi:BPMNLabel')
+      label
     });
 
     if (node.$node.bpmn.fill) shape.set('bioc:fill', node.$node.bpmn.fill);
@@ -1220,6 +1285,16 @@ function createDiagram(context) {
 
     if (boundaryIdSet.has(edge.from.id)) {
       const points = computeBoundaryWaypoints(boundsById.get(edge.from.id), boundsById.get(edge.to.id));
+      points.forEach((point) => {
+        shape.get('waypoint').push(moddle.create("dc:Point", { x: point.x, y: point.y }));
+      });
+    } else if (boundariesByHost.has(edge.from.id)) {
+      const points = computeHostNormalWaypoints(
+        boundsById.get(edge.from.id),
+        boundsById.get(edge.to.id),
+        boundariesByHost.get(edge.from.id),
+        boundsById
+      );
       points.forEach((point) => {
         shape.get('waypoint').push(moddle.create("dc:Point", { x: point.x, y: point.y }));
       });

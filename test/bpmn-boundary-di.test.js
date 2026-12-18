@@ -87,6 +87,31 @@ async function inspectBpmnDiagrams(xml) {
       expect(cx).toBeGreaterThanOrEqual(hb.x);
       expect(cx).toBeLessThanOrEqual(hb.x + hb.width);
 
+      // Named boundary events (e.g. "until") get explicit label bounds to the right of the circle
+      // and below the host bottom edge so the outgoing edge does not run through the label.
+      if (s.bpmnElement.name) {
+        const lb = s.label?.bounds;
+        expect(lb).toBeDefined();
+        expect(lb.x).toBeGreaterThan(b.x + b.width);
+        expect(lb.y).toBeGreaterThan(hb.y + hb.height);
+        expect(lb.width).toBeGreaterThan(0);
+        expect(lb.height).toBeGreaterThan(0);
+      } else {
+        expect(s.label?.bounds).toBeUndefined();
+      }
+
+      // Normal outgoing edges from the boundary host must also be strictly orthogonal.
+      const hostNormalEdges = edges.filter((e) => e.bpmnElement?.sourceRef?.id === host.id);
+      for (const edge of hostNormalEdges) {
+        const pts = edge.waypoint || [];
+        expect(pts.length).toBeGreaterThanOrEqual(2);
+        for (let k = 1; k < pts.length; k += 1) {
+          const dx = Math.abs(pts[k].x - pts[k - 1].x);
+          const dy = Math.abs(pts[k].y - pts[k - 1].y);
+          expect(dx < 0.5 || dy < 0.5).toBe(true);
+        }
+      }
+
       const outgoingEdges = edges.filter((e) => e.bpmnElement?.sourceRef?.id === s.bpmnElement.id);
       expect(outgoingEdges.length).toBeGreaterThan(0);
 
