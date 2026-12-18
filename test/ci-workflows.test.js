@@ -416,7 +416,7 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
     const fastPlan = computePlan({ eventName: 'pull_request', changedPaths: ['src/a.js'], prBaseSha: 'aaa' });
     const fastRes = evaluateCiNeeds(makeNeeds(fastPlan), { eventName: 'pull_request' });
     expect(fastRes.ok).toBe(true);
-    expect(fastRes.compareSummaries.length).toBe(2);
+    expect(fastRes.compareSummaries.length).toBe(FAST_COMPARE_LEGS.length);
 
     // Code PR with a cancelled or unexpectedly skipped fast leg -> FAIL
     expect(evaluateCiNeeds(makeNeeds(fastPlan, { unit: { result: 'cancelled' } }), { eventName: 'pull_request' }).ok).toBe(false);

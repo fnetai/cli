@@ -1,0 +1,19 @@
+main:
+  params:
+    - name: Flownet
+  steps:
+    - greet:
+        call: src:rust-helper
+        args:
+          name: v::name
+        result: greeting
+    - shout_it:
+        import: src:rust-helper
+        call: shout
+        args:
+          - v::name
+        result: shouted
+    - done:
+        return:
+          greeting: v::greeting
+          shouted: v::shouted

@@ -1,0 +1,61 @@
+main:
+  params:
+    - score: 75
+  steps:
+    - setup:
+        assign:
+          - total: 0
+          - attempts: 0
+    - loop_sum:
+        for:
+          in: [1, 2, 3]
+          as: n
+          steps:
+            - add:
+                assign:
+                  - total: 'e::serde_json::json!(v::total.as_i64().unwrap_or(0) + for::n.as_i64().unwrap_or(0))'
+    - grade_switch:
+        switch:
+          - condition: 'e::v::score.as_i64().unwrap_or(0) >= 90'
+            assign:
+              - grade: A
+          - condition: 'e::v::score.as_i64().unwrap_or(0) >= 70'
+            assign:
+              - grade: B
+          - default:
+              assign:
+                - grade: C
+    - nested_group:
+        steps:
+          - pause_brief:
+              sleep: 5
+              assign:
+                - grouped: true
+    - flaky_retry:
+        retry:
+          attempts: 2
+          delay: 5
+          backoff: fixed
+        steps:
+          - bump:
+              assign:
+                - attempts: 'e::serde_json::json!(v::attempts.as_i64().unwrap_or(0) + 1)'
+          - fail_once:
+              if::e::v::attempts.as_i64().unwrap_or(0) < 2:
+                raise: try again
+    - run_pipe:
+        pipeline: echo
+        args: ["pipe-only"]
+        format: text
+        result: piped
+    - run_shell:
+        shell: "capture::out::echo shell-only"
+        result: sh
+    - done:
+        return:
+          total: v::total
+          grade: v::grade
+          grouped: v::grouped
+          attempts: v::attempts
+          piped: v::piped
+          sh: v::sh

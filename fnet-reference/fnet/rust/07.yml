@@ -1,0 +1,30 @@
+main:
+  steps:
+    - done:
+        return:
+          ok: true
+
+greet:
+  tool:
+    name: greet
+    title: Greet User
+    description: Greet someone by name
+    annotations:
+      readOnlyHint: true
+  params:
+    - who: world
+  steps:
+    - done:
+        return:
+          message: 'e::serde_json::json!(format!("Hi, {}!", v::who.as_str().unwrap_or("world")))'
+
+echo-tag:
+  tool:
+    name: echo_tag
+    description: Echo a tag value
+  params:
+    - tag: v1
+  steps:
+    - done:
+        return:
+          tag: v::tag

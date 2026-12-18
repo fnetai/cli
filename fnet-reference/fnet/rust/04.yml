@@ -1,0 +1,29 @@
+main:
+  params:
+    - amount: 100
+  steps:
+    - calc_tax:
+        call: bin:ref-tax-rust
+        args:
+          amount: v::amount
+        timeout: 5s
+        maxBytes: 65536
+        result: tax
+    - run_pipe:
+        pipeline: echo
+        args: ["hello-pipe"]
+        format: text
+        timeout: 5s
+        result: piped
+    - run_shell:
+        shell:
+          wdir: "."
+          onError: throw
+          commands:
+            - "capture::ver::echo shell-ok"
+        result: sh
+    - done:
+        return:
+          tax: v::tax
+          piped: v::piped
+          sh: v::sh

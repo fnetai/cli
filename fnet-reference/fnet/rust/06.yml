@@ -1,0 +1,9 @@
+main:
+  params:
+    - who: world
+    - count: 1
+  steps:
+    - done:
+        return:
+          greeting: 'e::serde_json::json!(format!("Hello, {}!", v::who.as_str().unwrap_or("world")))'
+          count: v::count

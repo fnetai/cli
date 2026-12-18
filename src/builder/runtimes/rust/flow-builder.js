@@ -2,13 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import yaml from 'yaml';
-import nunjucks from 'nunjucks';
 import fnetListFiles from '@fnet/list-files';
 
 import chalk from '../../../utils/color.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { getProjectFileName } from '../../../utils/project-file.js';
-import { renderTemplate } from '../../common/render-template.js';
+import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -374,8 +373,8 @@ class RustFlowBuilder {
   }
 
   #initNunjucks() {
-    this.#nodeNjEnv = nunjucks.configure(this.#nodeTemplateDir, { watch: false, dev: true });
-    this.#flowNjEnv = nunjucks.configure(this.#flowTemplateDir, { watch: false, dev: true });
+    this.#nodeNjEnv = createPartialEnv(this.#nodeTemplateDir);
+    this.#flowNjEnv = createPartialEnv(this.#flowTemplateDir);
     this.#apiContext.njEnv = this.#nodeNjEnv;
   }
 
@@ -425,8 +424,7 @@ class RustFlowBuilder {
 
   async #renderFlowTemplate(relPath, outRelPath) {
     const templatePath = path.resolve(this.#flowTemplateDir, relPath);
-    const template = nunjucks.compile(fs.readFileSync(templatePath, 'utf8'), this.#flowNjEnv);
-    const rendered = await renderTemplate(template, { atom: this.#atom }, relPath);
+    const rendered = await renderPartialFile(templatePath, this.#flowNjEnv, { atom: this.#atom }, relPath);
     const outPath = path.resolve(this.#context.projectDir, outRelPath);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, rendered, 'utf8');

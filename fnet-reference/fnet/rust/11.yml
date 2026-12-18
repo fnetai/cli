@@ -1,0 +1,36 @@
+main:
+  params:
+    - amount: 10
+  steps:
+    - read_key:
+        assign:
+          - key_len: 'e::serde_json::json!(ctx.secret("api_secret")?.len())'
+    - calc:
+        call: bin:ref-tax-rust
+        args:
+          amount: v::amount
+        result: tax
+    - done:
+        return:
+          key_len: v::key_len
+          tax: v::tax
+
+quote:
+  tool:
+    name: quote
+    description: Compute a quote using secrets and call:bin
+  params:
+    - amount: 25
+  steps:
+    - read_key:
+        assign:
+          - key_len: 'e::serde_json::json!(ctx.secret("api_secret")?.len())'
+    - calc:
+        call: bin:ref-tax-rust
+        args:
+          amount: v::amount
+        result: tax
+    - done:
+        return:
+          key_len: v::key_len
+          tax: v::tax
