@@ -198,7 +198,7 @@ function emitAssignEntries(entries, opts) {
   for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue;
     const keyExpr = emitRustKeyExpr(entry.key, opts);
-    const valExpr = entry.value === 'result' ? 'result.clone()' : emitRustExpr(entry.value, opts);
+    const valExpr = entry.value === 'result' ? '__step_result.clone()' : emitRustExpr(entry.value, opts);
     lines.push(`flow.set_var(&(${keyExpr}), ${valExpr});`);
   }
   return lines;
@@ -211,7 +211,7 @@ function emitModifiersBefore(node, opts, { printSteps = false } = {}) {
   }
   const common = node.common || {};
   if (Object.prototype.hasOwnProperty.call(common, 'sleep')) {
-    lines.push(`crate::core::flow_engine::sleep_ms(&(${emitRustExpr(common.sleep, opts)})).await;`);
+    lines.push(`crate::core::flow_engine::sleep_ms_opt((${emitRustExpr(common.sleep, opts)}).as_ref()).await;`);
   }
   return lines;
 }
@@ -223,7 +223,7 @@ function emitModifiersAfter(node, opts, { hasResult = false, emitReturn = true }
   if (hasResult && Array.isArray(common.result) && common.result.length > 0) {
     for (const entry of common.result) {
       const keyExpr = emitRustKeyExpr(entry.key, opts);
-      lines.push(`flow.set_var(&(${keyExpr}), result.clone());`);
+      lines.push(`flow.set_var(&(${keyExpr}), __step_result.clone());`);
     }
   }
 
@@ -232,11 +232,11 @@ function emitModifiersAfter(node, opts, { hasResult = false, emitReturn = true }
   }
 
   if (Object.prototype.hasOwnProperty.call(common, 'print')) {
-    lines.push(`crate::core::flow_engine::print_value(&(${emitRustExpr(common.print, opts)}));`);
+    lines.push(`crate::core::flow_engine::print_value_opt((${emitRustExpr(common.print, opts)}).as_ref());`);
   }
 
   if (Object.prototype.hasOwnProperty.call(common, 'assert')) {
-    lines.push(`crate::core::flow_engine::assert_value(&(${emitRustExpr(common.assert, opts)}))?;`);
+    lines.push(`crate::core::flow_engine::assert_value_opt((${emitRustExpr(common.assert, opts)}).as_ref())?;`);
   }
 
   if (emitReturn && Object.prototype.hasOwnProperty.call(common, 'return')) {
@@ -249,7 +249,7 @@ function emitModifiersAfter(node, opts, { hasResult = false, emitReturn = true }
 function emitOutputOption(node, opts) {
   const common = node.common || {};
   if (Object.prototype.hasOwnProperty.call(common, 'output')) {
-    return `Some(${emitRustExpr(common.output, opts)})`;
+    return emitRustExpr(common.output, opts);
   }
   return 'None';
 }
@@ -287,10 +287,9 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
 
     case 'raise': {
       const valExpr = emitRustExpr(node.payload?.value, opts);
-      const writtenAsMap = node.payload?.writtenAsMap ? 'true' : 'false';
       lines.push(`let __err_val = ${valExpr};`);
       lines.push(...emitModifiersAfter(node, opts, { emitReturn: false }));
-      lines.push(`return Err(crate::core::flow_engine::value_to_flow_error(__err_val, ${writtenAsMap}));`);
+      lines.push(`return Err(crate::core::flow_engine::value_to_flow_error_opt(__err_val));`);
       break;
     }
 
@@ -320,14 +319,14 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
         lines.push(`let mut __cur: Option<String> = Some(${toRustStringLiteral(ownChildren[0])}.to_string());`);
         lines.push(`let mut __cur_input = input;`);
         lines.push(`while let Some(__k) = __cur {`);
-        lines.push(`    let __step_in = std::mem::replace(&mut __cur_input, crate::core::flow_engine::undefined());`);
+        lines.push(`    let __step_in = std::mem::replace(&mut __cur_input, serde_json::Value::Null);`);
         lines.push(`    match dispatch(&__k, flow, ctx, __step_in, args.clone()).await? {`);
         lines.push(`        StepOutcome::Return(__v) => return Ok(StepOutcome::Return(__v)),`);
         lines.push(`        StepOutcome::End => break,`);
         lines.push(`        StepOutcome::Block { target, ends, input: __next_in } => {`);
         lines.push(`            if matches!(target.as_str(), ${childMatch}) {`);
         lines.push(`                __cur = Some(target);`);
-        lines.push(`                __cur_input = __next_in.unwrap_or_else(crate::core::flow_engine::undefined);`);
+        lines.push(`                __cur_input = __next_in.unwrap_or(serde_json::Value::Null);`);
         lines.push(`            } else {`);
         if (hasEndMods) {
           lines.push(`                if ends.iter().any(|k| k == ${toRustStringLiteral(node.indexKey)}) {`);
@@ -346,7 +345,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
         if (hasEndMods) {
           lines.push(`if let Some(StepOutcome::Block { target, ends, input: __next_in }) = __ended {`);
           if (hasOutput) {
-            lines.push(`    let __out_in = Some(${emitRustExpr(node.common.output, opts)});`);
+            lines.push(`    let __out_in = ${emitRustExpr(node.common.output, opts)};`);
             lines.push(`    return Ok(StepOutcome::Block { target, ends, input: __out_in });`);
           } else {
             lines.push(`    return Ok(StepOutcome::Block { target, ends, input: __next_in });`);
@@ -369,7 +368,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
           const condExpr = emitRustExpr(br.branchCondition, opts);
           lines.push(`if __chosen.is_none() {`);
           lines.push(`    let __cond = ${condExpr};`);
-          lines.push(`    if crate::core::flow_engine::is_truthy(&__cond) { __chosen = Some(${toRustStringLiteral(br.indexKey)}); }`);
+          lines.push(`    if crate::core::flow_engine::is_truthy_opt(__cond.as_ref()) { __chosen = Some(${toRustStringLiteral(br.indexKey)}); }`);
           lines.push(`}`);
         } else {
           lines.push(`if __chosen.is_none() { __chosen = Some(${toRustStringLiteral(br.indexKey)}); }`);
@@ -408,7 +407,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
           lines.push(`match __ended {`);
           lines.push(`    Some(Some(StepOutcome::Block { target, ends, input: __next_in })) => {`);
           if (hasOutput) {
-            lines.push(`        let __out_in = Some(${emitRustExpr(node.common.output, opts)});`);
+            lines.push(`        let __out_in = ${emitRustExpr(node.common.output, opts)};`);
             lines.push(`        return Ok(StepOutcome::Block { target, ends, input: __out_in });`);
           } else {
             lines.push(`        return Ok(StepOutcome::Block { target, ends, input: __next_in });`);
@@ -427,7 +426,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
       const asName = node.payload?.as || 'item';
       const inExpr = emitRustExpr(node.payload?.in, opts);
       lines.push(`let __in_val = ${inExpr};`);
-      lines.push(`let __items = crate::core::flow_engine::value_to_iter(__in_val)?;`);
+      lines.push(`let __items = crate::core::flow_engine::value_to_iter_opt(__in_val)?;`);
       lines.push(`for __item in __items {`);
       lines.push(`    flow.push_for(${toRustStringLiteral(asName)}, __item);`);
       if (ownChildren.length > 0) {
@@ -436,14 +435,14 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
         lines.push(`    let mut __cur_input = input.clone();`);
         lines.push(`    let mut __loop_res: Result<Option<StepOutcome>, FlowStepError> = Ok(None);`);
         lines.push(`    while let Some(__k) = __cur {`);
-        lines.push(`        let __step_in = std::mem::replace(&mut __cur_input, crate::core::flow_engine::undefined());`);
+        lines.push(`        let __step_in = std::mem::replace(&mut __cur_input, serde_json::Value::Null);`);
         lines.push(`        match dispatch(&__k, flow, ctx, __step_in, args.clone()).await {`);
         lines.push(`            Ok(StepOutcome::Return(__v)) => { __loop_res = Ok(Some(StepOutcome::Return(__v))); break; }`);
         lines.push(`            Ok(StepOutcome::End) => { break; }`);
         lines.push(`            Ok(StepOutcome::Block { target, ends, input: __next_in }) => {`);
         lines.push(`                if matches!(target.as_str(), ${childMatch}) {`);
         lines.push(`                    __cur = Some(target);`);
-        lines.push(`                    __cur_input = __next_in.unwrap_or_else(crate::core::flow_engine::undefined);`);
+        lines.push(`                    __cur_input = __next_in.unwrap_or(serde_json::Value::Null);`);
         lines.push(`                } else {`);
         lines.push(`                    __loop_res = Ok(Some(StepOutcome::Block { target, ends, input: __next_in }));`);
         lines.push(`                    break;`);
@@ -514,7 +513,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
         if (hasEndMods) {
           lines.push(`if let Some(StepOutcome::Block { target, ends, input: __next_in }) = __ended {`);
           if (hasOutput) {
-            lines.push(`    let __out_in = Some(${emitRustExpr(node.common.output, opts)});`);
+            lines.push(`    let __out_in = ${emitRustExpr(node.common.output, opts)};`);
             lines.push(`    return Ok(StepOutcome::Block { target, ends, input: __out_in });`);
           } else {
             lines.push(`    return Ok(StepOutcome::Block { target, ends, input: __next_in });`);
@@ -535,10 +534,10 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
       const maxDelayExpr = p.maxDelay !== undefined && p.maxDelay !== null ? emitRustExpr(p.maxDelay, opts) : null;
       const backoff = p.backoff || 'exponential';
 
-      lines.push(`let __attempts = crate::core::flow_engine::value_to_u64_ms(&(${attemptsExpr}), 3).max(1);`);
-      lines.push(`let __base_delay = crate::core::flow_engine::value_to_u64_ms(&(${delayExpr}), 1000);`);
+      lines.push(`let __attempts = crate::core::flow_engine::value_to_u64_ms_opt((${attemptsExpr}).as_ref(), 3).max(1);`);
+      lines.push(`let __base_delay = crate::core::flow_engine::value_to_u64_ms_opt((${delayExpr}).as_ref(), 1000);`);
       if (maxDelayExpr) {
-        lines.push(`let __max_delay = Some(crate::core::flow_engine::value_to_u64_ms(&(${maxDelayExpr}), 0));`);
+        lines.push(`let __max_delay = Some(crate::core::flow_engine::value_to_u64_ms_opt((${maxDelayExpr}).as_ref(), 0));`);
       } else {
         lines.push(`let __max_delay: Option<u64> = None;`);
       }
@@ -575,9 +574,9 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
       // Empirical Bun behaviour sheet (P1–P8) + #349 H6 (panics fail step) + M4 (exact case) + M5 (drain detached):
       const strategy = String(node.payload?.strategy || 'all');
       if (ownChildren.length === 0) {
-        lines.push(`let __step_result = serde_json::Value::Array(Vec::new());`);
+        lines.push(`let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(Vec::new()));`);
       } else {
-        lines.push(`let (__tx, mut __rx) = tokio::sync::mpsc::unbounded_channel::<(usize, Result<serde_json::Value, FlowStepError>)>();`);
+        lines.push(`let (__tx, mut __rx) = tokio::sync::mpsc::unbounded_channel::<(usize, Result<Option<serde_json::Value>, FlowStepError>)>();`);
         lines.push(`let mut __monitors: Vec<tokio::task::JoinHandle<()>> = Vec::with_capacity(${ownChildren.length});`);
         ownChildren.forEach((ck, idx) => {
           lines.push(`{`);
@@ -593,7 +592,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
           lines.push(`        match __branch_handle.await {`);
           lines.push(`            Ok(__res) => { let _ = __tx_i.send((${idx}, __res)); }`);
           lines.push(`            Err(__join_err) => {`);
-          lines.push(`                let _ = __tx_i.send((${idx}, Err(FlowStepError::new(format!("Parallel branch panicked: {__join_err}")))));`);
+          lines.push(`                let _ = __tx_i.send((${idx}, Err(FlowStepError::new(format!("Parallel branch panicked: {__join_err}")).with_name("Panic"))));`);
           lines.push(`            }`);
           lines.push(`        }`);
           lines.push(`    });`);
@@ -604,15 +603,15 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
         const count = ownChildren.length;
         const registerDetached = `for __m in __monitors { crate::core::flow_engine::register_detached(__m); }`;
         if (strategy === 'race') {
-          lines.push(`let __par_res: Result<serde_json::Value, FlowStepError> = match __rx.recv().await {`);
-          lines.push(`    Some((_, Ok(__v))) => Ok(serde_json::Value::Array(vec![__v])),`);
+          lines.push(`let __par_res: Result<Option<serde_json::Value>, FlowStepError> = match __rx.recv().await {`);
+          lines.push(`    Some((_, Ok(__v))) => Ok(Some(serde_json::Value::Array(vec![__v.unwrap_or(serde_json::Value::Null)]))),`);
           lines.push(`    Some((_, Err(__e))) => Err(__e),`);
-          lines.push(`    None => Ok(serde_json::Value::Array(Vec::new())),`);
+          lines.push(`    None => Ok(Some(serde_json::Value::Array(Vec::new()))),`);
           lines.push(`};`);
           lines.push(registerDetached);
           lines.push(`let __step_result = __par_res?;`);
         } else if (strategy === 'any') {
-          lines.push(`let mut __winner: Option<serde_json::Value> = None;`);
+          lines.push(`let mut __winner: Option<Option<serde_json::Value>> = None;`);
           lines.push(`let mut __failed = 0usize;`);
           lines.push(`while let Some((_, __r)) = __rx.recv().await {`);
           lines.push(`    match __r {`);
@@ -621,37 +620,38 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
           lines.push(`    }`);
           lines.push(`}`);
           lines.push(registerDetached);
-          lines.push(`let __step_result = match __winner {`);
-          lines.push(`    Some(__v) => serde_json::Value::Array(vec![__v]),`);
+          lines.push(`let __step_result: Option<serde_json::Value> = match __winner {`);
+          lines.push(`    Some(__v) => Some(serde_json::Value::Array(vec![__v.unwrap_or(serde_json::Value::Null)])),`);
           lines.push(`    None => return Err(FlowStepError::new("").with_name("AggregateError")),`);
           lines.push(`};`);
         } else if (strategy === 'allsettled') {
-          lines.push(`let mut __slots = vec![crate::core::flow_engine::undefined(); ${count}];`);
+          lines.push(`let mut __slots: Vec<serde_json::Value> = vec![serde_json::Value::Null; ${count}];`);
           lines.push(`let mut __done = 0usize;`);
           lines.push(`while let Some((__idx, __r)) = __rx.recv().await {`);
-          lines.push(`    __slots[__idx] = match __r { Ok(__v) => __v, Err(_) => crate::core::flow_engine::undefined() };`);
+          lines.push(`    __slots[__idx] = match __r { Ok(Some(__v)) => __v, _ => serde_json::Value::Null };`);
           lines.push(`    __done += 1;`);
           lines.push(`    if __done >= ${count} { break; }`);
           lines.push(`}`);
           lines.push(registerDetached);
-          lines.push(`let __step_result = serde_json::Value::Array(__slots);`);
+          lines.push(`let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(__slots));`);
         } else {
           // Default strategy: all (also fallback for camelCase `allSettled`, matching Bun #349 M4)
-          lines.push(`let mut __slots = vec![crate::core::flow_engine::undefined(); ${count}];`);
+          lines.push(`let mut __slots: Vec<serde_json::Value> = vec![serde_json::Value::Null; ${count}];`);
           lines.push(`let mut __done = 0usize;`);
           lines.push(`let mut __first_err: Option<FlowStepError> = None;`);
           lines.push(`while let Some((__idx, __r)) = __rx.recv().await {`);
           lines.push(`    match __r {`);
-          lines.push(`        Ok(__v) => { __slots[__idx] = __v; __done += 1; if __done >= ${count} { break; } }`);
+          lines.push(`        Ok(__v) => { __slots[__idx] = __v.unwrap_or(serde_json::Value::Null); __done += 1; if __done >= ${count} { break; } }`);
           lines.push(`        Err(__e) => { __first_err = Some(__e); break; }`);
           lines.push(`    }`);
           lines.push(`}`);
           lines.push(registerDetached);
           lines.push(`if let Some(__e) = __first_err { return Err(__e); }`);
-          lines.push(`let __step_result = serde_json::Value::Array(__slots);`);
+          lines.push(`let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(__slots));`);
         }
       }
-      lines.push(`let result = &__step_result;`);
+      lines.push(`let __null_res = serde_json::Value::Null;`);
+      lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
       lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
       if (!Object.prototype.hasOwnProperty.call(node.common || {}, 'return')) {
         lines.push(emitNextOutcome(node, opts));
@@ -667,10 +667,13 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
         if (!targetMod) {
           throw new Error(`Step ${node.indexKey} calls unknown subworkflow '${targetFlowName}'.`);
         }
-        const argsExpr = p.args !== undefined ? emitRustExpr(p.args, opts) : 'serde_json::Value::Object(serde_json::Map::new())';
+        const argsExpr = p.args !== undefined
+          ? `(${emitRustExpr(p.args, opts)}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))`
+          : 'serde_json::Value::Object(serde_json::Map::new())';
         lines.push(`let __call_args = ${argsExpr};`);
         lines.push(`let __step_result = super::${targetMod}::run_subflow(__call_args, ctx).await?;`);
-        lines.push(`let result = &__step_result;`);
+        lines.push(`let __null_res = serde_json::Value::Null;`);
+        lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
         lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
         if (!Object.prototype.hasOwnProperty.call(node.common || {}, 'return')) {
           lines.push(emitNextOutcome(node, opts));
@@ -685,40 +688,41 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
           }
           if (Array.isArray(p.args)) {
             if (p.args.length === 0) {
-              lines.push(`let __step_result = ${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), crate::core::flow_engine::undefined()).await?;`);
+              lines.push(`let __step_result = ${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?;`);
             } else if (p.args.length === 1) {
               const a0 = emitRustExpr(p.args[0], opts);
-              lines.push(`let __ma0 = ${a0};`);
+              lines.push(`let __ma0 = (${a0}).unwrap_or(serde_json::Value::Null);`);
               lines.push(`let __step_result = ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await?;`);
             } else {
-              const argExprs = p.args.map((a) => emitRustExpr(a, opts));
+              const argExprs = p.args.map((a) => `(${emitRustExpr(a, opts)}).unwrap_or(serde_json::Value::Null)`);
               lines.push(`let __margs = vec![${argExprs.join(', ')}];`);
-              lines.push(`let __min = __margs.first().cloned().unwrap_or_else(crate::core::flow_engine::undefined);`);
+              lines.push(`let __min = __margs.first().cloned().unwrap_or(serde_json::Value::Null);`);
               lines.push(`let __step_result = ${fnIdent}(flow, ctx, serde_json::Value::Array(__margs), __min).await?;`);
             }
           } else if (p.args !== undefined) {
             const argExpr = emitRustExpr(p.args, opts);
-            lines.push(`let __ma0 = ${argExpr};`);
+            lines.push(`let __ma0 = (${argExpr}).unwrap_or(serde_json::Value::Null);`);
             lines.push(`let __step_result = ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await?;`);
           } else {
-            lines.push(`let __step_result = ${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), crate::core::flow_engine::undefined()).await?;`);
+            lines.push(`let __step_result = ${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?;`);
           }
         } else {
-          // `call: use:e::<rust_fn>` (#349 M7: WrapValue unwraps Result::Err as FlowStepError)
+          // `call: use:e::<rust_fn>` (#349 M7 & N1: WrapValue unwraps Result::Err and Option::None)
           const fnExpr = p.call?.$expr === 'e'
             ? substituteRustMarkers(p.call.source, opts)
-            : emitRustExpr(p.call, opts);
+            : `(${emitRustExpr(p.call, opts)}).unwrap_or(serde_json::Value::Null)`;
           if (Array.isArray(p.args)) {
-            const argExprs = p.args.map((a) => emitRustExpr(a, opts));
-            lines.push(`let __step_result = WrapValue(Some((${fnExpr})(${argExprs.join(', ')}))).into_flow_result()?;`);
+            const argExprs = p.args.map((a) => `(${emitRustExpr(a, opts)}).unwrap_or(serde_json::Value::Null)`);
+            lines.push(`let __step_result = WrapValue(Some((${fnExpr})(${argExprs.join(', ')}))).into_flow_opt()?;`);
           } else if (p.args !== undefined) {
-            const argExpr = emitRustExpr(p.args, opts);
-            lines.push(`let __step_result = WrapValue(Some((${fnExpr})(${argExpr}))).into_flow_result()?;`);
+            const argExpr = `(${emitRustExpr(p.args, opts)}).unwrap_or(serde_json::Value::Null)`;
+            lines.push(`let __step_result = WrapValue(Some((${fnExpr})(${argExpr}))).into_flow_opt()?;`);
           } else {
-            lines.push(`let __step_result = WrapValue(Some((${fnExpr})())).into_flow_result()?;`);
+            lines.push(`let __step_result = WrapValue(Some((${fnExpr})())).into_flow_opt()?;`);
           }
         }
-        lines.push(`let result = &__step_result;`);
+        lines.push(`let __null_res = serde_json::Value::Null;`);
+        lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
         lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
         if (!Object.prototype.hasOwnProperty.call(node.common || {}, 'return')) {
           lines.push(emitNextOutcome(node, opts));
@@ -755,12 +759,16 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
       bodyBuf.push(`    ${l}`);
     }
     bodyBuf.push('}');
-    bodyBuf.push(`fn ${fnIdent}<'a>(flow: &'a FlowState, ctx: &'a FlowContext, args: Value, input: Value) -> Pin<Box<dyn Future<Output = Result<Value, FlowStepError>> + Send + 'a>> {`);
+    bodyBuf.push(`fn ${fnIdent}<'a>(flow: &'a FlowState, ctx: &'a FlowContext, args: Value, input: Value) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {`);
     bodyBuf.push('    Box::pin(async move {');
     bodyBuf.push('        let mut mflow = flow.clone();');
-    bodyBuf.push(`        match ${bodyFn}(&mut mflow, ctx, input, args).await? {`);
+    bodyBuf.push(`        let __res = match crate::core::flow_engine::CatchUnwindFuture(${bodyFn}(&mut mflow, ctx, input, args)).await {`);
+    bodyBuf.push('            Ok(__r) => __r?,');
+    bodyBuf.push('            Err(__payload) => return Err(crate::core::flow_engine::panic_payload_to_error(__payload)),');
+    bodyBuf.push('        };');
+    bodyBuf.push('        match __res {');
     bodyBuf.push('            StepOutcome::Return(v) => Ok(v),');
-    bodyBuf.push('            _ => Ok(crate::core::flow_engine::undefined()),');
+    bodyBuf.push('            _ => Ok(None),');
     bodyBuf.push('        }');
     bodyBuf.push('    })');
     bodyBuf.push('}');
@@ -780,6 +788,104 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
     bodyBuf.push('');
   }
 
+  // Boxed trampoline dispatch wrapped in CatchUnwindFuture (#349 N3): a panic in any step
+  // becomes FlowStepError { name: "Panic" } catchable by try/except at any recursion depth.
+  bodyBuf.push("fn dispatch<'a>(key: &'a str, flow: &'a mut FlowState, ctx: &'a FlowContext, input: Value, args: Value) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>> {");
+  bodyBuf.push('    Box::pin(async move {');
+  bodyBuf.push('        let __fut = async move {');
+  bodyBuf.push('            match key {');
+  for (const s of stepNodes) {
+    const fnIdent = `step_${toRustIdent(s.codeKey.toLowerCase(), 's_')}`;
+    bodyBuf.push(`                ${toRustStringLiteral(s.indexKey)} => ${fnIdent}(flow, ctx, input, args).await,`);
+  }
+  bodyBuf.push('                other => Err(FlowStepError::new(format!("Unknown step \'{other}\'"))),');
+  bodyBuf.push('            }');
+  bodyBuf.push('        };');
+  bodyBuf.push('        match crate::core::flow_engine::CatchUnwindFuture(__fut).await {');
+  bodyBuf.push('            Ok(__res) => __res,');
+  bodyBuf.push('            Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),');
+  bodyBuf.push('        }');
+  bodyBuf.push('    })');
+  bodyBuf.push('}');
+  bodyBuf.push('');
+
+  // Subflow entry point: returns `Some({ "type": "return", "value"?: val })` on `return:` or `None` when no return (#349 H3 & N1).
+  // Every 64 recursion frames, hop onto a fresh Tokio task so `Future::poll` stack depth stays O(1) even in debug builds with CatchUnwindFuture (#349 M6 & N3).
+  bodyBuf.push("pub fn run_subflow<'a>(input: Value, ctx: &'a FlowContext) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {");
+  bodyBuf.push('    Box::pin(async move {');
+  bodyBuf.push('        let sub_ctx = ctx.enter_subflow()?;');
+  bodyBuf.push('        if sub_ctx.depth > 0 && sub_ctx.depth % 64 == 0 {');
+  bodyBuf.push('            let spawned = tokio::spawn(async move { run_subflow_inner(input, sub_ctx).await });');
+  bodyBuf.push('            return match spawned.await {');
+  bodyBuf.push('                Ok(res) => res,');
+  bodyBuf.push('                Err(e) => Err(FlowStepError::new(format!("Subflow panicked: {e}")).with_name("Panic")),');
+  bodyBuf.push('            };');
+  bodyBuf.push('        }');
+  bodyBuf.push('        run_subflow_inner(input, sub_ctx).await');
+  bodyBuf.push('    })');
+  bodyBuf.push('}');
+  bodyBuf.push('');
+  bodyBuf.push('async fn run_subflow_inner(input: Value, sub_ctx: FlowContext) -> Result<Option<Value>, FlowStepError> {');
+  bodyBuf.push('    let mut flow = FlowState::new();');
+  bodyBuf.push('    let params_map = input.as_object();');
+
+  for (const param of flowNode.params || []) {
+    const kLit = toRustStringLiteral(param.key);
+    if (param.hasDefault) {
+      const defExpr = emitRustExpr(param.default);
+      bodyBuf.push(`    let __param_val = match params_map.and_then(|m| m.get(${kLit})).cloned() {`);
+      bodyBuf.push('        Some(__v) => Some(__v),');
+      bodyBuf.push(`        None => ${defExpr},`);
+      bodyBuf.push('    };');
+      bodyBuf.push(`    flow.set_var(${kLit}, __param_val);`);
+    } else {
+      bodyBuf.push(`    flow.set_var(${kLit}, params_map.and_then(|m| m.get(${kLit})).cloned());`);
+    }
+  }
+  if ((flowNode.params || []).length > 0) {
+    bodyBuf.push('    flow.set_var("$params", Some(input.clone()));');
+  }
+
+  if (flowNode.entryStep) {
+    bodyBuf.push(`    let mut cursor: Option<String> = Some(${toRustStringLiteral(flowNode.entryStep)}.to_string());`);
+  } else {
+    bodyBuf.push('    let mut cursor: Option<String> = None;');
+  }
+  bodyBuf.push('    let mut cur_input = serde_json::Value::Null;');
+  bodyBuf.push('    while let Some(key) = cursor {');
+  bodyBuf.push('        let step_in = std::mem::replace(&mut cur_input, serde_json::Value::Null);');
+  bodyBuf.push('        match dispatch(&key, &mut flow, &sub_ctx, step_in, Value::Null).await? {');
+  bodyBuf.push('            StepOutcome::Block { target, input: next_in, .. } => {');
+  bodyBuf.push('                cursor = Some(target);');
+  bodyBuf.push('                cur_input = next_in.unwrap_or(serde_json::Value::Null);');
+  bodyBuf.push('            }');
+  bodyBuf.push('            StepOutcome::Return(val_opt) => {');
+  bodyBuf.push('                let mut envelope = serde_json::Map::new();');
+  bodyBuf.push('                envelope.insert("type".to_string(), Value::String("return".to_string()));');
+  bodyBuf.push('                if let Some(val) = val_opt {');
+  bodyBuf.push('                    envelope.insert("value".to_string(), val);');
+  bodyBuf.push('                }');
+  bodyBuf.push('                return Ok(Some(Value::Object(envelope)));');
+  bodyBuf.push('            }');
+  bodyBuf.push('            StepOutcome::End => cursor = None,');
+  bodyBuf.push('        }');
+  bodyBuf.push('    }');
+  bodyBuf.push('    Ok(None)');
+  bodyBuf.push('}');
+  bodyBuf.push('');
+
+  // Top-level entry point: unwraps `Some({ "type": "return", "value"?: v })` -> `v` (or `None` if no return)
+  bodyBuf.push('pub async fn run(input: Value, ctx: &FlowContext) -> Result<Option<Value>, FlowStepError> {');
+  bodyBuf.push('    let raw = run_subflow(input, ctx).await?;');
+  bodyBuf.push('    if let Some(Value::Object(mut m)) = raw {');
+  bodyBuf.push('        if m.get("type").and_then(|v| v.as_str()) == Some("return") {');
+  bodyBuf.push('            return Ok(m.remove("value"));');
+  bodyBuf.push('        }');
+  bodyBuf.push('    }');
+  bodyBuf.push('    Ok(None)');
+  bodyBuf.push('}');
+  bodyBuf.push('');
+
   const usesWrapValue = bodyBuf.some((l) => l.includes('WrapValue('));
   const out = [];
   out.push('#![allow(unused_variables, dead_code)]');
@@ -795,91 +901,6 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
   }
   out.push('');
   out.push(...bodyBuf);
-
-  // Boxed trampoline dispatch
-  out.push("fn dispatch<'a>(key: &'a str, flow: &'a mut FlowState, ctx: &'a FlowContext, input: Value, args: Value) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>> {");
-  out.push('    Box::pin(async move {');
-  out.push('        match key {');
-  for (const s of stepNodes) {
-    const fnIdent = `step_${toRustIdent(s.codeKey.toLowerCase(), 's_')}`;
-    out.push(`            ${toRustStringLiteral(s.indexKey)} => ${fnIdent}(flow, ctx, input, args).await,`);
-  }
-  out.push('            other => Err(FlowStepError::new(format!("Unknown step \'{other}\'"))),');
-  out.push('        }');
-  out.push('    })');
-  out.push('}');
-  out.push('');
-
-  // Subflow entry point: returns `{ "type": "return", "value": val }` on `return:` or `undefined()` when no return (#349 H3).
-  // Every 256 recursion frames, hop onto a fresh Tokio task so `Future::poll` stack depth stays O(1) even at 20,000+ depth (#349 M6).
-  out.push("pub fn run_subflow<'a>(input: Value, ctx: &'a FlowContext) -> Pin<Box<dyn Future<Output = Result<Value, FlowStepError>> + Send + 'a>> {");
-  out.push('    Box::pin(async move {');
-  out.push('        let sub_ctx = ctx.enter_subflow()?;');
-  out.push('        if sub_ctx.depth > 0 && sub_ctx.depth % 256 == 0 {');
-  out.push('            let spawned = tokio::spawn(async move { run_subflow_inner(input, sub_ctx).await });');
-  out.push('            return match spawned.await {');
-  out.push('                Ok(res) => res,');
-  out.push('                Err(e) => Err(FlowStepError::new(format!("Subflow panicked: {e}"))),');
-  out.push('            };');
-  out.push('        }');
-  out.push('        run_subflow_inner(input, sub_ctx).await');
-  out.push('    })');
-  out.push('}');
-  out.push('');
-  out.push('async fn run_subflow_inner(input: Value, sub_ctx: FlowContext) -> Result<Value, FlowStepError> {');
-  out.push('    let mut flow = FlowState::new();');
-  out.push('    let params_map = input.as_object();');
-
-  for (const param of flowNode.params || []) {
-    const kLit = toRustStringLiteral(param.key);
-    if (param.hasDefault) {
-      const defExpr = emitRustExpr(param.default);
-      out.push(`    flow.set_var(${kLit}, params_map.and_then(|m| m.get(${kLit})).cloned().unwrap_or_else(|| ${defExpr}));`);
-    } else {
-      out.push(`    flow.set_var(${kLit}, params_map.and_then(|m| m.get(${kLit})).cloned().unwrap_or_else(crate::core::flow_engine::undefined));`);
-    }
-  }
-  if ((flowNode.params || []).length > 0) {
-    out.push('    flow.set_var("$params", input.clone());');
-  }
-
-  if (flowNode.entryStep) {
-    out.push(`    let mut cursor: Option<String> = Some(${toRustStringLiteral(flowNode.entryStep)}.to_string());`);
-  } else {
-    out.push('    let mut cursor: Option<String> = None;');
-  }
-  out.push('    let mut cur_input = crate::core::flow_engine::undefined();');
-  out.push('    while let Some(key) = cursor {');
-  out.push('        let step_in = std::mem::replace(&mut cur_input, crate::core::flow_engine::undefined());');
-  out.push('        match dispatch(&key, &mut flow, &sub_ctx, step_in, Value::Null).await? {');
-  out.push('            StepOutcome::Block { target, input: next_in, .. } => {');
-  out.push('                cursor = Some(target);');
-  out.push('                cur_input = next_in.unwrap_or_else(crate::core::flow_engine::undefined);');
-  out.push('            }');
-  out.push('            StepOutcome::Return(val) => {');
-  out.push('                let mut envelope = serde_json::Map::new();');
-  out.push('                envelope.insert("type".to_string(), Value::String("return".to_string()));');
-  out.push('                envelope.insert("value".to_string(), val);');
-  out.push('                return Ok(Value::Object(envelope));');
-  out.push('            }');
-  out.push('            StepOutcome::End => cursor = None,');
-  out.push('        }');
-  out.push('    }');
-  out.push('    Ok(crate::core::flow_engine::undefined())');
-  out.push('}');
-  out.push('');
-
-  // Top-level entry point: unwraps `{ "type": "return", "value": v }` -> `v` (or `undefined()` if no return)
-  out.push('pub async fn run(input: Value, ctx: &FlowContext) -> Result<Value, FlowStepError> {');
-  out.push('    let raw = run_subflow(input, ctx).await?;');
-  out.push('    if let Value::Object(mut m) = raw {');
-  out.push('        if m.get("type").and_then(|v| v.as_str()) == Some("return") {');
-  out.push('            return Ok(m.remove("value").unwrap_or_else(crate::core::flow_engine::undefined));');
-  out.push('        }');
-  out.push('    }');
-  out.push('    Ok(crate::core::flow_engine::undefined())');
-  out.push('}');
-  out.push('');
 
   return out.join('\n');
 }
@@ -927,16 +948,16 @@ export function generateRustFlowsFromIR(ir, { printSteps = false } = {}) {
   modLines.push('');
 
   const mainMod = flowNameToMod.get('main') || flowEntries[0]?.modIdent;
-  modLines.push('pub async fn run_main(input: Value, ctx: &FlowContext) -> Result<Value, FlowStepError> {');
+  modLines.push('pub async fn run_main(input: Value, ctx: &FlowContext) -> Result<Option<Value>, FlowStepError> {');
   if (mainMod) {
     modLines.push(`    ${mainMod}::run(input, ctx).await`);
   } else {
-    modLines.push('    Ok(crate::core::flow_engine::undefined())');
+    modLines.push('    Ok(None)');
   }
   modLines.push('}');
   modLines.push('');
 
-  modLines.push('pub async fn run_flow(name: &str, input: Value, ctx: &FlowContext) -> Result<Value, FlowStepError> {');
+  modLines.push('pub async fn run_flow(name: &str, input: Value, ctx: &FlowContext) -> Result<Option<Value>, FlowStepError> {');
   modLines.push('    match name {');
   for (const { flowNode, modIdent } of flowEntries) {
     modLines.push(`        ${toRustStringLiteral(flowNode.name)} => ${modIdent}::run(input, ctx).await,`);

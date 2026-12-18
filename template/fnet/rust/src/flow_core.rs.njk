@@ -7,24 +7,35 @@ pub mod flow_engine;
 pub mod flows;
 
 {% if atom.doc.features.rust.secretsEnabled %}
+pub async fn default_opt(
+    input: serde_json::Value,
+    ctx: &crate::Context,
+) -> Result<Option<serde_json::Value>, crate::FlowError> {
+    let flow_ctx = flow_engine::FlowContext::with_secrets(ctx);
+    flows::run_main(input, &flow_ctx)
+        .await
+        .map_err(|e| e.into_crate_error())
+}
+
 pub async fn default(
     input: serde_json::Value,
     ctx: &crate::Context,
 ) -> Result<serde_json::Value, crate::FlowError> {
-    let flow_ctx = flow_engine::FlowContext::with_secrets(ctx);
-    let raw = flows::run_main(input, &flow_ctx)
-        .await
-        .map_err(|e| e.into_crate_error())?;
-    Ok(flow_engine::strip_undefined_for_json(raw).unwrap_or_else(flow_engine::undefined))
+    Ok(default_opt(input, ctx).await?.unwrap_or(serde_json::Value::Null))
 }
 {% else %}
+pub async fn default_opt(
+    input: serde_json::Value,
+) -> Result<Option<serde_json::Value>, crate::FlowError> {
+    let flow_ctx = flow_engine::FlowContext::new();
+    flows::run_main(input, &flow_ctx)
+        .await
+        .map_err(|e| e.into_crate_error())
+}
+
 pub async fn default(
     input: serde_json::Value,
 ) -> Result<serde_json::Value, crate::FlowError> {
-    let flow_ctx = flow_engine::FlowContext::new();
-    let raw = flows::run_main(input, &flow_ctx)
-        .await
-        .map_err(|e| e.into_crate_error())?;
-    Ok(flow_engine::strip_undefined_for_json(raw).unwrap_or_else(flow_engine::undefined))
+    Ok(default_opt(input).await?.unwrap_or(serde_json::Value::Null))
 }
 {% endif %}

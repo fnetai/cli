@@ -443,6 +443,18 @@ bin_release:
 - `fnode cli:compile` (release) and `fnode cli:compile:dev` (debug) compile the binary with Cargo, stage it atomically into `.workspace/.bin/<name>` (with its `.fbin.json` sidecar), and forward any extra Cargo flags (`--locked`, `--features ...`, `--target ...`). Running `bun run cli:compile` or `bun run cli:compile:dev` directly inside `.workspace/` also stages into `.bin/<name>` and removes any stale `.fbin.json` sidecar.
 - `fnode install` always builds the `release` profile, writes its `<binary>.fbin.json` record (with `rustc`, `target`, `version`, and `sha256`), and installs it atomically into `~/.fnet/bin` via `fbin`.
 
+## Native Rust flows (`fnet.yml` with `features.runtime.type: rust`)
+
+Flow projects (`fnet.yml` + `fnet/flows.yaml`) can compile directly to native Rust binaries by setting `features.runtime.type: rust`. The shared Flownet IR compiler (`FlowProgramIR` v1) parses the same YAML and emits byte-identical `fnet/flows.bpmn` diagrams across Bun and Rust, then lowers each step into native async Rust functions over the same Tokio + `cli.rs` shell (default, `call`, `pipeline`, `http`, `webhook`, `websocket`, and `mcp` modes).
+
+- **`e::` expressions are native Rust:** Flownet substitutes `v::`, `for::`, and `m::` markers outside Rust comments, strings, raw strings, byte/C strings, and char literals without touching standard Rust paths (`std::`, `serde_json::`) or lifetimes (`'a`). Inside `e::`, `v::` and `for::` markers evaluate infallibly to `serde_json::Value` (`Value::Null` when absent), so they work directly inside Rust closures (e.g. `.map(|x| x + v::cfg.offset.as_i64().unwrap_or(0))`). Plain `v::a.b` / `for::a.b` values outside `e::` raise a `TypeError` when traversing through a missing or non-object parent, matching Bun.
+- **Strict runtime isolation:** `npm:` and `node:` imports are refused at build time, as are browser/JS-only constructs (`form:`, `new:`, `f::`).
+- **Panics inside steps:** every step and module dispatch is wrapped in a catch-unwind future, so a Rust panic becomes a `FlowStepError` (`name: "Panic"`) catchable by `try:` / `except:` at any recursion depth.
+- **Known differences vs Bun in native Rust flows:**
+  1. **`print:` output stream & formatting:** `print:` writes compact JSON (or raw strings) to `stderr` instead of `stdout`, keeping `stdout` clean for structured JSON and `call/1` mode.
+  2. **Plain-object `raise:` fields:** raising any plain object reads `name`, `code`, and `status` in addition to `message` (Bun reads `name`/`code`/`status` only on map-form `raise:` and keeps only `message` on plain objects).
+  3. **Recursion depth cap:** recursive subworkflow calls are capped at 50,000 frames and fail with a clean `RangeError` (`Maximum call stack size exceeded`) rather than crashing the process with a stack overflow (frames hop onto a fresh Tokio task every 64 levels so stack usage stays O(1)).
+
 ## Related
 
 - `which-runtimes-does-flownet-support.md`

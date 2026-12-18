@@ -693,6 +693,9 @@ struct CliOptions {
     cli_verbose: bool,
 {%- endif %}
     input: Value,
+{%- if atom.doc.features.rust.isFlow %}
+    #[allow(dead_code)]
+{%- endif %}
     raw_fallback_input: Option<Value>,
     stdout_format: String,
 }
@@ -1109,11 +1112,6 @@ fn write_stdout_line(s: &str) {
 }
 
 fn write_output(value: &Value, format: &str) {
-{%- if atom.doc.features.rust.isFlow %}
-    if {{ atom.doc.features.rust.libIdent }}::core::flow_engine::is_undefined(value) {
-        return;
-    }
-{%- endif %}
     if format == "json" {
         match serde_json::to_string(value) {
             Ok(s) => write_stdout_line(&s),
@@ -1550,24 +1548,14 @@ async fn run_call_mode() {
     }
 {% endif %}    // Poll on the main thread (same stack size as default mode) with catch_unwind containment.
     match CatchUnwindFuture({{ atom.doc.features.rust.libIdent }}::call_checked(parsed)).await {
-{% if atom.doc.features.rust.isFlow %}        Ok(Ok(val)) => {
-            let val = if {{ atom.doc.features.rust.libIdent }}::core::flow_engine::is_undefined(&val) { Value::Null } else { val };
-            match serde_json::to_string(&val) {
-                Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
-                Err(e) => {
-                    write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
-                    std::process::exit(1);
-                }
-            }
-        }
-{% else %}        Ok(Ok(val)) => match serde_json::to_string(&val) {
+        Ok(Ok(val)) => match serde_json::to_string(&val) {
             Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
             Err(e) => {
                 write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
                 std::process::exit(1);
             }
         },
-{% endif %}        Ok(Err(err)) => {
+        Ok(Err(err)) => {
             let (msg, name, code, status) = extract_call_error_tuple(err);
             write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
             std::process::exit(1);
@@ -5101,6 +5089,7 @@ fn install_redacting_panic_hook() {
 {%- endif %}
 
 {% if atom.doc.features.rust.isAsync %}
+{%- if not atom.doc.features.rust.isFlow %}
 async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<Value, CallError> {
     match {{ atom.doc.features.rust.libIdent }}::call_checked(input).await {
         Ok(val) => Ok(val),
@@ -5117,36 +5106,10 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
         Err(other) => Err(other),
     }
 }
-
-{% if atom.doc.features.rust.isFlow %}fn main() {
-    let builder = std::thread::Builder::new()
-        .name("fnet-main".to_string())
-        .stack_size(64 * 1024 * 1024);
-    let handle = builder
-        .spawn(|| {
-            let rt = match tokio::runtime::Builder::new_multi_thread()
-                .thread_stack_size(64 * 1024 * 1024)
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    eprintln!("Error: Failed to start async runtime: {e}");
-                    std::process::exit(1);
-                }
-            };
-            rt.block_on(run_flow_main());
-        })
-        .expect("failed to spawn main flow thread");
-    if handle.join().is_err() {
-        std::process::exit(1);
-    }
-}
-
-async fn run_flow_main() {
-{%- else %}#[tokio::main]
-async fn main() {
 {%- endif %}
+
+#[tokio::main]
+async fn main() {
 {%- if atom.doc.features.rust.secretsEnabled %}
     install_redacting_panic_hook();
 {%- endif %}
@@ -5164,30 +5127,48 @@ async fn main() {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
-            match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
-{% if atom.doc.features.rust.isFlow %}                Ok(result) => {
+{% if atom.doc.features.rust.isFlow %}            match {{ atom.doc.features.rust.libIdent }}::core::default_opt(opts.input{% if atom.doc.features.rust.secretsEnabled %}, &{{ atom.doc.features.rust.libIdent }}::Context::new(){% endif %}).await {
+                Ok(Some(result)) => {
                     write_output(&result, &opts.stdout_format);
                     {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
                 }
-{% else %}                Ok(result) => write_output(&result, &opts.stdout_format),
-{% endif %}                Err(e) => {
+                Ok(None) => {
+                    {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+                }
+                Err(e) => {
                     eprintln!("Error: {e}");
                     std::process::exit(1);
                 }
             }
-        }
-{% else %}        "default" => match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
-{% if atom.doc.features.rust.isFlow %}            Ok(result) => {
+{% else %}            match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
+                Ok(result) => write_output(&result, &opts.stdout_format),
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    std::process::exit(1);
+                }
+            }
+{% endif %}        }
+{% else %}        "default" => {% if atom.doc.features.rust.isFlow %}match {{ atom.doc.features.rust.libIdent }}::core::default_opt(opts.input{% if atom.doc.features.rust.secretsEnabled %}, &{{ atom.doc.features.rust.libIdent }}::Context::new(){% endif %}).await {
+            Ok(Some(result)) => {
                 write_output(&result, &opts.stdout_format);
                 {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
             }
-{% else %}            Ok(result) => write_output(&result, &opts.stdout_format),
-{% endif %}            Err(e) => {
+            Ok(None) => {
+                {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+            }
+            Err(e) => {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
             }
         },
-{% endif %}        "call" => run_call_mode().await,
+{% else %}match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
+            Ok(result) => write_output(&result, &opts.stdout_format),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        },
+{% endif %}{% endif %}        "call" => run_call_mode().await,
         "pipeline" => match opts.pipeline_mode.as_str() {
             "lines" => {
                 let stdin = io::stdin();

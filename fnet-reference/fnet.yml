@@ -1176,3 +1176,7 @@ commands:
 
   schedule-01: frun play --category schedule --index 01
   pipeline-01: frun play --category pipeline --index 01
+
+  rust-01: frun base --category rust --index 01
+  rust-02: frun base --category rust --index 02
+  rust-03: frun base --category rust --index 03

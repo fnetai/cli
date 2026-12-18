@@ -211,16 +211,25 @@ function findMatchingParen(source, openIdx, ranges) {
   return -1;
 }
 
-function emitVarAccess(pathStr, kind) {
+function emitVarAccessInExpr(pathStr, kind) {
   const isBareIdent = /^[A-Za-z_][A-Za-z0-9_]*$/.test(pathStr);
   const lit = toRustStringLiteral(pathStr);
   if (kind === 'for') {
-    return isBareIdent ? `flow.get_for(${lit})` : `flow.get_for_path(${lit})?`;
+    return isBareIdent ? `flow.get_for(${lit})` : `flow.get_for_path(${lit})`;
   }
-  return isBareIdent ? `flow.get_var(${lit})` : `flow.get_var_path(${lit})?`;
+  return isBareIdent ? `flow.get_var(${lit})` : `flow.get_var_path(${lit})`;
 }
 
-function emitModuleCall(modName, rawArgs, opts) {
+function emitVarAccessOpt(pathStr, kind) {
+  const isBareIdent = /^[A-Za-z_][A-Za-z0-9_]*$/.test(pathStr);
+  const lit = toRustStringLiteral(pathStr);
+  if (kind === 'for') {
+    return isBareIdent ? `flow.get_for_opt(${lit})` : `flow.get_for_path_opt(${lit})?`;
+  }
+  return isBareIdent ? `flow.get_var_opt(${lit})` : `flow.get_var_path_opt(${lit})?`;
+}
+
+function emitModuleCallInExpr(modName, rawArgs, opts) {
   const resolveModule = opts?.resolveModule;
   const fnIdent = typeof resolveModule === 'function' ? resolveModule(modName) : null;
   if (!fnIdent) {
@@ -228,14 +237,32 @@ function emitModuleCall(modName, rawArgs, opts) {
   }
   const args = splitTopLevelArgs(rawArgs);
   if (args.length === 0) {
-    return `${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), crate::core::flow_engine::undefined()).await?`;
+    return `${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?.unwrap_or(serde_json::Value::Null)`;
   }
   if (args.length === 1) {
     const loweredArg = substituteRustMarkers(args[0], opts);
-    return `{ let __ma0 = WrapValue(Some(${wrapRustExpr(loweredArg)})).into_flow_result()?; ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await? }`;
+    return `{ let __ma0 = WrapValue(Some(${wrapRustExpr(loweredArg)})).into_flow_opt()?.unwrap_or(serde_json::Value::Null); ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await?.unwrap_or(serde_json::Value::Null) }`;
   }
-  const loweredItems = args.map((a) => `WrapValue(Some(${wrapRustExpr(substituteRustMarkers(a, opts))})).into_flow_result()?`);
-  return `{ let __margs = vec![${loweredItems.join(', ')}]; let __min = __margs.first().cloned().unwrap_or_else(crate::core::flow_engine::undefined); ${fnIdent}(flow, ctx, serde_json::Value::Array(__margs), __min).await? }`;
+  const loweredItems = args.map((a) => `WrapValue(Some(${wrapRustExpr(substituteRustMarkers(a, opts))})).into_flow_opt()?.unwrap_or(serde_json::Value::Null)`);
+  return `{ let __margs = vec![${loweredItems.join(', ')}]; let __min = __margs.first().cloned().unwrap_or(serde_json::Value::Null); ${fnIdent}(flow, ctx, serde_json::Value::Array(__margs), __min).await?.unwrap_or(serde_json::Value::Null) }`;
+}
+
+function emitModuleCallOpt(modName, rawArgs, opts) {
+  const resolveModule = opts?.resolveModule;
+  const fnIdent = typeof resolveModule === 'function' ? resolveModule(modName) : null;
+  if (!fnIdent) {
+    throw new Error(`Module 'm::${modName}' is not in scope (either undefined or not marked with 'export:').`);
+  }
+  const args = splitTopLevelArgs(rawArgs);
+  if (args.length === 0) {
+    return `${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?`;
+  }
+  if (args.length === 1) {
+    const loweredArg = substituteRustMarkers(args[0], opts);
+    return `{ let __ma0 = WrapValue(Some(${wrapRustExpr(loweredArg)})).into_flow_opt()?.unwrap_or(serde_json::Value::Null); ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await? }`;
+  }
+  const loweredItems = args.map((a) => `WrapValue(Some(${wrapRustExpr(substituteRustMarkers(a, opts))})).into_flow_opt()?.unwrap_or(serde_json::Value::Null)`);
+  return `{ let __margs = vec![${loweredItems.join(', ')}]; let __min = __margs.first().cloned().unwrap_or(serde_json::Value::Null); ${fnIdent}(flow, ctx, serde_json::Value::Array(__margs), __min).await? }`;
 }
 
 /**
@@ -285,7 +312,7 @@ export function substituteRustMarkers(source, opts = {}) {
     if (closeParenIdx === -1) continue;
 
     const innerArgs = source.slice(openParenIdx + 1, closeParenIdx);
-    out += source.slice(lastIdx, offset) + before + emitModuleCall(modName, innerArgs, opts);
+    out += source.slice(lastIdx, offset) + before + emitModuleCallInExpr(modName, innerArgs, opts);
     lastIdx = closeParenIdx + 1;
     modPattern.lastIndex = lastIdx;
   }
@@ -308,7 +335,7 @@ export function substituteRustMarkers(source, opts = {}) {
     }
 
     if (proc === 'v' || proc === 'for') {
-      return before + emitVarAccess(pathStr, proc);
+      return before + emitVarAccessInExpr(pathStr, proc);
     }
     if (proc === 'f') {
       throw new Error(`Form expression 'f::${pathStr}' is not supported in the Rust runtime (forms require a browser/Bun runtime).`);
@@ -345,65 +372,68 @@ function wrapRustExpr(code) {
 
 function emitRustObjectEntries(entries, opts) {
   if (entries.length === 0) {
-    return 'serde_json::Value::Object(serde_json::Map::new())';
+    return 'Some(serde_json::Value::Object(serde_json::Map::new()))';
   }
   const inserts = entries
     .filter(([, v]) => v !== undefined)
-    .map(([k, v]) => `__m.insert(${toRustStringLiteral(String(k))}.to_string(), ${emitRustExpr(v, opts)});`);
-  return `{ let mut __m = serde_json::Map::new(); ${inserts.join(' ')} serde_json::Value::Object(__m) }`;
+    .map(([k, v]) => `if let Some(__v) = ${emitRustExpr(v, opts)} { __m.insert(${toRustStringLiteral(String(k))}.to_string(), __v); }`);
+  return `{ let mut __m = serde_json::Map::new(); ${inserts.join(' ')} Some(serde_json::Value::Object(__m)) }`;
 }
 
 /**
  * Lower a runtime-independent `ExprIR` node into a Rust expression that evaluates to
- * `serde_json::Value` (inside an async step function returning `Result<_, crate::FlowError>`).
+ * `Option<serde_json::Value>` (`None` = undefined, `Some(Value)` = JSON value).
  *
  * @param {*} expr
  * @param {{ resolveModule?: (name: string) => string | null }} [opts]
  * @returns {string}
  */
 export function emitRustExpr(expr, opts = {}) {
-  if (expr === undefined || expr === null) {
-    return 'serde_json::Value::Null';
+  if (expr === undefined) {
+    return 'None';
+  }
+  if (expr === null) {
+    return 'Some(serde_json::Value::Null)';
   }
   if (typeof expr === 'boolean') {
-    return `serde_json::Value::Bool(${expr ? 'true' : 'false'})`;
+    return `Some(serde_json::Value::Bool(${expr ? 'true' : 'false'}))`;
   }
   if (typeof expr === 'number') {
-    if (!Number.isFinite(expr)) return 'serde_json::Value::Null';
-    if (Object.is(expr, -0)) return 'serde_json::json!(-0.0_f64)';
-    if (Number.isSafeInteger(expr)) return `serde_json::json!(${expr}_i64)`;
-    return `serde_json::json!(${JSON.stringify(expr)}_f64)`;
+    if (!Number.isFinite(expr)) return 'Some(serde_json::Value::Null)';
+    if (Object.is(expr, -0)) return 'Some(serde_json::json!(-0.0_f64))';
+    if (Number.isSafeInteger(expr)) return `Some(serde_json::json!(${expr}_i64))`;
+    return `Some(serde_json::json!(${JSON.stringify(expr)}_f64))`;
   }
   if (typeof expr === 'string') {
-    return `serde_json::Value::String(${toRustStringLiteral(expr)}.to_string())`;
+    return `Some(serde_json::Value::String(${toRustStringLiteral(expr)}.to_string()))`;
   }
   if (Array.isArray(expr)) {
-    if (expr.length === 0) return 'serde_json::Value::Array(Vec::new())';
-    const items = expr.map((item) => emitRustExpr(item, opts));
-    return `serde_json::Value::Array(vec![${items.join(', ')}])`;
+    if (expr.length === 0) return 'Some(serde_json::Value::Array(Vec::new()))';
+    const items = expr.map((item) => `(${emitRustExpr(item, opts)}).unwrap_or(serde_json::Value::Null)`);
+    return `Some(serde_json::Value::Array(vec![${items.join(', ')}]))`;
   }
   if (isExprIR(expr)) {
     switch (expr.$expr) {
       case 'v':
-        return emitVarAccess(expr.path, 'v');
+        return emitVarAccessOpt(expr.path, 'v');
       case 'for':
-        return emitVarAccess(expr.path, 'for');
+        return emitVarAccessOpt(expr.path, 'for');
       case 'm': {
         const callMatch = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/.exec(expr.path.trim());
         if (callMatch) {
-          return emitModuleCall(callMatch[1], callMatch[2], opts);
+          return emitModuleCallOpt(callMatch[1], callMatch[2], opts);
         }
-        return emitModuleCall(expr.path.trim(), '', opts);
+        return emitModuleCallOpt(expr.path.trim(), '', opts);
       }
       case 'f':
         throw new Error(`Form expression 'f::${expr.path}' is not supported in the Rust runtime (forms require a browser/Bun runtime).`);
       case 'e': {
         const rustCode = substituteRustMarkers(expr.source, opts);
-        return `WrapValue(Some(${wrapRustExpr(rustCode)})).into_flow_result()?`;
+        return `WrapValue(Some(${wrapRustExpr(rustCode)})).into_flow_opt()?`;
       }
       case 'raw-e': {
         const rustCode = substituteRustMarkers(expr.source, opts);
-        return `WrapValue(Some(${wrapRustExpr(rustCode)})).into_flow_result()?`;
+        return `WrapValue(Some(${wrapRustExpr(rustCode)})).into_flow_opt()?`;
       }
       case 'object':
         return emitRustObjectEntries(expr.entries, opts);
@@ -422,5 +452,5 @@ export function emitRustKeyExpr(keyExpr, opts = {}) {
   if (typeof keyExpr === 'string') {
     return toRustStringLiteral(keyExpr);
   }
-  return `crate::core::flow_engine::value_to_key(&(${emitRustExpr(keyExpr, opts)}))`;
+  return `crate::core::flow_engine::value_to_key_opt((${emitRustExpr(keyExpr, opts)}).as_ref())`;
 }

@@ -2,7 +2,8 @@ import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import net from 'node:net';
 
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const FNET_REF_DIR = path.resolve(import.meta.dir, '../fnet-reference');
@@ -598,8 +599,8 @@ describe('Phase 8b.1: Curated Bun-vs-Rust Differential Conformance Suite (#253, 
           return:
             message: e::error["message"].clone()
             name: e::error["name"].clone()
-            code: e::error["code"].clone()
-            status: e::error["status"].clone()
+            code: e::error.get("code").cloned()
+            status: e::error.get("status").cloned()
     - c-numcode:
         try:
           raise:
@@ -945,5 +946,235 @@ fact:
       expect(run.status).toBe(0);
       expect(JSON.parse(run.stdout)).toEqual(exp);
     }
+  }, 180_000);
+
+  test('N1/N2/N3: sentinel-free undefined across pipeline/HTTP/MCP, closure markers without `?`, and depth-independent panic catching (n=10 & n=300)', async () => {
+    // N1: `undef` probes (Bun vs Rust twin) — missing v:: inside e:: is Value::Null (never a sentinel),
+    // while YAML object/array/return semantics match Bun cleanly.
+    assertTwinsMatch('undef', {
+      bun: `main:
+  steps:
+    - s1:
+        try:
+          raise: plain
+        except:
+          assign:
+            - err_code_null: e::error.code == null
+    - s2:
+        return:
+          isnull: e::v::missing == null
+          fmt: e::"[" + (v::missing ?? "d") + "]"
+          arr: [v::missing, 1]
+          nested: { k: v::missing, j: 1 }
+          err_code_null: v::err_code_null
+`,
+      rust: `main:
+  steps:
+    - s1:
+        try:
+          raise: plain
+        except:
+          assign:
+            - err_code_null: e::error["code"].is_null()
+    - s2:
+        return:
+          isnull: e::v::missing.is_null()
+          fmt: e::format!("[{}]", v::missing.as_str().unwrap_or("d"))
+          arr: [v::missing, 1]
+          nested: { k: v::missing, j: 1 }
+          err_code_null: v::err_code_null
+`,
+    });
+
+    // N1: No-return flow across default, call/1, pipeline, HTTP, and MCP stdio — NEVER leaks any sentinel
+    const noRetYaml = `main:
+  steps:
+    - work:
+        print: v::missing
+        assign:
+          - x: 1
+`;
+    const noRetFeatures = [
+      '  cli:',
+      '    pipeline:',
+      '      enabled: true',
+      '    http:',
+      '      enabled: true',
+      '    mcp:',
+      '      enabled: true',
+      '      tool:',
+      '        name: noret',
+      '        description: No-return flow probe',
+      '',
+    ].join('\n');
+    const noRetRust = buildRustTwin('cf-r-noret-modes', noRetYaml, noRetFeatures);
+
+    // 1) default mode -> empty stdout, stderr prints "undefined" (never sentinel)
+    const defRun = runTwin('rust', noRetRust, ['--stdout-format', 'json']);
+    expect(defRun.status).toBe(0);
+    expect(defRun.stdout).toBe('');
+    expect(defRun.stderr.trim()).toBe('undefined');
+
+    // 2) call/1 mode -> raw JSON `null` on stdout (never sentinel)
+    const callRun = spawnSync(noRetRust.binPath, ['--cli-mode', 'call'], {
+      cwd: noRetRust.dir,
+      input: '{}\n',
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(callRun.status).toBe(0);
+    expect(callRun.stdout).not.toContain('__fnet_undef');
+    expect(JSON.parse(callRun.stdout.trim())).toBeNull();
+
+    // 3) pipeline mode -> clean JSON line `null` (never sentinel)
+    const pipeRun = spawnSync(noRetRust.binPath, ['--cli-mode', 'pipeline'], {
+      cwd: noRetRust.dir,
+      input: '{}\n',
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(pipeRun.status).toBe(0);
+    expect(pipeRun.stdout).not.toContain('__fnet_undef');
+    expect(JSON.parse(pipeRun.stdout.trim())).toBeNull();
+
+    // 4) MCP stdio mode -> tools/call returns clean JSON-RPC response (never sentinel)
+    const mcpIn = [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'noret', arguments: {} } }),
+    ].join('\n') + '\n';
+    const mcpRun = spawnSync(noRetRust.binPath, ['--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
+      cwd: noRetRust.dir,
+      input: mcpIn,
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(mcpRun.status).toBe(0);
+    expect(mcpRun.stdout).not.toContain('__fnet_undef');
+    const mcpResponses = mcpRun.stdout
+      .split('\n')
+      .filter((l) => l.trim().startsWith('{'))
+      .map((l) => JSON.parse(l));
+    const toolCallResp = mcpResponses.find((m) => m.id === 2);
+    expect(toolCallResp).toBeDefined();
+    expect(toolCallResp.error).toBeUndefined();
+    expect(JSON.stringify(toolCallResp.result)).not.toContain('__fnet_undef');
+
+    // 5) HTTP mode -> POST / returns clean JSON `null` (never sentinel)
+    const port = await new Promise((resolve, reject) => {
+      const srv = net.createServer();
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        srv.close(() => resolve(addr.port));
+      });
+      srv.on('error', reject);
+    });
+    const httpProc = spawn(noRetRust.binPath, ['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
+      cwd: noRetRust.dir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      let resp = null;
+      for (let i = 0; i < 40; i++) {
+        try {
+          resp = await fetch(`http://127.0.0.1:${port}/cf-r-noret-modes`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{}',
+          });
+          break;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      expect(resp).not.toBeNull();
+      expect(resp.status).toBe(200);
+      const bodyText = await resp.text();
+      expect(bodyText).not.toContain('__fnet_undef');
+      expect(JSON.parse(bodyText)).toBeNull();
+    } finally {
+      httpProc.kill('SIGTERM');
+    }
+
+    // N2: Dotted/indexed v:: & for:: markers inside Rust closures compile without `?`
+    const closureRust = buildRustTwin(
+      'cf-r-closure',
+      `main:
+  steps:
+    - setup:
+        assign:
+          - cfg: { offset: 10 }
+          - rows: [{ base: 1 }, { base: 2 }]
+    - run:
+        for:
+          in: v::rows
+          as: row
+          assign:
+            - mapped: 'e::vec![1, 2, 3].into_iter().map(|x| x + v::cfg.offset.as_i64().unwrap_or(0) + for::row.base.as_i64().unwrap_or(0)).collect::<Vec<_>>()'
+    - out:
+        return:
+          mapped: v::mapped
+          missing_in_closure: 'e::[0].into_iter().map(|_| v::cfg.absent.as_i64().unwrap_or(99)).next().unwrap()'
+`
+    );
+    const closureRun = runTwin('rust', closureRust, ['--stdout-format', 'json']);
+    expect(closureRun.status).toBe(0);
+    expect(closureRun.json).toEqual({
+      mapped: [13, 14, 15],
+      missing_in_closure: 99,
+    });
+
+    // N3: CatchUnwindFuture catches panics inside try/except at ANY depth (both n=10 and n=300) AND inside modules
+    const panicDepthRust = buildRustTwin(
+      'cf-r-panic-depth',
+      `main:
+  params:
+    - n: 10
+    - mode: recur
+  steps:
+    - mdef:
+        modules:
+          boom_mod:
+            export: true
+            assign:
+              - x: 'e::v::nope.as_i64().expect("mod boom")'
+    - guard:
+        try:
+          if::e::v::mode == "mod":
+            assign:
+              - y: e::m::boom_mod()
+          else:
+            call: dive
+            args:
+              n: v::n
+        except:
+          return:
+            name: e::error["name"].clone()
+            message: e::error["message"].clone()
+dive:
+  params:
+    - n
+  steps:
+    - check:
+        if::e::v::n.as_i64().unwrap() <= 0:
+          assign:
+            - p: 'e::v::nope.as_i64().expect("boom at bottom")'
+    - next_level:
+        call: dive
+        args:
+          n: e::v::n.as_i64().unwrap() - 1
+`
+    );
+    const p10 = runTwin('rust', panicDepthRust, ['--json', '{"n":10}', '--stdout-format', 'json']);
+    expect(p10.status).toBe(0);
+    expect(p10.json).toEqual({ name: 'Panic', message: 'boom at bottom' });
+
+    const p300 = runTwin('rust', panicDepthRust, ['--json', '{"n":300}', '--stdout-format', 'json']);
+    expect(p300.status).toBe(0);
+    expect(p300.json).toEqual({ name: 'Panic', message: 'boom at bottom' });
+
+    const pMod = runTwin('rust', panicDepthRust, ['--json', '{"mode":"mod"}', '--stdout-format', 'json']);
+    expect(pMod.status).toBe(0);
+    expect(pMod.json).toEqual({ name: 'Panic', message: 'mod boom' });
   }, 180_000);
 });

@@ -63,18 +63,26 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     expect(lowered).toContain('r#"a "quote" v::in_raw_hash"#');
     expect(lowered).toContain('br##"a "# v::in_braw "##');
     expect(lowered).toContain('"v::after_lifetime"');
-    // Unprotected markers MUST be substituted
+    // Unprotected markers MUST be substituted (infallible inside e:: so they work inside Rust closures!)
     expect(lowered).toContain('flow.get_var("real")');
-    expect(lowered).toContain('flow.get_var_path("user.id")?.as_i64().unwrap()');
+    expect(lowered).toContain('flow.get_var_path("user.id").as_i64().unwrap()');
     expect(lowered).toContain('count-flow.get_var("total").as_i64().unwrap()');
   });
 
-  test('substituteRustMarkers leaves standard Rust paths untouched and handles dotted/indexed paths & method calls', () => {
+  test('substituteRustMarkers leaves standard Rust paths untouched, handles dotted/indexed paths & works inside closures without `?`', () => {
     const src = 'std::cmp::max(v::items[0].as_i64().unwrap(), for::row.count.as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()';
     const lowered = substituteRustMarkers(src);
     expect(lowered).toBe(
-      'std::cmp::max(flow.get_var_path("items[0]")?.as_i64().unwrap(), flow.get_for_path("row.count")?.as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()'
+      'std::cmp::max(flow.get_var_path("items[0]").as_i64().unwrap(), flow.get_for_path("row.count").as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()'
     );
+
+    // N2: dotted/indexed markers inside Rust closures must NOT emit `?`
+    const closureSrc = 'vec![1, 2, 3].into_iter().map(|x| x + v::cfg.offset.as_i64().unwrap_or(0)).collect::<Vec<_>>()';
+    const loweredClosure = substituteRustMarkers(closureSrc);
+    expect(loweredClosure).toBe(
+      'vec![1, 2, 3].into_iter().map(|x| x + flow.get_var_path("cfg.offset").as_i64().unwrap_or(0)).collect::<Vec<_>>()'
+    );
+    expect(loweredClosure).not.toContain('?');
 
     // Turbofish method calls on path markers must not swallow the method name
     expect(substituteRustMarkers('v::text.as_str().unwrap().parse::<i64>().unwrap()')).toBe(
@@ -85,41 +93,41 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
   test('substituteRustMarkers rewrites m:: module calls with zero, single, and multiple args', () => {
     const opts = { resolveModule: (name) => (name === 'double' ? 'mod_double' : name === 'add' ? 'mod_add' : null) };
     expect(substituteRustMarkers('m::double(21)', opts)).toBe(
-      '{ let __ma0 = WrapValue(Some(21)).into_flow_result()?; mod_double(flow, ctx, __ma0.clone(), __ma0).await? }'
+      '{ let __ma0 = WrapValue(Some(21)).into_flow_opt()?.unwrap_or(serde_json::Value::Null); mod_double(flow, ctx, __ma0.clone(), __ma0).await?.unwrap_or(serde_json::Value::Null) }'
     );
     expect(substituteRustMarkers('m::double()', opts)).toBe(
-      'mod_double(flow, ctx, serde_json::Value::Array(Vec::new()), crate::core::flow_engine::undefined()).await?'
+      'mod_double(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?.unwrap_or(serde_json::Value::Null)'
     );
     expect(substituteRustMarkers('m::add(v::a, for::b)', opts)).toBe(
-      '{ let __margs = vec![WrapValue(Some(flow.get_var("a"))).into_flow_result()?, WrapValue(Some(flow.get_for("b"))).into_flow_result()?]; let __min = __margs.first().cloned().unwrap_or_else(crate::core::flow_engine::undefined); mod_add(flow, ctx, serde_json::Value::Array(__margs), __min).await? }'
+      '{ let __margs = vec![WrapValue(Some(flow.get_var("a"))).into_flow_opt()?.unwrap_or(serde_json::Value::Null), WrapValue(Some(flow.get_for("b"))).into_flow_opt()?.unwrap_or(serde_json::Value::Null)]; let __min = __margs.first().cloned().unwrap_or(serde_json::Value::Null); mod_add(flow, ctx, serde_json::Value::Array(__margs), __min).await?.unwrap_or(serde_json::Value::Null) }'
     );
     expect(() => substituteRustMarkers('m::missing(1)', opts)).toThrow("Module 'm::missing' is not in scope");
   });
 
-  test('emitRustExpr lowers every ExprIR kind cleanly, avoids doubled braces, and refuses form expressions (f::)', () => {
-    expect(emitRustExpr(parseExprIR(null))).toBe('serde_json::Value::Null');
-    expect(emitRustExpr(parseExprIR(true))).toBe('serde_json::Value::Bool(true)');
-    expect(emitRustExpr(parseExprIR(42))).toBe('serde_json::json!(42_i64)');
-    expect(emitRustExpr(parseExprIR(3.5))).toBe('serde_json::json!(3.5_f64)');
-    expect(emitRustExpr(parseExprIR(-0))).toBe('serde_json::json!(-0.0_f64)');
-    expect(emitRustExpr(parseExprIR('hello'))).toBe('serde_json::Value::String("hello".to_string())');
-    expect(emitRustExpr(parseExprIR('v::user.id'))).toBe('flow.get_var_path("user.id")?');
-    expect(emitRustExpr(parseExprIR('for::item.name'))).toBe('flow.get_for_path("item.name")?');
-    expect(emitRustExpr(parseExprIR('e::1 + 2'))).toBe('WrapValue(Some(1 + 2)).into_flow_result()?');
+  test('emitRustExpr lowers every ExprIR kind cleanly to Option<Value>, avoids doubled braces, and refuses form expressions (f::)', () => {
+    expect(emitRustExpr(parseExprIR(null))).toBe('Some(serde_json::Value::Null)');
+    expect(emitRustExpr(parseExprIR(true))).toBe('Some(serde_json::Value::Bool(true))');
+    expect(emitRustExpr(parseExprIR(42))).toBe('Some(serde_json::json!(42_i64))');
+    expect(emitRustExpr(parseExprIR(3.5))).toBe('Some(serde_json::json!(3.5_f64))');
+    expect(emitRustExpr(parseExprIR(-0))).toBe('Some(serde_json::json!(-0.0_f64))');
+    expect(emitRustExpr(parseExprIR('hello'))).toBe('Some(serde_json::Value::String("hello".to_string()))');
+    expect(emitRustExpr(parseExprIR('v::user.id'))).toBe('flow.get_var_path_opt("user.id")?');
+    expect(emitRustExpr(parseExprIR('for::item.name'))).toBe('flow.get_for_path_opt("item.name")?');
+    expect(emitRustExpr(parseExprIR('e::1 + 2'))).toBe('WrapValue(Some(1 + 2)).into_flow_opt()?');
     // M8: block expression already wrapped in `{ ... }` must not be double-wrapped `{ { ... } }`
-    expect(emitRustExpr(parseExprIR('e::{ let x = 1; x + 2 }'))).toBe('WrapValue(Some({ let x = 1; x + 2 })).into_flow_result()?');
+    expect(emitRustExpr(parseExprIR('e::{ let x = 1; x + 2 }'))).toBe('WrapValue(Some({ let x = 1; x + 2 })).into_flow_opt()?');
     expect(emitRustExpr(parseExprIR(new Date('2020-01-02T03:04:05.000Z')))).toBe(
-      'serde_json::Value::String("2020-01-02T03:04:05.000Z".to_string())'
+      'Some(serde_json::Value::String("2020-01-02T03:04:05.000Z".to_string()))'
     );
 
     const objIr = parseExprIR({ 'e::sum': '1 + 2', label: 'v::name', 'e::__proto__': '{ polluted: true }' });
     const objRs = emitRustExpr(objIr);
-    expect(objRs).toContain('"label".to_string(), flow.get_var("name")');
-    expect(objRs).toContain('"sum".to_string(), WrapValue(Some(1 + 2)).into_flow_result()?');
+    expect(objRs).toContain('if let Some(__v) = flow.get_var_opt("name") { __m.insert("label".to_string(), __v); }');
+    expect(objRs).toContain('if let Some(__v) = WrapValue(Some(1 + 2)).into_flow_opt()? { __m.insert("sum".to_string(), __v); }');
     expect(objRs).not.toContain('__proto__');
 
     expect(emitRustKeyExpr('plain')).toBe('"plain"');
-    expect(emitRustKeyExpr(parseExprIR('v::k'))).toBe('crate::core::flow_engine::value_to_key(&(flow.get_var("k")))');
+    expect(emitRustKeyExpr(parseExprIR('v::k'))).toBe('crate::core::flow_engine::value_to_key_opt((flow.get_var_opt("k")).as_ref())');
 
     expect(() => emitRustExpr(parseExprIR('f::email'))).toThrow("Form expression 'f::email' is not supported");
   });
