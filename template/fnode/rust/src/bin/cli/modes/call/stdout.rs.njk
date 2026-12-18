@@ -1,0 +1,188 @@
+{# call/1 protocol fd-diverted stdout writer, error serializer, and panic extractor; included by cli/modes/call/index.rs.njk #}
+
+enum CallStdout {
+    #[cfg(unix)]
+    File(std::fs::File),
+    #[cfg(windows)]
+    WinHandle(*mut std::ffi::c_void),
+    #[cfg(not(any(unix, windows)))]
+    Std,
+}
+
+impl CallStdout {
+    fn write_all_bytes(&mut self, data: &[u8]) -> io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            CallStdout::File(f) => {
+                f.write_all(data)?;
+                f.flush()
+            }
+            #[cfg(windows)]
+            CallStdout::WinHandle(handle) => {
+                #[link(name = "kernel32")]
+                extern "system" {
+                    fn WriteFile(
+                        h_file: *mut std::ffi::c_void,
+                        lp_buffer: *const u8,
+                        n_number_of_bytes_to_write: u32,
+                        lp_number_of_bytes_written: *mut u32,
+                        lp_overlapped: *mut std::ffi::c_void,
+                    ) -> i32;
+                }
+                let mut offset = 0usize;
+                while offset < data.len() {
+                    let remaining = data.len() - offset;
+                    let chunk = if remaining > u32::MAX as usize {
+                        u32::MAX
+                    } else {
+                        remaining as u32
+                    };
+                    let mut written: u32 = 0;
+                    let ok = unsafe {
+                        WriteFile(
+                            *handle,
+                            data.as_ptr().add(offset),
+                            chunk,
+                            &mut written,
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    if ok == 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if written == 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::WriteZero,
+                            "short write to call stdout",
+                        ));
+                    }
+                    offset += written as usize;
+                }
+                Ok(())
+            }
+            #[cfg(not(any(unix, windows)))]
+            CallStdout::Std => {
+                let mut out = io::stdout().lock();
+                out.write_all(data)?;
+                out.flush()
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn take_call_stdout() -> io::Result<CallStdout> {
+    use std::os::unix::io::FromRawFd;
+    extern "C" {
+        fn dup(oldfd: i32) -> i32;
+        fn dup2(oldfd: i32, newfd: i32) -> i32;
+        fn close(fd: i32) -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    let _ = io::stdout().flush();
+    let saved_fd = unsafe { dup(1) };
+    if saved_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // F_SETFD = 2, FD_CLOEXEC = 1 hold on every POSIX target.
+    let _ = unsafe { fcntl(saved_fd, 2, 1) };
+    if unsafe { dup2(2, 1) } < 0 {
+        let err = io::Error::last_os_error();
+        unsafe { close(saved_fd) };
+        return Err(err);
+    }
+    Ok(CallStdout::File(unsafe { std::fs::File::from_raw_fd(saved_fd) }))
+}
+
+#[cfg(windows)]
+fn take_call_stdout() -> io::Result<CallStdout> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> *mut std::ffi::c_void;
+        fn SetStdHandle(n_std_handle: u32, h_handle: *mut std::ffi::c_void) -> i32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+    let invalid = (-1isize) as *mut std::ffi::c_void;
+
+    let _ = io::stdout().flush();
+    let saved_handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if saved_handle.is_null() || saved_handle == invalid {
+        return Err(io::Error::last_os_error());
+    }
+    let stderr_handle = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+    if !stderr_handle.is_null() && stderr_handle != invalid {
+        let _ = unsafe { SetStdHandle(STD_OUTPUT_HANDLE, stderr_handle) };
+    }
+    Ok(CallStdout::WinHandle(saved_handle))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn take_call_stdout() -> io::Result<CallStdout> {
+    Ok(CallStdout::Std)
+}
+
+fn write_call_line(out: &mut CallStdout, json_line: &str) -> io::Result<()> {
+    out.write_all_bytes(json_line.as_bytes())?;
+    out.write_all_bytes(b"\n")
+}
+
+fn write_call_line_or_exit(out: &mut CallStdout, json_line: &str) {
+    if let Err(e) = write_call_line(out, json_line) {
+        let mut err = io::stderr().lock();
+        let _ = writeln!(err, "Failed to write call/1 output: {e}").and_then(|()| err.flush());
+        std::process::exit(2);
+    }
+}
+
+fn write_call_error(
+    out: &mut CallStdout,
+    message: &str,
+    name: Option<&str>,
+    code: Option<&str>,
+    status: Option<u16>,
+) {
+    // Emit keys in canonical order (message, name, code, status) without serde_json preserve_order.
+    let mut buf = String::from("{\"error\":{\"message\":");
+    match serde_json::to_string(message) {
+        Ok(m) => buf.push_str(&m),
+        Err(_) => buf.push_str("\"error\""),
+    }
+    if let Some(n) = name {
+        if !n.is_empty() && n != "Error" {
+            if let Ok(ns) = serde_json::to_string(n) {
+                buf.push_str(",\"name\":");
+                buf.push_str(&ns);
+            }
+        }
+    }
+    if let Some(c) = code {
+        if !c.is_empty() {
+            if let Ok(cs) = serde_json::to_string(c) {
+                buf.push_str(",\"code\":");
+                buf.push_str(&cs);
+            }
+        }
+    }
+    if let Some(s) = status {
+        buf.push_str(",\"status\":");
+        buf.push_str(&s.to_string());
+    }
+    buf.push_str("}}");
+    write_call_line_or_exit(out, &buf);
+}
+
+fn extract_call_panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    let raw = if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        String::from("panic")
+    };
+{%- if rust.secretsEnabled %}
+    {{ rust.libIdent }}::redact(&raw)
+{%- else %}
+    raw
+{%- endif %}
+}

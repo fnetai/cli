@@ -1,0 +1,3 @@
+{# HTTP mode endpoint path constant; included by cli/core/args/index.rs.njk when rust.httpEnabled #}
+
+const HTTP_PATH: &str = {{ rust.httpPath | dump | safe }};

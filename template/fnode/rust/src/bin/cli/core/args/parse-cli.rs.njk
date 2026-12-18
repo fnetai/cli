@@ -1,0 +1,237 @@
+{# Command-line argument parser producing CliOptions; included by cli/core/args/index.rs.njk #}
+
+fn parse_cli_args() -> Result<CliOptions, String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut cli_mode = String::from("default");
+    let mut stdout_format = String::from("pretty");
+    let{% if not rust.disableJsonFlag %} mut{% endif %} json_override: Option<Value> = None;
+    let mut flag_map = Map::new();
+    let mut raw_flag_map = Map::new();
+    let mut has_untyped_coercion = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            i += 1;
+            continue;
+        }
+        if arg == "-h" || arg == "--help" {
+            print_help();
+            std::process::exit(0);
+        }
+        if arg == "-V" || arg == "--version" {
+            println!("{NAME} {VERSION}");
+            std::process::exit(0);
+        }
+        if arg == "--cli-mode" {
+            i += 1;
+            if i >= args.len() {
+                return Err("Missing value for --cli-mode".to_string());
+            }
+            cli_mode = args[i].clone();
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--cli-mode=") {
+            cli_mode = val.to_string();
+            i += 1;
+            continue;
+        }
+{%- if rust.anyServerEnabled %}
+        if arg == "--cli_mode" {
+            i += 1;
+            if i >= args.len() {
+                return Err("Missing value for --cli_mode".to_string());
+            }
+            cli_mode = args[i].clone();
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--cli_mode=") {
+            cli_mode = val.to_string();
+            i += 1;
+            continue;
+        }
+{%- endif %}
+        if arg == "--stdout-format" {
+            i += 1;
+            if i >= args.len() {
+                return Err("Missing value for --stdout-format".to_string());
+            }
+            stdout_format = args[i].clone();
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--stdout-format=") {
+            stdout_format = val.to_string();
+            i += 1;
+            continue;
+        }
+{%- if not rust.disableJsonFlag %}
+        if arg == "--json" {
+            i += 1;
+            if i >= args.len() {
+                return Err("Missing value for --json".to_string());
+            }
+            let parsed: Value = serde_json::from_str(&args[i])
+                .map_err(|e| format!("Invalid JSON for --json: {e}"))?;
+{%- if rust.isFlow %}
+            if !parsed.is_object() {
+                return Err("Invalid JSON for --json: expected a JSON object".to_string());
+            }
+{%- endif %}
+            json_override = Some(parsed);
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--json=") {
+            let parsed: Value = serde_json::from_str(val)
+                .map_err(|e| format!("Invalid JSON for --json: {e}"))?;
+{%- if rust.isFlow %}
+            if !parsed.is_object() {
+                return Err("Invalid JSON for --json: expected a JSON object".to_string());
+            }
+{%- endif %}
+            json_override = Some(parsed);
+            i += 1;
+            continue;
+        }
+{%- endif %}
+
+        if let Some(rest) = arg.strip_prefix("--") {
+            let (key, explicit_val) = if let Some((k, v)) = rest.split_once('=') {
+                (k, Some(v.to_string()))
+            } else if let Some(neg) = rest.strip_prefix("no-") {
+                let is_arr = schema_type(neg) == Some("array");
+                insert_nested(&mut flag_map, neg, Value::Bool(false), is_arr);
+                insert_nested(&mut raw_flag_map, neg, Value::Bool(false), is_arr);
+                i += 1;
+                continue;
+            } else if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                let val = args[i + 1].clone();
+                i += 1;
+                (rest, Some(val))
+            } else {
+                (rest, None)
+            };
+
+            let stype = schema_type(key);
+            let is_arr = stype == Some("array");
+
+            match explicit_val {
+                Some(raw) => {
+                    let typed_val = match stype {
+{% if rust.validateInput %}                        Some(expected) => parse_with_type(key, &raw, expected).unwrap_or_else(|_| Value::String(raw.clone())),
+{% else %}                        Some(expected) => parse_with_type(key, &raw, expected)?,
+{% endif %}                        None => {
+                            let coerced = parse_untyped(&raw);
+                            if !coerced.is_string() {
+                                has_untyped_coercion = true;
+                            }
+                            coerced
+                        }
+                    };
+                    let raw_val = match stype {
+                        Some(_) => typed_val.clone(),
+                        None => Value::String(raw),
+                    };
+                    insert_nested(&mut flag_map, key, typed_val, is_arr);
+                    insert_nested(&mut raw_flag_map, key, raw_val, is_arr);
+                }
+                None => {
+                    // A bare flag (--flag) is only boolean when not declared as another type.
+                    if let Some(expected) = stype {
+                        if expected != "boolean" {
+                            return Err(format!("Missing value for --{key}"));
+                        }
+                    }
+                    insert_nested(&mut flag_map, key, Value::Bool(true), is_arr);
+                    insert_nested(&mut raw_flag_map, key, Value::Bool(true), is_arr);
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        return Err(format!("Unexpected positional argument: {arg}"));
+    }
+
+    let (pipeline_mode, pipeline_format) = if cli_mode == "pipeline" {
+        (
+            extract_pipeline_opt(&raw_flag_map, "pipeline-mode", "pipeline_mode", "lines")?,
+            extract_pipeline_opt(&raw_flag_map, "pipeline-format", "pipeline_format", "json")?,
+        )
+    } else {
+        (String::from("lines"), String::from("json"))
+    };
+{%- if rust.mcpEnabled %}
+
+    let mcp_transport = if cli_mode == "mcp" {
+        extract_mcp_transport_opt(&raw_flag_map)?
+    } else {
+        String::from("stdio")
+    };
+    let cli_verbose = if cli_mode == "mcp" && mcp_transport == "http" {
+        extract_bool_flag(&raw_flag_map, "cli-verbose", "cli_verbose")
+    } else {
+        false
+    };
+{%- endif %}
+{%- if rust.anyServerEnabled %}
+
+    let (cli_port, cli_host) = if {% for m in rust.serverModes %}{% if not loop.first %} || {% endif %}{% if m == 'mcp' %}cli_mode == "mcp" && mcp_transport == "http"{% else %}cli_mode == "{{ m }}"{% endif %}{% endfor %} {
+        extract_http_bind_opts(&raw_flag_map)?
+    } else {
+        (3000u16, None)
+    };
+{%- endif %}
+{%- if rust.webhookEnabled %}
+
+    let (webhook_path, webhook_secret, webhook_signature_header) = if cli_mode == "webhook" {
+        extract_webhook_opts(&raw_flag_map)?
+    } else {
+        (String::from("/webhook"), None, String::from("x-hub-signature-256"))
+    };
+{%- endif %}
+{%- if rust.websocketEnabled %}
+
+    let ws_heartbeat = if cli_mode == "websocket" {
+        extract_ws_heartbeat_opt(&raw_flag_map)?
+    } else {
+        30_000
+    };
+{%- endif %}
+
+    let input = merge_into(&json_override, flag_map, cli_mode == "default");
+    let raw_fallback_input = if has_untyped_coercion {
+        Some(merge_into(&json_override, raw_flag_map, false))
+    } else {
+        None
+    };
+
+    Ok(CliOptions {
+        cli_mode,
+        pipeline_mode,
+        pipeline_format,
+{%- if rust.anyServerEnabled %}
+        cli_port,
+        cli_host,
+{%- endif %}
+{%- if rust.webhookEnabled %}
+        webhook_path,
+        webhook_secret,
+        webhook_signature_header,
+{%- endif %}
+{%- if rust.websocketEnabled %}
+        ws_heartbeat,
+{%- endif %}
+{%- if rust.mcpEnabled %}
+        mcp_transport,
+        cli_verbose,
+{%- endif %}
+        input,
+        raw_fallback_input,
+        stdout_format,
+    })
+}

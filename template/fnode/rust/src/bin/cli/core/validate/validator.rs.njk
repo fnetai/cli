@@ -1,0 +1,167 @@
+{# Cached JSON Schema validator and AJV-compatible error formatter; included by cli/core/validate/index.rs.njk when rust.validateInput #}
+
+fn format_ajv_error(err: &jsonschema::ValidationError<'_>) -> String {
+    use jsonschema::error::{TypeKind, ValidationErrorKind};
+
+    let instance_path = err.instance_path().to_string();
+    let schema_path = format!("#{}", err.schema_path());
+    let keyword = err.kind().keyword();
+
+    let (params, message): (Vec<(&str, String)>, String) = match err.kind() {
+        ValidationErrorKind::Required { property } => {
+            let prop = property.as_str().map(String::from).unwrap_or_else(|| property.to_string());
+            (
+                vec![("missingProperty", prop.clone())],
+                format!("must have required property '{prop}'"),
+            )
+        }
+        ValidationErrorKind::Type { kind } => {
+            let t = match kind {
+                TypeKind::Single(single) => single.to_string(),
+                TypeKind::Multiple(set) => set.into_iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","),
+            };
+            (vec![("type", t.clone())], format!("must be {t}"))
+        }
+        ValidationErrorKind::Minimum { limit } => (
+            vec![("comparison", ">=".to_string()), ("limit", limit.to_string())],
+            format!("must be >= {limit}"),
+        ),
+        ValidationErrorKind::Maximum { limit } => (
+            vec![("comparison", "<=".to_string()), ("limit", limit.to_string())],
+            format!("must be <= {limit}"),
+        ),
+        ValidationErrorKind::ExclusiveMinimum { limit } => (
+            vec![("comparison", ">".to_string()), ("limit", limit.to_string())],
+            format!("must be > {limit}"),
+        ),
+        ValidationErrorKind::ExclusiveMaximum { limit } => (
+            vec![("comparison", "<".to_string()), ("limit", limit.to_string())],
+            format!("must be < {limit}"),
+        ),
+        ValidationErrorKind::MinLength { limit } => (
+            vec![("limit", limit.to_string())],
+            format!("must NOT have fewer than {limit} characters"),
+        ),
+        ValidationErrorKind::MaxLength { limit } => (
+            vec![("limit", limit.to_string())],
+            format!("must NOT have more than {limit} characters"),
+        ),
+        ValidationErrorKind::Pattern { pattern } => (
+            vec![("pattern", pattern.clone())],
+            format!("must match pattern \"{pattern}\""),
+        ),
+        ValidationErrorKind::Format { format } => (
+            vec![("format", format.clone())],
+            format!("must match format \"{format}\""),
+        ),
+        ValidationErrorKind::Enum { options } => (
+            vec![("allowedValues", options.to_string())],
+            "must be equal to one of the allowed values".to_string(),
+        ),
+        ValidationErrorKind::Constant { expected_value } => (
+            vec![("allowedValue", expected_value.to_string())],
+            "must be equal to constant".to_string(),
+        ),
+        ValidationErrorKind::MultipleOf { multiple_of } => (
+            vec![("multipleOf", multiple_of.to_string())],
+            format!("must be multiple of {multiple_of}"),
+        ),
+        ValidationErrorKind::MinItems { limit } => (
+            vec![("limit", limit.to_string())],
+            format!("must NOT have fewer than {limit} items"),
+        ),
+        ValidationErrorKind::MaxItems { limit } => (
+            vec![("limit", limit.to_string())],
+            format!("must NOT have more than {limit} items"),
+        ),
+        ValidationErrorKind::UniqueItems => (vec![], "must NOT have duplicate items".to_string()),
+        ValidationErrorKind::MinProperties { limit } => (
+            vec![("limit", limit.to_string())],
+            format!("must NOT have fewer than {limit} properties"),
+        ),
+        ValidationErrorKind::MaxProperties { limit } => (
+            vec![("limit", limit.to_string())],
+            format!("must NOT have more than {limit} properties"),
+        ),
+        ValidationErrorKind::AdditionalProperties { unexpected } => {
+            let prop = unexpected.first().cloned().unwrap_or_default();
+            (
+                vec![("additionalProperty", prop)],
+                "must NOT have additional properties".to_string(),
+            )
+        }
+        ValidationErrorKind::AnyOf { .. } => (vec![], "must match a schema in anyOf".to_string()),
+        ValidationErrorKind::OneOfNotValid { .. } | ValidationErrorKind::OneOfMultipleValid { .. } => {
+            (vec![], "must match exactly one schema in oneOf".to_string())
+        }
+        ValidationErrorKind::Not { .. } => (vec![], "must NOT be valid".to_string()),
+        _ => (vec![], err.to_string()),
+    };
+
+    let mut out = format!("\n- instancePath: {instance_path}\n  schemaPath: {schema_path}\n  keyword: {keyword}");
+    if !params.is_empty() {
+        out.push_str("\n  params:");
+        for (k, v) in params {
+            out.push_str(&format!("\n    {k}: {v}"));
+        }
+    }
+    out.push_str(&format!("\n  message: {message}"));
+    out
+}
+
+fn cached_validator() -> &'static Result<(Value, jsonschema::Validator), String> {
+    static CACHE: std::sync::OnceLock<Result<(Value, jsonschema::Validator), String>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let schema: Value = serde_json::from_str(INPUT_SCHEMA_JSON)
+            .map_err(|e| format!("Invalid input schema: {e}"))?;
+        let validator = jsonschema::options()
+            .should_validate_formats(true)
+            .should_ignore_unknown_formats(true)
+            .with_format("email", ajv_format_email)
+            .with_format("hostname", ajv_format_hostname)
+            .with_format("ipv4", ajv_format_ipv4)
+            .with_format("ipv6", ajv_format_ipv6)
+            .with_format("uuid", ajv_format_uuid)
+            .with_format("uri", ajv_format_uri)
+            .with_format("uri-reference", ajv_format_uri_reference)
+            .with_format("date", ajv_format_date)
+            .with_format("time", |s| ajv_format_time(s, true))
+            .with_format("iso-time", |s| ajv_format_time(s, false))
+            .with_format("date-time", |s| ajv_format_date_time(s, true))
+            .with_format("iso-date-time", |s| ajv_format_date_time(s, false))
+            .with_format("duration", ajv_format_duration)
+            .with_format("json-pointer", ajv_format_json_pointer)
+            .with_format("json-pointer-uri-fragment", ajv_format_json_pointer_uri_fragment)
+            .with_format("url", ajv_format_url)
+            .with_format("byte", ajv_format_byte)
+            .with_number_format("int32", ajv_format_int32)
+            .with_number_format("int64", ajv_format_int64)
+            .with_number_format("float", |_| true)
+            .with_number_format("double", |_| true)
+            .with_format("idn-email", |_| true)
+            .with_format("idn-hostname", |_| true)
+            .with_format("iri", |_| true)
+            .with_format("iri-reference", |_| true)
+            .build(&schema)
+            .map_err(|e| format!("Invalid input schema: {e}"))?;
+        Ok((schema, validator))
+    })
+}
+
+fn validate_input_value(input: &mut Value) -> Result<(), String> {
+    let (schema, validator) = match cached_validator() {
+        Ok(pair) => pair,
+        Err(e) => return Err(e.clone()),
+    };
+    apply_defaults(schema, schema, input, 0);
+    let errors: Vec<_> = validator.iter_errors(input).collect();
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let mut out = String::from("Validation Errors:");
+    for err in errors {
+        out.push_str(&format_ajv_error(&err));
+    }
+    Err(out)
+}

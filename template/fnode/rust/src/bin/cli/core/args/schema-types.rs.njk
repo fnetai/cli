@@ -1,0 +1,15 @@
+{# Generated input schema property/item type lookup tables for CLI flag parsing; included by cli.rs.njk #}
+
+fn schema_type(key: &str) -> Option<&'static str> {
+    match key {
+{% for field in rust.inputSchemaFields %}        {{ field.key | dump | safe }} => Some({{ field.type | dump | safe }}),
+{% endfor %}        _ => None,
+    }
+}
+
+fn schema_item_type(key: &str) -> Option<&'static str> {
+    match key {
+{% for field in rust.inputSchemaFields %}{% if field.itemType %}        {{ field.key | dump | safe }} => Some({{ field.itemType | dump | safe }}),
+{% endif %}{% endfor %}        _ => None,
+    }
+}

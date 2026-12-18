@@ -1,0 +1,30 @@
+{# Pipeline mode output formatter; included by cli.rs.njk #}
+
+fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &str) {
+    if pipeline_format == "json" {
+        let serialized = if pipeline_mode == "full" {
+            serde_json::to_string_pretty(value)
+        } else {
+            serde_json::to_string(value)
+        };
+        match serialized {
+            Ok(s) => write_stdout_line(&s),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    match value {
+        Value::String(s) => write_stdout_line(s),
+        other => match serde_json::to_string_pretty(other) {
+            Ok(s) => write_stdout_line(&s),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        },
+    }
+}

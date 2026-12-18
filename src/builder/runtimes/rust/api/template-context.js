@@ -30,7 +30,8 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   if (base.mcpEnabled) availableModes.push('mcp');
   availableModes.push('call');
 
-  // Pure mode names that accept `--cli-port` / `--cli-host` (rendered into Rust conditions in cli.rs.njk)
+  // Pure mode names that accept `--cli-port` / `--cli-host`
+  // (rendered into Rust conditions in cli/core/args/parse-cli, cli/core/help, and cli/core/main-*)
   const serverModes = [];
   if (base.httpEnabled) serverModes.push('http');
   if (base.webhookEnabled) serverModes.push('webhook');
@@ -48,6 +49,22 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     base.mcpToolTitleLiteral || base.mcpToolOutputSchemaJson || base.mcpToolAnnotationsJson
   );
 
+  // First active server mode site that emits shared server helpers (write_server_log_line,
+  // invoke_server_core, bind_dual_stack, bind_http_listener) while preserving exact output order.
+  // Intentionally mirrors cli.rs.njk's `rust.httpServerEnabled` guard so the two stay coupled.
+  const serverHelpersSite = base.httpServerEnabled
+    ? 'http'
+    : base.websocketEnabled
+      ? 'websocket'
+      : base.mcpEnabled
+        ? 'mcp'
+        : null;
+  const needsInvokeServerCore = Boolean(
+    base.httpServerEnabled ||
+    base.websocketEnabled ||
+    (base.mcpEnabled && (base.mcpHttpEndpointEnabled || base.mcpWsEndpointEnabled))
+  );
+
   return {
     anyServerEnabled,
     availableModes,
@@ -58,6 +75,8 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     mcpHasProjectResources,
     mcpHasInputResource,
     mcpToolHasMeta,
+    serverHelpersSite,
+    needsInvokeServerCore,
   };
 }
 

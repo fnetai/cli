@@ -100,6 +100,30 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     expect(empty.mcpHasProjectResources).toBe(false);
     expect(empty.mcpHasInputResource).toBe(false);
     expect(empty.mcpToolHasMeta).toBe(false);
+    expect(empty.serverHelpersSite).toBe(null);
+    expect(empty.needsInvokeServerCore).toBe(false);
+
+    // serverHelpersSite precedence: http > websocket > mcp > null, and needsInvokeServerCore gating
+    expect(rustViewFlags({ httpServerEnabled: true, websocketEnabled: true, mcpEnabled: true })).toMatchObject({
+      serverHelpersSite: 'http',
+      needsInvokeServerCore: true,
+    });
+    expect(rustViewFlags({ websocketEnabled: true, mcpEnabled: true })).toMatchObject({
+      serverHelpersSite: 'websocket',
+      needsInvokeServerCore: true,
+    });
+    expect(rustViewFlags({ mcpEnabled: true })).toMatchObject({
+      serverHelpersSite: 'mcp',
+      needsInvokeServerCore: false,
+    });
+    expect(rustViewFlags({ mcpEnabled: true, mcpHttpEndpointEnabled: true })).toMatchObject({
+      serverHelpersSite: 'mcp',
+      needsInvokeServerCore: true,
+    });
+    expect(rustViewFlags({ mcpEnabled: true, mcpWsEndpointEnabled: true })).toMatchObject({
+      serverHelpersSite: 'mcp',
+      needsInvokeServerCore: true,
+    });
 
     // Self-consistency: httpEnabled alone (without httpServerEnabled) still sets anyServerEnabled + serverModes
     const httpOnly = rustViewFlags({ httpEnabled: true });
@@ -223,6 +247,15 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
               expect(out.includes('const MCP_PROJECT_RESOURCES:')).toBe(
                 Boolean(ctx.rust.mcpEnabled && ctx.rust.mcpHasProjectResources)
               );
+              expect(out.match(/\bfn write_server_log_line\(/g)?.length ?? 0).toBe(
+                ctx.rust.serverHelpersSite ? 1 : 0
+              );
+              expect(out.match(/\bfn bind_http_listener\(/g)?.length ?? 0).toBe(
+                ctx.rust.serverHelpersSite ? 1 : 0
+              );
+              expect(out.match(/\bfn invoke_server_core\(/g)?.length ?? 0).toBe(
+                ctx.rust.needsInvokeServerCore ? 1 : 0
+              );
               if (ctx.rust.anyServerEnabled) {
                 const expectedCond = ctx.rust.serverModes
                   .map((m) => (m === 'mcp' ? 'cli_mode == "mcp" && mcp_transport == "http"' : `cli_mode == "${m}"`))
@@ -237,5 +270,91 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     }
 
     expect(renderedCount).toBeGreaterThan(10_000);
+  });
+
+  test('exhaustive 128-shape server helper dedupe covers all serverHelpersSite sites and exact fn counts', () => {
+    const cliRoot = path.join(ROOT, 'template/fnode/rust');
+    const cliPath = path.join(cliRoot, 'src/bin/cli.rs.njk');
+    const cliTpl = new nunjucks.Template(
+      fs.readFileSync(cliPath, 'utf8'),
+      createPartialEnv(cliRoot),
+      cliPath
+    );
+
+    const bools = [false, true];
+    const sitesSeen = new Set();
+    let renders = 0;
+
+    for (const http of bools) {
+      for (const webhook of bools) {
+        for (const ws of bools) {
+          for (const mcp of bools) {
+            for (const mcpHttpEp of bools) {
+              for (const mcpWsEp of bools) {
+                for (const isAsync of bools) {
+                  const atom = makeSyntheticAtom({
+                    isAsync,
+                    validateInput: false,
+                    http,
+                    webhook,
+                    ws,
+                    mcp,
+                    mcpIn: false,
+                    mcpTitle: false,
+                    mcpOut: false,
+                    mcpAnn: false,
+                    mcpFlowTools: false,
+                    mcpHttpEp,
+                    mcpWsEp,
+                    secrets: false,
+                    res: 'none',
+                    flow: 0,
+                  });
+                  const ctx = buildRustTemplateContext(atom);
+                  const out = cliTpl.render(ctx);
+                  renders++;
+
+                  const expectedSite = (http || webhook) ? 'http' : ws ? 'websocket' : mcp ? 'mcp' : null;
+                  const expectedInvoke = Boolean(http || webhook || ws || (mcp && (mcpHttpEp || mcpWsEp)));
+                  expect(ctx.rust.serverHelpersSite).toBe(expectedSite);
+                  expect(ctx.rust.needsInvokeServerCore).toBe(expectedInvoke);
+                  sitesSeen.add(expectedSite);
+
+                  const expectedHelpers = expectedSite ? 1 : 0;
+                  expect(out.match(/\bfn write_server_log_line\(/g)?.length ?? 0).toBe(expectedHelpers);
+                  expect(out.match(/\bfn bind_dual_stack\(/g)?.length ?? 0).toBe(expectedHelpers);
+                  expect(out.match(/\bfn bind_http_listener\(/g)?.length ?? 0).toBe(expectedHelpers);
+                  expect(out.match(/\bfn invoke_server_core\(/g)?.length ?? 0).toBe(expectedInvoke ? 1 : 0);
+
+                  // Verify helpers were emitted at the expected site in cli.rs
+                  const logIdx = out.indexOf('fn write_server_log_line(');
+                  if (expectedSite === 'http') {
+                    const corsIdx = out.indexOf('fn cors_response(');
+                    const anchorIdx = http
+                      ? out.indexOf('async fn handle_http_request(')
+                      : out.indexOf('struct WebhookConfig {');
+                    expect(logIdx).toBeGreaterThan(corsIdx);
+                    expect(logIdx).toBeLessThan(anchorIdx);
+                  } else if (expectedSite === 'websocket') {
+                    const wsIdx = out.indexOf('async fn process_ws_text(');
+                    expect(logIdx).toBeGreaterThan(-1);
+                    expect(logIdx).toBeLessThan(wsIdx);
+                  } else if (expectedSite === 'mcp') {
+                    const mcpConstIdx = out.indexOf('const MCP_HTTP_PATH:');
+                    expect(logIdx).toBeGreaterThan(-1);
+                    expect(logIdx).toBeLessThan(mcpConstIdx);
+                  } else {
+                    expect(logIdx).toBe(-1);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(renders).toBe(128);
+    expect(sitesSeen).toEqual(new Set(['http', 'websocket', 'mcp', null]));
   });
 });

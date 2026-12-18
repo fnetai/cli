@@ -1,0 +1,114 @@
+{# call/1 mode runner (async CatchUnwindFuture and sync variants); included by cli/modes/call/index.rs.njk #}
+
+{% if rust.isAsync %}struct CatchUnwindFuture<F>(F);
+
+impl<F: std::future::Future> std::future::Future for CatchUnwindFuture<F> {
+    type Output = Result<F::Output, Box<dyn std::any::Any + Send>>;
+
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let inner = unsafe { self.map_unchecked_mut(|s| &mut s.0) };
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.poll(cx))) {
+            Ok(std::task::Poll::Pending) => std::task::Poll::Pending,
+            Ok(std::task::Poll::Ready(val)) => std::task::Poll::Ready(Ok(val)),
+            Err(payload) => std::task::Poll::Ready(Err(payload)),
+        }
+    }
+}
+
+async fn run_call_mode() {
+    let mut proto_out = match take_call_stdout() {
+        Ok(out) => out,
+        Err(e) => {
+            let mut err = io::stderr().lock();
+            let _ = writeln!(err, "Failed to initialize call stdout: {e}").and_then(|()| err.flush());
+            std::process::exit(2);
+        }
+    };
+
+    let{% if rust.validateInput %} mut{% endif %} parsed = match parse_call_stdin_input() {
+        Ok(v) => v,
+        Err(msg) => {
+            write_call_error(&mut proto_out, &msg, Some("InputError"), None, None);
+            std::process::exit(1);
+        }
+    };
+{% if rust.validateInput %}    if let Err(msg) = validate_input_value(&mut parsed) {
+        write_call_error(&mut proto_out, &msg, Some("ValidationError"), None, None);
+        std::process::exit(1);
+    }
+{% endif %}    // Poll on the main thread (same stack size as default mode) with catch_unwind containment.
+    match CatchUnwindFuture({{ rust.libIdent }}::call_checked(parsed)).await {
+        Ok(Ok(val)) => match serde_json::to_string(&val) {
+            Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
+            Err(e) => {
+                write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
+                std::process::exit(1);
+            }
+        },
+        Ok(Err(err)) => {
+            let (msg, name, code, status) = extract_call_error_tuple(err);
+            write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
+{%- if rust.isFlow %}
+            {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
+            std::process::exit(1);
+        }
+        Err(payload) => {
+            let msg = extract_call_panic_message(payload);
+            write_call_error(&mut proto_out, &msg, Some("Panic"), None, None);
+{%- if rust.isFlow %}
+            {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
+            std::process::exit(1);
+        }
+    }
+{%- if rust.isFlow %}
+    {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
+}
+{% else %}fn run_call_mode() {
+    let mut proto_out = match take_call_stdout() {
+        Ok(out) => out,
+        Err(e) => {
+            let mut err = io::stderr().lock();
+            let _ = writeln!(err, "Failed to initialize call stdout: {e}").and_then(|()| err.flush());
+            std::process::exit(2);
+        }
+    };
+
+    let{% if rust.validateInput %} mut{% endif %} parsed = match parse_call_stdin_input() {
+        Ok(v) => v,
+        Err(msg) => {
+            write_call_error(&mut proto_out, &msg, Some("InputError"), None, None);
+            std::process::exit(1);
+        }
+    };
+{% if rust.validateInput %}    if let Err(msg) = validate_input_value(&mut parsed) {
+        write_call_error(&mut proto_out, &msg, Some("ValidationError"), None, None);
+        std::process::exit(1);
+    }
+{% endif %}    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        {{ rust.libIdent }}::call_checked(parsed).map_err(extract_call_error_tuple)
+    })) {
+        Ok(Ok(val)) => match serde_json::to_string(&val) {
+            Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
+            Err(e) => {
+                write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
+                std::process::exit(1);
+            }
+        },
+        Ok(Err((msg, name, code, status))) => {
+            write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
+            std::process::exit(1);
+        }
+        Err(payload) => {
+            let msg = extract_call_panic_message(payload);
+            write_call_error(&mut proto_out, &msg, Some("Panic"), None, None);
+            std::process::exit(1);
+        }
+    }
+}
+{% endif %}

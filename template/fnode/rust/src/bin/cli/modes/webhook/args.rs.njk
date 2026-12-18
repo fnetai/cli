@@ -1,0 +1,18 @@
+{# Webhook CLI option extractor (--webhook-path/secret/signature-header); included by cli/core/args/index.rs.njk when rust.webhookEnabled #}
+
+fn extract_webhook_opts(raw_map: &Map<String, Value>) -> Result<(String, Option<String>, String), String> {
+    let path = extract_raw_opt(raw_map, "webhook-path", "webhook_path")?
+        .unwrap_or_else(|| String::from("/webhook"));
+    let secret = match extract_raw_opt(raw_map, "webhook-secret", "webhook_secret")? {
+        Some(s) => Some(s),
+        // var_os + lossy decoding: a value that is not valid UTF-8 must still enable
+        // verification (with the same key Bun derives from its decoded string), never turn it off.
+        None => std::env::var_os("WEBHOOK_SECRET")
+            .map(|v| v.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty()),
+    };
+    let signature_header =
+        extract_raw_opt(raw_map, "webhook-signature-header", "webhook_signature_header")?
+            .unwrap_or_else(|| String::from("x-hub-signature-256"));
+    Ok((path, secret, signature_header))
+}

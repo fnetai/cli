@@ -1,0 +1,79 @@
+{# WebSocket text dispatcher, prefixed stream wrapper, and handshake key validator; included by cli/modes/websocket/index.rs.njk when rust.websocketEnabled #}
+
+async fn process_ws_text(msg: &str) -> String {
+    let parsed: Value = match serde_json::from_str(msg) {
+        Ok(v) => v,
+        Err(_) => serde_json::json!({ "data": msg }),
+    };
+    match invoke_server_core(parsed).await {
+        Ok(result) => match serde_json::to_string(&result) {
+            Ok(json_body) => json_body,
+            Err(e) => serde_json::json!({
+                "error": e.to_string(),
+                "type": "processing_error"
+            })
+            .to_string(),
+        },
+        Err(msg) => serde_json::json!({
+            "error": msg,
+            "type": "processing_error"
+        })
+        .to_string(),
+    }
+}
+
+struct WsPrefixedStream {
+    prefix: Vec<u8>,
+    pos: usize,
+    inner: tokio::net::TcpStream,
+}
+
+impl tokio::io::AsyncRead for WsPrefixedStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        let this = self.get_mut();
+        if this.pos < this.prefix.len() {
+            let n = (this.prefix.len() - this.pos).min(buf.remaining());
+            buf.put_slice(&this.prefix[this.pos..this.pos + n]);
+            this.pos += n;
+            return std::task::Poll::Ready(Ok(()));
+        }
+        std::pin::Pin::new(&mut this.inner).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for WsPrefixedStream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<io::Result<usize>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
+fn is_valid_ws_key(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.len() == 24
+        && trimmed.ends_with("==")
+        && trimmed[..22]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}

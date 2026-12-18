@@ -1,0 +1,47 @@
+{# CLI --help output printer across active runtime modes; included by cli.rs.njk #}
+
+fn print_help() {
+    println!("{NAME} {VERSION}");
+    if !DESCRIPTION.is_empty() {
+        println!("{DESCRIPTION}");
+    }
+    println!();
+    println!("Usage:");
+    println!("  {NAME} [--<key> <value> ...]{% if not rust.disableJsonFlag %} [--json '<object>']{% endif %} [--stdout-format json|pretty]");
+    println!("  {% raw %}echo '{{\"key\":\"value\"}}'{% endraw %} | {NAME} --cli-mode pipeline");
+    println!();
+{%- if rust.inputSchemaHelpLiterals %}
+    println!("Input:");
+{% for lit in rust.inputSchemaHelpLiterals %}    println!("{}", {{ lit | safe }});
+{% endfor %}    println!();
+{%- endif %}
+    println!("Options:");
+    println!("  --cli-mode <mode>           Execution mode: default (default), {% for m in rust.availableModes %}{% if m != 'default' %}{% if loop.last %}or {{ m }}{% else %}{{ m }}, {% endif %}{% endif %}{% endfor %}");
+{%- if rust.httpEnabled and not rust.webhookEnabled and not rust.websocketEnabled and not rust.mcpEnabled %}
+    println!("  --cli-port <port>           HTTP server port (default: {{ rust.cliPort or 3000 }})");
+    println!("  --cli-host <host>           HTTP server bind host (default: {{ rust.cliHost or 'all interfaces' }})");
+{%- elif rust.anyServerEnabled %}
+    println!("  --cli-port <port>           Server port (default: {{ rust.cliPort or 3000 }})");
+    println!("  --cli-host <host>           Server bind host (default: {{ rust.cliHost or 'all interfaces' }})");
+{%- endif %}
+{%- if rust.webhookEnabled %}
+    println!("  --webhook-path <path>       Webhook endpoint path (default: /webhook)");
+    println!("  --webhook-secret <secret>   HMAC-SHA256 secret (prefer WEBHOOK_SECRET env var)");
+    println!("  --webhook-signature-header <header>  Signature header (default: x-hub-signature-256)");
+{%- endif %}
+{%- if rust.websocketEnabled %}
+    println!("  --ws-heartbeat <ms>         WebSocket ping interval in ms (default: 30000; 0 disables)");
+{%- endif %}
+{%- if rust.mcpEnabled %}
+    println!("  --mcp-transport <type>      MCP transport: stdio (default) or http");
+    println!("  --cli-verbose               Log MCP HTTP requests");
+{%- endif %}
+    println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
+    println!("  --pipeline-format <format>  Pipeline format: json (default) or text");
+{%- if not rust.disableJsonFlag %}
+    println!("  --json <json>               Pass raw JSON object as input");
+{%- endif %}
+    println!("  --stdout-format <format>    Output format: pretty (default) or json");
+    println!("  -V, --version               Print version");
+    println!("  -h, --help                  Print help");
+}
