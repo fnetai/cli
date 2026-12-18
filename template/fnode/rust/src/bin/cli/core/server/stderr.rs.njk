@@ -1,0 +1,6 @@
+{# Server mode stderr line logger; included by cli.rs.njk when rust.anyServerEnabled #}
+
+fn write_server_stderr_line(s: &str) {
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "{s}").and_then(|()| err.flush());
+}

@@ -1109,77 +1109,10 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         stdout_format,
     })
 }
-
-fn write_stdout_line(s: &str) {
-    let mut out = io::stdout().lock();
-    if let Err(e) = writeln!(out, "{s}").and_then(|()| out.flush()) {
-        if e.kind() == io::ErrorKind::BrokenPipe {
-            std::process::exit(0);
-        }
-        eprintln!("Error writing stdout: {e}");
-        std::process::exit(1);
-    }
-}
-
-fn write_output(value: &Value, format: &str) {
-    if format == "json" {
-        match serde_json::{% if rust.isFlow %}to_string_pretty{% else %}to_string{% endif %}(value) {
-            Ok(s) => write_stdout_line(&s),
-            Err(e) => {
-                eprintln!("Error: {e}");
-                std::process::exit(1);
-            }
-        }
-        return;
-    }
-
-    match value {
-        Value::Null => {}
-        Value::String(s) => write_stdout_line(s),
-        other => match serde_json::to_string_pretty(other) {
-            Ok(s) => write_stdout_line(&s),
-            Err(e) => {
-                eprintln!("Error: {e}");
-                std::process::exit(1);
-            }
-        },
-    }
-}
-
-fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &str) {
-    if pipeline_format == "json" {
-        let serialized = if pipeline_mode == "full" {
-            serde_json::to_string_pretty(value)
-        } else {
-            serde_json::to_string(value)
-        };
-        match serialized {
-            Ok(s) => write_stdout_line(&s),
-            Err(e) => {
-                eprintln!("Error: {e}");
-                std::process::exit(1);
-            }
-        }
-        return;
-    }
-
-    match value {
-        Value::String(s) => write_stdout_line(s),
-        other => match serde_json::to_string_pretty(other) {
-            Ok(s) => write_stdout_line(&s),
-            Err(e) => {
-                eprintln!("Error: {e}");
-                std::process::exit(1);
-            }
-        },
-    }
-}
+{%- include "./cli/core/output.rs.njk" %}
+{%- include "./cli/modes/pipeline/output.rs.njk" %}
 {%- if rust.anyServerEnabled %}
-
-fn write_server_stderr_line(s: &str) {
-    let mut err = io::stderr().lock();
-    let _ = writeln!(err, "{s}").and_then(|()| err.flush());
-}
+{%- include "./cli/core/server/stderr.rs.njk" %}
 {%- endif %}
 {%- include "./cli/modes/call/index.rs.njk" %}
 {%- if rust.httpServerEnabled or rust.mcpEnabled %}
