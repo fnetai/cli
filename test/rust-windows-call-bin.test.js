@@ -92,9 +92,9 @@ describe('Phase 8b.2 F6 (Windows): Rust flow call: bin: (.exe, .cmd with spaces,
       {
         'fnode.yml': `name: win-exe-callee\nfeatures:\n  s::runtime.type: rust\n`,
         'src/index.rs': `use serde_json::{json, Value};
-pub fn default(input: Value) -> Value {
+pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     let n = input.get("n").and_then(|v| v.as_i64()).unwrap_or(0);
-    json!({ "doubled": n * 2 })
+    Ok(json!({ "doubled": n * 2 }))
 }
 `,
       },
