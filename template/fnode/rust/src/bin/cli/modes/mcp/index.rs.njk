@@ -1,0 +1,39 @@
+{# MCP server mode orchestrator and constants; included by cli.rs.njk when rust.mcpEnabled #}
+
+const MCP_SERVER_NAME: &str = {{ rust.mcpServerNameLiteral | safe }};
+const MCP_SERVER_VERSION: &str = {{ rust.mcpServerVersionLiteral | safe }};
+{%- if not rust.mcpFlowTools %}
+const MCP_TOOL_NAME: &str = {{ rust.mcpToolNameLiteral | safe }};
+{%- if rust.mcpToolTitleLiteral %}
+const MCP_TOOL_TITLE: &str = {{ rust.mcpToolTitleLiteral | safe }};
+{%- endif %}
+const MCP_TOOL_DESCRIPTION: &str = {{ rust.mcpToolDescriptionLiteral | safe }};
+const MCP_TOOL_INPUT_SCHEMA_JSON: &str = {{ rust.mcpToolInputSchemaJson | dump | safe }};
+{%- endif %}
+{%- if rust.mcpHasInputResource %}
+const MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON: &str = {{ rust.mcpToolInputSchemaPrettyJson | dump | safe }};
+{%- endif %}
+{%- if not rust.mcpFlowTools %}
+{%- if rust.mcpToolOutputSchemaJson %}
+const MCP_TOOL_OUTPUT_SCHEMA_JSON: &str = {{ rust.mcpToolOutputSchemaJson | dump | safe }};
+{%- endif %}
+{%- if rust.mcpToolAnnotationsJson %}
+const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | safe }};
+{%- endif %}
+{%- endif %}
+{%- if rust.mcpNeedsValidation %}
+{%- include "./schema.rs.njk" %}
+{%- endif %}
+{%- include "./errors.rs.njk" %}
+{%- if rust.mcpHasProjectResources %}
+{%- include "./resources.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpFlowTools %}
+{%- include "./tools.rs.njk" %}
+{%- else %}
+{%- include "./server.rs.njk" %}
+{%- endif %}
+{%- include "./jsonrpc.rs.njk" %}
+{%- include "./oversized-id.rs.njk" %}
+{%- include "./transport-stdio.rs.njk" %}
+{%- include "./transport-http/index.rs.njk" %}

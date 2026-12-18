@@ -1,0 +1,105 @@
+{# MCP JSON-RPC envelope structural validator; included by index.rs.njk when rust.mcpEnabled #}
+
+#[derive(Default)]
+enum McpEnvelopeId {
+    #[default]
+    Absent,
+    Valid,
+}
+
+impl<'de> serde::Deserialize<'de> for McpEnvelopeId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct IdVisitor;
+        impl<'de> serde::de::Visitor<'de> for IdVisitor {
+            type Value = McpEnvelopeId;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string or integer JSON-RPC id")
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                if v <= i64::MAX as u64 {
+                    Ok(McpEnvelopeId::Valid)
+                } else {
+                    Err(E::custom("id out of i64 range"))
+                }
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                if v.is_finite() && v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
+                    Ok(McpEnvelopeId::Valid)
+                } else {
+                    Err(E::custom("non-integer id"))
+                }
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+            fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
+                Ok(McpEnvelopeId::Valid)
+            }
+        }
+        deserializer.deserialize_any(IdVisitor)
+    }
+}
+
+#[derive(Default)]
+enum McpEnvelopeObject {
+    #[default]
+    Absent,
+    Valid,
+}
+
+impl<'de> serde::Deserialize<'de> for McpEnvelopeObject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MapVisitor;
+        impl<'de> serde::de::Visitor<'de> for MapVisitor {
+            type Value = McpEnvelopeObject;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(McpEnvelopeObject::Valid)
+            }
+        }
+        deserializer.deserialize_map(MapVisitor)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct McpJsonRpcEnvelope {
+    jsonrpc: String,
+    #[serde(default)]
+    id: McpEnvelopeId,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    params: McpEnvelopeObject,
+    #[serde(default)]
+    result: McpEnvelopeObject,
+    #[serde(default)]
+    error: McpEnvelopeObject,
+}
+
+fn is_valid_mcp_jsonrpc_line(line: &[u8]) -> bool {
+    let Ok(env) = serde_json::from_slice::<McpJsonRpcEnvelope>(line) else {
+        return false;
+    };
+    if env.jsonrpc != "2.0" {
+        return false;
+    }
+    let _ = &env.params;
+    match (&env.method, &env.id, &env.result, &env.error) {
+        (Some(_), _, McpEnvelopeObject::Absent, McpEnvelopeObject::Absent) => true,
+        (None, McpEnvelopeId::Valid, McpEnvelopeObject::Valid, McpEnvelopeObject::Absent)
+        | (None, McpEnvelopeId::Valid, McpEnvelopeObject::Absent, McpEnvelopeObject::Valid) => true,
+        _ => false,
+    }
+}

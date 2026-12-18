@@ -1,0 +1,21 @@
+{# MCP project resource table; included by index.rs.njk when rust.mcpHasProjectResources #}
+
+struct McpProjectResource {
+    name: &'static str,
+    uri: &'static str,
+    title: &'static str,
+    description: &'static str,
+    mime_type: &'static str,
+    text: &'static str,
+}
+
+const MCP_PROJECT_RESOURCES: &[McpProjectResource] = &[
+{% for resource in rust.mcpProjectResources %}    McpProjectResource {
+        name: {{ resource.name | dump | safe }},
+        uri: {{ resource.uri | dump | safe }},
+        title: {{ resource.metadata.title | dump | safe }},
+        description: {{ resource.metadata.description | dump | safe }},
+        mime_type: {{ resource.metadata.mimeType | dump | safe }},
+        text: {% if resource.kind === 'input' %}MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON{% else %}{{ resource.rustTextLiteral | safe }}{% endif %},
+    },
+{% endfor %}];

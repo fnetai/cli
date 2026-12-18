@@ -1,0 +1,105 @@
+{# MCP JSON Schema validation helpers; included by index.rs.njk when rust.mcpNeedsValidation #}
+
+fn format_mcp_validation_error(err: &jsonschema::ValidationError<'_>) -> String {
+    use jsonschema::error::{TypeKind, ValidationErrorKind};
+
+    let instance_path = err.instance_path().to_string();
+    let message = match err.kind() {
+        ValidationErrorKind::Required { property } => {
+            let prop = property
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| property.to_string());
+            format!("must have required property '{prop}'")
+        }
+        ValidationErrorKind::Type { kind } => {
+            let t = match kind {
+                TypeKind::Single(single) => single.to_string(),
+                TypeKind::Multiple(set) => set
+                    .into_iter()
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            };
+            format!("must be {t}")
+        }
+        ValidationErrorKind::Minimum { limit } => format!("must be >= {limit}"),
+        ValidationErrorKind::Maximum { limit } => format!("must be <= {limit}"),
+        ValidationErrorKind::ExclusiveMinimum { limit } => format!("must be > {limit}"),
+        ValidationErrorKind::ExclusiveMaximum { limit } => format!("must be < {limit}"),
+        ValidationErrorKind::MinLength { limit } => {
+            format!("must NOT have fewer than {limit} characters")
+        }
+        ValidationErrorKind::MaxLength { limit } => {
+            format!("must NOT have more than {limit} characters")
+        }
+        ValidationErrorKind::Pattern { pattern } => format!("must match pattern \"{pattern}\""),
+        ValidationErrorKind::Format { format } => format!("must match format \"{format}\""),
+        ValidationErrorKind::Enum { .. } => {
+            "must be equal to one of the allowed values".to_string()
+        }
+        ValidationErrorKind::Constant { .. } => "must be equal to constant".to_string(),
+        ValidationErrorKind::MultipleOf { multiple_of } => {
+            format!("must be multiple of {multiple_of}")
+        }
+        ValidationErrorKind::MinItems { limit } => {
+            format!("must NOT have fewer than {limit} items")
+        }
+        ValidationErrorKind::MaxItems { limit } => {
+            format!("must NOT have more than {limit} items")
+        }
+        ValidationErrorKind::UniqueItems => "must NOT have duplicate items".to_string(),
+        ValidationErrorKind::MinProperties { limit } => {
+            format!("must NOT have fewer than {limit} properties")
+        }
+        ValidationErrorKind::MaxProperties { limit } => {
+            format!("must NOT have more than {limit} properties")
+        }
+        ValidationErrorKind::AdditionalProperties { .. } => {
+            "must NOT have additional properties".to_string()
+        }
+        ValidationErrorKind::AnyOf { .. } => "must match a schema in anyOf".to_string(),
+        ValidationErrorKind::OneOfNotValid { .. }
+        | ValidationErrorKind::OneOfMultipleValid { .. } => {
+            "must match exactly one schema in oneOf".to_string()
+        }
+        ValidationErrorKind::Not { .. } => "must NOT be valid".to_string(),
+        _ => err.to_string(),
+    };
+    format!("data{instance_path} {message}")
+}
+
+fn compile_mcp_schema_validator(schema_json: &str, label: &str) -> Result<jsonschema::Validator, String> {
+    let schema: Value = serde_json::from_str(schema_json)
+        .map_err(|e| format!("Invalid {label}: {e}"))?;
+    jsonschema::options()
+        .should_validate_formats(true)
+        .should_ignore_unknown_formats(true)
+        .with_format("email", ajv_format_email)
+        .with_format("hostname", ajv_format_hostname)
+        .with_format("ipv4", ajv_format_ipv4)
+        .with_format("ipv6", ajv_format_ipv6)
+        .with_format("uuid", ajv_format_uuid)
+        .with_format("uri", ajv_format_uri)
+        .with_format("uri-reference", ajv_format_uri_reference)
+        .with_format("date", ajv_format_date)
+        .with_format("time", |s| ajv_format_time(s, true))
+        .with_format("iso-time", |s| ajv_format_time(s, false))
+        .with_format("date-time", |s| ajv_format_date_time(s, true))
+        .with_format("iso-date-time", |s| ajv_format_date_time(s, false))
+        .with_format("duration", ajv_format_duration)
+        .with_format("json-pointer", ajv_format_json_pointer)
+        .with_format("json-pointer-uri-fragment", ajv_format_json_pointer_uri_fragment)
+        .with_format("url", ajv_format_url)
+        .with_format("byte", ajv_format_byte)
+        .with_number_format("int32", ajv_format_int32)
+        .with_number_format("int64", ajv_format_int64)
+        .with_number_format("float", |_| true)
+        .with_number_format("double", |_| true)
+        .with_format("idn-email", |_| true)
+        .with_format("idn-hostname", |_| true)
+        .with_format("iri", |_| true)
+        .with_format("iri-reference", |_| true)
+        .build(&schema)
+        .map_err(|e| format!("Invalid {label}: {e}"))
+}
