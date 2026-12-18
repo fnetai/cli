@@ -1,0 +1,54 @@
+{# Input schema JSON constant, local $ref resolver, and default applier; included by cli/core/validate/index.rs.njk when rust.validateInput #}
+const INPUT_SCHEMA_JSON: &str = {{ rust.inputSchemaJson | dump | safe }};
+
+fn resolve_local_ref<'a>(root: &'a Value, schema: &'a Value, depth: usize) -> &'a Value {
+    if depth >= 16 {
+        return schema;
+    }
+    if let Some(ref_str) = schema.get("$ref").and_then(Value::as_str) {
+        if let Some(pointer) = ref_str.strip_prefix('#') {
+            if let Some(target) = root.pointer(pointer) {
+                return resolve_local_ref(root, target, depth + 1);
+            }
+        }
+    }
+    schema
+}
+
+/// Apply JSON Schema `default` values matching Ajv `useDefaults: true`:
+/// - Reads `default` from the property schema itself (including `{$ref, default}` siblings),
+///   NOT from a `$ref` target's own `default`.
+/// - Recurses into `allOf` subschemas, nested objects, and array `items`.
+fn apply_defaults(root: &Value, schema: &Value, value: &mut Value, allof_depth: usize) {
+    if allof_depth >= 32 {
+        return;
+    }
+    let resolved = resolve_local_ref(root, schema, 0);
+    if let Some(all_of) = resolved.get("allOf").and_then(Value::as_array) {
+        for sub in all_of {
+            apply_defaults(root, sub, value, allof_depth + 1);
+        }
+    }
+    if let Some(obj) = value.as_object_mut() {
+        if let Some(props) = resolved.get("properties").and_then(Value::as_object) {
+            for (key, prop_schema) in props {
+                if !obj.contains_key(key) {
+                    if let Some(def) = prop_schema.get("default") {
+                        obj.insert(key.clone(), def.clone());
+                    }
+                }
+                if let Some(existing) = obj.get_mut(key) {
+                    apply_defaults(root, prop_schema, existing, 0);
+                }
+            }
+        }
+    } else if let Some(arr) = value.as_array_mut() {
+        if let Some(items_schema) = resolved.get("items") {
+            if items_schema.is_object() {
+                for item in arr.iter_mut() {
+                    apply_defaults(root, items_schema, item, 0);
+                }
+            }
+        }
+    }
+}
