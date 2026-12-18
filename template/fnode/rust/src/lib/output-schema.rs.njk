@@ -1,0 +1,10 @@
+{# Embedded output JSON Schema constant and accessor; included by lib.rs.njk when rust.outputSchemaLiteral #}
+
+/// The project's `output:` JSON Schema (inline `output:` in `fnode.yml`, or `fnet/output.yaml`),
+/// serialized as compact JSON.
+pub const OUTPUT_SCHEMA_JSON: &str = {{ rust.outputSchemaLiteral | safe }};
+
+/// Parses and returns the project's `output:` JSON Schema as a `serde_json::Value`.
+pub fn output_schema() -> serde_json::Value {
+    serde_json::from_str(OUTPUT_SCHEMA_JSON).expect("valid output JSON Schema")
+}

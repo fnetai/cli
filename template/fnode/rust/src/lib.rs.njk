@@ -4,81 +4,9 @@
 pub mod core;
 
 pub use core::default;
-
-/// Standard Flownet error carrying an optional structured name, code, and HTTP status.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct FlowError {
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<u16>,
-}
-
-impl FlowError {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            name: None,
-            code: None,
-            status: None,
-        }
-    }
-
-    pub fn with_name(mut self, name: impl Into<String>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    pub fn with_code(mut self, code: impl Into<String>) -> Self {
-        self.code = Some(code.into());
-        self
-    }
-
-    pub fn with_status(mut self, status: u16) -> Self {
-        self.status = Some(status);
-        self
-    }
-}
-
-impl std::fmt::Display for FlowError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.message)
-    }
-}
-
-impl std::error::Error for FlowError {}
-
-/// Distinguishes input deserialization failures (before `core::default` executes)
-/// from errors returned by the Core or output serialization.
-#[derive(Debug)]
-pub enum CallError {
-    InvalidInput(serde_json::Error),
-    Core(Box<dyn std::error::Error>),
-}
-
-impl std::fmt::Display for CallError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CallError::InvalidInput(e) => write!(f, "{e}"),
-            CallError::Core(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-impl std::error::Error for CallError {}
+{%- include "./lib/errors.rs.njk" %}
 {%- if rust.outputSchemaLiteral %}
-
-/// The project's `output:` JSON Schema (inline `output:` in `fnode.yml`, or `fnet/output.yaml`),
-/// serialized as compact JSON.
-pub const OUTPUT_SCHEMA_JSON: &str = {{ rust.outputSchemaLiteral | safe }};
-
-/// Parses and returns the project's `output:` JSON Schema as a `serde_json::Value`.
-pub fn output_schema() -> serde_json::Value {
-    serde_json::from_str(OUTPUT_SCHEMA_JSON).expect("valid output JSON Schema")
-}
+{%- include "./lib/output-schema.rs.njk" %}
 {%- endif %}
 {%- if rust.secretsEnabled %}
 {%- include "./lib/secrets/index.rs.njk" %}
