@@ -1,4 +1,4 @@
-{# Main call_bin async runner (#317 call/1 protocol; kept intact as a single cohesive function). #}
+{# Main call_bin async runner (#317 call/1 protocol) — a single Rust function; splitting it changes generated code, so it's out of scope for a byte-identical restructure (step 7 / code issue). #}
 
 pub async fn call_bin(
     opts: CallBinOpts,

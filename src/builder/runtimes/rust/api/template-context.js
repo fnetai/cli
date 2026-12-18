@@ -65,6 +65,9 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     (base.mcpEnabled && (base.mcpHttpEndpointEnabled || base.mcpWsEndpointEnabled))
   );
 
+  // Matches init-dependencies.js: webhook pins sha2@0.10, so call: bin: aliases sha2@0.11 as sha2_callbin.
+  const callBinSha2Crate = base.webhookEnabled ? 'sha2_callbin' : 'sha2';
+
   return {
     anyServerEnabled,
     availableModes,
@@ -77,6 +80,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     mcpToolHasMeta,
     serverHelpersSite,
     needsInvokeServerCore,
+    callBinSha2Crate,
   };
 }
 

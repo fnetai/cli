@@ -357,4 +357,11 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     expect(renders).toBe(128);
     expect(sitesSeen).toEqual(new Set(['http', 'websocket', 'mcp', null]));
   });
+
+  test('callBinSha2Crate switches between sha2 and sha2_callbin based on webhookEnabled', () => {
+    expect(rustViewFlags({ webhookEnabled: false }).callBinSha2Crate).toBe('sha2');
+    expect(rustViewFlags({ webhookEnabled: true }).callBinSha2Crate).toBe('sha2_callbin');
+    expect(buildRustTemplateContext({ doc: { features: { rust: { webhookEnabled: true } } } }).rust.callBinSha2Crate)
+      .toBe('sha2_callbin');
+  });
 });

@@ -38,10 +38,11 @@ const PS_TIMEOUT_MS: u64 = 2000;
 const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 const SHA256_CACHE_MAX: usize = 256;
 
+{# Whitespace exception: base emits 1 newline after this gated block when on and 2 when off; do not copy this trailing-dash / trimmed-comment leaf form to new partials. -#}
 {% if rust.flowNeedsCallBin -%}
-{% include "./call_bin/sha256.rs.njk" %}
+{% include "./call_bin/sha-cache.rs.njk" %}
 {% endif -%}
-{% include "./call_bin/helpers.rs.njk" %}
+{% include "./call_bin/env-and-stdio.rs.njk" %}
 {%- include "./call_bin/process/index.rs.njk" %}
 {%- include "./call_bin/call/index.rs.njk" %}
 {%- include "./call_bin/pipeline.rs.njk" %}
