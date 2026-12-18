@@ -1523,26 +1523,27 @@ async function generateBpmnModelForSingleFlow(context) {
 
 /**
  * Generate BPMN model for all flows (full engine)
- * @param {Object} context - Context with root
+ * @param {Object} context - Context with root or frontend
  * @returns {Promise<Object>} Object with diagramXML
  */
 export default async function generateBpmnModel(context = {}) {
-  return await modelA(cloneGraph(context));
+  const root = context.root || context.frontend?.root;
+  return await modelA(cloneGraph({ root }));
 }
 
 /**
  * Generate BPMN models for each flow separately
- * @param {Object} context - Context with root
+ * @param {Object} context - Context with root or frontend
  * @returns {Promise<Array>} Array of objects with diagramXML and flowName
  */
 export async function generateBpmnModelsPerFlow(context = {}) {
-  const clonedContext = cloneGraph(context);
-  const { root } = clonedContext;
+  const root = context.root || context.frontend?.root;
+  const clonedContext = cloneGraph({ root });
 
   const results = [];
 
-  for (const flow of root.childs) {
-    const result = await generateBpmnModelForSingleFlow({ root, flowName: flow.name });
+  for (const flow of clonedContext.root.childs) {
+    const result = await generateBpmnModelForSingleFlow({ root: clonedContext.root, flowName: flow.name });
     results.push(result);
   }
 
