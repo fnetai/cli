@@ -69,6 +69,7 @@ const liveTrackedEntries = new Set();
 const recentlyExitedTrees = new Map(); // pid -> { trackedPids: Map<number, string>, rootStartId, stepLabel, timer }
 const lingeringGroups = new Map(); // pid -> termination record
 let inFlightAsyncSnapshot = null;
+let inFlightBaselineSnapshot = null;
 let sharedLiveTrackTimer = null;
 let sharedLiveTrackDueAt = 0;
 let sharedLiveTrackInFlight = false;
@@ -581,6 +582,21 @@ function snapshotProcessesAsync() {
   return p;
 }
 
+// Fresh pre-spawn baseline snapshot for non-isolated POSIX `pipeline:` steps (#339 #470):
+// Never reuses an older in-flight live-tracker snapshot; coalesces only concurrent pre-spawn
+// callers within the same JS turn (e.g. `parallel:` steps) so every sequential step sees
+// processes left by earlier steps even within the same wall-clock second.
+function snapshotPreSpawnBaselineAsync() {
+  if (process.platform === 'win32') return Promise.resolve({ snapshot: null, reason: 'win32' });
+  if (inFlightBaselineSnapshot) return inFlightBaselineSnapshot;
+  const p = snapshotProcessesAsyncUncached();
+  inFlightBaselineSnapshot = p;
+  queueMicrotask(() => {
+    if (inFlightBaselineSnapshot === p) inFlightBaselineSnapshot = null;
+  });
+  return p;
+}
+
 // Shared live descendant tracker across all active non-isolated POSIX pipeline steps:
 // takes ONE snapshot per tick and backs off exponentially from 250 ms to 2.5 s while
 // trees stay unchanged, keeping CPU overhead minimal even with many concurrent steps.
@@ -704,9 +720,11 @@ function warnWalkUnavailable(stepLabel, reason, warnState) {
 // - Seeds `rootPid` ONLY while `!rootExited` and its `startId` matches `rootStartId` (or records
 //   `rootStartId` on first sighting while unreaped).
 // - On the parent-signal path ONLY (`adoptInitOrphansInPgid: true`), also adopts any process in
-//   the flow's own `pgid` (excluding the flow itself) with `ppid === 1` that started at or after
-//   the step's spawn, catching background jobs younger than the last live snapshot that were
-//   reparented to init when terminal/killpg SIGINT killed their parent simultaneously.
+//   the flow's own `pgid` (excluding the flow itself) with `ppid === 1` that is ABSENT from the
+//   pre-spawn pgid baseline (`pid -> startId`) and started at or after the step's spawn, catching
+//   background jobs younger than the last live snapshot that were reparented to init when
+//   terminal/killpg SIGINT killed their parent simultaneously (while never touching earlier-step
+//   or shell-pipeline sibling processes started in the same wall-clock second).
 // - Walks `snapshot.childrenByPpid` from ALL verified surviving PIDs (not only `rootPid`) so
 //   reparented grandchildren and post-snapshot forks are tracked and signaled.
 // - Returns `{ verifiedPids, newlyAdded, rootStartId }` ordered deepest-descendant-first.
@@ -718,6 +736,7 @@ function reconcileTrackedTree(
     rootExited = false,
     rootStartId = null,
     adoptInitOrphansInPgid = false,
+    preSpawnPgidBaseline = null,
     stepSpawnEpochSec = null,
     stepSpawnStartTick = null,
     selfPidOverride = null,
@@ -763,8 +782,11 @@ function reconcileTrackedTree(
   const newlyAddedSet = new Set();
 
   // 3. Parent-signal path ONLY: adopt reparented init-orphans (`ppid === 1`) in our own `pgid`
-  //    that started at or after the step's spawn, closing the back-off window on `killpg(SIGINT)`.
-  if (adoptInitOrphansInPgid) {
+  //    that are absent from the pre-spawn pgid baseline (`pid -> startId`) and started at or after
+  //    the step's spawn, closing the back-off window on `killpg(SIGINT)` without touching earlier
+  //    same-second processes (#339 #470). If the pre-spawn baseline failed (`null`), adoption is
+  //    disabled so nothing is adopted unverified.
+  if (adoptInitOrphansInPgid && preSpawnPgidBaseline instanceof Map) {
     const selfPgid = selfPgidOverride ?? snapshot.byPid.get(selfPid)?.pgid ?? null;
     if (selfPgid && selfPgid > 1) {
       const minTick = parseProcStartTick(nextRootStartId) ?? stepSpawnStartTick;
@@ -780,7 +802,8 @@ function reconcileTrackedTree(
           info.pgid !== selfPgid ||
           info.ppid !== 1 ||
           trackedPids.has(p) ||
-          prunedReusedPids.has(p)
+          prunedReusedPids.has(p) ||
+          preSpawnPgidBaseline.get(p) === info.startId
         ) {
           continue;
         }
@@ -923,6 +946,7 @@ function beginGroupTermination(
     stepLabel = String(pid),
     warnedWalkUnavailable = false,
     fromParentSignal = false,
+    preSpawnPgidBaseline = null,
     stepSpawnEpochSec = null,
     stepSpawnStartTick = null,
   } = {}
@@ -1006,6 +1030,7 @@ function beginGroupTermination(
     rootStartId,
     isRootExited,
     fromParentSignal,
+    preSpawnPgidBaseline,
     stepSpawnEpochSec,
     stepSpawnStartTick,
     walkUnavailable: false,
@@ -1066,6 +1091,7 @@ function beginGroupTermination(
           rootExited: cur.isRootExited(),
           rootStartId: cur.rootStartId,
           adoptInitOrphansInPgid: cur.fromParentSignal === true,
+          preSpawnPgidBaseline: cur.preSpawnPgidBaseline,
           stepSpawnEpochSec: cur.stepSpawnEpochSec,
           stepSpawnStartTick: cur.stepSpawnStartTick,
         }
@@ -1133,7 +1159,7 @@ function beginGroupTermination(
 
 function killAllTrackedGroupsNow() {
   const fromSignal = shutdownSignal !== null;
-  const targets = new Map(); // pid -> { isolated, trackedPids, rootStartId, rootExited, stepLabel, warnState, fromParentSignal, stepSpawnEpochSec, stepSpawnStartTick }
+  const targets = new Map(); // pid -> { isolated, trackedPids, rootStartId, rootExited, stepLabel, warnState, fromParentSignal, preSpawnPgidBaseline, stepSpawnEpochSec, stepSpawnStartTick }
   for (const [pid, rec] of lingeringGroups.entries()) {
     targets.set(pid, {
       isolated: rec.isolated,
@@ -1143,6 +1169,7 @@ function killAllTrackedGroupsNow() {
       stepLabel: rec.stepLabel,
       warnState: rec,
       fromParentSignal: rec.fromParentSignal === true || fromSignal,
+      preSpawnPgidBaseline: rec.preSpawnPgidBaseline ?? null,
       stepSpawnEpochSec: rec.stepSpawnEpochSec ?? null,
       stepSpawnStartTick: rec.stepSpawnStartTick ?? null,
     });
@@ -1157,6 +1184,7 @@ function killAllTrackedGroupsNow() {
         stepLabel: entry.stepLabel || String(entry.pid),
         warnState: entry,
         fromParentSignal: fromSignal,
+        preSpawnPgidBaseline: entry.preSpawnPgidBaseline ?? null,
         stepSpawnEpochSec: entry.stepSpawnEpochSec ?? null,
         stepSpawnStartTick: entry.stepSpawnStartTick ?? null,
       });
@@ -1172,6 +1200,7 @@ function killAllTrackedGroupsNow() {
         stepLabel: entry.stepLabel || String(entry.pid),
         warnState: entry,
         fromParentSignal: true,
+        preSpawnPgidBaseline: entry.preSpawnPgidBaseline ?? null,
         stepSpawnEpochSec: entry.stepSpawnEpochSec ?? null,
         stepSpawnStartTick: entry.stepSpawnStartTick ?? null,
       });
@@ -1189,6 +1218,7 @@ function killAllTrackedGroupsNow() {
         stepLabel: recent.stepLabel,
         warnState: recent,
         fromParentSignal: true,
+        preSpawnPgidBaseline: recent.preSpawnPgidBaseline ?? null,
         stepSpawnEpochSec: recent.stepSpawnEpochSec ?? null,
         stepSpawnStartTick: recent.stepSpawnStartTick ?? null,
       });
@@ -1230,6 +1260,7 @@ function killAllTrackedGroupsNow() {
         rootExited: info.rootExited,
         rootStartId: info.rootStartId,
         adoptInitOrphansInPgid: info.fromParentSignal === true,
+        preSpawnPgidBaseline: info.preSpawnPgidBaseline,
         stepSpawnEpochSec: info.stepSpawnEpochSec,
         stepSpawnStartTick: info.stepSpawnStartTick,
       });
@@ -1317,6 +1348,7 @@ function handleParentSignal(sig) {
         stepLabel: recent.stepLabel,
         warnedWalkUnavailable: recent.warnedWalkUnavailable,
         fromParentSignal: true,
+        preSpawnPgidBaseline: recent.preSpawnPgidBaseline ?? null,
         stepSpawnEpochSec: recent.stepSpawnEpochSec,
         stepSpawnStartTick: recent.stepSpawnStartTick,
       });
@@ -2125,6 +2157,32 @@ export async function runPipeline({
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
   };
 
+  // For non-isolated POSIX `pipeline:` steps ONLY, take a fresh pre-spawn pgid baseline
+  // (`pid -> startId` for every process in the flow's own pgid, with any ppid) so parent-signal
+  // pgid adoption never touches earlier-step jobs or shell-pipeline siblings started in the same
+  // wall-clock second (#339 #470). If the baseline fails, pgid adoption stays disabled for this step.
+  let preSpawnPgidBaseline = null;
+  if (!isolated && process.platform !== 'win32') {
+    const baseRes = await snapshotPreSpawnBaselineAsync();
+    if (signal?.aborted) {
+      throw makeFlowError(`Pipeline '${binary}' cancelled`, { name: 'PipelineError', code: 'CANCELLED' });
+    }
+    if (shutdownSignal !== null) {
+      return new Promise(() => {});
+    }
+    if (baseRes.snapshot) {
+      const selfPgid = baseRes.snapshot.byPid.get(process.pid)?.pgid ?? null;
+      if (selfPgid && selfPgid > 1) {
+        preSpawnPgidBaseline = new Map();
+        for (const info of baseRes.snapshot.byPid.values()) {
+          if (info.pgid === selfPgid && !info.zombie) {
+            preSpawnPgidBaseline.set(info.pid, info.startId);
+          }
+        }
+      }
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const stepSpawnEpochSec = Math.floor(Date.now() / 1000);
     const stepSpawnStartTick = !isolated ? readLinuxUptimeTicksSync(mods.fs) : null;
@@ -2177,6 +2235,7 @@ export async function runPipeline({
           stepLabel,
           warnedWalkUnavailable: activeEntry.warnedWalkUnavailable,
           fromParentSignal,
+          preSpawnPgidBaseline,
           stepSpawnEpochSec,
           stepSpawnStartTick,
         });
@@ -2198,6 +2257,7 @@ export async function runPipeline({
       isolated,
       stepLabel,
       trackedPids: liveTrackedPids,
+      preSpawnPgidBaseline,
       stepSpawnEpochSec,
       stepSpawnStartTick,
       warnedWalkUnavailable: false,
@@ -2262,6 +2322,7 @@ export async function runPipeline({
         recentlyExitedTrees.set(pid, {
           trackedPids: descendants,
           rootStartId,
+          preSpawnPgidBaseline,
           stepSpawnEpochSec,
           stepSpawnStartTick,
           stepLabel,

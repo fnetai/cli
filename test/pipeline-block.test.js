@@ -865,36 +865,59 @@ sys.exit(os.waitstatus_to_exitcode(status))
     expect(tracked.has(2000)).toBe(false);
     expect(tracked.has(2999)).toBe(false);
 
-    // 5. #339 parent-signal pgid init-orphan adoption rule:
-    //    Only on parent-signal path (`adoptInitOrphansInPgid: true`), adopt ppid===1 in selfPgid started >= stepSpawn.
+    // 5. #339 parent-signal pgid init-orphan adoption rule + pre-spawn baseline (#470):
+    //    Only on parent-signal path (`adoptInitOrphansInPgid: true`) WITH a valid pre-spawn baseline,
+    //    adopt ppid===1 in selfPgid absent from baseline and started >= stepSpawn.
     const stepSpawnSec = Math.floor(Date.parse('Thu Dec 17 23:00:10 2026') / 1000);
     const snapPgid = parsePsOutput([
       '   500     1  555 S    Thu Dec 17 23:00:05 2026', // self (flow) -> NEVER adopted
       '   501     1  555 S    Thu Dec 17 23:00:08 2026', // older than stepSpawn -> NOT adopted
       '   502     1  777 S    Thu Dec 17 23:00:12 2026', // different pgid -> NOT adopted
       '   503   888  555 S    Thu Dec 17 23:00:12 2026', // ppid !== 1 (subreaper) -> NOT adopted
-      '   504     1  555 S    Thu Dec 17 23:00:10 2026', // same pgid, ppid===1, start == stepSpawn -> ADOPTED
+      '   504     1  555 S    Thu Dec 17 23:00:10 2026', // same pgid, ppid===1, absent from baseline, start == stepSpawn -> ADOPTED
       '   505   504  555 S    Thu Dec 17 23:00:11 2026', // child of adopted 504 -> ADOPTED via BFS
       '   506     1  555 Z    Thu Dec 17 23:00:12 2026', // zombie -> NOT adopted
+      '   507     1  555 S    Thu Dec 17 23:00:10 2026', // same second as stepSpawn, PRESENT in pre-spawn baseline -> NOT adopted!
     ].join('\n'));
+    const preSpawnBaseline = new Map([
+      [500, 'ps:Thu Dec 17 23:00:05 2026'],
+      [501, 'ps:Thu Dec 17 23:00:08 2026'],
+      [507, 'ps:Thu Dec 17 23:00:10 2026'],
+    ]);
+
     // Timeout / abort path (`adoptInitOrphansInPgid: false`): adopts NOTHING!
     const trackedTimeout = new Map();
     const rTimeout = reconcileTrackedTree(trackedTimeout, snapPgid, {
       rootPid: 600,
       rootExited: true,
       adoptInitOrphansInPgid: false,
+      preSpawnPgidBaseline: preSpawnBaseline,
       stepSpawnEpochSec: stepSpawnSec,
       selfPidOverride: 500,
       selfPgidOverride: 555,
     });
     expect(rTimeout.verifiedPids).toEqual([]);
 
-    // Parent-signal path (`adoptInitOrphansInPgid: true`): adopts 504 + its child 505 ONLY!
+    // Missing/failed baseline (`preSpawnPgidBaseline: null`): pgid adoption disabled -> adopts NOTHING!
+    const trackedNoBase = new Map();
+    const rNoBase = reconcileTrackedTree(trackedNoBase, snapPgid, {
+      rootPid: 600,
+      rootExited: true,
+      adoptInitOrphansInPgid: true,
+      preSpawnPgidBaseline: null,
+      stepSpawnEpochSec: stepSpawnSec,
+      selfPidOverride: 500,
+      selfPgidOverride: 555,
+    });
+    expect(rNoBase.verifiedPids).toEqual([]);
+
+    // Parent-signal path (`adoptInitOrphansInPgid: true`) with baseline: adopts 504 + child 505 ONLY (skips same-second 507)!
     const trackedSig = new Map();
     const rSig = reconcileTrackedTree(trackedSig, snapPgid, {
       rootPid: 600,
       rootExited: true,
       adoptInitOrphansInPgid: true,
+      preSpawnPgidBaseline: preSpawnBaseline,
       stepSpawnEpochSec: stepSpawnSec,
       selfPidOverride: 500,
       selfPgidOverride: 555,
@@ -941,6 +964,7 @@ setTimeout(() => {}, 30000);
     - mode: ctrlc-held
     - delay: "0.2"
     - pidfile: ""
+    - earlier_pidfile: ""
     - stdio: held
   steps:
     - m-ctrlc-held:
@@ -997,6 +1021,65 @@ setTimeout(() => {}, 30000);
             - e::String(v.stdio || 'held')
           result: out
           return: v::out
+
+    - m-earlier-step-survives:
+        if::e::v.mode === 'earlier-step-survives':
+          call: two-steps-same-second
+          args:
+            earlier_pidfile: v::earlier_pidfile
+            pidfile: v::pidfile
+          return: e::result?.value
+
+    - m-pipe-sibling:
+        if::e::v.mode === 'pipe-sibling':
+          call: wait-sibling-then-step
+          args:
+            earlier_pidfile: v::earlier_pidfile
+            pidfile: v::pidfile
+          return: e::result?.value
+
+two-steps-same-second:
+  params:
+    - earlier_pidfile
+    - pidfile
+  steps:
+    - s1:
+        pipeline: sh
+        args:
+          - -c
+          - 'sleep 60 >/dev/null 2>&1 & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; echo ok'
+          - _
+          - e::String(v.earlier_pidfile)
+        format: text
+        result: out1
+    - s2:
+        pipeline: sh
+        args:
+          - -c
+          - 'sleep 60 & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; wait'
+          - _
+          - e::String(v.pidfile)
+        result: out2
+        return: v::out2
+
+wait-sibling-then-step:
+  params:
+    - earlier_pidfile
+    - pidfile
+  steps:
+    - wait-sib:
+        call: use:e::(async ({ file }) => { const fs = process.getBuiltinModule('node:fs'); const dl = Date.now() + 5000; while (!fs.existsSync(file) && Date.now() < dl) await new Promise((r) => setTimeout(r, 5)); return true; })
+        args:
+          file: v::earlier_pidfile
+    - step-after-sib:
+        pipeline: sh
+        args:
+          - -c
+          - 'sleep 60 & p=$!; printf "%s" "$p" > "$1.tmp"; mv "$1.tmp" "$1"; wait'
+          - _
+          - e::String(v.pidfile)
+        result: out
+        return: v::out
 
 four-parallel:
   steps:
@@ -1295,6 +1378,82 @@ fi
       });
       expect(exitInfo.sig === 'SIGINT' || exitInfo.code === 130).toBe(true);
       expect(await waitForPidDead(bgPid, 6000)).toBe(true);
+    }
+
+    // #339 #470 safety repro 1: a background job left by an EARLIER pipeline: step in the same
+    // wall-clock second MUST survive killpg(SIGINT) on the next step (excluded by pre-spawn baseline),
+    // while the current step's own background job IS killed.
+    const earlierPidFile = path.join(markerDir, 'earlier-step.pid');
+    const nextStepPidFile = path.join(markerDir, 'next-step.pid');
+    let earlierBgPid = 0;
+    try {
+      const parent = spawn(
+        process.execPath,
+        [cliEntry, '--mode', 'earlier-step-survives', '--earlier_pidfile', earlierPidFile, '--pidfile', nextStepPidFile, '--stdout-format', 'json'],
+        { cwd: dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
+      );
+      const dl = Date.now() + 10_000;
+      while (!fs.existsSync(nextStepPidFile) && Date.now() < dl) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(fs.existsSync(earlierPidFile)).toBe(true);
+      expect(fs.existsSync(nextStepPidFile)).toBe(true);
+      earlierBgPid = Number(fs.readFileSync(earlierPidFile, 'utf8').trim());
+      const nextBgPid = Number(fs.readFileSync(nextStepPidFile, 'utf8').trim());
+      expect(isPidAlive(earlierBgPid)).toBe(true);
+      expect(isPidAlive(nextBgPid)).toBe(true);
+      await new Promise((r) => setTimeout(r, 50));
+      process.kill(-parent.pid, 'SIGINT');
+      const exitInfo = await new Promise((resolve) => {
+        parent.once('exit', (code, sig) => resolve({ code, sig }));
+      });
+      expect(exitInfo.sig === 'SIGINT' || exitInfo.code === 130).toBe(true);
+      expect(await waitForPidDead(nextBgPid, 6000)).toBe(true);
+      // Earlier step's same-second background job MUST still be alive!
+      expect(isPidAlive(earlierBgPid)).toBe(true);
+    } finally {
+      if (earlierBgPid > 1) {
+        try { process.kill(earlierBgPid, 'SIGKILL'); } catch {}
+      }
+    }
+
+    // #339 #470 safety repro 2: a same-second shell-pipeline sibling (`sh -c 'sleep 60 ... &' | flow`)
+    // MUST survive killpg(SIGINT) (excluded by pre-spawn baseline), while the flow's own step job IS killed.
+    const sibPidFile = path.join(markerDir, 'shell-sib.pid');
+    const afterSibPidFile = path.join(markerDir, 'after-sib.pid');
+    let sibBgPid = 0;
+    let shellPipePid = 0;
+    try {
+      const shellCmd = `(sleep 60 >/dev/null 2>&1 & p=$!; printf '%s' "$p" > "${sibPidFile}.tmp"; mv "${sibPidFile}.tmp" "${sibPidFile}"; sleep 60) | "${process.execPath}" "${cliEntry}" --mode pipe-sibling --earlier_pidfile "${sibPidFile}" --pidfile "${afterSibPidFile}" --stdout-format json`;
+      const shellProc = spawn(shBin, ['-c', shellCmd], {
+        cwd: dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      shellPipePid = shellProc.pid;
+      const dl = Date.now() + 10_000;
+      while (!fs.existsSync(afterSibPidFile) && Date.now() < dl) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(fs.existsSync(sibPidFile)).toBe(true);
+      expect(fs.existsSync(afterSibPidFile)).toBe(true);
+      sibBgPid = Number(fs.readFileSync(sibPidFile, 'utf8').trim());
+      const flowStepBgPid = Number(fs.readFileSync(afterSibPidFile, 'utf8').trim());
+      expect(isPidAlive(sibBgPid)).toBe(true);
+      expect(isPidAlive(flowStepBgPid)).toBe(true);
+      await new Promise((r) => setTimeout(r, 50));
+      process.kill(-shellProc.pid, 'SIGINT');
+      await new Promise((resolve) => {
+        shellProc.once('exit', () => resolve());
+      });
+      expect(await waitForPidDead(flowStepBgPid, 6000)).toBe(true);
+      // Shell-pipeline sibling's same-second background job MUST still be alive!
+      expect(isPidAlive(sibBgPid)).toBe(true);
+    } finally {
+      if (sibBgPid > 1) {
+        try { process.kill(sibBgPid, 'SIGKILL'); } catch {}
+      }
+      if (shellPipePid > 1) {
+        try { process.kill(-shellPipePid, 'SIGKILL'); } catch {}
+      }
     }
   }, 180_000);
 
