@@ -64,7 +64,7 @@ pub struct FlowStepError {
     pub name: Option<String>,
     pub code: Option<Value>,
     pub status: Option<i64>,
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
     pub signal: Option<String>,
 {%- endif %}
 }
@@ -76,7 +76,7 @@ impl FlowStepError {
             name: None,
             code: None,
             status: None,
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
             signal: None,
 {%- endif %}
         }
@@ -96,7 +96,7 @@ impl FlowStepError {
         self.status = Some(status);
         self
     }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
     pub fn with_signal(mut self, sig: impl Into<String>) -> Self {
         self.signal = Some(sig.into());
@@ -136,7 +136,7 @@ impl From<crate::FlowError> for FlowStepError {
             name: err.name,
             code: err.code.map(Value::String),
             status: err.status.map(i64::from),
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
             signal: None,
 {%- endif %}
         }
@@ -164,7 +164,7 @@ impl ErrorView {
         if let Some(status) = err.status {
             m.insert("status".to_string(), serde_json::json!(status));
         }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
         if let Some(ref signal) = err.signal {
             m.insert("signal".to_string(), Value::String(signal.clone()));
         }
@@ -232,7 +232,7 @@ pub async fn drain_detached() {
     }
 }
 
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 /// Zero-crate cooperative cancellation token propagated through `FlowContext` to `call: bin:`,
 /// `pipeline:`, and `shell:` steps (triggered by MCP `notifications/cancelled`, etc.).
@@ -279,10 +279,10 @@ impl CancelToken {
 #[derive(Clone)]
 pub struct FlowContext {
     pub depth: usize,
-{%- if atom.doc.features.rust.secretsEnabled %}
+{%- if rust.secretsEnabled %}
     pub secrets: Option<Arc<crate::Context>>,
 {%- endif %}
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
     pub cancel: CancelToken,
 {%- endif %}
 }
@@ -291,10 +291,10 @@ impl Default for FlowContext {
     fn default() -> Self {
         Self {
             depth: 0,
-{%- if atom.doc.features.rust.secretsEnabled %}
+{%- if rust.secretsEnabled %}
             secrets: None,
 {%- endif %}
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
             cancel: CancelToken::new(),
 {%- endif %}
         }
@@ -307,12 +307,12 @@ impl FlowContext {
     pub fn new() -> Self {
         Self::default()
     }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
     pub fn with_cancel(cancel: CancelToken) -> Self {
         Self {
             depth: 0,
-{%- if atom.doc.features.rust.secretsEnabled %}
+{%- if rust.secretsEnabled %}
             secrets: None,
 {%- endif %}
             cancel,
@@ -328,26 +328,26 @@ impl FlowContext {
         }
         Ok(Self {
             depth: self.depth + 1,
-{%- if atom.doc.features.rust.secretsEnabled %}
+{%- if rust.secretsEnabled %}
             secrets: self.secrets.clone(),
 {%- endif %}
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
             cancel: self.cancel.clone(),
 {%- endif %}
         })
     }
-{%- if atom.doc.features.rust.secretsEnabled %}
+{%- if rust.secretsEnabled %}
 
     pub fn with_secrets(ctx: &crate::Context) -> Self {
         Self {
             depth: 0,
             secrets: Some(Arc::new(ctx.clone())),
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
             cancel: CancelToken::new(),
 {%- endif %}
         }
     }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
     pub fn with_secrets_and_cancel(ctx: &crate::Context, cancel: CancelToken) -> Self {
         Self {

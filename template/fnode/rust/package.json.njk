@@ -1,6 +1,6 @@
 {
-  "name": {{ (atom.doc.name or atom.doc.features.rust.crateName) | dump | safe }},
-  "version": {{ atom.doc.features.rust.version | dump | safe }},
+  "name": {{ (atom.doc.name or rust.crateName) | dump | safe }},
+  "version": {{ rust.version | dump | safe }},
   "private": true,
   "flownet": {
     "type": "node",
@@ -9,11 +9,11 @@
   "scripts": {
     "build": "cargo build --release",
     "build:dev": "cargo build"{% if atom.doc.features.cli.enabled === true %},
-    "cli": "./.bin/{{ atom.doc.features.rust.binName }}{{ exeExt }}",
-    "cli:dev": "cargo run --quiet --bin {{ atom.doc.features.rust.binName }} --",
+    "cli": "./.bin/{{ rust.binName }}{{ exeExt }}",
+    "cli:dev": "cargo run --quiet --bin {{ rust.binName }} --",
     "cli:compile": {{ cliCompileScript | dump | safe }},
     "cli:compile:dev": {{ cliCompileDevScript | dump | safe }},
-    "cli:install": "fbin install ./.bin/{{ atom.doc.features.rust.binName }}{{ exeExt }} --yes",
-    "cli:uninstall": "fbin uninstall {{ atom.doc.features.rust.binName }} --yes"{% endif %}
+    "cli:install": "fbin install ./.bin/{{ rust.binName }}{{ exeExt }} --yes",
+    "cli:uninstall": "fbin uninstall {{ rust.binName }} --yes"{% endif %}
   }
 }

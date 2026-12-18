@@ -2,12 +2,12 @@
 
 #[path = "flow_engine.rs"]
 pub mod flow_engine;
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 #[path = "call_bin.rs"]
 pub mod call_bin;
 {%- endif %}
-{%- if atom.doc.features.rust.flowHasUserSrc %}
+{%- if rust.flowHasUserSrc %}
 
 #[path = "user_src/mod.rs"]
 pub mod user_src;
@@ -16,7 +16,7 @@ pub mod user_src;
 #[path = "flows/mod.rs"]
 pub mod flows;
 
-{% if atom.doc.features.rust.secretsEnabled %}
+{% if rust.secretsEnabled %}
 pub async fn default_opt(
     input: serde_json::Value,
     ctx: &crate::Context,
@@ -33,7 +33,7 @@ pub async fn default(
 ) -> Result<serde_json::Value, crate::FlowError> {
     Ok(default_opt(input, ctx).await?.unwrap_or(serde_json::Value::Null))
 }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 pub async fn default_with_cancel(
     input: serde_json::Value,
@@ -47,7 +47,7 @@ pub async fn default_with_cancel(
         .unwrap_or(serde_json::Value::Null))
 }
 {%- endif %}
-{%- if atom.doc.features.rust.mcpFlowTools %}
+{%- if rust.mcpFlowTools %}
 
 pub async fn call_flow(
     flow_name: &str,
@@ -60,7 +60,7 @@ pub async fn call_flow(
         .map_err(|e| e.into_crate_error())?
         .unwrap_or(serde_json::Value::Null))
 }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 pub async fn call_flow_with_cancel(
     flow_name: &str,
@@ -91,7 +91,7 @@ pub async fn default(
 ) -> Result<serde_json::Value, crate::FlowError> {
     Ok(default_opt(input).await?.unwrap_or(serde_json::Value::Null))
 }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 pub async fn default_with_cancel(
     input: serde_json::Value,
@@ -104,7 +104,7 @@ pub async fn default_with_cancel(
         .unwrap_or(serde_json::Value::Null))
 }
 {%- endif %}
-{%- if atom.doc.features.rust.mcpFlowTools %}
+{%- if rust.mcpFlowTools %}
 
 pub async fn call_flow(
     flow_name: &str,
@@ -116,7 +116,7 @@ pub async fn call_flow(
         .map_err(|e| e.into_crate_error())?
         .unwrap_or(serde_json::Value::Null))
 }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 pub async fn call_flow_with_cancel(
     flow_name: &str,

@@ -69,29 +69,29 @@ impl std::fmt::Display for CallError {
 }
 
 impl std::error::Error for CallError {}
-{%- if atom.doc.features.rust.outputSchemaLiteral %}
+{%- if rust.outputSchemaLiteral %}
 
 /// The project's `output:` JSON Schema (inline `output:` in `fnode.yml`, or `fnet/output.yaml`),
 /// serialized as compact JSON.
-pub const OUTPUT_SCHEMA_JSON: &str = {{ atom.doc.features.rust.outputSchemaLiteral | safe }};
+pub const OUTPUT_SCHEMA_JSON: &str = {{ rust.outputSchemaLiteral | safe }};
 
 /// Parses and returns the project's `output:` JSON Schema as a `serde_json::Value`.
 pub fn output_schema() -> serde_json::Value {
     serde_json::from_str(OUTPUT_SCHEMA_JSON).expect("valid output JSON Schema")
 }
 {%- endif %}
-{%- if atom.doc.features.rust.secretsEnabled %}
+{%- if rust.secretsEnabled %}
 
 /// The names of the secrets declared in `secrets:` of the project file, in declaration order.
 pub const SECRETS: &[&str] = &[
-{%- for entry in atom.doc.features.rust.secretEntries %}
+{%- for entry in rust.secretEntries %}
     {{ entry.nameLiteral | safe }},
 {%- endfor %}
 ];
 
 /// The declared secret names paired with their sanitized single-line descriptions (<= 200 chars).
 pub const SECRETS_SAID: &[(&str, &str)] = &[
-{%- for entry in atom.doc.features.rust.secretEntries %}
+{%- for entry in rust.secretEntries %}
     ({{ entry.nameLiteral | safe }}, {{ entry.saidLiteral | safe }}),
 {%- endfor %}
 ];
@@ -748,7 +748,7 @@ impl Context {
 struct CoreArity1;
 #[allow(dead_code)]
 struct CoreArity2;
-{%- if atom.doc.features.rust.isAsync %}
+{%- if rust.isAsync %}
 
 #[diagnostic::on_unimplemented(
     message = "`core::default` has an unsupported async signature for a Flownet Rust node",
@@ -815,7 +815,7 @@ pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value,
     let ctx = Context::new();
     call_checked_with_context(input, &ctx).await
 }
-{%- if atom.doc.features.rust.isFlow %}
+{%- if rust.isFlow %}
 
 /// Checked optional JSON entry point for Rust flows with an explicit `Context` (redacts secrets on error).
 pub async fn call_checked_opt_with_context(
@@ -832,7 +832,7 @@ pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_j
     let ctx = Context::new();
     call_checked_opt_with_context(input, &ctx).await
 }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 /// Checked JSON entry point for Rust flows carrying a cooperative cancellation token.
 pub async fn call_checked_with_cancel(
@@ -845,7 +845,7 @@ pub async fn call_checked_with_cancel(
         .map_err(|e| CallError::Core(redact_core_error(e.into())))
 }
 {%- endif %}
-{%- if atom.doc.features.rust.mcpFlowTools %}
+{%- if rust.mcpFlowTools %}
 
 /// Checked JSON entry point invoking a named flow (used by MCP `tool:` flows; redacts secrets on error).
 pub async fn call_flow_checked(
@@ -857,7 +857,7 @@ pub async fn call_flow_checked(
         .await
         .map_err(|e| CallError::Core(redact_core_error(e.into())))
 }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 /// Checked JSON entry point invoking a named flow with a cooperative cancellation token.
 pub async fn call_flow_checked_with_cancel(
@@ -976,7 +976,7 @@ pub fn call(
 {%- endif %}
 {%- else %}
 
-{% if atom.doc.features.rust.isAsync %}
+{% if rust.isAsync %}
 async fn invoke_async<I, O, E, Fut, F>(
     f: F,
     input: serde_json::Value,
@@ -997,7 +997,7 @@ where
 pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
     invoke_async(core::default, input).await
 }
-{%- if atom.doc.features.rust.isFlow %}
+{%- if rust.isFlow %}
 
 /// Checked optional JSON entry point for Rust flows (`Ok(None)` = no return value).
 pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_json::Value>, CallError> {
@@ -1005,7 +1005,7 @@ pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_j
         .await
         .map_err(|e| CallError::Core(e.into()))
 }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 /// Checked JSON entry point for Rust flows carrying a cooperative cancellation token.
 pub async fn call_checked_with_cancel(
@@ -1017,7 +1017,7 @@ pub async fn call_checked_with_cancel(
         .map_err(|e| CallError::Core(e.into()))
 }
 {%- endif %}
-{%- if atom.doc.features.rust.mcpFlowTools %}
+{%- if rust.mcpFlowTools %}
 
 /// Checked JSON entry point invoking a named flow (used by MCP `tool:` flows).
 pub async fn call_flow_checked(
@@ -1028,7 +1028,7 @@ pub async fn call_flow_checked(
         .await
         .map_err(|e| CallError::Core(e.into()))
 }
-{%- if atom.doc.features.rust.flowNeedsProcess %}
+{%- if rust.flowNeedsProcess %}
 
 /// Checked JSON entry point invoking a named flow with a cooperative cancellation token.
 pub async fn call_flow_checked_with_cancel(
