@@ -5158,9 +5158,21 @@ async fn main() {
                 Ok(Some(result)) => {
                     write_output(&result, &opts.stdout_format);
                     {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+                    let __shell_exit = {{ atom.doc.features.rust.libIdent }}::core::call_bin::get_shell_exit_code();
+                    if __shell_exit != 0 {
+                        std::process::exit(__shell_exit);
+                    }
+{%- endif %}
                 }
                 Ok(None) => {
                     {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+                    let __shell_exit = {{ atom.doc.features.rust.libIdent }}::core::call_bin::get_shell_exit_code();
+                    if __shell_exit != 0 {
+                        std::process::exit(__shell_exit);
+                    }
+{%- endif %}
                 }
                 Err(e) => {
                     eprintln!("Error: {e}");
@@ -5179,9 +5191,21 @@ async fn main() {
             Ok(Some(result)) => {
                 write_output(&result, &opts.stdout_format);
                 {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+                let __shell_exit = {{ atom.doc.features.rust.libIdent }}::core::call_bin::get_shell_exit_code();
+                if __shell_exit != 0 {
+                    std::process::exit(__shell_exit);
+                }
+{%- endif %}
             }
             Ok(None) => {
                 {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+                let __shell_exit = {{ atom.doc.features.rust.libIdent }}::core::call_bin::get_shell_exit_code();
+                if __shell_exit != 0 {
+                    std::process::exit(__shell_exit);
+                }
+{%- endif %}
             }
             Err(e) => {
                 eprintln!("Error: {e}");

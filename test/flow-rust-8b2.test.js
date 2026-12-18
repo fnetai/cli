@@ -79,7 +79,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(`${r1.stderr}\n${r1.stdout}`).toContain("neither src/nope.rs nor src/nope/mod.rs was found");
 
     const missingFn = makeProject(
-      `main:\n  steps:\n    - c:\n        from: src:math\n        call: use:e::nope\n`,
+      `main:\n  steps:\n    - c:\n        import: src:math\n        call: nope\n`,
       {
         name: 'missing-fn',
         files: { 'src/math.rs': 'pub fn double(x: i64) -> i64 { x * 2 }\n' },
@@ -90,14 +90,166 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(`${r2.stderr}\n${r2.stdout}`).toContain("no public Rust function 'pub [async] fn nope(...)' was found");
   });
 
-  test('zero-diff guard: flows without call:bin/pipeline/shell omit call_bin.rs and tokio process feature', () => {
+  test('refuses from: src:/crate: without import:, name collisions, &str/generic/nested/#[cfg(test)] fns, and skips unrelated broken src/', () => {
+    // 1. from: src:m + call: f is refused and points to import:
+    const fromDir = makeProject(
+      `main:\n  steps:\n    - c:\n        from: src:math\n        call: double\n`,
+      {
+        name: 'from-refused',
+        files: { 'src/math.rs': 'pub fn double(x: i64) -> i64 { x * 2 }\n' },
+      }
+    );
+    const rFrom = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: fromDir, encoding: 'utf8' });
+    expect(rFrom.status).not.toBe(0);
+    expect(`${rFrom.stderr}\n${rFrom.stdout}`).toContain("import: src:math");
+
+    // 2. Collisions: src/m.rs + src/m/mod.rs
+    const col1 = makeProject(`main:\n  steps:\n    - c:\n        call: src:m\n`, {
+      name: 'col-mod-rs',
+      files: {
+        'src/m.rs': 'pub fn default() -> i64 { 1 }\n',
+        'src/m/mod.rs': 'pub fn default() -> i64 { 2 }\n',
+      },
+    });
+    const rCol1 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: col1, encoding: 'utf8' });
+    expect(rCol1.status).not.toBe(0);
+    expect(`${rCol1.stderr}\n${rCol1.stdout}`).toContain('collision');
+
+    // 3. Collisions: my-mod.rs + my_mod.rs
+    const col2 = makeProject(`main:\n  steps:\n    - c:\n        call: src:my-mod\n`, {
+      name: 'col-hyphen',
+      files: {
+        'src/my-mod.rs': 'pub fn default() -> i64 { 1 }\n',
+        'src/my_mod.rs': 'pub fn default() -> i64 { 2 }\n',
+      },
+    });
+    const rCol2 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: col2, encoding: 'utf8' });
+    expect(rCol2.status).not.toBe(0);
+    expect(`${rCol2.stderr}\n${rCol2.stdout}`).toContain('collision');
+
+    // 4. Collisions: flow named m + src/m.rs
+    const col3 = makeProject(
+      `main:\n  steps:\n    - hi:\n        return: 1\nm:\n  steps:\n    - s:\n        return: 2\n`,
+      {
+        name: 'col-flow-src',
+        files: { 'src/m.rs': 'pub fn default() -> i64 { 3 }\n' },
+      }
+    );
+    const rCol3 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: col3, encoding: 'utf8' });
+    expect(rCol3.status).not.toBe(0);
+    expect(`${rCol3.stderr}\n${rCol3.stdout}`).toContain("Name collision between flow 'm'");
+
+    // 5. &str parameter -> suggests String
+    const refStr = makeProject(
+      `main:\n  steps:\n    - c:\n        import: src:s\n        call: greet\n        args: "hi"\n`,
+      {
+        name: 'ref-str',
+        files: { 'src/s.rs': 'pub fn greet(name: &str) -> String { name.to_string() }\n' },
+      }
+    );
+    const rRefStr = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: refStr, encoding: 'utf8' });
+    expect(rRefStr.status).not.toBe(0);
+    expect(`${rRefStr.stderr}\n${rRefStr.stdout}`).toContain("'String'");
+
+    // 6. Generic fn -> clear build message
+    const genDir = makeProject(
+      `main:\n  steps:\n    - c:\n        import: src:g\n        call: id\n        args: 1\n`,
+      {
+        name: 'gen-fn',
+        files: { 'src/g.rs': 'pub fn id<T>(x: T) -> T { x }\n' },
+      }
+    );
+    const rGen = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: genDir, encoding: 'utf8' });
+    expect(rGen.status).not.toBe(0);
+    expect(`${rGen.stderr}\n${rGen.stdout}`).toContain('generic Rust function');
+
+    // 7. Nested impl/mod fn -> clear build message
+    const nestedDir = makeProject(
+      `main:\n  steps:\n    - c:\n        import: src:n\n        call: run\n`,
+      {
+        name: 'nested-fn',
+        files: { 'src/n.rs': 'pub struct S;\nimpl S { pub fn run() -> i64 { 1 } }\n' },
+      }
+    );
+    const rNested = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: nestedDir, encoding: 'utf8' });
+    expect(rNested.status).not.toBe(0);
+    expect(`${rNested.stderr}\n${rNested.stdout}`).toContain("inside an 'impl' or nested 'mod'");
+
+    // 8. #[cfg(test)] fn -> clear build message
+    const cfgTestDir = makeProject(
+      `main:\n  steps:\n    - c:\n        import: src:t\n        call: only_test\n`,
+      {
+        name: 'cfg-test-fn',
+        files: { 'src/t.rs': '#[cfg(test)]\npub fn only_test() -> i64 { 1 }\n' },
+      }
+    );
+    const rCfgTest = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: cfgTestDir, encoding: 'utf8' });
+    expect(rCfgTest.status).not.toBe(0);
+    expect(`${rCfgTest.stderr}\n${rCfgTest.stdout}`).toContain('#[cfg(test)]');
+
+    // 9. Only referenced src/ modules are staged: unrelated broken src/broken.rs is ignored
+    const selective = makeProject(
+      `main:\n  steps:\n    - c:\n        call: src:good\n        return: 1\n`,
+      {
+        name: 'selective-src',
+        files: {
+          'src/good.rs': 'pub fn default() -> i64 { 42 }\n',
+          'src/broken.rs': 'this is not valid rust {{{{\n',
+        },
+      }
+    );
+    const rSel = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: selective, encoding: 'utf8' });
+    expect(rSel.status).toBe(0);
+    expect(fs.existsSync(path.join(selective, '.workspace', 'src', 'user_src', 'good.rs'))).toBe(true);
+    expect(fs.existsSync(path.join(selective, '.workspace', 'src', 'user_src', 'broken.rs'))).toBe(false);
+    const userSrcMod = fs.readFileSync(path.join(selective, '.workspace', 'src', 'user_src', 'mod.rs'), 'utf8');
+    expect(userSrcMod).toContain('pub mod good;');
+    expect(userSrcMod).not.toContain('broken');
+  });
+
+  test('shell: refuses unsupported @fnet/shell-flow forms at build time with actionable messages', () => {
+    const refusedCases = [
+      ['steps:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - steps:\n                - "echo hi"\n`, 'steps:'],
+      ['parallel:', `main:\n  steps:\n    - s:\n        shell:\n          parallel:\n            - "echo a"\n`, 'parallel:'],
+      ['retry::', `main:\n  steps:\n    - s:\n        shell: "retry::2::echo hi"\n`, 'retry::'],
+      ['each::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - each::item::$.list:\n                - "echo hi"\n`, 'each::'],
+      ['when:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - command: "echo hi"\n              when: "true"\n`, 'when:'],
+      ['fork:', `main:\n  steps:\n    - s:\n        shell:\n          fork:\n            - "echo bg"\n`, 'fork:'],
+      ['json::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::out: "{}"\n`, 'json::'],
+      ['file::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - file::read::out: "a.txt"\n`, 'file::'],
+      ['http::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - http::get::out: "https://example.com"\n`, 'http::'],
+      ['echo:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - echo: "hello"\n`, 'echo:'],
+      ['{{...}} template', `main:\n  steps:\n    - s:\n        shell: "echo {{$.x}}"\n`, '{{...}}'],
+      ['empty object entry', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - {}\n`, 'command'],
+    ];
+
+    for (const [label, flowsYaml, expectedFragment] of refusedCases) {
+      const dir = makeProject(flowsYaml, { name: `sh-ref-${label.replace(/[^a-z0-9]/gi, '')}` });
+      const res = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: dir, encoding: 'utf8' });
+      expect(res.status).not.toBe(0);
+      const out = `${res.stderr}\n${res.stdout}`;
+      expect(out).toContain(expectedFragment);
+      expect(out).toContain('not supported in Rust flows yet');
+    }
+  });
+
+  test('zero-diff guard: flows without call:bin/pipeline/shell/src omit call_bin.rs, tokio process/signal, extra blank lines, and extra fnet.yml flags', () => {
     const plain = makeProject(`main:\n  steps:\n    - hi:\n        return: { ok: true }\n`, { name: 'plain-guard' });
     const r = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: plain, encoding: 'utf8' });
     expect(r.status).toBe(0);
     expect(fs.existsSync(path.join(plain, '.workspace', 'src', 'call_bin.rs'))).toBe(false);
+    expect(fs.existsSync(path.join(plain, '.workspace', 'src', 'user_src'))).toBe(false);
     const cargo = fs.readFileSync(path.join(plain, '.workspace', 'Cargo.toml'), 'utf8');
     expect(cargo).not.toContain('"process"');
     expect(cargo).not.toContain('"signal"');
+    // Zero-bloat byte-identical checks: no extra blank lines in flow_core.rs and no false flags in fnet.yml
+    const flowCore = fs.readFileSync(path.join(plain, '.workspace', 'src', 'flow_core.rs'), 'utf8');
+    expect(flowCore).toContain('#[path = "flow_engine.rs"]\npub mod flow_engine;\n\n#[path = "flows/mod.rs"]\npub mod flows;');
+    const fnetYml = fs.readFileSync(path.join(plain, '.workspace', 'fnet.yml'), 'utf8');
+    expect(fnetYml).not.toContain('flowNeedsProcess');
+    expect(fnetYml).not.toContain('flowHasUserSrc');
+    const cliRs = fs.readFileSync(path.join(plain, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    expect(cliRs).not.toContain('get_shell_exit_code');
 
     const withBin = makeProject(`main:\n  steps:\n    - c:\n        call: bin:my-tool\n        return: v::out\n`, { name: 'with-bin' });
     const r2 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: withBin, encoding: 'utf8' });

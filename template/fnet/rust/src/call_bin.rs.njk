@@ -3074,8 +3074,87 @@ pub async fn run_pipeline(opts: PipelineOpts) -> Result<Value, crate::FlowError>
 }
 
 // ============================================================================
-// 3. Native Rust `shell:` runner (matches @fnet/shell-flow core contract)
+// 3. Native Rust `shell:` runner (strict subset with exact @fnet/shell-flow parity)
 // ============================================================================
+
+static SHELL_EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+
+pub fn get_shell_exit_code() -> i32 {
+    SHELL_EXIT_CODE.load(Ordering::SeqCst)
+}
+
+fn set_shell_exit_code_if_unset(code: i32) {
+    let normalized = if code == 0 { 1 } else { code };
+    let _ = SHELL_EXIT_CODE.compare_exchange(0, normalized, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+const UNSUPPORTED_SHELL_PROCESSORS: &[&str] = &[
+    "retry", "each", "pipe", "json", "txt", "file", "http", "encode", "decode", "hash", "time",
+    "assert", "env", "prompt",
+];
+
+fn contains_shell_template(s: &str) -> bool {
+    if let Some(start) = s.find("\x7b\x7b") {
+        s[start + 2..].contains("\x7d\x7d")
+    } else {
+        false
+    }
+}
+
+fn unsupported_shell_error(step_label: &str, form: &str) -> crate::core::flow_engine::FlowStepError {
+    crate::core::flow_engine::FlowStepError::new(format!(
+        "Step {step_label}: shell: '{form}' is not supported in Rust flows yet; use a Bun flow, or call a shell-flow binary via call: bin:."
+    ))
+    .with_name("InputError")
+}
+
+fn validate_shell_command_str(
+    step_label: &str,
+    raw: &str,
+) -> Result<(Option<String>, String), crate::core::flow_engine::FlowStepError> {
+    if contains_shell_template(raw) {
+        return Err(unsupported_shell_error(step_label, "\x7b\x7b...\x7d\x7d"));
+    }
+    let mut cap_name: Option<String> = None;
+    let mut current = raw;
+    loop {
+        let Some(idx) = current.find("::") else {
+            break;
+        };
+        let proc_name = &current[..idx];
+        let valid_ident = !proc_name.is_empty()
+            && proc_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !valid_ident {
+            break;
+        }
+        if proc_name == "capture" {
+            let rest = &current[idx + 2..];
+            let Some(sep) = rest.find("::") else {
+                return Err(crate::core::flow_engine::FlowStepError::new(
+                    "Invalid capture expression format. Expected: capture::<name>::<command>",
+                )
+                .with_name("InputError"));
+            };
+            let name = rest[..sep].trim();
+            if name.is_empty() {
+                return Err(crate::core::flow_engine::FlowStepError::new(
+                    "Invalid capture expression format. Expected: capture::<name>::<command>",
+                )
+                .with_name("InputError"));
+            }
+            cap_name = Some(name.to_string());
+            current = rest[sep + 2..].trim();
+            continue;
+        }
+        if UNSUPPORTED_SHELL_PROCESSORS.contains(&proc_name) {
+            return Err(unsupported_shell_error(step_label, &format!("{proc_name}::")));
+        }
+        break;
+    }
+    Ok((cap_name, current.to_string()))
+}
 
 async fn run_one_shell_command(
     command: &str,
@@ -3083,7 +3162,7 @@ async fn run_one_shell_command(
     wdir: Option<&Path>,
     capture: bool,
     timeout_ms: Option<u64>,
-) -> Result<(i32, String, String), crate::FlowError> {
+) -> Result<(i32, String, String), crate::core::flow_engine::FlowStepError> {
     #[cfg(windows)]
     let mut cmd = {
         let mut c = Command::new("cmd.exe");
@@ -3097,19 +3176,20 @@ async fn run_one_shell_command(
         c
     };
 
-    cmd.stdin(Stdio::null())
-        .env_clear()
-        .envs(env);
+    cmd.env_clear().envs(env);
 
     if let Some(dir) = wdir {
         cmd.current_dir(dir);
     }
 
     if capture {
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
     } else {
-        // Keep stdout clean for `--stdout-format json` / `--cli-mode call` by inheriting stderr.
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
     }
 
     let coord = coordinator();
@@ -3124,9 +3204,11 @@ async fn run_one_shell_command(
     let step_spawn_start_tick: Option<u64> = None;
 
     let mut child = cmd.spawn().map_err(|e| {
-        crate::FlowError::new(format!("Failed to execute shell command: {e}"))
-            .with_name("ShellError")
-            .with_code("SPAWN_ERROR")
+        crate::core::flow_engine::FlowStepError::new(format!(
+            "Failed to execute shell command: {e}"
+        ))
+        .with_name("ShellError")
+        .with_code(Value::String("SPAWN_ERROR".to_string()))
     })?;
     let pid = child.id().unwrap_or(0);
     #[cfg(unix)]
@@ -3158,21 +3240,19 @@ async fn run_one_shell_command(
         coord.register_active(&entry);
     }
 
-    let out_handle = child.stdout.take();
-    let err_handle = child.stderr.take();
-    let out_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut r) = out_handle {
+    let out_task = child.stdout.take().map(|mut r| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
             let _ = r.read_to_end(&mut buf).await;
-        }
-        String::from_utf8_lossy(&buf).to_string()
+            String::from_utf8_lossy(&buf).to_string()
+        })
     });
-    let err_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut r) = err_handle {
+    let err_task = child.stderr.take().map(|mut r| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
             let _ = r.read_to_end(&mut buf).await;
-        }
-        String::from_utf8_lossy(&buf).to_string()
+            String::from_utf8_lossy(&buf).to_string()
+        })
     });
 
     let status = if let Some(ms) = timeout_ms {
@@ -3184,24 +3264,25 @@ async fn run_one_shell_command(
                     Ok(st) => st,
                     Err(e) => {
                         entry.mark_root_exited();
+                        coord.record_recent_exit(&entry);
                         coord.unregister_active(&entry);
-                        out_task.abort();
-                        err_task.abort();
-                        return Err(crate::FlowError::new(format!("Shell command wait failed: {e}"))
+                        if let Some(t) = out_task { t.abort(); }
+                        if let Some(t) = err_task { t.abort(); }
+                        return Err(crate::core::flow_engine::FlowStepError::new(format!("Shell command wait failed: {e}"))
                             .with_name("ShellError"));
                     }
                 }
             }
             _ = entry.cancel_notify.notified() => {
-                out_task.abort();
-                err_task.abort();
+                if let Some(t) = out_task { t.abort(); }
+                if let Some(t) = err_task { t.abort(); }
                 spawn_reaper(child, Arc::clone(&entry));
                 std::future::pending::<()>().await;
                 unreachable!()
             }
             _ = &mut deadline => {
-                out_task.abort();
-                err_task.abort();
+                if let Some(t) = out_task { t.abort(); }
+                if let Some(t) = err_task { t.abort(); }
                 coord.unregister_active(&entry);
                 if !entry.terminating.swap(true, Ordering::SeqCst) {
                     coord.begin_termination(
@@ -3220,9 +3301,9 @@ async fn run_one_shell_command(
                 }
                 spawn_reaper(child, entry);
                 return Err(
-                    crate::FlowError::new(format!("Shell command timed out after {ms}ms"))
+                    crate::core::flow_engine::FlowStepError::new(format!("Shell command timed out after {ms}ms"))
                         .with_name("ShellError")
-                        .with_code("TIMEOUT"),
+                        .with_code(Value::String("TIMEOUT".to_string())),
                 );
             }
         }
@@ -3233,17 +3314,18 @@ async fn run_one_shell_command(
                     Ok(st) => st,
                     Err(e) => {
                         entry.mark_root_exited();
+                        coord.record_recent_exit(&entry);
                         coord.unregister_active(&entry);
-                        out_task.abort();
-                        err_task.abort();
-                        return Err(crate::FlowError::new(format!("Shell command wait failed: {e}"))
+                        if let Some(t) = out_task { t.abort(); }
+                        if let Some(t) = err_task { t.abort(); }
+                        return Err(crate::core::flow_engine::FlowStepError::new(format!("Shell command wait failed: {e}"))
                             .with_name("ShellError"));
                     }
                 }
             }
             _ = entry.cancel_notify.notified() => {
-                out_task.abort();
-                err_task.abort();
+                if let Some(t) = out_task { t.abort(); }
+                if let Some(t) = err_task { t.abort(); }
                 spawn_reaper(child, Arc::clone(&entry));
                 std::future::pending::<()>().await;
                 unreachable!()
@@ -3252,33 +3334,41 @@ async fn run_one_shell_command(
     };
 
     entry.mark_root_exited();
+    coord.record_recent_exit(&entry);
     coord.unregister_active(&entry);
     if entry.is_signal_cancelled() || coord.is_shutting_down() {
-        out_task.abort();
-        err_task.abort();
+        if let Some(ref t) = out_task { t.abort(); }
+        if let Some(ref t) = err_task { t.abort(); }
         std::future::pending::<()>().await;
     }
 
-    let stdout = out_task.await.unwrap_or_default();
-    let stderr = err_task.await.unwrap_or_default();
+    // #339/#342: if the shell child died from a signal, defer settlement briefly so a parent
+    // SIGINT/SIGTERM from the same killpg(SIGINT) wins over ShellError / except:.
+    if status.code().is_none() {
+        tokio::time::sleep(Duration::from_millis(CTRL_C_SETTLE_DEFER_MS)).await;
+        if entry.is_signal_cancelled() || coord.is_shutting_down() {
+            if let Some(ref t) = out_task { t.abort(); }
+            if let Some(ref t) = err_task { t.abort(); }
+            std::future::pending::<()>().await;
+        }
+    }
+
+    let stdout = match out_task {
+        Some(t) => t.await.unwrap_or_default(),
+        None => String::new(),
+    };
+    let stderr = match err_task {
+        Some(t) => t.await.unwrap_or_default(),
+        None => String::new(),
+    };
     let code = status.code().unwrap_or(1);
     Ok((code, stdout, stderr))
 }
 
-fn parse_capture_prefix(cmd: &str) -> (Option<&str>, &str) {
-    if let Some(rest) = cmd.strip_prefix("capture::") {
-        if let Some(sep) = rest.find("::") {
-            let name = rest[..sep].trim();
-            let actual = &rest[sep + 2..];
-            if !name.is_empty() {
-                return (Some(name), actual);
-            }
-        }
-    }
-    (None, cmd)
-}
-
-pub async fn run_shell(args: Value, _step_label: &str) -> Result<Value, crate::FlowError> {
+pub async fn run_shell(
+    args: Value,
+    step_label: &str,
+) -> Result<Value, crate::core::flow_engine::FlowStepError> {
     let config: Map<String, Value> = match args {
         Value::String(s) => {
             let mut m = Map::new();
@@ -3292,7 +3382,7 @@ pub async fn run_shell(args: Value, _step_label: &str) -> Result<Value, crate::F
         }
         Value::Object(m) => m,
         other => {
-            return Err(crate::FlowError::new(format!(
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
                 "shell: requires a command string, array, or object (got {})",
                 value_type_name(&other)
             ))
@@ -3300,19 +3390,47 @@ pub async fn run_shell(args: Value, _step_label: &str) -> Result<Value, crate::F
         }
     };
 
+    // Runtime defense-in-depth for dynamic shell: objects.
+    const ALLOWED_TOP_KEYS: &[&str] = &[
+        "commands",
+        "wdir",
+        "cwd",
+        "env",
+        "onError",
+        "timeout",
+        "captureName",
+    ];
+    for key in config.keys() {
+        if !ALLOWED_TOP_KEYS.contains(&key.as_str()) {
+            if let Some(idx) = key.find("::") {
+                return Err(unsupported_shell_error(step_label, &format!("{}::", &key[..idx])));
+            }
+            return Err(unsupported_shell_error(step_label, &format!("{key}:")));
+        }
+    }
+    if !config.contains_key("commands") {
+        return Err(unsupported_shell_error(step_label, "object without commands"));
+    }
+
     let on_error = config
         .get("onError")
         .and_then(|v| v.as_str())
         .unwrap_or("stop")
         .to_string();
 
-    let base_env = validate_and_merge_env("shell", config.get("env"), true)?;
-    let base_wdir: Option<PathBuf> = config
+    let base_env = validate_and_merge_env("shell", config.get("env"), true)
+        .map_err(crate::core::flow_engine::FlowStepError::from)?;
+    let base_wdir_raw = config
         .get("wdir")
         .or_else(|| config.get("cwd"))
         .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| PathBuf::from(expand_tilde(s)));
+        .filter(|s| !s.is_empty());
+    if let Some(w) = base_wdir_raw {
+        if contains_shell_template(w) {
+            return Err(unsupported_shell_error(step_label, "\x7b\x7b...\x7d\x7d"));
+        }
+    }
+    let base_wdir: Option<PathBuf> = base_wdir_raw.map(|s| PathBuf::from(expand_tilde(s)));
     let base_timeout = config.get("timeout").and_then(parse_duration_ms);
     let top_capture_name = config
         .get("captureName")
@@ -3326,18 +3444,18 @@ pub async fn run_shell(args: Value, _step_label: &str) -> Result<Value, crate::F
         None => Vec::new(),
     };
 
-    let mut result_map = Map::new();
-    let mut exit_code: i32 = 0;
+    let mut capture_map = Map::new();
+    let mut runtime_ctx = Map::new();
     let mut top_items: Vec<Value> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
 
     for entry in raw_cmds {
         let (cmd_str, cap_name, step_env, step_wdir, step_on_error, step_timeout) = match entry {
             Value::String(s) => {
-                let (c_name, actual) = parse_capture_prefix(&s);
+                let (c_name, actual) = validate_shell_command_str(step_label, &s)?;
                 (
-                    actual.to_string(),
-                    c_name.map(|n| n.to_string()).or_else(|| top_capture_name.clone()),
+                    actual,
+                    c_name.or_else(|| top_capture_name.clone()),
                     base_env.clone(),
                     base_wdir.clone(),
                     on_error.clone(),
@@ -3345,43 +3463,86 @@ pub async fn run_shell(args: Value, _step_label: &str) -> Result<Value, crate::F
                 )
             }
             Value::Object(obj) => {
-                // Support `{ "capture::<name>": "<cmd>" }` or `{ command: "...", env?, wdir?, captureName?, onError?, timeout? }`
                 if let Some((cap_k, cap_v)) = obj.iter().find(|(k, _)| k.starts_with("capture::")) {
+                    if obj.len() > 1 {
+                        if let Some((other_k, _)) = obj.iter().find(|(k, _)| !k.starts_with("capture::")) {
+                            return Err(unsupported_shell_error(step_label, &format!("{other_k}:")));
+                        }
+                    }
                     let c_name = cap_k.trim_start_matches("capture::").trim().to_string();
-                    let actual = cap_v.as_str().unwrap_or_default().to_string();
+                    let raw_cmd = match cap_v.as_str() {
+                        Some(s) => s,
+                        None => return Err(unsupported_shell_error(step_label, "capture:: non-string")),
+                    };
+                    let (_, actual) = validate_shell_command_str(step_label, raw_cmd)?;
                     (
                         actual,
-                        if c_name.is_empty() { top_capture_name.clone() } else { Some(c_name) },
+                        if c_name.is_empty() {
+                            top_capture_name.clone()
+                        } else {
+                            Some(c_name)
+                        },
                         base_env.clone(),
                         base_wdir.clone(),
                         on_error.clone(),
                         base_timeout,
                     )
                 } else {
-                    let actual = obj
-                        .get("command")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .to_string();
+                    const ALLOWED_CMD_KEYS: &[&str] = &[
+                        "command",
+                        "wdir",
+                        "cwd",
+                        "env",
+                        "onError",
+                        "timeout",
+                        "captureName",
+                    ];
+                    for k in obj.keys() {
+                        if !ALLOWED_CMD_KEYS.contains(&k.as_str()) {
+                            if let Some(idx) = k.find("::") {
+                                return Err(unsupported_shell_error(step_label, &format!("{}::", &k[..idx])));
+                            }
+                            return Err(unsupported_shell_error(step_label, &format!("{k}:")));
+                        }
+                    }
+                    let raw_cmd = match obj.get("command").and_then(|v| v.as_str()) {
+                        Some(s) => s,
+                        None => {
+                            return Err(unsupported_shell_error(
+                                step_label,
+                                "object entry without command/capture::",
+                            ));
+                        }
+                    };
+                    let (inline_cap, actual) = validate_shell_command_str(step_label, raw_cmd)?;
                     let c_name = obj
                         .get("captureName")
                         .and_then(|v| v.as_str())
                         .map(|s| s.to_string())
+                        .or(inline_cap)
                         .or_else(|| top_capture_name.clone());
                     let s_env = if let Some(ev) = obj.get("env") {
                         let mut merged = base_env.clone();
-                        for (k, v) in validate_and_merge_env("shell", Some(ev), true)? {
+                        for (k, v) in validate_and_merge_env("shell", Some(ev), true)
+                            .map_err(crate::core::flow_engine::FlowStepError::from)?
+                        {
                             merged.insert(k, v);
                         }
                         merged
                     } else {
                         base_env.clone()
                     };
-                    let s_wdir = obj
+                    let s_wdir_raw = obj
                         .get("wdir")
                         .or_else(|| obj.get("cwd"))
                         .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
+                        .filter(|s| !s.is_empty());
+                    if let Some(w) = s_wdir_raw {
+                        if contains_shell_template(w) {
+                            return Err(unsupported_shell_error(step_label, "\x7b\x7b...\x7d\x7d"));
+                        }
+                    }
+                    let s_wdir = s_wdir_raw
                         .map(|s| PathBuf::from(expand_tilde(s)))
                         .or_else(|| base_wdir.clone());
                     let s_on_err = obj
@@ -3393,61 +3554,74 @@ pub async fn run_shell(args: Value, _step_label: &str) -> Result<Value, crate::F
                     (actual, c_name, s_env, s_wdir, s_on_err, s_timeout)
                 }
             }
-            _ => continue,
+            _ => return Err(unsupported_shell_error(step_label, "unsupported command entry")),
         };
 
         let capture_flag = cap_name.is_some();
-        match run_one_shell_command(&cmd_str, &step_env, step_wdir.as_deref(), capture_flag, step_timeout).await {
+        match run_one_shell_command(
+            &cmd_str,
+            &step_env,
+            step_wdir.as_deref(),
+            capture_flag,
+            step_timeout,
+        )
+        .await
+        {
             Ok((code, stdout, stderr)) => {
-                if let Some(ref c_name) = cap_name {
-                    let mut item = Map::new();
-                    item.insert("stdout".to_string(), Value::String(stdout));
-                    item.insert("stderr".to_string(), Value::String(stderr));
-                    item.insert("code".to_string(), serde_json::json!(code));
-                    if top_capture_name.as_deref() == Some(c_name.as_str()) {
-                        top_items.push(Value::Object(item));
-                    } else {
-                        let mut cap_obj = Map::new();
-                        cap_obj.insert("items".to_string(), Value::Array(vec![Value::Object(item)]));
-                        result_map.insert(c_name.clone(), Value::Object(cap_obj));
+                if code == 0 {
+                    if let Some(ref c_name) = cap_name {
+                        let mut item = Map::new();
+                        item.insert("stdout".to_string(), Value::String(stdout));
+                        item.insert("stderr".to_string(), Value::String(stderr));
+                        item.insert("code".to_string(), serde_json::json!(code));
+                        if top_capture_name.as_deref() == Some(c_name.as_str()) {
+                            top_items.push(Value::Object(item));
+                        } else {
+                            let mut cap_obj = Map::new();
+                            cap_obj.insert("items".to_string(), Value::Array(vec![Value::Object(item)]));
+                            let val = Value::Object(cap_obj);
+                            capture_map.insert(c_name.clone(), val.clone());
+                            runtime_ctx.insert(c_name.clone(), val);
+                        }
                     }
-                }
-                if code != 0 {
+                } else {
+                    // Failed command: omit the failed capture entry (matches @fnet/shell-flow).
                     let err_entry = serde_json::json!({
                         "message": "Process finished with error.",
                         "command": cmd_str,
                         "code": code,
                         "onError": step_on_error,
                     });
-                    result_map.insert("error".to_string(), err_entry.clone());
+                    capture_map.insert("error".to_string(), err_entry.clone());
                     errors.push(err_entry);
                     if step_on_error == "throw" {
-                        return Err(crate::FlowError::new("Process finished with error.")
+                        return Err(
+                            crate::core::flow_engine::FlowStepError::new(
+                                "Process finished with error.",
+                            )
                             .with_name("ShellError")
-                            .with_code(code.to_string()));
+                            .with_code(serde_json::json!(code)),
+                        );
                     } else if step_on_error == "stop" {
-                        if exit_code == 0 {
-                            exit_code = code;
-                        }
+                        set_shell_exit_code_if_unset(code);
                         break;
                     }
                 }
             }
             Err(err) => {
+                let err_code = err.code.clone().unwrap_or(Value::Null);
                 let err_entry = serde_json::json!({
                     "message": err.message,
                     "command": cmd_str,
-                    "code": err.code,
+                    "code": err_code,
                     "onError": step_on_error,
                 });
-                result_map.insert("error".to_string(), err_entry.clone());
+                capture_map.insert("error".to_string(), err_entry.clone());
                 errors.push(err_entry);
                 if step_on_error == "throw" {
                     return Err(err);
                 } else if step_on_error == "stop" {
-                    if exit_code == 0 {
-                        exit_code = 1;
-                    }
+                    set_shell_exit_code_if_unset(1);
                     break;
                 }
             }
@@ -3457,12 +3631,20 @@ pub async fn run_shell(args: Value, _step_label: &str) -> Result<Value, crate::F
     if let Some(c_name) = top_capture_name {
         let mut cap_obj = Map::new();
         cap_obj.insert("items".to_string(), Value::Array(top_items));
-        result_map.insert(c_name, Value::Object(cap_obj));
+        capture_map.insert(c_name, Value::Object(cap_obj));
     }
     if !errors.is_empty() {
-        result_map.insert("errors".to_string(), Value::Array(errors));
+        capture_map.insert("errors".to_string(), Value::Array(errors));
     }
-    result_map.insert("exitCode".to_string(), serde_json::json!(exit_code));
+
+    let mut result_map = Map::new();
+    result_map.insert("exitCode".to_string(), serde_json::json!(get_shell_exit_code()));
+    for (k, v) in capture_map {
+        result_map.insert(k, v);
+    }
+    if !runtime_ctx.is_empty() {
+        result_map.insert("$".to_string(), Value::Object(runtime_ctx));
+    }
 
     Ok(Value::Object(result_map))
 }

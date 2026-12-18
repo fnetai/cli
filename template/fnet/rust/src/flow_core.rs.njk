@@ -2,16 +2,16 @@
 
 #[path = "flow_engine.rs"]
 pub mod flow_engine;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
 
-{% if atom.doc.features.rust.flowNeedsProcess %}
 #[path = "call_bin.rs"]
 pub mod call_bin;
-{% endif %}
+{%- endif %}
+{%- if atom.doc.features.rust.flowHasUserSrc %}
 
-{% if atom.doc.features.rust.flowHasUserSrc %}
 #[path = "user_src/mod.rs"]
 pub mod user_src;
-{% endif %}
+{%- endif %}
 
 #[path = "flows/mod.rs"]
 pub mod flows;

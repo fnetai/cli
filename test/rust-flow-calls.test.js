@@ -178,25 +178,38 @@ pub fn greet(name: String) -> String {
           x: 7
         result: from_default
     - async_call:
-        from: src:math
-        call: use:e::async_double
+        import: src:math
+        call: async_double
         args:
           x: 11
         result: from_async
     - typed_call:
-        from: src:math
-        call: use:e::add
+        import: src:math
+        call: add
         args: [15, 27]
         result: from_typed
+    - spread_one_lit:
+        import: src:math
+        call: one
+        args: [21]
+        result: from_one_lit
+    - prep_list:
+        assign:
+          - list_arg: [21]
+    - spread_one_dyn:
+        import: src:math
+        call: one
+        args: v::list_arg
+        result: from_one_dyn
     - nested_call:
-        from: src:utils/fmt
-        call: use:e::shout
+        import: src:utils/fmt
+        call: shout
         args: "rust"
         result: from_nested
     - err_call:
         try:
-          from: src:math
-          call: use:e::fail_structured
+          import: src:math
+          call: fail_structured
           args: {}
         except:
           assign:
@@ -205,8 +218,8 @@ pub fn greet(name: String) -> String {
             - caught_status: e::error["status"].clone()
     - panic_call:
         try:
-          from: src:math
-          call: use:e::boom_panic
+          import: src:math
+          call: boom_panic
           args: {}
         except:
           assign:
@@ -217,16 +230,18 @@ pub fn greet(name: String) -> String {
         args:
           n: 9
         result: from_crate
-    - crate_from:
-        from: crate:my-helper
-        call: use:e::greet
-        args: "Ada"
+    - crate_import:
+        import: crate:my-helper
+        call: greet
+        args: ["Ada"]
         result: from_crate_greet
     - finish:
         return:
           from_default: v::from_default
           from_async: v::from_async
           from_typed: v::from_typed
+          from_one_lit: v::from_one_lit
+          from_one_dyn: v::from_one_dyn
           from_nested: v::from_nested
           caught_name: v::caught_name
           caught_code: v::caught_code
@@ -255,6 +270,10 @@ pub fn add(a: i64, b: i64) -> i64 {
     a + b
 }
 
+pub fn one(x: i64) -> i64 {
+    x * 10
+}
+
 pub fn fail_structured(_input: Value) -> Result<Value, crate::FlowError> {
     Err(crate::FlowError::new("bad math").with_name("MathError").with_code("E_MATH").with_status(400))
 }
@@ -268,6 +287,8 @@ pub fn boom_panic(_input: Value) -> Value {
     format!("{}!", s.to_uppercase())
 }
 `,
+          // Unreferenced broken .rs file must NOT be compiled or fail the build (#532 Low).
+          'src/unrelated_broken.rs': `pub fn broken( {{{{ syntax error\n`,
         },
       }
     );
@@ -278,6 +299,8 @@ pub fn boom_panic(_input: Value) -> Value {
       from_default: { squared: 49 },
       from_async: { doubled: 22 },
       from_typed: 42,
+      from_one_lit: 210,
+      from_one_dyn: 210,
       from_nested: 'RUST!',
       caught_name: 'MathError',
       caught_code: 'E_MATH',
@@ -315,6 +338,29 @@ pub fn default(_input: Value, ctx: &crate::Context) -> Result<Value, crate::Flow
     expect(secRun.stdout).not.toContain('s3cr3t_src_val');
     expect(secRun.stderr).not.toContain('s3cr3t_src_val');
     expect(secRun.stderr).toContain('[secret api_key]');
+
+    // Registry crate without local source: Cargo error keeps rustc's diagnostic prefixed with a one-line hint naming the step (#532 Low)
+    const regDir = makeTempDir('fnet-rs8b2-reg-hint-');
+    fs.mkdirSync(path.join(regDir, 'fnet'), { recursive: true });
+    fs.writeFileSync(
+      path.join(regDir, 'fnet.yml'),
+      `name: rs-reg-hint\nfeatures:\n  app: false\n  print_steps: false\n  s::runtime.type: rust\n`,
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'fnet', 'flows.yaml'),
+      `main:\n  steps:\n    - bad_crate:\n        call: crate:serde_json::not_a_real_fn\n        args: {}\n`,
+      'utf8'
+    );
+    const regBuild = spawnSync('bun', [FNET_CLI, 'build', '--dev'], {
+      cwd: regDir,
+      encoding: 'utf8',
+      env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
+    });
+    expect(regBuild.status).not.toBe(0);
+    const regOut = `${regBuild.stderr}\n${regBuild.stdout}`;
+    expect(regOut).toContain("step /main/bad_crate ('crate:serde_json::not_a_real_fn')");
+    expect(regOut).toContain('not_a_real_fn');
   }, 120_000);
 
   test('call: bin:<name> shared Bun-vs-Rust conformance suite (exact #317 contract)', () => {
@@ -734,62 +780,176 @@ if (mode === 'sleep') {
     expect(bunRes.stderr).toContain('[p_text] fwd-line');
   }, 120_000);
 
-  test('native Rust shell: runs commands, capture::, env/wdir, and onError stop/continue/throw', () => {
+  test('native Rust shell: Bun-vs-Rust twins (cases/shell & cases/shell2: result/$ shape, onError stop exit code & omitted capture, numeric throw code, forwarded stdout/stderr, parent SIGTERM)', async () => {
     const workDir = makeTempDir('fnet-rs-shell-cwd-');
-    const { binPath } = buildRustFlow(
-      'rs-shell-native',
-      `main:
+    const realWorkDir = fs.realpathSync(workDir);
+
+    // Twin 1 (cases/shell): capture:: + "$" mirror, wdir, env, onError: continue (omits failed capture),
+    // and onError: throw (numeric error.code).
+    const shellTwin1Yaml = (runtime) => `main:
   steps:
     - s1:
-        shell: "capture::hi::echo hello-rust-shell"
+        shell: "capture::hi::printf hello-shell"
         result: r1
     - s2:
         shell:
-          wdir: ${JSON.stringify(workDir)}
+          wdir: ${JSON.stringify(realWorkDir)}
           env:
             SH_TOKEN: xyz
           commands:
             - "capture::env_out::printf %s $SH_TOKEN"
             - "capture::pwd_out::pwd"
         result: r2
+    - s_cont:
+        shell:
+          onError: continue
+          commands:
+            - "capture::first::printf ok1"
+            - "capture::bad::sh -c 'exit 5'"
+            - "capture::after::printf ok2"
+        result: r_cont
     - s_throw:
         try:
           shell:
             onError: throw
             commands:
-              - "exit 3"
+              - "exit 7"
         except:
           assign:
-            - threw_name: e::error["name"].clone()
-            - threw_code: e::error["code"].clone()
+            - threw_name: ${runtime === 'rust' ? 'e::error["name"].clone()' : 'e::error.name'}
+            - threw_msg: ${runtime === 'rust' ? 'e::error["message"].clone()' : 'e::error.message'}
+            - threw_code: ${runtime === 'rust' ? 'e::error["code"].clone()' : 'e::error.code'}
+    - finish:
+        return:
+          r1: v::r1
+          r2: v::r2
+          r_cont: v::r_cont
+          threw_name: v::threw_name
+          threw_msg: v::threw_msg
+          threw_code: v::threw_code
+`;
+
+    const { binPath: rsShell1 } = buildRustFlow('rs-shell-twin1', shellTwin1Yaml('rust'));
+    const { entry: bunShell1 } = buildBunFlow('bun-shell-twin1', shellTwin1Yaml('bun'));
+    const rs1 = runRustBin(rsShell1);
+    const bn1 = runBunFlow(bunShell1);
+    if (bn1.status !== 0) throw new Error(`bun shell twin1 failed (${bn1.status}): ${bn1.stderr}`);
+    if (rs1.status !== 0) throw new Error(`rust shell twin1 failed (${rs1.status}): ${rs1.stderr}`);
+    expect(rs1.json).toEqual(bn1.json);
+    // Explicitly assert "$" mirror, omitted failed capture, and numeric error.code
+    expect(rs1.json.r1.$).toEqual({ hi: { items: [{ stdout: 'hello-shell', stderr: '', code: 0 }] } });
+    expect(rs1.json.r1.hi).toEqual(rs1.json.r1.$.hi);
+    expect(rs1.json.r_cont.bad).toBeUndefined();
+    expect(rs1.json.r_cont.$.bad).toBeUndefined();
+    expect(rs1.json.r_cont.first.items[0].stdout).toBe('ok1');
+    expect(rs1.json.r_cont.after.items[0].stdout).toBe('ok2');
+    expect(rs1.json.r_cont.exitCode).toBe(0);
+    expect(rs1.json.threw_name).toBe('ShellError');
+    expect(typeof rs1.json.threw_code).toBe('number');
+    expect(rs1.json.threw_code).toBe(7);
+
+    // Twin 2 (cases/shell2): onError: stop exits the flow with the failing command's code (3 -> 3),
+    // omits the failed capture, stops before subsequent commands, and preserves prior captures + "$".
+    const shellTwin2Yaml = `main:
+  steps:
     - s_stop:
         shell:
           onError: stop
           commands:
-            - "exit 4"
-            - "capture::never::echo nope"
+            - "capture::before::printf ok-before"
+            - "capture::failed::sh -c 'exit 3'"
+            - "capture::never::printf nope"
         result: r_stop
     - finish:
-        return:
-          hi: e::v::r1.hi.items[0].stdout.as_str().unwrap_or("").trim().to_string()
-          env_val: v::r2.env_out.items[0].stdout
-          pwd_val: e::v::r2.pwd_out.items[0].stdout.as_str().unwrap_or("").trim().to_string()
-          threw_name: v::threw_name
-          threw_code: v::threw_code
-          stop_exit: v::r_stop.exitCode
-`
-    );
+        return: v::r_stop
+`;
+    const { binPath: rsShell2 } = buildRustFlow('rs-shell-twin2', shellTwin2Yaml);
+    const { entry: bunShell2 } = buildBunFlow('bun-shell-twin2', shellTwin2Yaml);
+    const rs2Raw = spawnSync(rsShell2, ['--stdout-format', 'json'], { encoding: 'utf8' });
+    const bn2Raw = spawnSync('bun', [bunShell2, '--stdout-format', 'json'], { encoding: 'utf8' });
+    expect(rs2Raw.status).toBe(3);
+    expect(bn2Raw.status).toBe(3);
+    const rs2Json = JSON.parse(rs2Raw.stdout.trim());
+    const bn2Json = JSON.parse(bn2Raw.stdout.trim());
+    expect(rs2Json).toEqual(bn2Json);
+    expect(rs2Json.exitCode).toBe(3);
+    expect(rs2Json.failed).toBeUndefined();
+    expect(rs2Json.$.failed).toBeUndefined();
+    expect(rs2Json.never).toBeUndefined();
+    expect(rs2Json.before.items[0].stdout).toBe('ok-before');
 
-    const res = runRustBin(binPath);
-    expect(res.status).toBe(0);
-    expect(res.json).toEqual({
-      hi: 'hello-rust-shell',
-      env_val: 'xyz',
-      pwd_val: workDir,
-      threw_name: 'ShellError',
-      threw_code: '3',
-      stop_exit: 4,
-    });
+    // Twin 3: non-captured commands forward stdout -> stdout and stderr -> stderr identically to Bun.
+    const shellFwdYaml = `main:
+  steps:
+    - s_fwd:
+        shell:
+          commands:
+            - "printf 'fwd-out-line\\n'"
+            - "printf 'fwd-err-line\\n' >&2"
+        return: { ok: true }
+`;
+    const { binPath: rsFwd } = buildRustFlow('rs-shell-fwd', shellFwdYaml);
+    const { entry: bunFwd } = buildBunFlow('bun-shell-fwd', shellFwdYaml);
+    const rsFwdRes = spawnSync(rsFwd, ['--stdout-format', 'json'], { encoding: 'utf8' });
+    const bnFwdRes = spawnSync('bun', [bunFwd, '--stdout-format', 'json'], { encoding: 'utf8' });
+    expect(rsFwdRes.status).toBe(0);
+    expect(bnFwdRes.status).toBe(0);
+    expect(rsFwdRes.stdout).toContain('fwd-out-line\n');
+    expect(bnFwdRes.stdout).toContain('fwd-out-line\n');
+    expect(rsFwdRes.stderr).toContain('fwd-err-line\n');
+    expect(bnFwdRes.stderr).toContain('fwd-err-line\n');
+
+    // Twin 4 (Unix): parent SIGTERM on a running shell: kills its background grandchild,
+    // suppresses except:, and exits 143/SIGTERM.
+    if (!IS_WIN) {
+      const shMarkerDir = makeTempDir('fnet-rs-shell-sigterm-');
+      const shGcPidFile = path.join(shMarkerDir, 'gc.pid');
+      const shExceptFlag = path.join(shMarkerDir, 'except.flag');
+      const { binPath: rsShSig } = buildRustFlow(
+        'rs-shell-sigterm',
+        `main:
+  steps:
+    - run_sh:
+        try:
+          shell: "sh -c 'sleep 30 & echo $! > ${shGcPidFile}; wait'"
+        except:
+          shell: "touch ${shExceptFlag}"
+`
+      );
+      const child = spawn(rsShSig, [], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let gcPid = 0;
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        if (fs.existsSync(shGcPidFile)) {
+          const txt = fs.readFileSync(shGcPidFile, 'utf8').trim();
+          if (/^\d+$/.test(txt)) {
+            gcPid = Number(txt);
+            break;
+          }
+        }
+        await Bun.sleep(50);
+      }
+      expect(gcPid).toBeGreaterThan(0);
+      await Bun.sleep(200);
+      process.kill(child.pid, 'SIGTERM');
+      const exitInfo = await new Promise((resolve) => {
+        child.on('exit', (code, signal) => resolve({ code, signal }));
+      });
+      expect(exitInfo.signal === 'SIGTERM' || exitInfo.code === 143).toBe(true);
+      let gcDead = false;
+      const killDeadline = Date.now() + 6500;
+      while (Date.now() < killDeadline) {
+        try {
+          process.kill(gcPid, 0);
+          await Bun.sleep(50);
+        } catch {
+          gcDead = true;
+          break;
+        }
+      }
+      expect(gcDead).toBe(true);
+      expect(fs.existsSync(shExceptFlag)).toBe(false);
+    }
   }, 120_000);
 
   test.skipIf(IS_WIN)('#338/#339/#342 Rust process-control unit + PTY /dev/tty + descendant cleanup + parent SIGTERM (143, no except:) + D×δ killpg + same-second survivors + 30x closed-stdio SIGINT', async () => {

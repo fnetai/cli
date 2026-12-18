@@ -31,9 +31,13 @@ import {
 /**
  * Scan project `src/` for Rust source modules (`src/<name>.rs`, `src/<dir>/<name>.rs`,
  * `src/<dir>/mod.rs`) and build a lookup map for `call: src:<module>` validation & codegen.
+ * Detects and refuses colliding module paths (`src/m.rs` + `src/m/mod.rs`, `my-mod.rs` +
+ * `my_mod.rs`, or colliding directory segments).
  */
 function collectRustSrcModules(projectSrcDir) {
   const modules = new Map();
+  const byRustModPath = new Map();
+  const byDirIdent = new Map(); // parentRelPosix + '/' + rustIdent -> raw dir name
   if (!projectSrcDir || !fs.existsSync(projectSrcDir)) return modules;
 
   const walk = (dir, relParts) => {
@@ -41,6 +45,17 @@ function collectRustSrcModules(projectSrcDir) {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        const dirIdent = toRustIdent(entry.name, 'm_');
+        const dirKey = `${relParts.join('/')}/${dirIdent}`;
+        const existingDir = byDirIdent.get(dirKey);
+        if (existingDir && existingDir !== entry.name) {
+          const prefix = relParts.length > 0 ? `src/${relParts.join('/')}/` : 'src/';
+          throw new Error(
+            `Rust src module name collision: directories '${prefix}${existingDir}' and '${prefix}${entry.name}' ` +
+            `both map to the same Rust module identifier '${dirIdent}'. Rename one of them.`
+          );
+        }
+        byDirIdent.set(dirKey, entry.name);
         walk(full, [...relParts, entry.name]);
       } else if (entry.isFile() && entry.name.endsWith('.rs')) {
         const stem = entry.name.slice(0, -3);
@@ -50,13 +65,60 @@ function collectRustSrcModules(projectSrcDir) {
         if (modParts.length === 0) continue;
         const moduleKey = modParts.join('/');
         const rustModPath = `crate::core::user_src::${modParts.map((p) => toRustIdent(p, 'm_')).join('::')}`;
-        modules.set(moduleKey, { relFile, absPath: full, source, rustModPath, relParts, stem });
+        const existingByKey = modules.get(moduleKey);
+        if (existingByKey) {
+          throw new Error(
+            `Rust src module collision: both '${existingByKey.relFile}' and '${relFile}' define module 'src:${moduleKey}'. ` +
+            `Remove or rename one of them.`
+          );
+        }
+        const existingByRustPath = byRustModPath.get(rustModPath);
+        if (existingByRustPath) {
+          throw new Error(
+            `Rust src module name collision: '${existingByRustPath.relFile}' and '${relFile}' both map to the same Rust module identifier '${rustModPath}'. ` +
+            `Rename one of them.`
+          );
+        }
+        const info = { relFile, absPath: full, source, rustModPath, relParts, stem };
+        modules.set(moduleKey, info);
+        byRustModPath.set(rustModPath, info);
       }
     }
   };
 
   walk(projectSrcDir, []);
   return modules;
+}
+
+/**
+ * Select only the `src/` modules actually referenced by the flow so unrelated or broken
+ * `.rs` files in `src/` are not compiled. When a directory module (`src/<dir>/mod.rs`) is
+ * referenced, its nested sibling files under `src/<dir>/` are included alongside it.
+ */
+function selectReferencedRustSrcModules(allModules, srcCalls) {
+  const selected = new Map();
+  if (!allModules || allModules.size === 0 || !Array.isArray(srcCalls) || srcCalls.length === 0) {
+    return selected;
+  }
+  const referencedDirs = new Set();
+  for (const sc of srcCalls) {
+    const info = allModules.get(sc.moduleName);
+    if (!info) continue;
+    selected.set(sc.moduleName, info);
+    if (info.stem === 'mod') {
+      referencedDirs.add(sc.moduleName);
+    }
+  }
+  if (referencedDirs.size > 0) {
+    for (const [key, info] of allModules.entries()) {
+      for (const dirKey of referencedDirs) {
+        if (key.startsWith(`${dirKey}/`)) {
+          selected.set(key, info);
+        }
+      }
+    }
+  }
+  return selected;
 }
 
 /**
@@ -218,6 +280,7 @@ class RustFlowBuilder {
   #nodeNjEnv;
   #flowNjEnv;
   #srcModules;
+  #referencedSrcModules;
   #pathCrates;
   #flowReqs;
 
@@ -283,6 +346,10 @@ class RustFlowBuilder {
       srcModules: this.#srcModules,
       pathCrates: this.#pathCrates,
     });
+    this.#referencedSrcModules = selectReferencedRustSrcModules(
+      this.#srcModules,
+      this.#flowReqs.srcCalls
+    );
 
     // Synthesize `input:` schema from `main` flow params if none is declared on `fnet.yml`.
     if (!this.#atom.doc.input) {
@@ -303,8 +370,12 @@ class RustFlowBuilder {
 
     await initFeaturesRust(this.#apiContext);
     this.#atom.doc.features.rust.isFlow = true;
-    this.#atom.doc.features.rust.flowNeedsProcess = this.#flowReqs.needsProcess;
-    this.#atom.doc.features.rust.flowHasUserSrc = this.#srcModules.size > 0;
+    if (this.#flowReqs.needsProcess) {
+      this.#atom.doc.features.rust.flowNeedsProcess = true;
+    }
+    if (this.#referencedSrcModules.size > 0) {
+      this.#atom.doc.features.rust.flowHasUserSrc = true;
+    }
     await initDependenciesRust(this.#apiContext);
   }
 
@@ -425,19 +496,19 @@ class RustFlowBuilder {
       await createCliRs(this.#apiContext);
       await createPackageJsonRust(this.#apiContext);
 
-      // Render Rust flow engine runtime + optional call_bin/pipeline/shell + user src modules
+      // Render Rust flow engine runtime + optional call_bin/pipeline/shell + referenced user src modules
       await this.#renderFlowTemplate(path.join('src', 'flow_engine.rs.njk'), path.join('src', 'flow_engine.rs'));
       if (this.#flowReqs?.needsProcess) {
         await this.#renderFlowTemplate(path.join('src', 'call_bin.rs.njk'), path.join('src', 'call_bin.rs'));
       }
-      if (this.#srcModules?.size > 0) {
-        writeRustUserSrc(this.#context.projectSrcDir, this.#context.projectDir, this.#srcModules);
+      if (this.#referencedSrcModules?.size > 0) {
+        writeRustUserSrc(this.#context.projectSrcDir, this.#context.projectDir, this.#referencedSrcModules);
       }
       await this.#renderFlowTemplate(path.join('src', 'flow_core.rs.njk'), path.join('src', 'flow_core.rs'));
 
       const { modRs, flowFiles } = generateRustFlowsFromIR(this.#ir, {
         printSteps: Boolean(this.#atom.doc.features?.print_steps),
-        srcModules: this.#srcModules,
+        srcModules: this.#referencedSrcModules,
         pathCrates: this.#pathCrates,
         secretsEnabled: Boolean(this.#atom.doc.features.rust.secretsEnabled),
       });
@@ -450,7 +521,26 @@ class RustFlowBuilder {
       this.#writeFlowIr();
 
       if (this.#buildMode) {
-        await runCargoBuild(this.#apiContext);
+        try {
+          await runCargoBuild(this.#apiContext);
+        } catch (err) {
+          const registryCalls = (this.#flowReqs?.crateCalls || []).filter(
+            (c) => !this.#pathCrates.has(c.crateName) && !this.#pathCrates.has(c.crateIdent)
+          );
+          if (registryCalls.length > 0 && err instanceof Error) {
+            const matched = registryCalls.filter(
+              (c) => err.message.includes(c.rustPath) || err.message.includes(c.crateIdent)
+            );
+            const targets = matched.length > 0 ? matched : registryCalls;
+            const stepHint = targets
+              .map((c) => `step ${c.stepKey} ('crate:${c.crateName}::${c.memberName}')`)
+              .join(', ');
+            const hintLine = `Hint: Cargo build failed while compiling external crate call at ${stepHint}. Check the crate dependency and function signature.`;
+            console.error(hintLine);
+            err.message = `${hintLine}\n${err.message}`;
+          }
+          throw err;
+        }
       }
     }
   }
