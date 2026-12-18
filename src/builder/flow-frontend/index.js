@@ -47,8 +47,14 @@ export {
  * Runtime-independent flow compiler front-end (Phase 8a.1).
  *
  * Parses flows, builds and indexes the step tree, discovers calls/forms/receives/triggers,
- * validates project features and schemas, and drives BPMN diagram generation without
- * depending on any runtime's code emitter or templates.
+ * and validates project features and schemas without depending on any runtime's code emitter
+ * or templates.
+ *
+ * Note (Phase 8a.1): `compile()` stops before control-flow (`next`) and expression resolution,
+ * which remain in the runtime builder (`resolveNodeTree`) until Phase 8a.2 moves resolution
+ * into the front-end. Full BPMN generation with sequence flows therefore runs via the builder
+ * after `resolveNodeTree()` in 8a.1; standalone resolved `next` links and standalone BPMN
+ * arrive with Phase 8a.2.
  */
 export class FlowFrontend {
   #context;
@@ -206,7 +212,9 @@ export class FlowFrontend {
   }
 
   /**
-   * Generate BPMN 2.0 XML from the compiled front-end graph.
+   * Generate BPMN 2.0 XML from the front-end graph.
+   * Note (Phase 8a.1): full sequence flows require `next` pointers populated by the builder's
+   * `resolveNodeTree()` pass; standalone resolution arrives in Phase 8a.2.
    */
   async generateBpmn({ perFlow = false } = {}) {
     if (!this.#root) {
@@ -219,8 +227,9 @@ export class FlowFrontend {
   }
 
   /**
-   * Produce a cycle-free, JSON-serialisable view of the compiled flow graph using
+   * Produce a cycle-free, JSON-serialisable view of the compiled flow tree using
    * indexKey references instead of object pointers.
+   * Note (Phase 8a.1): control-flow `next` links are resolved in Phase 8a.2 (`buildIR()`).
    */
   toSerializableGraph() {
     if (!this.#root) return null;
@@ -233,7 +242,6 @@ export class FlowFrontend {
       typeId: node.typeId,
       ...(node.module ? { module: true } : {}),
       ...(node.context?._rewroteOnError ? { sugar: node.context._rewroteOnError } : {}),
-      next: node.context?.next?.indexKey ?? null,
       children: (node.childs || []).filter((c) => !c.virtual).map((c) => c.indexKey),
     });
 

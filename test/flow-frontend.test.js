@@ -5,6 +5,7 @@ import path from 'node:path';
 import BpmnModdle from 'bpmn-moddle';
 import { createContext } from '../src/fnet-cli/context.js';
 import FlowFrontend from '../src/builder/flow-frontend/index.js';
+import BunFlowBuilder from '../src/builder/runtimes/bun/flow-builder.js';
 import atomJson from '../src/builder/bpmn/atom.json' with { type: 'json' };
 import flownetJson from '../src/builder/bpmn/flownet.json' with { type: 'json' };
 
@@ -32,14 +33,27 @@ async function compileStandalone(dir, argv = { mode: 'file', bpmn: true }) {
   }
 }
 
+async function buildBpmnViaBuilder(dir, argv = { mode: 'bpmn', bpmn: true }) {
+  const origCwd = process.cwd();
+  process.chdir(dir);
+  try {
+    const context = await createContext(argv, { build: true });
+    const builder = new BunFlowBuilder(context);
+    await builder.init();
+    return await builder.createNetwork();
+  } finally {
+    process.chdir(origCwd);
+  }
+}
+
 afterAll(() => {
   for (const d of TMP_DIRS) {
     try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
   }
 });
 
-describe('Phase 8a.1: FlowFrontend standalone compilation, serialisable graph & BPMN', () => {
-  test('compiles a multi-flow project without Bun builder and produces a JSON-serialisable indexKey graph', async () => {
+describe('Phase 8a.1: FlowFrontend extraction, serialisable tree & builder BPMN path', () => {
+  test('compiles a multi-flow project without Bun builder and produces a JSON-serialisable indexKey tree', async () => {
     const dir = makeProject(`main:
   params:
     - x
@@ -62,6 +76,10 @@ helper:
 `);
 
     const { frontend, compiled } = await compileStandalone(dir);
+    expect(compiled.root.type).toBe('root');
+    expect(compiled.root.index).toBe(0);
+    expect(compiled.root.block_child_auto_jump_to_parent).toBe(true);
+    expect(compiled.root.block_child_auto_jump_to_sibling).toBe(true);
     expect(compiled.root.childs.map((f) => f.name)).toEqual(['main', 'helper']);
     expect(Object.keys(compiled.flowsAsWritten)).toEqual(['main', 'helper']);
 
@@ -74,33 +92,72 @@ helper:
     expect(roundTripped.nodes['/main/guard'].kind).toBe('tryexcept');
     expect(roundTripped.nodes['/main/guard'].sugar).toBe('onerror');
     expect(roundTripped.nodes['/main/guard'].children).toEqual(['/main/guard/try', '/main/guard/except']);
+    expect(roundTripped.nodes['/main/guard'].next).toBeUndefined();
     expect(roundTripped.nodes['/helper/calc'].kind).toBe('assign');
   });
 
-  test('FlowFrontend.generateBpmn() emits valid zero-warning BPMN directly from front-end', async () => {
+  test('builder path emits valid zero-warning BPMN with complete sequence flows across branches and error boundaries', async () => {
     const dir = makeProject(`main:
   params:
-    - name
+    - x
   steps:
-    - greet:
-        assign:
-          - msg: e::"hi " + v.name
+    - decide:
+        if::e::v.x > 0:
+          assign:
+            - label: positive
+        else:
+          assign:
+            - label: non-positive
+    - guard:
+        call: use:e::Number
+        args: v::x
+        onerror:
+          assign:
+            - label: error
     - finish:
-        return: v::msg
+        return: v::label
 `);
 
-    const { frontend } = await compileStandalone(dir);
-    const { diagramXML } = await frontend.generateBpmn();
+    const { diagramXML } = await buildBpmnViaBuilder(dir);
     const moddle = new BpmnModdle({ atom: atomJson, flownet: flownetJson });
     const { rootElement, warnings } = await moddle.fromXML(diagramXML);
     expect(warnings).toEqual([]);
     const proc = rootElement.rootElements.find((e) => e.$type === 'bpmn:Process' && e.name === 'main');
     expect(proc).toBeDefined();
-    expect(proc.flowElements.some((e) => e.name === 'greet')).toBe(true);
-    expect(proc.flowElements.some((e) => e.name === 'finish')).toBe(true);
+
+    const edges = [];
+    const collectFlows = (container, prefix = '') => {
+      for (const el of container.flowElements || []) {
+        if (el.$type === 'bpmn:SequenceFlow') {
+          edges.push(`${prefix}${el.sourceRef?.name || el.sourceRef?.$type} -> ${el.targetRef?.name || el.targetRef?.$type}`);
+        }
+        if (el.flowElements) collectFlows(el, `${prefix}${el.name}/`);
+      }
+    };
+    collectFlows(proc);
+
+    // Verify top-level edges, if/else branch exits, and error boundary -> except -> finish
+    expect(edges).toContain('bpmn:StartEvent -> decide');
+    expect(edges).toContain('decide -> guard');
+    expect(edges).toContain('guard -> finish');
+    expect(edges).toContain('decide/e::v.x > 0 -> /main/guard');
+    expect(edges).toContain('decide/default -> /main/guard');
+    expect(edges).toContain('guard/try -> /main/finish');
+    expect(edges).toContain('guard/bpmn:BoundaryEvent -> except');
+    expect(edges).toContain('guard/except -> /main/finish');
   });
 
-  test('FlowFrontend enforces front-end validation (missing main in build mode, calling a receive flow)', async () => {
+  test('FlowFrontend enforces front-end validation and preserves exact error messages for non-map flows', async () => {
+    const emptyMainDir = makeProject(`main:\n`);
+    await expect(compileStandalone(emptyMainDir)).rejects.toThrow(
+      "Flow 'main' must have keys under it, such as steps; check its indentation."
+    );
+
+    const scalarFlowDir = makeProject(`main:\n  steps:\n    - ok:\n        return: 1\nother: 5\n`);
+    await expect(compileStandalone(scalarFlowDir)).rejects.toThrow(
+      "Flow 'other' must have keys under it, such as steps; check its indentation."
+    );
+
     const noMainDir = makeProject(`helper:\n  steps:\n    - ok:\n        return: 1\n`);
     await expect(compileStandalone(noMainDir, { mode: 'build' })).rejects.toThrow("no 'main' flow");
 

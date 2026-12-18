@@ -62,7 +62,7 @@ export function transformWorkflow({ workflow }) {
     if (RESERVED_FLOW_KEYS.includes(flowName)) continue;
 
     if (flow === null || typeof flow !== 'object') {
-      throw new Error(`The flow '${flowName}' is empty; write its steps under "steps:".`);
+      throw new Error(`Flow '${flowName}' must have keys under it, such as steps; check its indentation.`);
     }
 
     if (Array.isArray(flow) && !RESERVED_FLOW_KEYS.includes(flowName)) {
@@ -165,8 +165,14 @@ export async function initNodeTree({ workflow, atom, blockTypes, blockBuilderCon
   if (isLogEnabled('tree')) treeLogger.info('[TREE] Creating root node');
 
   const root = {
-    name: 'root',
+    definition: workflow,
+    name: undefined,
+    type: 'root',
+    parent: undefined,
     childs: [],
+    block_child_auto_jump_to_parent: true,
+    block_child_auto_jump_to_sibling: true,
+    index: 0,
     depth: 0,
     context: {
       libs: [],
@@ -175,6 +181,8 @@ export async function initNodeTree({ workflow, atom, blockTypes, blockBuilderCon
   };
 
   workflowKeys.forEach((key, index) => {
+    if (isLogEnabled('tree')) treeLogger.info(`[TREE] Creating ${key === 'main' ? 'workflow' : 'subworkflow'}: ${key}`);
+
     const node = {
       name: key,
       type: key === 'main' ? 'workflow' : 'subworkflow',
