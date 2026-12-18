@@ -95,8 +95,19 @@ export default async function initDependenciesRust(apiContext) {
   }
 
   if (rust.isFlow) {
-    const flowTokio = { version: '1', features: ['rt-multi-thread', 'macros', 'time', 'sync'] };
+    const flowFeatures = ['rt-multi-thread', 'macros', 'time', 'sync'];
+    if (rust.flowNeedsProcess) {
+      flowFeatures.push('process', 'io-util', 'signal');
+    }
+    const flowTokio = { version: '1', features: flowFeatures };
     depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), flowTokio) : flowTokio);
+    if (rust.flowNeedsCallBin) {
+      if (rust.webhookEnabled) {
+        depMap.set('sha2_callbin', { package: 'sha2', version: '0.11' });
+      } else {
+        depMap.set('sha2', '0.11');
+      }
+    }
   }
 
   if (rust.httpServerEnabled || rust.websocketEnabled) {

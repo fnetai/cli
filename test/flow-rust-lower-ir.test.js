@@ -141,11 +141,10 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
 });
 
 describe('Phase 8b.1: RustFlowBuilder file generation, refusals & BPMN/IR parity', () => {
-  test('refuses npm:, node:, shell:, misspelled subflows, non-exported modules, form:, new:, receive:, schedule:, and http: with clear build-time errors', () => {
+  test('refuses npm:, node:, misspelled subflows, non-exported modules, form:, new:, receive:, schedule:, and http: with clear build-time errors', () => {
     const cases = [
       ['npm:lodash', `main:\n  steps:\n    - c:\n        call: npm:lodash\n`, 'cannot call npm packages'],
       ['node:fs', `main:\n  steps:\n    - c:\n        call: node:fs\n`, 'cannot call Node.js built-ins'],
-      ['shell:', `main:\n  steps:\n    - s:\n        shell: echo hi\n`, "uses 'shell:'"],
       ['typo-subflow', `main:\n  steps:\n    - c:\n        call: mispelled_sub\nhelper:\n  steps:\n    - h:\n        return: 1\n`, 'Available flows: main, helper'],
       ['non-exported-mod', `main:\n  steps:\n    - def:\n        modules:\n          priv:\n            return: 1\n    - use:\n        return: e::m::priv()\n`, "Module 'm::priv' is not in scope"],
       ['form:', `main:\n  steps:\n    - f:\n        form: login\n`, "uses 'form:'"],

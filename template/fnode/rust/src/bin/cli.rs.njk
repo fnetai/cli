@@ -3231,7 +3231,27 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
 {%- endif %}
 
-{% if atom.doc.features.rust.isAsync %}            let mut handle = tokio::spawn(async move {
+{% if atom.doc.features.rust.isAsync %}{%- if atom.doc.features.rust.isFlow and atom.doc.features.rust.flowNeedsProcess %}            let cancel = {{ atom.doc.features.rust.libIdent }}::core::flow_engine::CancelToken::new();
+            let cancel_for_task = cancel.clone();
+            let mut handle = tokio::spawn(async move {
+                match {{ atom.doc.features.rust.libIdent }}::call_checked_with_cancel(input, cancel_for_task).await {
+                    Ok(val) => Ok(val),
+                    Err(err) => Err(extract_mcp_call_error(&err)),
+                }
+            });
+            let core_result = tokio::select! {
+                biased;
+                _ = context.ct.cancelled() => {
+                    cancel.cancel();
+                    let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle).await;
+                    handle.abort();
+                    return Err(rmcp::ErrorData::new(
+                        rmcp::model::ErrorCode(-32800),
+                        "Request cancelled",
+                        None,
+                    ));
+                }
+{%- else %}            let mut handle = tokio::spawn(async move {
                 match {{ atom.doc.features.rust.libIdent }}::call_checked(input).await {
                     Ok(val) => Ok(val),
                     Err(err) => Err(extract_mcp_call_error(&err)),
@@ -3247,6 +3267,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                         None,
                     ));
                 }
+{%- endif %}
                 join_res = &mut handle => match join_res {
                     Ok(r) => r,
                     Err(join_err) => {
@@ -3920,6 +3941,9 @@ async fn run_mcp_stdio_server() {
     }
     stdin_handle.abort();
     let _ = stdout_mux_handle.await;
+{%- if atom.doc.features.rust.isFlow and atom.doc.features.rust.flowNeedsProcess %}
+    {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
     if exit_code != 0 {
         std::process::exit(exit_code);
     }
@@ -5158,9 +5182,21 @@ async fn main() {
                 Ok(Some(result)) => {
                     write_output(&result, &opts.stdout_format);
                     {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+                    let __shell_exit = {{ atom.doc.features.rust.libIdent }}::core::call_bin::get_shell_exit_code();
+                    if __shell_exit != 0 {
+                        std::process::exit(__shell_exit);
+                    }
+{%- endif %}
                 }
                 Ok(None) => {
                     {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+                    let __shell_exit = {{ atom.doc.features.rust.libIdent }}::core::call_bin::get_shell_exit_code();
+                    if __shell_exit != 0 {
+                        std::process::exit(__shell_exit);
+                    }
+{%- endif %}
                 }
                 Err(e) => {
                     eprintln!("Error: {e}");
@@ -5179,9 +5215,21 @@ async fn main() {
             Ok(Some(result)) => {
                 write_output(&result, &opts.stdout_format);
                 {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+                let __shell_exit = {{ atom.doc.features.rust.libIdent }}::core::call_bin::get_shell_exit_code();
+                if __shell_exit != 0 {
+                    std::process::exit(__shell_exit);
+                }
+{%- endif %}
             }
             Ok(None) => {
                 {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+                let __shell_exit = {{ atom.doc.features.rust.libIdent }}::core::call_bin::get_shell_exit_code();
+                if __shell_exit != 0 {
+                    std::process::exit(__shell_exit);
+                }
+{%- endif %}
             }
             Err(e) => {
                 eprintln!("Error: {e}");

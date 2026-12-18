@@ -40,6 +40,8 @@ class NpmWrapper {
       }
     }
 
+    node.context = node.context || {};
+    node.context.shorthand = this.#key;
     console.log(`[npm-block] ${this.#key} --> ${this.#npm}`);
     await callBlock.init(api);
   }

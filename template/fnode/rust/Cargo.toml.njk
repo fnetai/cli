@@ -15,4 +15,8 @@ path = "src/bin/cli.rs"
 {% endif %}
 [dependencies]
 {% for dep in atom.rustDependencies %}{{ dep.tomlLine | safe }}
-{% endfor %}
+{% endfor %}{%- if atom.doc.features.rust.flowNeedsCallBin %}
+
+[profile.dev.package.sha2]
+opt-level = 3
+{%- endif %}
