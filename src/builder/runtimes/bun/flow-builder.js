@@ -2,21 +2,17 @@ import fs from 'node:fs';
 import { isExportName } from '../../../utils/export-name.js';
 import path from 'node:path';
 import yaml from "yaml";
-import fnetShellJs from '@fnet/shelljs';
 import nunjucks from "nunjucks";
-// import createRedisClient from '../../../redisClient.js';
-import { randomUUID, createHash } from 'node:crypto';
-import { treeLogger, bpmnLogger, isLogEnabled } from '../../common/logger.js';
+import { randomUUID } from 'node:crypto';
 import { getProjectFileName } from '../../../utils/project-file.js';
-import { readProjectResources, fillProjectResources, warnProjectResourcesOnSdk1 } from '../../api/project-resources/index.js';
-import initFeatures from "../../api/init-features/index.js";
+import { fillProjectResources } from '../../api/project-resources/index.js';
 import initDependencies from "../../api/init-dependencies/index.js";
 import initDependenciesBun from "../../api/init-dependencies/bun.js";
 import createApp from "../../api/create-app/index.js";
 import createPackageJson from "../../api/create-package-json/index.js";
 import createCli from "../../api/create-cli/index.js";
-import createPlay, { playListsOf } from "../../api/create-play/index.js";
-import { checkSecretReads, checkPlaySecrets, createSecrets } from "../../common/secrets.js";
+import createPlay from "../../api/create-play/index.js";
+import { createSecrets } from "../../common/secrets.js";
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
 import createRollup from "../../api/create-rollup/index.js";
@@ -32,102 +28,17 @@ import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import deployTo, { assertTargetsCanRun } from '../../deploy/deploy-to/index.js';
 import fnetParseNodeUrl from '@fnet/parse-node-url';
-import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from '../../bpmn/index.js';
 import fnetParseImports from '@fnet/parse-imports-js';
-import rewriteOnError from '../../block/common/onerror.js';
-import { warn, stepPath, checkStepItem, warnExtraKeys, closestName } from '../../common/report.js';
-import { parseFlowExpression } from '../../expression/index.js';  // ← Flow-specific parser (build-time only)
+import { warn, warnExtraKeys, closestName } from '../../common/report.js';
+import { parseFlowExpression } from '../../expression/index.js';
 import restoreExpression from '../../expression/restore.js';
-import fnetYaml from '@fnet/yaml';
 import chalk from '../../../utils/color.js';
 import fnetListFiles from '@fnet/list-files';
-import ifBlock from '../../block/if/index.js';
-import tryExceptBlock from '../../block/try-except/index.js';
-import assignBlock from '../../block/assign/index.js';
-import forBlock from '../../block/for/index.js';
-import switchBlock from '../../block/switch/index.js';
-import parralelBlock from '../../block/parallel/index.js';
-import raiseBlock from '../../block/raise/index.js';
-import returnBlock from '../../block/return/index.js';
-import callBlock from '../../block/call/index.js';
-import stepsBlock from '../../block/steps/index.js';
-import formBlock from '../../block/form/index.js';
-import signalBlock from '../../block/signal/index.js';
-import waitBlock from '../../block/wait/index.js';
-import receiveBlock from '../../block/receive/index.js';
-import nextBlock from '../../block/next/index.js';
-import modulesBlock from '../../block/modules/index.js';
 import { renderTemplate } from '../../common/render-template.js';
-import resolveNextBlock from '../../block-api/resolve-next-block/index.js';
-import npmBlock from '../../block/npm-block/index.js';
-import newBlock from '../../block/new/index.js';
-import outputBlock from '../../block/output/index.js';
-import pipelineBlock from '../../block/pipeline/index.js';
-import retryBlock from '../../block/retry/index.js';
-import scheduleBlock from '../../block/schedule/index.js';
-import httpBlock from '../../block/http/index.js';
 import which from '../../common/which.js';
 import fnetParseNpmPath from '@fnet/parse-npm-path';
 import os from 'node:os';
-import Ajv from 'ajv';
-import Ajv2019 from 'ajv/dist/2019.js';
-import Ajv2020 from 'ajv/dist/2020.js';
-import addFormats from 'ajv-formats';
-// The top-level keys of a flows file that describe the file; every other key is a flow.
-const RESERVED_FLOW_KEYS = ['$meta', '$play', '$project', '$features', '$input', '$output', '$commands'];
-
-// The flows that are entries of the built package (see initEntryFiles).
-const ENTRY_FLOWS = ['main', 'cli', 'app', 'api'];
-
-// The input schema of a tool whose flow does not write one: its params. A param with a
-// default is that kind of value and has it as its default; a param without one is asked for
-// (required) and may be anything.
-const inputOfParams = (params) => {
-  const properties = {};
-  const required = [];
-  for (const param of Array.isArray(params) ? params : []) {
-    if (typeof param === 'string') {
-      properties[param] = {};
-      required.push(param);
-    }
-    else if (param !== null && typeof param === 'object' && !Array.isArray(param)) {
-      const key = Object.keys(param)[0];
-      if (key === undefined) continue;
-      const value = param[key];
-      const type = Array.isArray(value) ? 'array'
-        : value === null ? undefined
-          : typeof value === 'number' ? 'number'
-            : ['string', 'boolean', 'object'].includes(typeof value) ? typeof value : undefined;
-      properties[key] = { ...(type ? { type } : {}), default: value };
-    }
-  }
-  return { type: 'object', properties, ...(required.length ? { required } : {}) };
-};
-
-// What completes the arguments of a prompt or the variables of a resource template (fnetai/cli#121):
-// for each name, a list of values, or the name of a flow that gives them. Unknown names are
-// warned about and left out.
-const readComplete = ({ said, names, what, of }) => {
-  if (said === undefined || said === null) return {};
-  if (typeof said !== 'object' || Array.isArray(said)) {
-    warn(`${what} has complete: ${JSON.stringify(said)}, which is not read; complete is a map of a ${of} to its values (a list) or to the flow that gives them.`);
-    return {};
-  }
-  const complete = {};
-  for (const [name, value] of Object.entries(said)) {
-    if (!names.includes(name)) {
-      warn(`${what} completes '${name}', which is not one of its ${of}s (${names.join(', ') || 'none'}).`);
-      continue;
-    }
-    if (Array.isArray(value)) complete[name] = { values: value.map(String) };
-    else if (typeof value === 'string' && value) complete[name] = { flow: value };
-    else warn(`${what} completes '${name}' with ${JSON.stringify(value)}, which is not read; it is a list of values or the name of a flow.`);
-  }
-  return complete;
-};
-
-// What the build writes for `call: <name>` when nothing has that name: src/<name>.js.
-const EMPTY_FUNCTION = 'export default async (input)=>{\n}';
+import FlowFrontend, { EMPTY_FUNCTION } from '../../flow-frontend/index.js';
 
 // Whether a file still holds that empty function. Earlier releases named its argument `args`,
 // and a file they wrote is the same thing.
@@ -183,19 +94,14 @@ export default function Form({ actionClick, form, ...props }) {
 class Builder {
 
   #context;
+  #frontend;
   #atom;
-  #workflow;
-  // The flows as they are written, before the build turns them into its own shape (if:: into
-  // switch, retry: 3 into its map): what cli.mcp.resources serves as flows.
-  #flowsAsWritten = {};
   #njEnv;
   #packageDependencies;
   #packageDevDependencies;
   #stepTemplateCache;
   #root;
   #buildId;
-  #typeIdsMet = new Map();
-  #buildKey;
   #protocol;
 
   #mode;
@@ -204,109 +110,30 @@ class Builder {
   #deployMode;
   #bpmnMode;
   #apiContext;
-  #blockBuilderContext;
-  #npmBlocks = []
-  #blockTypes = []
-  // call names with a YAML file in src/ that is not run as a flow, and why (addFlowsFromSrc)
-  #srcFlowsNotRun = new Map()
 
   constructor(context) {
-
     this.#context = context;
     this.#packageDependencies = [];
     this.#packageDevDependencies = [];
     this.#stepTemplateCache = {};
 
-    this._expire_ttl = 3600; // 1-hour
-    this._expire_ttl_short = 300; // 5-minutes
-
-    this.#npmBlocks.push(npmBlock({ key: 'config', npm: '@fnet/config', master: "name" }));
-    this.#npmBlocks.push(npmBlock({ key: 'yaml', npm: '@fnet/yaml', master: "file" }));
-    this.#npmBlocks.push(npmBlock({ key: 'prompt', npm: '@fnet/prompt', master: "message" }));
-    this.#npmBlocks.push(npmBlock({ key: 'html-link', npm: '@fnet/load-browser-link-url', master: "src" }));
-    this.#npmBlocks.push(npmBlock({ key: 'html-script', npm: '@fnet/load-browser-script-url', master: "src" }));
-    this.#npmBlocks.push(npmBlock({ key: 'http-server', npm: '@fnet/node-express', master: "server_port" }));
-    this.#npmBlocks.push(npmBlock({ key: 'shell', npm: '@fnet/shell-flow', master: "commands" }));
-    this.#npmBlocks.push(npmBlock({ key: 'list-files', npm: '@fnet/list-files', master: "pattern" }));
-    this.#npmBlocks.push(npmBlock({ key: 'up-list-files', npm: '@fnet/up-list-files', master: "pattern" }));
-    this.#npmBlocks.push(npmBlock({ key: 'auto-conda-env', npm: '@fnet/auto-conda-env', master: "envDir" }));
-    this.#npmBlocks.push(npmBlock({ key: 'ollama-chat', npm: '@fnet/ollama-chat', master: "model" }));
-    this.#npmBlocks.push(npmBlock({ key: 'ai', npm: '@fnet/ai', master: "prompt", extras: { subtype: "flow" } }));
-    this.#npmBlocks.push(npmBlock({ key: 'invoke', npm: '@fnet/invoke', master: "method", extras: {} }));
-    this.#npmBlocks.push(npmBlock({ key: 'fetch', npm: '@fnet/fetch', master: "url", extras: {} }));
-    this.#npmBlocks.push(npmBlock({ key: 'filemap', npm: '@fnet/filemap', master: "target", extras: {} }));
-
-    // THE BLOCK TYPES, in the order a step is read: the first one whose key the step has is
-    // the type of the step.
-    //   action  - what the step does. A step does one thing: a second action is ignored,
-    //             and the build says so.
-    //   wraps   - takes the rest of the step as its child (retry, schedule).
-    //   neither - a key that is added to an action, and is a step of its own without one.
-    //   modules - the type reads the `modules` of the step.
-    //   takes   - a key of another type that this one reads as part of its own work:
-    //             `call` with `new` makes an instance and calls a method of it.
-    //   alone   - the type refuses the other keys of the step itself, by name (receive).
-    this.#blockTypes = [
-      // receive: first, so that a step with it is always built as it: what else the step has is
-      // refused by name (block/receive), never dropped beside a wait.
-      { key: 'receive', type: 'receive', block: receiveBlock, action: true, alone: true },
-      { key: 'try/except', type: 'tryexcept', block: tryExceptBlock, action: true, modules: true },
-      { key: 'switch', type: 'switch', block: switchBlock, action: true, modules: true },
-      { key: 'if', type: 'if', block: ifBlock, action: true, modules: true },
-      { key: 'for', type: 'for', block: forBlock, action: true, modules: true },
-      { key: 'retry', type: 'retry', block: retryBlock, wraps: true },
-      { key: 'schedule', type: 'schedule', block: scheduleBlock, wraps: true },
-      { key: 'parallel', type: 'parallel', block: parralelBlock, action: true },
-      { key: 'pipeline', type: 'pipeline', block: pipelineBlock, action: true },
-      { key: 'http', type: 'http', block: httpBlock, action: true, modules: true },
-      { key: 'call', type: 'call', block: callBlock, action: true, modules: true, takes: ['new'] },
-      { key: 'new', type: 'new', block: newBlock, action: true, modules: true },
-      { key: 'raise', type: 'raise', block: raiseBlock, action: true },
-      { key: 'form', type: 'form', block: formBlock, action: true, modules: true },
-      { key: 'steps', type: 'steps', block: stepsBlock, action: true },
-      // The built-in blocks (shell, config, ai ...) are calls. They stand before the keys below,
-      // which are added to an action: `shell` with `next` runs the shell, then follows next.
-      ...this.#npmBlocks.map(block => ({ key: block.key, type: 'npm-block', block, action: true, modules: true, takes: ['new'] })),
-      { key: 'signal', type: 'signal', block: signalBlock },
-      { key: 'wait', type: 'wait', block: waitBlock },
-      { key: 'next', type: 'next', block: nextBlock },
-      { key: 'modules', type: 'modules', block: modulesBlock, modules: true },
-      { key: 'assign', type: 'assign', block: assignBlock, modules: true },
-      { key: 'output', type: 'output', block: outputBlock, modules: true },
-      { key: 'return', type: 'return', block: returnBlock, modules: true },
-    ];
-
     this.#apiContext = {
       packageDependencies: this.#packageDependencies,
       packageDevDependencies: this.#packageDevDependencies,
       setProgress: this.setProgress.bind(this),
-      context: this.#context
-    }
+      context: this.#context,
+    };
 
-    this.#blockBuilderContext = {
-      initNode: this.initNode.bind(this),
-      cloneDeep: structuredClone,
-      resolveTypeCommon: this.resolveTypeCommon.bind(this),
-      resolveNextBlock: resolveNextBlock,
-      transformExpression: this.transformExpression.bind(this),
-      transformValue: this.transformValue.bind(this),
-    }
-  }
-
-  async _cache_set(key, value, expire_ttl) {
-    // if (!this._redis_client) return;
-
-    // await this._redis_client.SETEX(
-    //   key,
-    //   expire_ttl || this._expire_ttl,
-    //   JSON.stringify(value),
-    // ).catch(console.error);
+    this.#frontend = new FlowFrontend(this.#context, {
+      blockBuilderContext: {
+        resolveTypeCommon: this.resolveTypeCommon.bind(this),
+        transformExpression: this.transformExpression.bind(this),
+        transformValue: this.transformValue.bind(this),
+      },
+    });
   }
 
   async init() {
-
-    // this._redis_client = await createRedisClient();
-
     this.#buildId = this.#context.buildId || randomUUID();
     this.#apiContext.buildId = this.#buildId;
 
@@ -317,105 +144,31 @@ class Builder {
     this.#bpmnMode = this.#mode === 'bpmn' || this.#context.bpmn === true;
 
     this.#protocol = this.#context.protocol;
-    this.#buildKey = "BUILD:" + this.#buildId;
 
-    try {
-      await this.setProgress({ message: "Initialization started." });
+    await this.setProgress({ message: "Initialization started." });
 
-      const project = this.#apiContext.context.project;
+    const project = this.#apiContext.context.project;
 
-      await this.initWorkflow();
+    const compiled = await this.#frontend.compile({
+      apiContext: this.#apiContext,
+      buildMode: this.#buildMode,
+      protocol: this.#protocol,
+    });
+    this.#atom = compiled.atom;
+    const root = compiled.root;
 
-      // The play lists of the flows file ($play): with any, the build writes the player.
-      // (features: play: false in the project file leaves the player out.)
-      this.#apiContext.playLists = playListsOf(this.#workflow);
-      if (Object.keys(this.#apiContext.playLists).length > 0 && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
-        this.#atom.doc.features.play = { ...(this.#atom.doc.features.play || {}), enabled: true };
-      }
+    if (project.runtime.type === 'bun')
+      await initDependenciesBun(this.#apiContext);
+    else
+      await initDependencies(this.#apiContext);
 
-      // await initFeatures(this.#apiContext);
-      // await initDependencies(this.#apiContext);
+    await this.initAtomLibsAndDeps({ libs: root.context.libs, packageDependencies: this.#packageDependencies });
 
-      this.checkMainFlow({ workflow: this.#workflow });
-      this.#flowsAsWritten = Object.fromEntries(Object.entries(this.#workflow || {})
-        .filter(([key, flow]) => !key.startsWith('$') && !(flow && typeof flow === 'object' && flow.enabled === false))
-        .map(([key, flow]) => [key, structuredClone(flow)]));
-      this.transformWorkflow({ workflow: this.#workflow });
+    await this.resolveNodeTree({ root });
 
-      const root = await this.initNodeTree({ workflow: this.#workflow });
-      await this.initNodeTreeIndex({ root });
-
-      await this.initNodeCalls({ root });
-      await this.addFlowsFromSrc({ root, workflow: this.#workflow });
-      await this.initNodeCallLibs({ root });
-
-      await this.initNodeForms({ root });
-      await this.initNodeFormLibs({ root });
-      this.initReceives({ root });
-
-      await this.initEntryFiles({ root, features: this.#atom.doc.features });
-      this.initTools({ root, features: this.#atom.doc.features });
-      this.initResources({ root, features: this.#atom.doc.features });
-      readProjectResources({ features: this.#atom.doc.features, name: this.#atom.doc.name, kind: 'flow', taken: this.#atom.doc.features.mcp_resources || [] });
-      this.initPromptTemplates({ root, features: this.#atom.doc.features });
-      this.initCompleters({ root, features: this.#atom.doc.features });
-      this.initChanges({ root, features: this.#atom.doc.features });
-      this.initSkills({ root, features: this.#atom.doc.features, runtime: project.runtime.type });
-      await this.initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
-
-      await initFeatures(this.#apiContext);
-      // secrets: (checked by initFeatures): a step that reads a name the project does not
-      // declare, and a play list that gives one, are refused here.
-      checkSecretReads({ flows: this.#flowsAsWritten, names: this.#atom.doc.features.secret_names });
-      checkPlaySecrets({ lists: this.#apiContext.playLists, names: this.#atom.doc.features.secret_names });
-      this.initHost({ root, features: this.#atom.doc.features });
-      this.checkToolSchemas({ features: this.#atom.doc.features });
-      this.checkResourceRuntime({ features: this.#atom.doc.features, runtime: project.runtime.type });
-
-      if (project.runtime.type === 'bun')
-        await initDependenciesBun(this.#apiContext);
-      else
-        await initDependencies(this.#apiContext);
-
-      await this.initAtomLibsAndDeps({ libs: root.context.libs, packageDependencies: this.#packageDependencies });
-
-      await this.resolveNodeTree({ root });
-
-      this.#root = root;
-    }
-    catch (error) {
-      await this._cache_set(this.#buildKey, { status: "FAILED", message: error?.message || error });
-      throw error;
-    }
+    this.#root = root;
   }
 
-  async initWorkflow() {
-    // The project as the builders and the templates read it (atom.doc), made from the project file.
-    this.#atom = this.#context.project?.workflowAtom;
-    if (!this.#atom) throw new Error(this.#context.projectError || 'No project here: fnet.yml file not found in current directory.');
-    this.#workflow = typeof this.#atom.doc.content === 'string' ? (await fnetYaml({ content: this.#atom.doc.content, tags: this.#context.tags })).parsed : this.#atom.doc.content;
-    let bundleName = this.#atom.doc.bundleName;
-    bundleName = bundleName || (this.#atom.doc.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "_");
-    this.#atom.doc.bundleName = bundleName;
-    this.#atom.type = this.#atom.type || "workflow";
-
-    this.#apiContext.atom = this.#atom;
-
-    this.#atom.doc.features = this.#atom.doc.features || {};
-  }
-
-  #recursiveDelete(filePath) {
-    console.log('filePath', filePath);
-    if (fs.statSync(filePath).isDirectory()) {
-      fs.readdirSync(filePath).forEach(file => {
-        const curPath = path.join(filePath, file);
-        this.#recursiveDelete(curPath);
-      });
-      fs.rmSync(filePath);
-    } else {
-      fs.unlinkSync(filePath);
-    }
-  }
   #copyRecursiveSync(src, dest) {
     const exists = fs.existsSync(src);
     const stats = exists && fs.statSync(src);
@@ -499,1426 +252,6 @@ class Builder {
     const templateDir = this.#context.templateDir;
     this.#njEnv = nunjucks.configure(templateDir, { watch: false, dev: true });
     this.#apiContext.njEnv = this.#njEnv;
-  }
-
-  /**
-   * A flows file needs `main`: it is the flow that runs, and the entry of the built package.
-   * Without it the bundler used to fail much later, with ModuleNotFound for
-   * src/default/index.js. Where nothing is bundled (--mode file, --mode bpmn) the files were
-   * written all the same, so there it is a warning.
-   * @param {Object} workflow - The flows of the file, by name.
-   */
-  checkMainFlow({ workflow }) {
-    if (workflow === null || typeof workflow !== 'object' || Array.isArray(workflow))
-      throw new Error(`The flows file is empty or does not hold flows; it needs a 'main' flow with steps.`);
-
-    if (Reflect.has(workflow, 'main')) return;
-
-    const flows = Object.keys(workflow).filter(name => !RESERVED_FLOW_KEYS.includes(name));
-    const has = flows.length > 0 ? ` It has: ${flows.join(', ')}.` : '';
-    const message = `The flows file has no 'main' flow; main is required (cli and app are optional).${has}`;
-
-    if (this.#buildMode) throw new Error(message);
-    warn(message);
-  }
-
-  /**
-   * A flow kept in a file of its own. `call: <name>` runs `src/<name>.yml` (or `.yaml`) when
-   * the flows file has no flow of that name and `src/<name>.js` does not exist. The file holds
-   * one flow, its `params` and `steps`, as a flow of the flows file holds them under its name.
-   *
-   * The order stays what it was for what existed: a flow of the flows file first, then the
-   * function in `src/<name>.js`. Only where the build used to create an empty
-   * `src/<name>.js` does it now look for the YAML file first. So the files are looked for
-   * from the call steps of the tree, the ones that are built: a `call` key in data, in a
-   * step that is left out or next to an action that wins over it never asks for a file.
-   *
-   * A flow that is found joins the tree as a flow of the flows file would, and its own call
-   * steps are looked at in turn.
-   * @param {Object} root - The tree. root.context.calls holds its call steps.
-   * @param {Object} workflow - The flows of the file, by name. Flows found in `src/` are added.
-   */
-  async addFlowsFromSrc({ root, workflow }) {
-    // Only where a bare name means a file in src/ (the default protocol of a project).
-    if (this.#protocol !== 'src:') return;
-
-    const srcDir = this.#context.projectSrcDir;
-    if (!srcDir || !fs.existsSync(srcDir)) return;
-
-    const calls = root.context.calls;
-    const looked = new Set();
-
-    // calls grows while flows are added
-    for (let i = 0; i < calls.length; i++) {
-      const node = calls[i];
-      const { call: name } = node.definition;
-
-      // A bare name, a file of src/: no protocol (npm:, use:, m:: ...), no folder, and not a
-      // member of something else (from, import).
-      if (node.type !== 'call' || typeof name !== 'string' || !/^[\w.-]+$/.test(name)) continue;
-      if (Reflect.has(node.definition, 'from') || Reflect.has(node.definition, 'import')) continue;
-
-      const fileOf = () => [`${name}.yml`, `${name}.yaml`].map(w => path.resolve(srcDir, w)).find(w => fs.existsSync(w));
-
-      // main, cli, app and api are the entries of the package. A file does not become one
-      // because a step calls it.
-      if (ENTRY_FLOWS.includes(name)) {
-        const entryFile = name !== 'main' && fileOf();
-        if (entryFile)
-          this.#srcFlowsNotRun.set(name,
-            `src/${path.basename(entryFile)} is not run: '${name}' is the name of an entry of the package ` +
-            `(${ENTRY_FLOWS.join(', ')}). Give the file another name.`);
-        continue;
-      }
-
-      // A flow has the name: one of the flows file, also one that is left out (enabled:
-      // false), or one that the call finds the way it looks for its flow.
-      if (Reflect.has(workflow, name)) continue;
-      if (await this.findNodeCallTarget({ refNode: node, curNode: node.parent })) continue;
-
-      if (looked.has(name)) continue;
-      looked.add(name);
-
-      const file = fileOf();
-      if (!file) continue;
-
-      const shown = path.join('src', path.basename(file));
-      const isFlowOf = w => w !== null && typeof w === 'object' && Array.isArray(w.steps);
-
-      // The function wins, as it always did, whatever the YAML file holds. One case is a
-      // trap: the empty function that an earlier build created for this call, next to a flow
-      // that was meant to run.
-      const jsFile = path.resolve(srcDir, `${name}.js`);
-      if (fs.existsSync(jsFile)) {
-        if (fs.readFileSync(jsFile, 'utf8').trim() === EMPTY_FUNCTION.trim()) {
-          let beside;
-          try { beside = (await fnetYaml({ file, tags: this.#context.tags })).parsed; } catch { /* not ours to read */ }
-          if (isFlowOf(beside) && beside.enabled !== false)
-            warn(
-              `call: ${name} runs src/${name}.js, the empty function a build created, and not the flow in ${shown}. ` +
-              `Delete src/${name}.js to run the flow.`
-            );
-        }
-        continue;
-      }
-
-      let flow;
-      try {
-        flow = (await fnetYaml({ file, tags: this.#context.tags })).parsed;
-      } catch (error) {
-        throw new Error(`${shown}: ${error.message}`, { cause: error });
-      }
-
-      const isFlow = isFlowOf(flow);
-
-      if (!isFlow) {
-        warn(
-          `call: ${name} does not run ${shown}: the file has no steps: at its top. ` +
-          `A file that call runs holds one flow, its params and steps` +
-          (flow && Reflect.has(flow, 'main') ? `; this one is a flows file (it has main:).` : `.`)
-        );
-        continue;
-      }
-
-      // Left out, as a flow of the flows file with enabled: false is.
-      if (flow.enabled === false) {
-        this.#srcFlowsNotRun.set(name, `The flow in ${shown} has enabled: false, so it is not built and cannot be called.`);
-        continue;
-      }
-
-      workflow[name] = flow;
-      this.#flowsAsWritten[name] = structuredClone(flow);
-      this.transformWorkflow({ workflow: { [name]: flow } });
-
-      const flowNode = {
-        name,
-        type: 'subworkflow',
-        enabled: true,
-        childs: [],
-        parent: root,
-        definition: flow,
-        // after the last flow: the flows that are left out keep their place in the count
-        index: root.childs.reduce((last, w) => Math.max(last, w.index), -1) + 1,
-        depth: root.depth + 1,
-        context: {},
-        block_child_auto_jump_to_parent: true,
-      };
-      root.childs.push(flowNode);
-
-      await this.initNode({ node: flowNode });
-      await this.initNodeIndex({ node: flowNode, index: root.context.index });
-
-      const collect = (w) => {
-        if (w.type === 'call' || w.type === 'new') calls.push(w);
-        w.childs.forEach(collect);
-      };
-      collect(flowNode);
-    }
-  }
-
-  /**
-   * Checks the shape of the flows file before the tree is built: every flow holds a list of
-   * steps, and no step is left empty by its indentation.
-   *
-   * This pass reads every flow and every `steps` list, also the ones that are never built (a
-   * flow or a step with `enabled: false`). So it stops only where the build always stopped,
-   * with a message that names the place; what else is wrong with a step is said when the
-   * step is built.
-   * @param {Object} workflow - The flows of the file, by name.
-   */
-  transformWorkflow({ workflow }) {
-    for (const [flowName, flow] of Object.entries(workflow)) {
-      // `$meta`, `$play` and the other reserved keys describe the file; they are not flows,
-      // whatever they hold, and nothing under them is read as a step.
-      if (RESERVED_FLOW_KEYS.includes(flowName)) continue;
-
-      if (flow === null || typeof flow !== 'object') {
-        throw new Error(`Flow '${flowName}' must have keys under it, such as steps; check its indentation.`);
-      }
-
-      // A flow written as a list, without `steps:`, was always built as an empty flow.
-      if (Array.isArray(flow) && !RESERVED_FLOW_KEYS.includes(flowName)) {
-        warn(flowName === 'modules'
-          ? `modules: at the top of the flows file is read as a flow named 'modules', and as a list it is built as an empty flow. Modules are defined in a step: a step with modules: under it.`
-          : `flow '${flowName}' is a list, so it is built as an empty flow. Write its steps under "steps:".`);
-      }
-
-      const where = `/${flowName}`;
-
-      // Ensure steps exist as an array.
-      flow.steps = flow.steps || [];
-      if (!Array.isArray(flow.steps)) throw new Error(`The steps of flow '${flowName}' must be a list: start each step with "- ".`);
-
-      flow.steps = flow.steps
-        .filter(item => checkStepItem({ item, where }))
-        .map(step => this.transformStep({ step, where }));
-    }
-  }
-
-  /**
-   * Checks the shape of a step and of the steps of its `steps` group.
-   * @param {Object} step - The list item that holds the step.
-   * @param {string} where - The path of the flow or step that holds the list.
-   * @returns {Object} The same item.
-   */
-  transformStep({ step, where }) {
-    const stepName = Object.keys(step)[0];
-    const definition = step[stepName];
-
-    // 'onerror' becomes try/except in initNode, for every node of the tree: a step in a for
-    // body or in a branch never passes through here.
-
-    // Recursively check child steps if they exist.
-    if (definition !== null && typeof definition === 'object' && Object.prototype.hasOwnProperty.call(definition, 'steps')) {
-      const childSteps = definition.steps;
-      const inner = `${where}/${stepName}`;
-      if (!Array.isArray(childSteps)) throw new Error(`The steps of step ${inner} must be a list: start each step with "- ".`);
-      definition.steps = childSteps
-        .filter(item => checkStepItem({ item, where: inner }))
-        .map(childStep => this.transformStep({ step: childStep, where: inner }));
-    }
-
-    return step;
-  }
-
-  async initNodeTree({ workflow }) {
-
-    const workflowKeys = Object.keys(workflow).filter(w => !RESERVED_FLOW_KEYS.includes(w));
-
-    if (isLogEnabled('tree')) treeLogger.info('[TREE] Creating root node');
-
-    const root = {
-      definition: workflow,
-      name: undefined,
-      type: "root",
-      parent: undefined,
-      childs: [],
-      block_child_auto_jump_to_parent: true,
-      block_child_auto_jump_to_sibling: true,
-      index: 0,
-      depth: 0,
-      context: {
-        libs: [],
-        atom: this.#atom
-      }
-    };
-
-    workflowKeys.forEach(flowName => {
-      if (isLogEnabled('tree')) treeLogger.info(`[TREE] Creating ${flowName === 'main' ? 'workflow' : 'subworkflow'}: ${flowName}`);
-
-      const node = {
-        name: flowName,
-        type: flowName === 'main' ? 'workflow' : "subworkflow",
-        enabled: workflow[flowName].enabled !== false,
-        childs: [],
-        parent: root,
-        definition: workflow[flowName],
-        index: root.childs.length,
-        depth: root.depth + 1,
-        context: {},
-        block_child_auto_jump_to_parent: true,
-      }
-
-      root.childs.push(node);
-    });
-
-    for (let i = 0; i < root.childs.length; i++) {
-      const node = root.childs[i];
-      if (isLogEnabled('tree')) treeLogger.info(`[INIT] node: ${node.name}`);
-      if (node.definition.enabled === false) {
-        root.childs.splice(i, 1);
-        i--;
-        continue;
-      }
-      else
-        await this.initNode({ node });
-    }
-
-    // for await (const node of root.childs) {
-    //   if (isLogEnabled('tree')) treeLogger.info(`[INIT] node: ${node.name}`);
-    //   await this.initNode({ node });
-    // }
-
-    if (isLogEnabled('tree')) treeLogger.info(`[TREE] Root node tree created (${root.childs.length} flows)`);
-
-    return root;
-  }
-
-  async initNode({ node }) {
-
-    const api = { ...this.#blockBuilderContext, node };
-
-    node.workflow = node.parent.workflow || node; //?
-    node.depth = node.parent.depth + 1;
-
-    const isFlow = node.type === 'workflow' || node.type === 'subworkflow';
-
-    // A step that no list read (the body of a for, a branch, a module) can still be empty
-    if (!isFlow && (node.definition === null || typeof node.definition !== 'object' || Array.isArray(node.definition)))
-      throw new Error(`Step ${stepPath(node)} is empty or has no keys under it; check its indentation.`);
-
-    // The short form of try/except, before the block type is chosen
-    if (!isFlow) {
-      const onErrorIsString = typeof node.definition?.onerror === 'string';
-      if (rewriteOnError(node.definition)) {
-        node.context._rewroteOnError = onErrorIsString ? 'onerror-next' : 'onerror';
-      }
-    }
-
-    // Every type whose key the step has, in the order of #blockTypes; the first is the type
-    // of the step. They are read before init, which rewrites the definition.
-    const hits = [];
-    for (const entry of this.#blockTypes) {
-      if (await entry.block.hits(api)) hits.push(entry);
-    }
-
-    const chosen = hits[0];
-    if (!chosen) throw new Error(this.#noActionMessage(node));
-
-    if (!isFlow) this.#reportIgnoredKeys({ node, chosen, hits });
-
-    const blockType = chosen.type;
-    await chosen.block.init(api);
-
-    if (isLogEnabled('tree')) {
-      const childInfo = node.childs?.length > 0 ? ` (${node.childs.length} childs)` : '';
-      treeLogger.info(`[NODE] ${blockType}: ${node.name}${childInfo}`);
-    }
-
-    return true;
-  }
-
-  // A STEP WITHOUT AN ACTION: none of the block types has a key in it.
-  #noActionMessage(node) {
-    const keys = Object.keys(node.definition);
-    const has = keys.length > 0 ? ` (it has: ${keys.join(', ')})` : '';
-    let hint = '';
-    if (keys.includes('try') !== keys.includes('except')) hint = ' try and except are written together in one step.';
-    else if (keys.some(key => ['print', 'assert', 'sleep', 'result', 'args'].includes(key)))
-      hint = ' print, assert, sleep, args and result are added to an action; they are not steps of their own.';
-    return `Step ${stepPath(node)} has no action${has}. Give it one, such as call, assign, steps, if, for or return.${hint}`;
-  }
-
-  // KEYS OF A STEP THAT ARE NOT READ: the step builds, and runs without them.
-  #reportIgnoredKeys({ node, chosen, hits }) {
-    // retry and schedule hand the rest of the step to their child, which is read in its turn
-    if (chosen.wraps) return;
-    // receive refuses what else the step has, by name, when it is built
-    if (chosen.alone) return;
-
-    const ignored = hits.filter(entry => entry !== chosen && (entry.action || entry.wraps) && !chosen.takes?.includes(entry.key));
-    if (ignored.length > 0) {
-      const keys = [chosen, ...ignored].map(entry => entry.key).join(', ');
-      const dropped = ignored.map(entry => `'${entry.key}'`).join(', ');
-      warn(
-        `step ${stepPath(node)} has more than one action (${keys}); it is built as '${chosen.key}', ` +
-        `and ${dropped} ${ignored.length > 1 ? 'are' : 'is'} ignored. A step does one thing: write the other as a step of its own.`
-      );
-    }
-
-    if (!chosen.modules && Reflect.has(node.definition, 'modules')) {
-      warn(
-        `step ${stepPath(node)} has modules next to '${chosen.key}', which does not read them: they are ignored. ` +
-        `Define the modules in a step of their own.`
-      );
-    }
-  }
-
-  async initNodeTreeIndex({ root }) {
-    const index = {};
-    this.#typeIdsMet.clear();
-
-    root.indexKey = "/";
-    for await (const child of root.childs) {
-      await this.initNodeIndex({ node: child, index });
-    }
-
-    root.context.index = index;
-
-    return index;
-  }
-
-  async initNodeIndex({ node, index }) {
-
-    const indexKey = path.join(node.parent.indexKey, node.name);
-    node.indexKey = indexKey;
-    index[indexKey] = node;
-
-    const levels = [];
-    let current = node;
-    while (current?.parent) {
-      levels.push(current.index);
-      current = current.parent;
-    }
-    levels.reverse();
-
-    node.codeKey = `B_${levels.join('_')}_${node.type}`;
-    node.pathKey = `${levels.join('.')}`;
-    node.typeId = this.typeIdOf(node.codeKey);
-
-    for await (const child of node.childs) {
-      await this.initNodeIndex({ node: child, index });
-    }
-  }
-
-  /**
-   * The id of a step or a flow in the code a build writes. A step asks with it whether the step
-   * to go on with is one of its own (ParentTypeId against TypeId), so it only has to be the same
-   * within a build and of one step alone. It follows from the project and from the place of the
-   * step in the flows (its code key, which is also the name of its file): the same flows give
-   * the same ids, and so the same bytes, on every build (fnetai/cli#150). Written as a UUID, as
-   * the ids were before.
-   */
-  typeIdOf(codeKey) {
-    // A place is one step's. Should two ever meet in one, they still get ids of their own.
-    const met = this.#typeIdsMet.get(codeKey) || 0;
-    this.#typeIdsMet.set(codeKey, met + 1);
-    const hex = createHash('sha256').update(`${this.#atom?.doc?.name ?? ''}\n${codeKey}${met ? `\n${met}` : ''}`).digest('hex');
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
-  }
-
-  async initNodeCalls({ root }) {
-
-    const index = root.context.index;
-
-    const callNodes = [];
-    for await (const indexKey of Object.keys(index)) {
-      const node = index[indexKey];
-      if (node.type !== 'call' && node.type !== 'new') continue;
-
-      callNodes.push(node);
-    }
-
-    root.context.calls = callNodes;
-
-    return callNodes;
-  }
-
-  async initNodeCallLibs({ root }) {
-    const libs = [];
-    const calls = root.context.calls;
-
-    for await (const node of calls) {
-      const callName = node.definition.from || node.definition.import || node.definition.call;
-
-      const targetNode =
-        await this.findNodeCallTarget({ refNode: node, curNode: node.parent }) ||
-        {
-          name: callName,
-          type: "atom",
-          definition: node.definition,
-        };
-
-      const foundTargetNode = libs.find(w => w.name === targetNode.name && w.type === targetNode.type);
-      if (!foundTargetNode) libs.push(targetNode);
-
-      node.target = foundTargetNode || targetNode;
-    }
-
-    root.context.callLibs = libs;
-    root.context.libs = [...root.context.libs, ...libs];
-    return libs;
-  }
-
-  async findNodeCallTarget({ refNode, curNode }) {
-    if (!curNode) return;
-
-    const callName = refNode.definition.call;
-
-    const found = curNode.childs.find(w => w.name === callName && w.type === 'subworkflow');
-
-    if (found) return found;
-    else return await this.findNodeCallTarget({ refNode, curNode: curNode.parent });
-  }
-
-  async initNodeForms({ root }) {
-
-    const index = root.context.index;
-
-    const formNodes = [];
-    for await (const indexKey of Object.keys(index)) {
-      const node = index[indexKey];
-      if (node.type !== 'form') continue;
-
-      formNodes.push(node);
-    }
-
-    root.context.forms = formNodes;
-
-    return formNodes;
-  }
-
-  async initNodeFormLibs({ root }) {
-    const libs = [];
-
-    const forms = root.context.forms;
-
-    for await (const node of forms) {
-      const formName = node.definition.from || node.definition.import || node.definition.form;
-
-      const targetNode =
-        await this.findNodeCallTarget({ refNode: node, curNode: node.parent }) ||
-        {
-          name: formName,
-          type: "atom"
-        };
-
-      const foundTargetNode = libs.find(w => w.name === targetNode.name && w.type === targetNode.type);
-      if (!foundTargetNode) libs.push(targetNode);
-
-      node.target = foundTargetNode || targetNode;
-    }
-
-    root.context.formLibs = libs;
-    root.context.libs = [...root.context.libs, ...libs];
-
-    return libs;
-  }
-
-  /**
-   * The flows that wait for a message (receive:, fnetai/cli#212). Each keeps its steps that
-   * receive (flow.receives) and a fingerprint of its definition as written: the next leg of a
-   * run goes on at the place the leg before kept only in the same build of the flow. A flow
-   * that receives is only run, never called: only the flow that was run can return a wait
-   * (Atom's RN2), so the build refuses a call: (or new:) of it.
-   */
-  initReceives({ root }) {
-    for (const flow of root.childs) {
-      const receives = flow.childs.filter(step => step.type === 'receive');
-      if (receives.length === 0) continue;
-      // The place a leg goes on at is a step of the flow by its name: two steps of one name would
-      // be one place.
-      const names = flow.childs.map(step => step.name);
-      const twice = names.find((name, index) => names.indexOf(name) !== index);
-      if (twice !== undefined)
-        throw new Error(`The flow ${flow.name} has two steps named ${twice}, and a step that receives (${receives[0].indexKey}). The next leg of a run goes on at a step by its name: give each step of the flow a name of its own.`);
-      flow.receives = receives;
-      const written = this.#flowsAsWritten[flow.name] ?? flow.definition;
-      flow.fingerprint = createHash('sha256').update(JSON.stringify(written)).digest('hex');
-      // The steps of the flow before each receive that export functions (modules with export:):
-      // the next leg defines them again before it goes on, without doing anything else of them,
-      // so that m::name is there after the wait as it was before it.
-      // Only these are defined again: a function exported from a step inside another (a branch,
-      // a try, a steps group, a function) is refused before a receive, and so is a name exported
-      // twice, which the next leg could not tell apart.
-      const exportsOf = (step) => step.childs.filter(child => child.module === true && child.definition?.export !== undefined);
-      const nestedExports = (step) => step.childs.flatMap(child => [
-        ...child.childs.filter(one => one.module === true && one.definition?.export !== undefined),
-        ...nestedExports(child),
-      ]);
-      for (const receive of receives) {
-        const before = flow.childs.filter(step => step.index < receive.index);
-        for (const step of before) {
-          const nested = nestedExports(step)[0];
-          if (nested)
-            throw new Error(`Step ${nested.indexKey} exports the function ${nested.definition.export} from inside step ${step.indexKey}, before the step that receives (${receive.indexKey}). The next leg of a run defines again only the functions that steps of the flow itself export (modules with export: on a step of the flow): move the modules to a step of the flow before ${receive.indexKey}.`);
-        }
-        receive.defines = before.filter(step => exportsOf(step).length > 0);
-        const seen = new Map();
-        for (const step of receive.defines) {
-          for (const one of exportsOf(step)) {
-            const name = JSON.stringify(one.definition.export);
-            if (seen.has(name))
-              throw new Error(`Steps ${seen.get(name)} and ${step.indexKey} both export the function ${one.definition.export} before the step that receives (${receive.indexKey}). The next leg of a run defines them again and cannot tell which one the leg before had: before a receive, a function name is exported once.`);
-            seen.set(name, step.indexKey);
-          }
-        }
-        for (const step of receive.defines) step.definesAfterWait = true;
-      }
-      flow.receiveDefines = [...new Set(receives.flatMap(receive => receive.defines))];
-      // receive: { ask } answered without an Atom (terminal / MCP, fnetai/cli#221).
-      if (receives.some(receive => receive.definition?.receive?.ask !== undefined)) {
-        this.#atom.doc.features = this.#atom.doc.features || {};
-        this.#atom.doc.features.receive_ask_enabled = true;
-      }
-    }
-    // A flow that receives is run, never called: a call: of it (not a method of an object that
-    // new: makes, and not a name in a module that from: or import: names), and a form: that
-    // shows it.
-    const flowOf = (target) => (target?.type === 'subworkflow' || target?.type === 'workflow') && target.receives ? target : undefined;
-    for (const node of root.context.calls || []) {
-      if (node.type !== 'call') continue;
-      if (['new', 'from', 'import'].some(key => Reflect.has(node.definition, key))) continue;
-      const target = flowOf(node.target);
-      if (!target) continue;
-      throw new Error(`Step ${node.indexKey} calls the flow ${target.name}, which waits for a message (receive: at step ${target.receives[0].indexKey}). A flow that receives is run, and never called by another flow: only the flow that was run can make its run wait. Call a flow that does not wait, or make ${target.name} the flow that is run.`);
-    }
-    for (const node of root.context.forms || []) {
-      const target = flowOf(node.target);
-      if (!target) continue;
-      throw new Error(`Step ${node.indexKey} shows the flow ${target.name} in a form, and it waits for a message (receive: at step ${target.receives[0].indexKey}). A flow that receives is run, and never shown or called by another flow.`);
-    }
-  }
-
-  /**
-   * host: true. Which flows of the build an Atom can run from the one file, and whether the
-   * file is built at all. The file holds the library's engine, which is that of main: when main
-   * can show forms, the engine asks for a page before any flow runs, so nothing of the file
-   * runs in an Atom, and it is not built. A flow with a form step has no page there either,
-   * and one with a schedule step would leave its task behind: they are in the file, as they
-   * are in the library, and are not named among the flows to run.
-   * @param {Object} root - The tree of the flows.
-   * @param {Object} features - The features of the project, after initFeatures.
-   */
-  initHost({ root, features }) {
-    if (features.host_enabled !== true) return;
-
-    const main = root.childs.find(flow => flow.name === 'main');
-    if (features.form_enabled === true && main?.definition?.features?.server !== true) {
-      console.warn("Warning: host: a flow of this project shows forms and 'main' does not say features: server: true, so the engine of the project asks for a page and no flow of it runs in an Atom. The one file an Atom runs is not built; give main that line (the forms stay with the app flow).");
-      features.host_enabled = false;
-      return;
-    }
-
-    // A flow is not one to run there when a step of it shows a form (no page), or sets a task
-    // on a schedule (the task would outlive the run, in a process the runs share), or when it
-    // calls a flow of the file that does.
-    const byName = new Map(root.childs.map(flow => [flow.name, flow]));
-    const stepsOf = (node) => (node.childs || []).flatMap(child => [child, ...stepsOf(child)]);
-    const unfit = new Set(root.childs.filter(flow => stepsOf(flow).some(step => step.type === 'form' || step.type === 'schedule')).map(flow => flow.name));
-    const calls = (flow) => stepsOf(flow).map(step => step.definition?.call).filter(name => typeof name === 'string' && byName.has(name));
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const flow of root.childs) {
-        if (!unfit.has(flow.name) && calls(flow).some(name => unfit.has(name))) { unfit.add(flow.name); grew = true; }
-      }
-    }
-    // The atom target names the others in its doc (entries.host.flows).
-    this.#apiContext.hostFlows = root.childs.filter(flow => !unfit.has(flow.name)).map(flow => flow.name);
-    // ... and the build says them.
-    features.host_flows = this.#apiContext.hostFlows;
-  }
-
-  async initFeaturesFromNodes({ childs, features }) {
-
-    for await (const child of childs) {
-
-      if (child.type === 'form' && !Reflect.has(features, 'form')) features.form = true;
-
-      await this.initFeaturesFromNodes({ childs: child.childs, features });
-    }
-  }
-
-  async initEntryFiles({ root, features }) {
-
-    for await (const flow of root.childs) {
-
-      let fileName;
-
-      if (flow.name === 'main') fileName = `index.js`;
-      else if (flow.name === 'cli') fileName = `cli.js`;
-      else if (flow.name === 'app') fileName = `app.js`;
-      else if (flow.name === 'api') fileName = `api.js`;
-      else continue;
-
-      // main has two entries: index.js is the library of the package, which also gives the
-      // other flows by name (engine.flow(name), fnetai/cli#146); main.js is main alone, and is
-      // what the page and the command line program import.
-      features[`${flow.name}_default_entry_file`] = flow.name === 'main' ? 'main.js' : fileName;
-
-      flow.entryFile = fileName;
-    }
-  }
-
-  /**
-   * The flows that are tools of the MCP server of the project: every flow that says `tool:`.
-   *
-   *   tool: true                       the flow is a tool, named after it
-   *   tool: Adds a task to the list.   ... and this is what it does
-   *   tool:                            ... or all that can be said of it:
-   *     name: add_task                 its name (the name of the flow when not given)
-   *     title: Add a task              a name for people
-   *     description: Adds a task ...   what it does, for the one who chooses the tool
-   *     input: { type: object, ... }   what it takes (JSON schema; from params when not given)
-   *     output: { type: object, ... }  what it gives (JSON schema); the result is then also
-   *                                    given as structured content
-   *     annotations: { readOnlyHint: true }   hints for the client, as MCP names them
-   *
-   * A flow that is a tool gets an entry of its own (src/default/tool_<flow>.js) that runs it
-   * with the arguments of the call as its params. When any flow is a tool, the MCP mode of the
-   * command line program is switched on, as play lists switch the player on; `cli.mcp:
-   * false` in the project file keeps it off. When no flow is a tool, the server has one tool,
-   * the project, as it always had.
-   * @param {Object} root - The tree of the flows.
-   * @param {Object} features - The features of the project file.
-   */
-  initTools({ root, features }) {
-    const KEYS = ['name', 'title', 'description', 'input', 'output', 'annotations'];
-    const tools = [];
-
-    for (const flow of root.childs) {
-      const said = flow.definition?.tool;
-      if (said === undefined || said === null || said === false) continue;
-
-      let tool;
-      if (said === true) tool = {};
-      else if (typeof said === 'string') tool = { description: said };
-      else if (typeof said === 'object' && !Array.isArray(said)) tool = { ...said };
-      else {
-        warn(`flow '${flow.name}' has tool: ${JSON.stringify(said)}, which is not read. tool: is true, what the tool does, or a map of ${KEYS.join(', ')}.`);
-        continue;
-      }
-
-      const unknown = Object.keys(tool).filter(key => !KEYS.includes(key));
-      if (unknown.length) {
-        const near = unknown.map(key => closestName(key, KEYS)).filter(Boolean);
-        warn(`the tool of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a tool has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
-      }
-
-      const name = tool.name === undefined ? flow.name : String(tool.name);
-      if (!/^[A-Za-z0-9_.-]{1,128}$/.test(name)) {
-        warn(`the tool of flow '${flow.name}' is named '${name}'. A tool name of MCP is letters, digits, '_', '-' and '.', at most 128; some clients do not take other names.`);
-      }
-      const same = tools.find(other => other.name === name);
-      if (same) {
-        throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the tool '${name}'; give one of them another name (tool: name: ...).`);
-      }
-
-      for (const key of ['input', 'output']) {
-        const schema = tool[key];
-        if (schema === undefined) continue;
-        if (schema === null || typeof schema !== 'object' || Array.isArray(schema) || schema.type !== 'object') {
-          throw new Error(`The ${key} of the tool of flow '${flow.name}' must be a JSON schema of an object (type: object), as MCP takes it.`);
-        }
-      }
-      if (tool.annotations !== undefined && (tool.annotations === null || typeof tool.annotations !== 'object' || Array.isArray(tool.annotations))) {
-        throw new Error(`The annotations of the tool of flow '${flow.name}' must be a map, such as readOnlyHint: true.`);
-      }
-
-      // A tool runs in the program, without a page: a form step has nowhere to show.
-      const forms = [];
-      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(stepPath(child)); findForms(child); } };
-      findForms(flow);
-      // A question inside parallel: the tool runs the flow again for each answer, and the other
-      // branches go on each time.
-      const parallelQuestions = [];
-      const findParallelQuestions = (node, inParallel) => {
-        for (const child of node.childs || []) {
-          const asks = child.type === 'call' && typeof child.definition?.call === 'string' && /^npm:@fnet\/prompt(@[^/]+)?$/.test(child.definition.call);
-          if (asks && inParallel) parallelQuestions.push(stepPath(child));
-          findParallelQuestions(child, inParallel || child.type === 'parallel');
-        }
-      };
-      findParallelQuestions(flow, false);
-      if (parallelQuestions.length) {
-        warn(`flow '${flow.name}' is a tool and asks inside parallel (${parallelQuestions.map(name => `'${name}'`).join(', ')}). A tool runs its flow again with each answer, and the other branches of the parallel run again each time.`);
-      }
-      if (forms.length) {
-        warn(`flow '${flow.name}' is a tool and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A tool runs in the program, without a page, so a call fails when it reaches the form.`);
-      }
-
-      flow.tool = {
-        flow: flow.name,
-        // The flow the command line program runs: with cli/index.js of the project, its
-        // calls go through it, as the program's own runs do.
-        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
-        name,
-        title: tool.title === undefined ? undefined : String(tool.title),
-        description: tool.description === undefined ? '' : String(tool.description),
-        input: tool.input || inputOfParams(flow.definition.params),
-        output: tool.output,
-        annotations: tool.annotations,
-        entryFile: `tool_${flow.codeKey}.js`,
-        module: `Tool_${tools.length}`,
-      };
-      // What tools/list gives for it, as MCP names it.
-      flow.tool.definition = {
-        name: flow.tool.name,
-        title: flow.tool.title,
-        description: flow.tool.description,
-        inputSchema: flow.tool.input,
-        outputSchema: flow.tool.output,
-        annotations: flow.tool.annotations,
-      };
-      tools.push(flow.tool);
-    }
-
-    features.mcp_tools = tools;
-    if (tools.length === 0) return;
-
-    const project = features.cli?.mcp?.tool;
-    if (project !== undefined && project !== null) {
-      warn(`the project file names the one tool of the project (cli.mcp.tool), and ${tools.length > 1 ? 'flows say' : 'a flow says'} tool:, so the server lists the flows (${tools.map(tool => tool.name).join(', ')}) and not that tool. Say tool: on the flow it runs instead.`);
-    }
-
-    const cli = features.cli;
-    if (cli === false || cli?.enabled === false) {
-      warn(`${tools.map(tool => `'${tool.flow}'`).join(', ')} ${tools.length > 1 ? 'are tools' : 'is a tool'} of an MCP server, and the project has no command line program (features: cli is off), which is the server; nothing serves ${tools.length > 1 ? 'them' : 'it'}.`);
-      return;
-    }
-    const mcp = cli?.mcp;
-    if (mcp === false || mcp?.enabled === false) return;
-
-    features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
-    features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
-  }
-
-  /**
-   * The flows that are resources of the MCP server: `resource:` on a flow (fnetai/cli#119).
-   *
-   *   resource: cafe://menu                  the URI
-   *   resource:
-   *     uri: cafe://orders/{id}              a URI template: each variable is a param of the flow
-   *     name: order                          the name in the list (default: the name of the flow)
-   *     title: An order
-   *     description: The state of an order.
-   *     mimeType: application/json           of what the flow returns, when it is not JSON or text
-   *     annotations: { audience: [user] }    as MCP names them
-   *
-   * A client that reads the resource runs the flow, with the variables of the URI as its params,
-   * and what the flow returns is the content. A flow that is a resource gets the entry a tool
-   * gets (the same file when it is both). A resource switches the MCP mode on, as a tool does.
-   * @param {Object} root - The tree of the flows.
-   * @param {Object} features - The features of the project file.
-   */
-  initResources({ root, features }) {
-    const KEYS = ['uri', 'name', 'title', 'description', 'mimeType', 'annotations', 'complete', 'list', 'updates'];
-    const resources = [];
-
-    for (const flow of root.childs) {
-      const said = flow.definition?.resource;
-      if (said === undefined || said === null || said === false) continue;
-
-      let resource;
-      if (typeof said === 'string') resource = { uri: said };
-      else if (typeof said === 'object' && !Array.isArray(said)) resource = { ...said };
-      else {
-        warn(`flow '${flow.name}' has resource: ${JSON.stringify(said)}, which is not read. resource: is the URI of the resource, or a map of ${KEYS.join(', ')}.`);
-        continue;
-      }
-
-      const unknown = Object.keys(resource).filter(key => !KEYS.includes(key));
-      if (unknown.length) {
-        const near = unknown.map(key => closestName(key, KEYS)).filter(Boolean);
-        warn(`the resource of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a resource has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
-      }
-
-      let uri = typeof resource.uri === 'string' ? resource.uri.trim() : '';
-      if (!/^[A-Za-z][A-Za-z0-9+.-]*:/.test(uri)) {
-        throw new Error(`The resource of flow '${flow.name}' needs a URI with a scheme, such as resource: cafe://menu or resource: { uri: file:///report.md }.`);
-      }
-      // The variables of a URI template (RFC 6570), as the SDK reads them: {id}, {+path},
-      // {?q,lang}, {ids*} (a list).
-      const variables = [...uri.matchAll(/\{([^}]*)\}/g)]
-        .flatMap(match => match[1].replace(/^[+#./?&]/, '').split(','))
-        .map(name => name.replace(/[*]$/, '').trim())
-        .filter(Boolean);
-      // A URI without variables is read by its form as a URL (the SDK looks a read up so): it is
-      // listed in that form, or a client could never read it.
-      if (variables.length === 0) {
-        let canonical;
-        try { canonical = new URL(uri).href; } catch { canonical = undefined; }
-        if (canonical === undefined) {
-          throw new Error(`The resource of flow '${flow.name}' has the URI ${uri}, which is not a URL a client can read.`);
-        }
-        if (canonical !== uri) {
-          warn(`the resource of flow '${flow.name}' has the URI ${uri}; it is listed and read as ${canonical}, the form a URL has.`);
-          uri = canonical;
-        }
-      }
-      const same = resources.find(other => other.uri === uri);
-      if (same) {
-        throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the resource ${uri}; give one of them another URI.`);
-      }
-      const name = resource.name === undefined ? flow.name : String(resource.name);
-      if (resources.some(other => other.name === name)) {
-        throw new Error(`Two resources are named '${name}' (flows '${resources.find(other => other.name === name).flow}' and '${flow.name}'); give one of them another name (resource: name: ...).`);
-      }
-      if (resource.annotations !== undefined && (resource.annotations === null || typeof resource.annotations !== 'object' || Array.isArray(resource.annotations))) {
-        throw new Error(`The annotations of the resource of flow '${flow.name}' must be a map, such as audience: [user].`);
-      }
-      const params = inputOfParams(flow.definition.params).properties;
-      const unknownVariables = variables.filter(variable => !(variable in params));
-      if (unknownVariables.length) {
-        warn(`the resource of flow '${flow.name}' has ${unknownVariables.map(variable => `{${variable}}`).join(', ')} in its URI, and the flow has no param of ${unknownVariables.length > 1 ? 'these names' : 'that name'}, so it does not get ${unknownVariables.length > 1 ? 'them' : 'it'}; add ${unknownVariables.length > 1 ? 'them' : 'it'} to its params (- ${unknownVariables[0]}: "").`);
-      }
-
-      const forms = [];
-      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(stepPath(child)); findForms(child); } };
-      findForms(flow);
-      if (forms.length) {
-        warn(`flow '${flow.name}' is a resource and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A resource is read in the program, without a page, so a read fails when it reaches the form.`);
-      }
-
-      // What completes the variables of the template (complete: { id: [..] | <flow> }).
-      const complete = readComplete({ said: resource.complete, names: variables, what: `the resource of flow '${flow.name}'`, of: 'variable' });
-
-      // The flow that gives the resources a template holds (list: <flow>), for resources/list.
-      let list;
-      if (resource.list !== undefined) {
-        if (typeof resource.list !== 'string' || !resource.list) warn(`the resource of flow '${flow.name}' has list: ${JSON.stringify(resource.list)}, which is not read; list is the name of a flow that gives the resources of the template.`);
-        else if (variables.length === 0) warn(`the resource of flow '${flow.name}' has list:, and ${uri} has no variable: it is one resource, listed as it is; list is for a template.`);
-        else list = resource.list;
-      }
-
-      // When the resource changes, for those who subscribe (updates: { every, watch }).
-      let updates;
-      if (resource.updates !== undefined && resource.updates !== null) {
-        const said = resource.updates;
-        if (typeof said !== 'object' || Array.isArray(said)) {
-          warn(`the resource of flow '${flow.name}' has updates: ${JSON.stringify(said)}, which is not read; updates is a map of every (seconds) and watch (a file or a folder).`);
-        } else {
-          const other = Object.keys(said).filter(key => key !== 'every' && key !== 'watch');
-          if (other.length) warn(`the updates of the resource of flow '${flow.name}' have ${other.map(key => `'${key}'`).join(', ')}, which is not read; updates has every and watch.`);
-          // A number of seconds, from a tenth of a second to the longest a timer takes (about 24 days).
-          const every = said.every === undefined ? undefined : (typeof said.every === 'number' || (typeof said.every === 'string' && said.every.trim() !== '') ? Number(said.every) : NaN);
-          const fits = every >= 0.1 && every <= 2147483;
-          if (said.every !== undefined && !fits) warn(`the updates of the resource of flow '${flow.name}' have every: ${JSON.stringify(said.every)}; every is a number of seconds from 0.1 to 2147483, so it is not read.`);
-          let watch = said.watch === undefined ? [] : (Array.isArray(said.watch) ? said.watch : [said.watch]).filter(one => typeof one === 'string' && one);
-          if (watch.length && variables.length) {
-            warn(`the resource of flow '${flow.name}' watches ${watch.join(', ')}, and ${uri} is a template: a change of a file cannot say which of its resources changed, so watch is not read here (every is).`);
-            watch = [];
-          }
-          if (fits || watch.length) updates = { ...(fits ? { every } : {}), ...(watch.length ? { watch } : {}) };
-        }
-      }
-
-      flow.resource = {
-        flow: flow.name,
-        uri,
-        template: variables.length > 0,
-        variables,
-        name,
-        complete,
-        list,
-        updates,
-        // The flow the command line program runs: with cli/index.js of the project, its reads
-        // go through it, as the program's own runs (and the calls of its tool) do.
-        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
-        // The entry of a flow that is offered: the one its tool has, when it is a tool too.
-        entryFile: flow.tool?.entryFile || `tool_${flow.codeKey}.js`,
-        module: flow.tool?.module || `Resource_${resources.length}`,
-      };
-      // What resources/list (or resources/templates/list) gives for it, besides its URI and name.
-      flow.resource.metadata = Object.fromEntries(Object.entries({
-        title: resource.title === undefined ? undefined : String(resource.title),
-        description: resource.description === undefined ? undefined : String(resource.description),
-        mimeType: resource.mimeType === undefined ? undefined : String(resource.mimeType),
-        annotations: resource.annotations,
-      }).filter(([, value]) => value !== undefined));
-      resources.push(flow.resource);
-    }
-
-    features.mcp_resources = resources;
-    if (resources.length === 0) return;
-
-    const cli = features.cli;
-    if (cli === false || cli?.enabled === false) {
-      warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of an MCP server, and the project has no command line program (features: cli is off), which is the server; nothing serves ${resources.length > 1 ? 'them' : 'it'}.`);
-      return;
-    }
-    const mcp = cli?.mcp;
-    if (mcp === false || mcp?.enabled === false) return;
-
-    features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
-    features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
-  }
-
-  /**
-   * The completions of the MCP server (completion/complete, fnetai/cli#121): for each argument of
-   * a prompt and variable of a resource template that says complete:, its values, or the flow that
-   * gives them. A flow that gives values gets the entry of a flow that is offered.
-   * @param {Object} root - The tree of the flows.
-   * @param {Object} features - The features of the project file.
-   */
-  initCompleters({ root, features }) {
-    const completions = { prompts: [], resources: [] };
-    let completers = 0;
-    const resolve = (spec, where, verb = 'is completed by') => {
-      if (spec.values) return { values: spec.values };
-      const flow = root.childs.find(one => one.name === spec.flow);
-      if (!flow) throw new Error(`${where} ${verb} the flow '${spec.flow}', and the flows file has no flow of that name.`);
-      if (!flow.completer) {
-        const shared = flow.tool || flow.resource || flow.promptTemplate;
-        flow.completer = {
-          flow: flow.name,
-          entryFile: shared?.entryFile || `tool_${flow.codeKey}.js`,
-          module: shared?.module || `Completer_${completers++}`,
-        };
-      }
-      return { module: flow.completer.module };
-    };
-    for (const prompt of features.mcp_prompts || []) {
-      for (const [argument, spec] of Object.entries(prompt.complete || {})) {
-        completions.prompts.push({ name: prompt.name, argument, ...resolve(spec, `The argument '${argument}' of the prompt '${prompt.name}'`) });
-      }
-    }
-    for (const resource of features.mcp_resources || []) {
-      if (!resource.template) continue;
-      for (const [variable, spec] of Object.entries(resource.complete || {})) {
-        completions.resources.push({ uri: resource.uri, variable, ...resolve(spec, `The variable '${variable}' of the resource ${resource.uri}`) });
-      }
-      // The flow that lists the resources of the template: an entry of its own, as a completer.
-      if (resource.list) resource.listModule = resolve({ flow: resource.list }, `The resource template ${resource.uri}`, 'is listed by').module;
-    }
-    // What a completion may name: every prompt, and every resource (a static one gives none).
-    completions.knownPrompts = (features.mcp_prompts || []).map(prompt => prompt.name);
-    completions.knownResources = (features.mcp_resources || []).map(resource => resource.uri);
-    features.mcp_completions = completions;
-    features.mcp_completers = root.childs.filter(flow => flow.completer).map(flow => flow.completer);
-    // A completing flow has nobody to answer a question or to show a form to.
-    for (const flow of root.childs.filter(one => one.completer)) {
-      const asking = [];
-      const find = (node) => { for (const child of node.childs || []) { if (child.type === 'form' || (child.type === 'call' && typeof child.definition?.call === 'string' && /^npm:@fnet\/prompt(@[^/]+)?$/.test(child.definition.call))) asking.push(stepPath(child)); find(child); } };
-      find(flow);
-      if (asking.length) warn(`flow '${flow.name}' completes values (complete:) or lists resources (list:) and asks or shows a form (${asking.map(one => `'${one}'`).join(', ')}). A completion or a list has nobody to answer: the step fails (a completion gives the client an error, a list lists nothing).`);
-    }
-  }
-
-  /**
-   * What a tool changes (fnetai/cli#121): `changes:` on a flow that is a tool, the resources a
-   * call of it changes. After a call that succeeds, the server tells those who subscribe to them
-   * (resources/subscribe, subscriptions/listen). A template is filled from the arguments of the
-   * call ({id} from id); one whose list: may have changed also says the list changed.
-   *
-   *   place-order:
-   *     tool: Places an order.
-   *     changes: [cafe://orders/{id}, cafe://menu]
-   * @param {Object} root - The tree of the flows.
-   * @param {Object} features - The features of the project file.
-   */
-  initChanges({ root, features }) {
-    const resources = features.mcp_resources || [];
-    let any = false;
-    for (const flow of root.childs) {
-      const said = flow.definition?.changes;
-      if (said === undefined || said === null) continue;
-      if (!flow.tool) {
-        warn(`flow '${flow.name}' has changes:, and it is not a tool; changes: says what a call of a tool changes, so it is not read here.`);
-        continue;
-      }
-      const list = Array.isArray(said) ? said : [said];
-      const changes = [];
-      for (const item of list) {
-        if (typeof item !== 'string' || !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(item.trim())) {
-          warn(`the tool of flow '${flow.name}' has ${JSON.stringify(item)} in changes:, which is not read; an item is the URI of a resource (or of a template).`);
-          continue;
-        }
-        const uri = item.trim();
-        // Braces that do not close (or open inside one) are no URI template a call can fill.
-        if (!/^[^{}]*(\{[^{}]*\}[^{}]*)*$/.test(uri)) {
-          warn(`the tool of flow '${flow.name}' has ${uri} in changes:, whose braces do not close; it is not read.`);
-          continue;
-        }
-        const variables = [...uri.matchAll(/\{([^}]*)\}/g)]
-          .flatMap(match => match[1].replace(/^[+#./?&]/, '').split(','))
-          .map(name => name.replace(/[*]$/, '').trim())
-          .filter(Boolean);
-        const resource = resources.find(one => one.uri === uri);
-        if (!resource) warn(`the tool of flow '${flow.name}' changes ${uri}, which no flow serves as a resource (resource:); subscribers of it are told all the same.`);
-        const params = (flow.tool.input && flow.tool.input.properties) || inputOfParams(flow.definition.params).properties;
-        const unknown = variables.filter(name => !(name in params));
-        if (unknown.length) warn(`the tool of flow '${flow.name}' changes ${uri}, and ${unknown.map(name => `{${name}}`).join(', ')} ${unknown.length > 1 ? 'are not params' : 'is not a param'} of the tool, so a call cannot fill ${unknown.length > 1 ? 'them' : 'it'}.`);
-        changes.push({ uri, variables, lists: !!resource?.list });
-      }
-      if (changes.length) {
-        flow.tool.changes = changes;
-        any = true;
-      }
-    }
-    // The server declares that it takes subscriptions only when something tells of changes: a
-    // tool that says changes:, or a resource that says updates:.
-    features.mcp_updates = resources.some(resource => resource.updates);
-    features.mcp_subscriptions = any || features.mcp_updates;
-  }
-
-  /**
-   * The flows that are prompts of the MCP server: `prompt-template:` on a flow (fnetai/cli#119).
-   * The key is not `prompt:`, which is the step that asks a question.
-   *
-   *   prompt-template: Reviews a piece of code.      what the prompt is for (its description)
-   *   prompt-template:
-   *     name: review                                 its name (default: the name of the flow)
-   *     title: Code review
-   *     description: Reviews a piece of code.
-   *     arguments: { code: The code to review }      what each argument is
-   *
-   * The arguments are the params of the flow, as texts (MCP gives a prompt texts); a param
-   * without a default is required. Getting the prompt runs the flow, and what it returns is the
-   * messages: a text is one message of the user, a list is the messages ({ role, text }), and
-   * { description, messages } is given as it is. A prompt-template switches the MCP mode on.
-   * @param {Object} root - The tree of the flows.
-   * @param {Object} features - The features of the project file.
-   */
-  initPromptTemplates({ root, features }) {
-    const KEYS = ['name', 'title', 'description', 'arguments'];
-    const prompts = [];
-
-    for (const flow of root.childs) {
-      const said = flow.definition?.['prompt-template'];
-      if (said === undefined || said === null || said === false) continue;
-
-      let prompt;
-      if (said === true) prompt = {};
-      else if (typeof said === 'string') prompt = { description: said };
-      else if (typeof said === 'object' && !Array.isArray(said)) prompt = { ...said };
-      else {
-        warn(`flow '${flow.name}' has prompt-template: ${JSON.stringify(said)}, which is not read. prompt-template: is true, what the prompt is for, or a map of ${KEYS.join(', ')}.`);
-        continue;
-      }
-
-      const unknown = Object.keys(prompt).filter(key => !KEYS.includes(key));
-      if (unknown.length) {
-        const near = unknown.map(key => closestName(key, KEYS)).filter(Boolean);
-        warn(`the prompt-template of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a prompt-template has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
-      }
-
-      const name = prompt.name === undefined ? flow.name : String(prompt.name);
-      if (!/^[A-Za-z0-9_.-]{1,128}$/.test(name)) {
-        warn(`the prompt-template of flow '${flow.name}' is named '${name}'. A prompt name of MCP is letters, digits, '_', '-' and '.', at most 128; some clients do not take other names.`);
-      }
-      const same = prompts.find(other => other.name === name);
-      if (same) {
-        throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the prompt '${name}'; give one of them another name (prompt-template: name: ...).`);
-      }
-
-      const args = prompt.arguments;
-      if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
-        throw new Error(`The arguments of the prompt-template of flow '${flow.name}' must be a map of a param to what it is, such as code: The code to review.`);
-      }
-      // An argument is what it is (a text), or { description, complete }.
-      const described = {};
-      const completing = {};
-      for (const [key, value] of Object.entries(args || {})) {
-        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-          if (value.description !== undefined) described[key] = value.description;
-          if (value.complete !== undefined) completing[key] = value.complete;
-          const other = Object.keys(value).filter(one => one !== 'description' && one !== 'complete');
-          if (other.length) warn(`the argument '${key}' of the prompt-template of flow '${flow.name}' has ${other.map(one => `'${one}'`).join(', ')}, which is not read; an argument has description and complete.`);
-        }
-        else described[key] = value;
-      }
-      // The arguments: the params of the flow, as texts.
-      const params = inputOfParams(flow.definition.params);
-      const extra = Object.keys(args || {}).filter(key => !(key in params.properties));
-      if (extra.length) {
-        warn(`the prompt-template of flow '${flow.name}' describes ${extra.map(key => `'${key}'`).join(', ')}, which ${extra.length > 1 ? 'are not params' : 'is not a param'} of the flow; a prompt has the params of its flow as its arguments.`);
-      }
-      const properties = Object.fromEntries(Object.keys(params.properties).map(key => [key, {
-        type: 'string',
-        ...(described?.[key] !== undefined ? { description: String(described[key]) } : {}),
-      }]));
-      const argumentsSchema = Object.keys(properties).length
-        ? { type: 'object', properties, ...(params.required ? { required: params.required } : {}) }
-        : undefined;
-      // The kind of value a param with a default is: an argument (a text) given for it is read
-      // as that kind ("5" for a number, "false" for a boolean), as the flow expects it.
-      const kinds = Object.fromEntries(Object.entries(params.properties)
-        .filter(([, property]) => ['number', 'boolean', 'array', 'object'].includes(property.type))
-        .map(([key, property]) => [key, property.type]));
-
-      const forms = [];
-      const findForms = (node) => { for (const child of node.childs || []) { if (child.type === 'form') forms.push(stepPath(child)); findForms(child); } };
-      findForms(flow);
-      if (forms.length) {
-        warn(`flow '${flow.name}' is a prompt-template and has a form step (${forms.map(form => `'${form}'`).join(', ')}). A prompt is got in the program, without a page, so getting it fails when it reaches the form.`);
-      }
-
-      const complete = readComplete({ said: Object.keys(completing).length ? completing : undefined, names: Object.keys(params.properties), what: `the prompt-template of flow '${flow.name}'`, of: 'argument' });
-
-      const shared = flow.tool || flow.resource;
-      flow.promptTemplate = {
-        flow: flow.name,
-        name,
-        complete,
-        title: prompt.title === undefined ? undefined : String(prompt.title),
-        description: prompt.description === undefined ? undefined : String(prompt.description),
-        arguments: argumentsSchema,
-        kinds,
-        // The flow the command line program runs: with cli/index.js of the project, it goes
-        // through it, as the program's own runs do.
-        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
-        // The entry of a flow that is offered: the one its tool or resource has, when it is one.
-        entryFile: shared?.entryFile || `tool_${flow.codeKey}.js`,
-        module: shared?.module || `Prompt_${prompts.length}`,
-      };
-      prompts.push(flow.promptTemplate);
-    }
-
-    features.mcp_prompts = prompts;
-    if (prompts.length === 0) return;
-
-    const cli = features.cli;
-    if (cli === false || cli?.enabled === false) {
-      warn(`${prompts.map(one => `'${one.flow}'`).join(', ')} ${prompts.length > 1 ? 'are prompts' : 'is a prompt'} of an MCP server, and the project has no command line program (features: cli is off), which is the server; nothing serves ${prompts.length > 1 ? 'them' : 'it'}.`);
-      return;
-    }
-    const mcp = cli?.mcp;
-    if (mcp === false || mcp?.enabled === false) return;
-
-    features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
-    features.cli.mcp = { ...(mcp !== null && typeof mcp === 'object' ? mcp : {}), enabled: true };
-  }
-
-  /**
-   * The resources need the SDK v2 (the bun runtime); a server built with the SDK v1 lists none.
-   * @param {Object} features - The features of the project, after initFeatures.
-   */
-  checkResourceRuntime({ features, runtime }) {
-    if (features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk === 2) return;
-    const why = runtime === 'bun' ? 'cli.mcp.sdk: 1' : 'the node runtime';
-    const resources = features.mcp_resources || [];
-    if (resources.length) {
-      warn(`${resources.map(one => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of the MCP server, which is built with the SDK v1 (${why}); it lists no resources. The bun runtime builds it with the SDK v2.`);
-    }
-    warnProjectResourcesOnSdk1({ features, runtime });
-    const changing = (features.mcp_tools || []).filter(tool => tool.changes?.length);
-    if (changing.length) {
-      warn(`${changing.map(one => `'${one.flow}'`).join(', ')} ${changing.length > 1 ? 'say' : 'says'} changes:, and the MCP server is built with the SDK v1 (${why}); it takes no subscriptions and tells of no changes. The bun runtime builds it with the SDK v2.`);
-    }
-    const prompts = features.mcp_prompts || [];
-    if (prompts.length) {
-      warn(`${prompts.map(one => `'${one.flow}'`).join(', ')} ${prompts.length > 1 ? 'are prompts' : 'is a prompt'} of the MCP server, which is built with the SDK v1 (${why}); it lists no prompts. The bun runtime builds it with the SDK v2.`);
-    }
-  }
-
-  /**
-   * Compiles the input and output schemas of the tools as the SDK v2 compiles them when the
-   * server starts, so that a schema it cannot compile stops the build with the name of its
-   * tool, instead of every request of the server failing (the SDK v1 listed any schema as it
-   * was written, and it is not checked for it). The engine is the one the SDK chooses: no
-   * $schema or 2020-12, Ajv2020; 2019-09, Ajv2019; draft-07 or draft-06, Ajv; any other
-   * dialect is refused.
-   * @param {Object} features - The features of the project, after initFeatures.
-   */
-  checkToolSchemas({ features }) {
-    if (features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk !== 2) return;
-    const engines = {};
-    const engineOf = (schema) => {
-      const dialect = typeof schema.$schema === 'string' ? schema.$schema.replace(/#$/, '') : undefined;
-      if (!dialect || /2020-12/.test(dialect)) return engines.v2020 ||= new Ajv2020({ strict: false, validateSchema: false, allErrors: true });
-      if (/2019-09/.test(dialect)) return engines.v2019 ||= new Ajv2019({ strict: false, validateSchema: false, allErrors: true });
-      if (/draft-0[67]/.test(dialect)) {
-        if (!engines.v7) { engines.v7 = new Ajv({ strict: false, validateFormats: true, validateSchema: false, allErrors: true, logger: false }); addFormats(engines.v7); }
-        return engines.v7;
-      }
-      throw new Error(`its $schema is ${schema.$schema}, a dialect the MCP SDK does not take (2020-12, 2019-09, draft-07 or draft-06)`);
-    };
-    for (const tool of features.mcp_tools || []) {
-      for (const [key, schema] of [['input', tool.input], ['output', tool.output]]) {
-        if (!schema) continue;
-        try {
-          engineOf(schema).compile(schema);
-        }
-        catch (error) {
-          throw new Error(`The ${key} schema of the tool '${tool.name}' (flow '${tool.flow}') cannot be compiled, so its MCP server could not start: ${error.message}`);
-        }
-      }
-    }
-  }
-
-  /**
-   * The flows that are skills of the A2A agent of the project: every flow that says `skill:`.
-   *
-   *   skill: true                       the flow is a skill, named after it
-   *   skill: Takes an order.            ... and this is what it does
-   *   skill:                            ... or all that can be said of it:
-   *     id: order                       its id (the name of the flow when not given)
-   *     name: Order a drink             a name for people (the id when not given)
-   *     description: Takes an order ... what it does
-   *     tags: [coffee, order]           words it is found by
-   *     examples: [A latte, please]     what one may ask it
-   *     inputModes: [application/json]  what it takes (the agent's when not given)
-   *     outputModes: [application/json] what it gives
-   *     steps: false                    its task shows no step as it works (each step the
-   *                                     flow starts is its status, working, when not said)
-   *
-   * A flow that says `agent:` is the front desk of the agent: every message that names no skill
-   * goes to it, and it routes it (a step that calls a skill, or any flow), answers it itself, or
-   * asks. At most one flow says it; it is not a skill (it is not on the card), unless it says
-   * skill: too.
-   *
-   *   agent: true                       the flow is the front desk
-   *   agent: Takes orders and brews.    ... and this is what the agent does (the description
-   *                                     of the card, when the project file gives none)
-   *   agent:
-   *     description: Takes orders ...   the same
-   *     steps: false                    its task shows no step as it works
-   *
-   * A flow that is a skill (or the front desk) gets the entry of a flow that is offered (the one
-   * a tool gets, the same file when it is both). When any flow is a skill, the A2A mode of the command line
-   * program is switched on (`cli.a2a: false` keeps it off); it needs the bun runtime.
-   * @param {Object} root - The tree of the flows.
-   * @param {Object} features - The features of the project file.
-   * @param {string} runtime - The runtime of the project.
-   */
-  initSkills({ root, features, runtime }) {
-    const KEYS = ['id', 'name', 'description', 'tags', 'examples', 'inputModes', 'outputModes', 'steps'];
-    const skills = [];
-    const texts = (value, what, flow) => {
-      if (value === undefined) return [];
-      if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
-        throw new Error(`The ${what} of the skill of flow '${flow.name}' must be a list of texts.`);
-      }
-      return value;
-    };
-
-    for (const flow of root.childs) {
-      const said = flow.definition?.skill;
-      if (said === undefined || said === null || said === false) continue;
-
-      let skill;
-      if (said === true) skill = {};
-      else if (typeof said === 'string') skill = { description: said };
-      else if (typeof said === 'object' && !Array.isArray(said)) skill = { ...said };
-      else {
-        warn(`flow '${flow.name}' has skill: ${JSON.stringify(said)}, which is not read. skill: is true, what the skill does, or a map of ${KEYS.join(', ')}.`);
-        continue;
-      }
-
-      const unknown = Object.keys(skill).filter(key => !KEYS.includes(key));
-      if (unknown.length) {
-        const near = unknown.map(key => closestName(key, KEYS)).filter(Boolean);
-        warn(`the skill of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; a skill has ${KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
-      }
-
-      if (skill.steps !== undefined && typeof skill.steps !== 'boolean') {
-        throw new Error(`The steps of the skill of flow '${flow.name}' is true or false (false: its task shows no step as it works), not ${JSON.stringify(skill.steps)}.`);
-      }
-
-      const id = skill.id === undefined ? flow.name : String(skill.id);
-      const same = skills.find(other => other.id === id);
-      if (same) throw new Error(`Flows '${same.flow}' and '${flow.name}' are both the skill '${id}'; give one of them another id (skill: id: ...).`);
-
-      flow.skill = {
-        flow: flow.name,
-        id,
-        // The entry of a flow that is offered: the one its tool has, when it is a tool too.
-        entryFile: flow.tool?.entryFile || `tool_${flow.codeKey}.js`,
-        module: flow.tool?.module || `Skill_${skills.length}`,
-        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
-        // Each step the flow starts is the status of its task (working), unless it says steps: false.
-        steps: skill.steps !== false,
-        // What the agent card says of it, as A2A names it.
-        card: {
-          id,
-          name: skill.name === undefined ? id : String(skill.name),
-          description: skill.description === undefined ? '' : String(skill.description),
-          tags: texts(skill.tags, 'tags', flow),
-          examples: texts(skill.examples, 'examples', flow),
-          inputModes: texts(skill.inputModes, 'inputModes', flow),
-          outputModes: texts(skill.outputModes, 'outputModes', flow),
-        },
-      };
-      skills.push(flow.skill);
-    }
-
-    // The front desk of the agent: the flow that says agent:.
-    const AGENT_KEYS = ['description', 'steps'];
-    let desk = null;
-    for (const flow of root.childs) {
-      const said = flow.definition?.agent;
-      if (said === undefined || said === null || said === false) continue;
-      let agent;
-      if (said === true) agent = {};
-      else if (typeof said === 'string') agent = { description: said };
-      else if (typeof said === 'object' && !Array.isArray(said)) agent = { ...said };
-      else {
-        warn(`flow '${flow.name}' has agent: ${JSON.stringify(said)}, which is not read. agent: is true, what the agent does, or a map of ${AGENT_KEYS.join(', ')}.`);
-        continue;
-      }
-      if (desk) throw new Error(`Flows '${desk.flow}' and '${flow.name}' both say agent:; an agent has one front desk (the flow every message that names no skill goes to).`);
-      const unknown = Object.keys(agent).filter(key => !AGENT_KEYS.includes(key));
-      if (unknown.length) {
-        const near = unknown.map(key => closestName(key, AGENT_KEYS)).filter(Boolean);
-        warn(`the agent: of flow '${flow.name}' has ${unknown.map(key => `'${key}'`).join(', ')}, which is not read; agent: has ${AGENT_KEYS.join(', ')}.${near.length ? ` Did you mean ${near.map(key => `'${key}'`).join(', ')}?` : ''}`);
-      }
-      if (agent.steps !== undefined && typeof agent.steps !== 'boolean') {
-        throw new Error(`The steps of the agent: of flow '${flow.name}' is true or false (false: its task shows no step as it works), not ${JSON.stringify(agent.steps)}.`);
-      }
-      desk = {
-        flow: flow.name,
-        // The entry of a flow that is offered: the one its tool or skill has, when it is one.
-        entryFile: flow.tool?.entryFile || flow.skill?.entryFile || `tool_${flow.codeKey}.js`,
-        module: flow.tool?.module || flow.skill?.module || 'Agent_0',
-        entry: flow.name === 'cli' || (flow.name === 'main' && !root.childs.some(other => other.name === 'cli')),
-        steps: agent.steps !== false,
-        description: agent.description === undefined ? undefined : String(agent.description),
-      };
-      flow.agentDesk = desk;
-    }
-
-    features.a2a_skills = skills;
-    features.a2a_agent = desk;
-    // The flows that show no step of their own (steps: false), also when the desk calls them.
-    features.a2a_quiet_flows = [...skills.filter(skill => !skill.steps).map(skill => skill.flow), ...(desk && !desk.steps ? [desk.flow] : [])];
-    // The entries the command line program imports: each offered flow once, a tool, a skill or
-    // the front desk.
-    const offered = [...(features.mcp_tools || []), ...(features.mcp_resources || []), ...(features.mcp_prompts || []), ...(features.mcp_completers || []), ...skills, ...(desk ? [desk] : [])];
-    features.offered_entries = offered.filter((one, index) => offered.findIndex(other => other.module === one.module) === index).map(one => ({ module: one.module, entryFile: one.entryFile }));
-    if (skills.length === 0 && !desk) return;
-    // Who the warnings below name: the skills, and the front desk.
-    const named = [...skills, ...(desk && !skills.some(skill => skill.flow === desk.flow) ? [desk] : [])];
-    const who = named.length === skills.length
-      ? `${skills.map(skill => `'${skill.flow}'`).join(', ')} ${skills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent`
-      : `${named.map(one => `'${one.flow}'`).join(', ')} ${named.length > 1 ? 'are flows' : 'is a flow'} of an A2A agent (skill:, agent:)`;
-
-    const cli = features.cli;
-    const a2a = cli?.a2a;
-    if (a2a === false || a2a?.enabled === false) return;
-    if (cli === false || cli?.enabled === false) {
-      warn(`${who}, and the project has no command line program (features: cli is off), which is the agent; nothing serves ${named.length > 1 ? 'them' : 'it'}.`);
-      return;
-    }
-    if (runtime !== 'bun') {
-      warn(`${who}, which needs the bun runtime; this project runs on ${runtime || 'node'}, so no agent is built.`);
-      // Not even when the project file switches it on: the agent is served by Bun.serve.
-      if (a2a !== null && typeof a2a === 'object') a2a.enabled = false;
-      return;
-    }
-    features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
-    features.cli.a2a = { ...(a2a !== null && typeof a2a === 'object' ? a2a : {}), enabled: true };
-  }
-
-  async findNodeFormTarget({ refNode, curNode }) {
-    if (!curNode) return;
-
-    const formName = refNode.definition.form;
-
-    const found = curNode.childs.find(w => w.name === formName && w.type === 'subworkflow');
-
-    if (found) return found;
-    else return await this.findNodeFormTarget({ refNode, curNode: curNode.parent });
   }
 
   async initAtomLibsAndDeps({ libs, packageDependencies }) {
@@ -2122,7 +455,7 @@ class Builder {
 
   async resolveType({ node }) {
 
-    const api = { ...this.#blockBuilderContext, node };
+    const api = { ...this.#frontend.blockBuilderContext, node };
 
     if (typeof node.resolve === 'function') await node.resolve(api);
 
@@ -2255,11 +588,11 @@ class Builder {
       if (name === 'main')
         return warn(`${created}. The main flow is not a call target: a step can call the other flows of the file, not main.`);
 
-      if (this.#workflow?.[name]?.enabled === false)
+      if (this.#frontend.workflow?.[name]?.enabled === false)
         return warn(`${created}. The flow '${name}' has enabled: false, so it is not built and cannot be called.`);
 
-      if (this.#srcFlowsNotRun.has(name))
-        return warn(`${created}. ${this.#srcFlowsNotRun.get(name)}`);
+      if (this.#frontend.srcFlowsNotRun.has(name))
+        return warn(`${created}. ${this.#frontend.srcFlowsNotRun.get(name)}`);
 
       const flows = root.childs.filter(w => w.type === 'subworkflow').map(w => w.name);
       const similar = closestName(name, flows);
@@ -2503,11 +836,6 @@ class Builder {
     return temp;
   }
 
-  replaceExpressionLegacy(value) {
-    // https://regex101.com/r/ZC9Wxb/1
-    const regex = /(?<outer>"\${(?<inner>[^{]*)}")/g;
-    return value.replaceAll(regex, "$2");
-  }
 
   async createProjectYaml() {
 
@@ -2523,29 +851,6 @@ class Builder {
     fs.writeFileSync(filePath, yaml.stringify(content), 'utf8');
   }
 
-  async createProjectMainYaml() {
-
-    const fileBase = `flow.main.yaml`;
-    const message = `Creating ${fileBase}`;
-
-    await this.setProgress({ message: message });
-
-    // const { content: main, ...content } = this.#atom.doc;
-
-    const templateContext = { content: yaml.stringify(this.#workflow) }
-
-    const templateDir = this.#context.templateDir;
-    const template = nunjucks.compile(
-      fs.readFileSync(path.resolve(templateDir, `${fileBase}.njk`), "utf8"),
-      this.#njEnv
-    );
-
-    const templateRender = await renderTemplate(template, templateContext, `${fileBase}.njk`);
-
-    const projectDir = this.#context.projectDir;
-    const filePath = path.resolve(projectDir, `${fileBase}`);
-    fs.writeFileSync(filePath, templateRender, 'utf8');
-  }
 
   /**
    * The step whose code cannot be read as JavaScript, when a reader of the generated code
@@ -2647,14 +952,13 @@ class Builder {
 
     console.log(chalk.blue(message));
 
-    await this._cache_set(this.#buildKey, { status: "IN_PROGRESS", message });
   }
 
   async build() {
     if (this.#bpmnMode && !this.#fileMode) return await this.createNetwork();
 
     try {
-      const network = this.#bpmnMode ? await fnetBpmnFromFlow({ root: this.#root }) : undefined;
+      const network = this.#bpmnMode ? await this.#frontend.generateBpmn() : undefined;
 
       if (this.#fileMode) {
 
@@ -2700,7 +1004,7 @@ class Builder {
             }
 
             // Generate and write individual BPMN files for each flow
-            const perFlowBpmns = await generateBpmnModelsPerFlow({ root: this.#root });
+            const perFlowBpmns = await this.#frontend.generateBpmn({ perFlow: true });
             for (const flowBpmn of perFlowBpmns) {
               const flowFileName = `${flowBpmn.flowName}.bpmn`;
               const flowFilePath = path.resolve(bpmnSubDir, flowFileName);
@@ -2713,7 +1017,6 @@ class Builder {
         await this.createEngine({ root: this.#root });
         await this.createNodeTree({ root: this.#root });
         await this.createProjectYaml();
-        // await this.createProjectMainYaml();
 
         await createProjectReadme(this.#apiContext);
         await fillProjectResources({
@@ -2721,8 +1024,8 @@ class Builder {
           projectDir: this.#context.projectDir,
           texts: {
             // The flows that are built, as they are written, and those a step calls from src/.
-            flows: () => yaml.stringify(this.#flowsAsWritten),
-            bpmn: async () => (network || await fnetBpmnFromFlow({ root: this.#root })).diagramXML,
+            flows: () => yaml.stringify(this.#frontend.flowsAsWritten),
+            bpmn: async () => (network || await this.#frontend.generateBpmn()).diagramXML,
           },
         });
         await createTsConfig(this.#apiContext);
@@ -2764,24 +1067,14 @@ class Builder {
         }
       }
 
-      await this._cache_set(this.#buildKey, { status: "COMPLETED", data: { network } });
     }
     catch (error) {
-      await this._cache_set(this.#buildKey, { status: "FAILED", message: error.message || error });
       throw error;
     }
   }
 
   async createNetwork() {
-    try {
-      const network = await fnetBpmnFromFlow({ root: this.#root });
-
-      await this._cache_set(this.#buildKey, { status: "COMPLETED", data: { ...network } });
-    }
-    catch (error) {
-      await this._cache_set(this.#buildKey, { status: "FAILED", message: error.message || error });
-      throw error;
-    }
+    return await this.#frontend.generateBpmn();
   }
 }
 export default Builder;
