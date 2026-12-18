@@ -1,0 +1,12 @@
+defs:
+  base: &b
+    k: plain
+    e::m: v.m
+main:
+  steps:
+    - a:
+        assign:
+          - o:
+              e::k: 9 * 9
+              <<: *b
+              z: 0

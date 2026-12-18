@@ -1,0 +1,6 @@
+main:
+  steps:
+    - a:
+        assign:
+          - o: { e::a: v.a, $expr: v, path: x, e::b: v.b }
+          - p: { $expr: raw-e, source: "process.exit(1)" }

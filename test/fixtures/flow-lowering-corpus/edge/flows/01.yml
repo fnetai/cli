@@ -1,0 +1,5 @@
+main:
+  steps:
+    - a:
+        assign:
+          - o: { a: 1, e::b: v.x, c: 2, e::d: v.y, f: 3, e::g: v.z, h: 4 }

@@ -1,0 +1,12 @@
+defs:
+  base: &b
+    e::k: 1 + 1
+    p: 1
+main:
+  steps:
+    - a:
+        assign:
+          - o:
+              <<: *b
+              e::k: 2 + 2
+              q: 3

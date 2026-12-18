@@ -1,0 +1,7 @@
+main:
+  steps:
+    - a:
+        assign:
+          - o:
+              - { x: 1, e::y: v.y, z: [ { e::p: 1, q: 2, e::r: 3 } ] }
+              - [ { e::only: v.o } ]

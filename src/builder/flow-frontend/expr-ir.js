@@ -58,9 +58,12 @@ export function parseExprIR(value) {
       if (exp && exp.processor === 'e') {
         const raw = map[key];
         // Match historical transformValue semantics: `value[exp.statement] = ...; delete value[key]`.
-        // If `exp.statement` already exists, this overwrites it in place; otherwise it appends at the end.
-        map[exp.statement] = { $expr: 'raw-e', source: String(raw) };
-        rawEKeys.add(exp.statement);
+        // Drop `e::__proto__`: assigning a string to `__proto__` on a plain object is a no-op in
+        // base, and flow expressions must never set an object's prototype at runtime.
+        if (exp.statement !== '__proto__') {
+          map[exp.statement] = { $expr: 'raw-e', source: String(raw) };
+          rawEKeys.add(exp.statement);
+        }
         delete map[key];
       } else if (!rawEKeys.has(key)) {
         map[key] = parseExprIR(map[key]);

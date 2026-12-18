@@ -187,6 +187,11 @@ describe('Phase 8a.2: ExprIR parsing, marker substitution & Bun lowering', () =>
     });
     expect(emitJsExpr(protoIr)).toBe('{"keep":1,"__proto__":{"polluted":true}}');
 
+    // e::__proto__ is dropped (matches base no-op; prevents runtime prototype mutation from flow data)
+    const eProto = parseExprIR({ a: 1, 'e::__proto__': '{ polluted: true }', b: 2 });
+    expect(eProto).toEqual({ a: 1, b: 2 });
+    expect(emitJsExpr(eProto)).toBe('{"a":1,"b":2}');
+
     const escaped = parseExprIR({ $expr: 'user-value', count: 'v::n' });
     expect(escaped).toEqual({
       $expr: 'object',

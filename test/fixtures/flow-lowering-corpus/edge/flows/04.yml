@@ -1,0 +1,5 @@
+main:
+  steps:
+    - a:
+        assign:
+          - o: { a: 1, e::__proto__: "{ polluted: true }", b: 2 }

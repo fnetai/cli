@@ -228,5 +228,82 @@
       "B_4_0_return.js"
     ],
     "hasCliIndex": true
+  },
+  "e01": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e02": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_1_0_assign.js"
+    ]
+  },
+  "e03": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_1_0_assign.js"
+    ]
+  },
+  "e04": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e05": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e06": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e07": {
+    "status": 1,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e08": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e09": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e10": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e11": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_call.js"
+    ]
   }
 }

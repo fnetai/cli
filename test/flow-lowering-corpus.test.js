@@ -66,8 +66,8 @@ afterAll(() => {
   }
 });
 
-describe('Phase 8a.2: 32-case lowering regression corpus (byte-parity with main + documented fixes)', () => {
-  test('all 30 lowering flows, keyorder, and completer match committed expected JS outputs byte-for-byte', () => {
+describe('Phase 8a.2: 43-case lowering regression corpus (byte-parity with main + documented fixes)', () => {
+  test('all 30 lowering flows, 11 edge probes, keyorder, and completer match committed expected JS outputs byte-for-byte', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(EXPECTED_DIR, 'manifest.json'), 'utf8'));
 
     for (let i = 1; i <= 30; i++) {
@@ -81,6 +81,23 @@ describe('Phase 8a.2: 32-case lowering regression corpus (byte-parity with main 
         expect(actual.blocks[rel]).toBe(expectedContent);
       }
     }
+
+    for (let i = 1; i <= 11; i++) {
+      const tag = `e${String(i).padStart(2, '0')}`;
+      const expected = manifest[tag];
+      const actual = buildCase(path.join(CORPUS_DIR, 'edge'), tag);
+      expect(actual.status).toBe(expected.status);
+      expect(Object.keys(actual.blocks).sort()).toEqual(expected.files);
+      for (const rel of expected.files) {
+        const expectedContent = fs.readFileSync(path.join(EXPECTED_DIR, tag, rel), 'utf8');
+        expect(actual.blocks[rel]).toBe(expectedContent);
+      }
+    }
+
+    // Explicit e04 guard: e::__proto__ is dropped identically to base (never sets runtime prototype)
+    const e04 = fs.readFileSync(path.join(EXPECTED_DIR, 'e04', 'B_0_0_assign.js'), 'utf8');
+    expect(e04).toContain('flow.set("o", { a: 1, b: 2 })');
+    expect(e04).not.toContain('__proto__');
 
     for (const name of ['keyorder', 'completer']) {
       const expected = manifest[name];
