@@ -1,0 +1,25 @@
+{# Webhook configuration struct and HMAC-SHA256 signature verifier; included by cli/modes/webhook/index.rs.njk when rust.webhookEnabled #}
+
+struct WebhookConfig {
+    path: String,
+    secret: Option<String>,
+    signature_header: String,
+    allow_headers: String,
+}
+
+fn verify_webhook_signature(secret: &str, body: &[u8], provided: &str) -> bool {
+    use hmac::Mac;
+    let Some(hex_part) = provided.strip_prefix("sha256=") else {
+        return false;
+    };
+    if hex_part.len() != 64 || !hex_part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return false;
+    }
+    let Ok(provided_bytes) = hex::decode(hex_part) else {
+        return false;
+    };
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes())
+        .expect("HMAC accepts keys of any size");
+    mac.update(body);
+    mac.verify_slice(&provided_bytes).is_ok()
+}

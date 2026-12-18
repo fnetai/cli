@@ -1,0 +1,79 @@
+{# HTTP mode request handler; included by cli/modes/http/index.rs.njk when rust.httpEnabled #}
+
+async fn handle_http_request(
+    req: hyper::Request<hyper::body::Incoming>,
+) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible> {
+    use http_body_util::BodyExt;
+
+    if req.version() == hyper::Version::HTTP_11 && !req.headers().contains_key(hyper::header::HOST) {
+        return Ok(bad_request_response());
+    }
+
+    if req.method() == hyper::Method::OPTIONS {
+        return Ok(cors_response(hyper::StatusCode::OK, "Content-Type", None, String::new()));
+    }
+    if req.method() != hyper::Method::POST {
+        return Ok(cors_response(
+            hyper::StatusCode::METHOD_NOT_ALLOWED,
+            "Content-Type",
+            Some("application/json"),
+            r#"{"error":"Method not allowed"}"#.to_string(),
+        ));
+    }
+    let req_url = req.uri().to_string();
+    if req_url != HTTP_PATH {
+        return Ok(cors_response(
+            hyper::StatusCode::NOT_FOUND,
+            "Content-Type",
+            Some("application/json"),
+            r#"{"error":"Not found"}"#.to_string(),
+        ));
+    }
+
+    let body_bytes = match req.into_body().collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(e) => {
+            return Ok(cors_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                "Content-Type",
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            ));
+        }
+    };
+    let body_str = String::from_utf8_lossy(&body_bytes);
+    let parsed: Value = match serde_json::from_str(body_str.as_ref()) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(cors_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                "Content-Type",
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            ));
+        }
+    };
+
+    match invoke_server_core(parsed).await {
+        Ok(result) => match serde_json::to_string(&result) {
+            Ok(json_body) => Ok(cors_response(
+                hyper::StatusCode::OK,
+                "Content-Type",
+                Some("application/json"),
+                json_body,
+            )),
+            Err(e) => Ok(cors_response(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                "Content-Type",
+                Some("application/json"),
+                serde_json::json!({ "error": e.to_string() }).to_string(),
+            )),
+        },
+        Err(msg) => Ok(cors_response(
+            hyper::StatusCode::INTERNAL_SERVER_ERROR,
+            "Content-Type",
+            Some("application/json"),
+            serde_json::json!({ "error": msg }).to_string(),
+        )),
+    }
+}

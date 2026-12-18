@@ -1,0 +1,28 @@
+{# Shared HTTP/webhook response builders (400 bad request and CORS); included by cli.rs.njk when rust.httpServerEnabled #}
+
+fn bad_request_response() -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
+    hyper::Response::builder()
+        .status(hyper::StatusCode::BAD_REQUEST)
+        .header(hyper::header::CONNECTION, "close")
+        .body(http_body_util::Full::new(hyper::body::Bytes::new()))
+        .expect("valid HTTP response")
+}
+
+fn cors_response(
+    status: hyper::StatusCode,
+    allow_headers: &str,
+    content_type: Option<&'static str>,
+    body: String,
+) -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
+    let mut builder = hyper::Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        .header("Access-Control-Allow-Headers", allow_headers);
+    if let Some(ct) = content_type {
+        builder = builder.header("Content-Type", ct);
+    }
+    builder
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(body)))
+        .expect("valid HTTP response")
+}

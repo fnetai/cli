@@ -1,0 +1,61 @@
+{# Webhook mode TCP server accept loop; included by cli/modes/webhook/index.rs.njk when rust.webhookEnabled #}
+
+async fn run_webhook_server(host: Option<&str>, port: u16, cfg: WebhookConfig) {
+    if hyper::header::HeaderValue::from_str(&cfg.allow_headers).is_err() {
+        write_server_stderr_line(&format!(
+            "Error: Invalid value for --webhook-signature-header: {}",
+            cfg.signature_header
+        ));
+        std::process::exit(1);
+    }
+
+    let listener = match bind_http_listener(host, port).await {
+        Ok(l) => l,
+        Err(e) => {
+            let bind_label = host.unwrap_or("*");
+            write_server_stderr_line(&format!("Error: Failed to bind webhook server on {bind_label}:{port}: {e}"));
+            std::process::exit(1);
+        }
+    };
+    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    write_server_log_line(&format!("Webhook server started on port {bound_port}"));
+    write_server_log_line(&format!("Webhook endpoint: {}", cfg.path));
+    if cfg.secret.is_some() {
+        write_server_log_line(&format!(
+            "Signature verification: enabled (header: {})",
+            cfg.signature_header
+        ));
+    } else {
+        write_server_log_line("Signature verification: disabled (no secret provided)");
+    }
+    if host.is_none() {
+        write_server_stderr_line("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+    }
+
+    let cfg = std::sync::Arc::new(cfg);
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let cfg = std::sync::Arc::clone(&cfg);
+                tokio::spawn(async move {
+                    let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new(stream));
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .keep_alive(true)
+                        .max_buf_size(16 * 1024)
+                        .timer(hyper_util::rt::TokioTimer::new())
+                        .header_read_timeout(std::time::Duration::from_secs(12))
+                        .serve_connection(
+                            io,
+                            hyper::service::service_fn(move |req| {
+                                handle_webhook_request(req, std::sync::Arc::clone(&cfg))
+                            }),
+                        )
+                        .await;
+                });
+            }
+            Err(e) => {
+                write_server_stderr_line(&format!("Error accepting webhook connection: {e}"));
+            }
+        }
+    }
+}
