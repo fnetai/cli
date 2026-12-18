@@ -1,0 +1,7 @@
+{# ProcessCoordinator impl methods split cleanly at method boundaries. #}
+
+impl ProcessCoordinator {
+{%- include "./lifecycle.rs.njk" %}
+{%- include "./termination.rs.njk" %}
+{%- include "./signals.rs.njk" %}
+}

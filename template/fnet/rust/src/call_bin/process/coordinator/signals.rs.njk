@@ -1,0 +1,282 @@
+{# ProcessCoordinator shutdown signaling: kill_all_tracked_groups_now, re_raise_and_exit, on_parent_signal. #}
+
+    fn kill_all_tracked_groups_now(&self) {
+        let now = Instant::now();
+        let lingering_list: Vec<Arc<LingeringGroup>> = self
+            .lingering
+            .lock()
+            .map(|mut m| m.drain().map(|(_, v)| v).collect())
+            .unwrap_or_default();
+        let active_list: Vec<Arc<ActiveChildEntry>> = self
+            .active_children
+            .lock()
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default();
+        let recent_list: Vec<RecentExitedTree> = self
+            .recently_exited
+            .lock()
+            .map(|mut m| {
+                m.drain()
+                    .filter_map(|(_, v)| if v.expires_at > now { Some(v) } else { None })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for g in &lingering_list {
+            g.cancelled.store(true, Ordering::SeqCst);
+        }
+
+        #[cfg(windows)]
+        {
+            let mut seen = HashSet::new();
+            for g in lingering_list {
+                if seen.insert(g.pid) {
+                    let _ = std::process::Command::new("taskkill")
+                        .args(["/PID", &g.pid.to_string(), "/T", "/F"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
+            for e in active_list {
+                if e.pid > 0 && seen.insert(e.pid) {
+                    let _ = std::process::Command::new("taskkill")
+                        .args(["/PID", &e.pid.to_string(), "/T", "/F"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
+            let _ = recent_list;
+            return;
+        }
+
+        #[cfg(unix)]
+        {
+            let from_signal = self.is_shutting_down();
+            let needs_snap = lingering_list.iter().any(|g| !g.isolated)
+                || active_list.iter().any(|e| !e.isolated)
+                || !recent_list.is_empty();
+            let (sync_snap, sync_reason) = if needs_snap {
+                snapshot_processes_sync()
+            } else {
+                (None, None)
+            };
+            let self_pid = std::process::id();
+            let mut seen = HashSet::new();
+
+            for g in lingering_list {
+                if !seen.insert(g.pid) {
+                    continue;
+                }
+                if g.isolated {
+                    if is_group_alive(g.pid, g.is_root_exited()) {
+                        signal_process_group(g.pid, SIG_KILL, g.is_root_exited());
+                    }
+                } else if let Some(ref snap) = sync_snap {
+                    let mut tracked = g
+                        .tracked_pids
+                        .lock()
+                        .map(|m| m.clone())
+                        .unwrap_or_default();
+                    let root_start = g.root_start_id.lock().ok().and_then(|s| s.clone());
+                    let rec = reconcile_tracked_tree(
+                        &mut tracked,
+                        snap,
+                        ReconcileOpts {
+                            root_pid: g.pid,
+                            root_exited: g.is_root_exited(),
+                            root_start_id: root_start,
+                            adopt_init_orphans_in_pgid: g.from_parent_signal || from_signal,
+                            pre_spawn_pgid_baseline: g.pre_spawn_pgid_baseline.as_deref(),
+                            step_spawn_epoch_sec: g.step_spawn_epoch_sec,
+                            step_spawn_start_tick: g.step_spawn_start_tick,
+                            self_pid,
+                            self_pgid_override: None,
+                        },
+                    );
+                    signal_pid_list(&rec.verified_pids, SIG_KILL);
+                } else {
+                    warn_walk_unavailable(
+                        &g.step_label,
+                        sync_reason.as_deref().unwrap_or("snapshot unavailable"),
+                        &g.warned_walk_unavailable,
+                    );
+                    if !g.is_root_exited() && is_pid_alive(g.pid) {
+                        signal_pid_list(&[g.pid], SIG_KILL);
+                    }
+                }
+            }
+
+            for e in active_list {
+                if e.pid == 0 || !seen.insert(e.pid) {
+                    continue;
+                }
+                if e.isolated {
+                    if is_group_alive(e.pid, e.is_root_exited()) {
+                        signal_process_group(e.pid, SIG_KILL, e.is_root_exited());
+                    }
+                } else if let Some(ref snap) = sync_snap {
+                    let mut tracked = e.snapshot_tracked();
+                    let rec = reconcile_tracked_tree(
+                        &mut tracked,
+                        snap,
+                        ReconcileOpts {
+                            root_pid: e.pid,
+                            root_exited: e.is_root_exited(),
+                            root_start_id: e.get_root_start_id(),
+                            adopt_init_orphans_in_pgid: from_signal,
+                            pre_spawn_pgid_baseline: e.pre_spawn_pgid_baseline.as_deref(),
+                            step_spawn_epoch_sec: e.step_spawn_epoch_sec,
+                            step_spawn_start_tick: e.step_spawn_start_tick,
+                            self_pid,
+                            self_pgid_override: None,
+                        },
+                    );
+                    signal_pid_list(&rec.verified_pids, SIG_KILL);
+                } else {
+                    warn_walk_unavailable(
+                        &e.step_label,
+                        sync_reason.as_deref().unwrap_or("snapshot unavailable"),
+                        &e.warned_walk_unavailable,
+                    );
+                    if !e.is_root_exited() && is_pid_alive(e.pid) {
+                        signal_pid_list(&[e.pid], SIG_KILL);
+                    }
+                }
+            }
+
+            for r in recent_list {
+                if r.pid == 0 || !seen.insert(r.pid) {
+                    continue;
+                }
+                if let Some(ref snap) = sync_snap {
+                    let mut tracked = r.tracked_pids;
+                    let rec = reconcile_tracked_tree(
+                        &mut tracked,
+                        snap,
+                        ReconcileOpts {
+                            root_pid: r.pid,
+                            root_exited: true,
+                            root_start_id: r.root_start_id,
+                            adopt_init_orphans_in_pgid: true,
+                            pre_spawn_pgid_baseline: r.pre_spawn_pgid_baseline.as_deref(),
+                            step_spawn_epoch_sec: r.step_spawn_epoch_sec,
+                            step_spawn_start_tick: r.step_spawn_start_tick,
+                            self_pid,
+                            self_pgid_override: None,
+                        },
+                    );
+                    signal_pid_list(&rec.verified_pids, SIG_KILL);
+                }
+            }
+        }
+    }
+
+    fn re_raise_and_exit(sig: i32) -> ! {
+        #[cfg(unix)]
+        {
+            unsafe {
+                signal(sig, 0); // SIG_DFL
+                raise(sig);
+            }
+            std::process::exit(128 + sig);
+        }
+        #[cfg(not(unix))]
+        {
+            std::process::exit(if sig == 2 { 130 } else { 143 });
+        }
+    }
+
+    fn on_parent_signal(self: &Arc<Self>, sig: i32) {
+        let prev = self.shutdown_signal.compare_exchange(
+            0,
+            sig,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+        if prev.is_err() {
+            // Second signal: skip 5s grace, SIGKILL all verified trees immediately, re-raise.
+            self.kill_all_tracked_groups_now();
+            Self::re_raise_and_exit(sig);
+        }
+
+        let now = Instant::now();
+        let active_list: Vec<Arc<ActiveChildEntry>> = self
+            .active_children
+            .lock()
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default();
+        let recent_list: Vec<RecentExitedTree> = self
+            .recently_exited
+            .lock()
+            .map(|mut m| {
+                m.drain()
+                    .filter_map(|(_, v)| if v.expires_at > now { Some(v) } else { None })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let has_lingering = self
+            .lingering
+            .lock()
+            .map(|m| !m.is_empty())
+            .unwrap_or(false);
+
+        if active_list.is_empty() && recent_list.is_empty() && !has_lingering {
+            Self::re_raise_and_exit(sig);
+        }
+
+        for entry in &active_list {
+            entry.cancel_by_signal();
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                self.begin_termination(
+                    entry.pid,
+                    entry.isolated,
+                    entry.step_label.clone(),
+                    true,
+                    Some(Arc::clone(entry)),
+                    entry.snapshot_tracked(),
+                    entry.get_root_start_id(),
+                    entry.pre_spawn_pgid_baseline.clone(),
+                    entry.step_spawn_epoch_sec,
+                    entry.step_spawn_start_tick,
+                    entry.warned_walk_unavailable.load(Ordering::SeqCst),
+                );
+            }
+        }
+
+        for r in recent_list {
+            self.begin_termination(
+                r.pid,
+                false,
+                r.step_label,
+                true,
+                None,
+                r.tracked_pids,
+                r.root_start_id,
+                r.pre_spawn_pgid_baseline,
+                r.step_spawn_epoch_sec,
+                r.step_spawn_start_tick,
+                r.warned_walk_unavailable,
+            );
+        }
+
+        let coord = Arc::clone(self);
+        tokio::spawn(async move {
+            let deadline = Instant::now() + Duration::from_millis(KILL_GRACE_MS);
+            loop {
+                let any_lingering = coord
+                    .lingering
+                    .lock()
+                    .map(|m| m.values().any(|g| !g.done.load(Ordering::SeqCst)))
+                    .unwrap_or(false);
+                if !any_lingering || Instant::now() >= deadline {
+                    coord.kill_all_tracked_groups_now();
+                    Self::re_raise_and_exit(sig);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+    }

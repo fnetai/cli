@@ -1,0 +1,278 @@
+{#- CallBinOpts, BinaryRecord, fbin registry lookup, binary resolution, and command builder. -#}
+pub struct CallBinOpts {
+    pub name: String,
+    pub step: String,
+    pub has_args: bool,
+    pub args: Option<Value>,
+    pub timeout: Option<Value>,
+    pub max_bytes: Option<Value>,
+    pub env: Option<Value>,
+    pub cwd: Option<Value>,
+    pub cancel: Option<crate::core::flow_engine::CancelToken>,
+}
+
+struct BinaryRecord {
+    path: String,
+    runtime: Option<String>,
+    python: Option<String>,
+    source: Option<String>,
+    project_dir: Option<String>,
+}
+
+fn read_fbin_registry() -> Result<Map<String, Value>, crate::core::flow_engine::FlowStepError> {
+    let home = get_home_dir().ok_or_else(|| {
+        crate::core::flow_engine::FlowStepError::new(
+            "Unable to determine home directory for fbin registry",
+        )
+        .with_name("BinaryNotCallable")
+    })?;
+    let file = home.join(".fnet").join("metadata").join("binaries.json");
+    if !file.exists() {
+        return Ok(Map::new());
+    }
+    let read_once = || -> Result<Map<String, Value>, String> {
+        let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let obj = parsed
+            .as_object()
+            .ok_or_else(|| "not a JSON object".to_string())?;
+        Ok(obj
+            .get("binaries")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default())
+    };
+    match read_once() {
+        Ok(b) => Ok(b),
+        Err(first_err) => read_once().map_err(|_| {
+            crate::core::flow_engine::FlowStepError::new(format!(
+                "fbin registry at {} could not be read ({first_err})",
+                file.display()
+            ))
+            .with_name("BinaryNotCallable")
+        }),
+    }
+}
+
+fn lookup_binary_record<'a>(binaries: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+    if let Some(rec) = binaries.get(name) {
+        return Some(rec);
+    }
+    #[cfg(windows)]
+    {
+        if let Some(rec) = binaries.get(&format!("{name}.exe")) {
+            return Some(rec);
+        }
+        if let Some(rec) = binaries.get(&format!("{name}.cmd")) {
+            return Some(rec);
+        }
+    }
+    None
+}
+
+fn resolve_callable_binary(
+    name: &str,
+) -> Result<BinaryRecord, crate::core::flow_engine::FlowStepError> {
+    let binaries = read_fbin_registry()?;
+    let Some(record) = lookup_binary_record(&binaries, name).and_then(|v| v.as_object()) else {
+        return Err(
+            crate::core::flow_engine::FlowStepError::new(format!(
+                "bin:{name} is not installed with fbin"
+            ))
+            .with_name("BinaryNotCallable"),
+        );
+    };
+
+    let has_call_1 = record
+        .get("protocols")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().any(|p| p.as_str() == Some("call/1")))
+        .unwrap_or(false);
+    if !has_call_1 {
+        return Err(crate::core::flow_engine::FlowStepError::new(format!(
+            "bin:{name} was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall"
+        ))
+        .with_name("BinaryNotCallable"));
+    }
+
+    let Some(bin_path) = record
+        .get("path")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(crate::core::flow_engine::FlowStepError::new(format!(
+            "bin:{name} has no installed path in fbin registry (missing); reinstall it with fbin"
+        ))
+        .with_name("BinaryNotCallable"));
+    };
+
+    let meta = std::fs::metadata(bin_path).map_err(|_| {
+        crate::core::flow_engine::FlowStepError::new(format!(
+            "bin:{name} is missing at {bin_path}; reinstall it with fbin"
+        ))
+        .with_name("BinaryNotCallable")
+    })?;
+    if !meta.is_file() {
+        return Err(crate::core::flow_engine::FlowStepError::new(format!(
+            "bin:{name} at {bin_path} is not a file (missing); reinstall it with fbin"
+        ))
+        .with_name("BinaryNotCallable"));
+    }
+
+    // Strict integrity check: only boolean `isSymlink === true` may skip sha256 verification.
+    let is_symlink = match record.get("isSymlink") {
+        Some(Value::Bool(true)) => true,
+        None | Some(Value::Bool(false)) => false,
+        Some(_) => {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "bin:{name} has invalid isSymlink value in fbin registry; reinstall it with fbin"
+            ))
+            .with_name("BinaryNotCallable"));
+        }
+    };
+
+    if !is_symlink {
+        let Some(expected_sha) = record
+            .get("sha256")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        else {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "bin:{name} is missing sha256 in fbin registry; reinstall it with fbin"
+            ))
+            .with_name("BinaryNotCallable"));
+        };
+
+        let actual = cached_file_sha256(bin_path, &meta).map_err(|e| {
+            crate::core::flow_engine::FlowStepError::new(format!(
+                "bin:{name} at {bin_path} could not be read ({e}); reinstall it with fbin"
+            ))
+            .with_name("BinaryNotCallable")
+        })?;
+        if actual != expected_sha {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "bin:{name} at {bin_path} has changed since it was installed (sha256 mismatch); reinstall it with fbin"
+            ))
+            .with_name("BinaryNotCallable"));
+        }
+    }
+
+    let get_opt_str = |key: &str| -> Option<String> {
+        record
+            .get(key)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+    };
+
+    Ok(BinaryRecord {
+        path: bin_path.to_string(),
+        runtime: get_opt_str("runtime"),
+        python: get_opt_str("python"),
+        source: get_opt_str("source"),
+        project_dir: get_opt_str("projectDir"),
+    })
+}
+
+fn build_call_command(
+    name: &str,
+    record: &BinaryRecord,
+    merged_env: &HashMap<String, String>,
+    cwd: Option<&str>,
+) -> Result<Command, crate::core::flow_engine::FlowStepError> {
+    #[allow(unused_mut)]
+    let mut final_env = merged_env.clone();
+
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut chosen: Option<Command> = None;
+        // F6: Avoid cmd.exe for Python records (cmd.exe expands %VAR% even inside quotes,
+        // and % is legal in Windows user names): spawn the recorded Python executable directly.
+        if record.runtime.as_deref() == Some("python") {
+            if let Some(ref py_exe) = record.python {
+                let ws_src: Option<PathBuf> = if let Some(ref src) = record.source {
+                    Path::new(src)
+                        .parent()
+                        .and_then(|p| p.parent())
+                        .map(|p| p.join("src"))
+                } else {
+                    record
+                        .project_dir
+                        .as_ref()
+                        .map(|pd| Path::new(pd).join(".workspace").join("src"))
+                };
+                if let Some(ref ws_src_dir) = ws_src {
+                    let cli_index = ws_src_dir.join("cli").join("index.py");
+                    if cli_index.exists() {
+                        if !Path::new(py_exe).exists() {
+                            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                                "bin:{name} Python environment not found at {py_exe}; run `fnode build`"
+                            ))
+                            .with_name("BinaryCallError")
+                            .with_code(serde_json::json!(126)));
+                        }
+                        final_env.insert(
+                            "PYTHONPATH".to_string(),
+                            ws_src_dir.to_string_lossy().to_string(),
+                        );
+                        let mut c = Command::new(py_exe);
+                        c.arg(&cli_index).args(["--cli-mode", "call"]);
+                        chosen = Some(c);
+                    }
+                }
+            }
+        }
+
+        if let Some(c) = chosen {
+            c
+        } else {
+            let bin_path = &record.path;
+            let lower = bin_path.to_ascii_lowercase();
+            if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+                if bin_path.contains('%') {
+                    return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                        "bin:{name} at {bin_path} cannot be invoked safely through cmd.exe because its path contains '%' (cmd.exe expands %VAR% even inside quotes); reinstall it under a path without '%'"
+                    ))
+                    .with_name("BinaryNotCallable"));
+                }
+                let cmd_exe =
+                    std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
+                let quoted = format!("\"{}\"", bin_path.replace('"', "\"\""));
+                let mut c = Command::new(cmd_exe);
+                c.args(["/d", "/s", "/c"]);
+                c.raw_arg(format!("\"{quoted} --cli-mode call\""));
+                c
+            } else {
+                let mut c = Command::new(bin_path);
+                c.args(["--cli-mode", "call"]);
+                c
+            }
+        }
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let _ = name;
+        let mut c = Command::new(&record.path);
+        c.args(["--cli-mode", "call"]);
+        c.process_group(0);
+        c
+    };
+
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_clear()
+        .envs(&final_env);
+
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    Ok(cmd)
+}

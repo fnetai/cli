@@ -1,0 +1,69 @@
+{#- Hardware-accelerated SHA-256 file cache (gated on rust.flowNeedsCallBin). -#}
+// ============================================================================
+// Hardware-accelerated SHA-256 via `sha2` crate (gated on `call: bin:` only)
+// ============================================================================
+
+fn sha256_cache() -> &'static Mutex<HashMap<String, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn file_stat_cache_key(file_path: &str, meta: &std::fs::Metadata) -> String {
+    let size = meta.len();
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        format!(
+            "{file_path}\0{size}\0{mtime_ns}\0{}\0{}:{}",
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec()
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        format!("{file_path}\0{size}\0{mtime_ns}")
+    }
+}
+
+fn cached_file_sha256(file_path: &str, meta: &std::fs::Metadata) -> Result<String, std::io::Error> {
+    let key = file_stat_cache_key(file_path, meta);
+    if let Ok(cache) = sha256_cache().lock() {
+        if let Some(hit) = cache.get(&key) {
+            return Ok(hit.clone());
+        }
+    }
+
+    use {% if rust.webhookEnabled %}sha2_callbin{% else %}sha2{% endif %}::{Digest, Sha256};
+    use std::fmt::Write as _;
+    use std::io::Read;
+    let mut file = std::fs::File::open(file_path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let raw = hasher.finalize();
+    let mut digest = String::with_capacity(64);
+    for b in raw {
+        let _ = write!(&mut digest, "{b:02x}");
+    }
+
+    if let Ok(mut cache) = sha256_cache().lock() {
+        if cache.len() >= SHA256_CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert(key, digest.clone());
+    }
+    Ok(digest)
+}

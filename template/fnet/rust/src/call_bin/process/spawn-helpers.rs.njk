@@ -1,0 +1,65 @@
+{# Pre-spawn PGID baseline, epoch timestamp, child reaper, and exit signal formatting. #}
+
+#[cfg(unix)]
+async fn capture_pre_spawn_pgid_baseline(isolated: bool) -> Option<Arc<HashMap<u32, String>>> {
+    if isolated || !has_controlling_tty() {
+        return None;
+    }
+    let (snap_opt, _) = snapshot_processes_async_uncached().await;
+    let snap = snap_opt?;
+    let self_pid = std::process::id();
+    let self_pgid = snap.by_pid.get(&self_pid).map(|i| i.pgid)?;
+    if self_pgid <= 1 {
+        return None;
+    }
+    let mut baseline = HashMap::new();
+    for info in snap.by_pid.values() {
+        if info.pgid == self_pgid && !info.zombie {
+            baseline.insert(info.pid, info.start_id.clone());
+        }
+    }
+    Some(Arc::new(baseline))
+}
+
+#[cfg(not(unix))]
+async fn capture_pre_spawn_pgid_baseline(_isolated: bool) -> Option<Arc<HashMap<u32, String>>> {
+    None
+}
+
+fn current_epoch_sec() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn spawn_reaper(mut child: tokio::process::Child, entry: Arc<ActiveChildEntry>) {
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+        entry.mark_root_exited();
+    });
+}
+
+fn exit_signal_name(status: &std::process::ExitStatus) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal().map(|sig| match sig {
+            1 => "SIGHUP".to_string(),
+            2 => "SIGINT".to_string(),
+            3 => "SIGQUIT".to_string(),
+            6 => "SIGABRT".to_string(),
+            9 => "SIGKILL".to_string(),
+            11 => "SIGSEGV".to_string(),
+            13 => "SIGPIPE".to_string(),
+            14 => "SIGALRM".to_string(),
+            15 => "SIGTERM".to_string(),
+            other => format!("SIG{other}"),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}

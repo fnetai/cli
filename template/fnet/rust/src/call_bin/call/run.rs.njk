@@ -1,0 +1,520 @@
+{# Main call_bin async runner (#317 call/1 protocol; kept intact as a single cohesive function). #}
+
+pub async fn call_bin(
+    opts: CallBinOpts,
+) -> Result<Value, crate::core::flow_engine::FlowStepError> {
+    let name = &opts.name;
+    let step_label = if opts.step.is_empty() {
+        format!("bin:{name}")
+    } else {
+        opts.step.clone()
+    };
+
+    // 1. Validate inputs before touching registry or spawning.
+    let payload_obj = if !opts.has_args {
+        Value::Object(Map::new())
+    } else {
+        let Some(args) = opts.args else {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "call: bin:{name} requires an object for args (got undefined)"
+            ))
+            .with_name("InputError"));
+        };
+        if !args.is_object() {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "call: bin:{name} requires an object for args (got {})",
+                value_type_name(&args)
+            ))
+            .with_name("InputError"));
+        }
+        args
+    };
+
+    let mut input_bytes = serde_json::to_vec(&payload_obj).map_err(|e| {
+        crate::core::flow_engine::FlowStepError::new(format!(
+            "call: bin:{name} args could not be serialized to JSON: {e}"
+        ))
+        .with_name("InputError")
+    })?;
+    input_bytes.push(b'\n');
+
+    let timeout_ms = if let Some(ref t) = opts.timeout {
+        if t.is_null() {
+            None
+        } else {
+            let Some(ms) = parse_duration_ms(t) else {
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "call: bin:{name} has invalid timeout {t} (expected positive ms number or duration like \"30s\", \"500ms\", \"2m\")"
+                ))
+                .with_name("InputError"));
+            };
+            Some(ms)
+        }
+    } else {
+        None
+    };
+
+    let output_cap = parse_max_bytes(opts.max_bytes.as_ref()).ok_or_else(|| {
+        crate::core::flow_engine::FlowStepError::new(format!(
+            "call: bin:{name} has invalid maxBytes {} (expected positive integer)",
+            opts.max_bytes
+                .as_ref()
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "null".to_string())
+        ))
+        .with_name("InputError")
+    })?;
+
+    let merged_env = validate_and_merge_env(&format!("call: bin:{name}"), opts.env.as_ref(), false)?;
+
+    let cwd_str: Option<String> = if let Some(ref c) = opts.cwd {
+        if c.is_null() {
+            None
+        } else {
+            let Some(s) = c.as_str().filter(|s| !s.is_empty() && !s.contains('\0')) else {
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "call: bin:{name} cwd must be a non-empty string without NUL bytes"
+                ))
+                .with_name("InputError"));
+            };
+            let meta = std::fs::metadata(s).map_err(|_| {
+                crate::core::flow_engine::FlowStepError::new(format!(
+                    "call: bin:{name} cwd does not exist: {s}"
+                ))
+                .with_name("InputError")
+            })?;
+            if !meta.is_dir() {
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "call: bin:{name} cwd is not a directory: {s}"
+                ))
+                .with_name("InputError"));
+            }
+            Some(s.to_string())
+        }
+    } else {
+        None
+    };
+
+    if coordinator().is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+    if opts.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+        return Err(
+            crate::core::flow_engine::FlowStepError::new(format!("bin:{name} cancelled"))
+                .with_name("BinaryCallError")
+                .with_code(Value::String("CANCELLED".to_string())),
+        );
+    }
+
+    // 2. Resolve binary record + verify capability + integrity.
+    let record = resolve_callable_binary(name)?;
+
+    if coordinator().is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+    if opts.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+        return Err(
+            crate::core::flow_engine::FlowStepError::new(format!("bin:{name} cancelled"))
+                .with_name("BinaryCallError")
+                .with_code(Value::String("CANCELLED".to_string())),
+        );
+    }
+
+    // 3. Spawn and run call/1 protocol.
+    let mut cmd = build_call_command(name, &record, &merged_env, cwd_str.as_deref())?;
+    let mut child = cmd.spawn().map_err(|e| {
+        let (code_str, detail) = format_spawn_io_error(&e, &record.path);
+        crate::core::flow_engine::FlowStepError::new(format!("Failed to spawn bin:{name}: {detail}"))
+            .with_name("BinaryCallError")
+            .with_code(Value::String(code_str))
+    })?;
+
+    let pid = child.id().unwrap_or(0);
+    let coord = coordinator();
+    let entry = Arc::new(ActiveChildEntry {
+        id: coord.next_id.fetch_add(1, Ordering::SeqCst),
+        pid,
+        isolated: true,
+        step_label: step_label.clone(),
+        root_exited: AtomicBool::new(false),
+        terminating: AtomicBool::new(false),
+        signal_cancelled: AtomicBool::new(false),
+        warned_walk_unavailable: AtomicBool::new(false),
+        cancel_notify: tokio::sync::Notify::new(),
+        tracked_pids: Mutex::new(HashMap::new()),
+        root_start_id: Mutex::new(None),
+        pre_spawn_pgid_baseline: None,
+        step_spawn_epoch_sec: None,
+        step_spawn_start_tick: None,
+    });
+    if pid > 0 {
+        coord.register_active(&entry);
+    }
+
+    let mut stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    // Write stdin concurrently; EPIPE / early exit is not an error by itself.
+    let stdin_task = tokio::spawn(async move {
+        if let Some(mut s) = stdin.take() {
+            let _ = s.write_all(&input_bytes).await;
+            let _ = s.shutdown().await;
+        }
+    });
+
+    let overflow_notify = Arc::new(tokio::sync::Notify::new());
+    let overflow_notify_tx = overflow_notify.clone();
+    let stdout_discard = Arc::new(AtomicBool::new(false));
+    let stdout_discard_clone = Arc::clone(&stdout_discard);
+    let stdout_task = tokio::spawn(async move {
+        let mut out = Vec::new();
+        let mut overflowed = false;
+        if let Some(mut reader) = stdout {
+            let mut buf = [0u8; 8192];
+            loop {
+                match reader.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if overflowed || stdout_discard_clone.load(Ordering::Relaxed) {
+                            // F2: keep draining pipe until EOF so dying children don't get SIGPIPE.
+                            continue;
+                        }
+                        if out.len() + n > output_cap {
+                            overflowed = true;
+                            overflow_notify_tx.notify_one();
+                            continue;
+                        }
+                        out.extend_from_slice(&buf[..n]);
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        (out, overflowed)
+    });
+
+    let stderr_tail_shared = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stderr_tail_clone = stderr_tail_shared.clone();
+    let stderr_discard = Arc::new(AtomicBool::new(false));
+    let stderr_discard_clone = Arc::clone(&stderr_discard);
+    let step_label_clone = step_label.clone();
+    let stderr_task = tokio::spawn(async move {
+        let mut forwarder = StderrForwarder::new(&step_label_clone);
+        if let Some(mut reader) = stderr {
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if stderr_discard_clone.load(Ordering::Relaxed) {
+                            // F2: keep draining pipe until EOF so dying children don't get SIGPIPE.
+                            continue;
+                        }
+                        if let Ok(mut tail) = stderr_tail_clone.lock() {
+                            append_stderr_tail(&mut tail, &buf[..n]);
+                        }
+                        forwarder.push(&buf[..n]);
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        if !stderr_discard_clone.load(Ordering::Relaxed) {
+            forwarder.flush();
+        }
+    });
+
+    enum WaitOutcome {
+        Exited(std::process::ExitStatus),
+        TimedOut(u64),
+        Cancelled,
+        Overflow,
+        SignalShutdown,
+    }
+
+    let outcome = if let Some(ms) = timeout_ms {
+        let sleep = tokio::time::sleep(Duration::from_millis(ms));
+        tokio::pin!(sleep);
+        tokio::select! {
+            res = child.wait() => {
+                match res {
+                    Ok(st) => WaitOutcome::Exited(st),
+                    Err(e) => {
+                        entry.mark_root_exited();
+                        coord.unregister_active(&entry);
+                        stdin_task.abort();
+                        stdout_task.abort();
+                        stderr_task.abort();
+                        return Err(crate::core::flow_engine::FlowStepError::new(format!("Failed to wait for bin:{name}: {e}"))
+                            .with_name("BinaryCallError")
+                            .with_code(Value::String("SPAWN_ERROR".to_string())));
+                    }
+                }
+            }
+            _ = entry.cancel_notify.notified() => WaitOutcome::SignalShutdown,
+            _ = wait_cancelled(&opts.cancel) => WaitOutcome::Cancelled,
+            _ = overflow_notify.notified() => WaitOutcome::Overflow,
+            _ = &mut sleep => WaitOutcome::TimedOut(ms),
+        }
+    } else {
+        tokio::select! {
+            res = child.wait() => {
+                match res {
+                    Ok(st) => WaitOutcome::Exited(st),
+                    Err(e) => {
+                        entry.mark_root_exited();
+                        coord.unregister_active(&entry);
+                        stdin_task.abort();
+                        stdout_task.abort();
+                        stderr_task.abort();
+                        return Err(crate::core::flow_engine::FlowStepError::new(format!("Failed to wait for bin:{name}: {e}"))
+                            .with_name("BinaryCallError")
+                            .with_code(Value::String("SPAWN_ERROR".to_string())));
+                    }
+                }
+            }
+            _ = entry.cancel_notify.notified() => WaitOutcome::SignalShutdown,
+            _ = wait_cancelled(&opts.cancel) => WaitOutcome::Cancelled,
+            _ = overflow_notify.notified() => WaitOutcome::Overflow,
+        }
+    };
+
+    match outcome {
+        WaitOutcome::SignalShutdown => {
+            stdin_task.abort();
+            drain_pipe_in_background(stdout_discard, stdout_task);
+            drain_pipe_in_background(stderr_discard, stderr_task);
+            spawn_reaper(child, Arc::clone(&entry));
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
+        WaitOutcome::Cancelled => {
+            stdin_task.abort();
+            drain_pipe_in_background(stdout_discard, stdout_task);
+            drain_pipe_in_background(stderr_discard, stderr_task);
+            coord.unregister_active(&entry);
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    pid,
+                    true,
+                    step_label.clone(),
+                    false,
+                    Some(Arc::clone(&entry)),
+                    HashMap::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                );
+            }
+            spawn_reaper(child, entry);
+            return Err(
+                crate::core::flow_engine::FlowStepError::new(format!("bin:{name} cancelled"))
+                    .with_name("BinaryCallError")
+                    .with_code(Value::String("CANCELLED".to_string())),
+            );
+        }
+        WaitOutcome::TimedOut(ms) => {
+            stdin_task.abort();
+            drain_pipe_in_background(stdout_discard, stdout_task);
+            drain_pipe_in_background(stderr_discard, stderr_task);
+            coord.unregister_active(&entry);
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    pid,
+                    true,
+                    step_label.clone(),
+                    false,
+                    Some(Arc::clone(&entry)),
+                    HashMap::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                );
+            }
+            spawn_reaper(child, entry);
+            return Err(
+                crate::core::flow_engine::FlowStepError::new(format!(
+                    "bin:{name} timed out after {ms}ms"
+                ))
+                .with_name("BinaryCallError")
+                .with_code(Value::String("TIMEOUT".to_string())),
+            );
+        }
+        WaitOutcome::Overflow => {
+            stdin_task.abort();
+            drain_pipe_in_background(stdout_discard, stdout_task);
+            drain_pipe_in_background(stderr_discard, stderr_task);
+            coord.unregister_active(&entry);
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    pid,
+                    true,
+                    step_label.clone(),
+                    false,
+                    Some(Arc::clone(&entry)),
+                    HashMap::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                );
+            }
+            spawn_reaper(child, entry);
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "bin:{name} output larger than {output_cap} bytes"
+            ))
+            .with_name("BinaryCallError")
+            .with_code(Value::String("OUTPUT_TOO_LARGE".to_string())));
+        }
+        WaitOutcome::Exited(status) => {
+            entry.mark_root_exited();
+            coord.unregister_active(&entry);
+            stdin_task.abort();
+            if entry.is_signal_cancelled() || coord.is_shutting_down() {
+                drain_pipe_in_background(stdout_discard, stdout_task);
+                drain_pipe_in_background(stderr_discard, stderr_task);
+                std::future::pending::<()>().await;
+                unreachable!()
+            }
+            let exit_sig = exit_signal_name(&status);
+            let exit_code = status.code();
+
+            // Wait for stdout with 5s post-exit grace (in case grandchild holds stdout open).
+            let mut stdout_handle = stdout_task;
+            let (stdout_bytes, overflowed) =
+                match tokio::time::timeout(Duration::from_millis(POST_EXIT_GRACE_MS), &mut stdout_handle).await {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err(_)) => (Vec::new(), false),
+                    Err(_) => {
+                        stdout_handle.abort();
+                        (Vec::new(), false)
+                    }
+                };
+
+            if overflowed {
+                drain_pipe_in_background(stderr_discard, stderr_task);
+                if !entry.terminating.swap(true, Ordering::SeqCst) {
+                    coord.begin_termination(
+                        pid,
+                        true,
+                        step_label.clone(),
+                        false,
+                        Some(Arc::clone(&entry)),
+                        HashMap::new(),
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                    );
+                }
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "bin:{name} output larger than {output_cap} bytes"
+                ))
+                .with_name("BinaryCallError")
+                .with_code(Value::String("OUTPUT_TOO_LARGE".to_string())));
+            }
+
+            // On exit 0, drain stderr for at most 50ms so a grandchild holding stderr open
+            // does not stall resolution by 5s (M1/N1). On error, wait up to 5s.
+            let stderr_grace = if exit_code == Some(0) && exit_sig.is_none() {
+                STDERR_EXIT0_DRAIN_MS
+            } else {
+                POST_EXIT_GRACE_MS
+            };
+            let mut stderr_handle = stderr_task;
+            if tokio::time::timeout(Duration::from_millis(stderr_grace), &mut stderr_handle)
+                .await
+                .is_err()
+            {
+                stderr_handle.abort();
+            }
+
+            let tail_text = stderr_tail_shared
+                .lock()
+                .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+                .unwrap_or_default();
+
+            let crash_error = |detail: String, code: Value| -> crate::core::flow_engine::FlowStepError {
+                let msg = if tail_text.is_empty() {
+                    format!("bin:{name} {detail}")
+                } else {
+                    format!("bin:{name} {detail}: {tail_text}")
+                };
+                crate::core::flow_engine::FlowStepError::new(msg)
+                    .with_name("BinaryCallError")
+                    .with_code(code)
+            };
+
+            if exit_code == Some(0) && exit_sig.is_none() {
+                let text = std::str::from_utf8(&stdout_bytes).map_err(|e| {
+                    crash_error(
+                        format!("returned invalid UTF-8 on stdout ({e})"),
+                        Value::String("INVALID_OUTPUT".to_string()),
+                    )
+                })?;
+                return serde_json::from_str::<Value>(text).map_err(|e| {
+                    crash_error(
+                        format!("returned invalid JSON on stdout ({e})"),
+                        Value::String("INVALID_OUTPUT".to_string()),
+                    )
+                });
+            }
+
+            if exit_code == Some(1) && exit_sig.is_none() {
+                if let Ok(text) = std::str::from_utf8(&stdout_bytes) {
+                    if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) {
+                        if let Some(Value::Object(err_obj)) = root.get("error") {
+                            if let Some(msg) = err_obj.get("message").and_then(|v| v.as_str()) {
+                                let mut err = crate::core::flow_engine::FlowStepError::new(msg);
+                                if let Some(n) = err_obj
+                                    .get("name")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    err = err.with_name(n);
+                                }
+                                if let Some(c) = err_obj.get("code") {
+                                    if let Some(cs) = c.as_str() {
+                                        if cs != "RUN_STOPPED" {
+                                            err = err.with_code(Value::String(cs.to_string()));
+                                        }
+                                    } else if c.is_number() {
+                                        // F3: preserve numeric code as a JSON number (#317 decision 5).
+                                        err = err.with_code(c.clone());
+                                    }
+                                }
+                                if let Some(st) = err_obj.get("status").and_then(|v| v.as_i64()) {
+                                    err = err.with_status(st);
+                                }
+                                return Err(err);
+                            }
+                        }
+                    }
+                }
+                return Err(crash_error(
+                    "exited with code 1 without a valid error envelope".to_string(),
+                    serde_json::json!(1),
+                ));
+            }
+
+            if let Some(sig) = exit_sig {
+                return Err(
+                    crash_error(format!("terminated by signal {sig}"), Value::String(sig.clone()))
+                        .with_signal(sig),
+                );
+            }
+            let code = exit_code.unwrap_or(1);
+            Err(crash_error(
+                format!("exited with code {code}"),
+                serde_json::json!(code),
+            ))
+        }
+    }
+}

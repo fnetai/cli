@@ -1,0 +1,21 @@
+{# call: bin:<name> (#317 call/1 protocol). value_type_name stays unconditional because shell/run.rs.njk also calls it. #}
+
+// ============================================================================
+// 1. `call: bin:<name>` (exact #317 call/1 protocol)
+// ============================================================================
+
+fn value_type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+{% if rust.flowNeedsCallBin -%}
+{% include "./resolve.rs.njk" %}
+{%- include "./run.rs.njk" %}
+{% endif -%}

@@ -1,0 +1,118 @@
+{# ActiveChildEntry, RecentExitedTree, LingeringGroup, ProcessCoordinator struct, and singleton accessor. #}
+
+struct ActiveChildEntry {
+    id: u64,
+    pid: u32,
+    isolated: bool,
+    step_label: String,
+    root_exited: AtomicBool,
+    terminating: AtomicBool,
+    signal_cancelled: AtomicBool,
+    warned_walk_unavailable: AtomicBool,
+    cancel_notify: tokio::sync::Notify,
+    tracked_pids: Mutex<HashMap<u32, String>>,
+    root_start_id: Mutex<Option<String>>,
+    pre_spawn_pgid_baseline: Option<Arc<HashMap<u32, String>>>,
+    step_spawn_epoch_sec: Option<i64>,
+    step_spawn_start_tick: Option<u64>,
+}
+
+impl ActiveChildEntry {
+    fn is_root_exited(&self) -> bool {
+        self.root_exited.load(Ordering::SeqCst)
+    }
+
+    fn mark_root_exited(&self) {
+        self.root_exited.store(true, Ordering::SeqCst);
+        if let Ok(mut m) = self.tracked_pids.lock() {
+            m.remove(&self.pid);
+        }
+    }
+
+    fn cancel_by_signal(&self) {
+        if !self.signal_cancelled.swap(true, Ordering::SeqCst) {
+            self.cancel_notify.notify_waiters();
+        }
+    }
+
+    fn is_signal_cancelled(&self) -> bool {
+        self.signal_cancelled.load(Ordering::SeqCst)
+    }
+
+    fn snapshot_tracked(&self) -> HashMap<u32, String> {
+        self.tracked_pids
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default()
+    }
+
+    fn get_root_start_id(&self) -> Option<String> {
+        self.root_start_id.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+struct RecentExitedTree {
+    pid: u32,
+    step_label: String,
+    tracked_pids: HashMap<u32, String>,
+    root_start_id: Option<String>,
+    pre_spawn_pgid_baseline: Option<Arc<HashMap<u32, String>>>,
+    step_spawn_epoch_sec: Option<i64>,
+    step_spawn_start_tick: Option<u64>,
+    warned_walk_unavailable: bool,
+    expires_at: Instant,
+}
+
+struct LingeringGroup {
+    pid: u32,
+    isolated: bool,
+    step_label: String,
+    from_parent_signal: bool,
+    entry: Option<Arc<ActiveChildEntry>>,
+    tracked_pids: Mutex<HashMap<u32, String>>,
+    root_start_id: Mutex<Option<String>>,
+    pre_spawn_pgid_baseline: Option<Arc<HashMap<u32, String>>>,
+    step_spawn_epoch_sec: Option<i64>,
+    step_spawn_start_tick: Option<u64>,
+    warned_walk_unavailable: AtomicBool,
+    cancelled: AtomicBool,
+    done: AtomicBool,
+}
+
+impl LingeringGroup {
+    fn is_root_exited(&self) -> bool {
+        self.entry
+            .as_ref()
+            .map(|e| e.is_root_exited())
+            .unwrap_or(true)
+    }
+}
+
+struct ProcessCoordinator {
+    next_id: AtomicU64,
+    shutdown_signal: AtomicI32,
+    signal_listener_started: AtomicBool,
+    live_tracker_started: AtomicBool,
+    live_tracker_notify: tokio::sync::Notify,
+    active_children: Mutex<HashMap<u64, Arc<ActiveChildEntry>>>,
+    live_tracked: Mutex<HashMap<u64, Arc<ActiveChildEntry>>>,
+    recently_exited: Mutex<HashMap<u32, RecentExitedTree>>,
+    lingering: Mutex<HashMap<u32, Arc<LingeringGroup>>>,
+}
+
+fn coordinator() -> &'static Arc<ProcessCoordinator> {
+    static COORD: OnceLock<Arc<ProcessCoordinator>> = OnceLock::new();
+    COORD.get_or_init(|| {
+        Arc::new(ProcessCoordinator {
+            next_id: AtomicU64::new(1),
+            shutdown_signal: AtomicI32::new(0),
+            signal_listener_started: AtomicBool::new(false),
+            live_tracker_started: AtomicBool::new(false),
+            live_tracker_notify: tokio::sync::Notify::new(),
+            active_children: Mutex::new(HashMap::new()),
+            live_tracked: Mutex::new(HashMap::new()),
+            recently_exited: Mutex::new(HashMap::new()),
+            lingering: Mutex::new(HashMap::new()),
+        })
+    })
+}

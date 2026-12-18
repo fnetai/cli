@@ -1,0 +1,84 @@
+{# Shell exit code tracking, unsupported processor/template checks, and command validation. #}
+
+// ============================================================================
+// 3. Native Rust `shell:` runner (strict subset with exact @fnet/shell-flow parity)
+// ============================================================================
+
+static SHELL_EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+
+pub fn get_shell_exit_code() -> i32 {
+    SHELL_EXIT_CODE.load(Ordering::SeqCst)
+}
+
+fn set_shell_exit_code_if_unset(code: i32) {
+    let normalized = if code == 0 { 1 } else { code };
+    let _ = SHELL_EXIT_CODE.compare_exchange(0, normalized, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+const UNSUPPORTED_SHELL_PROCESSORS: &[&str] = &[
+    "retry", "each", "pipe", "json", "txt", "file", "http", "encode", "decode", "hash", "time",
+    "assert", "env", "prompt",
+];
+
+fn contains_shell_template(s: &str) -> bool {
+    if let Some(start) = s.find("\x7b\x7b") {
+        s[start + 2..].contains("\x7d\x7d")
+    } else {
+        false
+    }
+}
+
+fn unsupported_shell_error(step_label: &str, form: &str) -> crate::core::flow_engine::FlowStepError {
+    crate::core::flow_engine::FlowStepError::new(format!(
+        "Step {step_label}: shell: '{form}' is not supported in Rust flows yet; use a Bun flow, or call a shell-flow binary via call: bin:."
+    ))
+    .with_name("InputError")
+}
+
+fn validate_shell_command_str(
+    step_label: &str,
+    raw: &str,
+) -> Result<(Option<String>, String), crate::core::flow_engine::FlowStepError> {
+    if contains_shell_template(raw) {
+        return Err(unsupported_shell_error(step_label, "\x7b\x7b...\x7d\x7d"));
+    }
+    let mut cap_name: Option<String> = None;
+    let mut current = raw;
+    loop {
+        let Some(idx) = current.find("::") else {
+            break;
+        };
+        let proc_name = &current[..idx];
+        let valid_ident = !proc_name.is_empty()
+            && proc_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !valid_ident {
+            break;
+        }
+        if proc_name == "capture" {
+            let rest = &current[idx + 2..];
+            let Some(sep) = rest.find("::") else {
+                return Err(crate::core::flow_engine::FlowStepError::new(
+                    "Invalid capture expression format. Expected: capture::<name>::<command>",
+                )
+                .with_name("InputError"));
+            };
+            let name = rest[..sep].trim();
+            if name.is_empty() {
+                return Err(crate::core::flow_engine::FlowStepError::new(
+                    "Invalid capture expression format. Expected: capture::<name>::<command>",
+                )
+                .with_name("InputError"));
+            }
+            cap_name = Some(name.to_string());
+            current = rest[sep + 2..].trim();
+            continue;
+        }
+        if UNSUPPORTED_SHELL_PROCESSORS.contains(&proc_name) {
+            return Err(unsupported_shell_error(step_label, &format!("{proc_name}::")));
+        }
+        break;
+    }
+    Ok((cap_name, current.to_string()))
+}

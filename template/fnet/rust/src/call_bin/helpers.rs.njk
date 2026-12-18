@@ -1,0 +1,291 @@
+{#- Common helpers: home dir, tilde, duration, max_bytes, env validation, spawn errors, cancel wait, pipe drainer, StderrForwarder. -#}
+// ============================================================================
+// Common helpers (home dir, tilde, duration, env, stderr tail/forwarder)
+// ============================================================================
+
+fn get_home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()))
+            .map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    }
+}
+
+fn expand_tilde(raw: &str) -> String {
+    if raw == "~" {
+        if let Some(home) = get_home_dir() {
+            return home.to_string_lossy().to_string();
+        }
+    } else if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        if let Some(home) = get_home_dir() {
+            return home.join(rest).to_string_lossy().to_string();
+        }
+    }
+    raw.to_string()
+}
+
+fn parse_duration_ms(val: &Value) -> Option<u64> {
+    let ms_f64 = match val {
+        Value::Number(n) => {
+            let f = n.as_f64()?;
+            if !f.is_finite() || f <= 0.0 {
+                return None;
+            }
+            f.round()
+        }
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let (num_str, mult) = if let Some(p) = trimmed.strip_suffix("ms") {
+                (p.trim(), 1.0_f64)
+            } else if let Some(p) = trimmed.strip_suffix('s') {
+                (p.trim(), 1000.0_f64)
+            } else if let Some(p) = trimmed.strip_suffix('m') {
+                (p.trim(), 60_000.0_f64)
+            } else if let Some(p) = trimmed.strip_suffix('h') {
+                (p.trim(), 3_600_000.0_f64)
+            } else {
+                return None;
+            };
+            if num_str.is_empty() || num_str.starts_with('-') || num_str.starts_with('+') {
+                return None;
+            }
+            let amount: f64 = num_str.parse().ok()?;
+            if !amount.is_finite() || amount <= 0.0 {
+                return None;
+            }
+            (amount * mult).round()
+        }
+        _ => return None,
+    };
+
+    if !ms_f64.is_finite() || ms_f64 <= 0.0 || ms_f64 > (MAX_TIMEOUT_MS as f64) {
+        return None;
+    }
+    Some(ms_f64 as u64)
+}
+
+fn parse_max_bytes(val: Option<&Value>) -> Option<usize> {
+    match val {
+        None | Some(Value::Null) => Some(DEFAULT_MAX_BYTES),
+        Some(Value::Number(n)) => {
+            if let Some(u) = n.as_u64() {
+                if u > 0 {
+                    usize::try_from(u).ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn validate_and_merge_env(
+    label: &str,
+    env: Option<&Value>,
+    omit_nullish: bool,
+) -> Result<HashMap<String, String>, crate::core::flow_engine::FlowStepError> {
+    let mut merged: HashMap<String, String> = std::env::vars().collect();
+    let Some(env_val) = env else {
+        return Ok(merged);
+    };
+    if omit_nullish && env_val.is_null() {
+        return Ok(merged);
+    }
+    let Some(map) = env_val.as_object() else {
+        return Err(
+            crate::core::flow_engine::FlowStepError::new(format!("{label} env must be an object"))
+                .with_name("InputError"),
+        );
+    };
+    for (k, v) in map {
+        if k.is_empty() || k.contains('\0') || k.contains('=') {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "{label} env contains an invalid variable name"
+            ))
+            .with_name("InputError"));
+        }
+        if v.is_null() {
+            if omit_nullish {
+                merged.remove(k);
+                continue;
+            }
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "{label} env.{k} must be a string, finite number, or boolean"
+            ))
+            .with_name("InputError"));
+        }
+        let s = match v {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) => b.to_string(),
+            _ => {
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "{label} env.{k} must be a string, finite number, or boolean"
+                ))
+                .with_name("InputError"));
+            }
+        };
+        if s.contains('\0') {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "{label} env.{k} contains a NUL byte"
+            ))
+            .with_name("InputError"));
+        }
+        merged.insert(k.clone(), s);
+    }
+    Ok(merged)
+}
+
+/// JS `String(val)` semantics for non-string `pipeline:` `args` items (F4):
+/// arrays join with commas (null -> ""), objects become `[object Object]`.
+fn js_value_to_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "null".to_string(),
+        Value::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
+        Value::Number(n) => n.to_string(),
+        Value::Array(arr) => arr
+            .iter()
+            .map(|item| match item {
+                Value::Null => String::new(),
+                other => js_value_to_string(other),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_string(),
+    }
+}
+
+/// Format spawn `std::io::Error` to match Bun's error code and wording (F4).
+fn format_spawn_io_error(e: &std::io::Error, target: &str) -> (String, String) {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => (
+            "ENOENT".to_string(),
+            format!("ENOENT: no such file or directory, posix_spawn '{target}'"),
+        ),
+        std::io::ErrorKind::PermissionDenied => (
+            "EACCES".to_string(),
+            format!("EACCES: permission denied, posix_spawn '{target}'"),
+        ),
+        _ => {
+            #[cfg(unix)]
+            if let Some(errno) = e.raw_os_error() {
+                let code = match errno {
+                    2 => "ENOENT",
+                    7 => "E2BIG",
+                    8 => "ENOEXEC",
+                    13 => "EACCES",
+                    20 => "ENOTDIR",
+                    21 => "EISDIR",
+                    _ => "SPAWN_ERROR",
+                };
+                if code == "ENOENT" {
+                    return (
+                        code.to_string(),
+                        format!("ENOENT: no such file or directory, posix_spawn '{target}'"),
+                    );
+                }
+                if code == "EACCES" {
+                    return (
+                        code.to_string(),
+                        format!("EACCES: permission denied, posix_spawn '{target}'"),
+                    );
+                }
+                return (code.to_string(), format!("{code}: {e}"));
+            }
+            ("SPAWN_ERROR".to_string(), e.to_string())
+        }
+    }
+}
+
+/// Wait on an optional cooperative cancellation token (pending forever when None).
+async fn wait_cancelled(cancel: &Option<crate::core::flow_engine::CancelToken>) {
+    match cancel {
+        Some(tok) => tok.cancelled().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Keep draining a child's stdout/stderr reader task in the background until EOF or
+/// `KILL_GRACE_MS + 1500` ms so descendants running SIGTERM handlers never die of SIGPIPE
+/// before their cleanup finishes (F2).
+fn drain_pipe_in_background<T: Send + 'static>(
+    discard_flag: Arc<AtomicBool>,
+    mut handle: tokio::task::JoinHandle<T>,
+) {
+    discard_flag.store(true, Ordering::SeqCst);
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(
+            Duration::from_millis(KILL_GRACE_MS + 1500),
+            &mut handle,
+        )
+        .await;
+        handle.abort();
+    });
+}
+
+fn append_stderr_tail(tail: &mut Vec<u8>, chunk: &[u8]) {
+    if chunk.is_empty() {
+        return;
+    }
+    if chunk.len() >= STDERR_TAIL_CAP {
+        tail.clear();
+        tail.extend_from_slice(&chunk[chunk.len() - STDERR_TAIL_CAP..]);
+    } else {
+        let total = tail.len() + chunk.len();
+        if total > STDERR_TAIL_CAP {
+            let drop_n = total - STDERR_TAIL_CAP;
+            tail.drain(0..drop_n);
+        }
+        tail.extend_from_slice(chunk);
+    }
+}
+
+struct StderrForwarder {
+    prefix: String,
+    partial: Vec<u8>,
+}
+
+impl StderrForwarder {
+    fn new(step_label: &str) -> Self {
+        Self {
+            prefix: format!("[{step_label}] "),
+            partial: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, chunk: &[u8]) {
+        use std::io::Write;
+        self.partial.extend_from_slice(chunk);
+        while let Some(pos) = self.partial.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = self.partial.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            let mut err = std::io::stderr().lock();
+            let _ = write!(err, "{}{line}", self.prefix);
+        }
+    }
+
+    fn flush(&mut self) {
+        use std::io::Write;
+        if !self.partial.is_empty() {
+            let line = String::from_utf8_lossy(&self.partial);
+            let mut err = std::io::stderr().lock();
+            let _ = writeln!(err, "{}{line}", self.prefix);
+            self.partial.clear();
+        }
+    }
+}
