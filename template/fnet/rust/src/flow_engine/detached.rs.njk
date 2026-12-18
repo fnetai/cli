@@ -1,0 +1,31 @@
+{# Global detached-task registry for parallel: siblings detached on early settle. #}
+
+/// Global detached-task registry so `parallel:` siblings that were detached on early settle
+/// finish cleanly before process exit (matching Bun's event loop, #349 M5).
+fn detached_tasks() -> &'static Mutex<Vec<tokio::task::JoinHandle<()>>> {
+    static TASKS: OnceLock<Mutex<Vec<tokio::task::JoinHandle<()>>>> = OnceLock::new();
+    TASKS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub fn register_detached(handle: tokio::task::JoinHandle<()>) {
+    if let Ok(mut list) = detached_tasks().lock() {
+        list.push(handle);
+    }
+}
+
+pub async fn drain_detached() {
+    loop {
+        let batch = {
+            let Ok(mut list) = detached_tasks().lock() else {
+                break;
+            };
+            if list.is_empty() {
+                break;
+            }
+            std::mem::take(&mut *list)
+        };
+        for handle in batch {
+            let _ = handle.await;
+        }
+    }
+}

@@ -1,0 +1,163 @@
+{# StepOutcome, FlowStepError, From<FlowError>, and ErrorView for except:/onerror: blocks. #}
+
+/// Execution outcome of a single compiled flow step (mirrors Bun's block continuation protocol).
+/// Undefined values are represented cleanly as `Option<Value>::None` (never a JSON sentinel).
+#[derive(Debug, Clone)]
+pub enum StepOutcome {
+    /// Continue to `target`, passing `ends` (ancestors whose end modifiers must run when exiting)
+    /// and optional `input` (from `output:`).
+    Block {
+        target: String,
+        ends: Vec<String>,
+        input: Option<Value>,
+    },
+    /// Explicit `return:` value from the flow (`None` = `return` of undefined).
+    Return(Option<Value>),
+    /// Path ended (`next: end`, unresolved `next:`, or fall-off with no continuation).
+    End,
+}
+
+/// Rich internal flow error preserving numeric `code` and unbounded `status` (matching Bun `Error`).
+#[derive(Debug, Clone)]
+pub struct FlowStepError {
+    pub message: String,
+    pub name: Option<String>,
+    pub code: Option<Value>,
+    pub status: Option<i64>,
+{%- if rust.flowNeedsProcess %}
+    pub signal: Option<String>,
+{%- endif %}
+}
+
+impl FlowStepError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            name: None,
+            code: None,
+            status: None,
+{%- if rust.flowNeedsProcess %}
+            signal: None,
+{%- endif %}
+        }
+    }
+
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn with_code(mut self, code: Value) -> Self {
+        self.code = Some(code);
+        self
+    }
+
+    pub fn with_status(mut self, status: i64) -> Self {
+        self.status = Some(status);
+        self
+    }
+{%- if rust.flowNeedsProcess %}
+
+    pub fn with_signal(mut self, sig: impl Into<String>) -> Self {
+        self.signal = Some(sig.into());
+        self
+    }
+{%- endif %}
+
+    pub fn is_run_stopped(&self) -> bool {
+        matches!(&self.code, Some(Value::String(s)) if s == "RUN_STOPPED")
+    }
+
+    /// Convert to top-level `crate::FlowError` at the crate entry boundary.
+    pub fn into_crate_error(self) -> crate::FlowError {
+        let mut err = crate::FlowError::new(self.message);
+        if let Some(name) = self.name {
+            err = err.with_name(name);
+        }
+        if let Some(code) = self.code {
+            match code {
+                Value::String(s) => err = err.with_code(s),
+                other => err = err.with_code(other.to_string()),
+            }
+        }
+        if let Some(status) = self.status {
+            if let Ok(st_u16) = u16::try_from(status) {
+                err = err.with_status(st_u16);
+            }
+        }
+        err
+    }
+}
+
+impl From<crate::FlowError> for FlowStepError {
+    fn from(err: crate::FlowError) -> Self {
+        Self {
+            message: err.message,
+            name: err.name,
+            code: err.code.map(Value::String),
+            status: err.status.map(i64::from),
+{%- if rust.flowNeedsProcess %}
+            signal: None,
+{%- endif %}
+        }
+    }
+}
+
+/// View of a caught error inside `except:` / `onerror:` blocks.
+/// Contains only keys that are set (`message`, `name`, and optional `code`/`status`).
+/// Indexing an absent key returns `&Value::Null` (so `.is_null()` and `.as_str().unwrap_or(...)` work
+/// cleanly inside user `e::` Rust code without any sentinel, #349 N1).
+#[derive(Debug, Clone)]
+pub struct ErrorView(Value);
+
+impl ErrorView {
+    pub fn from_error(err: &FlowStepError) -> Self {
+        let mut m = Map::new();
+        m.insert("message".to_string(), Value::String(err.message.clone()));
+        m.insert(
+            "name".to_string(),
+            Value::String(err.name.clone().unwrap_or_else(|| "Error".to_string())),
+        );
+        if let Some(ref code) = err.code {
+            m.insert("code".to_string(), code.clone());
+        }
+        if let Some(status) = err.status {
+            m.insert("status".to_string(), serde_json::json!(status));
+        }
+{%- if rust.flowNeedsProcess %}
+        if let Some(ref signal) = err.signal {
+            m.insert("signal".to_string(), Value::String(signal.clone()));
+        }
+{%- endif %}
+        Self(Value::Object(m))
+    }
+
+    pub fn empty() -> Self {
+        Self(Value::Null)
+    }
+}
+
+impl Deref for ErrorView {
+    type Target = Value;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Index<&str> for ErrorView {
+    type Output = Value;
+    fn index(&self, key: &str) -> &Self::Output {
+        if let Value::Object(map) = &self.0 {
+            if let Some(v) = map.get(key) {
+                return v;
+            }
+        }
+        &NULL_VALUE
+    }
+}
+
+impl serde::Serialize for ErrorView {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
