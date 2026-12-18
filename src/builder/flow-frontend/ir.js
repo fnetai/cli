@@ -58,8 +58,10 @@ function serializePayload(node) {
     case 'wait':
     case 'modules':
     case 'steps':
-    case 'parallel':
       return {};
+
+    case 'parallel':
+      return omitUndefined({ strategy: t.strategy });
 
     case 'next':
       return omitUndefined({ target: t.next });

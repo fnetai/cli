@@ -21,6 +21,7 @@ const builders = {
   fnet: {
     bun: () => import('./runtimes/bun/flow-builder.js'),
     node: () => import('./runtimes/node/flow-builder.js'),
+    rust: () => import('./runtimes/rust/flow-builder.js'),
   },
 };
 
@@ -60,11 +61,6 @@ class RuntimeFactory {
     const ofKind = Object.hasOwn(builders, kind) ? builders[kind] : undefined;
     if (!ofKind) throw new Error(`Unknown kind of project: ${kind}`);
     let runtime = String(runtimeType).toLowerCase();
-    // Rust enforces strict runtime isolation (#196): refuse flow projects explicitly rather than
-    // falling back to the JavaScript flow builder.
-    if (kind === 'fnet' && runtime === 'rust') {
-      throw new Error('The rust runtime does not support flow projects (fnet) yet; use fnode for Rust nodes.');
-    }
     // Python flows do not have a native flow builder yet: warn once on stderr via deprecation.js
     // (shared `said` flag suppresses the node-runtime `fnet migrate` warning) while preserving
     // the existing fallback to the deprecated node (JavaScript/Rollup) flow builder (refusal is a 2.0 decision, #253).
