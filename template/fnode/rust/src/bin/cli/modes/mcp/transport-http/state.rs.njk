@@ -1,0 +1,14 @@
+{# MCP HTTP server state struct; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
+
+struct McpHttpState {
+    mcp_service: rmcp::transport::streamable_http_server::tower::StreamableHttpService<
+        std::sync::Arc<FlownetMcpServer>,
+        rmcp::transport::streamable_http_server::session::local::LocalSessionManager,
+    >,
+    session_manager: std::sync::Arc<
+        rmcp::transport::streamable_http_server::session::local::LocalSessionManager,
+    >,
+    allowed_hosts: Option<Vec<String>>,
+    allowed_origins: Option<Vec<String>>,
+    verbose: bool,
+}

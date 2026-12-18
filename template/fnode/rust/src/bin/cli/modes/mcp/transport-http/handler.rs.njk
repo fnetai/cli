@@ -1,0 +1,363 @@
+{# MCP Streamable HTTP request router (/mcp, /input, /ws); included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
+
+async fn handle_mcp_http_request(
+    req: hyper::Request<hyper::body::Incoming>,
+    state: std::sync::Arc<McpHttpState>,
+{%- if rust.mcpWsEndpointEnabled %}
+    upgrade_armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+{%- endif %}
+) -> Result<hyper::Response<McpBoxBody>, std::convert::Infallible> {
+    use http_body_util::BodyExt;
+    use rmcp::transport::streamable_http_server::session::SessionManager;
+
+    if state.verbose {
+        write_server_log_line(&format!("[MCP] {} {}", req.method(), req.uri().path()));
+    }
+
+    if req.version() == hyper::Version::HTTP_11
+        && !req.headers().contains_key(hyper::header::HOST)
+    {
+        return Ok(hyper::Response::builder()
+            .status(hyper::StatusCode::BAD_REQUEST)
+            .header(hyper::header::CONNECTION, "close")
+            .body(http_body_util::Full::new(hyper::body::Bytes::new()).boxed())
+            .expect("valid HTTP response"));
+    }
+
+    if let Some(refused) = validate_mcp_host_and_origin(
+        req.headers(),
+        state.allowed_hosts.as_deref(),
+        state.allowed_origins.as_deref(),
+    ) {
+        return Ok(refused);
+    }
+
+    if req.headers().get_all(hyper::header::HOST).iter().count() > 1 {
+        return Ok(hyper::Response::builder()
+            .status(hyper::StatusCode::BAD_REQUEST)
+            .header(hyper::header::CONNECTION, "close")
+            .body(http_body_util::Full::new(hyper::body::Bytes::new()).boxed())
+            .expect("valid HTTP response"));
+    }
+
+    let path = req.uri().path();
+
+    if path == MCP_HTTP_PATH {
+        let req_session_id = req
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+
+        if req.method() == hyper::Method::GET || req.method() == hyper::Method::DELETE {
+            if req.method() == hyper::Method::GET
+                && !header_accepts_media_type(req.headers(), "text/event-stream")
+            {
+                return Ok(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::NOT_ACCEPTABLE,
+                    -32000,
+                    "Not Acceptable: Client must accept text/event-stream",
+                ));
+            }
+            if req_session_id.is_none() {
+                return Ok(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::BAD_REQUEST,
+                    -32000,
+                    "Bad Request: Server not initialized",
+                ));
+            }
+            let is_delete = req.method() == hyper::Method::DELETE;
+            let resp = state.mcp_service.handle(req).await;
+            let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
+            if is_delete && mapped.status().is_success() && state.verbose {
+                if let Some(ref sid) = req_session_id {
+                    write_server_log_line(&format!("[MCP] session closed {sid}"));
+                }
+            }
+            return Ok(mapped);
+        }
+
+        if req.method() == hyper::Method::POST {
+            if !header_accepts_mcp_post(req.headers()) {
+                return Ok(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::NOT_ACCEPTABLE,
+                    -32000,
+                    "Not Acceptable: Client must accept both application/json and text/event-stream",
+                ));
+            }
+            if !header_is_json_content_type(req.headers()) {
+                return Ok(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    -32000,
+                    "Unsupported Media Type: Content-Type must be application/json",
+                ));
+            }
+            let (parts, body) = req.into_parts();
+            let bytes = match collect_mcp_body_limited(body).await {
+                Ok(b) => b,
+                Err(resp) => return Ok(resp),
+            };
+            let parsed_json: Value = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(_) => {
+                    return Ok(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::BAD_REQUEST,
+                        -32700,
+                        "Parse error: Invalid JSON",
+                    ));
+                }
+            };
+
+            if let Value::Array(items) = parsed_json {
+                if items.is_empty() {
+                    return Ok(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::BAD_REQUEST,
+                        -32600,
+                        "Bad Request: empty JSON-RPC batch",
+                    ));
+                }
+
+                let header_is_2026 = parts
+                    .headers
+                    .get("mcp-protocol-version")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v >= "2026-07-28");
+                let body_has_2026 = items.iter().any(|item| {
+                    item.get("params")
+                        .and_then(|p| p.get("_meta"))
+                        .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| v >= "2026-07-28")
+                });
+                if header_is_2026 || body_has_2026 {
+                    return Ok(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::BAD_REQUEST,
+                        -32600,
+                        "Bad Request: batches may not contain 2026-07-28 requests",
+                    ));
+                }
+
+                // Atomic validation: verify every element before dispatching any.
+                let mut serialized_items: Vec<Vec<u8>> = Vec::with_capacity(items.len());
+                let mut has_init = false;
+                for item in &items {
+                    let Ok(item_bytes) = serde_json::to_vec(item) else {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::BAD_REQUEST,
+                            -32600,
+                            "Bad Request: JSON-RPC batch contains an invalid message",
+                        ));
+                    };
+                    if !is_valid_mcp_jsonrpc_line(&item_bytes)
+                        || serde_json::from_slice::<rmcp::model::ClientJsonRpcMessage>(&item_bytes)
+                            .is_err()
+                    {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::BAD_REQUEST,
+                            -32600,
+                            "Bad Request: JSON-RPC batch contains an invalid message",
+                        ));
+                    }
+                    if item.get("method").and_then(Value::as_str) == Some("initialize") {
+                        has_init = true;
+                    }
+                    serialized_items.push(item_bytes);
+                }
+
+                if let Some(ref sid) = req_session_id {
+                    let sid_arc: std::sync::Arc<str> = sid.as_str().into();
+                    if !state.session_manager.has_session(&sid_arc).await.unwrap_or(false) {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::NOT_FOUND,
+                            -32001,
+                            "Session not found",
+                        ));
+                    }
+                    if has_init {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::BAD_REQUEST,
+                            -32600,
+                            "Invalid Request: Server already initialized",
+                        ));
+                    }
+                } else if serialized_items.len() == 1 && has_init {
+                    let single = serialized_items.pop().unwrap();
+                    let rebuilt =
+                        hyper::Request::from_parts(parts, http_body_util::Full::new(hyper::body::Bytes::from(single)));
+                    let resp = state.mcp_service.handle(rebuilt).await;
+                    let mapped = map_rmcp_http_response(resp, None).await;
+                    if mapped.status().is_success() && state.verbose {
+                        if let Some(new_sid) = mapped
+                            .headers()
+                            .get("mcp-session-id")
+                            .and_then(|v| v.to_str().ok())
+                        {
+                            write_server_log_line(&format!("[MCP] session {new_sid}"));
+                        }
+                    }
+                    return Ok(mapped);
+                } else {
+                    return Ok(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::BAD_REQUEST,
+                        -32000,
+                        "Bad Request: Server not initialized",
+                    ));
+                }
+
+                let session_id = req_session_id.as_deref().unwrap();
+                let mut combined_sse: Vec<u8> = Vec::new();
+                for item_bytes in serialized_items {
+                    let mut item_req = hyper::Request::builder()
+                        .method(parts.method.clone())
+                        .uri(parts.uri.clone())
+                        .version(parts.version);
+                    if let Some(hdrs) = item_req.headers_mut() {
+                        *hdrs = parts.headers.clone();
+                    }
+                    let item_req = item_req
+                        .body(http_body_util::Full::new(hyper::body::Bytes::from(item_bytes)))
+                        .expect("valid batch item request");
+                    let resp = state.mcp_service.handle(item_req).await;
+                    let status = resp.status();
+                    if !status.is_success() {
+                        return Ok(map_rmcp_http_response(resp, Some(session_id)).await);
+                    }
+                    if status == hyper::StatusCode::ACCEPTED {
+                        continue;
+                    }
+                    let Ok(collected) = resp.into_body().collect().await;
+                    combined_sse.extend_from_slice(&collected.to_bytes());
+                }
+                if combined_sse.is_empty() {
+                    return Ok(mcp_box_response(hyper::StatusCode::ACCEPTED, None, ""));
+                }
+                let resp = hyper::Response::builder()
+                    .status(hyper::StatusCode::OK)
+                    .header(hyper::header::CONTENT_TYPE, "text/event-stream")
+                    .header(hyper::header::CACHE_CONTROL, "no-cache")
+                    .header("mcp-session-id", session_id)
+                    .body(http_body_util::Full::new(hyper::body::Bytes::from(combined_sse)).boxed())
+                    .expect("valid SSE response");
+                return Ok(resp);
+            }
+
+            // Reject re-initialize on an existing session (matching Bun).
+            if let Some(ref sid) = req_session_id {
+                if parsed_json.get("method").and_then(Value::as_str) == Some("initialize") {
+                    let sid_arc: std::sync::Arc<str> = sid.as_str().into();
+                    if state.session_manager.has_session(&sid_arc).await.unwrap_or(false) {
+                        return Ok(mcp_jsonrpc_error_response(
+                            hyper::StatusCode::BAD_REQUEST,
+                            -32600,
+                            "Invalid Request: Server already initialized",
+                        ));
+                    }
+                }
+            }
+
+            let is_init = parsed_json.get("method").and_then(Value::as_str) == Some("initialize");
+            let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
+            let resp = state.mcp_service.handle(rebuilt).await;
+            let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
+            if is_init && req_session_id.is_none() && mapped.status().is_success() && state.verbose {
+                if let Some(new_sid) = mapped
+                    .headers()
+                    .get("mcp-session-id")
+                    .and_then(|v| v.to_str().ok())
+                {
+                    write_server_log_line(&format!("[MCP] session {new_sid}"));
+                }
+            }
+            return Ok(mapped);
+        }
+
+        let resp = state.mcp_service.handle(req).await;
+        return Ok(map_rmcp_http_response(resp, req_session_id.as_deref()).await);
+    }
+{%- if rust.mcpHttpEndpointEnabled %}
+
+    if path == MCP_HTTP_INPUT_PATH && req.method() == hyper::Method::POST {
+        const MCP_INPUT_MAX_BODY_BYTES: usize = 128 * 1024 * 1024;
+        if req
+            .headers()
+            .get(hyper::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .is_some_and(|n| n > MCP_INPUT_MAX_BODY_BYTES as u64)
+        {
+            return Ok(hyper::Response::builder()
+                .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
+                .header(hyper::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+                .header(hyper::header::CONNECTION, "close")
+                .body(http_body_util::Full::new(hyper::body::Bytes::from_static(b"Payload Too Large")).boxed())
+                .expect("valid HTTP response"));
+        }
+        let bytes = match http_body_util::Limited::new(req.into_body(), MCP_INPUT_MAX_BODY_BYTES)
+            .collect()
+            .await
+        {
+            Ok(collected) => collected.to_bytes(),
+            Err(e) => {
+                if e.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
+                    return Ok(hyper::Response::builder()
+                        .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
+                        .header(hyper::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+                        .header(hyper::header::CONNECTION, "close")
+                        .body(http_body_util::Full::new(hyper::body::Bytes::from_static(b"Payload Too Large")).boxed())
+                        .expect("valid HTTP response"));
+                }
+                let body = serde_json::json!({ "error": e.to_string() }).to_string();
+                return Ok(mcp_box_response(
+                    hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                    Some("application/json"),
+                    body,
+                ));
+            }
+        };
+        let parsed: Value = match serde_json::from_slice(&bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                let body = serde_json::json!({ "error": e.to_string() }).to_string();
+                return Ok(mcp_box_response(
+                    hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                    Some("application/json"),
+                    body,
+                ));
+            }
+        };
+        return match invoke_server_core(parsed).await {
+            Ok(result) => {
+                let body = serde_json::to_string(&result).unwrap_or_else(|_| "null".to_string());
+                Ok(mcp_box_response(
+                    hyper::StatusCode::OK,
+                    Some("application/json"),
+                    body,
+                ))
+            }
+            Err(e) => {
+                let body = serde_json::json!({ "error": e }).to_string();
+                Ok(mcp_box_response(
+                    hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                    Some("application/json"),
+                    body,
+                ))
+            }
+        };
+    }
+{%- endif %}
+{%- if rust.mcpWsEndpointEnabled %}
+
+    if path == MCP_WS_PATH {
+        if let Some(upgrade_resp) = try_upgrade_mcp_ws(req, &upgrade_armed) {
+            return Ok(upgrade_resp);
+        }
+    }
+{%- endif %}
+
+    Ok(mcp_box_response(
+        hyper::StatusCode::NOT_FOUND,
+        Some("text/plain; charset=utf-8"),
+        "Not found",
+    ))
+}

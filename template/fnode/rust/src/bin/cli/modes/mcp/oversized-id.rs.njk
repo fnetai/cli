@@ -1,0 +1,249 @@
+{# MCP oversized JSON-RPC line streaming id scanner; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OversizedScanPhase {
+    BeforeRoot,
+    ExpectKeyOrEnd,
+    Key,
+    ExpectColon,
+    Value,
+    Closed,
+    Invalid,
+}
+
+/// Streaming O(1)-memory scanner that finds the last valid top-level `"id"`
+/// anywhere in a discarded over-cap JSON-RPC line (including TS SDK's id-last layout).
+struct OversizedIdScanner {
+    phase: OversizedScanPhase,
+    depth: usize,
+    in_string: bool,
+    escape: bool,
+    key_buf: Vec<u8>,
+    key_overflow: bool,
+    reading_id: bool,
+    id_buf: Vec<u8>,
+    id_overflow: bool,
+    last_id: Option<Value>,
+}
+
+impl OversizedIdScanner {
+    fn new() -> Self {
+        Self {
+            phase: OversizedScanPhase::BeforeRoot,
+            depth: 0,
+            in_string: false,
+            escape: false,
+            key_buf: Vec::new(),
+            key_overflow: false,
+            reading_id: false,
+            id_buf: Vec::new(),
+            id_overflow: false,
+            last_id: None,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        if matches!(
+            self.phase,
+            OversizedScanPhase::Closed | OversizedScanPhase::Invalid
+        ) {
+            return;
+        }
+        for &b in bytes {
+            self.push_byte(b);
+            if matches!(
+                self.phase,
+                OversizedScanPhase::Closed | OversizedScanPhase::Invalid
+            ) {
+                break;
+            }
+        }
+    }
+
+    fn push_byte(&mut self, b: u8) {
+        if self.in_string {
+            if self.phase == OversizedScanPhase::Key && self.depth == 1 {
+                if self.key_buf.len() < 16 {
+                    self.key_buf.push(b);
+                } else {
+                    self.key_overflow = true;
+                }
+            } else if self.phase == OversizedScanPhase::Value
+                && self.depth == 1
+                && self.reading_id
+            {
+                if self.id_buf.len() < 256 {
+                    self.id_buf.push(b);
+                } else {
+                    self.id_overflow = true;
+                }
+            }
+            if self.escape {
+                self.escape = false;
+            } else if b == b'\\' {
+                self.escape = true;
+            } else if b == b'"' {
+                self.in_string = false;
+                if self.phase == OversizedScanPhase::Key && self.depth == 1 {
+                    self.reading_id = !self.key_overflow
+                        && serde_json::from_slice::<String>(&self.key_buf)
+                            .ok()
+                            .as_deref()
+                            == Some("id");
+                    self.phase = OversizedScanPhase::ExpectColon;
+                } else if self.phase == OversizedScanPhase::Value
+                    && self.depth == 1
+                    && self.reading_id
+                {
+                    self.finish_id();
+                }
+            }
+            return;
+        }
+
+        match self.phase {
+            OversizedScanPhase::BeforeRoot => {
+                if b.is_ascii_whitespace() {
+                    return;
+                }
+                if b == b'{' {
+                    self.depth = 1;
+                    self.phase = OversizedScanPhase::ExpectKeyOrEnd;
+                } else {
+                    self.phase = OversizedScanPhase::Invalid;
+                }
+            }
+            OversizedScanPhase::ExpectKeyOrEnd => {
+                if b.is_ascii_whitespace() {
+                    return;
+                }
+                match b {
+                    b'"' => {
+                        self.in_string = true;
+                        self.key_buf.clear();
+                        self.key_buf.push(b'"');
+                        self.key_overflow = false;
+                        self.phase = OversizedScanPhase::Key;
+                    }
+                    b'}' => {
+                        self.depth = 0;
+                        self.phase = OversizedScanPhase::Closed;
+                    }
+                    _ => self.phase = OversizedScanPhase::Invalid,
+                }
+            }
+            OversizedScanPhase::ExpectColon => {
+                if b.is_ascii_whitespace() {
+                    return;
+                }
+                if b == b':' {
+                    self.phase = OversizedScanPhase::Value;
+                    self.id_buf.clear();
+                    self.id_overflow = false;
+                } else {
+                    self.phase = OversizedScanPhase::Invalid;
+                }
+            }
+            OversizedScanPhase::Value => {
+                if self.depth == 1 {
+                    match b {
+                        b'"' => {
+                            self.in_string = true;
+                            if self.reading_id {
+                                if self.id_buf.len() < 256 {
+                                    self.id_buf.push(b'"');
+                                } else {
+                                    self.id_overflow = true;
+                                }
+                            }
+                        }
+                        b'{' | b'[' => {
+                            self.reading_id = false;
+                            self.depth += 1;
+                        }
+                        b',' => {
+                            if self.reading_id {
+                                self.finish_id();
+                            }
+                            self.phase = OversizedScanPhase::ExpectKeyOrEnd;
+                        }
+                        b'}' => {
+                            if self.reading_id {
+                                self.finish_id();
+                            }
+                            self.depth = 0;
+                            self.phase = OversizedScanPhase::Closed;
+                        }
+                        _ => {
+                            if self.reading_id
+                                && (!self.id_buf.is_empty() || !b.is_ascii_whitespace())
+                            {
+                                if self.id_buf.len() < 256 {
+                                    self.id_buf.push(b);
+                                } else {
+                                    self.id_overflow = true;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    match b {
+                        b'"' => self.in_string = true,
+                        b'{' | b'[' => self.depth += 1,
+                        b'}' | b']' => self.depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            OversizedScanPhase::Key | OversizedScanPhase::Closed | OversizedScanPhase::Invalid => {}
+        }
+    }
+
+    fn finish_id(&mut self) {
+        self.reading_id = false;
+        if self.id_overflow || self.id_buf.is_empty() {
+            return;
+        }
+        let decoded = String::from_utf8_lossy(&self.id_buf);
+        let trimmed = decoded.trim();
+        if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+            match &val {
+                Value::String(_) => self.last_id = Some(val),
+                Value::Number(n)
+                    if n.as_i64().is_some()
+                        || n.as_u64().is_some_and(|u| u <= i64::MAX as u64)
+                        || n.as_f64().is_some_and(|f| {
+                            f.is_finite()
+                                && f.fract() == 0.0
+                                && f.abs() < 9_007_199_254_740_992.0
+                        }) =>
+                {
+                    self.last_id = Some(val);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn take_id(mut self) -> Option<Value> {
+        self.last_id.take()
+    }
+}
+
+fn handle_oversized_mcp_line(
+    id: Option<Value>,
+    oversized_err_tx: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+) {
+    write_server_stderr_line("MCP stdio message exceeded 16 MiB limit; discarding");
+    if let Some(id) = id {
+        let resp = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32600, "message": "Request too large" }
+        });
+        if let Ok(mut line) = serde_json::to_vec(&resp) {
+            line.push(b'\n');
+            let _ = oversized_err_tx.send(line);
+        }
+    }
+}

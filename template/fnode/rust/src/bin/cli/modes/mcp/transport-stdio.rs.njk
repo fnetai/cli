@@ -1,0 +1,177 @@
+{# MCP stdio transport filter, stdout mux, and server runner; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
+
+fn spawn_filtered_mcp_stdin(
+    oversized_err_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    const MAX_LINE_LEN: usize = 16 * 1024 * 1024;
+    let (mut writer, reader) = tokio::io::duplex(64 * 1024);
+    let handle = tokio::spawn(async move {
+        let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
+        let mut buf: Vec<u8> = Vec::new();
+        let mut oversized_scanner: Option<OversizedIdScanner> = None;
+        loop {
+            let available = match stdin.fill_buf().await {
+                Ok(b) if b.is_empty() => break,
+                Ok(b) => b,
+                Err(_) => break,
+            };
+            if let Some(nl) = available.iter().position(|&b| b == b'\n') {
+                let take = &available[..nl];
+                if let Some(mut scanner) = oversized_scanner.take() {
+                    scanner.feed(take);
+                    handle_oversized_mcp_line(scanner.take_id(), &oversized_err_tx);
+                } else if buf.len() + take.len() <= MAX_LINE_LEN {
+                    buf.extend_from_slice(take);
+                    let raw_line = buf.strip_suffix(b"\r").unwrap_or(&buf);
+                    if !raw_line.is_empty() {
+                        let decoded = String::from_utf8_lossy(raw_line);
+                        let line_bytes = decoded.as_bytes();
+                        if is_valid_mcp_jsonrpc_line(line_bytes) {
+                            if writer.write_all(line_bytes).await.is_err()
+                                || writer.write_all(b"\n").await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    let mut scanner = OversizedIdScanner::new();
+                    scanner.feed(&buf);
+                    scanner.feed(take);
+                    handle_oversized_mcp_line(scanner.take_id(), &oversized_err_tx);
+                }
+                buf.clear();
+                buf.shrink_to(64 * 1024);
+                stdin.consume(nl + 1);
+            } else {
+                let len = available.len();
+                if let Some(ref mut scanner) = oversized_scanner {
+                    scanner.feed(available);
+                } else if buf.len() + len > MAX_LINE_LEN {
+                    let mut scanner = OversizedIdScanner::new();
+                    scanner.feed(&buf);
+                    scanner.feed(available);
+                    oversized_scanner = Some(scanner);
+                    buf.clear();
+                    buf.shrink_to(64 * 1024);
+                } else {
+                    buf.extend_from_slice(available);
+                }
+                stdin.consume(len);
+            }
+        }
+        if let Some(scanner) = oversized_scanner.take() {
+            handle_oversized_mcp_line(scanner.take_id(), &oversized_err_tx);
+        } else if !buf.is_empty() {
+            let raw_line = buf.strip_suffix(b"\r").unwrap_or(&buf);
+            if !raw_line.is_empty() {
+                let decoded = String::from_utf8_lossy(raw_line);
+                let line_bytes = decoded.as_bytes();
+                if is_valid_mcp_jsonrpc_line(line_bytes) {
+                    let _ = writer.write_all(line_bytes).await;
+                    let _ = writer.write_all(b"\n").await;
+                }
+            }
+        }
+    });
+    (reader, handle)
+}
+
+fn spawn_mcp_stdout_mux<W>(
+    mut mcp_stdout: W,
+    mut oversized_err_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<()>)
+where
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let (tx_stream, rx_stream) = tokio::io::duplex(64 * 1024);
+    let handle = tokio::spawn(async move {
+        let mut out_reader = tokio::io::BufReader::new(rx_stream);
+        let mut out_line: Vec<u8> = Vec::new();
+        let mut out_closed = false;
+        let mut err_closed = false;
+        while !out_closed || !err_closed {
+            tokio::select! {
+                res = out_reader.read_until(b'\n', &mut out_line), if !out_closed => {
+                    match res {
+                        Ok(0) | Err(_) => out_closed = true,
+                        Ok(_) => {
+                            let _ = mcp_stdout.write_all(&out_line).await;
+                            let _ = mcp_stdout.flush().await;
+                            out_line.clear();
+                            out_line.shrink_to(64 * 1024);
+                        }
+                    }
+                }
+                msg = oversized_err_rx.recv(), if !err_closed => {
+                    match msg {
+                        Some(bytes) => {
+                            let _ = mcp_stdout.write_all(&bytes).await;
+                            let _ = mcp_stdout.flush().await;
+                        }
+                        None => err_closed = true,
+                    }
+                }
+            }
+        }
+    });
+    (tx_stream, handle)
+}
+
+async fn run_mcp_stdio_server() {
+    use rmcp::ServiceExt;
+
+    let server = match FlownetMcpServer::new() {
+        Ok(s) => s,
+        Err(e) => {
+            write_server_stderr_line(&format!("The input or output schema of the project's tool cannot be compiled: {e}"));
+            std::process::exit(1);
+        }
+    };
+
+    let (oversized_err_tx, oversized_err_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (filtered_stdin, stdin_handle) = spawn_filtered_mcp_stdin(oversized_err_tx);
+
+    #[cfg(unix)]
+    let (mcp_out_writer, stdout_mux_handle) = {
+        let writer = match take_mcp_stdio_writer() {
+            Ok(w) => w,
+            Err(e) => {
+                write_server_stderr_line(&format!("Error initializing MCP stdio transport: {e}"));
+                std::process::exit(1);
+            }
+        };
+        spawn_mcp_stdout_mux(writer, oversized_err_rx)
+    };
+
+    #[cfg(not(unix))]
+    let (mcp_out_writer, stdout_mux_handle) =
+        spawn_mcp_stdout_mux(tokio::io::stdout(), oversized_err_rx);
+
+    let serve_result = server.serve((filtered_stdin, mcp_out_writer)).await;
+
+    let mut exit_code = 0;
+    match serve_result {
+        Ok(running) => {
+            if let Err(e) = running.waiting().await {
+                write_server_stderr_line(&format!("MCP server error: {e}"));
+                exit_code = 1;
+            }
+        }
+        Err(rmcp::service::ServerInitializeError::ConnectionClosed(_)) => {}
+        Err(e) => {
+            write_server_stderr_line(&format!("MCP server initialization error: {e}"));
+            exit_code = 1;
+        }
+    }
+    stdin_handle.abort();
+    let _ = stdout_mux_handle.await;
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
+}

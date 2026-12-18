@@ -1,0 +1,32 @@
+{# MCP HTTP boxed response and JSON-RPC error response builders; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
+
+type McpBoxBody = http_body_util::combinators::BoxBody<hyper::body::Bytes, std::convert::Infallible>;
+
+fn mcp_box_response(
+    status: hyper::StatusCode,
+    content_type: Option<&'static str>,
+    body: impl Into<hyper::body::Bytes>,
+) -> hyper::Response<McpBoxBody> {
+    use http_body_util::BodyExt;
+    let mut builder = hyper::Response::builder().status(status);
+    if let Some(ct) = content_type {
+        builder = builder.header(hyper::header::CONTENT_TYPE, ct);
+    }
+    builder
+        .body(http_body_util::Full::new(body.into()).boxed())
+        .expect("valid HTTP response")
+}
+
+fn mcp_jsonrpc_error_response(
+    status: hyper::StatusCode,
+    code: i32,
+    message: &str,
+) -> hyper::Response<McpBoxBody> {
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "error": { "code": code, "message": message },
+        "id": null
+    })
+    .to_string();
+    mcp_box_response(status, Some("application/json"), body)
+}

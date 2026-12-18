@@ -1,0 +1,144 @@
+{# MCP Streamable HTTP server startup and connection accept loop; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
+
+async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
+    let server = match FlownetMcpServer::new() {
+        Ok(s) => std::sync::Arc::new(s),
+        Err(e) => {
+            write_server_stderr_line(&format!("The input or output schema of the project's tool cannot be compiled: {e}"));
+            std::process::exit(1);
+        }
+    };
+
+    let is_loopback = matches!(
+        host.map(str::trim),
+        Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+    );
+    let allowed_hosts: Option<Vec<String>> = if is_loopback {
+        let mut list = vec![
+            String::from("localhost"),
+            String::from("127.0.0.1"),
+            String::from("[::1]"),
+        ];
+        if let Some(named) = MCP_NAMED_HOSTS {
+            list.extend(named.iter().map(|h| (*h).to_string()));
+        }
+        Some(list)
+    } else {
+        MCP_NAMED_HOSTS.map(|named| named.iter().map(|h| (*h).to_string()).collect())
+    };
+    let allowed_origins: Option<Vec<String>> = if is_loopback {
+        let mut list = vec![
+            String::from("localhost"),
+            String::from("127.0.0.1"),
+            String::from("[::1]"),
+        ];
+        if let Some(named) = MCP_NAMED_ORIGINS {
+            list.extend(named.iter().map(|o| (*o).to_string()));
+        }
+        Some(list)
+    } else {
+        MCP_NAMED_ORIGINS.map(|named| named.iter().map(|o| (*o).to_string()).collect())
+    };
+
+    let mut session_manager =
+        rmcp::transport::streamable_http_server::session::local::LocalSessionManager::default();
+    session_manager.session_config.keep_alive =
+        Some(std::time::Duration::from_millis(MCP_SESSION_IDLE_MS));
+    let session_manager = std::sync::Arc::new(session_manager);
+
+    let mcp_config = rmcp::transport::streamable_http_server::tower::StreamableHttpServerConfig::default()
+        .disable_allowed_hosts()
+        .disable_allowed_origins()
+        .with_legacy_session_mode(true)
+        .with_json_response(true)
+        .with_max_request_body_bytes(MCP_MAX_HTTP_BODY_BYTES);
+
+    let factory_server = std::sync::Arc::clone(&server);
+    let mcp_service = rmcp::transport::streamable_http_server::tower::StreamableHttpService::new(
+        move || Ok(std::sync::Arc::clone(&factory_server)),
+        std::sync::Arc::clone(&session_manager),
+        mcp_config,
+    );
+
+    let listener = match bind_http_listener(host, port).await {
+        Ok(l) => l,
+        Err(e) => {
+            let bind_label = host.unwrap_or("*");
+            write_server_stderr_line(&format!("Error: Failed to bind MCP HTTP server on {bind_label}:{port}: {e}"));
+            std::process::exit(1);
+        }
+    };
+    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    let raw_display_host = host.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("0.0.0.0");
+    let url_host = if raw_display_host.contains(':') && !raw_display_host.starts_with('[') {
+        format!("[{raw_display_host}]")
+    } else {
+        raw_display_host.to_string()
+    };
+
+    write_server_log_line("MCP server started with Streamable HTTP transport");
+    write_server_log_line(&format!("MCP endpoint: http://{url_host}:{bound_port}{MCP_HTTP_PATH}"));
+{%- if rust.mcpHttpEndpointEnabled %}
+    write_server_log_line(&format!("HTTP endpoint: http://{url_host}:{bound_port}{MCP_HTTP_INPUT_PATH}"));
+{%- endif %}
+{%- if rust.mcpWsEndpointEnabled %}
+    write_server_log_line(&format!("WebSocket endpoint: ws://{url_host}:{bound_port}{MCP_WS_PATH}"));
+{%- endif %}
+    write_server_log_line(&format!("Listening on {raw_display_host}:{bound_port}"));
+    if host.is_none() {
+        write_server_stderr_line("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+    }
+
+    let state = std::sync::Arc::new(McpHttpState {
+        mcp_service,
+        session_manager,
+        allowed_hosts,
+        allowed_origins,
+        verbose,
+    });
+
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let state = std::sync::Arc::clone(&state);
+                tokio::spawn(async move {
+{%- if rust.mcpWsEndpointEnabled %}
+                    let upgrade_armed =
+                        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new_for_mcp_ws(
+                        stream,
+                        std::sync::Arc::clone(&upgrade_armed),
+                    ));
+{%- else %}
+                    let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new(stream));
+{%- endif %}
+                    let conn = hyper::server::conn::http1::Builder::new()
+                        .keep_alive(true)
+                        .max_buf_size(16 * 1024)
+                        .timer(hyper_util::rt::TokioTimer::new())
+                        .header_read_timeout(std::time::Duration::from_secs(12))
+                        .serve_connection(
+                            io,
+                            hyper::service::service_fn(move |req| {
+                                handle_mcp_http_request(
+                                    req,
+                                    std::sync::Arc::clone(&state),
+{%- if rust.mcpWsEndpointEnabled %}
+                                    std::sync::Arc::clone(&upgrade_armed),
+{%- endif %}
+                                )
+                            }),
+                        );
+{%- if rust.mcpWsEndpointEnabled %}
+                    let _ = conn.with_upgrades().await;
+{%- else %}
+                    let _ = conn.await;
+{%- endif %}
+                });
+            }
+            Err(e) => {
+                write_server_stderr_line(&format!("Error accepting MCP HTTP connection: {e}"));
+            }
+        }
+    }
+}

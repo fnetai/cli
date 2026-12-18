@@ -1,0 +1,65 @@
+{# MCP call error extraction and stdio fd redirect helper; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
+
+fn extract_mcp_call_error(err: &CallError) -> (String, Option<Map<String, Value>>) {
+    let message = err.to_string();
+    let facts = match err {
+        CallError::Core(inner) => inner
+            .downcast_ref::<{{ rust.libIdent }}::FlowError>()
+            .and_then(|fe| {
+                let mut m = Map::new();
+                if let Some(ref name) = fe.name {
+                    if !name.is_empty() && name != "Error" {
+                        m.insert(String::from("name"), Value::String(name.clone()));
+                    }
+                }
+                if let Some(ref code) = fe.code {
+                    m.insert(String::from("code"), Value::String(code.clone()));
+                }
+                if let Some(status) = fe.status {
+                    m.insert(String::from("status"), Value::Number(status.into()));
+                }
+                if m.is_empty() { None } else { Some(m) }
+            }),
+        CallError::InvalidInput(_) => None,
+    };
+    (message, facts)
+}
+
+#[cfg(unix)]
+fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
+    use std::os::unix::io::FromRawFd;
+    let _ = io::stdout().flush();
+    // Use F_DUPFD_CLOEXEC with min fd 3 (defensive against fd 2 reuse if fd 2 is ever closed;
+    // Rust's Unix runtime normally reopens closed fd 0/1/2 on /dev/null before main).
+    let saved_fd = unsafe { libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3) };
+    if saved_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let stderr_open = unsafe { libc::fcntl(2, libc::F_GETFD) } >= 0;
+    let divert_res = if stderr_open {
+        unsafe { libc::dup2(2, 1) }
+    } else {
+        let devnull = unsafe {
+            libc::open(
+                b"/dev/null\0".as_ptr() as *const libc::c_char,
+                libc::O_WRONLY,
+            )
+        };
+        if devnull < 0 {
+            -1
+        } else {
+            let r = unsafe { libc::dup2(devnull, 1) };
+            if devnull != 1 {
+                unsafe { libc::close(devnull) };
+            }
+            r
+        }
+    };
+    if divert_res < 0 {
+        let err = io::Error::last_os_error();
+        unsafe { libc::close(saved_fd) };
+        return Err(err);
+    }
+    let std_file = unsafe { std::fs::File::from_raw_fd(saved_fd) };
+    Ok(tokio::fs::File::from_std(std_file))
+}

@@ -1,0 +1,303 @@
+{# MCP single-tool server implementation; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled and not rust.mcpFlowTools #}
+
+struct FlownetMcpServer {
+    tool: rmcp::model::Tool,
+{%- if rust.mcpToolHasInputSchema %}
+    input_validator: jsonschema::Validator,
+{%- endif %}
+{%- if rust.mcpToolOutputSchemaJson %}
+    output_validator: jsonschema::Validator,
+{%- endif %}
+}
+
+impl FlownetMcpServer {
+    fn new() -> Result<Self, String> {
+        let input_schema_map: rmcp::model::JsonObject =
+            serde_json::from_str(MCP_TOOL_INPUT_SCHEMA_JSON)
+                .map_err(|e| format!("Invalid input schema: {e}"))?;
+        let{% if rust.mcpToolHasMeta %} mut{% endif %} tool = rmcp::model::Tool::new(
+            MCP_TOOL_NAME,
+            MCP_TOOL_DESCRIPTION,
+            std::sync::Arc::new(input_schema_map),
+        );
+{%- if rust.mcpToolTitleLiteral %}
+        tool = tool.with_title(MCP_TOOL_TITLE);
+{%- endif %}
+{%- if rust.mcpToolOutputSchemaJson %}
+        let output_schema_map: rmcp::model::JsonObject =
+            serde_json::from_str(MCP_TOOL_OUTPUT_SCHEMA_JSON)
+                .map_err(|e| format!("Invalid output schema: {e}"))?;
+        tool = tool.with_raw_output_schema(std::sync::Arc::new(output_schema_map));
+{%- endif %}
+{%- if rust.mcpToolAnnotationsJson %}
+        let annotations: rmcp::model::ToolAnnotations =
+            serde_json::from_str(MCP_TOOL_ANNOTATIONS_JSON)
+                .map_err(|e| format!("Invalid tool annotations: {e}"))?;
+        tool = tool.with_annotations(annotations);
+{%- endif %}
+{%- if rust.mcpToolHasInputSchema %}
+        let input_validator =
+            compile_mcp_schema_validator(MCP_TOOL_INPUT_SCHEMA_JSON, "input schema")?;
+{%- endif %}
+{%- if rust.mcpToolOutputSchemaJson %}
+        let output_validator =
+            compile_mcp_schema_validator(MCP_TOOL_OUTPUT_SCHEMA_JSON, "output schema")?;
+{%- endif %}
+        Ok(Self {
+            tool,
+{%- if rust.mcpToolHasInputSchema %}
+            input_validator,
+{%- endif %}
+{%- if rust.mcpToolOutputSchemaJson %}
+            output_validator,
+{%- endif %}
+        })
+    }
+}
+
+impl rmcp::ServerHandler for FlownetMcpServer {
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        let caps = rmcp::model::ServerCapabilities::builder()
+            .enable_tools()
+            .enable_tool_list_changed()
+{%- if rust.mcpHasProjectResources %}
+            .enable_resources()
+            .enable_resources_list_changed()
+{%- endif %}
+            .build();
+        rmcp::model::ServerConfig::new(caps).with_server_info(
+            rmcp::model::Implementation::new(MCP_SERVER_NAME, MCP_SERVER_VERSION),
+        )
+    }
+
+    fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListToolsResult, rmcp::ErrorData>> + Send + '_ {
+        std::future::ready(Ok(rmcp::model::ListToolsResult::with_all_items(vec![
+            self.tool.clone(),
+        ])))
+    }
+
+    fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::CallToolResponse, rmcp::ErrorData>> + Send + '_ {
+        async move {
+            if request.name.as_ref() != MCP_TOOL_NAME {
+                return Err(rmcp::ErrorData::invalid_params(
+                    format!("Tool {} not found", request.name),
+                    None,
+                ));
+            }
+
+            let input = Value::Object(request.arguments.unwrap_or_default());
+
+{%- if rust.mcpToolHasInputSchema %}
+            let errors: Vec<String> = self
+                .input_validator
+                .iter_errors(&input)
+                .map(|e| format_mcp_validation_error(&e))
+                .collect();
+            if !errors.is_empty() {
+                let res = rmcp::model::CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(format!(
+                        "Input validation error: Invalid arguments for tool {MCP_TOOL_NAME}: {}",
+                        errors.join(", ")
+                    )),
+                ]);
+                return Ok(rmcp::model::CallToolResponse::from(res));
+            }
+{%- endif %}
+
+{% if rust.isAsync %}{%- if rust.flowNeedsProcess %}            let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
+            let cancel_for_task = cancel.clone();
+            let mut handle = tokio::spawn(async move {
+                match {{ rust.libIdent }}::call_checked_with_cancel(input, cancel_for_task).await {
+                    Ok(val) => Ok(val),
+                    Err(err) => Err(extract_mcp_call_error(&err)),
+                }
+            });
+            let core_result = tokio::select! {
+                biased;
+                _ = context.ct.cancelled() => {
+                    cancel.cancel();
+                    let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle).await;
+                    handle.abort();
+                    return Err(rmcp::ErrorData::new(
+                        rmcp::model::ErrorCode(-32800),
+                        "Request cancelled",
+                        None,
+                    ));
+                }
+{%- else %}            let mut handle = tokio::spawn(async move {
+                match {{ rust.libIdent }}::call_checked(input).await {
+                    Ok(val) => Ok(val),
+                    Err(err) => Err(extract_mcp_call_error(&err)),
+                }
+            });
+            let core_result = tokio::select! {
+                biased;
+                _ = context.ct.cancelled() => {
+                    handle.abort();
+                    return Err(rmcp::ErrorData::new(
+                        rmcp::model::ErrorCode(-32800),
+                        "Request cancelled",
+                        None,
+                    ));
+                }
+{%- endif %}
+                join_res = &mut handle => match join_res {
+                    Ok(r) => r,
+                    Err(join_err) => {
+                        let msg = if join_err.is_panic() {
+                            let payload = join_err.into_panic();
+                            if let Some(s) = payload.downcast_ref::<&str>() {
+                                (*s).to_string()
+                            } else if let Some(s) = payload.downcast_ref::<String>() {
+                                s.clone()
+                            } else {
+                                "task panicked".to_string()
+                            }
+                        } else {
+                            join_err.to_string()
+                        };
+{%- if rust.secretsEnabled %}
+                        let msg = {{ rust.libIdent }}::redact(&msg);
+{%- endif %}
+                        Err((msg, None))
+                    }
+                },
+            };
+{% else %}            let handle = tokio::task::spawn_blocking(move || {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    {{ rust.libIdent }}::call_checked(input)
+                })) {
+                    Ok(Ok(val)) => Ok(val),
+                    Ok(Err(err)) => Err(extract_mcp_call_error(&err)),
+                    Err(payload) => {
+                        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                            (*s).to_string()
+                        } else if let Some(s) = payload.downcast_ref::<String>() {
+                            s.clone()
+                        } else {
+                            "task panicked".to_string()
+                        };
+{%- if rust.secretsEnabled %}
+                        let msg = {{ rust.libIdent }}::redact(&msg);
+{%- endif %}
+                        Err((msg, None))
+                    }
+                }
+            });
+            let core_result = tokio::select! {
+                biased;
+                _ = context.ct.cancelled() => {
+                    return Err(rmcp::ErrorData::new(
+                        rmcp::model::ErrorCode(-32800),
+                        "Request cancelled",
+                        None,
+                    ));
+                }
+                join_res = handle => match join_res {
+                    Ok(r) => r,
+                    Err(join_err) => Err((join_err.to_string(), None)),
+                },
+            };
+{% endif %}
+            match core_result {
+                Ok(val) => {
+                    let serialized = serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
+{%- if rust.mcpToolOutputSchemaJson %}
+                    if !val.is_object() {
+                        let res = rmcp::model::CallToolResult::error(vec![
+                            rmcp::model::ContentBlock::text(format!(
+                                "Error: {MCP_TOOL_NAME} returned {serialized}, and its output is an object"
+                            )),
+                        ]);
+                        return Ok(rmcp::model::CallToolResponse::from(res));
+                    }
+                    let out_errors: Vec<String> = self
+                        .output_validator
+                        .iter_errors(&val)
+                        .map(|e| format_mcp_validation_error(&e))
+                        .collect();
+                    if !out_errors.is_empty() {
+                        let res = rmcp::model::CallToolResult::error(vec![
+                            rmcp::model::ContentBlock::text(format!(
+                                "Output validation error: Invalid structured content for tool {MCP_TOOL_NAME}: {}",
+                                out_errors.join(", ")
+                            )),
+                        ]);
+                        return Ok(rmcp::model::CallToolResponse::from(res));
+                    }
+                    let mut res = rmcp::model::CallToolResult::success(vec![
+                        rmcp::model::ContentBlock::text(serialized),
+                    ]);
+                    res.structured_content = Some(val);
+                    res.is_error = None;
+                    Ok(rmcp::model::CallToolResponse::from(res))
+{%- else %}
+                    let mut res = rmcp::model::CallToolResult::success(vec![
+                        rmcp::model::ContentBlock::text(serialized),
+                    ]);
+                    res.is_error = None;
+                    Ok(rmcp::model::CallToolResponse::from(res))
+{%- endif %}
+                }
+                Err((msg, facts)) => {
+                    let mut res = rmcp::model::CallToolResult::error(vec![
+                        rmcp::model::ContentBlock::text(format!("Error: {msg}")),
+                    ]);
+                    if let Some(facts_map) = facts {
+                        let mut meta = Map::new();
+                        meta.insert(String::from("ai.flownet/error"), Value::Object(facts_map));
+                        res.meta = Some(rmcp::model::MetaObject(meta));
+                    }
+                    Ok(rmcp::model::CallToolResponse::from(res))
+                }
+            }
+        }
+    }
+{%- if rust.mcpHasProjectResources %}
+
+    fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListResourcesResult, rmcp::ErrorData>> + Send + '_ {
+        let items = MCP_PROJECT_RESOURCES
+            .iter()
+            .map(|r| {
+                rmcp::model::Resource::new(r.uri, r.name)
+                    .with_title(r.title)
+                    .with_description(r.description)
+                    .with_mime_type(r.mime_type)
+            })
+            .collect();
+        std::future::ready(Ok(rmcp::model::ListResourcesResult::with_all_items(items)))
+    }
+
+    fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData>> + Send + '_ {
+        let found = MCP_PROJECT_RESOURCES.iter().find(|r| r.uri == request.uri);
+        let result = match found {
+            Some(r) => Ok(rmcp::model::ReadResourceResponse::from(
+                rmcp::model::ReadResourceResult::new(vec![
+                    rmcp::model::ResourceContents::text(r.text, r.uri).with_mime_type(r.mime_type),
+                ]),
+            )),
+            None => Err(rmcp::ErrorData::invalid_params(
+                format!("Resource not found: {}", request.uri),
+                Some(serde_json::json!({ "uri": request.uri })),
+            )),
+        };
+        std::future::ready(result)
+    }
+{%- endif %}
+}
