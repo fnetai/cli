@@ -1,0 +1,772 @@
+import { describe, test, expect, afterAll } from 'bun:test';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const FNET_CLI = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
+const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-8b2-target-'));
+const TMP_DIRS = [SHARED_TARGET_DIR];
+
+function sha256File(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function makeTempDir(prefix) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  TMP_DIRS.push(dir);
+  return dir;
+}
+
+function buildRustFlow(name, flowsYaml, { files = {}, fnetExtra = '' } = {}) {
+  const dir = makeTempDir(`fnet-rs8b2-${name}-`);
+  fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'fnet.yml'),
+    `name: ${name}\nfeatures:\n  app: false\n  print_steps: false\n  s::runtime.type: rust\n${fnetExtra}`,
+    'utf8'
+  );
+  fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, 'utf8');
+  }
+
+  const gen = spawnSync('bun', [FNET_CLI, 'build', '--mode', 'file'], { cwd: dir, encoding: 'utf8' });
+  if (gen.status !== 0) {
+    throw new Error(`fnet build --mode file failed (${gen.status}):\n${gen.stdout}\n${gen.stderr}`);
+  }
+
+  const wsDir = path.join(dir, '.workspace');
+  const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
+    cwd: wsDir,
+    encoding: 'utf8',
+    env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
+  });
+  if (cargo.status !== 0) {
+    throw new Error(`cargo build failed (${cargo.status}):\n${cargo.stdout}\n${cargo.stderr}`);
+  }
+  const crateWarnings = [];
+  for (const line of (cargo.stdout || '').split('\n')) {
+    if (!line.trim().startsWith('{')) continue;
+    try {
+      const msg = JSON.parse(line);
+      if (msg.reason === 'compiler-message' && msg.message?.level === 'warning') {
+        crateWarnings.push(msg.message.rendered || msg.message.message);
+      }
+    } catch {}
+  }
+  expect(crateWarnings).toEqual([]);
+
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const binPath = path.join(SHARED_TARGET_DIR, 'debug', `${name}${ext}`);
+  return { dir, binPath };
+}
+
+function runRustBin(binPath, cliArgs = [], { env = process.env, input } = {}) {
+  const r = spawnSync(binPath, ['--stdout-format', 'json', ...cliArgs], {
+    encoding: 'utf8',
+    env,
+    input,
+  });
+  return {
+    status: r.status,
+    stdout: r.stdout,
+    stderr: r.stderr,
+    json: r.status === 0 && r.stdout.trim() ? JSON.parse(r.stdout.trim()) : null,
+  };
+}
+
+function buildBunFlow(name, flowsYaml) {
+  const dir = makeTempDir(`fnet-bun8b2-${name}-`);
+  fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'fnet.yml'),
+    `name: ${name}\nfeatures:\n  app: false\n  print_steps: false\n  s::runtime.type: bun\n`,
+    'utf8'
+  );
+  fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
+  const build = spawnSync('bun', [FNET_CLI, 'build'], { cwd: dir, encoding: 'utf8' });
+  if (build.status !== 0) {
+    throw new Error(`bun fnet build failed (${build.status}):\n${build.stdout}\n${build.stderr}`);
+  }
+  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+}
+
+function runBunFlow(entry, cliArgs = [], { env = process.env, input } = {}) {
+  const r = spawnSync('bun', [entry, '--stdout-format', 'json', ...cliArgs], {
+    encoding: 'utf8',
+    env,
+    input,
+  });
+  return {
+    status: r.status,
+    stdout: r.stdout,
+    stderr: r.stderr,
+    json: r.status === 0 && r.stdout.trim() ? JSON.parse(r.stdout.trim()) : null,
+  };
+}
+
+function makeExecutableScript(dir, name, jsBody) {
+  const full = path.join(dir, name);
+  fs.writeFileSync(full, `#!/usr/bin/env bun\n${jsBody}\n`, 'utf8');
+  fs.chmodSync(full, 0o755);
+  return full;
+}
+
+afterAll(() => {
+  for (const d of TMP_DIRS) {
+    try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+  }
+});
+
+describe('Phase 8b.2: Rust flows — call: src:/crate:, call: bin:, pipeline:, and native shell:', () => {
+  test('call: src: (sync, async, typed params, nested module, FlowError propagation) & call: crate: (local path crate)', () => {
+    // Create a local path Cargo crate to verify `call: crate:<name>::<fn>`
+    const crateDir = makeTempDir('fnet-rs-path-crate-');
+    fs.mkdirSync(path.join(crateDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(crateDir, 'Cargo.toml'),
+      `[package]\nname = "my-helper"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\nserde_json = "1"\n`,
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(crateDir, 'src', 'lib.rs'),
+      `use serde_json::{json, Value};
+pub fn triple(input: Value) -> Value {
+    let n = input.get("n").and_then(|v| v.as_i64()).unwrap_or(0);
+    json!({ "tripled": n * 3 })
+}
+pub fn greet(name: String) -> String {
+    format!("hi, {name}!")
+}
+`,
+      'utf8'
+    );
+
+    const { binPath } = buildRustFlow(
+      'rs-src-crate',
+      `main:
+  steps:
+    - def_call:
+        call: src:math
+        args:
+          x: 7
+        result: from_default
+    - async_call:
+        from: src:math
+        call: use:e::async_double
+        args:
+          x: 11
+        result: from_async
+    - typed_call:
+        from: src:math
+        call: use:e::add
+        args: [15, 27]
+        result: from_typed
+    - nested_call:
+        from: src:utils/fmt
+        call: use:e::shout
+        args: "rust"
+        result: from_nested
+    - err_call:
+        try:
+          from: src:math
+          call: use:e::fail_structured
+          args: {}
+        except:
+          assign:
+            - caught_name: e::error["name"].clone()
+            - caught_code: e::error["code"].clone()
+            - caught_status: e::error["status"].clone()
+    - panic_call:
+        try:
+          from: src:math
+          call: use:e::boom_panic
+          args: {}
+        except:
+          assign:
+            - panic_name: e::error["name"].clone()
+            - panic_msg: e::error["message"].clone()
+    - crate_direct:
+        call: crate:my-helper::triple
+        args:
+          n: 9
+        result: from_crate
+    - crate_from:
+        from: crate:my-helper
+        call: use:e::greet
+        args: "Ada"
+        result: from_crate_greet
+    - finish:
+        return:
+          from_default: v::from_default
+          from_async: v::from_async
+          from_typed: v::from_typed
+          from_nested: v::from_nested
+          caught_name: v::caught_name
+          caught_code: v::caught_code
+          caught_status: v::caught_status
+          panic_name: v::panic_name
+          panic_msg: v::panic_msg
+          from_crate: v::from_crate
+          from_crate_greet: v::from_crate_greet
+`,
+      {
+        fnetExtra: `dependencies:\n  my-helper:\n    path: ${JSON.stringify(crateDir)}\n`,
+        files: {
+          'src/math.rs': `use serde_json::{json, Value};
+
+pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    let x = input.get("x").and_then(|v| v.as_i64()).unwrap_or(0);
+    Ok(json!({ "squared": x * x }))
+}
+
+pub async fn async_double(input: Value) -> Result<Value, crate::FlowError> {
+    let x = input.get("x").and_then(|v| v.as_i64()).unwrap_or(0);
+    Ok(json!({ "doubled": x * 2 }))
+}
+
+pub fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn fail_structured(_input: Value) -> Result<Value, crate::FlowError> {
+    Err(crate::FlowError::new("bad math").with_name("MathError").with_code("E_MATH").with_status(400))
+}
+
+pub fn boom_panic(_input: Value) -> Value {
+    let opt: Option<i64> = None;
+    json!(opt.expect("src module panic"))
+}
+`,
+          'src/utils/fmt.rs': `pub fn shout(s: String) -> String {
+    format!("{}!", s.to_uppercase())
+}
+`,
+        },
+      }
+    );
+
+    const res = runRustBin(binPath);
+    expect(res.status).toBe(0);
+    expect(res.json).toEqual({
+      from_default: { squared: 49 },
+      from_async: { doubled: 22 },
+      from_typed: 42,
+      from_nested: 'RUST!',
+      caught_name: 'MathError',
+      caught_code: 'E_MATH',
+      caught_status: 400,
+      panic_name: 'Panic',
+      panic_msg: 'src module panic',
+      from_crate: { tripled: 27 },
+      from_crate_greet: 'hi, Ada!',
+    });
+
+    // R1: call: src: receiving `&crate::Context` with `secrets:` redacts secret on error in default mode
+    const { binPath: secBin } = buildRustFlow(
+      'rs-src-secret',
+      `main:
+  steps:
+    - s:
+        call: src:sec
+        args: {}
+`,
+      {
+        fnetExtra: '',
+        files: {
+          'fnet.yml': `name: rs-src-secret\nsecrets:\n  api_key:\n    description: Test secret\nfeatures:\n  app: false\n  print_steps: false\n  s::runtime.type: rust\n`,
+          'src/sec.rs': `use serde_json::Value;
+pub fn default(_input: Value, ctx: &crate::Context) -> Result<Value, crate::FlowError> {
+    let k = ctx.secret("api_key")?;
+    Err(crate::FlowError::new(format!("src leaked {k}")))
+}
+`,
+        },
+      }
+    );
+    const secRun = runRustBin(secBin, [], { env: { ...process.env, API_KEY: 's3cr3t_src_val' } });
+    expect(secRun.status).toBe(1);
+    expect(secRun.stdout).not.toContain('s3cr3t_src_val');
+    expect(secRun.stderr).not.toContain('s3cr3t_src_val');
+    expect(secRun.stderr).toContain('[secret api_key]');
+  }, 120_000);
+
+  test('call: bin:<name> shared Bun-vs-Rust conformance suite (exact #317 contract)', () => {
+    const fakeHome = makeTempDir('fnet-callbin-home-');
+    const binsDir = path.join(fakeHome, '.fnet', 'bin');
+    const metaDir = path.join(fakeHome, '.fnet', 'metadata');
+    const workCwd = makeTempDir('fnet-callbin-cwd-');
+    fs.mkdirSync(binsDir, { recursive: true });
+    fs.mkdirSync(metaDir, { recursive: true });
+
+    // Mock call/1 binary covering success, omitted args -> {}, env/cwd, stderr prefix, exit 1 FlowError,
+    // exit 1 invalid envelope, exit 2 crash, slow timeout, and oversized output.
+    const helperBin = makeExecutableScript(
+      binsDir,
+      'mock-call1',
+      `
+const args = process.argv.slice(2);
+if (args[0] !== '--cli-mode' || args[1] !== 'call') {
+  console.error('unexpected argv: ' + JSON.stringify(args));
+  process.exit(9);
+}
+const raw = await new Response(Bun.stdin.stream()).text();
+const input = JSON.parse(raw);
+if (input.mode === 'ok') {
+  console.error('trace line 1');
+  process.stdout.write(JSON.stringify({ sum: (input.a || 0) + (input.b || 0), envVal: process.env.TEST_BIN_ENV || null, cwd: process.cwd() }) + '\\n');
+  process.exit(0);
+}
+if (input.mode === 'flow_error') {
+  process.stdout.write(JSON.stringify({ error: { message: 'domain nope', name: 'DomainError', code: 'E_DOM', status: 422 } }) + '\\n');
+  process.exit(1);
+}
+if (input.mode === 'bad_exit1') {
+  console.error('crash hint');
+  process.stdout.write('not-json');
+  process.exit(1);
+}
+if (input.mode === 'sleep') {
+  await Bun.sleep(5000);
+  process.stdout.write('{}\\n');
+  process.exit(0);
+}
+if (input.mode === 'big') {
+  process.stdout.write(JSON.stringify({ pad: 'x'.repeat(2048) }) + '\\n');
+  process.exit(0);
+}
+if (input.mode === 'grandchild_stderr') {
+  const { spawn } = await import('node:child_process');
+  const gc = spawn('sh', ['-c', 'sleep 2'], { stdio: ['ignore', 'ignore', 'inherit'], detached: true });
+  gc.unref();
+  console.error('gc-parent-line');
+  process.stdout.write(JSON.stringify({ gcDone: true }) + '\\n');
+  process.exit(0);
+}
+// Default (including omitted args -> {})
+process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, keys: Object.keys(input) }) + '\\n');
+`
+    );
+
+    const helperSha = sha256File(helperBin);
+    const symlinkTarget = path.join(binsDir, 'mock-symlink');
+    fs.symlinkSync(helperBin, symlinkTarget);
+
+    // Build a real Rust target binary to verify Rust flow -> Rust binary over call/1 too!
+    const { binPath: realRustTarget } = buildRustFlow(
+      'rs-callee',
+      `main:
+  params:
+    - x: 5
+  steps:
+    - done:
+        return:
+          tripled: e::v::x.as_i64().unwrap_or(0) * 3
+`
+    );
+
+    fs.writeFileSync(
+      path.join(metaDir, 'binaries.json'),
+      JSON.stringify(
+        {
+          binaries: {
+            'mock-ok': { path: helperBin, protocols: ['call/1'], sha256: helperSha },
+            'mock-sym': { path: symlinkTarget, protocols: ['call/1'], isSymlink: true },
+            'mock-bad-sha': { path: helperBin, protocols: ['call/1'], sha256: '0'.repeat(64) },
+            'mock-legacy': { path: helperBin, protocols: [] },
+            'mock-bad-sym': { path: helperBin, protocols: ['call/1'], isSymlink: 'true' },
+            'mock-no-sha': { path: helperBin, protocols: ['call/1'] },
+            'mock-missing-file': { path: path.join(binsDir, 'does-not-exist'), protocols: ['call/1'], sha256: helperSha },
+            'rust-callee': { path: realRustTarget, protocols: ['call/1'], sha256: sha256File(realRustTarget) },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    // One identical flow YAML executed on BOTH Bun and Rust — shared conformance table!
+    const conformanceYaml = (runtime) => {
+      const e = (rs, js) => JSON.stringify(runtime === 'rust' ? rs : js);
+      return `main:
+  steps:
+    - ok_step:
+        call: bin:mock-ok
+        args:
+          mode: ok
+          a: 10
+          b: 32
+        env:
+          TEST_BIN_ENV: hello-env
+        cwd: ${JSON.stringify(workCwd)}
+        result: ok_res
+    - omitted_args:
+        call: bin:mock-ok
+        result: omitted_res
+    - symlink_ok:
+        call: bin:mock-sym
+        result: sym_res
+    - rust_to_rust:
+        call: bin:rust-callee
+        args:
+          x: 14
+        result: rust_res
+    - flow_err:
+        try:
+          call: bin:mock-ok
+          args:
+            mode: flow_error
+        except:
+          assign:
+            - flow_err_out: ${e('e::serde_json::json!({ "name": error["name"], "code": error["code"], "status": error["status"], "message": error["message"] })', 'e::({ name: error.name, code: error.code, status: error.status, message: error.message })')}
+    - bad_exit1:
+        try:
+          call: bin:mock-ok
+          args:
+            mode: bad_exit1
+        except:
+          assign:
+            - bad_exit1_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("without a valid error envelope"), "hasTail": error["message"].as_str().unwrap_or("").contains("crash hint") })', 'e::({ name: error.name, hasMsg: error.message.includes("without a valid error envelope"), hasTail: error.message.includes("crash hint") })')}
+    - timeout_case:
+        try:
+          call: bin:mock-ok
+          args:
+            mode: sleep
+          timeout: 150ms
+        except:
+          assign:
+            - timeout_out: ${e('e::serde_json::json!({ "name": error["name"], "code": error["code"] })', 'e::({ name: error.name, code: error.code })')}
+    - maxbytes_case:
+        try:
+          call: bin:mock-ok
+          args:
+            mode: big
+          maxBytes: 128
+        except:
+          assign:
+            - maxbytes_out: ${e('e::serde_json::json!({ "name": error["name"], "code": error["code"] })', 'e::({ name: error.name, code: error.code })')}
+    - not_installed:
+        try:
+          call: bin:never-installed
+        except:
+          assign:
+            - not_installed_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("not installed with fbin") })', 'e::({ name: error.name, hasMsg: error.message.includes("not installed with fbin") })')}
+    - legacy_bin:
+        try:
+          call: bin:mock-legacy
+        except:
+          assign:
+            - legacy_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("call/1 protocol") })', 'e::({ name: error.name, hasMsg: error.message.includes("call/1 protocol") })')}
+    - bad_sha:
+        try:
+          call: bin:mock-bad-sha
+        except:
+          assign:
+            - bad_sha_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("sha256 mismatch") })', 'e::({ name: error.name, hasMsg: error.message.includes("sha256 mismatch") })')}
+    - bad_sym:
+        try:
+          call: bin:mock-bad-sym
+        except:
+          assign:
+            - bad_sym_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("invalid isSymlink") })', 'e::({ name: error.name, hasMsg: error.message.includes("invalid isSymlink") })')}
+    - no_sha:
+        try:
+          call: bin:mock-no-sha
+        except:
+          assign:
+            - no_sha_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("missing sha256") })', 'e::({ name: error.name, hasMsg: error.message.includes("missing sha256") })')}
+    - missing_file:
+        try:
+          call: bin:mock-missing-file
+        except:
+          assign:
+            - missing_file_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("is missing at") })', 'e::({ name: error.name, hasMsg: error.message.includes("is missing at") })')}
+    - computed_non_obj:
+        assign:
+          - bad_args: 123
+          - null_args: null
+    - computed_non_obj_call:
+        try:
+          call: bin:mock-ok
+          args: v::bad_args
+        except:
+          assign:
+            - non_obj_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("requires an object for args (got number)") })', 'e::({ name: error.name, hasMsg: error.message.includes("requires an object for args (got number)") })')}
+    - computed_undef_call:
+        try:
+          call: bin:mock-ok
+          args: v::missing_args
+        except:
+          assign:
+            - undef_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("requires an object for args (got undefined)") })', 'e::({ name: error.name, hasMsg: error.message.includes("requires an object for args (got undefined)") })')}
+    - computed_null_call:
+        try:
+          call: bin:mock-ok
+          args: v::null_args
+        except:
+          assign:
+            - null_out: ${e('e::serde_json::json!({ "name": error["name"], "hasMsg": error["message"].as_str().unwrap_or("").contains("requires an object for args (got null)") })', 'e::({ name: error.name, hasMsg: error.message.includes("requires an object for args (got null)") })')}
+    - try_prefix_check:
+        try:
+          call: bin:mock-ok
+          args:
+            mode: ok
+          result: try_ok_res
+        except:
+          assign:
+            - try_ok_res: null
+    - grandchild_check:
+        call: bin:mock-ok
+        args:
+          mode: grandchild_stderr
+        result: gc_res
+    - finish:
+        return:
+          ok_res: v::ok_res
+          omitted_res: v::omitted_res
+          sym_res: v::sym_res
+          rust_res: v::rust_res
+          flow_err_out: v::flow_err_out
+          bad_exit1_out: v::bad_exit1_out
+          timeout_out: v::timeout_out
+          maxbytes_out: v::maxbytes_out
+          not_installed_out: v::not_installed_out
+          legacy_out: v::legacy_out
+          bad_sha_out: v::bad_sha_out
+          bad_sym_out: v::bad_sym_out
+          no_sha_out: v::no_sha_out
+          missing_file_out: v::missing_file_out
+          non_obj_out: v::non_obj_out
+          undef_out: v::undef_out
+          null_out: v::null_out
+          gc_res: v::gc_res
+`;
+    };
+
+    const { binPath: rustFlowBin } = buildRustFlow('rs-callbin-conf', conformanceYaml('rust'));
+    const { entry: bunFlowEntry } = buildBunFlow('bun-callbin-conf', conformanceYaml('bun'));
+
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
+    const t0 = Date.now();
+    const rustRes = runRustBin(rustFlowBin, [], { env });
+    const rustElapsed = Date.now() - t0;
+    const bunRes = runBunFlow(bunFlowEntry, [], { env });
+
+    if (bunRes.status !== 0) throw new Error(`bunRes failed (${bunRes.status}): ${bunRes.stderr}`);
+    if (rustRes.status !== 0) throw new Error(`rustRes failed (${rustRes.status}): ${rustRes.stderr}`);
+    // Exact Bun-vs-Rust JSON parity across all 18 conformance cases!
+    expect(rustRes.json).toEqual(bunRes.json);
+    expect(rustRes.json.undef_out).toEqual({ name: 'InputError', hasMsg: true });
+    expect(rustRes.json.null_out).toEqual({ name: 'InputError', hasMsg: true });
+    expect(rustRes.json.gc_res).toEqual({ gcDone: true });
+    // M1/N1: grandchild holding stderr open after exit 0 must NOT block for 2s+
+    expect(rustElapsed).toBeLessThan(2000);
+    expect(rustRes.json.ok_res).toEqual({ sum: 42, envVal: 'hello-env', cwd: workCwd });
+    expect(rustRes.json.omitted_res).toEqual({ empty: true, keys: [] });
+    expect(rustRes.json.sym_res).toEqual({ empty: true, keys: [] });
+    expect(rustRes.json.rust_res).toEqual({ tripled: 42 });
+    expect(rustRes.json.flow_err_out).toEqual({
+      name: 'DomainError',
+      code: 'E_DOM',
+      status: 422,
+      message: 'domain nope',
+    });
+    expect(rustRes.json.timeout_out).toEqual({ name: 'BinaryCallError', code: 'TIMEOUT' });
+    expect(rustRes.json.maxbytes_out).toEqual({ name: 'BinaryCallError', code: 'OUTPUT_TOO_LARGE' });
+    // Stderr forwarding prefix `[ok_step] trace line 1` and `[try_prefix_check] trace line 1` (#317 L1) match Bun identically!
+    expect(rustRes.stderr).toContain('[ok_step] trace line 1');
+    expect(bunRes.stderr).toContain('[ok_step] trace line 1');
+    expect(rustRes.stderr).toContain('[try_prefix_check] trace line 1');
+    expect(bunRes.stderr).toContain('[try_prefix_check] trace line 1');
+  }, 120_000);
+
+  test('pipeline: exact #335/#339 contract (ZERO extra flags, json/text, stderr forward, exact errors, timeout, Bun-vs-Rust parity)', () => {
+    const scriptsDir = makeTempDir('fnet-pipe-scripts-');
+    const pipeBin = makeExecutableScript(
+      scriptsDir,
+      'pipe-tool',
+      `
+const argv = process.argv.slice(2);
+const mode = argv[0] || 'echo';
+if (mode === 'argv') {
+  const raw = await new Response(Bun.stdin.stream()).text();
+  console.error('silent-on-success');
+  process.stdout.write(JSON.stringify({ argv, stdin: raw.trim(), envFoo: process.env.PIPE_FOO || null, cwd: process.cwd() }) + '\\n');
+  process.exit(0);
+}
+if (mode === 'text') {
+  console.error('fwd-line');
+  process.stdout.write('  hello text world  \\n');
+  process.exit(0);
+}
+if (mode === 'fail') {
+  process.stderr.write('boom-stderr');
+  process.exit(7);
+}
+if (mode === 'badjson') {
+  process.stdout.write('not-valid-json');
+  process.exit(0);
+}
+if (mode === 'sleep') {
+  await Bun.sleep(5000);
+  process.stdout.write('{}');
+}
+`
+    );
+
+    const pipeYaml = (runtime) => `main:
+  steps:
+    - p_json:
+        pipeline: ${JSON.stringify(pipeBin)}
+        args: ["argv", "--exact", "42"]
+        input:
+          k: v
+        env:
+          PIPE_FOO: bar
+          PIPE_NULL: null
+        cwd: ""
+        result: json_out
+    - p_text:
+        pipeline: ${JSON.stringify(pipeBin)}
+        args: ["text"]
+        format: text
+        stderr: forward
+        result: text_out
+    - p_fail:
+        try:
+          pipeline: ${JSON.stringify(pipeBin)}
+          args: ["fail"]
+        except:
+          assign:
+            - fail_msg: ${runtime === 'rust' ? 'e::error["message"].clone()' : 'e::error.message'}
+            - fail_name: ${runtime === 'rust' ? 'e::error["name"].clone()' : 'e::error.name'}
+    - p_badjson:
+        try:
+          pipeline: ${JSON.stringify(pipeBin)}
+          args: ["badjson"]
+        except:
+          assign:
+            - badjson_ok: ${runtime === 'rust' ? 'e::error["message"].as_str().unwrap_or("").starts_with("Failed to parse pipeline output as JSON:")' : 'e::error.message.startsWith("Failed to parse pipeline output as JSON:")'}
+    - p_timeout:
+        try:
+          pipeline: ${JSON.stringify(pipeBin)}
+          args: ["sleep"]
+          timeout: 150ms
+          isolate: true
+        except:
+          assign:
+            - timeout_code: ${runtime === 'rust' ? 'e::error["code"].clone()' : 'e::error.code'}
+    - p_utf8_and_nulls:
+        pipeline: ${JSON.stringify(pipeBin)}
+        args: ["argv", "merhaba-🚀-dünya"]
+        input:
+          msg: "üç-🎉-四"
+        cwd: "~"
+        result: utf8_out
+    - p_bad_env:
+        try:
+          pipeline: ${JSON.stringify(pipeBin)}
+          args: ["argv"]
+          env:
+            NESTED: { bad: 1 }
+        except:
+          assign:
+            - bad_env_name: ${runtime === 'rust' ? 'e::error["name"].clone()' : 'e::error.name'}
+    - finish:
+        return:
+          json_out: v::json_out
+          text_out: v::text_out
+          fail_msg: v::fail_msg
+          fail_name: v::fail_name
+          badjson_ok: v::badjson_ok
+          timeout_code: v::timeout_code
+          utf8_out: v::utf8_out
+          bad_env_name: v::bad_env_name
+`;
+
+    const { binPath: rustPipeBin } = buildRustFlow('rs-pipe-conf', pipeYaml('rust'));
+    const { entry: bunPipeEntry } = buildBunFlow('bun-pipe-conf', pipeYaml('bun'));
+
+    const rustRes = runRustBin(rustPipeBin);
+    const bunRes = runBunFlow(bunPipeEntry);
+
+    if (bunRes.status !== 0) throw new Error(`bunRes failed (${bunRes.status}): ${bunRes.stderr}`);
+    if (rustRes.status !== 0) throw new Error(`rustRes failed (${rustRes.status}): ${rustRes.stderr}`);
+    expect(rustRes.json).toEqual(bunRes.json);
+    // Exact argv — ZERO extra flags injected!
+    expect(rustRes.json.json_out.argv).toEqual(['argv', '--exact', '42']);
+    expect(rustRes.json.json_out.envFoo).toBe('bar');
+    expect(rustRes.json.text_out).toBe('hello text world');
+    expect(rustRes.json.fail_name).toBe('PipelineError');
+    expect(rustRes.json.fail_msg).toBe(`Pipeline '${pipeBin}' exited with code 7: boom-stderr`);
+    expect(rustRes.json.badjson_ok).toBe(true);
+    expect(rustRes.json.timeout_code).toBe('TIMEOUT');
+    // Default stderr discarded on success; opt-in `stderr: forward` emits `[p_text] fwd-line`
+    expect(rustRes.stderr).not.toContain('silent-on-success');
+    expect(rustRes.stderr).toContain('[p_text] fwd-line');
+    expect(bunRes.stderr).toContain('[p_text] fwd-line');
+  }, 120_000);
+
+  test('native Rust shell: runs commands, capture::, env/wdir, and onError stop/continue/throw', () => {
+    const workDir = makeTempDir('fnet-rs-shell-cwd-');
+    const { binPath } = buildRustFlow(
+      'rs-shell-native',
+      `main:
+  steps:
+    - s1:
+        shell: "capture::hi::echo hello-rust-shell"
+        result: r1
+    - s2:
+        shell:
+          wdir: ${JSON.stringify(workDir)}
+          env:
+            SH_TOKEN: xyz
+          commands:
+            - "capture::env_out::printf %s $SH_TOKEN"
+            - "capture::pwd_out::pwd"
+        result: r2
+    - s_throw:
+        try:
+          shell:
+            onError: throw
+            commands:
+              - "exit 3"
+        except:
+          assign:
+            - threw_name: e::error["name"].clone()
+            - threw_code: e::error["code"].clone()
+    - s_stop:
+        shell:
+          onError: stop
+          commands:
+            - "exit 4"
+            - "capture::never::echo nope"
+        result: r_stop
+    - finish:
+        return:
+          hi: e::v::r1.hi.items[0].stdout.as_str().unwrap_or("").trim().to_string()
+          env_val: v::r2.env_out.items[0].stdout
+          pwd_val: e::v::r2.pwd_out.items[0].stdout.as_str().unwrap_or("").trim().to_string()
+          threw_name: v::threw_name
+          threw_code: v::threw_code
+          stop_exit: v::r_stop.exitCode
+`
+    );
+
+    const res = runRustBin(binPath);
+    expect(res.status).toBe(0);
+    expect(res.json).toEqual({
+      hi: 'hello-rust-shell',
+      env_val: 'xyz',
+      pwd_val: workDir,
+      threw_name: 'ShellError',
+      threw_code: '3',
+      stop_exit: 4,
+    });
+  }, 120_000);
+});

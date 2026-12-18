@@ -1,5 +1,5 @@
 import { isExprIR } from '../../flow-frontend/expr-ir.js';
-import { emitRustExpr, emitRustKeyExpr, substituteRustMarkers } from './lower-ir.js';
+import { emitRustExpr, emitRustKeyExpr, rustLiteralRanges, substituteRustMarkers } from './lower-ir.js';
 import { toRustStringLiteral } from './api/init-features.js';
 
 const RUST_KEYWORDS = new Set([
@@ -23,15 +23,222 @@ export function toRustIdent(raw, prefix = 'f_') {
 }
 
 /**
+ * Mask Rust string, char, and comment ranges with spaces so signature inspection
+ * cannot be fooled by `pub fn` inside comments or literals.
+ */
+function stripRustLiterals(source) {
+  const ranges = rustLiteralRanges(source);
+  if (ranges.length === 0) return source;
+  const chars = Array.from(source);
+  for (const [start, end] of ranges) {
+    for (let i = start; i < end && i < chars.length; i++) {
+      if (chars[i] !== '\n') chars[i] = ' ';
+    }
+  }
+  return chars.join('');
+}
+
+function splitTopLevelCommas(str) {
+  const parts = [];
+  let depthAngle = 0;
+  let depthParen = 0;
+  let depthBracket = 0;
+  let depthBrace = 0;
+  let start = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '<') depthAngle++;
+    else if (ch === '>') depthAngle = Math.max(0, depthAngle - 1);
+    else if (ch === '(') depthParen++;
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1);
+    else if (ch === '[') depthBracket++;
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1);
+    else if (ch === '{') depthBrace++;
+    else if (ch === '}') depthBrace = Math.max(0, depthBrace - 1);
+    else if (ch === ',' && depthAngle === 0 && depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
+      const piece = str.slice(start, i).trim();
+      if (piece) parts.push(piece);
+      start = i + 1;
+    }
+  }
+  const tail = str.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+/**
+ * Inspect a Rust source file for `pub [async] fn <fnName>(...) [-> Ret]` using our
+ * literal-safe Rust lexer. Returns null if the function is not found.
+ */
+export function inspectRustFn(source, fnName) {
+  if (typeof source !== 'string' || !fnName) return null;
+  const clean = stripRustLiterals(source);
+  const escaped = fnName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\bpub(?:\\s*\\([^)]*\\))?\\s+(async\\s+)?fn\\s+${escaped}\\b`, 'g');
+  let m;
+  while ((m = re.exec(clean)) !== null) {
+    const isAsync = Boolean(m[1]);
+    let pos = m.index + m[0].length;
+    // Skip optional generic parameter list `<...>`
+    while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+    if (clean[pos] === '<') {
+      let depth = 0;
+      while (pos < clean.length) {
+        if (clean[pos] === '<') depth++;
+        else if (clean[pos] === '>') {
+          depth--;
+          if (depth === 0) {
+            pos++;
+            break;
+          }
+        }
+        pos++;
+      }
+      while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+    }
+    if (clean[pos] !== '(') continue;
+    const paramStart = pos + 1;
+    let depth = 0;
+    let paramEnd = -1;
+    for (let i = pos; i < clean.length; i++) {
+      if (clean[i] === '(') depth++;
+      else if (clean[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          paramEnd = i;
+          break;
+        }
+      }
+    }
+    if (paramEnd === -1) continue;
+
+    const rawParams = clean.slice(paramStart, paramEnd).trim();
+    const params = rawParams
+      ? splitTopLevelCommas(rawParams).map((p) => {
+          const colon = p.indexOf(':');
+          const rawName = (colon >= 0 ? p.slice(0, colon) : p).replace(/^mut\s+/, '').trim();
+          const typeText = (colon >= 0 ? p.slice(colon + 1) : '').trim();
+          const normalizedType = typeText.replace(/\s+/g, '');
+          const isValue = normalizedType === 'Value' || normalizedType === 'serde_json::Value';
+          const isContext = /^&(?:crate::)?Context$/.test(normalizedType);
+          return { name: rawName, typeText, isValue, isContext };
+        })
+      : [];
+
+    // Inspect optional return type before `{` or `where`
+    let after = clean.slice(paramEnd + 1);
+    const bodyIdx = after.search(/[{;]/);
+    if (bodyIdx >= 0) after = after.slice(0, bodyIdx);
+    const whereIdx = after.search(/\bwhere\b/);
+    if (whereIdx >= 0) after = after.slice(0, whereIdx);
+    const arrowIdx = after.indexOf('->');
+    const returnType = arrowIdx >= 0 ? after.slice(arrowIdx + 2).trim() : '';
+    const returnsResult = /(?:^|::)Result\s*</.test(returnType);
+
+    return { isAsync, returnsResult, returnType, params };
+  }
+  return null;
+}
+
+function parseSrcModuleRef(p) {
+  const rawName = p.lib?.name || p.from || p.import || p.call || '';
+  const stripped = String(rawName).replace(/^src:/, '').replace(/\.rs$/, '').replace(/\/+$/, '');
+  const hasExplicitMember = Boolean(p.from || p.import);
+  let memberName = 'default';
+  if (p.libMember) {
+    memberName = p.libMember;
+  } else if (hasExplicitMember && typeof p.call === 'string' && p.call && !p.call.startsWith('use:')) {
+    memberName = p.call;
+  }
+  return { moduleName: stripped, memberName };
+}
+
+function parseCrateCallRef(p) {
+  const rawLib = String(p.lib?.name || p.from || p.import || p.call || '');
+  const stripped = rawLib.replace(/^crate:/, '').trim();
+  const hasExplicitMember = Boolean(p.from || p.import);
+  const parts = stripped.split('::').filter(Boolean);
+  if (parts.length === 0) return { crateName: '', rustPath: '', memberName: '' };
+
+  const crateIdent = parts[0].replace(/-/g, '_');
+  if (hasExplicitMember) {
+    const member = p.libMember || (typeof p.call === 'string' && !p.call.startsWith('use:') ? p.call : 'default');
+    const baseParts = [crateIdent, ...parts.slice(1)];
+    return {
+      crateName: parts[0],
+      crateIdent,
+      rustPath: `${baseParts.join('::')}::${member}`,
+      memberName: member,
+    };
+  }
+
+  if (parts.length === 1) {
+    return {
+      crateName: parts[0],
+      crateIdent,
+      rustPath: `${crateIdent}::default`,
+      memberName: 'default',
+    };
+  }
+
+  return {
+    crateName: parts[0],
+    crateIdent,
+    rustPath: [crateIdent, ...parts.slice(1)].join('::'),
+    memberName: parts[parts.length - 1],
+  };
+}
+
+/**
+ * Inspect `ir` to determine which optional Rust runtime pieces the generated crate needs:
+ * - `needsProcess`: `call_bin.rs` + Tokio `process`/`io-util` features (`call: bin:`, `pipeline:`, `shell:`)
+ * - `srcCalls`: local `src/<name>.rs` references
+ * - `crateCalls`: external `crate:<name>::<fn>` references
+ */
+export function detectRustFlowRequirements(ir) {
+  let needsProcess = false;
+  const srcCalls = [];
+  const crateCalls = [];
+
+  for (const [key, node] of Object.entries(ir.nodes || {})) {
+    if (node.kind === 'pipeline') {
+      needsProcess = true;
+      continue;
+    }
+    if (node.kind === 'call') {
+      const p = node.payload || {};
+      if (p.callKind === 'bin' || p.shorthand === 'shell') {
+        needsProcess = true;
+        continue;
+      }
+      if (p.callKind === 'atom') {
+        const libName = String(p.lib?.name || p.from || p.import || p.call || '');
+        const protocol = p.lib?.protocol || '';
+        if (protocol === 'crate:' || libName.startsWith('crate:')) {
+          crateCalls.push({ stepKey: key, ...parseCrateCallRef(p) });
+        } else if (
+          protocol === 'src:' ||
+          libName.startsWith('src:') ||
+          (!protocol && !/^[a-z]+:/.test(libName))
+        ) {
+          srcCalls.push({ stepKey: key, ...parseSrcModuleRef(p) });
+        }
+      }
+    }
+  }
+
+  return { needsProcess, srcCalls, crateCalls };
+}
+
+/**
  * Validate that every step and library reference in `ir` is supported by the Rust flow runtime,
  * throwing clear, actionable build-time errors for JS/browser-only constructs or strict runtime
  * isolation violations (`npm:`, `node:`).
  */
-export function validateRustFlowIR(ir) {
+export function validateRustFlowIR(ir, { srcModules = new Map() } = {}) {
   const knownFlowNames = (ir.flows || [])
     .map((fk) => ir.nodes?.[fk]?.name)
     .filter(Boolean);
-
   for (const [key, node] of Object.entries(ir.nodes || {})) {
     if (node.kind === 'workflow' || node.kind === 'subworkflow') continue;
 
@@ -64,16 +271,11 @@ export function validateRustFlowIR(ir) {
           `Step ${key} uses '${node.kind}:', which is not supported in the Rust flow runtime yet.`
         );
       case 'pipeline':
-        throw new Error(
-          `Step ${key} uses 'pipeline:', which arrives in Phase 8b.2 of the Rust flow runtime.`
-        );
+        break;
       case 'call': {
         const p = node.payload || {};
-        if (p.callKind === 'bin') {
-          throw new Error(
-            `Step ${key} uses 'call: bin:${p.binName}', which arrives in Phase 8b.2 of the Rust flow runtime.`
-          );
-        }
+        if (p.callKind === 'bin') break;
+        if (p.shorthand === 'shell') break;
         if (p.callKind === 'atom') {
           const libName = String(p.lib?.name || p.from || p.import || p.call || '');
           const protocol = p.lib?.protocol || '';
@@ -94,15 +296,39 @@ export function validateRustFlowIR(ir) {
               `use Rust std / Cargo crates in 'dependencies:', or an installed binary via 'call: bin:<name>'.`
             );
           }
-          if (protocol === 'src:' && !libName.startsWith('src:')) {
-            const avail = knownFlowNames.length > 0 ? ` Available flows: ${knownFlowNames.join(', ')}.` : '';
-            throw new Error(
-              `Step ${key} calls '${libName}', which is not a known subflow in this project.${avail} ` +
-              `External src:/crate: module calls arrive in Phase 8b.2 of the Rust flow runtime.`
-            );
+          if (protocol === 'crate:' || String(libName).startsWith('crate:')) {
+            const ref = parseCrateCallRef(p);
+            if (!ref.rustPath || !/^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$/.test(ref.rustPath)) {
+              throw new Error(
+                `Step ${key} has invalid Rust crate call target '${libName}'. Expected e.g. 'crate:my_crate::func'.`
+              );
+            }
+            break;
+          }
+          if (protocol === 'src:' || String(libName).startsWith('src:') || (!protocol && !/^[a-z]+:/.test(String(libName)))) {
+            const { moduleName, memberName } = parseSrcModuleRef(p);
+            const modInfo = srcModules.get(moduleName);
+            if (!modInfo) {
+              if (!String(libName).startsWith('src:')) {
+                const avail = knownFlowNames.length > 0 ? ` Available flows: ${knownFlowNames.join(', ')}.` : '';
+                throw new Error(
+                  `Step ${key} calls '${libName}', which is not a known subflow or local Rust 'src/${moduleName}.rs' module.${avail}`
+                );
+              }
+              throw new Error(
+                `Step ${key} calls 'src:${moduleName}', but neither src/${moduleName}.rs nor src/${moduleName}/mod.rs was found.`
+              );
+            }
+            const sig = inspectRustFn(modInfo.source, memberName);
+            if (!sig) {
+              throw new Error(
+                `Step ${key} calls '${memberName}' in 'src:${moduleName}', but no public Rust function 'pub [async] fn ${memberName}(...)' was found in ${modInfo.relFile}.`
+              );
+            }
+            break;
           }
           throw new Error(
-            `Step ${key} calls external module '${libName}' (src:/crate: calls arrive in Phase 8b.2 of the Rust flow runtime).`
+            `Step ${key} calls unsupported target '${libName}' in the Rust flow runtime.`
           );
         }
         break;
@@ -264,7 +490,104 @@ function emitNextOutcome(node, opts) {
   return 'Ok(StepOutcome::End)';
 }
 
-function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, parentOf }) {
+function emitRustNativeCall({ rustPath, sig, args, opts, stepKey, secretsEnabled }) {
+  const lines = [];
+  const callArgs = [];
+
+  if (sig) {
+    const dataParams = sig.params.filter((p) => !p.isContext);
+    const hasCtxParam = sig.params.some((p) => p.isContext);
+
+    if (dataParams.length === 0) {
+      // Zero data parameters
+    } else if (dataParams.length === 1) {
+      const p0 = dataParams[0];
+      const rawExpr =
+        args !== undefined
+          ? `(${emitRustExpr(args, opts)}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))`
+          : 'serde_json::Value::Object(serde_json::Map::new())';
+      lines.push(`let __arg_0_val = ${rawExpr};`);
+      if (p0.isValue) {
+        callArgs.push('__arg_0_val');
+      } else {
+        lines.push(
+          `let __arg_0 = serde_json::from_value(__arg_0_val).map_err(|e| FlowStepError::new(format!("Invalid argument for step ${stepKey}: {e}")).with_name("InputError"))?;`
+        );
+        callArgs.push('__arg_0');
+      }
+    } else if (Array.isArray(args)) {
+      dataParams.forEach((param, idx) => {
+        const rawExpr =
+          idx < args.length
+            ? `(${emitRustExpr(args[idx], opts)}).unwrap_or(serde_json::Value::Null)`
+            : 'serde_json::Value::Null';
+        lines.push(`let __arg_${idx}_val = ${rawExpr};`);
+        if (param.isValue) {
+          callArgs.push(`__arg_${idx}_val`);
+        } else {
+          lines.push(
+            `let __arg_${idx} = serde_json::from_value(__arg_${idx}_val).map_err(|e| FlowStepError::new(format!("Invalid argument ${idx} for step ${stepKey}: {e}")).with_name("InputError"))?;`
+          );
+          callArgs.push(`__arg_${idx}`);
+        }
+      });
+    } else {
+      // Runtime array or object args unpacked by index or parameter name
+      const rawExpr =
+        args !== undefined
+          ? `(${emitRustExpr(args, opts)}).unwrap_or(serde_json::Value::Null)`
+          : 'serde_json::Value::Null';
+      lines.push(`let __args_val = ${rawExpr};`);
+      dataParams.forEach((param, idx) => {
+        const pNameLit = toRustStringLiteral(param.name);
+        lines.push(
+          `let __arg_${idx}_val = match &__args_val { serde_json::Value::Array(arr) => arr.get(${idx}).cloned().unwrap_or(serde_json::Value::Null), serde_json::Value::Object(map) => map.get(${pNameLit}).cloned().unwrap_or(serde_json::Value::Null), other if ${idx} == 0 => other.clone(), _ => serde_json::Value::Null };`
+        );
+        if (param.isValue) {
+          callArgs.push(`__arg_${idx}_val`);
+        } else {
+          lines.push(
+            `let __arg_${idx} = serde_json::from_value(__arg_${idx}_val).map_err(|e| FlowStepError::new(format!("Invalid argument '${param.name}' for step ${stepKey}: {e}")).with_name("InputError"))?;`
+          );
+          callArgs.push(`__arg_${idx}`);
+        }
+      });
+    }
+
+    if (hasCtxParam) {
+      if (secretsEnabled) {
+        lines.push(`let __fallback_ctx = crate::Context::new();`);
+        lines.push(`let __secrets_ctx_ref: &crate::Context = ctx.secrets.as_deref().unwrap_or(&__fallback_ctx);`);
+        callArgs.push('__secrets_ctx_ref');
+      } else {
+        throw new Error(`Step ${stepKey} calls '${rustPath}' which requires '&crate::Context', but 'secrets:' is not declared in fnet.yml.`);
+      }
+    }
+
+    let expr = `${rustPath}(${callArgs.join(', ')})`;
+    if (sig.isAsync) expr = `${expr}.await`;
+    if (sig.returnsResult) {
+      expr = `${expr}.map_err(crate::core::flow_engine::IntoFlowStepError::into_flow_step_error)?`;
+    }
+    lines.push(`let __step_result: Option<serde_json::Value> = Some(crate::core::flow_engine::into_json_value(${expr})?);`);
+    return lines;
+  }
+
+  // Fallback when signature source is unavailable (e.g. external crates.io crate call)
+  if (Array.isArray(args)) {
+    const argExprs = args.map((a) => `(${emitRustExpr(a, opts)}).unwrap_or(serde_json::Value::Null)`);
+    lines.push(`let __step_result = WrapValue(Some(${rustPath}(${argExprs.join(', ')}))).into_flow_opt()?;`);
+  } else if (args !== undefined) {
+    const argExpr = `(${emitRustExpr(args, opts)}).unwrap_or(serde_json::Value::Null)`;
+    lines.push(`let __step_result = WrapValue(Some(${rustPath}(${argExpr}))).into_flow_opt()?;`);
+  } else {
+    lines.push(`let __step_result = WrapValue(Some(${rustPath}())).into_flow_opt()?;`);
+  }
+  return lines;
+}
+
+function emitStepBody(ir, flowNodes, node, flowNameToMod, codegenCtx = {}) {
+  const { printSteps = false, parentOf } = codegenCtx;
   const resolveModule = buildModuleResolver(ir, flowNodes, node, parentOf);
   const opts = { resolveModule };
   const lines = [];
@@ -660,9 +983,82 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
       break;
     }
 
+    case 'pipeline': {
+      const p = node.payload || {};
+      if (p.dynamicError) {
+        lines.push(`return Err(FlowStepError::new(${toRustStringLiteral(p.dynamicError)}).with_name("PipelineError").with_code(serde_json::Value::String("INVALID_BINARY".to_string())));`);
+        break;
+      }
+      const hasArgs = Boolean(p.hasArgs);
+      const hasInput = Boolean(p.hasInput);
+      const argsOpt = hasArgs ? emitRustExpr(p.args, opts) : 'None';
+      const inputOpt = hasInput ? emitRustExpr(p.input, opts) : 'None';
+      const timeoutOpt = p.timeout !== undefined ? emitRustExpr(p.timeout, opts) : 'None';
+      const isolateOpt = p.isolate !== undefined ? emitRustExpr(p.isolate, opts) : 'None';
+      const envOpt = p.env !== undefined ? emitRustExpr(p.env, opts) : 'None';
+      const cwdOpt = p.cwd !== undefined ? emitRustExpr(p.cwd, opts) : 'None';
+      lines.push(`let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::run_pipeline(crate::core::call_bin::PipelineOpts {`);
+      lines.push(`    binary: ${toRustStringLiteral(p.binaryName || '')}.to_string(),`);
+      lines.push(`    step: ${toRustStringLiteral(p.stepLabel || node.name || node.indexKey)}.to_string(),`);
+      lines.push(`    format: ${toRustStringLiteral(p.format || 'json')}.to_string(),`);
+      lines.push(`    stderr_forward: ${p.stderr === 'forward' ? 'true' : 'false'},`);
+      lines.push(`    has_args: ${hasArgs ? 'true' : 'false'},`);
+      lines.push(`    args: ${argsOpt},`);
+      lines.push(`    has_input: ${hasInput ? 'true' : 'false'},`);
+      lines.push(`    input: ${inputOpt},`);
+      lines.push(`    timeout: ${timeoutOpt},`);
+      lines.push(`    isolate: ${isolateOpt},`);
+      lines.push(`    env: ${envOpt},`);
+      lines.push(`    cwd: ${cwdOpt},`);
+      lines.push(`}).await?);`);
+      lines.push(`let __null_res = serde_json::Value::Null;`);
+      lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
+      lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
+      if (!Object.prototype.hasOwnProperty.call(node.common || {}, 'return')) {
+        lines.push(emitNextOutcome(node, opts));
+      }
+      break;
+    }
+
     case 'call': {
       const p = node.payload || {};
-      if (p.callKind === 'subworkflow') {
+      if (p.callKind === 'bin') {
+        const hasArgs = Boolean(p.hasArgs);
+        const argsOpt = hasArgs ? emitRustExpr(p.args, opts) : 'None';
+        const timeoutOpt = p.timeout !== undefined ? emitRustExpr(p.timeout, opts) : 'None';
+        const maxBytesOpt = p.maxBytes !== undefined ? emitRustExpr(p.maxBytes, opts) : 'None';
+        const envOpt = p.env !== undefined ? emitRustExpr(p.env, opts) : 'None';
+        const cwdOpt = p.cwd !== undefined ? emitRustExpr(p.cwd, opts) : 'None';
+        lines.push(`let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::call_bin(crate::core::call_bin::CallBinOpts {`);
+        lines.push(`    name: ${toRustStringLiteral(p.binName || '')}.to_string(),`);
+        lines.push(`    step: ${toRustStringLiteral(p.stepLabel || node.name || node.indexKey)}.to_string(),`);
+        lines.push(`    has_args: ${hasArgs ? 'true' : 'false'},`);
+        lines.push(`    args: ${argsOpt},`);
+        lines.push(`    timeout: ${timeoutOpt},`);
+        lines.push(`    max_bytes: ${maxBytesOpt},`);
+        lines.push(`    env: ${envOpt},`);
+        lines.push(`    cwd: ${cwdOpt},`);
+        lines.push(`}).await?);`);
+        lines.push(`let __null_res = serde_json::Value::Null;`);
+        lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
+        lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
+        if (!Object.prototype.hasOwnProperty.call(node.common || {}, 'return')) {
+          lines.push(emitNextOutcome(node, opts));
+        }
+      } else if (p.shorthand === 'shell') {
+        const argsExpr =
+          p.args !== undefined
+            ? `(${emitRustExpr(p.args, opts)}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))`
+            : 'serde_json::Value::Object(serde_json::Map::new())';
+        lines.push(`let __shell_args = ${argsExpr};`);
+        lines.push(`let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::run_shell(__shell_args, ${toRustStringLiteral(node.name || node.indexKey)}).await?);`);
+        lines.push(`let __null_res = serde_json::Value::Null;`);
+        lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
+        lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
+        if (!Object.prototype.hasOwnProperty.call(node.common || {}, 'return')) {
+          lines.push(emitNextOutcome(node, opts));
+        }
+      } else if (p.callKind === 'subworkflow') {
         const targetFlowName = p.lib?.name || p.call;
         const targetMod = flowNameToMod.get(targetFlowName);
         if (!targetMod) {
@@ -745,6 +1141,37 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
         if (!Object.prototype.hasOwnProperty.call(node.common || {}, 'return')) {
           lines.push(emitNextOutcome(node, opts));
         }
+      } else if (p.callKind === 'atom') {
+        const libName = String(p.lib?.name || p.from || p.import || p.call || '');
+        const protocol = p.lib?.protocol || '';
+        const isCrate = protocol === 'crate:' || libName.startsWith('crate:');
+
+        let rustPath;
+        let sig = null;
+        if (isCrate) {
+          const ref = parseCrateCallRef(p);
+          rustPath = ref.rustPath;
+          const crateInfo = codegenCtx.pathCrates?.get(ref.crateName) || codegenCtx.pathCrates?.get(ref.crateIdent);
+          if (crateInfo?.source && ref.memberName) {
+            sig = inspectRustFn(crateInfo.source, ref.memberName);
+          }
+        } else {
+          const { moduleName, memberName } = parseSrcModuleRef(p);
+          const modInfo = codegenCtx.srcModules?.get(moduleName);
+          if (!modInfo) {
+            throw new Error(`Step ${node.indexKey} references missing Rust src module '${moduleName}'.`);
+          }
+          rustPath = `${modInfo.rustModPath}::${memberName}`;
+          sig = inspectRustFn(modInfo.source, memberName);
+        }
+
+        lines.push(...emitRustNativeCall({ rustPath, sig, args: p.args, opts, stepKey: node.indexKey, secretsEnabled: Boolean(codegenCtx.secretsEnabled) }));
+        lines.push(`let __null_res = serde_json::Value::Null;`);
+        lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
+        lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
+        if (!Object.prototype.hasOwnProperty.call(node.common || {}, 'return')) {
+          lines.push(emitNextOutcome(node, opts));
+        }
       } else {
         throw new Error(`Unsupported callKind '${p.callKind}' at step ${node.indexKey}.`);
       }
@@ -758,7 +1185,7 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
   return lines;
 }
 
-function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, parentOf }) {
+function generateFlowModule(ir, flowKey, flowNameToMod, codegenCtx = {}) {
   const flowNode = ir.nodes[flowKey];
   const flowNodes = collectFlowNodes(ir, flowKey);
   const stepNodes = flowNodes.filter((n) => !n.module);
@@ -770,7 +1197,7 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
   for (const m of modNodes) {
     const fnIdent = `mod_${toRustIdent(m.codeKey.toLowerCase(), 'm_')}`;
     const bodyFn = `${fnIdent}_body`;
-    const bodyLines = emitStepBody(ir, flowNodes, m, flowNameToMod, { printSteps, parentOf });
+    const bodyLines = emitStepBody(ir, flowNodes, m, flowNameToMod, codegenCtx);
     bodyBuf.push(`// MODULE: ${m.indexKey}`);
     bodyBuf.push(`async fn ${bodyFn}(flow: &mut FlowState, ctx: &FlowContext, input: Value, args: Value) -> Result<StepOutcome, FlowStepError> {`);
     for (const l of bodyLines) {
@@ -818,7 +1245,7 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
   // Step functions (each annotated with its YAML step path)
   for (const s of stepNodes) {
     const fnIdent = `step_${toRustIdent(s.codeKey.toLowerCase(), 's_')}`;
-    const bodyLines = emitStepBody(ir, flowNodes, s, flowNameToMod, { printSteps, parentOf });
+    const bodyLines = emitStepBody(ir, flowNodes, s, flowNameToMod, codegenCtx);
     bodyBuf.push(`// STEP: ${s.indexKey}`);
     bodyBuf.push(`async fn ${fnIdent}(flow: &mut FlowState, ctx: &FlowContext, input: Value, args: Value) -> Result<StepOutcome, FlowStepError> {`);
     for (const l of bodyLines) {
@@ -960,10 +1387,11 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
  * @param {{ printSteps?: boolean }} [options]
  * @returns {{ modRs: string, flowFiles: Array<{ fileName: string, content: string }> }}
  */
-export function generateRustFlowsFromIR(ir, { printSteps = false } = {}) {
-  validateRustFlowIR(ir);
+export function generateRustFlowsFromIR(ir, codegenCtx = {}) {
+  validateRustFlowIR(ir, codegenCtx);
 
   const parentOf = buildParentMap(ir);
+  const fullCtx = { ...codegenCtx, parentOf };
   const flowNameToMod = new Map();
   const usedIdents = new Set();
   const flowEntries = [];
@@ -979,7 +1407,7 @@ export function generateRustFlowsFromIR(ir, { printSteps = false } = {}) {
 
   const flowFiles = flowEntries.map(({ flowKey, modIdent }) => ({
     fileName: `${modIdent}.rs`,
-    content: generateFlowModule(ir, flowKey, flowNameToMod, { printSteps, parentOf }),
+    content: generateFlowModule(ir, flowKey, flowNameToMod, fullCtx),
   }));
 
   const modLines = [];
