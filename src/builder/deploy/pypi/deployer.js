@@ -2,11 +2,10 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
 import fnetAutoCondaEnv from "@fnet/auto-conda-env";
-import nunjucks from "nunjucks";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { computePythonCliMeta } from '../../api/init-features/python.js';
-import { renderTemplate } from '../../common/render-template.js';
+import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { generatePythonStub } from '../../common/python-types.js';
 
 function redactSecrets(text, credentialsEnv, baseEnv) {
@@ -127,7 +126,7 @@ export default async ({
   // Render the shared Python CLI & package-local runtime module (`_flownet.py`)
   // from `template/fnode/python/src/cli/` so PyPI packages match workspace CLI behavior.
   const sharedCliDir = resolveTemplatePath('./template/fnode/python/src/cli');
-  const njEnv = nunjucks.configure(sharedCliDir, { watch: false });
+  const njEnv = createPartialEnv(sharedCliDir);
   const cliCtx = {
     atom: atom || { doc: {} },
     pythonCli,
@@ -137,10 +136,10 @@ export default async ({
     cliVersion: params.version,
   };
 
-  const flownetTpl = nunjucks.compile(fs.readFileSync(path.join(sharedCliDir, '_flownet.py.njk'), 'utf8'), njEnv);
+  const flownetPath = path.join(sharedCliDir, '_flownet.py.njk');
   fs.writeFileSync(
     path.join(destPackageDir, '_flownet.py'),
-    await renderTemplate(flownetTpl, cliCtx, '_flownet.py.njk'),
+    await renderPartialFile(flownetPath, njEnv, cliCtx, '_flownet.py.njk'),
     'utf8'
   );
 
@@ -159,11 +158,11 @@ export default async ({
     'utf8'
   );
 
-  const cliIndexTpl = nunjucks.compile(fs.readFileSync(path.join(sharedCliDir, 'index.py.njk'), 'utf8'), njEnv);
+  const cliIndexPath = path.join(sharedCliDir, 'index.py.njk');
   fs.mkdirSync(path.join(destPackageDir, 'cli'), { recursive: true });
   fs.writeFileSync(
     path.join(destPackageDir, 'cli', 'index.py'),
-    await renderTemplate(cliIndexTpl, cliCtx, 'index.py.njk'),
+    await renderPartialFile(cliIndexPath, njEnv, cliCtx, 'index.py.njk'),
     'utf8'
   );
 

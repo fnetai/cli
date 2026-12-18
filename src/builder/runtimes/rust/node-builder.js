@@ -5,6 +5,7 @@ import fnetListFiles from '@fnet/list-files';
 import BuilderBase from '../../common/lib-builder-base.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
+import { createPartialEnv } from '../../common/render-template.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
 
 import initFeaturesRust, { stripRustToTopLevel, toRustStringLiteral } from './api/init-features.js';
@@ -79,6 +80,11 @@ class RustNodeBuilder extends BuilderBase {
     await this.initLibraryDirRust();
     await this.initNunjucks();
     await this.initLibsRust();
+  }
+
+  async initNunjucks() {
+    this.setProgress({ message: 'Initializing nunjucks.' });
+    this.apiContext.njEnv = createPartialEnv(this.context.templateDir);
   }
 
   /**

@@ -1,7 +1,9 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import fnetAutoCondaEnv from '@fnet/auto-conda-env';
 import fnetRender from '@fnet/render-templates-dir';
 import { filterDetectedPythonImports, mergePythonDependencies } from '../../common/python-requirements.js';
+import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { computePythonCliMeta } from '../init-features/python.js';
 
 export default async function installPythonPackages(args) {
@@ -79,12 +81,14 @@ export default async function installPythonPackages(args) {
     "cli": `PYTHONPATH='${path.join('src')}' '${path.relative(context.projectDir, pythonEnv.pythonBin)}' '${path.join('src', 'cli', 'index.py')}'`
   });
 
-  await fnetRender({
-    pattern: ["setup.py.njk", "package.json.njk", "pyproject.toml.njk"],
-    dir: context.templateDir,
-    outDir: context.projectDir,
-    context: tmplCtx,
-  });
+  const pkgEnv = createPartialEnv(context.templateDir);
+  for (const file of ['setup.py.njk', 'package.json.njk', 'pyproject.toml.njk']) {
+    const from = path.resolve(context.templateDir, file);
+    const rendered = await renderPartialFile(from, pkgEnv, tmplCtx, file);
+    const to = path.resolve(context.projectDir, file.replace(/\.njk$/, ''));
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, rendered, 'utf8');
+  }
 
   // await pythonEnv.runPip(["install", "-e", '.'], { wdir: context.projectDir });
 }

@@ -11,7 +11,7 @@ import createGitIgnore from "../../common/create-git-ignore.js";
 import createProjectReadme from "../../common/create-project-readme.js";
 import installPythonPackages from '../../api/install-python-packages/index.js';
 import { fillProjectResources } from "../../api/project-resources/index.js";
-import fnetRender from "@fnet/render-templates-dir";
+import { createPartialEnv, renderPartialFile } from "../../common/render-template.js";
 
 /**
  * Python-specific builder class
@@ -28,6 +28,11 @@ class PythonBuilder extends BuilderBase {
     await this.initLibraryDirPython();
     await this.initNunjucks();
     await this.initLibsPython();
+  }
+
+  async initNunjucks() {
+    this.setProgress({ message: 'Initializing nunjucks.' });
+    this.apiContext.njEnv = createPartialEnv(path.join(this.context.templateDir, 'src', 'cli'));
   }
 
   /**
@@ -159,12 +164,13 @@ class PythonBuilder extends BuilderBase {
         // directly under `.workspace/src/_flownet.py` so it is importable even with `cli: false`.
         const pyCli = this.atom.pythonCli || {};
         if (pyCli.secretsEnabled === true || Boolean(pyCli.outputSchemaJson)) {
-          await fnetRender({
-            pattern: ['_flownet.py.njk'],
-            dir: path.join(this.context.templateDir, 'src', 'cli'),
-            outDir: path.join(this.context.projectDir, 'src'),
-            context: { atom: this.atom },
-          });
+          const cliTemplateDir = path.join(this.context.templateDir, 'src', 'cli');
+          const env = this.apiContext.njEnv || createPartialEnv(cliTemplateDir);
+          const from = path.resolve(cliTemplateDir, '_flownet.py.njk');
+          const rendered = await renderPartialFile(from, env, { atom: this.atom }, 'src/cli/_flownet.py.njk');
+          const outPath = path.join(this.context.projectDir, 'src', '_flownet.py');
+          fs.mkdirSync(path.dirname(outPath), { recursive: true });
+          fs.writeFileSync(outPath, rendered, 'utf8');
         }
 
         if (this.buildMode) {

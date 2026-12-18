@@ -35,6 +35,45 @@ export function renderTemplate(template, context, name) {
 }
 
 /**
+ * Nunjucks FileSystemLoader that drops one trailing newline from loaded partial files
+ * (matching Jinja2) so `{%- include "./rel/part.njk" %}` does not inject an extra blank line.
+ */
+class PartialLoader extends nunjucks.FileSystemLoader {
+  getSource(name) {
+    const source = super.getSource(name);
+    if (source) {
+      if (source.src.endsWith('\r\n')) source.src = source.src.slice(0, -2);
+      else if (source.src.endsWith('\n')) source.src = source.src.slice(0, -1);
+    }
+    return source;
+  }
+}
+
+/**
+ * Creates a Nunjucks environment backed by `PartialLoader` for runtime templates that
+ * compose via relative `{%- include "./..." %}` partials.
+ * @param {string} dir - Template root directory.
+ * @param {Object} [opts] - Optional Nunjucks Environment options.
+ */
+export function createPartialEnv(dir, opts = {}) {
+  return new nunjucks.Environment(new PartialLoader(dir, { watch: false }), opts);
+}
+
+/**
+ * Compiles and renders a template file with its own filesystem path so relative includes
+ * (`./`, `../`) resolve from the template's directory rather than the environment root.
+ * Uses `new nunjucks.Template(...)` directly so global Nunjucks state is never touched.
+ * @param {string} templatePath - Absolute path to the template file.
+ * @param {Object} env - Nunjucks environment (from `createPartialEnv`).
+ * @param {Object} context - What the template reads.
+ * @param {string} [name] - Display name for error messages (defaults to `templatePath`).
+ */
+export async function renderPartialFile(templatePath, env, context, name = templatePath) {
+  const template = new nunjucks.Template(fs.readFileSync(templatePath, 'utf8'), env, templatePath);
+  return renderTemplate(template, context, name);
+}
+
+/**
  * Renders the templates of a folder that match the patterns into a folder of the same layout,
  * each file without its .njk, as @fnet/render-templates-dir does, with the errors of
  * renderTemplate.
