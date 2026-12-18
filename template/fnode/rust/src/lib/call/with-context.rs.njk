@@ -1,0 +1,232 @@
+{# Context-aware call/call_checked entry points and CoreArity dispatch traits; included by lib.rs.njk when rust.secretsEnabled #}
+
+#[allow(dead_code)]
+struct CoreArity1;
+#[allow(dead_code)]
+struct CoreArity2;
+{%- if rust.isAsync %}
+
+#[diagnostic::on_unimplemented(
+    message = "`core::default` has an unsupported async signature for a Flownet Rust node",
+    label = "expected `pub async fn default(input: I) -> Result<O, E>` or `pub async fn default(input: I, ctx: &crate::Context) -> Result<O, E>`",
+    note = "where `I: serde::de::DeserializeOwned`, `O: serde::Serialize`, and `E: Into<Box<dyn std::error::Error + 'static>>`"
+)]
+trait InvokeCoreAsync<'a, M, I, O, E, Fut>
+where
+    Fut: std::future::Future<Output = Result<O, E>>,
+{
+    fn invoke_core(self, input: I, ctx: &'a Context) -> Fut;
+}
+
+impl<'a, I, O, E, Fut, F> InvokeCoreAsync<'a, CoreArity1, I, O, E, Fut> for F
+where
+    Fut: std::future::Future<Output = Result<O, E>>,
+    F: FnOnce(I) -> Fut,
+{
+    fn invoke_core(self, input: I, _ctx: &'a Context) -> Fut {
+        self(input)
+    }
+}
+
+impl<'a, I, O, E, Fut, F> InvokeCoreAsync<'a, CoreArity2, I, O, E, Fut> for F
+where
+    Fut: std::future::Future<Output = Result<O, E>>,
+    F: FnOnce(I, &'a Context) -> Fut,
+{
+    fn invoke_core(self, input: I, ctx: &'a Context) -> Fut {
+        self(input, ctx)
+    }
+}
+
+async fn invoke_async_with_context<'a, M, I, O, E, Fut, F>(
+    f: F,
+    input: serde_json::Value,
+    ctx: &'a Context,
+) -> Result<serde_json::Value, CallError>
+where
+    I: serde::de::DeserializeOwned,
+    O: serde::Serialize,
+    E: Into<Box<dyn std::error::Error + 'static>>,
+    Fut: std::future::Future<Output = Result<O, E>>,
+    F: InvokeCoreAsync<'a, M, I, O, E, Fut>,
+{
+    let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
+    let output: O = f
+        .invoke_core(typed_input, ctx)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))?;
+    serde_json::to_value(output).map_err(|e| CallError::Core(redact_core_error(Box::new(e))))
+}
+
+/// Checked JSON entry point with an explicit `Context`.
+pub async fn call_checked_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError> {
+    invoke_async_with_context(core::default, input, ctx).await
+}
+
+/// Checked JSON entry point separating input deserialization errors from Core errors.
+pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    call_checked_with_context(input, &ctx).await
+}
+{%- if rust.isFlow %}
+
+/// Checked optional JSON entry point for Rust flows with an explicit `Context` (redacts secrets on error).
+pub async fn call_checked_opt_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<Option<serde_json::Value>, CallError> {
+    core::default_opt(input, ctx)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))
+}
+
+/// Checked optional JSON entry point for Rust flows (redacts secrets on error).
+pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_json::Value>, CallError> {
+    let ctx = Context::new();
+    call_checked_opt_with_context(input, &ctx).await
+}
+{%- if rust.flowNeedsProcess %}
+
+/// Checked JSON entry point for Rust flows carrying a cooperative cancellation token.
+pub async fn call_checked_with_cancel(
+    input: serde_json::Value,
+    cancel: core::flow_engine::CancelToken,
+) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    core::default_with_cancel(input, &ctx, cancel)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))
+}
+{%- endif %}
+{%- if rust.mcpFlowTools %}
+
+/// Checked JSON entry point invoking a named flow (used by MCP `tool:` flows; redacts secrets on error).
+pub async fn call_flow_checked(
+    flow_name: &str,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    core::call_flow(flow_name, input, &ctx)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))
+}
+{%- if rust.flowNeedsProcess %}
+
+/// Checked JSON entry point invoking a named flow with a cooperative cancellation token.
+pub async fn call_flow_checked_with_cancel(
+    flow_name: &str,
+    input: serde_json::Value,
+    cancel: core::flow_engine::CancelToken,
+) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    core::call_flow_with_cancel(flow_name, input, &ctx, cancel)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))
+}
+{%- endif %}
+{%- endif %}
+{%- endif %}
+
+/// Uniform JSON entry point with an explicit `Context`.
+pub async fn call_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + 'static>> {
+    call_checked_with_context(input, ctx).await.map_err(|e| match e {
+        CallError::InvalidInput(err) => Box::new(err) as Box<dyn std::error::Error + 'static>,
+        CallError::Core(err) => err,
+    })
+}
+
+/// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.
+/// Works identically whether `core::default` takes typed serde structs or `serde_json::Value`.
+pub async fn call(
+    input: serde_json::Value,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + 'static>> {
+    let ctx = Context::new();
+    call_with_context(input, &ctx).await
+}
+{%- else %}
+
+#[diagnostic::on_unimplemented(
+    message = "`core::default` has an unsupported signature for a Flownet Rust node",
+    label = "expected `pub fn default(input: I) -> Result<O, E>` or `pub fn default(input: I, ctx: &crate::Context) -> Result<O, E>`",
+    note = "where `I: serde::de::DeserializeOwned`, `O: serde::Serialize`, and `E: Into<Box<dyn std::error::Error + 'static>>`"
+)]
+trait InvokeCoreSync<M, I, O, E> {
+    fn invoke_core(self, input: I, ctx: &Context) -> Result<O, E>;
+}
+
+impl<I, O, E, F> InvokeCoreSync<CoreArity1, I, O, E> for F
+where
+    F: FnOnce(I) -> Result<O, E>,
+{
+    fn invoke_core(self, input: I, _ctx: &Context) -> Result<O, E> {
+        self(input)
+    }
+}
+
+impl<I, O, E, F> InvokeCoreSync<CoreArity2, I, O, E> for F
+where
+    F: FnOnce(I, &Context) -> Result<O, E>,
+{
+    fn invoke_core(self, input: I, ctx: &Context) -> Result<O, E> {
+        self(input, ctx)
+    }
+}
+
+fn invoke_with_context<M, I, O, E, F>(
+    f: F,
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError>
+where
+    I: serde::de::DeserializeOwned,
+    O: serde::Serialize,
+    E: Into<Box<dyn std::error::Error + 'static>>,
+    F: InvokeCoreSync<M, I, O, E>,
+{
+    let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
+    let output: O = f
+        .invoke_core(typed_input, ctx)
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))?;
+    serde_json::to_value(output).map_err(|e| CallError::Core(redact_core_error(Box::new(e))))
+}
+
+/// Checked JSON entry point with an explicit `Context`.
+pub fn call_checked_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, CallError> {
+    invoke_with_context(core::default, input, ctx)
+}
+
+/// Checked JSON entry point separating input deserialization errors from Core errors.
+pub fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    call_checked_with_context(input, &ctx)
+}
+
+/// Uniform JSON entry point with an explicit `Context`.
+pub fn call_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + 'static>> {
+    call_checked_with_context(input, ctx).map_err(|e| match e {
+        CallError::InvalidInput(err) => Box::new(err) as Box<dyn std::error::Error + 'static>,
+        CallError::Core(err) => err,
+    })
+}
+
+/// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.
+/// Works identically whether `core::default` takes typed serde structs or `serde_json::Value`.
+pub fn call(
+    input: serde_json::Value,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + 'static>> {
+    let ctx = Context::new();
+    call_with_context(input, &ctx)
+}
+{%- endif %}
