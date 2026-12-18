@@ -16,6 +16,38 @@
           "isAttr": true
         }
       ]
+    },
+    {
+      "name": "Step",
+      "superClass": ["Element"],
+      "properties": [
+        {
+          "name": "key",
+          "type": "String",
+          "isAttr": true
+        },
+        {
+          "name": "sugar",
+          "type": "String",
+          "isAttr": true
+        },
+        {
+          "name": "body",
+          "type": "String",
+          "isBody": true
+        }
+      ]
+    },
+    {
+      "name": "Flow",
+      "superClass": ["Element"],
+      "properties": [
+        {
+          "name": "body",
+          "type": "String",
+          "isBody": true
+        }
+      ]
     }
   ]
 }

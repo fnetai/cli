@@ -798,7 +798,12 @@ class Builder {
       throw new Error(`Step ${stepPath(node)} is empty or has no keys under it; check its indentation.`);
 
     // The short form of try/except, before the block type is chosen
-    if (!isFlow) rewriteOnError(node.definition);
+    if (!isFlow) {
+      const onErrorIsString = typeof node.definition?.onerror === 'string';
+      if (rewriteOnError(node.definition)) {
+        node.context._rewroteOnError = onErrorIsString ? 'onerror-next' : 'onerror';
+      }
+    }
 
     // Every type whose key the step has, in the order of #blockTypes; the first is the type
     // of the step. They are read before init, which rewrites the definition.

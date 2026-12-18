@@ -65,7 +65,6 @@ async function init({ node }) {
     warn(`Step ${where} has unknown pipeline stderr mode (${JSON.stringify(rawStderr)}); expected "forward" (ignoring).`);
   }
 
-  node.definition.binaryName = binaryName;
   node.context.binaryName = binaryName;
   node.context.pipelineFormat = rawFormat === 'text' ? 'text' : 'json';
   node.context.pipelineStderr = rawStderr === 'forward' ? 'forward' : undefined;

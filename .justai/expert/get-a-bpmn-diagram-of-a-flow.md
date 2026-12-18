@@ -85,6 +85,33 @@ here: the diagram is written when the build is run with `--bpmn`, and only then.
 The YAML is the source. The diagram is generated from it, so it is made again with the same
 command whenever the flow changes; it is not edited by hand.
 
+BPMN describes the built (resolved) flow, not the tagged source: `t::` and `s::` tags from
+`@fnet/yaml` are already resolved by build time and comments are not kept. Turning the BPMN
+back into YAML therefore restores the flow as built for that tag.
+
+## Step and flow payloads
+
+Every flow element keeps its own definition under `<bpmn:extensionElements>` in the
+`http://flownet.ai/bpmn` namespace, with child containers (`steps`, `try`, `except`, `switch`,
+`parallel`, `for.steps`, `modules`) stripped so BPMN remains the source of truth for control
+flow and nesting:
+
+- `<flownet:step key="<stepKey>" [sugar="onerror"|"onerror-next"]>` holds the step's own keys as
+  YAML in the same key order as the built step (empty self-closing tag when all keys are child
+  containers). `sugar="onerror"` marks a `try`/`except` block rewritten from an object `onerror:`
+  handler; `sugar="onerror-next"` marks the string shorthand (`onerror: <step-name>`).
+- `<flownet:flow>` on `<bpmn:process>` holds flow-level keys (`params`, `tool`, `resource`,
+  `prompt-template`, `skill`, `agent`, `changes`, `features`, etc.) as YAML when present.
+
+Because BPMN is generated from the built tree, a BPMN → flow reader sees the build's normalisations:
+
+- **Synthetic keys** created for unnamed or wrapped children: `then`, `default`, `case-N`,
+  `elseif-N` (with `condition:`), `*_retryable`, `*_scheduled`, `*_step`, and `props_*`.
+- **Filled-in defaults** on normalized `retry:` and `schedule:` objects.
+- **Expanded npm shorthand** (e.g. `prompt:` becomes `call: npm:@fnet/prompt` with `args:`).
+- **`if::` branches** come back as `switch` children (`then` / `elseif-N` with `condition:`, and
+  `default`).
+
 ## What a step becomes
 
 | In the flow | In the diagram |

@@ -205,7 +205,7 @@ describe('Phase 7.2: call: bin:<name> build-time validation & BPMN (#317)', () =
     expect(res.said).toContain('call: bin: is built for the bun runtime');
   }, 30000);
 
-  test('zero-diff guard: flows without call: bin: omit call-bin.js and flownet BPMN namespace', () => {
+  test('zero-diff guard: flows without call: bin: omit call-bin.js and flownet:call attribute', () => {
     const dir = makeFlowProject(
       'no-bin-flow',
       `main:
@@ -220,7 +220,7 @@ describe('Phase 7.2: call: bin:<name> build-time validation & BPMN (#317)', () =
     expect({ code: res.code, said: res.code === 0 ? '' : res.said }).toEqual({ code: 0, said: '' });
     expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'default', 'call-bin.js'))).toBe(false);
     const bpmn = fs.readFileSync(path.join(dir, '.workspace', 'flows.bpmn'), 'utf8');
-    expect(bpmn).not.toContain('xmlns:flownet');
+    expect(bpmn).toContain('xmlns:flownet="http://flownet.ai/bpmn"');
     expect(bpmn).not.toContain('flownet:call');
   }, 30000);
 
