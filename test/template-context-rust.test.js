@@ -100,6 +100,30 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     expect(empty.mcpHasProjectResources).toBe(false);
     expect(empty.mcpHasInputResource).toBe(false);
     expect(empty.mcpToolHasMeta).toBe(false);
+    expect(empty.serverHelpersSite).toBe(null);
+    expect(empty.needsInvokeServerCore).toBe(false);
+
+    // serverHelpersSite precedence: http > websocket > mcp > null, and needsInvokeServerCore gating
+    expect(rustViewFlags({ httpServerEnabled: true, websocketEnabled: true, mcpEnabled: true })).toMatchObject({
+      serverHelpersSite: 'http',
+      needsInvokeServerCore: true,
+    });
+    expect(rustViewFlags({ websocketEnabled: true, mcpEnabled: true })).toMatchObject({
+      serverHelpersSite: 'websocket',
+      needsInvokeServerCore: true,
+    });
+    expect(rustViewFlags({ mcpEnabled: true })).toMatchObject({
+      serverHelpersSite: 'mcp',
+      needsInvokeServerCore: false,
+    });
+    expect(rustViewFlags({ mcpEnabled: true, mcpHttpEndpointEnabled: true })).toMatchObject({
+      serverHelpersSite: 'mcp',
+      needsInvokeServerCore: true,
+    });
+    expect(rustViewFlags({ mcpEnabled: true, mcpWsEndpointEnabled: true })).toMatchObject({
+      serverHelpersSite: 'mcp',
+      needsInvokeServerCore: true,
+    });
 
     // Self-consistency: httpEnabled alone (without httpServerEnabled) still sets anyServerEnabled + serverModes
     const httpOnly = rustViewFlags({ httpEnabled: true });

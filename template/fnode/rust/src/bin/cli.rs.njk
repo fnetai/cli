@@ -24,82 +24,9 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- endif %}
 {%- if rust.httpServerEnabled %}
 {%- include "./cli/modes/http/response.rs.njk" %}
-
-fn write_server_log_line(s: &str) {
-    let mut out = io::stdout().lock();
-    let _ = writeln!(out, "{s}").and_then(|()| out.flush());
-}
-
-async fn invoke_server_core(parsed: Value) -> Result<Value, String> {
-{% if rust.isAsync %}    match tokio::spawn(async move {
-        {{ rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string())
-    })
-    .await
-    {
-        Ok(res) => res,
-        Err(e) => Err({% if rust.secretsEnabled %}{{ rust.libIdent }}::redact(&e.to_string()){% else %}e.to_string(){% endif %}),
-    }
-{% else %}    match tokio::task::spawn_blocking(move || {
-        {{ rust.libIdent }}::call(parsed).map_err(|e| e.to_string())
-    })
-    .await
-    {
-        Ok(res) => res,
-        Err(e) => Err({% if rust.secretsEnabled %}{{ rust.libIdent }}::redact(&e.to_string()){% else %}e.to_string(){% endif %}),
-    }
-{% endif %}}
-
-fn bind_dual_stack(port: u16) -> io::Result<tokio::net::TcpListener> {
-    let v6 = (|| -> io::Result<tokio::net::TcpListener> {
-        let sock = socket2::Socket::new(
-            socket2::Domain::IPV6,
-            socket2::Type::STREAM,
-            Some(socket2::Protocol::TCP),
-        )?;
-        #[cfg(unix)]
-        let _ = sock.set_reuse_address(true);
-        sock.set_only_v6(false)?;
-        sock.set_nonblocking(true)?;
-        let addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port));
-        sock.bind(&addr.into())?;
-        sock.listen(1024)?;
-        let std_listener: std::net::TcpListener = sock.into();
-        tokio::net::TcpListener::from_std(std_listener)
-    })();
-    match v6 {
-        Ok(listener) => Ok(listener),
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
-        Err(_) => {
-            let sock = socket2::Socket::new(
-                socket2::Domain::IPV4,
-                socket2::Type::STREAM,
-                Some(socket2::Protocol::TCP),
-            )?;
-            #[cfg(unix)]
-            let _ = sock.set_reuse_address(true);
-            sock.set_nonblocking(true)?;
-            let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port));
-            sock.bind(&addr.into())?;
-            sock.listen(1024)?;
-            let std_listener: std::net::TcpListener = sock.into();
-            tokio::net::TcpListener::from_std(std_listener)
-        }
-    }
-}
-
-async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::net::TcpListener> {
-    match host {
-        Some(raw_host) => {
-            let trimmed = raw_host.trim();
-            let normalized = trimmed
-                .strip_prefix('[')
-                .and_then(|s| s.strip_suffix(']'))
-                .unwrap_or(trimmed);
-            tokio::net::TcpListener::bind((normalized, port)).await
-        }
-        None => bind_dual_stack(port),
-    }
-}
+{%- if rust.serverHelpersSite == 'http' %}
+{%- include "./cli/core/server/helpers.rs.njk" %}
+{%- endif %}
 {%- if rust.httpEnabled %}
 {%- include "./cli/modes/http/index.rs.njk" %}
 {%- endif %}
