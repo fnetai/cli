@@ -406,7 +406,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
     ? atom.doc.features.mcp_project_resources
     : [];
   const anyServerEnabled = Boolean(
-    base.httpServerEnabled || base.websocketEnabled || base.mcpEnabled
+    base.httpServerEnabled || base.httpEnabled || base.webhookEnabled || base.websocketEnabled || base.mcpEnabled
   );
   const availableModes = ['default'];
   if (base.httpEnabled) availableModes.push('http');
@@ -422,10 +422,10 @@ export function buildRustTemplateContext(atom, extra = {}) {
   if (base.websocketEnabled) serverModes.push('cli_mode == "websocket"');
   if (base.mcpEnabled) serverModes.push('cli_mode == "mcp" && mcp_transport == "http"');
 
-  const needsSchemaValidator = Boolean(
-    base.validateInput ||
-    (base.mcpEnabled && (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools))
+  const mcpNeedsValidation = Boolean(
+    base.mcpEnabled && (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools)
   );
+  const needsSchemaValidator = Boolean(base.validateInput || mcpNeedsValidation);
   const mcpHasProjectResources = projectResources.length > 0;
   const mcpHasInputResource = mcpHasProjectResources && projectResources.some((r) => r.kind === 'input');
   const mcpToolHasMeta = Boolean(
@@ -437,6 +437,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
     anyServerEnabled,
     availableModes,
     serverModes,
+    mcpNeedsValidation,
     needsSchemaValidator,
     mcpHasProjectResources,
     mcpHasInputResource,

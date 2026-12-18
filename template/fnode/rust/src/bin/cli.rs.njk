@@ -2949,7 +2949,7 @@ const MCP_TOOL_OUTPUT_SCHEMA_JSON: &str = {{ rust.mcpToolOutputSchemaJson | dump
 const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | safe }};
 {%- endif %}
 {%- endif %}
-{%- if rust.mcpToolHasInputSchema or rust.mcpToolOutputSchemaJson or rust.mcpFlowTools %}
+{%- if rust.mcpNeedsValidation %}
 
 fn format_mcp_validation_error(err: &jsonschema::ValidationError<'_>) -> String {
     use jsonschema::error::{TypeKind, ValidationErrorKind};

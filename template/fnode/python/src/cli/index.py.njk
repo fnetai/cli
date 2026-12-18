@@ -217,7 +217,7 @@ import logging
 {%- endif %}
 import math
 import os
-{%- if _typedFlags or _validateInput or _anyServerEnabled or _mcpNeedsValidation %}
+{%- if _typedFlags or _needsSchemaValidator or _anyServerEnabled %}
 import re
 {%- endif %}
 import signal
