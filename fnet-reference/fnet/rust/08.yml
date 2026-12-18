@@ -1,0 +1,11 @@
+main:
+  params:
+    - label: default
+  steps:
+    - read_secret:
+        assign:
+          - key_len: 'e::serde_json::json!(ctx.secret("api_secret")?.len())'
+    - done:
+        return:
+          label: v::label
+          key_len: v::key_len

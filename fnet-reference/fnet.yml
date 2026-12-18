@@ -40,13 +40,48 @@ features:
   t::call-13::print_steps: false
   # pipeline: what the program prints is looked at, so the steps are not printed among it.
   t::pipeline-01::print_steps: false
-  # rust: native Rust flow reference twins (#253 Phase 8b.1).
+  # rust: native Rust flow reference twins (#253 Phase 8b.1, #356 Step 0).
   t::rust-01::print_steps: false
   t::rust-01::s::runtime.type: rust
   t::rust-02::print_steps: false
   t::rust-02::s::runtime.type: rust
   t::rust-03::print_steps: false
   t::rust-03::s::runtime.type: rust
+  t::rust-04::print_steps: false
+  t::rust-04::s::runtime.type: rust
+  t::rust-05::print_steps: false
+  t::rust-05::s::runtime.type: rust
+  t::rust-05::s::cli.pipeline.enabled: true
+  t::rust-05::s::cli.http.enabled: true
+  t::rust-05::s::cli.webhook.enabled: true
+  t::rust-05::s::cli.websocket.enabled: true
+  t::rust-06::print_steps: false
+  t::rust-06::s::runtime.type: rust
+  t::rust-06::s::runtime.validate_input: true
+  t::rust-06::s::cli.mcp:
+    enabled: true
+    resources: true
+  t::rust-07::print_steps: false
+  t::rust-07::s::runtime.type: rust
+  t::rust-07::s::cli.mcp:
+    enabled: true
+    resources: true
+    http: true
+    ws: true
+  t::rust-08::print_steps: false
+  t::rust-08::s::runtime.type: rust
+  t::rust-08::s::cli.http.enabled: true
+  t::rust-08::s::cli.mcp.enabled: true
+  t::rust-09::print_steps: false
+  t::rust-09::s::runtime.type: rust
+  t::rust-10::print_steps: true
+  t::rust-10::s::runtime.type: rust
+  t::rust-11::print_steps: false
+  t::rust-11::s::runtime.type: rust
+  t::rust-11::s::cli.webhook.enabled: true
+  t::rust-11::s::cli.mcp:
+    enabled: true
+    resources: true
   # program: the modes of the command line program that are switched on in the project file.
   t::program-02::s::cli.pipeline.enabled: true
   t::program-03::s::cli.http.enabled: true
@@ -284,10 +319,43 @@ t::program-05::flows: g::file://./fnet/program/05.yml
 t::schedule-01::flows: g::file://./fnet/schedule/01.yml
 t::pipeline-01::flows: g::file://./fnet/pipeline/01.yml
 
-# Native Rust flow reference twins (#253 Phase 8b.1).
+# Native Rust flow reference twins (#253 Phase 8b.1, #356 Step 0).
 t::rust-01::flows: g::file://./fnet/rust/01.yml
 t::rust-02::flows: g::file://./fnet/rust/02.yml
 t::rust-03::flows: g::file://./fnet/rust/03.yml
+t::rust-04::flows: g::file://./fnet/rust/04.yml
+t::rust-05::flows: g::file://./fnet/rust/05.yml
+t::rust-06::flows: g::file://./fnet/rust/06.yml
+t::rust-06::input:
+  type: object
+  properties:
+    who:
+      type: string
+      default: world
+    count:
+      type: integer
+      minimum: 1
+      default: 1
+  required:
+    - who
+t::rust-06::output:
+  type: object
+  properties:
+    greeting:
+      type: string
+    count:
+      type: integer
+t::rust-07::flows: g::file://./fnet/rust/07.yml
+t::rust-08::flows: g::file://./fnet/rust/08.yml
+t::rust-08::secrets:
+  api_secret:
+    description: API secret for rust-08 reference flow
+t::rust-09::flows: g::file://./fnet/rust/09.yml
+t::rust-10::flows: g::file://./fnet/rust/10.yml
+t::rust-11::flows: g::file://./fnet/rust/11.yml
+t::rust-11::secrets:
+  api_secret:
+    description: API secret for rust-11 combo flow (secrets + call:bin + webhook + mcp tool)
 
 # The one file an Atom runs at an address (features: host: true), played as an Atom runs it
 # (entry: host): `frun host`.

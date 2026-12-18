@@ -1,0 +1,9 @@
+main:
+  params:
+    - event: ping
+    - order: 1
+  steps:
+    - done:
+        return:
+          handled: v::event
+          order: v::order
