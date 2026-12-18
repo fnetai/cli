@@ -85,6 +85,23 @@ here: the diagram is written when the build is run with `--bpmn`, and only then.
 The YAML is the source. The diagram is generated from it, so it is made again with the same
 command whenever the flow changes; it is not edited by hand.
 
+BPMN describes the built (resolved) flow, not the tagged source: `t::` and `s::` tags from
+`@fnet/yaml` are already resolved by build time and comments are not kept. Turning the BPMN
+back into YAML therefore restores the flow as built for that tag.
+
+## Step and flow payloads
+
+Every flow element keeps its own definition under `<bpmn:extensionElements>` in the
+`http://flownet.ai/bpmn` namespace, with child containers (`steps`, `try`, `except`, `switch`,
+`parallel`, `for.steps`, `modules`) stripped so BPMN remains the source of truth for control
+flow and nesting:
+
+- `<flownet:step key="<stepKey>" [sugar="onerror"]>` holds the step's own keys as YAML in the
+  same key order as the built step (empty self-closing tag when all keys are child containers).
+  `sugar="onerror"` marks a `try`/`except` block rewritten from `onerror:`.
+- `<flownet:flow>` on `<bpmn:process>` holds flow-level keys (`params`, `tool`, `resource`,
+  `prompt-template`, `skill`, `agent`, `changes`, `features`, etc.) as YAML when present.
+
 ## What a step becomes
 
 | In the flow | In the diagram |
@@ -92,7 +109,7 @@ command whenever the flow changes; it is not edited by hand.
 | a step that calls a function | a service task (`flownet:call="bin:<name>"` for `call: bin:<name>`); a call to a flow of the file is a call activity |
 | a `form:` step | a user task |
 | `return:` | an end event |
-| a step that contains steps (`steps`, `if`, `switch`, `try`, `for`, `parallel`) | a sub-process, with gateways for `if`/`switch` and `parallel`, a loop marker for `for`, and an error boundary event on `try` leading to `except`. A single-step `try:` or `except:` (including `onerror:`) is a sub-process containing its one task or event (keeping its real BPMN type, `name`, `calledElement`, and `flownet:call`) |
+| a step that contains steps (`steps`, `if`, `switch`, `try`, `for`, `parallel`) | a sub-process, with gateways for `if`/`switch` and `parallel`, a loop marker for `for`, and an error boundary event on `try` leading to `except`. A single-step `try:` or `except:` (including `onerror:`) is a sub-process containing its one task or event (keeping its real BPMN type, `title || stepKey` name, `calledElement`, and `flownet:call`) |
 | `next: <step>` out of a group | an end event in the group named with the path it goes to |
 | `next: end` (`stop`, `none`) | an end event after the step, named by what it ends: `end: flow`, `end: round` (a `for` loop goes on), `end: branch` (a `parallel` branch). Ending the flow from inside a group is a terminate end event |
 | `raise:` | the event of the step, and after it an end event named `ERROR` with an error event definition (a `try` that is one raise: an intermediate throw event with it). A raise that names its error (`raise: { name: drink.unknown, code: NOT_ON_MENU }`, written as it is, not as an expression) refers to an error of the diagram: `<bpmn:error id="error_drink.unknown" name="drink.unknown" errorCode="NOT_ON_MENU" />`, one root element for each name (since 1.38.0); two raises of one name are one error, with the code of the first |

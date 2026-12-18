@@ -1,8 +1,95 @@
 import BpmnModdle from 'bpmn-moddle';
 import dagre from 'dagre';
+import yaml from 'yaml';
 import atomJson from './atom.json' with { type: 'json' };
 import flownetJson from './flownet.json' with { type: 'json' };
 import { bpmnLogger, isLogEnabled } from '../common/logger.js';
+
+const FLOW_CHILD_KEYS = new Set(['steps', 'modules']);
+const STEP_CHILD_KEYS_BY_TYPE = {
+  steps: new Set(['steps', 'modules']),
+  tryexcept: new Set(['try', 'except', 'modules']),
+  switch: new Set(['switch', 'modules']),
+  parallel: new Set(['parallel', 'modules']),
+  modules: new Set(['modules']),
+};
+
+export function stripFlowDefinition(flow) {
+  const def = flow?.definition;
+  if (!def || typeof def !== 'object' || Array.isArray(def)) return {};
+  const out = {};
+  for (const key of Object.keys(def)) {
+    if (FLOW_CHILD_KEYS.has(key)) continue;
+    out[key] = def[key];
+  }
+  return out;
+}
+
+export function stripStepDefinition(node) {
+  const def = node?.definition;
+  if (!def || typeof def !== 'object' || Array.isArray(def)) return {};
+
+  // schedule wraps its remaining keys into a child node (like retry), keeping only schedule (+ dynamic).
+  if (node.type === 'schedule') {
+    const out = {};
+    for (const key of Object.keys(def)) {
+      if (key === 'schedule' || key === 'dynamic') out[key] = def[key];
+    }
+    return out;
+  }
+
+  const dropKeys = STEP_CHILD_KEYS_BY_TYPE[node.type];
+  const out = {};
+  for (const key of Object.keys(def)) {
+    if (dropKeys && dropKeys.has(key)) continue;
+    if (key === 'modules' && node.hasModules) continue;
+    if (node.type === 'for' && key === 'for' && def.for && typeof def.for === 'object' && !Array.isArray(def.for)) {
+      const forCopy = {};
+      for (const fk of Object.keys(def.for)) {
+        if (fk === 'steps') continue;
+        forCopy[fk] = def.for[fk];
+      }
+      out[key] = forCopy;
+    } else {
+      out[key] = def[key];
+    }
+  }
+  return out;
+}
+
+function serializePayloadYaml(obj) {
+  if (!obj || Object.keys(obj).length === 0) return undefined;
+  const text = yaml.stringify(obj, { lineWidth: 0 }).trimEnd();
+  return text === '{}' ? undefined : text;
+}
+
+function appendExtensionElement(element, moddle, extChild) {
+  let ext = element.extensionElements;
+  if (!ext) {
+    ext = moddle.create('bpmn:ExtensionElements', { values: [] });
+    element.extensionElements = ext;
+  }
+  ext.get('values').push(extChild);
+}
+
+function attachFlowExtension(processElement, flow, moddle) {
+  const stripped = stripFlowDefinition(flow);
+  const body = serializePayloadYaml(stripped);
+  if (!body) return;
+  const flowExt = moddle.create('flownet:Flow', { body });
+  appendExtensionElement(processElement, moddle, flowExt);
+}
+
+function attachStepExtension(flowElement, child, moddle) {
+  if (child.virtual) return;
+  const stripped = stripStepDefinition(child);
+  const body = serializePayloadYaml(stripped);
+  const attrs = { key: child.name };
+  if (child.context?._rewroteOnError) attrs.sugar = 'onerror';
+  if (body !== undefined) attrs.body = body;
+  const stepExt = moddle.create('flownet:Step', attrs);
+  appendExtensionElement(flowElement, moddle, stepExt);
+}
 
 function initNodes(context) {
   const { nodes, nodeIndex, root } = context;
@@ -362,6 +449,7 @@ function createVirtualNodes(context) {
           parent: node,
           bpmnType: "bpmn:IntermediateThrowEvent",
           type: "raise",
+          name: node.definition?.title || node.name,
           attrs: {},
           definitions: [{ type: "bpmn:ErrorEventDefinition", error: errorOf(node) }]
         });
@@ -370,13 +458,8 @@ function createVirtualNodes(context) {
       } else if (isTryExceptBlock && !isSubProcess) {
         // Single-step try: or except: block (call, assign, return, pipeline, http, form, receive, raise in except, etc.):
         // keep the outer SubProcess (so BoundaryEvent attaches cleanly) and emit the real step as a virtual
-        // inner task/event so its BPMN type, name, calledElement, and flownet:call attributes are preserved (#331).
-        const innerName =
-          node.definition?.title ||
-          node.context?.binName ||
-          node.context?.lib?.name ||
-          node.context?.binaryName ||
-          node.type;
+        // inner task/event so its BPMN type, name (title || stepKey), calledElement, and flownet:call attributes are preserved (#331, #337).
+        const innerName = node.definition?.title || node.name;
         const definitions =
           node.type === 'raise'
             ? [{ type: "bpmn:ErrorEventDefinition", error: errorOf(node) }]
@@ -638,7 +721,7 @@ function createChangeEnds(context) {
     find(flow, true);
     for (const end of ends) {
       end.bpmn.definitions = [{ type: 'bpmn:MessageEventDefinition', message: `changed:${uris}` }];
-      end.name = end.name ? `${end.name} (changed: ${uris})` : `changed: ${uris}`;
+      end.label = end.name ? `${end.name} (changed: ${uris})` : `changed: ${uris}`;
     }
   }
 }
@@ -885,6 +968,9 @@ function createFlowNodes(context) {
       flowElement.loopCharacteristics = moddle.create('bpmn:StandardLoopCharacteristics');
       if (isLogEnabled('bpmn')) bpmnLogger.info(`[LOOP] Added loop marker to: ${flowElement.id} (${child.type})`);
     }
+
+    // Additive lossless step payload (<flownet:step key="..." [sugar="onerror"]>) for non-virtual steps (#337)
+    attachStepExtension(flowElement, child, moddle);
   });
 }
 
@@ -1213,6 +1299,7 @@ async function modelA(context) {
     elementIndex[process.id] = process;
 
     process.isExecutable = true;
+    attachFlowExtension(process, flow, moddle);
     rootElements.push(process);
 
     // DIAGRAM
@@ -1321,6 +1408,7 @@ async function generateBpmnModelForSingleFlow(context) {
   elementIndex[process.id] = process;
 
   process.isExecutable = true;
+  attachFlowExtension(process, flow, moddle);
   rootElements.push(process);
 
   // DIAGRAM

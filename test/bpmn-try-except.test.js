@@ -100,9 +100,9 @@ describe('BPMN generation for single-step try:/except:/onerror: blocks (#331)', 
 
     const tryTask = trySp.flowElements.find((e) => e.$type === 'bpmn:ServiceTask');
     const exceptTask = exceptSp.flowElements.find((e) => e.$type === 'bpmn:ServiceTask');
-    expect(tryTask?.name).toBe('tax-rust');
+    expect(tryTask?.name).toBe('try');
     expect(tryTask?.get('flownet:call')).toBe('bin:tax-rust');
-    expect(exceptTask?.name).toBe('fallback-py');
+    expect(exceptTask?.name).toBe('except');
     expect(exceptTask?.get('flownet:call')).toBe('bin:fallback-py');
   });
 
@@ -158,7 +158,7 @@ helper:
     const callExcept = stepCall.flowElements.find((e) => e.name === 'except');
     const callActivity = callTry.flowElements.find((e) => e.$type === 'bpmn:CallActivity');
     expect(callActivity?.calledElement).toBe('helper');
-    expect(callActivity?.name).toBe('helper');
+    expect(callActivity?.name).toBe('try');
     expect(callExcept.flowElements.some((e) => e.$type === 'bpmn:EndEvent')).toBe(true);
 
     const stepAssign = mainProc.flowElements.find((e) => e.name === 'step-assign');
