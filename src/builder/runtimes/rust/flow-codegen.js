@@ -1642,25 +1642,40 @@ function generateFlowModule(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     bodyBuf.push('');
   }
 
-  // Boxed trampoline dispatch wrapped in CatchUnwindFuture (#349 N3): a panic in any step
-  // becomes FlowStepError { name: "Panic" } catchable by try/except at any recursion depth.
-  bodyBuf.push("fn dispatch<'a>(key: &'a str, flow: &'a mut FlowState, ctx: &'a FlowContext, input: Value, args: Value) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>> {");
-  bodyBuf.push('    Box::pin(async move {');
-  bodyBuf.push('        let __fut = async move {');
-  bodyBuf.push('            match key {');
-  for (const s of stepNodes) {
-    const fnIdent = `step_${toRustIdent(s.codeKey.toLowerCase(), 's_')}`;
-    bodyBuf.push(`                ${toRustStringLiteral(s.indexKey)} => ${fnIdent}(flow, ctx, input, args).await,`);
+  // Boxed trampoline dispatch wrapped in CatchUnwindFuture (#349 N3): each match arm boxes
+  // only the single matched step future so `dispatch` keeps a tiny O(1) stack frame even with
+  // 100+ nested try/steps containers and `serde_json/preserve_order` in debug builds.
+  if (stepNodes.length > 0) {
+    bodyBuf.push("fn wrap_step<'a, F>(fut: F) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>>");
+    bodyBuf.push('where');
+    bodyBuf.push("    F: Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a,");
+    bodyBuf.push('{');
+    bodyBuf.push('    Box::pin(async move {');
+    bodyBuf.push('        match crate::core::flow_engine::CatchUnwindFuture(fut).await {');
+    bodyBuf.push('            Ok(__res) => __res,');
+    bodyBuf.push('            Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),');
+    bodyBuf.push('        }');
+    bodyBuf.push('    })');
+    bodyBuf.push('}');
+    bodyBuf.push('');
+    bodyBuf.push("fn dispatch<'a>(key: &'a str, flow: &'a mut FlowState, ctx: &'a FlowContext, input: Value, args: Value) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>> {");
+    bodyBuf.push('    match key {');
+    for (const s of stepNodes) {
+      const fnIdent = `step_${toRustIdent(s.codeKey.toLowerCase(), 's_')}`;
+      bodyBuf.push(`        ${toRustStringLiteral(s.indexKey)} => wrap_step(${fnIdent}(flow, ctx, input, args)),`);
+    }
+    bodyBuf.push('        other => {');
+    bodyBuf.push('            let __msg = format!("Unknown step \'{other}\'");');
+    bodyBuf.push('            Box::pin(async move { Err(FlowStepError::new(__msg)) })');
+    bodyBuf.push('        }');
+    bodyBuf.push('    }');
+    bodyBuf.push('}');
+  } else {
+    bodyBuf.push("fn dispatch<'a>(key: &'a str, _flow: &'a mut FlowState, _ctx: &'a FlowContext, _input: Value, _args: Value) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>> {");
+    bodyBuf.push('    let __msg = format!("Unknown step \'{key}\'");');
+    bodyBuf.push('    Box::pin(async move { Err(FlowStepError::new(__msg)) })');
+    bodyBuf.push('}');
   }
-  bodyBuf.push('                other => Err(FlowStepError::new(format!("Unknown step \'{other}\'"))),');
-  bodyBuf.push('            }');
-  bodyBuf.push('        };');
-  bodyBuf.push('        match crate::core::flow_engine::CatchUnwindFuture(__fut).await {');
-  bodyBuf.push('            Ok(__res) => __res,');
-  bodyBuf.push('            Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),');
-  bodyBuf.push('        }');
-  bodyBuf.push('    })');
-  bodyBuf.push('}');
   bodyBuf.push('');
 
   // Subflow entry point: returns `Some({ "type": "return", "value"?: val })` on `return:` or `None` when no return (#349 H3 & N1).

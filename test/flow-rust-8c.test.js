@@ -44,8 +44,8 @@ afterAll(() => {
   }
 });
 
-describe('Phase 8c: Rust flow MCP resources, main.params schema, --json, drain_detached & fnet create (#253)', () => {
-  test('MCP cli.mcp.resources: true on Rust flow includes readme/input/flows/bpmn with flows & bpmn byte-identical to Bun', () => {
+describe('Phase 8c: Rust flow MCP resources, tool: triggers, untyped params, preserve_order, --json, drain_detached & fnet create (#253)', () => {
+  test('MCP cli.mcp.resources: true on Rust flow includes readme/input/flows/bpmn ALL byte-identical to Bun', () => {
     const flowsYaml = `main:
   params:
     - name
@@ -90,7 +90,6 @@ flows: g::file://./src/index.yml
     expect(rsCli).toContain('flownet://demo-mcp-res/flows');
     expect(rsCli).toContain('flownet://demo-mcp-res/bpmn');
 
-    // Extract embedded flows & bpmn strings from both Rust cli.rs and Bun cli/index.js and prove byte-identity
     const extractRustResource = (name) => {
       const re = new RegExp(`name:\\s*"${name}",[\\s\\S]*?text:\\s*("(?:\\\\.|[^"\\\\])*"),`);
       const m = rsCli.match(re);
@@ -104,9 +103,15 @@ flows: g::file://./src/index.yml
       return Function(`return (${m[1]})`)();
     };
 
+    // Exact byte-for-byte identity for flows, bpmn, AND readme (M1 — no .trim()!)
     expect(extractRustResource('project-flows')).toBe(extractBunResource('project-flows'));
     expect(extractRustResource('project-bpmn')).toBe(extractBunResource('project-bpmn'));
-    expect(extractRustResource('project-readme').trim()).toBe(extractBunResource('project-readme').trim());
+    expect(extractRustResource('project-readme')).toBe(extractBunResource('project-readme'));
+
+    // Without explicit input:, input schema resource is empty object schema matching Bun
+    const mPretty = rsCli.match(/const MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON: &str = ("(?:\\.|[^"\\])*");/);
+    expect(mPretty).toBeTruthy();
+    expect(JSON.parse(mPretty[1])).toBe(JSON.stringify({ type: 'object', properties: {}, required: [] }, null, 2));
   });
 
   test('cli.mcp.resources: [flows, bpmn] warns zero times on Rust flow (no node-project warning)', () => {
@@ -133,9 +138,9 @@ flows: g::file://./src/index.yml
     expect(rsCli).not.toContain('flownet://subset-res/input');
   });
 
-  test('main.params schema marks no-default params optional, infers homogeneous array items, and skips jsonschema bloat without explicit input:', () => {
-    const dir = makeTempDir('fnet-8c-params-schema-', {
-      'fnet.yml': `name: params-schema-check
+  test('H1: flow with main.params and NO explicit input: keeps empty schema, omits Input: help, skips jsonschema, and says Flownet Rust flow', () => {
+    const dir = makeTempDir('fnet-8c-no-synth-', {
+      'fnet.yml': `name: params-noschema
 features:
   s::runtime.type: rust
   s::runtime.validate_input: true
@@ -149,17 +154,10 @@ flows: g::file://./src/index.yml
     - name
     - greeting: Hello
     - times: 2
-    - ratio: 1.5
-    - enabled: true
+    - flag: true
     - tags:
         - flow
         - params
-    - nums:
-        - 1
-        - 2
-    - mixed:
-        - a
-        - 1
   steps:
     - finish:
         return:
@@ -174,40 +172,82 @@ flows: g::file://./src/index.yml
     const rsCli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
     const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
 
-    // Synthesized schema must NOT put no-default param `name` in `required`
+    // Empty MCP inputSchema (matching Bun)
     const mSchema = rsCli.match(/const MCP_TOOL_INPUT_SCHEMA_JSON: &str = ("(?:\\.|[^"\\])*");/);
     expect(mSchema).toBeTruthy();
-    const schema = JSON.parse(JSON.parse(mSchema[1]));
-    expect(schema.required).toBeUndefined();
-    expect(schema.properties.name).toEqual({});
-    expect(schema.properties.greeting).toEqual({ type: 'string', default: 'Hello' });
-    expect(schema.properties.times).toEqual({ type: 'number', default: 2 });
-    expect(schema.properties.ratio).toEqual({ type: 'number', default: 1.5 });
-    expect(schema.properties.enabled).toEqual({ type: 'boolean', default: true });
-    expect(schema.properties.tags).toEqual({ type: 'array', items: { type: 'string' }, default: ['flow', 'params'] });
-    expect(schema.properties.nums).toEqual({ type: 'array', items: { type: 'number' }, default: [1, 2] });
-    expect(schema.properties.mixed).toEqual({ type: 'array', default: ['a', 1] });
+    expect(JSON.parse(mSchema[1])).toBe('{"type":"object","properties":{},"required":[]}');
 
-    // `schema_item_type` is populated for homogeneous arrays
-    expect(rsCli).toContain('"tags" => Some("string")');
-    expect(rsCli).toContain('"nums" => Some("number")');
-
-    // Synthesized params schema does NOT trigger validate_input_value/apply_defaults
+    // No synthesized Input: help, no validate_input_value, no jsonschema crate
+    expect(rsCli).not.toContain('println!("Input:");');
     expect(rsCli).not.toContain('fn validate_input_value(');
-    // MCP itself uses jsonschema, so check a non-MCP flow with validate_input: true has NO jsonschema crate at all
-    const dirNoMcp = makeTempDir('fnet-8c-params-nomcp-', {
-      'fnet.yml': `name: params-nomcp
+    expect(rsCli).not.toContain('input_validator');
+    expect(cargo).not.toContain('jsonschema');
+    expect(rsCli).toContain('(Flownet Rust flow)');
+    expect(rsCli).not.toContain('(Flownet Rust node)');
+
+    // Flow enables serde_json preserve_order while Rust node keeps plain serde_json = "1"
+    expect(cargo).toContain('serde_json = { version = "1", features = ["preserve_order"] }');
+  });
+
+  test('H2: flows declaring tool: automatically enable MCP and emit MCP_FLOW_TOOL_SPECS without single-tool constants', () => {
+    const dir = makeTempDir('fnet-8c-flow-tools-', {
+      'fnet.yml': `name: cafe-tools
 features:
   s::runtime.type: rust
-  s::runtime.validate_input: true
+  cli:
+    mcp:
+      resources: true
 flows: g::file://./src/index.yml
 `,
-      'src/index.yml': `main:\n  params:\n    - name\n    - count: 1\n  steps:\n    - ok:\n        return: v::count\n`,
+      'src/index.yml': `main:
+  steps:
+    - hi:
+        return: open
+menu:
+  tool: The menu, with prices.
+  steps:
+    - list:
+        return: { latte: 4.5, tea: 3 }
+order:
+  tool:
+    name: place_order
+    title: Place an order
+    description: Takes an order.
+    annotations:
+      readOnlyHint: false
+    output:
+      type: object
+      properties:
+        ok: { type: boolean }
+      required: [ok]
+  params:
+    - drink
+    - size: medium
+  steps:
+    - ok:
+        return: { ok: true }
+`,
     });
-    expect(runFnet(dirNoMcp, ['build', '--mode', 'file']).status).toBe(0);
-    const cargoNoMcp = fs.readFileSync(path.join(dirNoMcp, '.workspace', 'Cargo.toml'), 'utf8');
-    expect(cargoNoMcp).not.toContain('jsonschema');
+
+    const res = runFnet(dir, ['build', '--mode', 'file']);
+    expect(res.status).toBe(0);
+
+    const rsCli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const rsLib = fs.readFileSync(path.join(dir, '.workspace', 'src', 'lib.rs'), 'utf8');
+    const rsCore = fs.readFileSync(path.join(dir, '.workspace', 'src', 'flow_core.rs'), 'utf8');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+
+    expect(rsCli).toContain('const MCP_FLOW_TOOL_SPECS: &[McpFlowToolSpec]');
+    expect(rsCli).toContain('flow_name: "menu"');
+    expect(rsCli).toContain('name: "place_order"');
+    expect(rsCli).toContain('title: Some("Place an order")');
+    expect(rsCli).not.toContain('const MCP_TOOL_NAME:');
+    expect(rsCli).toContain('flownet://cafe-tools/flows');
+    expect(rsCli).toContain('flownet://cafe-tools/bpmn');
+    expect(rsLib).toContain('pub async fn call_flow_checked(');
+    expect(rsCore).toContain('pub async fn call_flow(');
     expect(cargo).toContain('rmcp');
+    expect(cargo).toContain('jsonschema');
   });
 
   test('params: [json] / input.properties.json disables --json object hijack; flows without json param keep --json', () => {
@@ -233,7 +273,7 @@ flows: g::file://./src/index.yml
     expect(cliNormal).toContain('--json <json>');
   });
 
-  test('run_call_mode drains detached tasks on Rust flows and stays untouched on Rust nodes', () => {
+  test('run_call_mode drains detached tasks on Rust flows and stays untouched on Rust nodes (and Rust nodes keep serde_json = "1")', () => {
     const flowDir = makeTempDir('fnet-8c-call-drain-', {
       'fnet.yml': `name: call-drain-flow\nfeatures:\n  s::runtime.type: rust\nflows: g::file://./src/index.yml\n`,
       'src/index.yml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
@@ -250,7 +290,11 @@ flows: g::file://./src/index.yml
     });
     expect(runFnode(nodeDir, ['build', '--mode', 'file']).status).toBe(0);
     const nodeCli = fs.readFileSync(path.join(nodeDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const nodeCargo = fs.readFileSync(path.join(nodeDir, '.workspace', 'Cargo.toml'), 'utf8');
     expect(nodeCli).not.toContain('drain_detached');
+    expect(nodeCli).toContain('(Flownet Rust node)');
+    expect(nodeCargo).toContain('serde_json = "1"');
+    expect(nodeCargo).not.toContain('preserve_order');
   });
 
   test('fnet create --runtime rust scaffolds Rust flow while bun & node stay byte-identical', () => {

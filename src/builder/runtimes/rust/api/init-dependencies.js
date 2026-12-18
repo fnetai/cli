@@ -88,7 +88,7 @@ export default async function initDependenciesRust(apiContext) {
 
   // Base dependencies required by the Flownet Rust Layers
   depMap.set('serde', { version: '1', features: ['derive'] });
-  depMap.set('serde_json', '1');
+  depMap.set('serde_json', rust.isFlow ? { version: '1', features: ['preserve_order'] } : '1');
 
   if (rust.isAsync) {
     depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros'] });
@@ -150,7 +150,7 @@ export default async function initDependenciesRust(apiContext) {
     }
   }
 
-  if (rust.validateInput || (rust.mcpEnabled && (rust.mcpToolHasInputSchema || rust.mcpToolOutputSchemaJson))) {
+  if (rust.validateInput || (rust.mcpEnabled && (rust.mcpToolHasInputSchema || rust.mcpToolOutputSchemaJson || rust.mcpFlowTools))) {
     depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
     depMap.set('regex', '1');
   }

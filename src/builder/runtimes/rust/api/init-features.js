@@ -301,12 +301,12 @@ export default async function initFeaturesRust(apiContext) {
     : detectAsyncCore(atom.coreFilePath);
 
   const version = String(atom.doc['cargo::version'] || atom.doc.version || '0.1.0');
-  const description = String(atom.doc.description || atom.doc.title || `${crateName} (Flownet Rust node)`);
+  const kindLabel = atom.type === 'workflow' ? 'flow' : 'node';
+  const description = String(atom.doc.description || atom.doc.title || `${crateName} (Flownet Rust ${kindLabel})`);
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
-  const hasExplicitInput = hasInputSchema && !apiContext.flowSynthesizedInput;
-  const validateInput = features.runtime.validate_input === true && hasExplicitInput;
+  const validateInput = features.runtime.validate_input === true && hasInputSchema;
   const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
   const inputSchemaHelpLiterals = extractInputSchemaHelpLines(atom.doc.input);
 
@@ -348,6 +348,25 @@ export default async function initFeaturesRust(apiContext) {
         : null;
       const mcpHttpEndpointEnabled = features.cli.mcp.http === true;
       const mcpWsEndpointEnabled = features.cli.mcp.ws === true;
+      const rawFlowTools = Array.isArray(features.mcp_tools) && features.mcp_tools.length > 0
+        ? features.mcp_tools
+        : null;
+      const mcpFlowTools = rawFlowTools
+        ? rawFlowTools.map((t) => {
+            const toolInput = (t.input && typeof t.input === 'object' && !Array.isArray(t.input))
+              ? t.input
+              : { type: 'object', properties: {} };
+            return {
+              flowNameLiteral: toRustStringLiteral(t.flow),
+              nameLiteral: toRustStringLiteral(t.name),
+              ...(t.title !== undefined ? { titleLiteral: toRustStringLiteral(t.title) } : {}),
+              descriptionLiteral: toRustStringLiteral(t.description || ''),
+              inputSchemaJson: JSON.stringify(toolInput),
+              ...(t.output ? { outputSchemaJson: JSON.stringify(t.output) } : {}),
+              ...(t.annotations ? { annotationsJson: JSON.stringify(t.annotations) } : {}),
+            };
+          })
+        : null;
       return {
         mcpEnabled: true,
         mcpServerNameLiteral: toRustStringLiteral(features.cli.mcp.name || atom.doc.name || crateName),
@@ -360,6 +379,7 @@ export default async function initFeaturesRust(apiContext) {
         mcpToolHasInputSchema: hasInputSchema,
         ...(mcpToolConfig.output ? { mcpToolOutputSchemaJson: JSON.stringify(mcpToolConfig.output) } : {}),
         ...(mcpToolConfig.annotations ? { mcpToolAnnotationsJson: JSON.stringify(mcpToolConfig.annotations) } : {}),
+        ...(mcpFlowTools ? { mcpFlowTools } : {}),
         mcpPathLiteral: toRustStringLiteral(mcpPath),
         mcpSessionIdleMs,
         ...(mcpHosts ? { mcpHostLiterals: mcpHosts.map(toRustStringLiteral) } : {}),

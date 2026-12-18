@@ -221,56 +221,6 @@ function checkRustSrcConflict({ name, projectSrcDir }) {
 }
 
 /**
- * Synthesize a JSON Schema `input:` object from `main` flow `params:` when `fnet.yml`
- * does not declare an explicit `input:` schema, so `cli.rs` generates typed flags, `--help`,
- * and MCP tool schemas. Matches Bun semantics: a param with no default is optional (never
- * added to `required`), numeric defaults use `number` (accepting integers & floats), and
- * homogeneous default arrays infer `items: { type }`.
- */
-function synthesizeInputSchemaFromParams(params) {
-  if (!Array.isArray(params) || params.length === 0) return null;
-  const properties = {};
-  for (const param of params) {
-    if (!param || typeof param.key !== 'string' || !param.key) continue;
-    if (param.hasDefault) {
-      const def = param.default;
-      if (Array.isArray(def)) {
-        const itemTypes = new Set(
-          def.map((item) => {
-            if (item === null) return 'null';
-            if (Array.isArray(item)) return 'array';
-            return typeof item;
-          })
-        );
-        let items;
-        if (itemTypes.size === 1) {
-          const [only] = itemTypes;
-          if (['string', 'number', 'boolean', 'object', 'array'].includes(only)) {
-            items = { type: only };
-          }
-        }
-        properties[param.key] = { type: 'array', ...(items ? { items } : {}), default: def };
-      } else if (def === null) {
-        properties[param.key] = { default: null };
-      } else if (typeof def === 'number') {
-        properties[param.key] = { type: 'number', default: def };
-      } else if (['string', 'boolean', 'object'].includes(typeof def)) {
-        properties[param.key] = { type: typeof def, default: def };
-      } else {
-        properties[param.key] = { default: def };
-      }
-    } else {
-      properties[param.key] = {};
-    }
-  }
-  if (Object.keys(properties).length === 0) return null;
-  return {
-    type: 'object',
-    properties,
-  };
-}
-
-/**
  * Rust-specific flow builder (`fnet` with `features.runtime.type: rust`, #253 Phase 8b).
  *
  * Consumes `FlowProgramIR` produced by the shared runtime-independent `FlowFrontend`,
@@ -366,7 +316,9 @@ class RustFlowBuilder {
       this.#flowReqs.srcCalls
     );
 
-    // Synthesize `input:` schema from `main` flow params if none is declared on `fnet.yml`.
+    // Mirror Bun's `create-input-args`: disable `--json '<object>'` hijack when `input.properties`
+    // or `main.params` declares a `json` parameter. Never synthesize `atom.doc.input` from
+    // `main.params` — flows without an explicit `input:` schema keep an empty schema, matching Bun.
     const mainFlow = this.#ir.nodes['/main'];
     const mainParams = Array.isArray(mainFlow?.params) ? mainFlow.params : [];
     const schemaDeclaresJson = Boolean(
@@ -375,13 +327,6 @@ class RustFlowBuilder {
     const flowParamDeclaresJson = mainParams.some((p) => p && p.key === 'json');
     if (schemaDeclaresJson || flowParamDeclaresJson) {
       this.#apiContext.flowDisableJsonFlag = true;
-    }
-    if (!this.#atom.doc.input) {
-      const synthetic = synthesizeInputSchemaFromParams(mainParams);
-      if (synthetic) {
-        this.#atom.doc.input = synthetic;
-        this.#apiContext.flowSynthesizedInput = true;
-      }
     }
 
     // Rust flows always execute inside an async Tokio runtime via `flow_core.rs`.
@@ -501,7 +446,13 @@ class RustFlowBuilder {
 
       await this.#writeBpmn(network);
       await this.#createProjectYaml();
-      await createProjectReadme(this.#apiContext);
+      await createProjectReadme({
+        ...this.#apiContext,
+        context: {
+          ...this.#apiContext.context,
+          templateDir: this.#flowTemplateDir,
+        },
+      });
 
       if (this.#atom.doc.features?.mcp_project_resources?.length > 0) {
         await fillProjectResources({

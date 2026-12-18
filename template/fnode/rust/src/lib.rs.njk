@@ -845,6 +845,33 @@ pub async fn call_checked_with_cancel(
         .map_err(|e| CallError::Core(redact_core_error(e.into())))
 }
 {%- endif %}
+{%- if atom.doc.features.rust.mcpFlowTools %}
+
+/// Checked JSON entry point invoking a named flow (used by MCP `tool:` flows; redacts secrets on error).
+pub async fn call_flow_checked(
+    flow_name: &str,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    core::call_flow(flow_name, input, &ctx)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))
+}
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+
+/// Checked JSON entry point invoking a named flow with a cooperative cancellation token.
+pub async fn call_flow_checked_with_cancel(
+    flow_name: &str,
+    input: serde_json::Value,
+    cancel: core::flow_engine::CancelToken,
+) -> Result<serde_json::Value, CallError> {
+    let ctx = Context::new();
+    core::call_flow_with_cancel(flow_name, input, &ctx, cancel)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))
+}
+{%- endif %}
+{%- endif %}
 {%- endif %}
 
 /// Uniform JSON entry point with an explicit `Context`.
@@ -989,6 +1016,31 @@ pub async fn call_checked_with_cancel(
         .await
         .map_err(|e| CallError::Core(e.into()))
 }
+{%- endif %}
+{%- if atom.doc.features.rust.mcpFlowTools %}
+
+/// Checked JSON entry point invoking a named flow (used by MCP `tool:` flows).
+pub async fn call_flow_checked(
+    flow_name: &str,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, CallError> {
+    core::call_flow(flow_name, input)
+        .await
+        .map_err(|e| CallError::Core(e.into()))
+}
+{%- if atom.doc.features.rust.flowNeedsProcess %}
+
+/// Checked JSON entry point invoking a named flow with a cooperative cancellation token.
+pub async fn call_flow_checked_with_cancel(
+    flow_name: &str,
+    input: serde_json::Value,
+    cancel: core::flow_engine::CancelToken,
+) -> Result<serde_json::Value, CallError> {
+    core::call_flow_with_cancel(flow_name, input, cancel)
+        .await
+        .map_err(|e| CallError::Core(e.into()))
+}
+{%- endif %}
 {%- endif %}
 {%- endif %}
 

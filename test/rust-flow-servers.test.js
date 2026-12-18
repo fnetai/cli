@@ -169,6 +169,7 @@ function runBunEntry(entry, cliArgs = [], { env = process.env, input, cwd } = {}
   return { ...res, json };
 }
 
+// Strip Bun's #321 CLI-internal keys from $params while preserving exact insertion key order.
 function stripCliInternalKeys(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
   const out = {};
@@ -179,12 +180,14 @@ function stripCliInternalKeys(obj) {
   return out;
 }
 
-function parseJsonLines(text) {
-  return (text || '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => JSON.parse(l));
+// Compare JSON text at the raw-byte level (preserving exact object key insertion order).
+function expectRawJsonBytesEqual(rustRaw, bunRaw) {
+  expect(rustRaw).toBe(bunRaw);
+}
+
+// Compare two JS values serialized as compact JSON (preserving exact insertion order via JSON.stringify).
+function expectOrderedJsonEqual(rustVal, bunVal) {
+  expect(JSON.stringify(rustVal)).toBe(JSON.stringify(bunVal));
 }
 
 function runMcpStdioSession(cmd, args, messages, { env = process.env, cwd } = {}) {
@@ -233,6 +236,16 @@ function runMcpStdioSession(cmd, args, messages, { env = process.env, cwd } = {}
   });
 }
 
+async function parseMcpHttpBody(res) {
+  const ct = res.headers.get('content-type') || '';
+  const raw = await res.text();
+  if (ct.includes('text/event-stream')) {
+    const dataLines = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);
+    return JSON.parse(dataLines[dataLines.length - 1]);
+  }
+  return JSON.parse(raw);
+}
+
 afterAll(async () => {
   for (const proc of SPAWNED) {
     await stopProcess(proc);
@@ -242,35 +255,69 @@ afterAll(async () => {
   }
 });
 
-describe('Phase 8c: Rust flow CLI, params, pipeline, HTTP, webhook, WebSocket, MCP & fnet create e2e (#253)', () => {
-  test('params/01.yml, params/02.yml (--json param), params:[json], validate_input:true, and --cli-mode call detached drain', () => {
-    // 1. params/01.yml twin (exact fnet-reference/fnet/params/01.yml!)
+describe('Phase 8c: Rust flow CLI, untyped params, MCP tool: triggers, server modes & fnet create e2e (#253)', () => {
+  test('H1: params/01.yml (NO input:) CLI, untyped flags, --help, MCP stdio & HTTP, params/02.yml, explicit input:, and --cli-mode call drain', async () => {
+    // 1. params/01.yml twin WITHOUT explicit input: (with MCP enabled + resources: true)
     const params01Yaml = fs.readFileSync(path.join(ROOT, 'fnet-reference', 'fnet', 'params', '01.yml'), 'utf8');
-    const rsP1 = buildRustFlow('rs-params-01', params01Yaml, { featuresExtra: '  s::runtime.validate_input: true\n' });
-    const bnP1 = buildBunFlow('bn-params-01', params01Yaml);
+    const mcpFeatures = `  s::runtime.validate_input: true\n  cli:\n    host: 127.0.0.1\n    mcp:\n      enabled: true\n      resources: true\n`;
+    const rsP1 = buildRustFlow('params-01', params01Yaml, { featuresExtra: mcpFeatures });
+    const bnP1 = buildBunFlow('params-01', params01Yaml, { featuresExtra: `  cli:\n    host: 127.0.0.1\n    mcp:\n      enabled: true\n      resources: true\n` });
 
-    // 1a. No args: `name` optional (absent), defaults applied, `all` ($params) has NO injected defaults
+    // 1a. No args: exact key order (name absent, greeting -> times -> tags -> all)
     const rsNoArgs = runRustBin(rsP1.binPath, ['--stdout-format', 'json']);
     const bnNoArgs = runBunEntry(bnP1.entry, ['--stdout-format', 'json']);
     expect(rsNoArgs.status).toBe(0);
     expect(bnNoArgs.status).toBe(0);
-    expect({ ...rsNoArgs.json, all: stripCliInternalKeys(rsNoArgs.json.all) }).toEqual({
-      ...bnNoArgs.json,
-      all: stripCliInternalKeys(bnNoArgs.json.all),
-    });
+    expectOrderedJsonEqual(
+      { ...rsNoArgs.json, all: stripCliInternalKeys(rsNoArgs.json.all) },
+      { ...bnNoArgs.json, all: stripCliInternalKeys(bnNoArgs.json.all) }
+    );
     expect(rsNoArgs.json.all).toEqual({});
     expect('name' in rsNoArgs.json).toBe(false);
 
-    // 1b. Typed flags (--name, --times, repeated --tags)
-    const flagArgs = ['--name', 'Ada', '--times', '3', '--tags', 'x', '--tags', 'y', '--stdout-format', 'json'];
-    const rsFlags = runRustBin(rsP1.binPath, flagArgs);
-    const bnFlags = runBunEntry(bnP1.entry, flagArgs);
+    // 1b. Untyped CLI flags (including Bun's exact rule: non-numeric values stay strings!)
+    const untypedArgs = [
+      '--name', 'Ada',
+      '--times', 'x',
+      '--b', 'false',
+      '--bt', 'true',
+      '--nl', 'null',
+      '--arr', '[3]',
+      '--obj', '{"k":1}',
+      '--i', 'abc',
+      '--num', '42',
+      '--neg', '-7',
+      '--flt', '2.5',
+      '--lead', '01',
+      '--hex', '0x10',
+      '--bare',
+      '--no-flag',
+      '--tags', 'x', '--tags', 'y',
+      '--stdout-format', 'json',
+    ];
+    const rsFlags = runRustBin(rsP1.binPath, untypedArgs);
+    const bnFlags = runBunEntry(bnP1.entry, untypedArgs);
     expect(rsFlags.status).toBe(0);
     expect(bnFlags.status).toBe(0);
-    expect({ ...rsFlags.json, all: stripCliInternalKeys(rsFlags.json.all) }).toEqual({
-      ...bnFlags.json,
-      all: stripCliInternalKeys(bnFlags.json.all),
-    });
+    expectOrderedJsonEqual(
+      { ...rsFlags.json, all: stripCliInternalKeys(rsFlags.json.all) },
+      { ...bnFlags.json, all: stripCliInternalKeys(bnFlags.json.all) }
+    );
+    // Explicitly verify the exact H1 values
+    expect(rsFlags.json.times).toBe('x');
+    expect(rsFlags.json.all.b).toBe('false');
+    expect(rsFlags.json.all.bt).toBe('true');
+    expect(rsFlags.json.all.nl).toBe('null');
+    expect(rsFlags.json.all.arr).toBe('[3]');
+    expect(rsFlags.json.all.obj).toBe('{"k":1}');
+    expect(rsFlags.json.all.i).toBe('abc');
+    expect(rsFlags.json.all.num).toBe(42);
+    expect(rsFlags.json.all.neg).toBe(-7);
+    expect(rsFlags.json.all.flt).toBe(2.5);
+    expect(rsFlags.json.all.lead).toBe('01');
+    expect(rsFlags.json.all.hex).toBe(16);
+    expect(rsFlags.json.all.bare).toBe(true);
+    expect(rsFlags.json.all.flag).toBe(false);
 
     // 1c. --json object + flag override precedence (--json < CLI flag)
     const jsonOverrideArgs = ['--json', '{"name":"Grace","times":5}', '--times', '9', '--stdout-format', 'json'];
@@ -278,18 +325,68 @@ describe('Phase 8c: Rust flow CLI, params, pipeline, HTTP, webhook, WebSocket, M
     const bnJson = runBunEntry(bnP1.entry, jsonOverrideArgs);
     expect(rsJson.status).toBe(0);
     expect(bnJson.status).toBe(0);
-    expect({ ...rsJson.json, all: stripCliInternalKeys(rsJson.json.all) }).toEqual({
-      ...bnJson.json,
-      all: stripCliInternalKeys(bnJson.json.all),
-    });
+    expectOrderedJsonEqual(
+      { ...rsJson.json, all: stripCliInternalKeys(rsJson.json.all) },
+      { ...bnJson.json, all: stripCliInternalKeys(bnJson.json.all) }
+    );
 
-    // 1d. --help lists synthesized main.params
+    // 1d. --help without explicit input: omits Input: section and says (Flownet Rust flow)
     const rsHelp = runRustBin(rsP1.binPath, ['--help']);
     expect(rsHelp.status).toBe(0);
-    expect(rsHelp.stdout).toContain('--name');
-    expect(rsHelp.stdout).toContain('--greeting');
-    expect(rsHelp.stdout).toContain('--times');
-    expect(rsHelp.stdout).toContain('--tags');
+    expect(rsHelp.stdout).toContain('(Flownet Rust flow)');
+    expect(rsHelp.stdout).not.toContain('(Flownet Rust node)');
+    expect(rsHelp.stdout).not.toContain('Input:\n');
+
+    // 1e. MCP stdio on params/01 WITHOUT input: accepts `{ times: "notnum" }` & empty inputSchema/input resource
+    const p1McpMsgs = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'params-01', arguments: { times: 'notnum' } } },
+      { jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'flownet://params-01/input' } },
+    ];
+    const [rsP1Mcp, bnP1Mcp] = await Promise.all([
+      runMcpStdioSession(rsP1.binPath, ['--cli-mode', 'mcp'], p1McpMsgs),
+      runMcpStdioSession(process.execPath, [bnP1.entry, '--cli-mode', 'mcp'], p1McpMsgs),
+    ]);
+    expectOrderedJsonEqual(rsP1Mcp.responses.get(2).result.tools[0].inputSchema, bnP1Mcp.responses.get(2).result.tools[0].inputSchema);
+    expect(rsP1Mcp.responses.get(3).result.isError).toBeFalsy();
+    expect(bnP1Mcp.responses.get(3).result.isError).toBeFalsy();
+    expectRawJsonBytesEqual(
+      rsP1Mcp.responses.get(3).result.content[0].text,
+      bnP1Mcp.responses.get(3).result.content[0].text
+    );
+    expect(rsP1Mcp.responses.get(4).result.contents[0].text).toBe(bnP1Mcp.responses.get(4).result.contents[0].text);
+
+    // 1f. MCP Streamable HTTP on params/01 WITHOUT input: accepts `{ times: "notnum" }`
+    const p1Port = await getFreePort();
+    const p1Http = spawn(rsP1.binPath, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(p1Port)], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    SPAWNED.push(p1Http);
+    try {
+      await waitForPort(p1Port, p1Http);
+      const url = `http://127.0.0.1:${p1Port}/mcp`;
+      const hdrs = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+      const initR = await fetch(url, {
+        method: 'POST',
+        headers: hdrs,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+      });
+      const sid = initR.headers.get('mcp-session-id');
+      expect(sid).toBeTruthy();
+      await fetch(url, { method: 'POST', headers: { ...hdrs, 'mcp-session-id': sid }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+      const callR = await fetch(url, {
+        method: 'POST',
+        headers: { ...hdrs, 'mcp-session-id': sid },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'params-01', arguments: { times: 'notnum' } } }),
+      });
+      const callJ = await parseMcpHttpBody(callR);
+      expect(callJ.result.isError).toBeFalsy();
+      expectRawJsonBytesEqual(callJ.result.content[0].text, bnP1Mcp.responses.get(3).result.content[0].text);
+    } finally {
+      await stopProcess(p1Http);
+    }
 
     // 2. Explicit input: schema with validate_input: true (matches Bun Ajv validation + defaults)
     const explicitSchema = `input:
@@ -315,23 +412,20 @@ describe('Phase 8c: Rust flow CLI, params, pipeline, HTTP, webhook, WebSocket, M
       topExtra: explicitSchema,
     });
     const bnExp = buildBunFlow('bn-explicit-in', explicitFlow, { topExtra: explicitSchema });
-    // Missing required `who` fails on both
     expect(runRustBin(rsExp.binPath, ['--stdout-format', 'json']).status).toBe(1);
     expect(runBunEntry(bnExp.entry, ['--stdout-format', 'json']).status).toBe(1);
-    // Out-of-range `count: 0` fails on both
     expect(runRustBin(rsExp.binPath, ['--who', 'Ada', '--count', '0']).status).toBe(1);
     expect(runBunEntry(bnExp.entry, ['--who', 'Ada', '--count', '0']).status).toBe(1);
-    // Valid `who` gets explicit schema default `count: 2` on both
     const rsExpOk = runRustBin(rsExp.binPath, ['--who', 'Ada', '--stdout-format', 'json']);
     const bnExpOk = runBunEntry(bnExp.entry, ['--who', 'Ada', '--stdout-format', 'json']);
     expect(rsExpOk.status).toBe(0);
     expect(bnExpOk.status).toBe(0);
-    expect({ ...rsExpOk.json, all: stripCliInternalKeys(rsExpOk.json.all) }).toEqual({
-      ...bnExpOk.json,
-      all: stripCliInternalKeys(bnExpOk.json.all),
-    });
+    expectOrderedJsonEqual(
+      { ...rsExpOk.json, all: stripCliInternalKeys(rsExpOk.json.all) },
+      { ...bnExpOk.json, all: stripCliInternalKeys(bnExpOk.json.all) }
+    );
 
-    // 3. params/02.yml twin (special chars, multiline default, and param named `json`)
+    // 3. params/02.yml twin (special chars, multiline default, and param named `json`) — raw JSON byte match!
     const rsParams02Yaml = `main:
   params:
     - greeting: It's "me" & <you>
@@ -361,33 +455,24 @@ describe('Phase 8c: Rust flow CLI, params, pipeline, HTTP, webhook, WebSocket, M
       const b = runBunEntry(bnP2.entry, args);
       expect(r.status).toBe(0);
       expect(b.status).toBe(0);
-      expect(r.json).toEqual(b.json);
+      expectRawJsonBytesEqual(r.stdout.trim(), JSON.stringify(JSON.parse(b.stdout.trim())));
     }
-    // Non-JSON string passed to `--json` is NOT rejected by CLI JSON-object parser
     const rBadJsonStr = runRustBin(rsP2.binPath, ['--json', 'not-json', '--stdout-format', 'json']);
     expect(rBadJsonStr.status).toBe(0);
     expect(rBadJsonStr.stderr).not.toContain('Invalid JSON for --json');
     expect(rBadJsonStr.json.parsed).toBeNull();
 
     // 4. Bare `params: [json]` (no default) twin: bare `--json` sets `json: true`
-    const bareJsonYaml = `main:
-  params:
-    - json
-  steps:
-    - done:
-        return:
-          raw: v::json
-`;
+    const bareJsonYaml = `main:\n  params:\n    - json\n  steps:\n    - done:\n        return:\n          raw: v::json\n`;
     const rsBare = buildRustFlow('rs-bare-json', bareJsonYaml);
     const bnBare = buildBunFlow('bn-bare-json', bareJsonYaml);
     const rBare = runRustBin(rsBare.binPath, ['--json', '--stdout-format', 'json']);
     const bBare = runBunEntry(bnBare.entry, ['--json', '--stdout-format', 'json']);
     expect(rBare.status).toBe(0);
     expect(bBare.status).toBe(0);
-    expect(rBare.json).toEqual(bBare.json);
-    expect(rBare.json).toEqual({ raw: true });
+    expectRawJsonBytesEqual(rBare.stdout.trim(), JSON.stringify(JSON.parse(bBare.stdout.trim())));
 
-    // 5. `--cli-mode call` drains detached tasks (e.g. parallel race loser) before exiting
+    // 5. `--cli-mode call` drains detached tasks (parallel race loser) before exiting
     const markerFile = path.join(makeTempDir('fnet-8c-call-marker-'), 'detached-done.txt');
     const callDrainYaml = `main:
   params:
@@ -412,13 +497,12 @@ describe('Phase 8c: Rust flow CLI, params, pipeline, HTTP, webhook, WebSocket, M
       input: JSON.stringify({ marker: markerFile }) + '\n',
     });
     expect(rCall.status).toBe(0);
-    expect(JSON.parse(rCall.stdout.trim())).toEqual({ started: true });
-    // Because run_call_mode awaits drain_detached().await before returning, marker MUST already exist!
+    expect(rCall.stdout.trim()).toBe('{"started":true}');
     expect(fs.existsSync(markerFile)).toBe(true);
     expect(fs.readFileSync(markerFile, 'utf8')).toBe('drained');
   }, 240_000);
 
-  test('--cli-mode pipeline (lines & full, json & text, multibyte UTF-8) Bun-vs-Rust twin', () => {
+  test('--cli-mode pipeline (lines & full, json & text, multibyte UTF-8) raw-byte Bun-vs-Rust twin', () => {
     const flowYaml = `main:
   params:
     - msg
@@ -429,29 +513,30 @@ describe('Phase 8c: Rust flow CLI, params, pipeline, HTTP, webhook, WebSocket, M
           return: v::data
     - out:
         return:
-          msg: v::msg
+          z_second: 2
+          a_first: v::msg
 `;
     const pipeFeatures = `  cli:\n    pipeline:\n      enabled: true\n`;
     const rs = buildRustFlow('rs-pipe-mode', flowYaml, { featuresExtra: pipeFeatures });
     const bn = buildBunFlow('bn-pipe-mode', flowYaml, { featuresExtra: pipeFeatures });
 
-    // 1. lines + json (valid, blank, invalid JSON skipped, multibyte UTF-8)
+    // 1. lines + json (raw byte-for-byte line match, preserving z_second before a_first!)
     const linesInput = '{"msg":"hello"}\n\n{bad-json\n{"msg":"ğüşİöç🚀"}\n';
     const rsLines = runRustBin(rs.binPath, ['--cli-mode', 'pipeline', '--pipeline-mode', 'lines', '--pipeline-format', 'json'], { input: linesInput });
     const bnLines = runBunEntry(bn.entry, ['--cli-mode', 'pipeline', '--pipeline-mode', 'lines', '--pipeline-format', 'json'], { input: linesInput });
     expect(rsLines.status).toBe(0);
     expect(bnLines.status).toBe(0);
-    expect(parseJsonLines(rsLines.stdout)).toEqual(parseJsonLines(bnLines.stdout));
-    expect(parseJsonLines(rsLines.stdout)).toEqual([{ msg: 'hello' }, { msg: 'ğüşİöç🚀' }]);
+    expectRawJsonBytesEqual(rsLines.stdout.trim(), bnLines.stdout.trim());
+    expect(rsLines.stdout.trim()).toBe('{"z_second":2,"a_first":"hello"}\n{"z_second":2,"a_first":"ğüşİöç🚀"}');
     expect(rsLines.stderr).toContain('Error processing line');
 
-    // 2. full + json
+    // 2. full + json (raw byte-for-byte match)
     const fullJsonIn = '{"msg":"whole-doc"}';
     const rsFullJ = runRustBin(rs.binPath, ['--cli-mode', 'pipeline', '--pipeline-mode', 'full', '--pipeline-format', 'json'], { input: fullJsonIn });
     const bnFullJ = runBunEntry(bn.entry, ['--cli-mode', 'pipeline', '--pipeline-mode', 'full', '--pipeline-format', 'json'], { input: fullJsonIn });
     expect(rsFullJ.status).toBe(0);
     expect(bnFullJ.status).toBe(0);
-    expect(rsFullJ.json).toEqual(bnFullJ.json);
+    expectRawJsonBytesEqual(rsFullJ.stdout.trim(), bnFullJ.stdout.trim());
 
     // 3. full + text
     const fullTextIn = 'line1\nğüşİöç🚀';
@@ -460,11 +545,9 @@ describe('Phase 8c: Rust flow CLI, params, pipeline, HTTP, webhook, WebSocket, M
     expect(rsFullT.status).toBe(0);
     expect(bnFullT.status).toBe(0);
     expect(rsFullT.stdout.trim()).toBe(bnFullT.stdout.trim());
-    expect(rsFullT.stdout.trim()).toBe(fullTextIn);
   }, 180_000);
 
-  test('--cli-mode http & --cli-mode webhook (coexisting with call: bin: sha2_callbin + secrets redaction) Bun-vs-Rust twin', async () => {
-    // Prepare isolated fake HOME with a call/1 callee binary for `call: bin:echo-callee`
+  test('--cli-mode http & --cli-mode webhook (call: bin: sha2_callbin + secrets redaction + key order) raw-byte Bun-vs-Rust twin', async () => {
     const fakeHome = makeTempDir('fnet-8c-http-home-');
     const binsDir = path.join(fakeHome, '.fnet', 'bin');
     const metaDir = path.join(fakeHome, '.fnet', 'metadata');
@@ -505,6 +588,7 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
       API_SECRET: secretVal,
     };
 
+    // Intentionally place `z_fromBin` before `a_ok` to prove raw-byte insertion key order!
     const makeFlowsYaml = (isRust) => `main:
   params:
     - text: hi
@@ -520,8 +604,8 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
         result: res
     - done:
         return:
-          fromBin: v::res.echoed
-          ok: true
+          z_fromBin: v::res.echoed
+          a_ok: true
 `;
     const featuresExtra = `  cli:
     host: 127.0.0.1
@@ -535,7 +619,7 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
     const rs = buildRustFlow('rs-http-wh', makeFlowsYaml(true), { featuresExtra, topExtra });
     const bn = buildBunFlow('bn-http-wh', makeFlowsYaml(false), { featuresExtra, topExtra });
 
-    // --- Part A: HTTP mode on both Rust and Bun ---
+    // --- Part A: HTTP mode ---
     const rsHttpPort = await getFreePort();
     const bnHttpPort = await getFreePort();
     let rsHttpStderr = '';
@@ -553,7 +637,6 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
     try {
       await Promise.all([waitForPort(rsHttpPort, rsHttp), waitForPort(bnHttpPort, bnHttp)]);
 
-      // POST /<name> (concurrent requests invoking call: bin:)
       const [rsP1, rsP2, bnP1] = await Promise.all([
         fetch(`http://127.0.0.1:${rsHttpPort}/rs-http-wh`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'alpha' }) }),
         fetch(`http://127.0.0.1:${rsHttpPort}/rs-http-wh`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'beta' }) }),
@@ -562,14 +645,13 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
       expect(rsP1.status).toBe(200);
       expect(rsP2.status).toBe(200);
       expect(bnP1.status).toBe(200);
-      const rsJ1 = await rsP1.json();
-      const rsJ2 = await rsP2.json();
-      const bnJ1 = await bnP1.json();
-      expect(rsJ1).toEqual(bnJ1);
-      expect(rsJ1).toEqual({ fromBin: 'alpha', ok: true });
-      expect(rsJ2).toEqual({ fromBin: 'beta', ok: true });
+      const rsBody1 = await rsP1.text();
+      const rsBody2 = await rsP2.text();
+      const bnBody1 = await bnP1.text();
+      expectRawJsonBytesEqual(rsBody1, bnBody1);
+      expect(rsBody1).toBe('{"z_fromBin":"alpha","a_ok":true}');
+      expect(rsBody2).toBe('{"z_fromBin":"beta","a_ok":true}');
 
-      // OPTIONS preflight matches Bun status & CORS headers
       const [rsOpt, bnOpt] = await Promise.all([
         fetch(`http://127.0.0.1:${rsHttpPort}/rs-http-wh`, { method: 'OPTIONS' }),
         fetch(`http://127.0.0.1:${bnHttpPort}/bn-http-wh`, { method: 'OPTIONS' }),
@@ -577,11 +659,9 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
       expect(rsOpt.status).toBe(bnOpt.status);
       expect(rsOpt.headers.get('access-control-allow-origin')).toBe(bnOpt.headers.get('access-control-allow-origin'));
 
-      // 404 wrong path & 405 GET
       expect((await fetch(`http://127.0.0.1:${rsHttpPort}/nope`, { method: 'POST', body: '{}' })).status).toBe(404);
       expect((await fetch(`http://127.0.0.1:${rsHttpPort}/rs-http-wh`, { method: 'GET' })).status).toBe(405);
 
-      // 500 error with secrets redaction
       const rsErr = await fetch(`http://127.0.0.1:${rsHttpPort}/rs-http-wh`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -596,7 +676,7 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
       await Promise.all([stopProcess(rsHttp), stopProcess(bnHttp)]);
     }
 
-    // --- Part B: Webhook mode (HMAC-SHA256 + call: bin: coexistence via sha2_callbin!) ---
+    // --- Part B: Webhook mode ---
     const whSecret = 'wh-hmac-secret-8c';
     const rsWhPort = await getFreePort();
     const bnWhPort = await getFreePort();
@@ -631,9 +711,8 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
       ]);
       expect(rsOk.status).toBe(200);
       expect(bnOk.status).toBe(200);
-      expect(await rsOk.json()).toEqual(await bnOk.json());
+      expectRawJsonBytesEqual(await rsOk.text(), await bnOk.text());
 
-      // Invalid & missing HMAC signatures -> 401 on both
       const rsBad = await fetch(`http://127.0.0.1:${rsWhPort}/webhook`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=0000' },
@@ -658,7 +737,7 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
     }
   }, 240_000);
 
-  test('--cli-mode websocket (JSON/text frames, concurrency, error keeps socket open) Bun-vs-Rust twin', async () => {
+  test('--cli-mode websocket (JSON/text frames, key order, error keeps socket open) raw-byte Bun-vs-Rust twin', async () => {
     const flowYaml = `main:
   params:
     - val
@@ -670,14 +749,10 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
           raise: ws-boom
     - done:
         return:
-          val: v::val
-          data: v::data
+          z_val: v::val
+          a_data: v::data
 `;
-    const featuresExtra = `  cli:
-    host: 127.0.0.1
-    websocket:
-      enabled: true
-`;
+    const featuresExtra = `  cli:\n    host: 127.0.0.1\n    websocket:\n      enabled: true\n`;
     const rs = buildRustFlow('rs-ws-flow', flowYaml, { featuresExtra });
     const bn = buildBunFlow('bn-ws-flow', flowYaml, { featuresExtra });
 
@@ -693,13 +768,13 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
         const queue = [];
         let waiter = null;
         ws.onmessage = (ev) => {
-          const parsed = JSON.parse(String(ev.data));
+          const raw = String(ev.data);
           if (waiter) {
             const r = waiter;
             waiter = null;
-            r(parsed);
+            r(raw);
           } else {
-            queue.push(parsed);
+            queue.push(raw);
           }
         };
         await new Promise((resolve, reject) => {
@@ -708,19 +783,15 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
         });
         const recv = () => queue.length > 0 ? Promise.resolve(queue.shift()) : new Promise((r) => { waiter = r; });
 
-        // 1. JSON frame
         ws.send(JSON.stringify({ val: 'hello' }));
         const r1 = await recv();
 
-        // 2. Plain text frame
         ws.send('raw-text');
         const r2 = await recv();
 
-        // 3. Error frame keeps socket open
         ws.send(JSON.stringify({ boom: true }));
         const r3 = await recv();
 
-        // 4. Subsequent frame after error still succeeds
         ws.send(JSON.stringify({ val: 'after-err' }));
         const r4 = await recv();
 
@@ -733,17 +804,16 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
 
     const rsRes = await runWsTwin(rs.binPath, []);
     const bnRes = await runWsTwin(process.execPath, [bn.entry]);
-    expect(rsRes.r1).toEqual(bnRes.r1);
-    expect(rsRes.r1).toEqual({ val: 'hello' });
-    expect(rsRes.r2).toEqual(bnRes.r2);
-    expect(rsRes.r2).toEqual({ data: 'raw-text' });
-    expect(rsRes.r3.error).toContain('ws-boom');
-    expect(bnRes.r3.error).toContain('ws-boom');
-    expect(rsRes.r4).toEqual(bnRes.r4);
-    expect(rsRes.r4).toEqual({ val: 'after-err' });
+    expectRawJsonBytesEqual(rsRes.r1, bnRes.r1);
+    expect(rsRes.r1).toBe('{"z_val":"hello"}');
+    expectRawJsonBytesEqual(rsRes.r2, bnRes.r2);
+    expect(rsRes.r2).toBe('{"a_data":"raw-text"}');
+    expect(JSON.parse(rsRes.r3).error).toContain('ws-boom');
+    expect(JSON.parse(bnRes.r3).error).toContain('ws-boom');
+    expectRawJsonBytesEqual(rsRes.r4, bnRes.r4);
   }, 180_000);
 
-  test('--cli-mode mcp (stdio AND Streamable HTTP) with all 4 flow project resources byte-identical to Bun', async () => {
+  test('--cli-mode mcp (single-tool stdio & Streamable HTTP) with ALL 4 flow resources byte-identical to Bun (incl. readme!)', async () => {
     const flowsYaml = `main:
   params:
     - name
@@ -786,11 +856,9 @@ output:
       tool:
         output: true
 `;
-    // Use the exact same project name for both so `flownet://<name>/*` URIs are byte-identical!
     const rs = buildRustFlow('mcp-twin', flowsYaml, { files: { 'readme.md': readmeMd }, featuresExtra, topExtra });
     const bn = buildBunFlow('mcp-twin', flowsYaml, { files: { 'readme.md': readmeMd }, featuresExtra, topExtra });
 
-    // --- Part A: MCP stdio transport on BOTH Rust and Bun ---
     const stdioMsgs = [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
       { jsonrpc: '2.0', method: 'notifications/initialized' },
@@ -810,53 +878,30 @@ output:
       runMcpStdioSession(process.execPath, [bn.entry, '--cli-mode', 'mcp'], stdioMsgs),
     ]);
 
-    // tools/call with `{}` (optional `name` omitted) + structuredContent
-    expect(rsStdio.responses.get(3).result.isError).toBeFalsy();
-    expect(bnStdio.responses.get(3).result.isError).toBeFalsy();
-    expect(rsStdio.responses.get(3).result.structuredContent).toEqual(bnStdio.responses.get(3).result.structuredContent);
-    expect(rsStdio.responses.get(3).result.structuredContent).toEqual({ greeting: 'Hello', all: {} });
+    // Raw JSON byte comparison on content[0].text + structuredContent!
+    expectRawJsonBytesEqual(rsStdio.responses.get(3).result.content[0].text, bnStdio.responses.get(3).result.content[0].text);
+    expectOrderedJsonEqual(rsStdio.responses.get(3).result.structuredContent, bnStdio.responses.get(3).result.structuredContent);
 
-    // tools/call with `{ name: "Ada" }`
-    expect(rsStdio.responses.get(4).result.structuredContent).toEqual(bnStdio.responses.get(4).result.structuredContent);
-    expect(rsStdio.responses.get(4).result.structuredContent).toEqual({ greeting: 'Hello', name: 'Ada', all: { name: 'Ada' } });
+    expectRawJsonBytesEqual(rsStdio.responses.get(4).result.content[0].text, bnStdio.responses.get(4).result.content[0].text);
+    expectOrderedJsonEqual(rsStdio.responses.get(4).result.structuredContent, bnStdio.responses.get(4).result.structuredContent);
 
-    // tools/call error carries _meta["ai.flownet/error"] matching Bun
     const rsErrRes = rsStdio.responses.get(5).result;
     const bnErrRes = bnStdio.responses.get(5).result;
     expect(rsErrRes.isError).toBe(true);
     expect(bnErrRes.isError).toBe(true);
-    expect(rsErrRes.content[0].text).toContain('mcp-flow-failed');
+    expect(rsErrRes.content[0].text).toBe(bnErrRes.content[0].text);
     expect(rsErrRes._meta?.['ai.flownet/error']).toEqual(bnErrRes._meta?.['ai.flownet/error']);
 
-    // resources/list contains all 4 project resources in identical order
-    const rsUris = rsStdio.responses.get(6).result.resources.map((r) => r.uri);
-    const bnUris = bnStdio.responses.get(6).result.resources.map((r) => r.uri);
-    expect(rsUris).toEqual(bnUris);
-    expect(rsUris).toEqual([
-      'flownet://mcp-twin/readme',
-      'flownet://mcp-twin/input',
-      'flownet://mcp-twin/flows',
-      'flownet://mcp-twin/bpmn',
-    ]);
+    // resources/list + EXACT BYTE-FOR-BYTE equality for ALL 4 resources (M1: readme too — NO .trim()!)
+    expect(rsStdio.responses.get(6).result.resources.map((r) => r.uri)).toEqual(
+      bnStdio.responses.get(6).result.resources.map((r) => r.uri)
+    );
+    expect(rsStdio.responses.get(7).result.contents[0].text).toBe(bnStdio.responses.get(7).result.contents[0].text);
+    expect(rsStdio.responses.get(8).result.contents[0].text).toBe(bnStdio.responses.get(8).result.contents[0].text);
+    expect(rsStdio.responses.get(9).result.contents[0].text).toBe(bnStdio.responses.get(9).result.contents[0].text);
+    expect(rsStdio.responses.get(10).result.contents[0].text).toBe(bnStdio.responses.get(10).result.contents[0].text);
 
-    // resources/read: input, flows, and bpmn are BYTE-IDENTICAL to Bun!
-    const rsReadme = rsStdio.responses.get(7).result.contents[0].text;
-    const bnReadme = bnStdio.responses.get(7).result.contents[0].text;
-    expect(rsReadme.trim()).toBe(bnReadme.trim());
-
-    const rsInputRes = rsStdio.responses.get(8).result.contents[0].text;
-    const bnInputRes = bnStdio.responses.get(8).result.contents[0].text;
-    expect(rsInputRes).toBe(bnInputRes);
-
-    const rsFlowsRes = rsStdio.responses.get(9).result.contents[0].text;
-    const bnFlowsRes = bnStdio.responses.get(9).result.contents[0].text;
-    expect(rsFlowsRes).toBe(bnFlowsRes);
-
-    const rsBpmnRes = rsStdio.responses.get(10).result.contents[0].text;
-    const bnBpmnRes = bnStdio.responses.get(10).result.contents[0].text;
-    expect(rsBpmnRes).toBe(bnBpmnRes);
-
-    // --- Part B: MCP Streamable HTTP transport (`--mcp-transport http`) ---
+    // Streamable HTTP transport
     const mcpPort = await getFreePort();
     const rsMcpHttp = spawn(
       rs.binPath,
@@ -865,32 +910,16 @@ output:
     );
     SPAWNED.push(rsMcpHttp);
 
-    const parseMcpHttpBody = async (res) => {
-      const ct = res.headers.get('content-type') || '';
-      const raw = await res.text();
-      if (ct.includes('text/event-stream')) {
-        const dataLines = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);
-        return JSON.parse(dataLines[dataLines.length - 1]);
-      }
-      return JSON.parse(raw);
-    };
-
     try {
       await waitForPort(mcpPort, rsMcpHttp);
       const mcpUrl = `http://127.0.0.1:${mcpPort}/mcp`;
-      const commonHeaders = {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-      };
+      const commonHeaders = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
 
-      // initialize
       const initRes = await fetch(mcpUrl, {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
+          jsonrpc: '2.0', id: 1, method: 'initialize',
           params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'http-test', version: '1.0' } },
         }),
       });
@@ -899,42 +928,250 @@ output:
       expect(sessionId).toBeTruthy();
 
       const sessHeaders = { ...commonHeaders, 'mcp-session-id': sessionId };
-      await fetch(mcpUrl, {
-        method: 'POST',
-        headers: sessHeaders,
-        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
-      });
+      await fetch(mcpUrl, { method: 'POST', headers: sessHeaders, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
 
-      // tools/call over Streamable HTTP
       const callRes = await fetch(mcpUrl, {
         method: 'POST',
         headers: sessHeaders,
-        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mcp-twin', arguments: { name: 'Grace' } } }),
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mcp-twin', arguments: { name: 'Ada' } } }),
       });
-      expect(callRes.status).toBe(200);
       const callJson = await parseMcpHttpBody(callRes);
-      expect(callJson.result.structuredContent).toEqual({ greeting: 'Hello', name: 'Grace', all: { name: 'Grace' } });
+      expectRawJsonBytesEqual(callJson.result.content[0].text, bnStdio.responses.get(4).result.content[0].text);
 
-      // resources/read flows & bpmn over Streamable HTTP match Bun byte-for-byte
-      const flowsHttpRes = await fetch(mcpUrl, {
-        method: 'POST',
-        headers: sessHeaders,
-        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'flownet://mcp-twin/flows' } }),
-      });
-      expect((await parseMcpHttpBody(flowsHttpRes)).result.contents[0].text).toBe(bnFlowsRes);
+      for (const [id, kind, bnId] of [[3, 'readme', 7], [4, 'input', 8], [5, 'flows', 9], [6, 'bpmn', 10]]) {
+        const res = await fetch(mcpUrl, {
+          method: 'POST',
+          headers: sessHeaders,
+          body: JSON.stringify({ jsonrpc: '2.0', id, method: 'resources/read', params: { uri: `flownet://mcp-twin/${kind}` } }),
+        });
+        expect((await parseMcpHttpBody(res)).result.contents[0].text).toBe(bnStdio.responses.get(bnId).result.contents[0].text);
+      }
 
-      const bpmnHttpRes = await fetch(mcpUrl, {
-        method: 'POST',
-        headers: sessHeaders,
-        body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'flownet://mcp-twin/bpmn' } }),
-      });
-      expect((await parseMcpHttpBody(bpmnHttpRes)).result.contents[0].text).toBe(bnBpmnRes);
-
-      // DELETE session
       const delRes = await fetch(mcpUrl, { method: 'DELETE', headers: { 'mcp-session-id': sessionId } });
       expect([200, 202, 204]).toContain(delRes.status);
     } finally {
       await stopProcess(rsMcpHttp);
+    }
+  }, 240_000);
+
+  test('H2: flows declaring tool: (mcp/12 + multi-tool mcp/02,03,04) Bun-vs-Rust twins over stdio AND Streamable HTTP', async () => {
+    // --- Twin A: fnet-reference/fnet/mcp/12.yml (exact YAML, no explicit input:, menu tool + 4 project resources!) ---
+    const mcp12RsYaml = `main:
+  params:
+    - open: true
+  steps:
+    - hello:
+        if::v::open:
+          return: Ask the counter through its MCP server (fnet cli --cli-mode mcp).
+    - closed:
+        return: The counter is closed.
+
+menu:
+  tool: The menu, with prices.
+  steps:
+    - list:
+        return: { latte: 4.5, tea: 3 }
+
+draft:
+  enabled: false
+  steps:
+    - idea:
+        return: A flow that is not built is not served.
+`;
+    const mcp12Readme = '# Cafe MCP 12\n\nMenu tool + project resources.\n';
+    const mcp12Features = `  cli:\n    host: 127.0.0.1\n    mcp:\n      resources: true\n`;
+    const rs12 = buildRustFlow('mcp-12-twin', mcp12RsYaml, { files: { 'readme.md': mcp12Readme }, featuresExtra: mcp12Features });
+    const bn12 = buildBunFlow('mcp-12-twin', mcp12RsYaml, { files: { 'readme.md': mcp12Readme }, featuresExtra: mcp12Features });
+
+    const mcp12Msgs = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'menu', arguments: {} } },
+      { jsonrpc: '2.0', id: 4, method: 'resources/list' },
+      { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'flownet://mcp-12-twin/readme' } },
+      { jsonrpc: '2.0', id: 6, method: 'resources/read', params: { uri: 'flownet://mcp-12-twin/input' } },
+      { jsonrpc: '2.0', id: 7, method: 'resources/read', params: { uri: 'flownet://mcp-12-twin/flows' } },
+      { jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'flownet://mcp-12-twin/bpmn' } },
+    ];
+    const [rs12Stdio, bn12Stdio] = await Promise.all([
+      runMcpStdioSession(rs12.binPath, ['--cli-mode', 'mcp'], mcp12Msgs),
+      runMcpStdioSession(process.execPath, [bn12.entry, '--cli-mode', 'mcp'], mcp12Msgs),
+    ]);
+
+    // tools/list returns ONLY [menu] matching Bun!
+    expect(rs12Stdio.responses.get(2).result.tools.map((t) => t.name)).toEqual(['menu']);
+    expect(bn12Stdio.responses.get(2).result.tools.map((t) => t.name)).toEqual(['menu']);
+    expect(rs12Stdio.responses.get(2).result.tools[0].description).toBe(bn12Stdio.responses.get(2).result.tools[0].description);
+    expectOrderedJsonEqual(rs12Stdio.responses.get(2).result.tools[0].inputSchema, bn12Stdio.responses.get(2).result.tools[0].inputSchema);
+
+    // tools/call menu raw-byte JSON match (`{"latte":4.5,"tea":3}` — key order preserved!)
+    expectRawJsonBytesEqual(rs12Stdio.responses.get(3).result.content[0].text, bn12Stdio.responses.get(3).result.content[0].text);
+    expect(rs12Stdio.responses.get(3).result.content[0].text).toBe('{"latte":4.5,"tea":3}');
+
+    // ALL 4 resources byte-identical (readme, input, flows, bpmn)
+    for (const id of [5, 6, 7, 8]) {
+      expect(rs12Stdio.responses.get(id).result.contents[0].text).toBe(bn12Stdio.responses.get(id).result.contents[0].text);
+    }
+
+    // --- Twin B: Multi-tool flow (mcp/02 + mcp/03 + mcp/04 semantics: custom name, title, annotations, input/output schemas, non-object error) ---
+    const multiToolYaml = (isRust) => `main:
+  steps:
+    - hello:
+        return: cafe open
+
+menu:
+  tool: Lists what the counter sells, with the price of each.
+  steps:
+    - prices:
+        return: { latte: 4.5, cappuccino: 4, tea: 2.5, croissant: 3, cookie: 2 }
+
+order:
+  tool:
+    name: place_order
+    title: Place an order
+    description: Takes an order for one drink and gives it a ticket.
+    input:
+      type: object
+      properties:
+        drink: { type: string, enum: [latte, cappuccino, tea], description: The drink }
+        size: { type: string, enum: [small, medium, large], default: medium }
+        name: { type: string, description: The name called out when the drink is ready }
+      required: [drink, name]
+    annotations:
+      readOnlyHint: false
+      idempotentHint: false
+  params:
+    - drink
+    - size: medium
+    - name
+  steps:
+    - ticket:
+        return:
+          ticket: ${isRust ? 'e::format!("{}-{}-{}", v::drink.as_str().unwrap().to_uppercase(), v::size.as_str().unwrap().chars().next().unwrap().to_uppercase(), v::name.as_str().unwrap().to_uppercase())' : 'e::[v.drink, v.size[0], v.name].join("-").toUpperCase()'}
+          drink: v::drink
+          size: v::size
+          name: v::name
+
+split:
+  tool:
+    description: Splits a bill between the guests.
+    output:
+      type: object
+      properties:
+        each: { type: number }
+      required: [each]
+  params:
+    - total
+    - guests: 1
+  steps:
+    - check:
+        if::e::${isRust ? 'v::guests.as_f64().unwrap_or(0.0) < 1.0' : 'v.guests < 1'}:
+          return: nobody to split for
+    - each:
+        return:
+          each: ${isRust ? 'e::v::total.as_f64().unwrap() / v::guests.as_f64().unwrap()' : 'e::v.total / v.guests'}
+`;
+    // Notice: NO `cli.mcp.enabled: true` in fnet.yml — `tool:` automatically switches MCP on!
+    const rsMulti = buildRustFlow('mcp-multi', multiToolYaml(true), { featuresExtra: '  s::cli.host: 127.0.0.1\n' });
+    const bnMulti = buildBunFlow('mcp-multi', multiToolYaml(false), { featuresExtra: '  s::cli.host: 127.0.0.1\n' });
+
+    const multiMsgs = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'menu', arguments: {} } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'place_order', arguments: { drink: 'latte', name: 'Ada' } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'place_order', arguments: { drink: 'water', name: 'Ada' } } },
+      { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'split', arguments: { total: 13, guests: 2 } } },
+      { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'split', arguments: { total: 13, guests: 0 } } },
+      { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'no_such_tool', arguments: {} } },
+    ];
+
+    const [rsMultiStdio, bnMultiStdio] = await Promise.all([
+      runMcpStdioSession(rsMulti.binPath, ['--cli-mode', 'mcp'], multiMsgs),
+      runMcpStdioSession(process.execPath, [bnMulti.entry, '--cli-mode', 'mcp'], multiMsgs),
+    ]);
+
+    // tools/list matches Bun (names, titles, descriptions, inputSchema, outputSchema, annotations)
+    const rsTools = rsMultiStdio.responses.get(2).result.tools;
+    const bnTools = bnMultiStdio.responses.get(2).result.tools;
+    expect(rsTools.map((t) => t.name)).toEqual(bnTools.map((t) => t.name));
+    expect(rsTools.map((t) => t.name)).toEqual(['menu', 'place_order', 'split']);
+    expect(rsTools[1].title).toBe('Place an order');
+    expect(rsTools[1].annotations).toEqual(bnTools[1].annotations);
+    expectOrderedJsonEqual(rsTools[1].inputSchema, bnTools[1].inputSchema);
+    expectOrderedJsonEqual(rsTools[2].inputSchema, bnTools[2].inputSchema);
+    expectOrderedJsonEqual(rsTools[2].outputSchema, bnTools[2].outputSchema);
+
+    // menu call: raw-byte JSON match
+    expectRawJsonBytesEqual(rsMultiStdio.responses.get(3).result.content[0].text, bnMultiStdio.responses.get(3).result.content[0].text);
+
+    // place_order valid call: raw-byte JSON match
+    expectRawJsonBytesEqual(rsMultiStdio.responses.get(4).result.content[0].text, bnMultiStdio.responses.get(4).result.content[0].text);
+    expect(rsMultiStdio.responses.get(4).result.content[0].text).toBe('{"ticket":"LATTE-M-ADA","drink":"latte","size":"medium","name":"Ada"}');
+
+    // place_order invalid enum: Input validation error on both
+    expect(rsMultiStdio.responses.get(5).result.isError).toBe(true);
+    expect(bnMultiStdio.responses.get(5).result.isError).toBe(true);
+    expect(rsMultiStdio.responses.get(5).result.content[0].text).toContain('Input validation error');
+
+    // split valid call: raw-byte JSON + structuredContent match
+    expectRawJsonBytesEqual(rsMultiStdio.responses.get(6).result.content[0].text, bnMultiStdio.responses.get(6).result.content[0].text);
+    expectOrderedJsonEqual(rsMultiStdio.responses.get(6).result.structuredContent, bnMultiStdio.responses.get(6).result.structuredContent);
+
+    // split non-object return: exact Bun error text (`mcp/04.yml`!)
+    expect(rsMultiStdio.responses.get(7).result.isError).toBe(true);
+    expect(bnMultiStdio.responses.get(7).result.isError).toBe(true);
+    expect(rsMultiStdio.responses.get(7).result.content[0].text).toBe(bnMultiStdio.responses.get(7).result.content[0].text);
+    expect(rsMultiStdio.responses.get(7).result.content[0].text).toBe(
+      'Error: the flow of split returned "nobody to split for", and its output is an object'
+    );
+
+    // unknown tool: JSON-RPC InvalidParams error on both
+    expect(rsMultiStdio.responses.get(8).error?.code).toBe(-32602);
+    expect(bnMultiStdio.responses.get(8).error?.code).toBe(-32602);
+
+    // Also verify multi-tool dispatch over Streamable HTTP!
+    const multiPort = await getFreePort();
+    const rsMultiHttp = spawn(
+      rsMulti.binPath,
+      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(multiPort)],
+      { stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    SPAWNED.push(rsMultiHttp);
+    try {
+      await waitForPort(multiPort, rsMultiHttp);
+      const url = `http://127.0.0.1:${multiPort}/mcp`;
+      const hdrs = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+      const initR = await fetch(url, {
+        method: 'POST', headers: hdrs,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+      });
+      const sid = initR.headers.get('mcp-session-id');
+      expect(sid).toBeTruthy();
+      const sHdrs = { ...hdrs, 'mcp-session-id': sid };
+      await fetch(url, { method: 'POST', headers: sHdrs, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+
+      const listR = await fetch(url, { method: 'POST', headers: sHdrs, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) });
+      const listJ = await parseMcpHttpBody(listR);
+      expect(listJ.result.tools.map((t) => t.name)).toEqual(['menu', 'place_order', 'split']);
+
+      const callOrderR = await fetch(url, {
+        method: 'POST', headers: sHdrs,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'place_order', arguments: { drink: 'tea', size: 'large', name: 'Grace' } } }),
+      });
+      const callOrderJ = await parseMcpHttpBody(callOrderR);
+      expect(callOrderJ.result.content[0].text).toBe('{"ticket":"TEA-L-GRACE","drink":"tea","size":"large","name":"Grace"}');
+
+      const callSplitR = await fetch(url, {
+        method: 'POST', headers: sHdrs,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'split', arguments: { total: 13, guests: 2 } } }),
+      });
+      const callSplitJ = await parseMcpHttpBody(callSplitR);
+      expect(callSplitJ.result.structuredContent).toEqual({ each: 6.5 });
+    } finally {
+      await stopProcess(rsMultiHttp);
     }
   }, 240_000);
 
@@ -950,7 +1187,6 @@ output:
       CARGO_TARGET_DIR: SHARED_TARGET_DIR,
     };
 
-    // 1. fnet create --runtime rust
     const created = spawnSync(process.execPath, [FNET_CLI, 'create', '--name', 'e2e-rs-flow', '--runtime', 'rust', '--no-build', '--no-git'], {
       cwd: parent,
       encoding: 'utf8',
@@ -962,7 +1198,6 @@ output:
     expect(fs.existsSync(path.join(projDir, 'fnet.yml'))).toBe(true);
     expect(fs.existsSync(path.join(projDir, 'src', 'index.yml'))).toBe(true);
 
-    // 2. fnet build (dev profile for fast compilation, then verify 0 warnings via cargo --message-format=json)
     const built = spawnSync(process.execPath, [FNET_CLI, 'build', '--dev'], {
       cwd: projDir,
       encoding: 'utf8',
@@ -986,7 +1221,6 @@ output:
       .filter((m) => m && m.reason === 'compiler-message' && m.message?.level === 'warning');
     expect(warnings).toEqual([]);
 
-    // 3. fnet cli -- --stdout-format json
     const ranCli = spawnSync(process.execPath, [FNET_CLI, 'cli', '--', '--stdout-format', 'json'], {
       cwd: projDir,
       encoding: 'utf8',
@@ -996,7 +1230,6 @@ output:
     expect(ranCli.status).toBe(0);
     expect(JSON.parse(ranCli.stdout.trim())).toBe('Hello World!');
 
-    // 4. fnet install --yes into isolated fake HOME
     const installed = spawnSync(process.execPath, [FNET_CLI, 'install', '--yes'], {
       cwd: projDir,
       encoding: 'utf8',
@@ -1013,13 +1246,12 @@ output:
     expect(rec.protocols).toEqual(['call/1']);
     expect(fs.existsSync(rec.path)).toBe(true);
 
-    // 5. Run installed binary directly (default + call/1 mode)
     const runInstalled = runRustBin(rec.path, ['--stdout-format', 'json'], { env });
     expect(runInstalled.status).toBe(0);
     expect(runInstalled.json).toBe('Hello World!');
 
     const runInstalledCall = runRustBin(rec.path, ['--cli-mode', 'call'], { env, input: '{}\n' });
     expect(runInstalledCall.status).toBe(0);
-    expect(JSON.parse(runInstalledCall.stdout.trim())).toBe('Hello World!');
+    expect(runInstalledCall.stdout.trim()).toBe('"Hello World!"');
   }, 300_000);
 });
