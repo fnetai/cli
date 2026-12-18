@@ -1,149 +1,32 @@
-{# MCP HTTP body limit reader and rmcp response mapper; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
+{# MCP HTTP boxed response and JSON-RPC error response builders; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
 
-async fn collect_mcp_body_limited(
-    body: hyper::body::Incoming,
-) -> Result<hyper::body::Bytes, hyper::Response<McpBoxBody>> {
-    use http_body_util::BodyExt;
-    match http_body_util::Limited::new(body, MCP_MAX_HTTP_BODY_BYTES).collect().await {
-        Ok(collected) => Ok(collected.to_bytes()),
-        Err(err) => {
-            if err.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
-                Err(mcp_jsonrpc_error_response(
-                    hyper::StatusCode::PAYLOAD_TOO_LARGE,
-                    -32000,
-                    "Payload Too Large: Request body must not exceed 4194304 bytes",
-                ))
-            } else {
-                Err(mcp_jsonrpc_error_response(
-                    hyper::StatusCode::BAD_REQUEST,
-                    -32000,
-                    &format!("Bad Request: {err}"),
-                ))
-            }
-        }
-    }
-}
+type McpBoxBody = http_body_util::combinators::BoxBody<hyper::body::Bytes, std::convert::Infallible>;
 
-async fn map_rmcp_http_response(
-    mut resp: hyper::Response<McpBoxBody>,
-    req_session_id: Option<&str>,
+fn mcp_box_response(
+    status: hyper::StatusCode,
+    content_type: Option<&'static str>,
+    body: impl Into<hyper::body::Bytes>,
 ) -> hyper::Response<McpBoxBody> {
     use http_body_util::BodyExt;
-    let status = resp.status();
-    if status.is_success() {
-        if status == hyper::StatusCode::OK {
-            if let Some(sid) = req_session_id {
-                if !resp.headers().contains_key("mcp-session-id") {
-                    if let Ok(hv) = hyper::header::HeaderValue::from_str(sid) {
-                        resp.headers_mut().insert("mcp-session-id", hv);
-                    }
-                }
-            }
-        }
-        return resp;
+    let mut builder = hyper::Response::builder().status(status);
+    if let Some(ct) = content_type {
+        builder = builder.header(hyper::header::CONTENT_TYPE, ct);
     }
+    builder
+        .body(http_body_util::Full::new(body.into()).boxed())
+        .expect("valid HTTP response")
+}
 
-    let already_json = resp
-        .headers()
-        .get(hyper::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| {
-            ct.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .eq_ignore_ascii_case("application/json")
-        });
-    if already_json {
-        return resp;
-    }
-
-    let allow_header = resp.headers().get(hyper::header::ALLOW).cloned();
-    let Ok(collected) = resp.into_body().collect().await;
-    let raw_text = String::from_utf8_lossy(&collected.to_bytes()).trim().to_string();
-
-    let (out_status, code, message) = match status {
-        hyper::StatusCode::NOT_FOUND => (
-            hyper::StatusCode::NOT_FOUND,
-            -32001,
-            String::from("Session not found"),
-        ),
-        hyper::StatusCode::METHOD_NOT_ALLOWED => (
-            hyper::StatusCode::METHOD_NOT_ALLOWED,
-            -32000,
-            String::from("Method not allowed."),
-        ),
-        hyper::StatusCode::NOT_ACCEPTABLE => (
-            hyper::StatusCode::NOT_ACCEPTABLE,
-            -32000,
-            if raw_text.is_empty() {
-                String::from("Not Acceptable")
-            } else {
-                raw_text
-            },
-        ),
-        hyper::StatusCode::UNSUPPORTED_MEDIA_TYPE => (
-            hyper::StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            -32000,
-            if raw_text.is_empty() {
-                String::from("Unsupported Media Type: Content-Type must be application/json")
-            } else {
-                raw_text
-            },
-        ),
-        hyper::StatusCode::PAYLOAD_TOO_LARGE => (
-            hyper::StatusCode::PAYLOAD_TOO_LARGE,
-            -32000,
-            String::from("Payload Too Large: Request body must not exceed 4194304 bytes"),
-        ),
-        hyper::StatusCode::UNPROCESSABLE_ENTITY => (
-            hyper::StatusCode::BAD_REQUEST,
-            -32600,
-            if raw_text.is_empty() {
-                String::from("Invalid Request")
-            } else {
-                raw_text
-            },
-        ),
-        hyper::StatusCode::BAD_REQUEST => {
-            if raw_text.contains("Session ID is required") {
-                (
-                    hyper::StatusCode::BAD_REQUEST,
-                    -32000,
-                    String::from("Bad Request: Server not initialized"),
-                )
-            } else if let Some(ver) = raw_text.strip_prefix("Bad Request: Unsupported MCP-Protocol-Version: ") {
-                (
-                    hyper::StatusCode::BAD_REQUEST,
-                    -32000,
-                    format!("Bad Request: Unsupported protocol version: {ver}"),
-                )
-            } else {
-                (
-                    hyper::StatusCode::BAD_REQUEST,
-                    -32000,
-                    if raw_text.is_empty() {
-                        String::from("Bad Request")
-                    } else {
-                        raw_text
-                    },
-                )
-            }
-        }
-        other => (
-            other,
-            -32000,
-            if raw_text.is_empty() {
-                other.canonical_reason().unwrap_or("Error").to_string()
-            } else {
-                raw_text
-            },
-        ),
-    };
-
-    let mut mapped = mcp_jsonrpc_error_response(out_status, code, &message);
-    if let Some(allow) = allow_header {
-        mapped.headers_mut().insert(hyper::header::ALLOW, allow);
-    }
-    mapped
+fn mcp_jsonrpc_error_response(
+    status: hyper::StatusCode,
+    code: i32,
+    message: &str,
+) -> hyper::Response<McpBoxBody> {
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "error": { "code": code, "message": message },
+        "id": null
+    })
+    .to_string();
+    mcp_box_response(status, Some("application/json"), body)
 }

@@ -1,0 +1,21 @@
+{# MCP Streamable HTTP transport constants and host/origin allow-lists; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
+
+const MCP_HTTP_PATH: &str = {{ rust.mcpPathLiteral | safe }};
+const MCP_SESSION_IDLE_MS: u64 = {{ rust.mcpSessionIdleMs }};
+const MCP_MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
+{%- if rust.mcpHostLiterals is defined %}
+const MCP_NAMED_HOSTS: Option<&[&str]> = Some(&[{% for h in rust.mcpHostLiterals %}{{ h | safe }}, {% endfor %}]);
+{%- else %}
+const MCP_NAMED_HOSTS: Option<&[&str]> = None;
+{%- endif %}
+{%- if rust.mcpOriginLiterals is defined %}
+const MCP_NAMED_ORIGINS: Option<&[&str]> = Some(&[{% for o in rust.mcpOriginLiterals %}{{ o | safe }}, {% endfor %}]);
+{%- else %}
+const MCP_NAMED_ORIGINS: Option<&[&str]> = None;
+{%- endif %}
+{%- if rust.mcpHttpEndpointEnabled %}
+const MCP_HTTP_INPUT_PATH: &str = {{ rust.mcpHttpInputPathLiteral | safe }};
+{%- endif %}
+{%- if rust.mcpWsEndpointEnabled %}
+const MCP_WS_PATH: &str = {{ rust.mcpWsPathLiteral | safe }};
+{%- endif %}

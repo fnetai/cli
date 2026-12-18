@@ -1,4 +1,4 @@
-{# MCP Streamable HTTP transport orchestrator; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
+{# MCP Streamable HTTP transport orchestrator and the shared server helpers when no http/ws mode; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
 {%- if not rust.httpServerEnabled and not rust.websocketEnabled %}
 
 fn write_server_log_line(s: &str) {
@@ -79,8 +79,10 @@ async fn bind_http_listener(host: Option<&str>, port: u16) -> io::Result<tokio::
     }
 }
 {%- endif %}
-{%- include "./guards.rs.njk" %}
+{%- include "./constants.rs.njk" %}
 {%- include "./response.rs.njk" %}
+{%- include "./guards.rs.njk" %}
+{%- include "./body.rs.njk" %}
 {%- include "./state.rs.njk" %}
 {%- if rust.mcpWsEndpointEnabled %}
 {%- include "./ws.rs.njk" %}
