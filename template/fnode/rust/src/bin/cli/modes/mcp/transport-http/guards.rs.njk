@@ -1,0 +1,212 @@
+{# MCP HTTP constants, response builders, and Host/Origin/Accept guards; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
+
+const MCP_HTTP_PATH: &str = {{ rust.mcpPathLiteral | safe }};
+const MCP_SESSION_IDLE_MS: u64 = {{ rust.mcpSessionIdleMs }};
+const MCP_MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
+{%- if rust.mcpHostLiterals is defined %}
+const MCP_NAMED_HOSTS: Option<&[&str]> = Some(&[{% for h in rust.mcpHostLiterals %}{{ h | safe }}, {% endfor %}]);
+{%- else %}
+const MCP_NAMED_HOSTS: Option<&[&str]> = None;
+{%- endif %}
+{%- if rust.mcpOriginLiterals is defined %}
+const MCP_NAMED_ORIGINS: Option<&[&str]> = Some(&[{% for o in rust.mcpOriginLiterals %}{{ o | safe }}, {% endfor %}]);
+{%- else %}
+const MCP_NAMED_ORIGINS: Option<&[&str]> = None;
+{%- endif %}
+{%- if rust.mcpHttpEndpointEnabled %}
+const MCP_HTTP_INPUT_PATH: &str = {{ rust.mcpHttpInputPathLiteral | safe }};
+{%- endif %}
+{%- if rust.mcpWsEndpointEnabled %}
+const MCP_WS_PATH: &str = {{ rust.mcpWsPathLiteral | safe }};
+{%- endif %}
+
+type McpBoxBody = http_body_util::combinators::BoxBody<hyper::body::Bytes, std::convert::Infallible>;
+
+fn mcp_box_response(
+    status: hyper::StatusCode,
+    content_type: Option<&'static str>,
+    body: impl Into<hyper::body::Bytes>,
+) -> hyper::Response<McpBoxBody> {
+    use http_body_util::BodyExt;
+    let mut builder = hyper::Response::builder().status(status);
+    if let Some(ct) = content_type {
+        builder = builder.header(hyper::header::CONTENT_TYPE, ct);
+    }
+    builder
+        .body(http_body_util::Full::new(body.into()).boxed())
+        .expect("valid HTTP response")
+}
+
+fn mcp_jsonrpc_error_response(
+    status: hyper::StatusCode,
+    code: i32,
+    message: &str,
+) -> hyper::Response<McpBoxBody> {
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "error": { "code": code, "message": message },
+        "id": null
+    })
+    .to_string();
+    mcp_box_response(status, Some("application/json"), body)
+}
+
+fn parse_mcp_host_header(raw: &str) -> Option<String> {
+    if raw.is_empty()
+        || raw.contains('@')
+        || raw.contains('/')
+        || raw.contains('?')
+        || raw.contains('#')
+        || raw.bytes().any(|b| b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let uri = format!("http://{raw}").parse::<hyper::Uri>().ok()?;
+    let host = uri.host()?;
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+fn parse_mcp_origin_header(raw: &str) -> Option<(String, String)> {
+    let uri = raw.parse::<hyper::Uri>().ok()?;
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let authority = uri.authority()?;
+    if authority.as_str().contains('@') {
+        return None;
+    }
+    let host = authority.host().to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some((scheme, host))
+}
+
+fn validate_mcp_host_and_origin(
+    headers: &hyper::HeaderMap,
+    allowed_hosts: Option<&[String]>,
+    allowed_origins: Option<&[String]>,
+) -> Option<hyper::Response<McpBoxBody>> {
+    if let Some(allowed) = allowed_hosts {
+        let mut host_iter = headers.get_all(hyper::header::HOST).iter();
+        let Some(first_host) = host_iter.next() else {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Missing Host header",
+            ));
+        };
+        if host_iter.next().is_some() {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Invalid Host header: duplicate Host headers",
+            ));
+        }
+        let Ok(raw_host) = first_host.to_str() else {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Invalid Host header",
+            ));
+        };
+        if raw_host.is_empty() {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Missing Host header",
+            ));
+        }
+        let Some(hostname) = parse_mcp_host_header(raw_host) else {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                &format!("Invalid Host header: {raw_host}"),
+            ));
+        };
+        if !allowed.iter().any(|a| a == &hostname) {
+            return Some(mcp_jsonrpc_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                &format!("Invalid Host: {hostname}"),
+            ));
+        }
+    }
+
+    if let Some(allowed) = allowed_origins {
+        if let Some(origin_val) = headers.get(hyper::header::ORIGIN) {
+            let Ok(origin_str) = origin_val.to_str() else {
+                return Some(mcp_jsonrpc_error_response(
+                    hyper::StatusCode::FORBIDDEN,
+                    -32000,
+                    "Invalid Origin header",
+                ));
+            };
+            if !origin_str.is_empty() {
+                let Some((scheme, hostname)) = parse_mcp_origin_header(origin_str) else {
+                    return Some(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::FORBIDDEN,
+                        -32000,
+                        &format!("Invalid Origin header: {origin_str}"),
+                    ));
+                };
+                let scheme_wildcard = format!("{scheme}://*");
+                let allowed_by_scheme = scheme != "http"
+                    && scheme != "https"
+                    && allowed.iter().any(|a| a == &scheme_wildcard);
+                let allowed_by_host = allowed.iter().any(|a| a == &hostname);
+                if !allowed_by_scheme && !allowed_by_host {
+                    return Some(mcp_jsonrpc_error_response(
+                        hyper::StatusCode::FORBIDDEN,
+                        -32000,
+                        &format!("Invalid Origin: {hostname}"),
+                    ));
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn header_accepts_media_type(headers: &hyper::HeaderMap, target: &str) -> bool {
+    for val in headers.get_all(hyper::header::ACCEPT) {
+        if let Ok(s) = val.to_str() {
+            for part in s.split(',') {
+                let mut segs = part.split(';');
+                let essence = segs.next().unwrap_or("").trim();
+                if essence.eq_ignore_ascii_case(target) {
+                    let zero_q = segs.any(|p| {
+                        p.split_once('=').is_some_and(|(k, v)| {
+                            k.trim().eq_ignore_ascii_case("q")
+                                && v.trim().parse::<f64>().ok() == Some(0.0)
+                        })
+                    });
+                    if !zero_q {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn header_accepts_mcp_post(headers: &hyper::HeaderMap) -> bool {
+    header_accepts_media_type(headers, "application/json")
+        && header_accepts_media_type(headers, "text/event-stream")
+}
+
+fn header_is_json_content_type(headers: &hyper::HeaderMap) -> bool {
+    headers
+        .get(hyper::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| {
+            s.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+        })
+}

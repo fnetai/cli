@@ -1,0 +1,182 @@
+{# MCP HTTP server state and companion WebSocket upgrade handler; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
+
+struct McpHttpState {
+    mcp_service: rmcp::transport::streamable_http_server::tower::StreamableHttpService<
+        std::sync::Arc<FlownetMcpServer>,
+        rmcp::transport::streamable_http_server::session::local::LocalSessionManager,
+    >,
+    session_manager: std::sync::Arc<
+        rmcp::transport::streamable_http_server::session::local::LocalSessionManager,
+    >,
+    allowed_hosts: Option<Vec<String>>,
+    allowed_origins: Option<Vec<String>>,
+    verbose: bool,
+}
+{%- if rust.mcpWsEndpointEnabled %}
+
+async fn handle_mcp_ws_stream(
+    ws: tokio_tungstenite::WebSocketStream<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>,
+) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (mut ws_writer, mut ws_reader) = ws.split();
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+    let writer_handle = tokio::spawn(async move {
+        while let Some(msg) = out_rx.recv().await {
+            if ws_writer.send(msg).await.is_err() {
+                break;
+            }
+        }
+        let _ = ws_writer.close().await;
+    });
+
+    while let Some(item) = ws_reader.next().await {
+        match item {
+            Ok(Message::Text(text)) => {
+                let tx = out_tx.clone();
+                let raw = text.to_string();
+                tokio::spawn(async move {
+                    let reply = match serde_json::from_str::<Value>(&raw) {
+                        Ok(parsed) => match invoke_server_core(parsed).await {
+                            Ok(val) => serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string()),
+                            Err(e) => serde_json::json!({ "error": e }).to_string(),
+                        },
+                        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                    };
+                    let _ = tx.send(Message::Text(reply.into()));
+                });
+            }
+            Ok(Message::Binary(bin)) => {
+                let tx = out_tx.clone();
+                let raw = String::from_utf8_lossy(&bin).into_owned();
+                tokio::spawn(async move {
+                    let reply = match serde_json::from_str::<Value>(&raw) {
+                        Ok(parsed) => match invoke_server_core(parsed).await {
+                            Ok(val) => serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string()),
+                            Err(e) => serde_json::json!({ "error": e }).to_string(),
+                        },
+                        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                    };
+                    let _ = tx.send(Message::Text(reply.into()));
+                });
+            }
+            Ok(Message::Close(_)) => break,
+            Err(e) => {
+                use tokio_tungstenite::tungstenite::{
+                    error::{CapacityError, Error as WsError},
+                    protocol::{frame::coding::CloseCode, CloseFrame},
+                };
+                let close_code = match &e {
+                    WsError::Capacity(CapacityError::MessageTooLong { .. }) => Some(CloseCode::Size),
+                    WsError::Utf8(_) => Some(CloseCode::Invalid),
+                    WsError::Protocol(
+                        tokio_tungstenite::tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+                    )
+                    | WsError::ConnectionClosed
+                    | WsError::AlreadyClosed => None,
+                    WsError::Protocol(_) => Some(CloseCode::Protocol),
+                    _ => None,
+                };
+                if let Some(code) = close_code {
+                    let _ = out_tx.send(Message::Close(Some(CloseFrame {
+                        code,
+                        reason: "".into(),
+                    })));
+                }
+                break;
+            }
+            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {}
+        }
+    }
+    drop(out_tx);
+    let _ = writer_handle.await;
+}
+
+fn try_upgrade_mcp_ws(
+    req: hyper::Request<hyper::body::Incoming>,
+    upgrade_armed: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Option<hyper::Response<McpBoxBody>> {
+    if req.method() != hyper::Method::GET {
+        return None;
+    }
+    let has_upgrade = req
+        .headers()
+        .get(hyper::header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
+    let has_conn = req
+        .headers()
+        .get(hyper::header::CONNECTION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|tok| tok.trim().eq_ignore_ascii_case("upgrade"))
+        });
+    if has_upgrade && has_conn && req.version() != hyper::Version::HTTP_11 {
+        use http_body_util::BodyExt;
+        return Some(
+            hyper::Response::builder()
+                .status(hyper::StatusCode::BAD_REQUEST)
+                .header(hyper::header::CONNECTION, "close")
+                .body(http_body_util::Full::new(hyper::body::Bytes::new()).boxed())
+                .expect("valid HTTP response"),
+        );
+    }
+    let valid_ver = req
+        .headers()
+        .get("sec-websocket-version")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == "13");
+    let ws_key = req
+        .headers()
+        .get("sec-websocket-key")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    if !has_upgrade || !has_conn || !valid_ver {
+        return None;
+    }
+    let accept_key =
+        tokio_tungstenite::tungstenite::handshake::derive_accept_key(ws_key.as_bytes());
+    let subprotocol = req
+        .headers()
+        .get("sec-websocket-protocol")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').map(str::trim).find(|p| !p.is_empty()))
+        .map(String::from);
+
+    tokio::spawn(async move {
+        if let Ok(upgraded) = hyper::upgrade::on(req).await {
+            let io = hyper_util::rt::TokioIo::new(upgraded);
+            let mut ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+            ws_cfg.max_message_size = Some(16 * 1024 * 1024);
+            ws_cfg.max_frame_size = Some(16 * 1024 * 1024);
+            let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
+                io,
+                tokio_tungstenite::tungstenite::protocol::Role::Server,
+                Some(ws_cfg),
+            )
+            .await;
+            handle_mcp_ws_stream(ws).await;
+        }
+    });
+
+    upgrade_armed.store(true, std::sync::atomic::Ordering::Release);
+
+    use http_body_util::BodyExt;
+    let mut builder = hyper::Response::builder()
+        .status(hyper::StatusCode::SWITCHING_PROTOCOLS)
+        .header(hyper::header::UPGRADE, "websocket")
+        .header(hyper::header::CONNECTION, "Upgrade")
+        .header("Sec-WebSocket-Accept", accept_key);
+    if let Some(proto) = subprotocol {
+        builder = builder.header("Sec-WebSocket-Protocol", proto);
+    }
+    Some(
+        builder
+            .body(http_body_util::Full::new(hyper::body::Bytes::new()).boxed())
+            .expect("valid upgrade response"),
+    )
+}
+{%- endif %}
