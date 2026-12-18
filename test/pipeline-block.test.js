@@ -797,38 +797,44 @@ sys.exit(os.waitstatus_to_exitcode(status))
     const { __processTreeInternals } = await import(pathToFileURL(callBinPath).href);
     const { parseProcStat, parsePsOutput, reconcileTrackedTree } = __processTreeInternals;
 
-    // 1. Linux /proc/<pid>/stat parser handles spaces and nested parentheses inside comm
-    const statLine = '4242 (my (weird) proc) S 1000 1000 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765432 1024 10 18446744073709551615 0 0';
+    // 1. Linux /proc/<pid>/stat parser handles spaces and nested parentheses inside comm + pgid (field 5)
+    const statLine = '4242 (my (weird) proc) S 1000 555 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765432 1024 10 18446744073709551615 0 0';
     expect(parseProcStat(statLine)).toEqual({
       pid: 4242,
       ppid: 1000,
+      pgid: 555,
       zombie: false,
       startId: 'proc:98765432',
+      startTick: 98765432,
+      startSec: null,
     });
-    const zombieLine = '4243 (defunct) Z 1000 1000 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765499 0 0';
+    const zombieLine = '4243 (defunct) Z 1000 555 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765499 0 0';
     expect(parseProcStat(zombieLine)?.zombie).toBe(true);
 
-    // 2. macOS/BSD ps output parser extracts pid, ppid, zombie flag, and normalized lstart
+    // 2. macOS/BSD ps output parser extracts pid, ppid, pgid, zombie flag, and normalized lstart
     const psOut = [
-      '  1000     1 S    Thu Dec 17 23:00:01 2026',
-      '  2000  1000 S    Thu Dec 17 23:00:02 2026',
-      '  3000  2000 Z+   Thu Dec 17 23:00:03 2026',
+      '  1000     1  555 S    Thu Dec 17 23:00:01 2026',
+      '  2000  1000  555 S    Thu Dec 17 23:00:02 2026',
+      '  3000  2000  555 Z+   Thu Dec 17 23:00:03 2026',
     ].join('\n');
     const parsedPs = parsePsOutput(psOut);
     expect(parsedPs.byPid.get(2000)).toEqual({
       pid: 2000,
       ppid: 1000,
+      pgid: 555,
       zombie: false,
       startId: 'ps:Thu Dec 17 23:00:02 2026',
+      startTick: null,
+      startSec: Math.floor(Date.parse('Thu Dec 17 23:00:02 2026') / 1000),
     });
     expect(parsedPs.byPid.get(3000)?.zombie).toBe(true);
 
     // 3. Initial discovery: root 1000 -> child 2000 -> grandchild 3000
     const tracked = new Map();
     const snap1 = parsePsOutput([
-      '  1000     1 S    Thu Dec 17 23:00:01 2026',
-      '  2000  1000 S    Thu Dec 17 23:00:02 2026',
-      '  3000  2000 S    Thu Dec 17 23:00:03 2026',
+      '  1000     1  555 S    Thu Dec 17 23:00:01 2026',
+      '  2000  1000  555 S    Thu Dec 17 23:00:02 2026',
+      '  3000  2000  555 S    Thu Dec 17 23:00:03 2026',
     ].join('\n'));
     const r1 = reconcileTrackedTree(tracked, snap1, { rootPid: 1000, rootExited: false, rootStartId: null });
     expect(r1.rootStartId).toBe('ps:Thu Dec 17 23:00:01 2026');
@@ -840,11 +846,11 @@ sys.exit(os.waitstatus_to_exitcode(status))
     //    - Child 2000 exited and was REUSED by unrelated process with a newer lstart (which even has its own child 2999)!
     //    - Grandchild 3000 survived, got reparented to init (ppid=1) with SAME lstart, and forked 4000!
     const snap2 = parsePsOutput([
-      '  1000     1 S    Thu Dec 17 23:00:05 2026',
-      '  2000     1 S    Thu Dec 17 23:00:05 2026',
-      '  2999  2000 S    Thu Dec 17 23:00:05 2026',
-      '  3000     1 S    Thu Dec 17 23:00:03 2026',
-      '  4000  3000 S    Thu Dec 17 23:00:04 2026',
+      '  1000     1  999 S    Thu Dec 17 23:00:05 2026',
+      '  2000     1  999 S    Thu Dec 17 23:00:05 2026',
+      '  2999  2000  999 S    Thu Dec 17 23:00:05 2026',
+      '  3000     1  555 S    Thu Dec 17 23:00:03 2026',
+      '  4000  3000  555 S    Thu Dec 17 23:00:04 2026',
     ].join('\n'));
     const r2 = reconcileTrackedTree(tracked, snap2, {
       rootPid: 1000,
@@ -858,6 +864,42 @@ sys.exit(os.waitstatus_to_exitcode(status))
     expect(tracked.has(1000)).toBe(false);
     expect(tracked.has(2000)).toBe(false);
     expect(tracked.has(2999)).toBe(false);
+
+    // 5. #339 parent-signal pgid init-orphan adoption rule:
+    //    Only on parent-signal path (`adoptInitOrphansInPgid: true`), adopt ppid===1 in selfPgid started >= stepSpawn.
+    const stepSpawnSec = Math.floor(Date.parse('Thu Dec 17 23:00:10 2026') / 1000);
+    const snapPgid = parsePsOutput([
+      '   500     1  555 S    Thu Dec 17 23:00:05 2026', // self (flow) -> NEVER adopted
+      '   501     1  555 S    Thu Dec 17 23:00:08 2026', // older than stepSpawn -> NOT adopted
+      '   502     1  777 S    Thu Dec 17 23:00:12 2026', // different pgid -> NOT adopted
+      '   503   888  555 S    Thu Dec 17 23:00:12 2026', // ppid !== 1 (subreaper) -> NOT adopted
+      '   504     1  555 S    Thu Dec 17 23:00:10 2026', // same pgid, ppid===1, start == stepSpawn -> ADOPTED
+      '   505   504  555 S    Thu Dec 17 23:00:11 2026', // child of adopted 504 -> ADOPTED via BFS
+      '   506     1  555 Z    Thu Dec 17 23:00:12 2026', // zombie -> NOT adopted
+    ].join('\n'));
+    // Timeout / abort path (`adoptInitOrphansInPgid: false`): adopts NOTHING!
+    const trackedTimeout = new Map();
+    const rTimeout = reconcileTrackedTree(trackedTimeout, snapPgid, {
+      rootPid: 600,
+      rootExited: true,
+      adoptInitOrphansInPgid: false,
+      stepSpawnEpochSec: stepSpawnSec,
+      selfPidOverride: 500,
+      selfPgidOverride: 555,
+    });
+    expect(rTimeout.verifiedPids).toEqual([]);
+
+    // Parent-signal path (`adoptInitOrphansInPgid: true`): adopts 504 + its child 505 ONLY!
+    const trackedSig = new Map();
+    const rSig = reconcileTrackedTree(trackedSig, snapPgid, {
+      rootPid: 600,
+      rootExited: true,
+      adoptInitOrphansInPgid: true,
+      stepSpawnEpochSec: stepSpawnSec,
+      selfPidOverride: 500,
+      selfPgidOverride: 555,
+    });
+    expect(rSig.verifiedPids).toEqual([505, 504]);
   }, 60_000);
 
   test.skipIf(IS_WIN)('#338 items 1-5: PID-reuse safety before SIGKILL, PTY Ctrl+C kills background grandchildren, post-snapshot fork in TERM handler, Linux /proc & missing-ps warning, async non-blocking escalation', async () => {
@@ -897,6 +939,9 @@ setTimeout(() => {}, 30000);
       'fnet/flows.yaml': `main:
   params:
     - mode: ctrlc-held
+    - delay: "0.2"
+    - pidfile: ""
+    - stdio: held
   steps:
     - m-ctrlc-held:
         if::e::v.mode === 'ctrlc-held':
@@ -939,6 +984,19 @@ setTimeout(() => {}, 30000);
         if::e::v.mode === 'parallel-backoff':
           call: four-parallel
           return: e::result?.value
+
+    - m-killpg-delay:
+        if::e::v.mode === 'killpg-delay':
+          pipeline: sh
+          args:
+            - -c
+            - 'sleep "$1"; if [ "$3" = "closed" ]; then sleep 30 >/dev/null 2>&1 & else sleep 30 & fi; p=$!; printf "%s" "$p" > "$2.tmp"; mv "$2.tmp" "$2"; wait'
+            - _
+            - e::String(v.delay)
+            - e::String(v.pidfile)
+            - e::String(v.stdio || 'held')
+          result: out
+          return: v::out
 
 four-parallel:
   steps:
@@ -1138,7 +1196,7 @@ out=$("${realPs}" "$@")
 if [ "$n" -le 2 ] && [ -f "${stubbornPid}" ]; then
   sp=$(cat "${stubbornPid}")
   printf '%s\\n' "$out" | grep -v "^[[:space:]]*${decoy.pid}[[:space:]]"
-  printf '%6d %6d S    Thu Jan  1 00:00:00 1970\\n' "${decoy.pid}" "$sp"
+  printf '%6d %6d %6d S    Thu Jan  1 00:00:00 1970\\n' "${decoy.pid}" "$sp" "$sp"
 else
   printf '%s\\n' "$out"
 fi
@@ -1206,6 +1264,37 @@ fi
         : 0;
       expect(psCount).toBeGreaterThanOrEqual(1);
       expect(psCount).toBeLessThanOrEqual(4);
+    }
+
+    // #339 D×δ killpg(SIGINT) matrix (no PTY): background job started at D=0.2s and D=1.5s
+    // (younger than the backed-off live snapshot!), killed via killpg(SIGINT) δ=50ms later -> NO ORPHAN!
+    for (const [label, delay, stdio] of [
+      ['d02-held', '0.2', 'held'],
+      ['d15-held', '1.5', 'held'],
+      ['d15-closed', '1.5', 'closed'],
+    ]) {
+      const kPidFile = path.join(markerDir, `killpg-${label}.pid`);
+      const parent = spawn(
+        process.execPath,
+        [cliEntry, '--mode', 'killpg-delay', '--delay', delay, '--pidfile', kPidFile, '--stdio', stdio, '--stdout-format', 'json'],
+        { cwd: dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
+      );
+      const waitReady = Date.now() + 10_000;
+      while (!fs.existsSync(kPidFile) && Date.now() < waitReady) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(fs.existsSync(kPidFile)).toBe(true);
+      const bgPid = Number(fs.readFileSync(kPidFile, 'utf8').trim());
+      expect(bgPid).toBeGreaterThan(1);
+      expect(isPidAlive(bgPid)).toBe(true);
+      // δ = 50 ms after background job spawned, send SIGINT to the whole process group (no PTY).
+      await new Promise((r) => setTimeout(r, 50));
+      process.kill(-parent.pid, 'SIGINT');
+      const exitInfo = await new Promise((resolve) => {
+        parent.once('exit', (code, sig) => resolve({ code, sig }));
+      });
+      expect(exitInfo.sig === 'SIGINT' || exitInfo.code === 130).toBe(true);
+      expect(await waitForPidDead(bgPid, 6000)).toBe(true);
     }
   }, 180_000);
 
