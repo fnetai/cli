@@ -9,6 +9,7 @@ import {
   extractInputSchemaHelpLines as extractInputSchemaHelpPlainLines,
 } from '../../../common/input-schema.js';
 import { readProjectResources } from '../../../api/project-resources/index.js';
+import { rustViewFlags } from './template-context.js';
 
 export { resolveLocalRef };
 
@@ -261,7 +262,7 @@ export default async function initFeaturesRust(apiContext) {
   }
 
   const mcpEnabled = features.cli?.mcp?.enabled === true;
-  const anyServerEnabled = httpServerEnabled || websocketEnabled || mcpEnabled;
+  const { anyServerEnabled } = rustViewFlags({ httpServerEnabled, websocketEnabled, mcpEnabled });
   if (anyServerEnabled) {
     // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
     // explicit cli.bin or atom.doc.name so switching runtimes reads the same env vars.

@@ -1,0 +1,76 @@
+/**
+ * Pure derived template-view flags and render-context builder for the Rust runtime (#356 Step 2).
+ *
+ * Kept as a single source of truth shared by `init-features.js`, `init-dependencies.js`, and all
+ * Rust template render sites so Cargo dependencies and Nunjucks template guards can never drift,
+ * and `atom.doc.features.rust` (serialized into `.workspace/fnode.yml` / `.workspace/fnet.yml`)
+ * is never mutated with view-only flags.
+ */
+
+/**
+ * Computes derived Rust view flags from `features.rust` (and optional `mcp_project_resources`).
+ * All values are pure data (booleans and mode-name strings — never Rust code fragments).
+ */
+export function rustViewFlags(base = {}, mcpProjectResources = []) {
+  const resources = Array.isArray(mcpProjectResources) ? mcpProjectResources : [];
+  const anyServerEnabled = Boolean(
+    base.httpServerEnabled ||
+    base.httpEnabled ||
+    base.webhookEnabled ||
+    base.websocketEnabled ||
+    base.mcpEnabled
+  );
+
+  // Exact Rust `--cli-mode` help/error order: default, [http], pipeline, [webhook], [websocket], [mcp], call
+  const availableModes = ['default'];
+  if (base.httpEnabled) availableModes.push('http');
+  availableModes.push('pipeline');
+  if (base.webhookEnabled) availableModes.push('webhook');
+  if (base.websocketEnabled) availableModes.push('websocket');
+  if (base.mcpEnabled) availableModes.push('mcp');
+  availableModes.push('call');
+
+  // Pure mode names that accept `--cli-port` / `--cli-host` (rendered into Rust conditions in cli.rs.njk)
+  const serverModes = [];
+  if (base.httpEnabled) serverModes.push('http');
+  if (base.webhookEnabled) serverModes.push('webhook');
+  if (base.websocketEnabled) serverModes.push('websocket');
+  if (base.mcpEnabled) serverModes.push('mcp');
+
+  const mcpNeedsValidation = Boolean(
+    base.mcpEnabled &&
+    (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools)
+  );
+  const needsSchemaValidator = Boolean(base.validateInput || mcpNeedsValidation);
+  const mcpHasProjectResources = resources.length > 0;
+  const mcpHasInputResource = mcpHasProjectResources && resources.some((r) => r.kind === 'input');
+  const mcpToolHasMeta = Boolean(
+    base.mcpToolTitleLiteral || base.mcpToolOutputSchemaJson || base.mcpToolAnnotationsJson
+  );
+
+  return {
+    anyServerEnabled,
+    availableModes,
+    serverModes,
+    mcpNeedsValidation,
+    needsSchemaValidator,
+    mcpProjectResources: resources,
+    mcpHasProjectResources,
+    mcpHasInputResource,
+    mcpToolHasMeta,
+  };
+}
+
+/**
+ * Builds the Nunjucks render context `{ atom, rust, ...extra }` for Rust templates without
+ * mutating `atom.doc.features.rust`.
+ */
+export function buildRustTemplateContext(atom, extra = {}) {
+  const base = atom?.doc?.features?.rust || {};
+  const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources);
+  return {
+    atom,
+    rust: { ...base, ...flags },
+    ...extra,
+  };
+}

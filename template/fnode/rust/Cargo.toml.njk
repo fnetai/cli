@@ -1,21 +1,21 @@
 [package]
-name = {{ atom.doc.features.rust.crateName | dump | safe }}
-version = {{ atom.doc.features.rust.version | dump | safe }}
-edition = {{ atom.doc.features.rust.edition | dump | safe }}
-description = {{ atom.doc.features.rust.description | dump | safe }}
-{% if atom.doc.features.rust.license %}license = {{ atom.doc.features.rust.license | dump | safe }}
+name = {{ rust.crateName | dump | safe }}
+version = {{ rust.version | dump | safe }}
+edition = {{ rust.edition | dump | safe }}
+description = {{ rust.description | dump | safe }}
+{% if rust.license %}license = {{ rust.license | dump | safe }}
 {% endif %}
 [lib]
-name = {{ atom.doc.features.rust.libIdent | dump | safe }}
+name = {{ rust.libIdent | dump | safe }}
 path = "src/lib.rs"
 {% if atom.doc.features.cli.enabled === true %}
 [[bin]]
-name = {{ atom.doc.features.rust.binName | dump | safe }}
+name = {{ rust.binName | dump | safe }}
 path = "src/bin/cli.rs"
 {% endif %}
 [dependencies]
 {% for dep in atom.rustDependencies %}{{ dep.tomlLine | safe }}
-{% endfor %}{%- if atom.doc.features.rust.flowNeedsCallBin %}
+{% endfor %}{%- if rust.flowNeedsCallBin %}
 
 [profile.dev.package.sha2]
 opt-level = 3

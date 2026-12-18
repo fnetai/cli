@@ -208,6 +208,7 @@ export function computePythonCliMeta(doc = {}, { resolvedOutputSchema = undefine
   const mcpWsEndpointEnabled = mcpEnabled && cli.mcp?.ws === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
   const anyServerEnabled = httpServerEnabled || wsEnabled || mcpEnabled;
+  const anyExtraMode = Boolean(pipelineEnabled || anyServerEnabled);
 
   let mcpToolConfig = {};
   if (mcpEnabled) {
@@ -288,9 +289,10 @@ export function computePythonCliMeta(doc = {}, { resolvedOutputSchema = undefine
 
   const mcpInputSchema = inputSchema || { type: 'object', properties: {}, required: [] };
   const mcpNeedsValidation = Boolean(mcpEnabled && (inputSchema || mcpToolConfig.output));
+  const needsSchemaValidator = Boolean(validateInput || mcpNeedsValidation);
 
   const requiredPackages = [];
-  if (validateInput || mcpNeedsValidation) {
+  if (needsSchemaValidator) {
     requiredPackages.push({ package: 'jsonschema', version: PYTHON_JSONSCHEMA_VERSION });
   }
   if (httpServerEnabled) {
@@ -335,6 +337,8 @@ export function computePythonCliMeta(doc = {}, { resolvedOutputSchema = undefine
     mcpWsEndpointEnabled,
     httpServerEnabled,
     anyServerEnabled,
+    anyExtraMode,
+    needsSchemaValidator,
     httpPath,
     cliServes,
     cliPort,

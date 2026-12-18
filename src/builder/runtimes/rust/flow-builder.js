@@ -14,6 +14,7 @@ import { fillProjectResources } from '../../api/project-resources/index.js';
 import FlowFrontend from '../../flow-frontend/index.js';
 
 import initFeaturesRust, { toRustStringLiteral } from './api/init-features.js';
+import { buildRustTemplateContext } from './api/template-context.js';
 import initDependenciesRust from './api/init-dependencies.js';
 import createCargoToml from './api/create-cargo-toml.js';
 import createLibRs from './api/create-lib-rs.js';
@@ -424,7 +425,12 @@ class RustFlowBuilder {
 
   async #renderFlowTemplate(relPath, outRelPath) {
     const templatePath = path.resolve(this.#flowTemplateDir, relPath);
-    const rendered = await renderPartialFile(templatePath, this.#flowNjEnv, { atom: this.#atom }, relPath);
+    const rendered = await renderPartialFile(
+      templatePath,
+      this.#flowNjEnv,
+      buildRustTemplateContext(this.#atom),
+      relPath
+    );
     const outPath = path.resolve(this.#context.projectDir, outRelPath);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, rendered, 'utf8');
