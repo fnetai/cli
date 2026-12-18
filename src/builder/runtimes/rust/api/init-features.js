@@ -252,10 +252,11 @@ export default async function initFeaturesRust(apiContext) {
   const websocketEnabled = features.cli?.websocket?.enabled === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
 
-  // Project resources (cli.mcp.resources): only invoke when declared so non-MCP Rust projects
-  // keep byte-identical `.workspace/fnode.yml`.
+  // Project resources (cli.mcp.resources): for workflows, FlowFrontend.compile() already ran
+  // readProjectResources(..., kind: 'flow') preserving readme/input/flows/bpmn. Only invoke
+  // kind: 'node' here for fnode projects so non-MCP Rust projects keep byte-identical `.workspace/fnode.yml`.
   const mcpResourcesOpt = features.cli?.mcp?.resources;
-  if (mcpResourcesOpt !== undefined && mcpResourcesOpt !== null && mcpResourcesOpt !== false) {
+  if (atom.type !== 'workflow' && mcpResourcesOpt !== undefined && mcpResourcesOpt !== null && mcpResourcesOpt !== false) {
     readProjectResources({ features, name: atom.doc.name || crateName, kind: 'node' });
   }
 
@@ -304,7 +305,8 @@ export default async function initFeaturesRust(apiContext) {
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
-  const validateInput = features.runtime.validate_input === true && hasInputSchema;
+  const hasExplicitInput = hasInputSchema && !apiContext.flowSynthesizedInput;
+  const validateInput = features.runtime.validate_input === true && hasExplicitInput;
   const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
   const inputSchemaHelpLiterals = extractInputSchemaHelpLines(atom.doc.input);
 
@@ -320,6 +322,7 @@ export default async function initFeaturesRust(apiContext) {
     isAsync,
     inputSchemaFields,
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
+    ...(apiContext.flowDisableJsonFlag ? { disableJsonFlag: true } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
     ...(resolvedOutputSchema ? { outputSchemaLiteral: toRustStringLiteral(JSON.stringify(resolvedOutputSchema)) } : {}),
     ...(secretsEnabled ? { secretsEnabled: true, secretEntries } : {}),

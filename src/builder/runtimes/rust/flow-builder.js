@@ -222,36 +222,51 @@ function checkRustSrcConflict({ name, projectSrcDir }) {
 
 /**
  * Synthesize a JSON Schema `input:` object from `main` flow `params:` when `fnet.yml`
- * does not declare an explicit `input:` schema, so `cli.rs` generates typed flags and `--help`.
+ * does not declare an explicit `input:` schema, so `cli.rs` generates typed flags, `--help`,
+ * and MCP tool schemas. Matches Bun semantics: a param with no default is optional (never
+ * added to `required`), numeric defaults use `number` (accepting integers & floats), and
+ * homogeneous default arrays infer `items: { type }`.
  */
 function synthesizeInputSchemaFromParams(params) {
   if (!Array.isArray(params) || params.length === 0) return null;
   const properties = {};
-  const required = [];
   for (const param of params) {
     if (!param || typeof param.key !== 'string' || !param.key) continue;
     if (param.hasDefault) {
       const def = param.default;
-      const type = Array.isArray(def)
-        ? 'array'
-        : def === null
-          ? undefined
-          : typeof def === 'number'
-            ? 'number'
-            : ['string', 'boolean', 'object'].includes(typeof def)
-              ? typeof def
-              : undefined;
-      properties[param.key] = { ...(type ? { type } : {}), default: def };
+      if (Array.isArray(def)) {
+        const itemTypes = new Set(
+          def.map((item) => {
+            if (item === null) return 'null';
+            if (Array.isArray(item)) return 'array';
+            return typeof item;
+          })
+        );
+        let items;
+        if (itemTypes.size === 1) {
+          const [only] = itemTypes;
+          if (['string', 'number', 'boolean', 'object', 'array'].includes(only)) {
+            items = { type: only };
+          }
+        }
+        properties[param.key] = { type: 'array', ...(items ? { items } : {}), default: def };
+      } else if (def === null) {
+        properties[param.key] = { default: null };
+      } else if (typeof def === 'number') {
+        properties[param.key] = { type: 'number', default: def };
+      } else if (['string', 'boolean', 'object'].includes(typeof def)) {
+        properties[param.key] = { type: typeof def, default: def };
+      } else {
+        properties[param.key] = { default: def };
+      }
     } else {
       properties[param.key] = {};
-      required.push(param.key);
     }
   }
   if (Object.keys(properties).length === 0) return null;
   return {
     type: 'object',
     properties,
-    ...(required.length > 0 ? { required } : {}),
   };
 }
 
@@ -352,10 +367,21 @@ class RustFlowBuilder {
     );
 
     // Synthesize `input:` schema from `main` flow params if none is declared on `fnet.yml`.
+    const mainFlow = this.#ir.nodes['/main'];
+    const mainParams = Array.isArray(mainFlow?.params) ? mainFlow.params : [];
+    const schemaDeclaresJson = Boolean(
+      this.#atom.doc.input?.properties && Object.hasOwn(this.#atom.doc.input.properties, 'json')
+    );
+    const flowParamDeclaresJson = mainParams.some((p) => p && p.key === 'json');
+    if (schemaDeclaresJson || flowParamDeclaresJson) {
+      this.#apiContext.flowDisableJsonFlag = true;
+    }
     if (!this.#atom.doc.input) {
-      const mainFlow = this.#ir.nodes['/main'];
-      const synthetic = synthesizeInputSchemaFromParams(mainFlow?.params);
-      if (synthetic) this.#atom.doc.input = synthetic;
+      const synthetic = synthesizeInputSchemaFromParams(mainParams);
+      if (synthetic) {
+        this.#atom.doc.input = synthetic;
+        this.#apiContext.flowSynthesizedInput = true;
+      }
     }
 
     // Rust flows always execute inside an async Tokio runtime via `flow_core.rs`.

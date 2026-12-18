@@ -8,7 +8,12 @@ features:
 features:
   s::runtime.type: bun
   s::cli.host: 127.0.0.1
-{% endif %}
+{% elif runtime === 'rust' %}
+features:
+  s::runtime.type: rust
+  s::runtime.validate_input: true
+  s::cli.host: 127.0.0.1
+{% endif %}{% if runtime !== 'rust' %}
 targets:
   npm-default:
     type: npm
@@ -16,4 +21,4 @@ targets:
     version: "{{npm.version or "0.1.0"}}"
     params:
       # bin: some-bin-name
-      name: "{{npm.name or "@fnet/"+name}}"
+      name: "{{npm.name or "@fnet/"+name}}"{% endif %}

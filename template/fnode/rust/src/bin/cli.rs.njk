@@ -454,7 +454,7 @@ fn print_help() {
     }
     println!();
     println!("Usage:");
-    println!("  {NAME} [--<key> <value> ...] [--json '<object>'] [--stdout-format json|pretty]");
+    println!("  {NAME} [--<key> <value> ...]{% if not atom.doc.features.rust.disableJsonFlag %} [--json '<object>']{% endif %} [--stdout-format json|pretty]");
     println!("  {% raw %}echo '{{\"key\":\"value\"}}'{% endraw %} | {NAME} --cli-mode pipeline");
     println!();
 {%- if atom.doc.features.rust.inputSchemaHelpLiterals %}
@@ -496,7 +496,9 @@ fn print_help() {
 {%- endif %}
     println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
     println!("  --pipeline-format <format>  Pipeline format: json (default) or text");
+{%- if not atom.doc.features.rust.disableJsonFlag %}
     println!("  --json <json>               Pass raw JSON object as input");
+{%- endif %}
     println!("  --stdout-format <format>    Output format: pretty (default) or json");
     println!("  -V, --version               Print version");
     println!("  -h, --help                  Print help");
@@ -865,7 +867,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut cli_mode = String::from("default");
     let mut stdout_format = String::from("pretty");
-    let mut json_override: Option<Value> = None;
+    let{% if not atom.doc.features.rust.disableJsonFlag %} mut{% endif %} json_override: Option<Value> = None;
     let mut flag_map = Map::new();
     let mut raw_flag_map = Map::new();
     let mut has_untyped_coercion = false;
@@ -929,6 +931,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             i += 1;
             continue;
         }
+{%- if not atom.doc.features.rust.disableJsonFlag %}
         if arg == "--json" {
             i += 1;
             if i >= args.len() {
@@ -957,6 +960,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             i += 1;
             continue;
         }
+{%- endif %}
 
         if let Some(rest) = arg.strip_prefix("--") {
             let (key, explicit_val) = if let Some((k, v)) = rest.split_once('=') {
@@ -1558,14 +1562,23 @@ async fn run_call_mode() {
         Ok(Err(err)) => {
             let (msg, name, code, status) = extract_call_error_tuple(err);
             write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
+{%- if atom.doc.features.rust.isFlow %}
+            {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
             std::process::exit(1);
         }
         Err(payload) => {
             let msg = extract_call_panic_message(payload);
             write_call_error(&mut proto_out, &msg, Some("Panic"), None, None);
+{%- if atom.doc.features.rust.isFlow %}
+            {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
             std::process::exit(1);
         }
     }
+{%- if atom.doc.features.rust.isFlow %}
+    {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
 }
 {% else %}fn run_call_mode() {
     let mut proto_out = match take_call_stdout() {
