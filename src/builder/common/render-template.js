@@ -37,6 +37,8 @@ export function renderTemplate(template, context, name) {
 /**
  * Nunjucks FileSystemLoader that drops one trailing newline from loaded partial files
  * (matching Jinja2) so `{%- include "./rel/part.njk" %}` does not inject an extra blank line.
+ * Note: `getSource` also runs for `import` and `extends` — harmless for macro files, but an
+ * `extends` base template loaded through this loader will lose its trailing newline.
  */
 class PartialLoader extends nunjucks.FileSystemLoader {
   getSource(name) {

@@ -51,10 +51,14 @@ function collectFlows(workspaceDir) {
   for (const name of fs.readdirSync(flowsDir).sort()) {
     const full = path.join(flowsDir, name);
     if (fs.statSync(full).isFile()) {
-      out[name] = fs.readFileSync(full, 'utf8');
+      out[name] = fs.readFileSync(full);
     }
   }
   return out;
+}
+
+function buffersEqual(a, b) {
+  return Buffer.isBuffer(a) && Buffer.isBuffer(b) && a.equals(b);
 }
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-ir-compare-'));
@@ -86,7 +90,7 @@ try {
     const fb = collectFlows(path.join(workB, '.workspace'));
     const allKeys = [...new Set([...Object.keys(fa), ...Object.keys(fb)])].sort();
     for (const k of allKeys) {
-      if (fa[k] !== fb[k]) diffs.push(`${tag}: src/flows/${k}`);
+      if (!buffersEqual(fa[k], fb[k])) diffs.push(`${tag}: src/flows/${k}`);
     }
   }
 
@@ -116,7 +120,7 @@ try {
     const fb = collectFlows(path.join(dirB, '.workspace'));
     const allKeys = [...new Set([...Object.keys(fa), ...Object.keys(fb)])].sort();
     for (const k of allKeys) {
-      if (fa[k] !== fb[k]) diffs.push(`${label}: src/flows/${k}`);
+      if (!buffersEqual(fa[k], fb[k])) diffs.push(`${label}: src/flows/${k}`);
     }
   }
 } finally {

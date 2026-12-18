@@ -184,6 +184,114 @@ jobs:
             echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-python summary)." >> "$GITHUB_OUTPUT"
           fi
 
+  compare-generated-rust-flows:
+    name: compare-generated-rust-flows
+    needs: plan
+    if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      summary: ${{ steps.compare.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pr
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.base_sha }}
+          path: base
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+        working-directory: pr
+      - run: bun install --ignore-scripts
+        working-directory: base
+      - name: Compare generated Rust flow files and BPMN
+        id: compare
+        run: |
+          OUT=$(bash pr/.github/scripts/compare-generated-rust-flows.sh base pr)
+          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Rust flow reference tags' || echo 'Rust flow compare complete')
+          if printf '%s\n' "$OUT" | grep -q 'No generated file differs.'; then
+            echo "summary=${COUNT} No generated file differs." >> "$GITHUB_OUTPUT"
+          else
+            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
+            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-rust-flows summary)." >> "$GITHUB_OUTPUT"
+          fi
+
+  compare-generated-pypi:
+    name: compare-generated-pypi
+    needs: plan
+    if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      summary: ${{ steps.compare.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pr
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.base_sha }}
+          path: base
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+        working-directory: pr
+      - run: bun install --ignore-scripts
+        working-directory: base
+      - name: Compare staged PyPI package files
+        id: compare
+        run: |
+          OUT=$(bash pr/.github/scripts/compare-generated-pypi.sh base pr)
+          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Python reference tags staged' || echo 'PyPI compare complete')
+          if printf '%s\n' "$OUT" | grep -q 'No staged PyPI file differs.'; then
+            echo "summary=${COUNT} No staged PyPI file differs." >> "$GITHUB_OUTPUT"
+          else
+            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
+            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-generated-pypi summary)." >> "$GITHUB_OUTPUT"
+          fi
+
+  compare-rust-flow-ir:
+    name: compare-rust-flow-ir
+    needs: plan
+    if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.has_base_sha == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      summary: ${{ steps.compare.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pr
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.base_sha }}
+          path: base
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --ignore-scripts
+        working-directory: pr
+      - run: bun install --ignore-scripts
+        working-directory: base
+      - name: Compare Rust flow IR codegen
+        id: compare
+        run: |
+          OUT=$(bun pr/.github/scripts/compare-rust-flow-ir.mjs base pr)
+          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(printf '%s\n' "$OUT" | grep -m1 'Rust flow corpus entries' || echo 'Rust flow IR compare complete')
+          if printf '%s\n' "$OUT" | grep -q 'No generated src/flows/\*\.rs file differs.'; then
+            echo "summary=${COUNT} No generated src/flows/*.rs file differs." >> "$GITHUB_OUTPUT"
+          else
+            DIFF_COUNT=$(printf '%s\n' "$OUT" | awk '/^Files that differ:/{f=1;next} f && /^```/{c++; if(c==2) exit; next} f && NF{n++} END{print n+0}')
+            echo "summary=${COUNT} ${DIFF_COUNT} file entry/entries differ (see compare-rust-flow-ir summary)." >> "$GITHUB_OUTPUT"
+          fi
+
   # ---------------------------------------------------------------------------
   # Full tier (merge_group, push to main, nightly schedule, workflow_dispatch)
   # ---------------------------------------------------------------------------
@@ -588,6 +696,9 @@ jobs:
       - matrix-doc
       - compare-generated-rust
       - compare-generated-python
+      - compare-generated-rust-flows
+      - compare-generated-pypi
+      - compare-rust-flow-ir
       - play
       - generated
       - generated-node

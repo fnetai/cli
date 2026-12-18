@@ -43,12 +43,22 @@ for t in $tags; do
   fi
   for part in Cargo.toml src package.json fnet.yml README.md .gitignore; do
     [ -e "$WORK/a/.workspace/$part" ] || [ -e "$WORK/b/.workspace/$part" ] || continue
-    diff -r "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$t: #" >> "$WORK/lines"
-    diff -rq "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | sed -E "s#.*\.workspace/([^ ]+)( and .*| differ)?\$#$t: \1#" >> "$WORK/files"
+    if [ -e "$WORK/a/.workspace/$part" ] && [ -e "$WORK/b/.workspace/$part" ]; then
+      diff -r "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$t: #" >> "$WORK/lines"
+      diff -rq "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | sed -E "s#.*\.workspace/([^ ]+)( and .*| differ)?\$#$t: \1#" >> "$WORK/files"
+    elif [ -e "$WORK/a/.workspace/$part" ]; then
+      echo "$t: $part (only in base)" >> "$WORK/files"
+    else
+      echo "$t: $part (only in pr)" >> "$WORK/files"
+    fi
   done
-  if [ -e "$WORK/a/fnet/flows.bpmn" ] || [ -e "$WORK/b/fnet/flows.bpmn" ]; then
+  if [ -e "$WORK/a/fnet/flows.bpmn" ] && [ -e "$WORK/b/fnet/flows.bpmn" ]; then
     diff -r "$WORK/a/fnet/flows.bpmn" "$WORK/b/fnet/flows.bpmn" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$t: #" >> "$WORK/lines"
     diff -rq "$WORK/a/fnet/flows.bpmn" "$WORK/b/fnet/flows.bpmn" 2>/dev/null | sed -E "s#.*fnet/flows\.bpmn.*#$t: fnet/flows.bpmn#" >> "$WORK/files"
+  elif [ -e "$WORK/a/fnet/flows.bpmn" ]; then
+    echo "$t: fnet/flows.bpmn (only in base)" >> "$WORK/files"
+  elif [ -e "$WORK/b/fnet/flows.bpmn" ]; then
+    echo "$t: fnet/flows.bpmn (only in pr)" >> "$WORK/files"
   fi
 done
 

@@ -23,7 +23,9 @@ stage_pypi() {
   local proj_dir="$2"
   local tag="$3"
   (cd "$proj_dir" && bun "$cli_root/src/fnode-cli/index.js" build --ftag "$tag" --mode file >/dev/null 2>&1) || return $?
-  bun -e '
+  # Run inside $cli_root so `resolveTemplatePath` checks $cli_root first (never the caller's cwd)
+  # and `yaml` resolves from $cli_root/node_modules without Bun auto-install.
+  (cd "$cli_root" && bun -e '
     import fs from "node:fs";
     import path from "node:path";
     import yaml from "yaml";
@@ -39,7 +41,7 @@ stage_pypi() {
       dest: wsDir,
       dryRun: true,
     });
-  ' "$cli_root" "$proj_dir" >/dev/null 2>&1
+  ' "$cli_root" "$proj_dir" >/dev/null 2>&1)
 }
 
 n=0; exits=""; both_failed=""; : > "$WORK/files"; : > "$WORK/lines"
@@ -56,8 +58,14 @@ for t in $tags; do
     both_failed="$both_failed $t($ea/$eb)"
     continue
   fi
-  diff -r "$WORK/a/.workspace/.out/pyref" "$WORK/b/.workspace/.out/pyref" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$t: #" >> "$WORK/lines"
-  diff -rq "$WORK/a/.workspace/.out/pyref" "$WORK/b/.workspace/.out/pyref" 2>/dev/null | sed -E "s#.*\.out/pyref/([^ ]+)( and .*| differ)?\$#$t: \1#" >> "$WORK/files"
+  if [ -e "$WORK/a/.workspace/.out/pyref" ] && [ -e "$WORK/b/.workspace/.out/pyref" ]; then
+    diff -r "$WORK/a/.workspace/.out/pyref" "$WORK/b/.workspace/.out/pyref" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$t: #" >> "$WORK/lines"
+    diff -rq "$WORK/a/.workspace/.out/pyref" "$WORK/b/.workspace/.out/pyref" 2>/dev/null | sed -E "s#.*\.out/pyref/([^ ]+)( and .*| differ)?\$#$t: \1#" >> "$WORK/files"
+  elif [ -e "$WORK/a/.workspace/.out/pyref" ]; then
+    echo "$t: .out/pyref (only in base)" >> "$WORK/files"
+  elif [ -e "$WORK/b/.workspace/.out/pyref" ]; then
+    echo "$t: .out/pyref (only in pr)" >> "$WORK/files"
+  fi
 done
 
 echo "### Staged PyPI packages (fnode-reference), against the base of the pull request"
