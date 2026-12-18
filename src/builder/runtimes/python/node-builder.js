@@ -174,11 +174,8 @@ class PythonBuilder extends BuilderBase {
             await this.deploy();
         }
       }
-
-      await this._cache_set(this.buildKey, { status: "COMPLETED" });
     }
     catch (error) {
-      await this._cache_set(this.buildKey, { status: "FAILED", message: error.message || error });
       console.log(error);
       throw error;
     }

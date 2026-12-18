@@ -8,7 +8,6 @@ import chalk from '../../utils/color.js';
 
 import fnetListFiles from '@fnet/list-files';
 
-// import createRedisClient from '../../redisClient.js';
 import deployTo, { assertTargetsCanRun } from '../deploy/deploy-to/index.js';
 import { getProjectFileName } from '../../utils/project-file.js';
 
@@ -24,7 +23,6 @@ class BuilderBase {
   #packageDependencies;
   #packageDevDependencies;
   #buildId;
-  #buildKey;
   #protocol;
 
   #mode;
@@ -37,9 +35,6 @@ class BuilderBase {
     this.#context = context;
     this.#packageDependencies = [];
     this.#packageDevDependencies = [];
-
-    this._expire_ttl = 3600; // 1-hour
-    this._expire_ttl_short = 300; // 5-minutes
 
     this.#apiContext = {
       packageDependencies: this.#packageDependencies,
@@ -111,24 +106,6 @@ class BuilderBase {
    */
   get deployMode() {
     return this.#deployMode;
-  }
-
-  /**
-   * Set a value in the Redis cache
-   * @param {string} key - Cache key
-   * @param {*} value - Value to cache
-   * @param {number} expire_ttl - TTL in seconds
-   * @returns {Promise<void>}
-   * @private
-   */
-  async _cache_set(key, value, expire_ttl) {
-    // if (!this._redis_client) return;
-
-    // await this._redis_client.SETEX(
-    //   key,
-    //   expire_ttl || this._expire_ttl,
-    //   JSON.stringify(value),
-    // ).catch(console.error);
   }
 
   /**
@@ -277,8 +254,6 @@ class BuilderBase {
     const message = typeof args === 'string' ? args : args?.message;
 
     console.log(chalk.blue(message));
-
-    await this._cache_set(this.#buildKey, { status: "IN_PROGRESS", message });
   }
 
   /**
@@ -287,8 +262,6 @@ class BuilderBase {
    * @returns {Promise<void>}
    */
   async init() {
-    // this._redis_client = await createRedisClient();
-
     this.#buildId = this.#context.buildId || randomUUID();
     this.#apiContext.buildId = this.#buildId;
 
@@ -298,20 +271,13 @@ class BuilderBase {
     this.#deployMode = ['all', 'deploy'].includes(this.#mode);
 
     this.#protocol = this.#context.protocol;
-    this.#buildKey = "BUILD:" + this.#buildId;
 
-    try {
-      await this.setProgress({ message: "Initialization started." });
+    await this.setProgress({ message: "Initialization started." });
 
-      await this.initLibrary();
+    await this.initLibrary();
 
-      // Call the runtime-specific initialization method
-      await this.initRuntime();
-    }
-    catch (error) {
-      await this._cache_set(this.#buildKey, { status: "FAILED", message: error?.message || error });
-      throw error;
-    }
+    // Call the runtime-specific initialization method
+    await this.initRuntime();
   }
 
   /**
