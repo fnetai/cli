@@ -1,0 +1,14 @@
+main:
+  steps:
+    - c:
+        call: helper
+        args:
+          e::total: v.a + v.b
+          name: v::name
+          list: [ "for::i", { e::k: "1" } ]
+        result:
+          - out: e::result.value
+helper:
+  params: [total, name, list]
+  steps:
+    - r: { return: v::total }

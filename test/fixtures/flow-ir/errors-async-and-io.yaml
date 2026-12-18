@@ -1,0 +1,78 @@
+main:
+  params:
+    - url: https://example.com/api
+    - deadline
+  steps:
+    - guarded-explicit:
+        try:
+          raise:
+            message: Boom
+            code: E_BOOM
+            status: 500
+        except:
+          as: err
+          assign:
+            - caught: e::v::err.message
+    - guarded-onerror:
+        call: use:e::Number
+        args: '42'
+        onerror:
+          assign:
+            - fallback: true
+    - guarded-onerror-next:
+        call: use:e::Number
+        args: '7'
+        onerror:
+          next: raise-str
+    - retry-fetch:
+        retry:
+          attempts: 3
+          delay: 250
+          maxDelay: 2000
+          backoff: linear
+          onRetry: e::console.log('retry')
+        http:
+          method: POST
+          url: v::url
+          headers:
+            x-req: e::'id-' + v::caught
+          params:
+            verbose: true
+          body:
+            caught: v::caught
+          timeout: 5000
+        result: resp
+    - cron-job:
+        schedule:
+          cron: '*/15 * * * *'
+          timezone: UTC
+          enabled: true
+        assign:
+          - ticked: true
+    - wait-msg:
+        receive:
+          message:
+            - paid
+            - expired
+          until: v::deadline
+          tell:
+            status: waiting
+          as: payment
+    - ask-human:
+        receive:
+          ask:
+            of: reviewer
+            say: e::'Approve ' + v::caught + '?'
+            answers:
+              - name: approve
+                label: Approve
+              - name: reject
+                label: Reject
+          as: decision
+    - raise-str:
+        raise: "e::'fatal: ' + v::caught"
+    - done:
+        return:
+          resp: v::resp
+          payment: v::payment
+          decision: v::decision

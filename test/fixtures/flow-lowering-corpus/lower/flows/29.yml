@@ -1,0 +1,5 @@
+main:
+  steps:
+    - w:
+        receive: { message: [paid, "cancel"], until: "e::v::deadline", as: pay }
+    - o: { output: { a: v::a, e::b: v.b }, export: v::a, sleep: e::v::ms }

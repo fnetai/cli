@@ -42,6 +42,11 @@ const command = {
         type: 'boolean',
         default: false,
         describe: 'Generate BPMN diagram'
+      })
+      .option('emit-ir', {
+        type: 'boolean',
+        default: false,
+        describe: 'Write serialisable flow IR to .workspace/flow.ir.json'
       });
   },
   handler: async (argv) => {

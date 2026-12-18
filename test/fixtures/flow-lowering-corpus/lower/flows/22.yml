@@ -1,0 +1,9 @@
+main:
+  steps:
+    - h:
+        http:
+          url: e::"https://x.test/" + v::id
+          method: POST
+          headers: { Content-Type: application/json, e::X-Id: v.id }
+          body: { a: v::a, "": 1 }
+          timeout: 5000

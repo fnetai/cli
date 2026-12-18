@@ -1,0 +1,429 @@
+{
+  "version": 1,
+  "project": {
+    "name": "ir-fixture-errors-async-and-io",
+    "bundleName": "IR_FIXTURE_ERRORS_ASYNC_AND_IO",
+    "runtime": "bun"
+  },
+  "flows": [
+    "/main"
+  ],
+  "libs": [
+    {
+      "kind": "atom",
+      "name": "use:e::Number",
+      "protocol": "use:"
+    }
+  ],
+  "nodes": {
+    "/main": {
+      "kind": "workflow",
+      "name": "main",
+      "indexKey": "/main",
+      "pathKey": "0",
+      "codeKey": "B_0_workflow",
+      "typeId": "24702840-2036-e310-8801-cf0facffc11b",
+      "params": [
+        {
+          "key": "url",
+          "hasDefault": true,
+          "default": "https://example.com/api",
+          "type": "string"
+        },
+        {
+          "key": "deadline",
+          "hasDefault": false
+        }
+      ],
+      "entryStep": "/main/guarded-explicit",
+      "children": [
+        "/main/guarded-explicit",
+        "/main/guarded-onerror",
+        "/main/guarded-onerror-next",
+        "/main/retry-fetch",
+        "/main/cron-job",
+        "/main/wait-msg",
+        "/main/ask-human",
+        "/main/raise-str",
+        "/main/done"
+      ]
+    },
+    "/main/guarded-explicit": {
+      "kind": "tryexcept",
+      "name": "guarded-explicit",
+      "indexKey": "/main/guarded-explicit",
+      "pathKey": "0.0",
+      "codeKey": "B_0_0_tryexcept",
+      "typeId": "1130415c-cef7-472e-8a27-e06b0a9d250b",
+      "next": null,
+      "children": [
+        "/main/guarded-explicit/try",
+        "/main/guarded-explicit/except"
+      ],
+      "payload": {
+        "tryNode": "/main/guarded-explicit/try",
+        "exceptNode": "/main/guarded-explicit/except",
+        "catchAs": "err"
+      }
+    },
+    "/main/guarded-explicit/try": {
+      "kind": "raise",
+      "name": "try",
+      "indexKey": "/main/guarded-explicit/try",
+      "pathKey": "0.0.0",
+      "codeKey": "B_0_0_0_raise",
+      "typeId": "e71b04d1-38c8-90d4-1c72-3a38c5d0f391",
+      "next": null,
+      "children": [],
+      "payload": {
+        "value": {
+          "message": "Boom",
+          "code": "E_BOOM",
+          "status": 500
+        },
+        "writtenAsMap": true
+      }
+    },
+    "/main/guarded-explicit/except": {
+      "kind": "assign",
+      "name": "except",
+      "indexKey": "/main/guarded-explicit/except",
+      "pathKey": "0.0.1",
+      "codeKey": "B_0_0_1_assign",
+      "typeId": "573a2022-f595-78fa-3b70-50db7f2cce3e",
+      "next": "/main/guarded-onerror",
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "caught",
+            "value": {
+              "$expr": "e",
+              "source": "v::err.message"
+            }
+          }
+        ]
+      }
+    },
+    "/main/guarded-onerror": {
+      "kind": "tryexcept",
+      "name": "guarded-onerror",
+      "indexKey": "/main/guarded-onerror",
+      "pathKey": "0.1",
+      "codeKey": "B_0_1_tryexcept",
+      "typeId": "887794d5-0709-ebfc-9cf8-1954f7582d9a",
+      "sugar": "onerror",
+      "next": null,
+      "children": [
+        "/main/guarded-onerror/try",
+        "/main/guarded-onerror/except"
+      ],
+      "payload": {
+        "tryNode": "/main/guarded-onerror/try",
+        "exceptNode": "/main/guarded-onerror/except",
+        "catchAs": "error"
+      }
+    },
+    "/main/guarded-onerror/try": {
+      "kind": "call",
+      "name": "try",
+      "indexKey": "/main/guarded-onerror/try",
+      "pathKey": "0.1.0",
+      "codeKey": "B_0_1_0_call",
+      "typeId": "8e42917e-65a2-7f2e-1005-302c803c3970",
+      "next": "/main/guarded-onerror-next",
+      "children": [],
+      "payload": {
+        "callKind": "function",
+        "lib": null,
+        "call": {
+          "$expr": "e",
+          "source": "Number"
+        },
+        "args": "42",
+        "asks": false
+      }
+    },
+    "/main/guarded-onerror/except": {
+      "kind": "assign",
+      "name": "except",
+      "indexKey": "/main/guarded-onerror/except",
+      "pathKey": "0.1.1",
+      "codeKey": "B_0_1_1_assign",
+      "typeId": "6becb8c8-20e6-9eeb-8439-dad1d6d1578c",
+      "next": "/main/guarded-onerror-next",
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "fallback",
+            "value": true
+          }
+        ]
+      }
+    },
+    "/main/guarded-onerror-next": {
+      "kind": "tryexcept",
+      "name": "guarded-onerror-next",
+      "indexKey": "/main/guarded-onerror-next",
+      "pathKey": "0.2",
+      "codeKey": "B_0_2_tryexcept",
+      "typeId": "b00d6574-6fa5-5fe7-5e37-1975b7906e51",
+      "sugar": "onerror",
+      "next": null,
+      "children": [
+        "/main/guarded-onerror-next/try",
+        "/main/guarded-onerror-next/except"
+      ],
+      "payload": {
+        "tryNode": "/main/guarded-onerror-next/try",
+        "exceptNode": "/main/guarded-onerror-next/except",
+        "catchAs": "error"
+      }
+    },
+    "/main/guarded-onerror-next/try": {
+      "kind": "call",
+      "name": "try",
+      "indexKey": "/main/guarded-onerror-next/try",
+      "pathKey": "0.2.0",
+      "codeKey": "B_0_2_0_call",
+      "typeId": "f8796d8d-4472-3c44-2c25-eae946935977",
+      "next": "/main/retry-fetch",
+      "children": [],
+      "payload": {
+        "callKind": "function",
+        "lib": null,
+        "call": {
+          "$expr": "e",
+          "source": "Number"
+        },
+        "args": "7",
+        "asks": false
+      }
+    },
+    "/main/guarded-onerror-next/except": {
+      "kind": "next",
+      "name": "except",
+      "indexKey": "/main/guarded-onerror-next/except",
+      "pathKey": "0.2.1",
+      "codeKey": "B_0_2_1_next",
+      "typeId": "77723cc4-0fdc-b0d4-3a5d-4d24cefb6c00",
+      "next": "/main/raise-str",
+      "children": [],
+      "payload": {
+        "target": "raise-str"
+      }
+    },
+    "/main/retry-fetch": {
+      "kind": "retry",
+      "name": "retry-fetch",
+      "indexKey": "/main/retry-fetch",
+      "pathKey": "0.3",
+      "codeKey": "B_0_3_retry",
+      "typeId": "6aea699b-969a-992e-b780-9d0d18e705f8",
+      "next": "/main/cron-job",
+      "children": [
+        "/main/retry-fetch/retry-fetch_retryable"
+      ],
+      "payload": {
+        "attempts": 3,
+        "delay": 250,
+        "maxDelay": 2000,
+        "backoff": "linear",
+        "onRetry": {
+          "$expr": "e",
+          "source": "console.log('retry')"
+        }
+      }
+    },
+    "/main/retry-fetch/retry-fetch_retryable": {
+      "kind": "http",
+      "name": "retry-fetch_retryable",
+      "indexKey": "/main/retry-fetch/retry-fetch_retryable",
+      "pathKey": "0.3.0",
+      "codeKey": "B_0_3_0_http",
+      "typeId": "6afc2312-3840-44a0-ce10-b8fbc0979b06",
+      "next": "/main/cron-job",
+      "children": [],
+      "payload": {
+        "method": "POST",
+        "url": {
+          "$expr": "v",
+          "path": "url"
+        },
+        "headers": {
+          "x-req": {
+            "$expr": "e",
+            "source": "'id-' + v::caught"
+          }
+        },
+        "body": {
+          "caught": {
+            "$expr": "v",
+            "path": "caught"
+          }
+        },
+        "params": {
+          "verbose": true
+        },
+        "timeout": 5000
+      },
+      "common": {
+        "result": [
+          {
+            "key": "resp",
+            "value": {
+              "$expr": "e",
+              "source": "result"
+            }
+          }
+        ]
+      }
+    },
+    "/main/cron-job": {
+      "kind": "schedule",
+      "name": "cron-job",
+      "indexKey": "/main/cron-job",
+      "pathKey": "0.4",
+      "codeKey": "B_0_4_schedule",
+      "typeId": "af0c34d4-c4d6-49d2-99cd-b1dcdde0aa60",
+      "next": "/main/wait-msg",
+      "children": [
+        "/main/cron-job/cron-job_scheduled"
+      ],
+      "payload": {
+        "cron": "*/15 * * * *",
+        "timezone": "UTC",
+        "enabled": true
+      },
+      "common": {
+        "assign": [
+          {
+            "key": "ticked",
+            "value": true
+          }
+        ]
+      }
+    },
+    "/main/cron-job/cron-job_scheduled": {
+      "kind": "assign",
+      "name": "cron-job_scheduled",
+      "indexKey": "/main/cron-job/cron-job_scheduled",
+      "pathKey": "0.4.0",
+      "codeKey": "B_0_4_0_assign",
+      "typeId": "33ee86e2-e361-e206-0c36-c7602644d86f",
+      "next": "/main/wait-msg",
+      "children": [],
+      "payload": {},
+      "common": {
+        "assign": [
+          {
+            "key": "ticked",
+            "value": true
+          }
+        ]
+      }
+    },
+    "/main/wait-msg": {
+      "kind": "receive",
+      "name": "wait-msg",
+      "indexKey": "/main/wait-msg",
+      "pathKey": "0.5",
+      "codeKey": "B_0_5_receive",
+      "typeId": "620dbc19-b838-c822-a9ae-77e97e79276f",
+      "next": "/main/ask-human",
+      "children": [],
+      "payload": {
+        "for": [
+          "paid",
+          "expired"
+        ],
+        "until": {
+          "$expr": "v",
+          "path": "deadline"
+        },
+        "tell": {
+          "status": "waiting"
+        },
+        "as": "payment"
+      }
+    },
+    "/main/ask-human": {
+      "kind": "receive",
+      "name": "ask-human",
+      "indexKey": "/main/ask-human",
+      "pathKey": "0.6",
+      "codeKey": "B_0_6_receive",
+      "typeId": "5c36d0a9-bf0f-2407-0e4d-293805830677",
+      "next": "/main/raise-str",
+      "children": [],
+      "payload": {
+        "ask": {
+          "of": "reviewer",
+          "say": {
+            "$expr": "e",
+            "source": "'Approve ' + v::caught + '?'"
+          },
+          "answers": [
+            {
+              "name": "approve",
+              "label": "Approve"
+            },
+            {
+              "name": "reject",
+              "label": "Reject"
+            }
+          ]
+        },
+        "as": "decision"
+      }
+    },
+    "/main/raise-str": {
+      "kind": "raise",
+      "name": "raise-str",
+      "indexKey": "/main/raise-str",
+      "pathKey": "0.7",
+      "codeKey": "B_0_7_raise",
+      "typeId": "48935ba6-1cbc-9962-c77b-e47b276c67ec",
+      "next": null,
+      "children": [],
+      "payload": {
+        "value": {
+          "$expr": "e",
+          "source": "'fatal: ' + v::caught"
+        },
+        "writtenAsMap": false
+      }
+    },
+    "/main/done": {
+      "kind": "return",
+      "name": "done",
+      "indexKey": "/main/done",
+      "pathKey": "0.8",
+      "codeKey": "B_0_8_return",
+      "typeId": "9d3ae399-1f9e-35fc-11a3-40060f502ca5",
+      "hasReturn": true,
+      "next": null,
+      "children": [],
+      "payload": {},
+      "common": {
+        "return": {
+          "resp": {
+            "$expr": "v",
+            "path": "resp"
+          },
+          "payment": {
+            "$expr": "v",
+            "path": "payment"
+          },
+          "decision": {
+            "$expr": "v",
+            "path": "decision"
+          }
+        }
+      }
+    }
+  }
+}

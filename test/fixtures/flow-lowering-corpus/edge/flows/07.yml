@@ -1,0 +1,5 @@
+main:
+  steps:
+    - a:
+        assign:
+          - o: { e::when: !!timestamp 2020-01-02, list: [ !!timestamp 2021-01-01T00:00:00Z ] }

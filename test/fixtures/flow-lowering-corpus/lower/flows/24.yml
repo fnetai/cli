@@ -1,0 +1,12 @@
+main:
+  steps:
+    - loop:
+        for: { in: "e::v::items.filter(i => i.ok)", as: item }
+        steps:
+          - s: { assign: [ { last: for::item } ], print: e::`item ${for::item.name}` }
+    - sw:
+        switch:
+          - condition: e::v::last?.ok === true && "v::x" !== 'for::y'
+            return: yes
+          - default: true
+            return: no

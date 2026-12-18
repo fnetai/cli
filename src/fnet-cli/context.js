@@ -60,7 +60,8 @@ export async function createContext(argv, { build = false } = {}) {
       project,
       tags,
       dev: argv.dev,
-      bpmn: argv.bpmn === true
+      bpmn: argv.bpmn === true,
+      emitIr: argv.emitIr === true || argv['emit-ir'] === true
     };
   } catch (error) {
     // A build has nothing to build: the reason the project did not load is its error.

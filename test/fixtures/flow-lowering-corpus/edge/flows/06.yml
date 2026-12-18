@@ -1,0 +1,5 @@
+main:
+  steps:
+    - a:
+        assign:
+          - d: !!timestamp 2020-13-45

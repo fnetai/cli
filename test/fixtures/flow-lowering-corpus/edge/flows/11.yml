@@ -1,0 +1,5 @@
+main:
+  steps:
+    - c:
+        call: helper
+        args: { e::x: v.x, y: 1, e::z: v.z }

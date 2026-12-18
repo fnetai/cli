@@ -1,0 +1,5 @@
+main:
+  steps:
+    - a:
+        assign:
+          - ok: e::/v::x+/.test(v::name) && /a\/v::y/.test("q")

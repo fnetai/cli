@@ -1,0 +1,8 @@
+main:
+  steps:
+    - a:
+        assign:
+          - obj:
+              e::first: v.x + 1
+              b: 2
+              c: v::y

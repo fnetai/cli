@@ -1,0 +1,15 @@
+name: edge-ref
+features:
+  runtime:
+    type: bun
+t::e01::flows: g::file://./flows/01.yml
+t::e02::flows: g::file://./flows/02.yml
+t::e03::flows: g::file://./flows/03.yml
+t::e04::flows: g::file://./flows/04.yml
+t::e05::flows: g::file://./flows/05.yml
+t::e06::flows: g::file://./flows/06.yml
+t::e07::flows: g::file://./flows/07.yml
+t::e08::flows: g::file://./flows/08.yml
+t::e09::flows: g::file://./flows/09.yml
+t::e10::flows: g::file://./flows/10.yml
+t::e11::flows: g::file://./flows/11.yml

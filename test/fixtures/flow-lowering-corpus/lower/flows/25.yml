@@ -1,0 +1,5 @@
+main:
+  steps:
+    - r:
+        raise: { name: E, code: e::v::code, message: "fail v::why" }
+        print: v::why

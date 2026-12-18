@@ -1,0 +1,309 @@
+{
+  "l01": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l02": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l03": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l04": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l05": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l06": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l07": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l08": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l09": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l10": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l11": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l12": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l13": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l14": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l15": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l16": {
+    "status": 0,
+    "intentionalFix": true,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l17": {
+    "status": 0,
+    "intentionalFix": true,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l18": {
+    "status": 0,
+    "intentionalFix": true,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l19": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "l20": {
+    "status": 1,
+    "intentionalFix": false,
+    "files": []
+  },
+  "l21": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_call.js",
+      "B_1_0_return.js"
+    ]
+  },
+  "l22": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_http.js"
+    ]
+  },
+  "l23": {
+    "status": 1,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_http.js"
+    ]
+  },
+  "l24": {
+    "status": 1,
+    "intentionalFix": false,
+    "files": []
+  },
+  "l25": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_raise.js"
+    ]
+  },
+  "l26": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_0_call.js",
+      "B_0_0_retry.js",
+      "B_1_0_return.js"
+    ]
+  },
+  "l27": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_0_assign.js",
+      "B_0_0_schedule.js"
+    ]
+  },
+  "l28": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_call.js",
+      "B_0_1_pipeline.js"
+    ]
+  },
+  "l29": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_receive.js",
+      "B_0_1_output.js"
+    ]
+  },
+  "l30": {
+    "status": 1,
+    "intentionalFix": false,
+    "files": []
+  },
+  "keyorder": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_return.js"
+    ],
+    "hasCliIndex": false
+  },
+  "completer": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_return.js",
+      "B_1_0_return.js",
+      "B_2_0_return.js",
+      "B_3_0_return.js",
+      "B_4_0_return.js"
+    ],
+    "hasCliIndex": true
+  },
+  "e01": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e02": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_1_0_assign.js"
+    ]
+  },
+  "e03": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_1_0_assign.js"
+    ]
+  },
+  "e04": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e05": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e06": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e07": {
+    "status": 1,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e08": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e09": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e10": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_assign.js"
+    ]
+  },
+  "e11": {
+    "status": 0,
+    "intentionalFix": false,
+    "files": [
+      "B_0_0_call.js"
+    ]
+  }
+}

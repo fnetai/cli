@@ -1,0 +1,6 @@
+main:
+  steps:
+    - a:
+        assign:
+          - u: e::"héllo ✓ 😀 é" + v::name + 'it\'s' + "q\"uote" + "back\\slash"
+          - u2: "plain ünicode \"quoted\" back\\slash ✓"

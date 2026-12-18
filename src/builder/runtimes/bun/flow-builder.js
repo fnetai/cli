@@ -12,7 +12,7 @@ import createApp from "../../api/create-app/index.js";
 import createPackageJson from "../../api/create-package-json/index.js";
 import createCli from "../../api/create-cli/index.js";
 import createPlay from "../../api/create-play/index.js";
-import { createSecrets } from "../../common/secrets.js";
+import { createSecrets, checkSecretReads, checkPlaySecrets } from "../../common/secrets.js";
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
 import createRollup from "../../api/create-rollup/index.js";
@@ -29,16 +29,26 @@ import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import deployTo, { assertTargetsCanRun } from '../../deploy/deploy-to/index.js';
 import fnetParseNodeUrl from '@fnet/parse-node-url';
 import fnetParseImports from '@fnet/parse-imports-js';
-import { warn, warnExtraKeys, closestName } from '../../common/report.js';
-import { parseFlowExpression } from '../../expression/index.js';
-import restoreExpression from '../../expression/restore.js';
+import { warn, closestName } from '../../common/report.js';
 import chalk from '../../../utils/color.js';
 import fnetListFiles from '@fnet/list-files';
 import { renderTemplate } from '../../common/render-template.js';
 import which from '../../common/which.js';
 import fnetParseNpmPath from '@fnet/parse-npm-path';
 import os from 'node:os';
-import FlowFrontend, { EMPTY_FUNCTION } from '../../flow-frontend/index.js';
+import initFeatures from '../../api/init-features/index.js';
+import FlowFrontend from '../../flow-frontend/index.js';
+import {
+  EMPTY_FUNCTION,
+  checkJsSrcConflict,
+  initEntryFiles,
+  assignJsTriggerEntries,
+  initA2aRuntime,
+  initHost,
+  checkToolSchemas,
+  checkResourceRuntime,
+} from './js-frontend-hooks.js';
+import { lowerTreeToBun } from './lower-ir.js';
 
 // Whether a file still holds that empty function. Earlier releases named its argument `args`,
 // and a file they wrote is the same thing.
@@ -95,6 +105,7 @@ class Builder {
 
   #context;
   #frontend;
+  #ir;
   #atom;
   #njEnv;
   #packageDependencies;
@@ -124,13 +135,7 @@ class Builder {
       context: this.#context,
     };
 
-    this.#frontend = new FlowFrontend(this.#context, {
-      blockBuilderContext: {
-        resolveTypeCommon: this.resolveTypeCommon.bind(this),
-        transformExpression: this.transformExpression.bind(this),
-        transformValue: this.transformValue.bind(this),
-      },
-    });
+    this.#frontend = new FlowFrontend(this.#context);
   }
 
   async init() {
@@ -153,9 +158,25 @@ class Builder {
       apiContext: this.#apiContext,
       buildMode: this.#buildMode,
       protocol: this.#protocol,
+      srcFileConflict: checkJsSrcConflict,
+      onBeforeTriggers: initEntryFiles,
+      onAfterTriggers: ({ root, features }) => {
+        assignJsTriggerEntries({ root, features });
+        initA2aRuntime({ features, runtime: project.runtime.type });
+      },
+      validateSecrets: false,
     });
     this.#atom = compiled.atom;
     const root = compiled.root;
+    const features = this.#atom.doc.features;
+
+    // JS/Bun backend bundler/dev-dep feature resolution, secrets validation, Atom host eligibility, and MCP SDK v1/v2 validation.
+    await initFeatures(this.#apiContext);
+    checkSecretReads({ flows: compiled.flowsAsWritten, names: features.secret_names });
+    checkPlaySecrets({ lists: compiled.playLists, names: features.secret_names });
+    initHost({ root, features, apiContext: this.#apiContext });
+    checkToolSchemas({ features });
+    checkResourceRuntime({ features, runtime: project.runtime.type });
 
     if (project.runtime.type === 'bun')
       await initDependenciesBun(this.#apiContext);
@@ -164,7 +185,9 @@ class Builder {
 
     await this.initAtomLibsAndDeps({ libs: root.context.libs, packageDependencies: this.#packageDependencies });
 
-    await this.resolveNodeTree({ root });
+    await this.#frontend.resolve();
+    this.#ir = this.#frontend.buildIR({ runtime: project.runtime.type });
+    lowerTreeToBun(root);
 
     this.#root = root;
   }
@@ -415,69 +438,6 @@ class Builder {
     else if (parsedUrl.protocol === 'ac:') {
       throw new Error(`'${url}' names a library kept in the earlier Atom (ac:), which the Flownet CLI no longer reads (since 1.36.0). Call a file of src/, or a package (npm:<name>).`);
     }
-  }
-
-  async resolveNodeTree({ root }) {
-    for await (const node of root.childs) {
-      await this.resolveTypeWorkflow({ node });
-    }
-  }
-
-  async resolveTypeWorkflow({ node }) {
-    node.context.transform = node.context.transform || structuredClone(node.definition);
-    const transform = node.context.transform;
-    // console.log('params', transform.params);
-    for (let i = 0; i < transform.params?.length; i++) {
-      const param = transform.params[i];
-      // console.log('param', param);
-      if (typeof param === 'string') transform.params[i] = { key: param, hasDefault: false };
-      else {
-
-        if (Object.keys(param).length === 0) {
-          transform.params.splice(i, 1);
-          i--;
-          continue;
-        }
-
-        warnExtraKeys({ item: param, what: 'a params item', where: `flow '${node.name}'`, advice: 'Write one param per item.' });
-
-        const paramKey = Object.keys(param)[0];
-        transform.params[i] = { key: paramKey, hasDefault: true, default: param[paramKey], type: typeof param[paramKey] };
-      }
-    }
-
-    node.context.next = node.childs[0];
-
-    for await (const child of node.childs) {
-      await this.resolveType({ node: child })
-    }
-  }
-
-  async resolveType({ node }) {
-
-    const api = { ...this.#frontend.blockBuilderContext, node };
-
-    if (typeof node.resolve === 'function') await node.resolve(api);
-
-    for await (const child of node.childs) {
-      await this.resolveType({ node: child })
-    }
-  }
-
-  async resolveTypeCommon({ node }) {
-    const transform = node.context.transform;
-
-    if (transform.hasOwnProperty('page'))
-      transform.page = await this.transformExpression(transform.page);
-
-    if (transform.hasOwnProperty('print'))
-      transform.print = await this.transformExpression(transform.print);
-
-    if (transform.hasOwnProperty('sleep'))
-      transform.sleep = await this.transformExpression(transform.sleep);
-
-    if (transform.hasOwnProperty('assert'))
-      transform.assert = await this.transformExpression(transform.assert);
   }
 
   // CREATE
@@ -741,102 +701,6 @@ class Builder {
     node.context.filePath = stepFilePath;
   }
 
-  async transformExpression(value) {
-    try {
-      let temp = await this.transformValue(value);
-      // if(temp===value) return value;
-      temp = JSON.stringify(temp);
-      temp = this.replaceSpecialPattern(temp);
-      return temp;
-    } catch (error) {
-      console.error('❌ transformExpression error:', error.message);
-      console.error('   Input value:', value);
-      console.error('   Stack:', error.stack);
-      throw error;
-    }
-  }
-
-  async transformValue(value) {
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        value[i] = await this.transformValue(value[i]);
-      }
-    }
-    else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      const keys = Object.keys(value);
-      for (let i = 0; i < keys.length; i++) {
-        const key = keys[i];
-        const exp = parseFlowExpression({ expression: key });
-        if (exp) {
-          if (exp.processor === 'e') {
-            // Multiline normalization is now handled by @fnet/exp (default: true)
-            // Just use the value as-is
-            const transformedValue = typeof value[key] === 'string'
-              ? value[key]
-              : value[key];
-            value[exp.statement] = `$::${transformedValue}::`;
-            delete value[key];
-          }
-          else value[key] = await this.transformValue(value[key]);
-        }
-        else {
-          value[key] = await this.transformValue(value[key]);
-        }
-      }
-    }
-    else if (typeof value === 'string') {
-      // Use flow-specific parser with transform support
-      const expResult = parseFlowExpression({
-        expression: value,
-        transform: {
-          v: 'v.{stmt}',
-          for: 'c.for.{stmt}',
-          // In parentheses: m::double(21) calls whichever of the two is there. Without them the
-          // call bound to the second one only, and `await` or `typeof` to the first one only.
-          m: '(c.module?.{stmt}||flow.module?.{stmt})',
-          f: 'c.form.{stmt}'
-        }
-      });
-
-      if (expResult) {
-        const { processor, transformed } = expResult;
-
-        switch (processor) {
-          // @fnet/yaml reserved processors
-          // s:: reserved for yaml setter
-          // g:: reserved for yaml getter
-          // r:: reserved for yaml replacer
-          // b:: reserved for yaml builder/blocks
-          case 'v':
-          case 'for':
-          case 'm':
-          case 'f':
-          case 'e':
-            // For e:: processor, use transformed value (nested processors already transformed)
-            value = `$::${transformed || expResult.statement}::`;
-            break;
-        }
-      }
-    }
-
-    return value;
-  }
-
-  replaceSpecialPattern(text) {
-    // Ensure text is a string
-    if (typeof text !== 'string') {
-      console.error('❌ replaceSpecialPattern received non-string:', typeof text, text);
-      return text;
-    }
-    const pattern1 = /"\$::(.*?)::"/g;
-    // The text inside a marker is still JSON-escaped: give the code the expression as it was written
-    let temp = text.replace(pattern1, (match, inner) => restoreExpression(inner));
-    // remove new lines
-    // temp = temp.replace(/(\r\n|\n|\r)/g, "");
-    return temp;
-  }
-
-
   async createProjectYaml() {
 
     const fileBase = getProjectFileName('fnet');
@@ -954,8 +818,20 @@ class Builder {
 
   }
 
+  #writeFlowIr() {
+    if (!this.#context.emitIr) return;
+    fs.mkdirSync(this.#context.projectDir, { recursive: true });
+    const irFile = path.resolve(this.#context.projectDir, 'flow.ir.json');
+    fs.writeFileSync(irFile, JSON.stringify(this.#ir, null, 2) + '\n', 'utf8');
+    const baseDir = this.#context.project?.projectDir || this.#context.projectDir;
+    console.log(`Flow IR written to ${path.relative(baseDir, irFile) || irFile}`);
+  }
+
   async build() {
-    if (this.#bpmnMode && !this.#fileMode) return await this.createNetwork();
+    if (this.#bpmnMode && !this.#fileMode) {
+      this.#writeFlowIr();
+      return await this.createNetwork();
+    }
 
     try {
       const network = this.#bpmnMode ? await this.#frontend.generateBpmn() : undefined;
@@ -1056,6 +932,8 @@ class Builder {
         });
 
         await createDts(this.#apiContext);
+
+        this.#writeFlowIr();
 
         if (this.#buildMode) {
 

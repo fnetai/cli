@@ -1,0 +1,13 @@
+main:
+  steps:
+    - a:
+        assign:
+          - deep:
+              list:
+                - e::k: v.k
+                  z: 1
+                - [ { e::n: v.n }, "v::p", "e::v::q * 2" ]
+              inner:
+                e::x: v.x
+                more:
+                  e::y: "`t ${v.y}`"

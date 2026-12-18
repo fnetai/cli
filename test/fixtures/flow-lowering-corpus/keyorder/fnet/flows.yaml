@@ -1,0 +1,9 @@
+main:
+  params:
+    - n: 1
+  steps:
+    - r:
+        return:
+          e::total: v.n + 1
+          name: cafe
+          items: [ { e::id: v.n, label: x } ]

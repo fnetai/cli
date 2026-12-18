@@ -1,0 +1,9 @@
+main:
+  steps:
+    - a:
+        assign:
+          - m: |
+              e::(function(){
+                const x = v::a;
+                return x + "line\ttab";
+              })()

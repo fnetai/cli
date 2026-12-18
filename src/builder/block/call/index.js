@@ -80,7 +80,7 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
         if (ms === null) {
           throw new Error(`Step ${where} calls ${called} with invalid timeout (${JSON.stringify(rawTimeout)}). Expected a positive ms number or duration string such as "30s", "500ms", or "2m".`);
         }
-        transform.timeout = String(ms);
+        transform.timeout = ms;
       }
     }
 
@@ -91,7 +91,7 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
       if (isComputed) {
         transform.maxBytes = await transformExpression(transform.maxBytes);
       } else if (typeof rawMaxBytes === 'number' && Number.isSafeInteger(rawMaxBytes) && rawMaxBytes > 0) {
-        transform.maxBytes = String(rawMaxBytes);
+        transform.maxBytes = rawMaxBytes;
       } else {
         throw new Error(`Step ${where} calls ${called} with invalid maxBytes (${JSON.stringify(rawMaxBytes)}). Expected a positive integer.`);
       }
@@ -153,7 +153,7 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
     if (Reflect.has(transform, 'from') || Reflect.has(transform, 'import')) {
       if (transform.call.startsWith('use:e::')) {
         const substr = transform.call.substring(7);
-        transform.libExp = await transformExpression(`e::LIBRARY.${substr}`);
+        transform.libExp = await transformExpression(`e::${substr}`);
         // The member that is read first (use:e::format.bind(...) reads format): the step looks
         // for it where the package has it, its default or its named exports.
         transform.libMember = /^[\p{ID_Start}_$][\p{ID_Continue}$]*/u.exec(substr)?.[0];

@@ -1,0 +1,7 @@
+main:
+  steps:
+    - a:
+        assign:
+          - s1: m::fmt("$$")
+          - s2: v::items["$&"]
+          - s3: e::v::price + "$$"
