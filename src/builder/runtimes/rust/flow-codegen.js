@@ -1,3 +1,4 @@
+import { isExprIR } from '../../flow-frontend/expr-ir.js';
 import { emitRustExpr, emitRustKeyExpr, substituteRustMarkers } from './lower-ir.js';
 import { toRustStringLiteral } from './api/init-features.js';
 
@@ -667,11 +668,35 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
         if (!targetMod) {
           throw new Error(`Step ${node.indexKey} calls unknown subworkflow '${targetFlowName}'.`);
         }
-        const argsExpr = p.args !== undefined
-          ? `(${emitRustExpr(p.args, opts)}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))`
-          : 'serde_json::Value::Object(serde_json::Map::new())';
-        lines.push(`let __call_args = ${argsExpr};`);
-        lines.push(`let __step_result = super::${targetMod}::run_subflow(__call_args, ctx).await?;`);
+        // Preserve explicitly-passed undefined keys (`args: { a: v::missing }`) so the callee's
+        // default param does NOT apply (matching Bun's `Reflect.has(params, key)` without any sentinel).
+        const argEntries =
+          p.args && isExprIR(p.args) && p.args.$expr === 'object'
+            ? p.args.entries
+            : p.args && typeof p.args === 'object' && !Array.isArray(p.args) && !isExprIR(p.args)
+              ? Object.entries(p.args)
+              : null;
+        if (argEntries) {
+          lines.push(`let (__call_args, __explicit_undef) = {`);
+          lines.push(`    let mut __m = serde_json::Map::new();`);
+          lines.push(`    let mut __u: Vec<String> = Vec::new();`);
+          for (const [k, v] of argEntries) {
+            const kLit = toRustStringLiteral(String(k));
+            lines.push(`    match ${emitRustExpr(v, opts)} {`);
+            lines.push(`        Some(__v) => { __m.insert(${kLit}.to_string(), __v); }`);
+            lines.push(`        None => { __u.push(${kLit}.to_string()); }`);
+            lines.push(`    }`);
+          }
+          lines.push(`    (serde_json::Value::Object(__m), __u)`);
+          lines.push(`};`);
+          lines.push(`let __step_result = super::${targetMod}::run_subflow_with_undef(__call_args, __explicit_undef, ctx).await?;`);
+        } else {
+          const argsExpr = p.args !== undefined
+            ? `(${emitRustExpr(p.args, opts)}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))`
+            : 'serde_json::Value::Object(serde_json::Map::new())';
+          lines.push(`let __call_args = ${argsExpr};`);
+          lines.push(`let __step_result = super::${targetMod}::run_subflow(__call_args, ctx).await?;`);
+        }
         lines.push(`let __null_res = serde_json::Value::Null;`);
         lines.push(`let result = __step_result.as_ref().unwrap_or(&__null_res);`);
         lines.push(...emitModifiersAfter(node, opts, { hasResult: true }));
@@ -688,23 +713,16 @@ function emitStepBody(ir, flowNodes, node, flowNameToMod, { printSteps = false, 
           }
           if (Array.isArray(p.args)) {
             if (p.args.length === 0) {
-              lines.push(`let __step_result = ${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?;`);
-            } else if (p.args.length === 1) {
-              const a0 = emitRustExpr(p.args[0], opts);
-              lines.push(`let __ma0 = (${a0}).unwrap_or(serde_json::Value::Null);`);
-              lines.push(`let __step_result = ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await?;`);
+              lines.push(`let __step_result = ${fnIdent}(flow, ctx, Vec::new()).await?;`);
             } else {
               const argExprs = p.args.map((a) => `(${emitRustExpr(a, opts)}).unwrap_or(serde_json::Value::Null)`);
-              lines.push(`let __margs = vec![${argExprs.join(', ')}];`);
-              lines.push(`let __min = __margs.first().cloned().unwrap_or(serde_json::Value::Null);`);
-              lines.push(`let __step_result = ${fnIdent}(flow, ctx, serde_json::Value::Array(__margs), __min).await?;`);
+              lines.push(`let __step_result = ${fnIdent}(flow, ctx, vec![${argExprs.join(', ')}]).await?;`);
             }
           } else if (p.args !== undefined) {
             const argExpr = emitRustExpr(p.args, opts);
-            lines.push(`let __ma0 = (${argExpr}).unwrap_or(serde_json::Value::Null);`);
-            lines.push(`let __step_result = ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await?;`);
+            lines.push(`let __step_result = ${fnIdent}(flow, ctx, vec![(${argExpr}).unwrap_or(serde_json::Value::Null)]).await?;`);
           } else {
-            lines.push(`let __step_result = ${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?;`);
+            lines.push(`let __step_result = ${fnIdent}(flow, ctx, Vec::new()).await?;`);
           }
         } else {
           // `call: use:e::<rust_fn>` (#349 M7 & N1: WrapValue unwraps Result::Err and Option::None)
@@ -759,10 +777,32 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
       bodyBuf.push(`    ${l}`);
     }
     bodyBuf.push('}');
-    bodyBuf.push(`fn ${fnIdent}<'a>(flow: &'a FlowState, ctx: &'a FlowContext, args: Value, input: Value) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {`);
+    bodyBuf.push(`fn ${fnIdent}<'a>(flow: &'a FlowState, ctx: &'a FlowContext, raw_args: Vec<Value>) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {`);
     bodyBuf.push('    Box::pin(async move {');
+    bodyBuf.push('        let sub_ctx = ctx.enter_subflow()?;');
     bodyBuf.push('        let mut mflow = flow.clone();');
-    bodyBuf.push(`        let __res = match crate::core::flow_engine::CatchUnwindFuture(${bodyFn}(&mut mflow, ctx, input, args)).await {`);
+    bodyBuf.push('        let (args, input) = match raw_args.len() {');
+    bodyBuf.push('            0 => (Value::Array(Vec::new()), Value::Null),');
+    bodyBuf.push('            1 => { let a0 = raw_args.into_iter().next().unwrap(); (a0.clone(), a0) }');
+    bodyBuf.push('            _ => { let first = raw_args.first().cloned().unwrap_or(Value::Null); (Value::Array(raw_args), first) }');
+    bodyBuf.push('        };');
+    bodyBuf.push('        if sub_ctx.depth > 0 && sub_ctx.depth % 64 == 0 {');
+    bodyBuf.push('            let spawned = tokio::spawn(async move {');
+    bodyBuf.push(`                let __res = match crate::core::flow_engine::CatchUnwindFuture(${bodyFn}(&mut mflow, &sub_ctx, input, args)).await {`);
+    bodyBuf.push('                    Ok(__r) => __r?,');
+    bodyBuf.push('                    Err(__payload) => return Err(crate::core::flow_engine::panic_payload_to_error(__payload)),');
+    bodyBuf.push('                };');
+    bodyBuf.push('                match __res {');
+    bodyBuf.push('                    StepOutcome::Return(v) => Ok(v),');
+    bodyBuf.push('                    _ => Ok(None),');
+    bodyBuf.push('                }');
+    bodyBuf.push('            });');
+    bodyBuf.push('            return match spawned.await {');
+    bodyBuf.push('                Ok(res) => res,');
+    bodyBuf.push('                Err(e) => Err(FlowStepError::new(format!("Module panicked: {e}")).with_name("Panic")),');
+    bodyBuf.push('            };');
+    bodyBuf.push('        }');
+    bodyBuf.push(`        let __res = match crate::core::flow_engine::CatchUnwindFuture(${bodyFn}(&mut mflow, &sub_ctx, input, args)).await {`);
     bodyBuf.push('            Ok(__r) => __r?,');
     bodyBuf.push('            Err(__payload) => return Err(crate::core::flow_engine::panic_payload_to_error(__payload)),');
     bodyBuf.push('        };');
@@ -812,20 +852,24 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
   // Subflow entry point: returns `Some({ "type": "return", "value"?: val })` on `return:` or `None` when no return (#349 H3 & N1).
   // Every 64 recursion frames, hop onto a fresh Tokio task so `Future::poll` stack depth stays O(1) even in debug builds with CatchUnwindFuture (#349 M6 & N3).
   bodyBuf.push("pub fn run_subflow<'a>(input: Value, ctx: &'a FlowContext) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {");
+  bodyBuf.push('    run_subflow_with_undef(input, Vec::new(), ctx)');
+  bodyBuf.push('}');
+  bodyBuf.push('');
+  bodyBuf.push("pub fn run_subflow_with_undef<'a>(input: Value, explicit_undef: Vec<String>, ctx: &'a FlowContext) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {");
   bodyBuf.push('    Box::pin(async move {');
   bodyBuf.push('        let sub_ctx = ctx.enter_subflow()?;');
   bodyBuf.push('        if sub_ctx.depth > 0 && sub_ctx.depth % 64 == 0 {');
-  bodyBuf.push('            let spawned = tokio::spawn(async move { run_subflow_inner(input, sub_ctx).await });');
+  bodyBuf.push('            let spawned = tokio::spawn(async move { run_subflow_inner(input, explicit_undef, sub_ctx).await });');
   bodyBuf.push('            return match spawned.await {');
   bodyBuf.push('                Ok(res) => res,');
   bodyBuf.push('                Err(e) => Err(FlowStepError::new(format!("Subflow panicked: {e}")).with_name("Panic")),');
   bodyBuf.push('            };');
   bodyBuf.push('        }');
-  bodyBuf.push('        run_subflow_inner(input, sub_ctx).await');
+  bodyBuf.push('        run_subflow_inner(input, explicit_undef, sub_ctx).await');
   bodyBuf.push('    })');
   bodyBuf.push('}');
   bodyBuf.push('');
-  bodyBuf.push('async fn run_subflow_inner(input: Value, sub_ctx: FlowContext) -> Result<Option<Value>, FlowStepError> {');
+  bodyBuf.push('async fn run_subflow_inner(input: Value, explicit_undef: Vec<String>, sub_ctx: FlowContext) -> Result<Option<Value>, FlowStepError> {');
   bodyBuf.push('    let mut flow = FlowState::new();');
   bodyBuf.push('    let params_map = input.as_object();');
 
@@ -833,9 +877,12 @@ function generateFlowModule(ir, flowKey, flowNameToMod, { printSteps = false, pa
     const kLit = toRustStringLiteral(param.key);
     if (param.hasDefault) {
       const defExpr = emitRustExpr(param.default);
-      bodyBuf.push(`    let __param_val = match params_map.and_then(|m| m.get(${kLit})).cloned() {`);
-      bodyBuf.push('        Some(__v) => Some(__v),');
-      bodyBuf.push(`        None => ${defExpr},`);
+      bodyBuf.push(`    let __param_val = if explicit_undef.iter().any(|k| k == ${kLit}) {`);
+      bodyBuf.push('        None');
+      bodyBuf.push(`    } else if let Some(__v) = params_map.and_then(|m| m.get(${kLit})).cloned() {`);
+      bodyBuf.push('        Some(__v)');
+      bodyBuf.push('    } else {');
+      bodyBuf.push(`        ${defExpr}`);
       bodyBuf.push('    };');
       bodyBuf.push(`    flow.set_var(${kLit}, __param_val);`);
     } else {

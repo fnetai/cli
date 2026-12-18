@@ -453,7 +453,8 @@ Flow projects (`fnet.yml` + `fnet/flows.yaml`) can compile directly to native Ru
 - **Known differences vs Bun in native Rust flows:**
   1. **`print:` output stream & formatting:** `print:` writes compact JSON (or raw strings) to `stderr` instead of `stdout`, keeping `stdout` clean for structured JSON and `call/1` mode.
   2. **Plain-object `raise:` fields:** raising any plain object reads `name`, `code`, and `status` in addition to `message` (Bun reads `name`/`code`/`status` only on map-form `raise:` and keeps only `message` on plain objects).
-  3. **Recursion depth cap:** recursive subworkflow calls are capped at 50,000 frames and fail with a clean `RangeError` (`Maximum call stack size exceeded`) rather than crashing the process with a stack overflow (frames hop onto a fresh Tokio task every 64 levels so stack usage stays O(1)).
+  3. **Recursion depth cap:** recursive subworkflow and module (`m::`) calls are capped at 50,000 frames and fail with a clean `RangeError` (`Maximum call stack size exceeded`) rather than crashing the process with a stack overflow (frames hop onto a fresh Tokio task every 64 levels on a 64 MiB stack thread).
+  4. **`Value::Null` for missing values inside `e::`:** inside verbatim Rust `e::` expressions, absent `v::missing` / `for::missing` and absent error fields (`error["code"]`) evaluate to `serde_json::Value::Null` (so `serde_json::json!({"k": v::missing})` keeps `"k": null`, whereas YAML `{ k: v::missing }` omits `"k"`, and `error.get("code").cloned()` yields `Option::None` → undefined/omitted).
 
 ## Related
 

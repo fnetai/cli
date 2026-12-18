@@ -29,12 +29,12 @@ function stableJson(x) {
 /**
  * Build a Rust flow project and enforce ZERO compiler warnings via `cargo build --message-format=json`.
  */
-function buildRustTwin(name, flowsYaml, extraFeatures = '') {
+function buildRustTwin(name, flowsYaml, extraFeatures = '', { profile = 'debug', topLevel = '' } = {}) {
   const dir = makeTempDir(`fnet-conf-rs-${name}-`);
   fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
   fs.writeFileSync(
     path.join(dir, 'fnet.yml'),
-    `name: ${name}\nfeatures:\n  runtime:\n    type: rust\n    profile: debug\n${extraFeatures}`,
+    `name: ${name}\n${topLevel}features:\n  runtime:\n    type: rust\n    profile: ${profile}\n${extraFeatures}`,
     'utf8'
   );
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
@@ -45,7 +45,9 @@ function buildRustTwin(name, flowsYaml, extraFeatures = '') {
     throw new Error(`fnet build --mode file failed (${name}):\n${gen.stdout}\n${gen.stderr}`);
   }
 
-  const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
+  const cargoArgs = ['build', '--message-format=json', '--bin', name];
+  if (profile === 'release') cargoArgs.push('--release');
+  const cargo = spawnSync('cargo', cargoArgs, {
     cwd: path.join(dir, '.workspace'),
     encoding: 'utf8',
     env,
@@ -67,7 +69,7 @@ function buildRustTwin(name, flowsYaml, extraFeatures = '') {
   expect(warnings).toEqual([]);
 
   const ext = process.platform === 'win32' ? '.exe' : '';
-  return { dir, binPath: path.join(SHARED_CARGO_TARGET, 'debug', `${name}${ext}`) };
+  return { dir, binPath: path.join(SHARED_CARGO_TARGET, profile === 'release' ? 'release' : 'debug', `${name}${ext}`) };
 }
 
 function buildBunTwin(name, flowsYaml, extraFeatures = '') {
@@ -949,8 +951,8 @@ fact:
   }, 180_000);
 
   test('N1/N2/N3: sentinel-free undefined across pipeline/HTTP/MCP, closure markers without `?`, and depth-independent panic catching (n=10 & n=300)', async () => {
-    // N1: `undef` probes (Bun vs Rust twin) — missing v:: inside e:: is Value::Null (never a sentinel),
-    // while YAML object/array/return semantics match Bun cleanly.
+    // N1 + Low 2: `undef` probes (Bun vs Rust twin) — missing v:: inside e:: is Value::Null (never a sentinel),
+    // while YAML object/array/return and explicit `args: { a: v::missing }` (no default) vs omitted `args: {}` (default applies) match Bun.
     assertTwinsMatch('undef', {
       bun: `main:
   steps:
@@ -960,6 +962,15 @@ fact:
         except:
           assign:
             - err_code_null: e::error.code == null
+    - c_explicit:
+        call: sub
+        args:
+          a: v::missing
+        result: sub_explicit
+    - c_omitted:
+        call: sub
+        args: {}
+        result: sub_omitted
     - s2:
         return:
           isnull: e::v::missing == null
@@ -967,6 +978,14 @@ fact:
           arr: [v::missing, 1]
           nested: { k: v::missing, j: 1 }
           err_code_null: v::err_code_null
+          sub_explicit: v::sub_explicit.value
+          sub_omitted: v::sub_omitted.value
+sub:
+  params:
+    - a: 5
+  steps:
+    - r:
+        return: v::a
 `,
       rust: `main:
   steps:
@@ -976,6 +995,15 @@ fact:
         except:
           assign:
             - err_code_null: e::error["code"].is_null()
+    - c_explicit:
+        call: sub
+        args:
+          a: v::missing
+        result: sub_explicit
+    - c_omitted:
+        call: sub
+        args: {}
+        result: sub_omitted
     - s2:
         return:
           isnull: e::v::missing.is_null()
@@ -983,6 +1011,14 @@ fact:
           arr: [v::missing, 1]
           nested: { k: v::missing, j: 1 }
           err_code_null: v::err_code_null
+          sub_explicit: v::sub_explicit.value
+          sub_omitted: v::sub_omitted.value
+sub:
+  params:
+    - a: 5
+  steps:
+    - r:
+        return: v::a
 `,
     });
 
@@ -1177,4 +1213,271 @@ dive:
     expect(pMod.status).toBe(0);
     expect(pMod.json).toEqual({ name: 'Panic', message: 'mod boom' });
   }, 180_000);
+
+  test('R1 (security): Rust flow redacts secrets in error paths across ALL 8 CLI modes (default, call, pipeline, http, webhook, ws, mcp stdio/http)', async () => {
+    const SECRET_VAL = 'sup3rs3cr3t';
+    const secretYaml = `main:
+  steps:
+    - boom:
+        raise: 'e::format!("bad key {}", ctx.secret("api_key")?)'
+`;
+    const secretFeatures = [
+      '  cli:',
+      '    pipeline:',
+      '      enabled: true',
+      '    http:',
+      '      enabled: true',
+      '    webhook:',
+      '      enabled: true',
+      '    websocket:',
+      '      enabled: true',
+      '    mcp:',
+      '      enabled: true',
+      '      tool:',
+      '        name: leakprobe',
+      '        description: Secret redaction probe',
+      '',
+    ].join('\n');
+    const secretTop = 'secrets:\n  api_key:\n    description: Test API key\n';
+    const built = buildRustTwin('cf-r-secret-redact', secretYaml, secretFeatures, { topLevel: secretTop });
+    const env = { ...process.env, API_KEY: SECRET_VAL };
+
+    const getFreePort = () =>
+      new Promise((resolve, reject) => {
+        const srv = net.createServer();
+        srv.listen(0, '127.0.0.1', () => {
+          const addr = srv.address();
+          srv.close(() => resolve(addr.port));
+        });
+        srv.on('error', reject);
+      });
+
+    // 1) default mode
+    const rDef = spawnSync(built.binPath, ['--stdout-format', 'json'], { cwd: built.dir, env, encoding: 'utf8', timeout: 15_000 });
+    expect(rDef.status).toBe(1);
+    expect(rDef.stdout).not.toContain(SECRET_VAL);
+    expect(rDef.stderr).not.toContain(SECRET_VAL);
+    expect(rDef.stderr).toContain('[secret api_key]');
+
+    // 2) call/1 mode (error envelope is written to stdout)
+    const rCall = spawnSync(built.binPath, ['--cli-mode', 'call'], { cwd: built.dir, env, input: '{}\n', encoding: 'utf8', timeout: 15_000 });
+    expect(rCall.status).toBe(1);
+    expect(rCall.stdout).not.toContain(SECRET_VAL);
+    expect(rCall.stderr).not.toContain(SECRET_VAL);
+    expect(`${rCall.stdout}\n${rCall.stderr}`).toContain('[secret api_key]');
+
+    // 3) pipeline mode
+    const rPipe = spawnSync(built.binPath, ['--cli-mode', 'pipeline'], { cwd: built.dir, env, input: '{}\n', encoding: 'utf8', timeout: 15_000 });
+    expect(rPipe.stdout).not.toContain(SECRET_VAL);
+    expect(rPipe.stderr).not.toContain(SECRET_VAL);
+    expect(`${rPipe.stdout}\n${rPipe.stderr}`).toContain('[secret api_key]');
+
+    // 4) MCP stdio mode
+    const mcpIn = [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'leakprobe', arguments: {} } }),
+    ].join('\n') + '\n';
+    const rMcpStdio = spawnSync(built.binPath, ['--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: built.dir, env, input: mcpIn, encoding: 'utf8', timeout: 15_000 });
+    expect(rMcpStdio.stdout).not.toContain(SECRET_VAL);
+    expect(rMcpStdio.stderr).not.toContain(SECRET_VAL);
+    expect(rMcpStdio.stdout).toContain('[secret api_key]');
+
+    // 5) HTTP mode
+    const httpPort = await getFreePort();
+    const httpProc = spawn(built.binPath, ['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(httpPort)], { cwd: built.dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let httpLogs = '';
+    httpProc.stdout.on('data', (d) => { httpLogs += d.toString(); });
+    httpProc.stderr.on('data', (d) => { httpLogs += d.toString(); });
+    try {
+      let resp = null;
+      for (let i = 0; i < 40; i++) {
+        try {
+          resp = await fetch(`http://127.0.0.1:${httpPort}/cf-r-secret-redact`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+          break;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      expect(resp).not.toBeNull();
+      expect(resp.status).toBe(500);
+      const body = await resp.text();
+      expect(body).not.toContain(SECRET_VAL);
+      expect(body).toContain('[secret api_key]');
+      expect(httpLogs).not.toContain(SECRET_VAL);
+    } finally {
+      httpProc.kill('SIGTERM');
+    }
+
+    // 6) Webhook mode
+    const whPort = await getFreePort();
+    const whProc = spawn(built.binPath, ['--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', String(whPort)], { cwd: built.dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let whLogs = '';
+    whProc.stdout.on('data', (d) => { whLogs += d.toString(); });
+    whProc.stderr.on('data', (d) => { whLogs += d.toString(); });
+    try {
+      let resp = null;
+      for (let i = 0; i < 40; i++) {
+        try {
+          resp = await fetch(`http://127.0.0.1:${whPort}/webhook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+          break;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      expect(resp).not.toBeNull();
+      expect(resp.status).toBe(500);
+      const body = await resp.text();
+      expect(body).not.toContain(SECRET_VAL);
+      expect(body).toContain('[secret api_key]');
+      expect(whLogs).not.toContain(SECRET_VAL);
+    } finally {
+      whProc.kill('SIGTERM');
+    }
+
+    // 7) WebSocket mode
+    const wsPort = await getFreePort();
+    const wsProc = spawn(built.binPath, ['--cli-mode', 'websocket', '--cli-host', '127.0.0.1', '--cli-port', String(wsPort)], { cwd: built.dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let wsLogs = '';
+    wsProc.stdout.on('data', (d) => { wsLogs += d.toString(); });
+    wsProc.stderr.on('data', (d) => { wsLogs += d.toString(); });
+    try {
+      let wsMsg = null;
+      for (let i = 0; i < 40; i++) {
+        try {
+          wsMsg = await new Promise((resolve, reject) => {
+            const ws = new WebSocket(`ws://127.0.0.1:${wsPort}/`);
+            const timer = setTimeout(() => { ws.close(); reject(new Error('ws timeout')); }, 3000);
+            ws.onopen = () => ws.send('{}');
+            ws.onmessage = (ev) => { clearTimeout(timer); ws.close(); resolve(String(ev.data)); };
+            ws.onerror = (err) => { clearTimeout(timer); reject(err); };
+          });
+          break;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      expect(wsMsg).not.toBeNull();
+      expect(wsMsg).not.toContain(SECRET_VAL);
+      expect(wsMsg).toContain('[secret api_key]');
+      expect(wsLogs).not.toContain(SECRET_VAL);
+    } finally {
+      wsProc.kill('SIGTERM');
+    }
+
+    // 8) MCP HTTP mode
+    const mcpPort = await getFreePort();
+    const mcpProc = spawn(built.binPath, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(mcpPort)], { cwd: built.dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let mcpLogs = '';
+    mcpProc.stdout.on('data', (d) => { mcpLogs += d.toString(); });
+    mcpProc.stderr.on('data', (d) => { mcpLogs += d.toString(); });
+    try {
+      let initResp = null;
+      for (let i = 0; i < 40; i++) {
+        try {
+          initResp = await fetch(`http://127.0.0.1:${mcpPort}/mcp`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } }),
+          });
+          break;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      expect(initResp).not.toBeNull();
+      expect(initResp.status).toBe(200);
+      const sessionId = initResp.headers.get('mcp-session-id');
+      const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+      if (sessionId) headers['mcp-session-id'] = sessionId;
+      await fetch(`http://127.0.0.1:${mcpPort}/mcp`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      });
+      const callResp = await fetch(`http://127.0.0.1:${mcpPort}/mcp`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'leakprobe', arguments: {} } }),
+      });
+      const callBody = await callResp.text();
+      expect(callBody).not.toContain(SECRET_VAL);
+      expect(callBody).toContain('[secret api_key]');
+      expect(mcpLogs).not.toContain(SECRET_VAL);
+    } finally {
+      mcpProc.kill('SIGTERM');
+    }
+  }, 180_000);
+
+  test('R2 & Low 1: 100 nested try+steps containers and recursive m::fact (n=10000 & n=60000) with 0 unused_braces warnings in BOTH debug and release', () => {
+    const buildNestedTrySteps = (depth) => {
+      const lines = ['main:', '  steps:'];
+      const exceptStack = [];
+      let indent = 4;
+      for (let i = 0; i < depth; i++) {
+        lines.push(`${' '.repeat(indent)}- s${i}:`);
+        lines.push(`${' '.repeat(indent + 4)}try:`);
+        lines.push(`${' '.repeat(indent + 6)}steps:`);
+        exceptStack.push(`${' '.repeat(indent + 4)}except:\n${' '.repeat(indent + 6)}return: -1`);
+        indent += 8;
+      }
+      lines.push(`${' '.repeat(indent)}- leaf:`);
+      lines.push(`${' '.repeat(indent + 4)}return: 42`);
+      while (exceptStack.length > 0) {
+        lines.push(exceptStack.pop());
+      }
+      return lines.join('\n') + '\n';
+    };
+    const nestedYaml = buildNestedTrySteps(100);
+
+    // Recursive m::fact exercising BOTH mixed-expression forms (Low 1: zero unused_braces warnings!)
+    const modRecurYaml = `main:
+  params:
+    - n: 10
+    - form: plus
+  steps:
+    - defs:
+        modules:
+          fact:
+            export: true
+            steps:
+              - check:
+                  if::e::args.as_i64().unwrap() <= 0:
+                    return: 0
+              - rec:
+                  return: e::m::fact(args.as_i64().unwrap() - 1).as_i64().unwrap() + 1
+          fact_if:
+            export: true
+            return: 'e::if input.as_i64().unwrap() <= 0 { serde_json::json!(0) } else { serde_json::json!(m::fact_if(input.as_i64().unwrap() - 1).as_i64().unwrap() + 1) }'
+    - run:
+        if::e::v::form == "if":
+          return: e::m::fact_if(v::n)
+        else:
+          return: e::m::fact(v::n)
+`;
+
+    for (const profile of ['debug', 'release']) {
+      const nestedBin = buildRustTwin(`cf-r-nest100-${profile}`, nestedYaml, '', { profile });
+      const nRun = runTwin('rust', nestedBin, ['--stdout-format', 'json']);
+      expect(nRun.status).toBe(0);
+      expect(nRun.signal).toBeNull();
+      expect(nRun.json).toBe(42);
+
+      const modBin = buildRustTwin(`cf-r-modrecur-${profile}`, modRecurYaml, '', { profile });
+      const m10k = runTwin('rust', modBin, ['--json', '{"n":10000,"form":"plus"}', '--stdout-format', 'json']);
+      expect(m10k.status).toBe(0);
+      expect(m10k.signal).toBeNull();
+      expect(m10k.json).toBe(10000);
+
+      const mIf = runTwin('rust', modBin, ['--json', '{"n":500,"form":"if"}', '--stdout-format', 'json']);
+      expect(mIf.status).toBe(0);
+      expect(mIf.signal).toBeNull();
+      expect(mIf.json).toBe(500);
+
+      const m60k = runTwin('rust', modBin, ['--json', '{"n":60000,"form":"plus"}', '--stdout-format', 'json']);
+      expect(m60k.status).toBe(1);
+      expect(m60k.signal).toBeNull();
+      expect(m60k.stderr).toContain('Maximum call stack size exceeded');
+    }
+  }, 240_000);
 });

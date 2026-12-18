@@ -815,6 +815,24 @@ pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value,
     let ctx = Context::new();
     call_checked_with_context(input, &ctx).await
 }
+{%- if atom.doc.features.rust.isFlow %}
+
+/// Checked optional JSON entry point for Rust flows with an explicit `Context` (redacts secrets on error).
+pub async fn call_checked_opt_with_context(
+    input: serde_json::Value,
+    ctx: &Context,
+) -> Result<Option<serde_json::Value>, CallError> {
+    core::default_opt(input, ctx)
+        .await
+        .map_err(|e| CallError::Core(redact_core_error(e.into())))
+}
+
+/// Checked optional JSON entry point for Rust flows (redacts secrets on error).
+pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_json::Value>, CallError> {
+    let ctx = Context::new();
+    call_checked_opt_with_context(input, &ctx).await
+}
+{%- endif %}
 
 /// Uniform JSON entry point with an explicit `Context`.
 pub async fn call_with_context(
@@ -939,6 +957,15 @@ where
 pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
     invoke_async(core::default, input).await
 }
+{%- if atom.doc.features.rust.isFlow %}
+
+/// Checked optional JSON entry point for Rust flows (`Ok(None)` = no return value).
+pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_json::Value>, CallError> {
+    core::default_opt(input)
+        .await
+        .map_err(|e| CallError::Core(e.into()))
+}
+{%- endif %}
 
 /// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.
 /// Works identically whether `core::default` takes typed serde structs or `serde_json::Value`.

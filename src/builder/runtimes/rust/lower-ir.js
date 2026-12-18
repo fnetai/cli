@@ -237,14 +237,12 @@ function emitModuleCallInExpr(modName, rawArgs, opts) {
   }
   const args = splitTopLevelArgs(rawArgs);
   if (args.length === 0) {
-    return `${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?.unwrap_or(serde_json::Value::Null)`;
+    return `${fnIdent}(flow, ctx, Vec::new()).await?.unwrap_or(serde_json::Value::Null)`;
   }
-  if (args.length === 1) {
-    const loweredArg = substituteRustMarkers(args[0], opts);
-    return `{ let __ma0 = WrapValue(Some(${wrapRustExpr(loweredArg)})).into_flow_opt()?.unwrap_or(serde_json::Value::Null); ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await?.unwrap_or(serde_json::Value::Null) }`;
-  }
-  const loweredItems = args.map((a) => `WrapValue(Some(${wrapRustExpr(substituteRustMarkers(a, opts))})).into_flow_opt()?.unwrap_or(serde_json::Value::Null)`);
-  return `{ let __margs = vec![${loweredItems.join(', ')}]; let __min = __margs.first().cloned().unwrap_or(serde_json::Value::Null); ${fnIdent}(flow, ctx, serde_json::Value::Array(__margs), __min).await?.unwrap_or(serde_json::Value::Null) }`;
+  const loweredItems = args.map(
+    (a) => `WrapValue(Some(${wrapRustExpr(substituteRustMarkers(a, opts))})).into_flow_opt()?.unwrap_or(serde_json::Value::Null)`
+  );
+  return `${fnIdent}(flow, ctx, vec![${loweredItems.join(', ')}]).await?.unwrap_or(serde_json::Value::Null)`;
 }
 
 function emitModuleCallOpt(modName, rawArgs, opts) {
@@ -255,14 +253,12 @@ function emitModuleCallOpt(modName, rawArgs, opts) {
   }
   const args = splitTopLevelArgs(rawArgs);
   if (args.length === 0) {
-    return `${fnIdent}(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?`;
+    return `${fnIdent}(flow, ctx, Vec::new()).await?`;
   }
-  if (args.length === 1) {
-    const loweredArg = substituteRustMarkers(args[0], opts);
-    return `{ let __ma0 = WrapValue(Some(${wrapRustExpr(loweredArg)})).into_flow_opt()?.unwrap_or(serde_json::Value::Null); ${fnIdent}(flow, ctx, __ma0.clone(), __ma0).await? }`;
-  }
-  const loweredItems = args.map((a) => `WrapValue(Some(${wrapRustExpr(substituteRustMarkers(a, opts))})).into_flow_opt()?.unwrap_or(serde_json::Value::Null)`);
-  return `{ let __margs = vec![${loweredItems.join(', ')}]; let __min = __margs.first().cloned().unwrap_or(serde_json::Value::Null); ${fnIdent}(flow, ctx, serde_json::Value::Array(__margs), __min).await? }`;
+  const loweredItems = args.map(
+    (a) => `WrapValue(Some(${wrapRustExpr(substituteRustMarkers(a, opts))})).into_flow_opt()?.unwrap_or(serde_json::Value::Null)`
+  );
+  return `${fnIdent}(flow, ctx, vec![${loweredItems.join(', ')}]).await?`;
 }
 
 /**
@@ -359,12 +355,28 @@ function hasOuterBraces(trimmed) {
   return false;
 }
 
+function hasTopLevelSemicolon(code) {
+  const ranges = rustLiteralRanges(code);
+  let depth = 0;
+  for (let i = 0; i < code.length; i++) {
+    if (inRanges(ranges, i)) continue;
+    const ch = code[i];
+    if (ch === '{' || ch === '(' || ch === '[') depth++;
+    else if (ch === '}' || ch === ')' || ch === ']') {
+      if (depth > 0) depth--;
+    } else if (ch === ';' && depth === 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function wrapRustExpr(code) {
   const trimmed = code.trim();
   if (hasOuterBraces(trimmed)) {
     return trimmed;
   }
-  if (trimmed.includes(';') || trimmed.includes('\n')) {
+  if (hasTopLevelSemicolon(trimmed)) {
     return `{ ${trimmed} }`;
   }
   return trimmed;

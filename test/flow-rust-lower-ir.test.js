@@ -90,16 +90,23 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     );
   });
 
-  test('substituteRustMarkers rewrites m:: module calls with zero, single, and multiple args', () => {
+  test('substituteRustMarkers rewrites m:: module calls with zero, single, and multiple args without extra braces', () => {
     const opts = { resolveModule: (name) => (name === 'double' ? 'mod_double' : name === 'add' ? 'mod_add' : null) };
     expect(substituteRustMarkers('m::double(21)', opts)).toBe(
-      '{ let __ma0 = WrapValue(Some(21)).into_flow_opt()?.unwrap_or(serde_json::Value::Null); mod_double(flow, ctx, __ma0.clone(), __ma0).await?.unwrap_or(serde_json::Value::Null) }'
+      'mod_double(flow, ctx, vec![WrapValue(Some(21)).into_flow_opt()?.unwrap_or(serde_json::Value::Null)]).await?.unwrap_or(serde_json::Value::Null)'
     );
     expect(substituteRustMarkers('m::double()', opts)).toBe(
-      'mod_double(flow, ctx, serde_json::Value::Array(Vec::new()), serde_json::Value::Null).await?.unwrap_or(serde_json::Value::Null)'
+      'mod_double(flow, ctx, Vec::new()).await?.unwrap_or(serde_json::Value::Null)'
     );
     expect(substituteRustMarkers('m::add(v::a, for::b)', opts)).toBe(
-      '{ let __margs = vec![WrapValue(Some(flow.get_var("a"))).into_flow_opt()?.unwrap_or(serde_json::Value::Null), WrapValue(Some(flow.get_for("b"))).into_flow_opt()?.unwrap_or(serde_json::Value::Null)]; let __min = __margs.first().cloned().unwrap_or(serde_json::Value::Null); mod_add(flow, ctx, serde_json::Value::Array(__margs), __min).await?.unwrap_or(serde_json::Value::Null) }'
+      'mod_add(flow, ctx, vec![WrapValue(Some(flow.get_var("a"))).into_flow_opt()?.unwrap_or(serde_json::Value::Null), WrapValue(Some(flow.get_for("b"))).into_flow_opt()?.unwrap_or(serde_json::Value::Null)]).await?.unwrap_or(serde_json::Value::Null)'
+    );
+    // Low 1: mixing m:: with surrounding Rust expressions must NOT emit wrapping braces
+    expect(emitRustExpr(parseExprIR('e::m::double(21).as_i64().unwrap() + 1'), opts)).toBe(
+      'WrapValue(Some(mod_double(flow, ctx, vec![WrapValue(Some(21)).into_flow_opt()?.unwrap_or(serde_json::Value::Null)]).await?.unwrap_or(serde_json::Value::Null).as_i64().unwrap() + 1)).into_flow_opt()?'
+    );
+    expect(emitRustExpr(parseExprIR('e::if true { m::double(21) } else { serde_json::json!(0) }'), opts)).toBe(
+      'WrapValue(Some(if true { mod_double(flow, ctx, vec![WrapValue(Some(21)).into_flow_opt()?.unwrap_or(serde_json::Value::Null)]).await?.unwrap_or(serde_json::Value::Null) } else { serde_json::json!(0) })).into_flow_opt()?'
     );
     expect(() => substituteRustMarkers('m::missing(1)', opts)).toThrow("Module 'm::missing' is not in scope");
   });

@@ -5108,8 +5108,35 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
 }
 {%- endif %}
 
-#[tokio::main]
+{% if atom.doc.features.rust.isFlow %}fn main() {
+    let builder = std::thread::Builder::new()
+        .name("fnet-main".to_string())
+        .stack_size(64 * 1024 * 1024);
+    let handle = builder
+        .spawn(|| {
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(64 * 1024 * 1024)
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!("Error: Failed to start async runtime: {e}");
+                    std::process::exit(1);
+                }
+            };
+            rt.block_on(run_flow_main());
+        })
+        .expect("failed to spawn main flow thread");
+    if handle.join().is_err() {
+        std::process::exit(1);
+    }
+}
+
+async fn run_flow_main() {
+{%- else %}#[tokio::main]
 async fn main() {
+{%- endif %}
 {%- if atom.doc.features.rust.secretsEnabled %}
     install_redacting_panic_hook();
 {%- endif %}
@@ -5127,7 +5154,7 @@ async fn main() {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
-{% if atom.doc.features.rust.isFlow %}            match {{ atom.doc.features.rust.libIdent }}::core::default_opt(opts.input{% if atom.doc.features.rust.secretsEnabled %}, &{{ atom.doc.features.rust.libIdent }}::Context::new(){% endif %}).await {
+{% if atom.doc.features.rust.isFlow %}            match {{ atom.doc.features.rust.libIdent }}::call_checked_opt(opts.input).await {
                 Ok(Some(result)) => {
                     write_output(&result, &opts.stdout_format);
                     {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
@@ -5148,7 +5175,7 @@ async fn main() {
                 }
             }
 {% endif %}        }
-{% else %}        "default" => {% if atom.doc.features.rust.isFlow %}match {{ atom.doc.features.rust.libIdent }}::core::default_opt(opts.input{% if atom.doc.features.rust.secretsEnabled %}, &{{ atom.doc.features.rust.libIdent }}::Context::new(){% endif %}).await {
+{% else %}        "default" => {% if atom.doc.features.rust.isFlow %}match {{ atom.doc.features.rust.libIdent }}::call_checked_opt(opts.input).await {
             Ok(Some(result)) => {
                 write_output(&result, &opts.stdout_format);
                 {{ atom.doc.features.rust.libIdent }}::core::flow_engine::drain_detached().await;
