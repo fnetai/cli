@@ -104,7 +104,7 @@ describe('Rust flow views & Nunjucks flow templates (#356 Step 8)', () => {
     expect(rs).toContain('print_value_opt(');
     expect(rs).toContain('assert_value_opt(');
     expect(rs).toContain('ends: vec!["/main/outer".to_string()]');
-    expect(rs).toContain('flow.set_var("$params", Some(input.clone()));');
+    expect(rs).toContain('flow.set_var("$params", Some(input.clone()))?;');
     // endsWithChildren: true produces Ok(StepOutcome::End)
     expect(rs).toContain('// STEP: /main/s4');
   });
@@ -263,8 +263,8 @@ describe('Rust flow views & Nunjucks flow templates (#356 Step 8)', () => {
     expect(rs).toContain('let mut __first_err: Option<FlowStepError> = None;');
     expect(rs).toContain('INVALID_BINARY');
     expect(rs).toContain('stderr_forward: true,');
-    expect(rs).toContain('flow.set_var(&("out"), __step_result.clone());');
-    expect(rs).toContain('flow.set_var(&("copy"), __step_result.clone());');
+    expect(rs).toContain('flow.set_var(&("out"), __step_result.clone())?;');
+    expect(rs).toContain('flow.set_var(&("copy"), __step_result.clone())?;');
   });
 
   test('call kinds: bin, shell, subworkflow (empty {} -> with_undef vs scalar), function (m:: & e::), and atom (all sig shapes + fallback + errors)', async () => {
@@ -698,13 +698,13 @@ pub fn two_typed(a: i64, b: i64) -> i64 { a + b }
     const { flowFiles } = await generateRustFlowsFromIR(ir);
     const rs = flowFiles[0].content;
     // Bare param stays byte-identical
-    expect(rs).toContain('flow.set_var("plain", params_map.and_then(|m| m.get("plain")).cloned());');
+    expect(rs).toContain('flow.set_var("plain", params_map.and_then(|m| m.get("plain")).cloned())?;');
     // Non-default path params read via get_value_path (matching Bun's this.getValue) and pass key unchanged to set_var
-    expect(rs).toContain('flow.set_var("x\\\\.y", crate::core::flow_engine::get_value_path(&input, "x\\\\.y"));');
-    expect(rs).toContain('flow.set_var("u\\\\\\\\v", crate::core::flow_engine::get_value_path(&input, "u\\\\\\\\v"));');
-    expect(rs).toContain('flow.set_var("a.b", crate::core::flow_engine::get_value_path(&input, "a.b"));');
+    expect(rs).toContain('flow.set_var("x\\\\.y", crate::core::flow_engine::get_value_path(&input, "x\\\\.y")?)?;');
+    expect(rs).toContain('flow.set_var("u\\\\\\\\v", crate::core::flow_engine::get_value_path(&input, "u\\\\\\\\v")?)?;');
+    expect(rs).toContain('flow.set_var("a.b", crate::core::flow_engine::get_value_path(&input, "a.b")?)?;');
     // With-default param reads literal params_map.get (matching Bun's Reflect.has) and passes key unchanged to set_var
     expect(rs).toContain('params_map.and_then(|m| m.get("a\\\\[0\\\\]")).cloned()');
-    expect(rs).toContain('flow.set_var("a\\\\[0\\\\]", __param_val);');
+    expect(rs).toContain('flow.set_var("a\\\\[0\\\\]", __param_val)?;');
   });
 });

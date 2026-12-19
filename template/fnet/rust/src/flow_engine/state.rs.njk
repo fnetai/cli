@@ -29,28 +29,17 @@ impl FlowState {
         self.current_error.clone().unwrap_or_else(ErrorView::empty)
     }
 
-    /// Assign a flow variable (dot-prop semantics into objects and arrays).
-    /// Assigning `None` (undefined) removes the key so it stays absent from JSON output (#349 N1).
-    pub fn set_var(&self, key: &str, value: Option<Value>) {
-        let mut guard = self.vars.lock().unwrap_or_else(|e| e.into_inner());
-        let segs = parse_path_segments(key);
+    /// Assign a flow variable (`dot-prop` v10 semantics into objects and arrays).
+    /// Bare `None` removes the key so it stays absent from JSON output (#349 N1);
+    /// nested `None` creates intermediate containers matching `dot-prop` (#391).
+    pub fn set_var(&self, key: &str, value: Option<Value>) -> Result<(), FlowStepError> {
+        let segs = parse_dot_prop_path(key)?;
         if segs.is_empty() {
-            return;
+            return Ok(());
         }
-        match value {
-            Some(val) => {
-                if segs.len() == 1 {
-                    if let PathSeg::Key(ref k) = segs[0] {
-                        guard.insert(k.clone(), val);
-                        return;
-                    }
-                }
-                set_nested_root(&mut guard, &segs, val);
-            }
-            None => {
-                remove_nested_root(&mut guard, &segs);
-            }
-        }
+        let mut guard = self.vars.lock().unwrap_or_else(|e| e.into_inner());
+        set_nested_root(&mut guard, &segs, value);
+        Ok(())
     }
 
     /// Infallible `e::` accessor for bare `v::x`: returns `Value::Null` when unset (#349 N1/N2).
@@ -78,7 +67,7 @@ impl FlowState {
     /// traversing through missing/`null` throws `TypeError` (matching Bun).
     pub fn get_var_path_opt(&self, path: &str) -> Result<Option<Value>, FlowStepError> {
         let guard = self.vars.lock().unwrap_or_else(|e| e.into_inner());
-        let segs = parse_path_segments(path);
+        let segs = parse_member_path_segments(path);
         if segs.is_empty() {
             return Ok(None);
         }
@@ -136,7 +125,7 @@ impl FlowState {
 
     /// ExprIR accessor for dotted/indexed `for::row.n` outside `e::`.
     pub fn get_for_path_opt(&self, path: &str) -> Result<Option<Value>, FlowStepError> {
-        let segs = parse_path_segments(path);
+        let segs = parse_member_path_segments(path);
         if segs.is_empty() {
             return Ok(None);
         }

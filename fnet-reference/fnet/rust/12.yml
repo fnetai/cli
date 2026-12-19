@@ -1,0 +1,38 @@
+# Rust dot-prop v10 parity (#391): array creation on numeric segments (`a.0`),
+# non-default `s.length` param lookup, missing non-default dotted param (`{}`),
+# and runtime refusal of invalid bracket syntax (`bad[x]`) caught via try/except.
+main:
+  params:
+    - nested.x
+  steps:
+    - create_array:
+        assign:
+          - a.0: first
+          - a.1: second
+    - measure_len:
+        call: measure
+        args:
+          s: abc
+        result: measured
+    - catch_invalid:
+        try:
+          steps:
+            - bad_assign:
+                assign:
+                  - "bad[x]": 1
+        except:
+          assign:
+            - invalid_error: e::error["message"].clone()
+    - done:
+        return:
+          array: v::a
+          measured: v::measured.value
+          missing_nested: v::nested
+          invalid_error: v::invalid_error
+
+measure:
+  params:
+    - s.length
+  steps:
+    - done:
+        return: v::s

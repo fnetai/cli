@@ -1,4 +1,6 @@
-{# Dot/bracket path parsing, checked traversal, and nested set/remove helpers. #}
+{# Dot/bracket path parsing (dot-prop v10 + JS member access), checked traversal, and nested set helpers; included unconditionally by flow_engine.rs.njk. Over 400 lines so PathSeg, the dot-prop v10 state machine, and all traversal/mutation helpers live side-by-side in one cohesive module. #}
+
+const DOT_PROP_MAX_ARRAY_INDEX: usize = 1_000_000;
 
 #[derive(Debug, Clone)]
 enum PathSeg {
@@ -13,7 +15,208 @@ fn seg_label(seg: &PathSeg) -> String {
     }
 }
 
-fn parse_path_segments(path: &str) -> Vec<PathSeg> {
+fn is_disallowed_dot_prop_key(segment: &str) -> bool {
+    matches!(segment, "__proto__" | "prototype" | "constructor")
+}
+
+fn coerce_dot_prop_index(segment: &str) -> Option<usize> {
+    if segment == "0" {
+        return Some(0);
+    }
+    let bytes = segment.as_bytes();
+    if bytes.is_empty() || !(b'1'..=b'9').contains(&bytes[0]) {
+        return None;
+    }
+    if !bytes.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    segment
+        .parse::<usize>()
+        .ok()
+        .filter(|&n| n <= DOT_PROP_MAX_ARRAY_INDEX)
+}
+
+fn push_dot_prop_segment(segment: String, parts: &mut Vec<PathSeg>) -> bool {
+    if is_disallowed_dot_prop_key(&segment) {
+        return false;
+    }
+    if !segment.is_empty() {
+        if let Some(idx) = coerce_dot_prop_index(&segment) {
+            parts.push(PathSeg::Index(idx));
+            return true;
+        }
+    }
+    parts.push(PathSeg::Key(segment));
+    true
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum DotPropPart {
+    Start,
+    Property,
+    Index,
+    IndexEnd,
+}
+
+/// Exact `dot-prop` v10.2.0 `parsePath` state machine for `params:` and `assign:` paths (#391).
+fn parse_dot_prop_path(path: &str) -> Result<Vec<PathSeg>, FlowStepError> {
+    let mut parts = Vec::new();
+    let mut current_segment = String::new();
+    let mut index_segment = String::new();
+    let mut had_property = false;
+    let mut current_part = DotPropPart::Start;
+    let mut is_escaping = false;
+    let mut position: usize = 0;
+
+    for ch in path.chars() {
+        position += 1;
+
+        if is_escaping {
+            current_segment.push(ch);
+            is_escaping = false;
+            continue;
+        }
+
+        if ch == '\\' {
+            match current_part {
+                DotPropPart::Index => {
+                    return Err(FlowStepError::new(format!(
+                        "Invalid character '\\' in an index at position {position}"
+                    )));
+                }
+                DotPropPart::IndexEnd => {
+                    return Err(FlowStepError::new(format!(
+                        "Invalid character '\\' after an index at position {position}"
+                    )));
+                }
+                DotPropPart::Start => {
+                    is_escaping = true;
+                    current_part = DotPropPart::Property;
+                }
+                DotPropPart::Property => {
+                    is_escaping = true;
+                }
+            }
+            continue;
+        }
+
+        match ch {
+            '.' => match current_part {
+                DotPropPart::Index => {
+                    return Err(FlowStepError::new(format!(
+                        "Invalid character '.' in an index at position {position}"
+                    )));
+                }
+                DotPropPart::IndexEnd => {
+                    current_part = DotPropPart::Property;
+                }
+                DotPropPart::Start | DotPropPart::Property => {
+                    if !push_dot_prop_segment(std::mem::take(&mut current_segment), &mut parts) {
+                        return Ok(Vec::new());
+                    }
+                    current_part = DotPropPart::Property;
+                }
+            },
+            '[' => match current_part {
+                DotPropPart::Index => {
+                    return Err(FlowStepError::new(format!(
+                        "Invalid character '[' in an index at position {position}"
+                    )));
+                }
+                DotPropPart::IndexEnd => {
+                    current_part = DotPropPart::Index;
+                }
+                DotPropPart::Start | DotPropPart::Property => {
+                    if current_part == DotPropPart::Property
+                        && is_disallowed_dot_prop_key(&current_segment)
+                    {
+                        return Ok(Vec::new());
+                    }
+                    had_property = current_part == DotPropPart::Property;
+                    current_part = DotPropPart::Index;
+                }
+            },
+            ']' => {
+                if current_part == DotPropPart::IndexEnd {
+                    return Err(FlowStepError::new(format!(
+                        "Invalid character ']' after an index at position {position}"
+                    )));
+                }
+                if current_part != DotPropPart::Index {
+                    if current_part == DotPropPart::Start {
+                        current_part = DotPropPart::Property;
+                    }
+                    current_segment.push(']');
+                    continue;
+                }
+                if index_segment.is_empty() {
+                    current_segment.push_str("[]");
+                    current_part = DotPropPart::Property;
+                    continue;
+                }
+                if (!current_segment.is_empty() || had_property)
+                    && !push_dot_prop_segment(std::mem::take(&mut current_segment), &mut parts)
+                {
+                    return Ok(Vec::new());
+                }
+                had_property = false;
+                let idx_str = std::mem::take(&mut index_segment);
+                if let Some(idx) = coerce_dot_prop_index(&idx_str) {
+                    parts.push(PathSeg::Index(idx));
+                } else {
+                    parts.push(PathSeg::Key(idx_str));
+                }
+                current_part = DotPropPart::IndexEnd;
+            }
+            _ => match current_part {
+                DotPropPart::Index => {
+                    if !ch.is_ascii_digit() {
+                        return Err(FlowStepError::new(format!(
+                            "Invalid character '{ch}' in an index at position {position}"
+                        )));
+                    }
+                    index_segment.push(ch);
+                }
+                DotPropPart::IndexEnd => {
+                    return Err(FlowStepError::new(format!(
+                        "Invalid character '{ch}' after an index at position {position}"
+                    )));
+                }
+                DotPropPart::Start => {
+                    current_part = DotPropPart::Property;
+                    current_segment.push(ch);
+                }
+                DotPropPart::Property => {
+                    current_segment.push(ch);
+                }
+            },
+        }
+    }
+
+    if is_escaping {
+        current_segment.push('\\');
+    }
+
+    match current_part {
+        DotPropPart::Property => {
+            if !push_dot_prop_segment(current_segment, &mut parts) {
+                return Ok(Vec::new());
+            }
+        }
+        DotPropPart::Index => {
+            return Err(FlowStepError::new("Index was not closed".to_string()));
+        }
+        DotPropPart::Start => {
+            parts.push(PathSeg::Key(String::new()));
+        }
+        DotPropPart::IndexEnd => {}
+    }
+
+    Ok(parts)
+}
+
+/// JS member-access path parser for `v::` and `for::` expressions (e.g. `a.b[0]`, `a['k']`).
+fn parse_member_path_segments(path: &str) -> Vec<PathSeg> {
     let mut out = Vec::new();
     let mut chars = path.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -22,7 +225,7 @@ fn parse_path_segments(path: &str) -> Vec<PathSeg> {
         }
         if ch == '[' {
             let mut inner = String::new();
-            while let Some(c) = chars.next() {
+            for c in chars.by_ref() {
                 if c == ']' {
                     break;
                 }
@@ -75,29 +278,68 @@ fn parse_path_segments(path: &str) -> Vec<PathSeg> {
     out
 }
 
-pub fn get_value_path(root: &Value, path: &str) -> Option<Value> {
-    let segs = parse_path_segments(path);
-    if segs.is_empty() {
-        return None;
+pub fn get_value_path(root: &Value, path: &str) -> Result<Option<Value>, FlowStepError> {
+    let segs = parse_dot_prop_path(path)?;
+    if segs.is_empty() || !matches!(root, Value::Object(_) | Value::Array(_)) {
+        return Ok(None);
     }
-    let mut current = root;
-    for seg in &segs {
-        match seg {
-            PathSeg::Key(k) => {
-                current = current.as_object()?.get(k)?;
+    let mut current = std::borrow::Cow::Borrowed(root);
+    for (idx, seg) in segs.iter().enumerate() {
+        let next: Option<std::borrow::Cow<'_, Value>> = match (seg, current) {
+            (PathSeg::Key(k), std::borrow::Cow::Borrowed(Value::Object(m))) => {
+                m.get(k).map(std::borrow::Cow::Borrowed)
             }
-            PathSeg::Index(i) => match current {
-                Value::Array(a) => {
-                    current = a.get(*i)?;
-                }
-                Value::Object(m) => {
-                    current = m.get(&i.to_string())?;
-                }
-                _ => return None,
+            (PathSeg::Key(k), std::borrow::Cow::Owned(Value::Object(mut m))) => {
+                m.remove(k).map(std::borrow::Cow::Owned)
+            }
+            (PathSeg::Key(k), cur) if k == "length" => match cur.as_ref() {
+                Value::Array(a) => Some(std::borrow::Cow::Owned(serde_json::json!(a.len()))),
+                Value::String(s) => Some(std::borrow::Cow::Owned(serde_json::json!(
+                    s.encode_utf16().count()
+                ))),
+                _ => None,
             },
+            (PathSeg::Index(i), std::borrow::Cow::Borrowed(Value::Array(a))) => {
+                a.get(*i).map(std::borrow::Cow::Borrowed)
+            }
+            (PathSeg::Index(i), std::borrow::Cow::Owned(Value::Array(mut a))) => {
+                if *i < a.len() {
+                    Some(std::borrow::Cow::Owned(a.swap_remove(*i)))
+                } else {
+                    None
+                }
+            }
+            (PathSeg::Index(i), std::borrow::Cow::Borrowed(Value::Object(m))) => {
+                m.get(&i.to_string()).map(std::borrow::Cow::Borrowed)
+            }
+            (PathSeg::Index(i), std::borrow::Cow::Owned(Value::Object(mut m))) => {
+                m.remove(&i.to_string()).map(std::borrow::Cow::Owned)
+            }
+            (PathSeg::Index(i), cur) => match cur.as_ref() {
+                Value::String(s) => {
+                    let units: Vec<u16> = s.encode_utf16().collect();
+                    units.get(*i).map(|&u| {
+                        std::borrow::Cow::Owned(Value::String(String::from_utf16_lossy(&[u])))
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match next {
+            Some(v) if v.is_null() => {
+                if idx + 1 != segs.len() {
+                    return Ok(None);
+                }
+                return Ok(Some(Value::Null));
+            }
+            Some(v) => {
+                current = v;
+            }
+            None => return Ok(None),
         }
     }
-    Some(current.clone())
+    Ok(Some(current.into_owned()))
 }
 
 fn traverse_value_checked(cur: &Value, segs: &[PathSeg]) -> Result<Option<Value>, FlowStepError> {
@@ -178,112 +420,114 @@ fn traverse_value_checked(cur: &Value, segs: &[PathSeg]) -> Result<Option<Value>
     Ok(Some(current.clone()))
 }
 
-fn set_nested_root(map: &mut Map<String, Value>, segs: &[PathSeg], value: Value) {
+fn is_container(v: &Value) -> bool {
+    matches!(v, Value::Object(_) | Value::Array(_))
+}
+
+fn fresh_container_for(next: &PathSeg) -> Value {
+    match next {
+        PathSeg::Index(_) => Value::Array(Vec::new()),
+        PathSeg::Key(_) => Value::Object(Map::new()),
+    }
+}
+
+fn set_nested_root(map: &mut Map<String, Value>, segs: &[PathSeg], value: Option<Value>) {
     if segs.is_empty() {
         return;
     }
     let root_key = seg_label(&segs[0]);
     if segs.len() == 1 {
-        map.insert(root_key, value);
+        match value {
+            Some(val) => {
+                map.insert(root_key, val);
+            }
+            None => {
+                map.remove(&root_key);
+            }
+        }
         return;
     }
     let entry = map
         .entry(root_key)
-        .or_insert_with(|| Value::Object(Map::new()));
+        .or_insert_with(|| fresh_container_for(&segs[1]));
+    if !is_container(entry) {
+        *entry = fresh_container_for(&segs[1]);
+    }
     set_nested_value(entry, &segs[1..], value);
 }
 
-fn remove_nested_root(map: &mut Map<String, Value>, segs: &[PathSeg]) {
-    if segs.is_empty() {
-        return;
-    }
-    let root_key = seg_label(&segs[0]);
-    if segs.len() == 1 {
-        map.remove(&root_key);
-        return;
-    }
-    if let Some(entry) = map.get_mut(&root_key) {
-        remove_nested_value(entry, &segs[1..]);
-    }
-}
-
-fn remove_nested_value(target: &mut Value, segs: &[PathSeg]) {
+fn set_nested_value(target: &mut Value, segs: &[PathSeg], value: Option<Value>) {
     if segs.is_empty() {
         return;
     }
     if segs.len() == 1 {
-        if let Value::Object(map) = target {
-            map.remove(&seg_label(&segs[0]));
-        }
-        return;
-    }
-    match &segs[0] {
-        PathSeg::Index(idx) => {
-            if let Value::Array(arr) = target {
-                if let Some(el) = arr.get_mut(*idx) {
-                    remove_nested_value(el, &segs[1..]);
-                }
-            } else if let Value::Object(map) = target {
-                if let Some(el) = map.get_mut(&idx.to_string()) {
-                    remove_nested_value(el, &segs[1..]);
-                }
-            }
-        }
-        PathSeg::Key(k) => {
-            if let Value::Object(map) = target {
-                if let Some(el) = map.get_mut(k) {
-                    remove_nested_value(el, &segs[1..]);
-                }
-            }
-        }
-    }
-}
-
-fn set_nested_value(target: &mut Value, segs: &[PathSeg], value: Value) {
-    if segs.is_empty() {
-        *target = value;
-        return;
-    }
-    match &segs[0] {
-        PathSeg::Index(idx) => {
-            if let Value::Array(arr) = target {
+        match (&segs[0], target) {
+            (PathSeg::Index(idx), Value::Array(arr)) => {
                 if *idx >= arr.len() {
                     arr.resize(*idx + 1, Value::Null);
                 }
-                if segs.len() == 1 {
-                    arr[*idx] = value;
-                } else {
-                    set_nested_value(&mut arr[*idx], &segs[1..], value);
-                }
-                return;
+                arr[*idx] = value.unwrap_or(Value::Null);
             }
-            if !target.is_object() {
-                *target = Value::Object(Map::new());
-            }
-            if let Value::Object(map) = target {
+            (PathSeg::Index(idx), Value::Object(map)) => {
                 let k = idx.to_string();
-                if segs.len() == 1 {
-                    map.insert(k, value);
-                } else {
-                    let child = map.entry(k).or_insert_with(|| Value::Object(Map::new()));
-                    set_nested_value(child, &segs[1..], value);
+                match value {
+                    Some(val) => {
+                        map.insert(k, val);
+                    }
+                    None => {
+                        map.remove(&k);
+                    }
                 }
+            }
+            (PathSeg::Key(k), Value::Object(map)) => match value {
+                Some(val) => {
+                    map.insert(k.clone(), val);
+                }
+                None => {
+                    map.remove(k);
+                }
+            },
+            (PathSeg::Key(_), Value::Array(_)) => {}
+            (_, other) => {
+                *other = fresh_container_for(&segs[0]);
+                set_nested_value(other, segs, value);
             }
         }
-        PathSeg::Key(k) => {
-            if !target.is_object() {
-                *target = Value::Object(Map::new());
+        return;
+    }
+    match (&segs[0], target) {
+        (PathSeg::Index(idx), Value::Array(arr)) => {
+            if *idx >= arr.len() {
+                arr.resize(*idx + 1, Value::Null);
             }
-            if let Value::Object(map) = target {
-                if segs.len() == 1 {
-                    map.insert(k.clone(), value);
-                } else {
-                    let child = map
-                        .entry(k.clone())
-                        .or_insert_with(|| Value::Object(Map::new()));
-                    set_nested_value(child, &segs[1..], value);
-                }
+            if !is_container(&arr[*idx]) {
+                arr[*idx] = fresh_container_for(&segs[1]);
             }
+            set_nested_value(&mut arr[*idx], &segs[1..], value);
+        }
+        (PathSeg::Index(idx), Value::Object(map)) => {
+            let k = idx.to_string();
+            let child = map
+                .entry(k)
+                .or_insert_with(|| fresh_container_for(&segs[1]));
+            if !is_container(child) {
+                *child = fresh_container_for(&segs[1]);
+            }
+            set_nested_value(child, &segs[1..], value);
+        }
+        (PathSeg::Key(k), Value::Object(map)) => {
+            let child = map
+                .entry(k.clone())
+                .or_insert_with(|| fresh_container_for(&segs[1]));
+            if !is_container(child) {
+                *child = fresh_container_for(&segs[1]);
+            }
+            set_nested_value(child, &segs[1..], value);
+        }
+        (PathSeg::Key(_), Value::Array(_)) => {}
+        (_, other) => {
+            *other = fresh_container_for(&segs[0]);
+            set_nested_value(other, segs, value);
         }
     }
 }

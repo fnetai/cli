@@ -1991,4 +1991,214 @@ process.stdout.write('{"done":true}\\n');
       nested: { xy: 'def_n' },
     });
   }, 120_000);
+
+  test('#391: Bun and Rust twins match dot-prop v10 across empty segments, [], leading-zero/signed keys, array creation, invalid index errors, get_value_path (.length/disallowed), and empty-input dotted params', () => {
+    // 1. Valid dot-prop edge cases on assign: empty segments, literal [], non-index numbers, array creation, existing object, disallowed keys
+    const validBunYaml = `main:
+  steps:
+    - s1:
+        assign:
+          - "e1.a..b": 1
+          - "e2.a.": 2
+          - ".lead": 3
+          - "b1[]": 4
+          - "b2.k[]": 5
+          - "n1[01]": 6
+          - "n2.01": 7
+          - "n3.+1": 8
+          - "n4[1000001]": 9
+          - "arr1.0": 10
+          - "arr2[0]": 11
+          - "arr3.1.x": 12
+          - "arr4.0.0": 13
+          - "obj.k": 14
+          - "obj.0": 15
+          - "blocked.constructor": 99
+          - "blocked.__proto__": 99
+          - "blocked.prototype": 99
+    - done:
+        return: 'e::({ e1: v.e1, e2: v.e2, empty: v[""], b1: v["b1[]"], b2: v.b2, n1: v.n1, n2: v.n2, n3: v.n3, n4: v.n4, arr1: v.arr1, arr2: v.arr2, arr3: v.arr3, arr4: v.arr4, obj: v.obj, blocked: v.blocked ?? null })'
+`;
+    const validRustYaml = `main:
+  steps:
+    - s1:
+        assign:
+          - "e1.a..b": 1
+          - "e2.a.": 2
+          - ".lead": 3
+          - "b1[]": 4
+          - "b2.k[]": 5
+          - "n1[01]": 6
+          - "n2.01": 7
+          - "n3.+1": 8
+          - "n4[1000001]": 9
+          - "arr1.0": 10
+          - "arr2[0]": 11
+          - "arr3.1.x": 12
+          - "arr4.0.0": 13
+          - "obj.k": 14
+          - "obj.0": 15
+          - "blocked.constructor": 99
+          - "blocked.__proto__": 99
+          - "blocked.prototype": 99
+    - done:
+        return: 'e::serde_json::json!({ "e1": flow.get_var("e1"), "e2": flow.get_var("e2"), "empty": flow.get_var(""), "b1": flow.get_var("b1[]"), "b2": flow.get_var("b2"), "n1": flow.get_var("n1"), "n2": flow.get_var("n2"), "n3": flow.get_var("n3"), "n4": flow.get_var("n4"), "arr1": flow.get_var("arr1"), "arr2": flow.get_var("arr2"), "arr3": flow.get_var("arr3"), "arr4": flow.get_var("arr4"), "obj": flow.get_var("obj"), "blocked": flow.get_var("blocked") })'
+`;
+    const { binPath: rsValidBin } = buildRustFlow('rs-391-valid', validRustYaml);
+    const { entry: bunValidEntry } = buildBunFlow('bun-391-valid', validBunYaml);
+    const rsValid = runRustBin(rsValidBin);
+    const bunValid = runBunFlow(bunValidEntry);
+    expect(rsValid.status).toBe(0);
+    expect(bunValid.status).toBe(0);
+    expect(rsValid.json).toEqual(bunValid.json);
+    expect(rsValid.json).toEqual({
+      e1: { a: { '': { b: 1 } } },
+      e2: { a: { '': 2 } },
+      empty: { lead: 3 },
+      b1: 4,
+      b2: { 'k[]': 5 },
+      n1: { '01': 6 },
+      n2: { '01': 7 },
+      n3: { '+1': 8 },
+      n4: { '1000001': 9 },
+      arr1: [10],
+      arr2: [11],
+      arr3: [null, { x: 12 }],
+      arr4: [[13]],
+      obj: { k: 14, '0': 15 },
+      blocked: null,
+    });
+
+    // 2. Invalid dot-prop paths throw exact dot-prop v10 error messages at runtime (catchable in try:/except:)
+    const invalidBunYaml = `main:
+  params:
+    - key
+  steps:
+    - guard:
+        try:
+          steps:
+            - set_bad:
+                assign:
+                  - v::key: 1
+            - ok:
+                return:
+                  ok: true
+        except:
+          return:
+            err: e::error.message
+`;
+    const invalidRustYaml = `main:
+  params:
+    - key
+  steps:
+    - guard:
+        try:
+          steps:
+            - set_bad:
+                assign:
+                  - v::key: 1
+            - ok:
+                return:
+                  ok: true
+        except:
+          return:
+            err: e::error["message"].clone()
+`;
+    const { binPath: rsInvalidBin } = buildRustFlow('rs-391-invalid', invalidRustYaml);
+    const { entry: bunInvalidEntry } = buildBunFlow('bun-391-invalid', invalidBunYaml);
+    const invalidKeys = [
+      ['a[x]', "Invalid character 'x' in an index at position 3"],
+      ['a[\'k\']', "Invalid character ''' in an index at position 3"],
+      ['a["k"]', 'Invalid character \'"\' in an index at position 3'],
+      ['a[0]x', "Invalid character 'x' after an index at position 5"],
+      ['a[0\\]', "Invalid character '\\' in an index at position 4"],
+      ['a[0]\\x', "Invalid character '\\' after an index at position 5"],
+      ['a[0', 'Index was not closed'],
+      ['a[', 'Index was not closed'],
+      ['a[+1]', "Invalid character '+' in an index at position 3"],
+      ['a[-1]', "Invalid character '-' in an index at position 3"],
+      ['a[ 0 ]', "Invalid character ' ' in an index at position 3"],
+      ['😀[x]', "Invalid character 'x' in an index at position 3"],
+    ];
+    for (const [key, expectedMsg] of invalidKeys) {
+      const payload = ['--json', JSON.stringify({ key })];
+      const rsErr = runRustBin(rsInvalidBin, payload);
+      const bunErr = runBunFlow(bunInvalidEntry, payload);
+      expect(rsErr.status).toBe(0);
+      expect(bunErr.status).toBe(0);
+      expect(rsErr.stdout).toBe(bunErr.stdout);
+      expect(rsErr.json?.err).toBe(expectedMsg);
+    }
+
+    // 3. get_value_path (.length on string/array, string index, disallowed keys) + non-default dotted params with & without input
+    const paramsBunYaml = `main:
+  params:
+    - "s.length"
+    - "s2.0"
+    - "a.length"
+    - "d.constructor"
+    - "d.__proto__"
+    - "nested.x"
+    - "idx.0"
+  steps:
+    - done:
+        return: 'e::({ s: v.s ?? null, s2: v.s2 ?? null, a: v.a ?? null, d: v.d ?? null, nested: v.nested ?? null, idx: v.idx ?? null })'
+`;
+    const paramsRustYaml = `main:
+  params:
+    - "s.length"
+    - "s2.0"
+    - "a.length"
+    - "d.constructor"
+    - "d.__proto__"
+    - "nested.x"
+    - "idx.0"
+  steps:
+    - done:
+        return: 'e::serde_json::json!({ "s": flow.get_var("s"), "s2": flow.get_var("s2"), "a": flow.get_var("a"), "d": flow.get_var("d"), "nested": flow.get_var("nested"), "idx": flow.get_var("idx") })'
+`;
+    const { binPath: rsParamBin } = buildRustFlow('rs-391-params', paramsRustYaml);
+    const { entry: bunParamEntry } = buildBunFlow('bun-391-params', paramsBunYaml);
+
+    const populatedPayload = [
+      '--json',
+      JSON.stringify({ s: 'abc', s2: 'xyz', a: [10, 20], d: { constructor: 7 } }),
+    ];
+    const rsPop = runRustBin(rsParamBin, populatedPayload);
+    const bunPop = runBunFlow(bunParamEntry, populatedPayload);
+    expect(rsPop.status).toBe(0);
+    expect(bunPop.status).toBe(0);
+    expect(rsPop.stdout).toBe(bunPop.stdout);
+    expect(rsPop.json).toEqual({
+      s: { length: 3 },
+      s2: ['x'],
+      a: { length: 2 },
+      d: null,
+      nested: {},
+      idx: [null],
+    });
+
+    const emptyPayload = ['--json', '{}'];
+    const rsEmpty = runRustBin(rsParamBin, emptyPayload);
+    const bunEmpty = runBunFlow(bunParamEntry, emptyPayload);
+    expect(rsEmpty.status).toBe(0);
+    expect(bunEmpty.status).toBe(0);
+    expect(rsEmpty.stdout).toBe(bunEmpty.stdout);
+    expect(rsEmpty.json).toEqual({
+      s: {},
+      s2: [null],
+      a: {},
+      d: null,
+      nested: {},
+      idx: [null],
+    });
+
+    const emojiPayload = ['--json', JSON.stringify({ s: '😀' })];
+    const rsEmoji = runRustBin(rsParamBin, emojiPayload);
+    const bunEmoji = runBunFlow(bunParamEntry, emojiPayload);
+    expect(rsEmoji.status).toBe(0);
+    expect(bunEmoji.status).toBe(0);
+    expect(rsEmoji.stdout).toBe(bunEmoji.stdout);
+    expect(rsEmoji.json?.s).toEqual({ length: 2 });
+  }, 120_000);
 });

@@ -121,17 +121,17 @@ async fn run_subflow_inner(input: Value, explicit_undef: Vec<String>, sub_ctx: F
     } else {
         {{ param.defaultExpr }}
     };
-    flow.set_var({{ param.keyLit }}, __param_val);
+    flow.set_var({{ param.keyLit }}, __param_val)?;
 {%- else %}
 {%- if param.isPathKey %}
-    flow.set_var({{ param.keyLit }}, crate::core::flow_engine::get_value_path(&input, {{ param.keyLit }}));
+    flow.set_var({{ param.keyLit }}, crate::core::flow_engine::get_value_path(&input, {{ param.keyLit }})?)?;
 {%- else %}
-    flow.set_var({{ param.keyLit }}, params_map.and_then(|m| m.get({{ param.keyLit }})).cloned());
+    flow.set_var({{ param.keyLit }}, params_map.and_then(|m| m.get({{ param.keyLit }})).cloned())?;
 {%- endif %}
 {%- endif %}
 {%- endfor %}
 {%- if flow.params.length > 0 %}
-    flow.set_var("$params", Some(input.clone()));
+    flow.set_var("$params", Some(input.clone()))?;
 {%- endif %}
 {%- if flow.entryStepLit %}
     let mut cursor: Option<String> = Some({{ flow.entryStepLit }}.to_string());
