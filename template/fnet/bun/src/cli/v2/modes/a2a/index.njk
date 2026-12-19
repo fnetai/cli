@@ -24,8 +24,6 @@
      that says steps: false (a skill, the front desk) shows none of its own.
    - The same guards as the MCP server: on a loopback address only local hosts
      and pages, and those the project file names (cli.a2a.hosts, origins).
-   - Rule 3 note: plain include tags below preserve exact blank-line seams
-     under renderTemplatesDir (standard FileSystemLoader keeps EOF \n).
    ============================================================================ #}
 
 if (cliMode === 'a2a') {
@@ -77,11 +75,13 @@ if (cliMode === 'a2a') {
     skills: skills.map(({ card }) => ({ ...card, securityRequirements: [] })),
     signatures: []
   };
-{% include "./task-store.njk" %}
+{%- include "./task-store.njk" %}
+
   // QUESTIONS. A skill asks its prompt: steps of the agent that sent the task, as a tool asks
   // its client (the same questions, the same answers).
-  {% include "../questions.njk" %}
+{%- include "../questions.njk" %}
+  {# plain include: error-facts.njk has no blank line after header #}
   {% include "../error-facts.njk" %}
-{% include "./executor.njk" %}
-{%- include "./server.njk" -%}
+{%- include "./executor.njk" %}
+{%- include "./server.njk" %}
 }
