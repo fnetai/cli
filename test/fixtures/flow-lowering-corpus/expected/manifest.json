@@ -272,8 +272,8 @@
     ]
   },
   "e07": {
-    "status": 1,
-    "intentionalFix": false,
+    "status": 0,
+    "intentionalFix": true,
     "files": [
       "B_0_0_assign.js"
     ]

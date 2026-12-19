@@ -24,7 +24,7 @@ function walkFiles(dir, root = dir) {
   return out;
 }
 
-function buildCase(srcDir, tag, extraArgs = []) {
+function buildCase(srcDir, tag, extraArgs = [], extraEnv = {}) {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-corpus-')));
   TMP_DIRS.push(tmp);
   fs.cpSync(srcDir, tmp, {
@@ -32,7 +32,7 @@ function buildCase(srcDir, tag, extraArgs = []) {
     filter: (s) => !s.includes('.workspace') && !s.includes('node_modules'),
   });
   const args = [CLI_ENTRY, 'build', '--mode', 'file', ...(tag ? ['--ftag', tag] : []), ...extraArgs];
-  const r = spawnSync('bun', args, { cwd: tmp, encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } });
+  const r = spawnSync('bun', args, { cwd: tmp, encoding: 'utf8', env: { ...process.env, ...extraEnv } });
   const blocks = walkFiles(path.join(tmp, '.workspace/src/default/blocks'));
   const cliIndex = fs.existsSync(path.join(tmp, '.workspace/src/cli/index.js'))
     ? fs.readFileSync(path.join(tmp, '.workspace/src/cli/index.js'), 'utf8')
@@ -60,13 +60,12 @@ async function compileStandaloneIR(dir, tag) {
   }
 }
 
-afterAll(() => {
-  for (const d of TMP_DIRS) {
-    try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
-  }
-});
-
 describe('Phase 8a.2: 43-case lowering regression corpus (byte-parity with main + documented fixes)', () => {
+  afterAll(() => {
+    for (const d of TMP_DIRS) {
+      try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+    }
+  });
   test('all 30 lowering flows, 11 edge probes, keyorder, and completer match committed expected JS outputs byte-for-byte', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(EXPECTED_DIR, 'manifest.json'), 'utf8'));
 
@@ -115,7 +114,7 @@ describe('Phase 8a.2: 43-case lowering regression corpus (byte-parity with main 
     }
   }, 60_000);
 
-  test('documented intentional fixes: $ replacement patterns (l16), $::...:: code-injection security fix (l17), and U+2028 in e:: (l18)', () => {
+  test('documented intentional fixes: $ replacement patterns (l16), $::...:: code-injection security fix (l17), U+2028 in e:: (l18), and timezone-independent !!timestamp under e:: (e07, #348)', () => {
     // l16: String.replace $ patterns preserved verbatim (base corrupted $$ -> $ and $& -> {stmt})
     const l16 = buildCase(path.join(CORPUS_DIR, 'lower'), 'l16');
     expect(l16.status).toBe(0);
@@ -132,6 +131,19 @@ describe('Phase 8a.2: 43-case lowering regression corpus (byte-parity with main 
     const l18 = buildCase(path.join(CORPUS_DIR, 'lower'), 'l18');
     expect(l18.status).toBe(0);
     expect(l18.blocks['B_0_0_assign.js']).toContain('flow.set("ls", "a\u2028b" + v.x)');
+
+    // e07 (#348): !!timestamp under e:: lowers to UTC ISO string identically across time zones
+    const zones = ['UTC', 'Europe/Berlin', 'America/New_York', 'Asia/Tokyo'];
+    const baseline = buildCase(path.join(CORPUS_DIR, 'edge'), 'e07', ['--emit-ir'], { TZ: zones[0] });
+    expect(baseline.status).toBe(0);
+    expect(baseline.blocks['B_0_0_assign.js']).toContain('when: "2020-01-02T00:00:00.000Z"');
+    expect(baseline.blocks['B_0_0_assign.js']).not.toContain('GMT');
+    for (const tz of zones.slice(1)) {
+      const other = buildCase(path.join(CORPUS_DIR, 'edge'), 'e07', ['--emit-ir'], { TZ: tz });
+      expect(other.status).toBe(0);
+      expect(other.blocks['B_0_0_assign.js']).toBe(baseline.blocks['B_0_0_assign.js']);
+      expect(other.irJson).toBe(baseline.irJson);
+    }
   });
 
   test('builder --emit-ir and standalone FlowFrontend.buildIR() produce byte-identical IR (incl. mcp-10, mcp-14, completer)', async () => {
