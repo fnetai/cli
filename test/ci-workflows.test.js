@@ -20,6 +20,12 @@ import {
   computeNextVersion,
   evaluateNextRelease,
 } from '../scripts/release/next-due.mjs';
+import {
+  extractReleasePrInfo,
+  classifyReleasePrRuns,
+  formatManualApproveNotice,
+  approveReleasePrCi,
+} from '../scripts/ci/approve-release-pr-ci.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const WORKFLOWS_DIR = path.join(REPO_ROOT, '.github', 'workflows');
@@ -180,7 +186,7 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(red.steps.some((s) => String(s.run || '').includes('scripts/ci/report-main-red.mjs'))).toBe(true);
   });
 
-  test('RT8–RT10: release-please@v5 uses GITHUB_TOKEN (no App token), dispatches ci on Release PR, single workflow_call publish path, draft->undraft release, and concurrency', () => {
+  test('RT8–RT10: release-please@v5 uses GITHUB_TOKEN (no App token), approves Release PR action_required ci run, single workflow_call publish path, draft->undraft release, and concurrency', () => {
     const { doc: rpDoc, raw: rpRaw } = readWorkflow('release-please.yml');
     expect(hasKey(rpDoc.on, 'push')).toBe(true);
     expect(rpDoc.on.push.branches).toContain('main');
@@ -191,13 +197,13 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(hasKey(rpDoc, 'concurrency')).toBe(true);
     expect(rpDoc.concurrency['cancel-in-progress']).toBe(false);
 
-    // Permissions include issues: write and actions: write (for dispatching regression.yml)
+    // Least-privilege permissions: actions: read (approval uses scoped RELEASE_CI_APPROVE_TOKEN)
     expect(rpDoc.permissions?.contents).toBe('write');
     expect(rpDoc.permissions?.['pull-requests']).toBe('write');
     expect(rpDoc.permissions?.issues).toBe('write');
-    expect(rpDoc.permissions?.actions).toBe('write');
+    expect(rpDoc.permissions?.actions).toBe('read');
 
-    // Uses release-please-action@v5 with secrets.GITHUB_TOKEN (no GitHub App token)
+    // Uses release-please-action@v5 with secrets.GITHUB_TOKEN (no GitHub App token, keeping single publish path)
     const rpJob = rpDoc.jobs['release-please'];
     const rpActionStep = rpJob.steps.find((s) => String(s.uses || '').startsWith('googleapis/release-please-action@'));
     expect(rpActionStep?.uses).toBe('googleapis/release-please-action@v5');
@@ -205,11 +211,14 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(rpRaw).not.toContain('create-github-app-token');
     expect(rpRaw).not.toMatch(/RELEASE_PLEASE_TOKEN|APP_PRIVATE_KEY/);
 
-    // Dispatches regression.yml on the Release PR branch so GITHUB_TOKEN PRs report `ci`
-    const dispatchStep = rpJob.steps.find((s) => String(s.run || '').includes('gh workflow run regression.yml'));
-    expect(dispatchStep).toBeDefined();
-    expect(String(dispatchStep.if || '')).toContain("steps.release.outputs.pr != ''");
-    expect(String(dispatchStep.run || '')).toContain('--ref');
+    // Approves the native pull_request regression.yml run on the Release PR head SHA (#361)
+    // instead of dispatching an unused workflow_dispatch run that GitHub ignores for PR checks.
+    expect(rpRaw).not.toContain('gh workflow run regression.yml');
+    const approveStep = rpJob.steps.find((s) => String(s.run || '').includes('scripts/ci/approve-release-pr-ci.mjs'));
+    expect(approveStep).toBeDefined();
+    expect(String(approveStep.if || '')).toContain("steps.release.outputs.pr != ''");
+    expect(approveStep.env?.RELEASE_CI_APPROVE_TOKEN).toBe('${{ secrets.RELEASE_CI_APPROVE_TOKEN }}');
+    expect(approveStep.env?.GH_TOKEN).toBe('${{ secrets.GITHUB_TOKEN }}');
 
     // Exactly ONE publish path from release-please.yml: workflow_call to release-binaries.yml
     const reusableCalls = Object.values(rpDoc.jobs).filter((j) => Boolean(j.uses));
@@ -547,5 +556,138 @@ describe('scripts/release/next-due.mjs unit tests (RT7)', () => {
       workflowRuns: [{ head_sha: head, event: 'pull_request', status: 'completed', conclusion: 'success', created_at: '2026-12-17T02:00:00Z' }],
     });
     expect(prOnly.status).toBe('pending');
+  });
+});
+
+describe('scripts/ci/approve-release-pr-ci.mjs unit tests (#361)', () => {
+  test('extractReleasePrInfo parses PR number and branch name safely', () => {
+    expect(extractReleasePrInfo('{"number":362,"headBranchName":"release-please--branches--main"}')).toEqual({
+      number: 362,
+      branch: 'release-please--branches--main',
+    });
+    expect(extractReleasePrInfo('{"headRefName":"release-please--main"}')).toEqual({
+      number: null,
+      branch: 'release-please--main',
+    });
+    expect(extractReleasePrInfo('not-json')).toEqual({ number: null, branch: '' });
+  });
+
+  test('classifyReleasePrRuns detects completed+action_required, status=action_required, and active/passed precedence', () => {
+    // GitHub API shape observed on PR #362 (run 50473820332)
+    expect(
+      classifyReleasePrRuns([{ id: 101, status: 'completed', conclusion: 'action_required' }]),
+    ).toEqual({
+      state: 'needs_approval',
+      run: { id: 101, status: 'completed', conclusion: 'action_required' },
+    });
+
+    // Alternate status === 'action_required' representation
+    expect(
+      classifyReleasePrRuns([{ id: 102, status: 'action_required', conclusion: null }]),
+    ).toEqual({
+      state: 'needs_approval',
+      run: { id: 102, status: 'action_required', conclusion: null },
+    });
+
+    // Active or already-passed run takes precedence over an older action_required run
+    expect(
+      classifyReleasePrRuns([
+        { id: 103, status: 'completed', conclusion: 'action_required' },
+        { id: 104, status: 'in_progress', conclusion: null },
+      ]),
+    ).toEqual({
+      state: 'already_active',
+      run: { id: 104, status: 'in_progress', conclusion: null },
+    });
+
+    expect(classifyReleasePrRuns([])).toEqual({ state: 'not_found', run: null });
+  });
+
+  test('approveReleasePrCi polls, approves action_required run using approveToken only, and degrades gracefully without secret', async () => {
+    const calls = [];
+    const logs = [];
+    let pollCount = 0;
+
+    const fakeGh = (args, opts) => {
+      calls.push({ args, token: opts?.token });
+      if (args[0] === 'pr') {
+        return JSON.stringify({
+          number: 362,
+          headRefOid: '984a95e0704359b9d5e6ed7375e4801eba7ca40d',
+          headRefName: 'release-please--branches--main--components--cli',
+        });
+      }
+      if (args[0] === 'api' && args[1]?.includes('/runs?')) {
+        pollCount++;
+        if (pollCount === 1) return JSON.stringify({ workflow_runs: [] });
+        return JSON.stringify({
+          workflow_runs: [{ id: 50473820332, status: 'completed', conclusion: 'action_required' }],
+        });
+      }
+      if (args[0] === 'api' && args[1] === '-X' && args[2] === 'POST') {
+        return '';
+      }
+      throw new Error(`Unexpected gh call: ${args.join(' ')}`);
+    };
+
+    const approved = await approveReleasePrCi({
+      repo: 'fnetai/cli',
+      prJson: JSON.stringify({ number: 362 }),
+      readToken: 'gh-read-token',
+      approveToken: 'pat-approve-token',
+      maxAttempts: 3,
+      pollIntervalMs: 0,
+      runGh: fakeGh,
+      wait: async () => {},
+      log: (msg) => logs.push(msg),
+    });
+
+    expect(approved).toEqual({
+      action: 'approved',
+      runId: 50473820332,
+      headSha: '984a95e0704359b9d5e6ed7375e4801eba7ca40d',
+    });
+    // Read calls used readToken; only the POST approve call used approveToken
+    expect(calls[0].token).toBe('gh-read-token');
+    expect(calls[1].token).toBe('gh-read-token');
+    expect(calls[2].token).toBe('gh-read-token');
+    expect(calls[3]).toEqual({
+      args: ['api', '-X', 'POST', 'repos/fnetai/cli/actions/runs/50473820332/approve'],
+      token: 'pat-approve-token',
+    });
+
+    // Without approveToken: logs clear manual notice and exits without POST
+    const manualLogs = [];
+    const manualCalls = [];
+    const manual = await approveReleasePrCi({
+      repo: 'fnetai/cli',
+      prJson: JSON.stringify({ number: 362 }),
+      readToken: 'gh-read-token',
+      approveToken: '',
+      maxAttempts: 2,
+      pollIntervalMs: 0,
+      runGh: (args, opts) => {
+        manualCalls.push(args);
+        if (args[0] === 'pr') {
+          return JSON.stringify({ number: 362, headRefOid: 'd0efc418eb558bf491f8b66e9ce601e8c2a7634d' });
+        }
+        return JSON.stringify({
+          workflow_runs: [{ id: 50476303936, status: 'completed', conclusion: 'action_required' }],
+        });
+      },
+      wait: async () => {},
+      log: (msg) => manualLogs.push(msg),
+    });
+    expect(manual.action).toBe('manual_notice');
+    expect(manualCalls.some((a) => a.includes('POST'))).toBe(false);
+    expect(manualLogs[0]).toBe(
+      formatManualApproveNotice({
+        repo: 'fnetai/cli',
+        prNumber: 362,
+        headSha: 'd0efc418eb558bf491f8b66e9ce601e8c2a7634d',
+        runId: 50476303936,
+      }),
+    );
+    expect(manualLogs[0]).toContain('gh api -X POST repos/fnetai/cli/actions/runs/50476303936/approve');
   });
 });
