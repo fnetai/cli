@@ -431,14 +431,14 @@ process.stdout.write(JSON.stringify({ ok: true, got: JSON.parse(txt) }) + '\\n')
     expect(out.missing.message).toContain('bin:missing-tool is not installed with fbin');
 
     expect(out.legacy).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
-    expect(out.legacy.message).toContain('was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall');
+    expect(out.legacy.message).toContain('was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust), rebuild and reinstall');
     expect(fs.existsSync(legacyMarker)).toBe(false); // NEVER spawned!
 
     expect(out.gone).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
     expect(out.gone.message).toContain('missing');
 
     expect(out.symNoProto).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
-    expect(out.symNoProto.message).toContain('was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall');
+    expect(out.symNoProto.message).toContain('was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust), rebuild and reinstall');
 
     expect(out.noSha).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
     expect(out.noSha.message).toContain('missing sha256');
@@ -1224,7 +1224,7 @@ await new Promise((r) => setTimeout(r, 30000));
     expect(await waitForPidDead(gpidD, 1500)).toBe(true);
   }, 60000);
 
-  test.skipIf(!IS_WIN)('H3/L6 (Windows): <name>/.exe/.cmd lookup, .cmd invocation, % refusal, Python direct spawn bypassing cmd.exe, and taskkill /T /F on timeout', async () => {
+  test.skipIf(!IS_WIN)('H3/L6 (Windows): <name>/.exe/.cmd lookup, .cmd invocation, % refusal, and taskkill /T /F on timeout', async () => {
     const homeDir = path.join(ROOT, 'home-win');
     fs.mkdirSync(homeDir, { recursive: true });
 
@@ -1268,30 +1268,13 @@ process.stdout.write(JSON.stringify({ via: 'exe', got: JSON.parse(txt) }) + '\\n
     const cmdDummy = path.join(binDir, 'prio-tool.cmd');
     fs.writeFileSync(cmdDummy, '@echo {"via":"cmd"}\r\n', 'utf8');
 
-    // 3. Non-Python .cmd path containing '%' must be refused with BinaryNotCallable (L6)
+    // 3. .cmd path containing '%' must be refused with BinaryNotCallable (L6)
     const pctDir = path.join(ROOT, 'dir%TEMP%win');
     fs.mkdirSync(pctDir, { recursive: true });
     const pctCmd = path.join(pctDir, 'unsafe.cmd');
     fs.writeFileSync(pctCmd, '@echo {"bad":true}\r\n', 'utf8');
 
-    // 4. Python record whose .cmd path contains '%' bypasses cmd.exe and spawns record.python directly (L6)
-    const pyWs = path.join(ROOT, 'py%TEMP%ws', '.workspace');
-    const pyCliIndex = path.join(pyWs, 'src', 'cli', 'index.py');
-    fs.mkdirSync(path.dirname(pyCliIndex), { recursive: true });
-    fs.mkdirSync(path.join(pyWs, '.bin'), { recursive: true });
-    // Use Bun as the recorded "python" executable so this runs cleanly even if python.exe is not installed
-    fs.writeFileSync(
-      pyCliIndex,
-      `const txt = await new Response(Bun.stdin.stream()).text();
-process.stdout.write(JSON.stringify({ direct: true, pythonpath: process.env.PYTHONPATH, got: JSON.parse(txt) }) + '\\n');\n`,
-      'utf8'
-    );
-    const pyCmdSource = path.join(pyWs, '.bin', 'py-direct.cmd');
-    fs.writeFileSync(pyCmdSource, '@echo SHOULD_NOT_USE_CMD\r\n', 'utf8');
-    const pyInstalledCmd = path.join(pctDir, 'py-direct.cmd');
-    fs.copyFileSync(pyCmdSource, pyInstalledCmd);
-
-    // 5. Slow Windows binary spawning a grandchild to verify taskkill /T /F kills both on timeout
+    // 4. Slow Windows binary spawning a grandchild to verify taskkill /T /F kills both on timeout
     const winGpidFile = path.join(ROOT, 'win-grandchild.pid');
     installMockBinary(
       homeDir,
@@ -1308,15 +1291,6 @@ await new Promise((r) => setTimeout(r, 30000));`
     reg.binaries['prio-tool.exe'] = { path: exeReal, sha256: sha256File(exeReal), protocols: ['call/1'], isSymlink: false };
     reg.binaries['prio-tool.cmd'] = { path: cmdDummy, sha256: sha256File(cmdDummy), protocols: ['call/1'], isSymlink: false };
     reg.binaries['pct-cmd.cmd'] = { path: pctCmd, sha256: sha256File(pctCmd), protocols: ['call/1'], isSymlink: false };
-    reg.binaries['py-direct.cmd'] = {
-      path: pyInstalledCmd,
-      source: pyCmdSource,
-      sha256: sha256File(pyInstalledCmd),
-      protocols: ['call/1'],
-      runtime: 'python',
-      python: process.execPath,
-      isSymlink: false,
-    };
     fs.writeFileSync(metaFile, JSON.stringify(reg, null, 2), 'utf8');
 
     const probeCode = `
@@ -1329,7 +1303,6 @@ await new Promise((r) => setTimeout(r, 30000));`
       out.cmdOk = await cap(() => callBin({ name: 'win-cmd-tool', step: 'w', hasArgs: true, args: { x: 7 } }));
       out.exeFirst = await cap(() => callBin({ name: 'prio-tool', step: 'w', hasArgs: true, args: { k: 9 } }));
       out.pctRefused = await cap(() => callBin({ name: 'pct-cmd', step: 'w' }));
-      out.pyDirect = await cap(() => callBin({ name: 'py-direct', step: 'w', hasArgs: true, args: { ok: 1 } }));
       out.timeout = await cap(() => callBin({ name: 'win-slow-tree', step: 'w', timeout: '2500ms' }));
       console.log(JSON.stringify(out));
     `;
@@ -1346,10 +1319,6 @@ await new Promise((r) => setTimeout(r, 30000));`
     expect(out.exeFirst).toEqual({ ok: true, value: { via: 'exe', got: { k: 9 } } });
     expect(out.pctRefused).toMatchObject({ ok: false, name: 'BinaryNotCallable' });
     expect(out.pctRefused.message).toContain('%');
-    expect(out.pyDirect).toEqual({
-      ok: true,
-      value: { direct: true, pythonpath: path.join(pyWs, 'src'), got: { ok: 1 } },
-    });
     expect(out.timeout).toMatchObject({ ok: false, name: 'BinaryCallError', code: 'TIMEOUT' });
     // Unconditional: prove the grandchild actually spawned AND was killed by taskkill /T /F
     expect(fs.existsSync(winGpidFile)).toBe(true);

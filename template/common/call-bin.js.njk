@@ -200,7 +200,7 @@ async function resolveCallableBinary(name, mods) {
   const protocols = record.protocols;
   if (!Array.isArray(protocols) || !protocols.includes('call/1')) {
     throw makeFlowError(
-      `bin:${name} was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall`,
+      `bin:${name} was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust), rebuild and reinstall`,
       { name: 'BinaryNotCallable' }
     );
   }
@@ -1576,32 +1576,8 @@ function writeStdinWithBackpressure(stdin, inputBuf, isDone) {
   })();
 }
 
-function spawnCallBinary(name, record, spawnOpts, { spawn, fs, path }) {
+function spawnCallBinary(name, record, spawnOpts, { spawn }) {
   if (process.platform === 'win32') {
-    // Avoid cmd.exe for Python records (cmd.exe expands %VAR% even inside quotes, and % is legal
-    // in Windows user names): spawn the recorded Python executable with cli/index.py directly.
-    if (record.runtime === 'python' && typeof record.python === 'string' && record.python) {
-      const wsSrc =
-        typeof record.source === 'string' && record.source
-          ? path.resolve(path.dirname(record.source), '..', 'src')
-          : typeof record.projectDir === 'string' && record.projectDir
-            ? path.join(record.projectDir, '.workspace', 'src')
-            : null;
-      const cliIndex = wsSrc ? path.join(wsSrc, 'cli', 'index.py') : null;
-      if (cliIndex && fs.existsSync(cliIndex)) {
-        if (!fs.existsSync(record.python)) {
-          throw makeFlowError(
-            `bin:${name} Python environment not found at ${record.python}; run \`fnode build\``,
-            { name: 'BinaryCallError', code: 126 }
-          );
-        }
-        return spawn(record.python, [cliIndex, '--cli-mode', 'call'], {
-          ...spawnOpts,
-          env: { ...spawnOpts.env, PYTHONPATH: wsSrc },
-        });
-      }
-    }
-
     if (/\.(cmd|bat)$/i.test(record.path)) {
       if (record.path.includes('%')) {
         throw makeFlowError(

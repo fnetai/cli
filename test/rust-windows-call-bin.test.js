@@ -73,8 +73,8 @@ afterAll(() => {
   }
 });
 
-describe('Phase 8b.2 F6 (Windows): Rust flow call: bin: (.exe, .cmd with spaces, % refusal, Python direct spawn) & pipeline: taskkill /T', () => {
-  test.skipIf(!IS_WIN)('builds and runs a Rust flow calling .exe, spaced .cmd, Python direct spawn, and pipeline timeout with taskkill /T', async () => {
+describe('Phase 8b.2 F6 (Windows): Rust flow call: bin: (.exe, .cmd with spaces, % refusal) & pipeline: taskkill /T', () => {
+  test.skipIf(!IS_WIN)('builds and runs a Rust flow calling .exe, spaced .cmd, % refusal, and pipeline timeout with taskkill /T', async () => {
     const fakeHome = makeTempDir('fnet-win-home-');
     const binsDir = path.join(fakeHome, '.fnet', 'bin');
     const spacedDir = path.join(fakeHome, 'dir with spaces');
@@ -115,29 +115,6 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     const pctCmd = path.join(pctDir, 'pct-callee.cmd');
     fs.writeFileSync(pctCmd, `@echo off\r\necho {"bad":true}\r\n`, 'utf8');
 
-    // 4. Create a Python fbin record whose workspace cli/index.py exists; test missing python -> code 126
-    //    AND (when python is on PATH) direct spawn bypassing cmd.exe even when record.path has '%'.
-    const pyMissingWs = makeTempDir('fnet-win-pymiss-');
-    fs.mkdirSync(path.join(pyMissingWs, '.workspace', 'src', 'cli'), { recursive: true });
-    fs.writeFileSync(path.join(pyMissingWs, '.workspace', 'src', 'cli', 'index.py'), 'print("{}")\n', 'utf8');
-    const pyMissingCmd = path.join(binsDir, 'py-missing.cmd');
-    fs.writeFileSync(pyMissingCmd, '@echo off\r\nexit /b 1\r\n', 'utf8');
-
-    const pyWhich = spawnSync('where', ['python'], { encoding: 'utf8' });
-    const hostPython = pyWhich.status === 0
-      ? pyWhich.stdout.split(/\r?\n/).map((s) => s.trim()).find((s) => s && fs.existsSync(s))
-      : null;
-
-    const pyDirectWs = makeTempDir('fnet-win-pydirect-');
-    fs.mkdirSync(path.join(pyDirectWs, '.workspace', 'src', 'cli'), { recursive: true });
-    fs.writeFileSync(
-      path.join(pyDirectWs, '.workspace', 'src', 'cli', 'index.py'),
-      `import json, sys\ndata = json.loads(sys.stdin.read() or "{}")\nprint(json.dumps({"pyDirect": True, "echo": data.get("x")}))\n`,
-      'utf8'
-    );
-    const pyDirectCmd = path.join(pctDir, 'py-direct.cmd'); // Has '%' in .cmd path; bypassed because runtime=python!
-    fs.writeFileSync(pyDirectCmd, '@echo off\r\nexit /b 99\r\n', 'utf8');
-
     const binaries = {
       'win-exe-callee.exe': {
         name: 'win-exe-callee.exe',
@@ -160,32 +137,10 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         sha256: sha256File(pctCmd),
         isSymlink: false,
       },
-      'py-missing.cmd': {
-        name: 'py-missing.cmd',
-        path: pyMissingCmd,
-        protocols: ['call/1'],
-        sha256: sha256File(pyMissingCmd),
-        isSymlink: false,
-        runtime: 'python',
-        python: path.join(pyMissingWs, 'no-such-python.exe'),
-        projectDir: pyMissingWs,
-      },
     };
-    if (hostPython) {
-      binaries['py-direct.cmd'] = {
-        name: 'py-direct.cmd',
-        path: pyDirectCmd,
-        protocols: ['call/1'],
-        sha256: sha256File(pyDirectCmd),
-        isSymlink: false,
-        runtime: 'python',
-        python: hostPython,
-        projectDir: pyDirectWs,
-      };
-    }
     fs.writeFileSync(path.join(metaDir, 'binaries.json'), JSON.stringify({ binaries }, null, 2), 'utf8');
 
-    // 5. Pipeline timeout script that spawns a grandchild and writes grandchild PID to a marker file
+    // 4. Pipeline timeout script that spawns a grandchild and writes grandchild PID to a marker file
     const gcPidFile = path.join(makeTempDir('fnet-win-pipe-'), 'gc.pid');
     const spawnerScript = path.join(fakeHome, 'spawn-gc.js');
     fs.writeFileSync(
@@ -223,20 +178,7 @@ setTimeout(() => {}, 30000);
           assign:
             - pct_name: e::error["name"].clone()
             - pct_has_pct: e::error["message"].as_str().unwrap_or("").contains('%')
-    - call_py_missing:
-        try:
-          call: bin:py-missing
-          args: {}
-        except:
-          assign:
-            - py_miss_name: e::error["name"].clone()
-            - py_miss_code: e::error["code"].clone()
-${hostPython ? `    - call_py_direct:
-        call: bin:py-direct
-        args:
-          x: 7
-        result: py_direct_res
-` : ''}    - pipe_timeout:
+    - pipe_timeout:
         try:
           pipeline: ${JSON.stringify(process.execPath)}
           args: [${JSON.stringify(spawnerScript)}]
@@ -251,9 +193,7 @@ ${hostPython ? `    - call_py_direct:
           cmd_res: v::cmd_res
           pct_name: v::pct_name
           pct_has_pct: v::pct_has_pct
-          py_miss_name: v::py_miss_name
-          py_miss_code: v::py_miss_code
-${hostPython ? '          py_direct_res: v::py_direct_res\n' : ''}          pipe_name: v::pipe_name
+          pipe_name: v::pipe_name
           pipe_code: v::pipe_code
 `,
       },
@@ -272,11 +212,6 @@ ${hostPython ? '          py_direct_res: v::py_direct_res\n' : ''}          pipe
     expect(out.cmd_res).toEqual({ fromCmd: true, mode: 'call' });
     expect(out.pct_name).toBe('BinaryNotCallable');
     expect(out.pct_has_pct).toBe(true);
-    expect(out.py_miss_name).toBe('BinaryCallError');
-    expect(out.py_miss_code).toBe(126);
-    if (hostPython) {
-      expect(out.py_direct_res).toEqual({ pyDirect: true, echo: 7 });
-    }
     expect(out.pipe_name).toBe('PipelineError');
     expect(out.pipe_code).toBe('TIMEOUT');
 
