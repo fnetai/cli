@@ -50,6 +50,10 @@ if (cliMode === 'websocket') {
         let input;
         
         try {
+          {%- if cliView.isBun %}
+          const depthErr = checkJsonDepth(message);
+          if (depthErr) throw new Error(depthErr);
+          {%- endif %}
           input = JSON.parse(message);
         } catch (e) {
           // If not JSON, wrap in object

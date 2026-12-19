@@ -41,7 +41,14 @@
       }
       if (address.pathname === endpoint && request.method === 'POST') {
         let body;
-        try { body = JSON.parse(await request.text()); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+        let rawText;
+        try { rawText = await request.text(); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+        {%- if cliView.isBun %}
+        if (checkJsonDepth(rawText)) {
+          return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, { status: 400 });
+        }
+        {%- endif %}
+        try { body = JSON.parse(rawText); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
         const id = body?.id ?? null;
         // The protocol version of the request: A2A-Version, and 0.3 when it is not said (the
         // agent serves the versions its card says: 1.0).

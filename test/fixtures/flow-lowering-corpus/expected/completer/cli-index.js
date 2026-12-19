@@ -37,9 +37,49 @@ import {
   serveStdio,
   StdioServerTransport,
 } from "@modelcontextprotocol/server/stdio";
+import { PassThrough } from "node:stream";
 
 const parseArgs = () => {
   return argsParser(process.argv.slice(2));
+};
+
+const checkJsonDepth = (src, maxDepth = 127) => {
+  if (typeof src !== "string") return null;
+  let depth = 0;
+  let inString = false;
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src.charCodeAt(i);
+    if (inString) {
+      if (ch === 92) {
+        i += 2;
+        continue;
+      }
+      if (ch === 34) inString = false;
+      i += 1;
+      continue;
+    }
+    if (ch === 34) {
+      inString = true;
+      i += 1;
+      continue;
+    }
+    if (ch === 123 || ch === 91) {
+      depth += 1;
+      if (depth > maxDepth)
+        return "Input JSON exceeds maximum nesting depth of 128";
+      i += 1;
+      continue;
+    }
+    if (ch === 125 || ch === 93) {
+      if (depth > 0) depth -= 1;
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return null;
 };
 
 const run = async () => {
@@ -1303,8 +1343,44 @@ const run = async () => {
       // (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
       const protocolStdout = divertStdoutToStderr();
 
+      const createDepthGuardedStdioInput = (input) => {
+        const guarded = new PassThrough();
+        const decoder = new TextDecoder("utf-8");
+        let buffered = "";
+        const emitLine = (rawLine) => {
+          const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+          if (!line || checkJsonDepth(line)) return;
+          guarded.write(Buffer.from(line + "\n", "utf8"));
+        };
+        input.on("data", (chunk) => {
+          const text =
+            typeof chunk === "string"
+              ? chunk
+              : decoder.decode(chunk, { stream: true });
+          buffered += text;
+          let start = 0;
+          let nl = buffered.indexOf("\n", start);
+          while (nl !== -1) {
+            emitLine(buffered.slice(start, nl));
+            start = nl + 1;
+            nl = buffered.indexOf("\n", start);
+          }
+          if (start > 0) buffered = buffered.slice(start);
+        });
+        input.on("end", () => {
+          buffered += decoder.decode();
+          if (buffered) {
+            emitLine(buffered);
+            buffered = "";
+          }
+          guarded.end();
+        });
+        input.on("error", (err) => guarded.destroy(err));
+        return guarded;
+      };
+      const guardedStdin = createDepthGuardedStdioInput(process.stdin);
       serveStdio(createMcpServer, {
-        transport: new StdioServerTransport(process.stdin, protocolStdout),
+        transport: new StdioServerTransport(guardedStdin, protocolStdout),
       });
 
       return;
@@ -1424,6 +1500,28 @@ const run = async () => {
           if (refused) return refused;
 
           if (url.pathname === mcpEndpoint) {
+            if (request.method === "POST") {
+              const rawBody = await request.text();
+              if (checkJsonDepth(rawBody)) {
+                return Response.json(
+                  {
+                    jsonrpc: "2.0",
+                    error: {
+                      code: -32700,
+                      message: "Parse error: Invalid JSON",
+                    },
+                    id: null,
+                  },
+                  { status: 400 },
+                );
+              }
+              request = new Request(request.url, {
+                method: request.method,
+                headers: request.headers,
+                body: rawBody,
+                signal: request.signal,
+              });
+            }
             return (await isLegacyRequest(request.clone()))
               ? serveLegacy(request)
               : handler.fetch(request);

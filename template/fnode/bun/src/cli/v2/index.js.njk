@@ -73,6 +73,10 @@ import crypto from 'crypto';
    ARGUMENT PARSER
    -------------------------------------------------------------------------- #}
 {% include "./core/args-parser.njk" %}
+{%- if cliView.jsonDepthGuard %}
+
+{% include "./core/json-depth.njk" %}
+{%- endif %}
 
 {# --------------------------------------------------------------------------
    MAIN RUN FUNCTION

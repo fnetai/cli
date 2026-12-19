@@ -1,0 +1,33 @@
+{# Line-buffered stdin filter dropping JSON-RPC lines deeper than 128 levels before StdioServerTransport parses them (fnetai/cli#278); included by modes/mcp/v2/index.njk when cliView.isBun is true. #}
+const createDepthGuardedStdioInput = (input) => {
+  const guarded = new PassThrough();
+  const decoder = new TextDecoder('utf-8');
+  let buffered = '';
+  const emitLine = (rawLine) => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (!line || checkJsonDepth(line)) return;
+    guarded.write(Buffer.from(line + '\n', 'utf8'));
+  };
+  input.on('data', (chunk) => {
+    const text = typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
+    buffered += text;
+    let start = 0;
+    let nl = buffered.indexOf('\n', start);
+    while (nl !== -1) {
+      emitLine(buffered.slice(start, nl));
+      start = nl + 1;
+      nl = buffered.indexOf('\n', start);
+    }
+    if (start > 0) buffered = buffered.slice(start);
+  });
+  input.on('end', () => {
+    buffered += decoder.decode();
+    if (buffered) {
+      emitLine(buffered);
+      buffered = '';
+    }
+    guarded.end();
+  });
+  input.on('error', (err) => guarded.destroy(err));
+  return guarded;
+};
