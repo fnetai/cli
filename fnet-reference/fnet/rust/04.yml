@@ -1,11 +1,13 @@
 main:
   params:
-    - amount: 100
+    - subtotal: 100
+    - region: EU
   steps:
     - calc_tax:
         call: bin:ref-tax-rust
         args:
-          amount: v::amount
+          subtotal: v::subtotal
+          region: v::region
         timeout: 5s
         maxBytes: 65536
         result: tax

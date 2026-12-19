@@ -1,6 +1,7 @@
 main:
   params:
-    - amount: 10
+    - subtotal: 10
+    - region: TR
   steps:
     - read_key:
         assign:
@@ -8,7 +9,8 @@ main:
     - calc:
         call: bin:ref-tax-rust
         args:
-          amount: v::amount
+          subtotal: v::subtotal
+          region: v::region
         result: tax
     - done:
         return:
@@ -20,7 +22,8 @@ quote:
     name: quote
     description: Compute a quote using secrets and call:bin
   params:
-    - amount: 25
+    - subtotal: 25
+    - region: EU
   steps:
     - read_key:
         assign:
@@ -28,7 +31,8 @@ quote:
     - calc:
         call: bin:ref-tax-rust
         args:
-          amount: v::amount
+          subtotal: v::subtotal
+          region: v::region
         result: tax
     - done:
         return:
