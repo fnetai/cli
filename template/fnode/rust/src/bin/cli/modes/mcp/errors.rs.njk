@@ -65,37 +65,9 @@ fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
 }
 
 #[cfg(windows)]
-struct WinMcpStdout(CallStdout);
-
-#[cfg(windows)]
-unsafe impl Send for WinMcpStdout {}
-
-#[cfg(windows)]
-impl tokio::io::AsyncWrite for WinMcpStdout {
-    fn poll_write(
-        self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
-        buf: &[u8],
-    ) -> std::task::Poll<io::Result<usize>> {
-        std::task::Poll::Ready(self.get_mut().0.write_all_bytes(buf).map(|()| buf.len()))
-    }
-
-    fn poll_flush(
-        self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-
-    fn poll_shutdown(
-        self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-}
-
-#[cfg(windows)]
-fn take_mcp_stdio_writer() -> io::Result<WinMcpStdout> {
-    take_call_stdout().map(WinMcpStdout)
+fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
+    use std::os::windows::io::FromRawHandle;
+    let CallStdout::WinHandle(h) = take_call_stdout()?;
+    let std_file = unsafe { std::fs::File::from_raw_handle(h) };
+    Ok(tokio::fs::File::from_std(std_file))
 }

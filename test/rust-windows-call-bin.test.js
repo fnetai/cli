@@ -253,9 +253,10 @@ setTimeout(() => {}, 30000);
     });
     expect(gen.status, gen.stderr).toBe(0);
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
-    expect(cliRs).toContain('#[cfg(windows)]\nstruct WinMcpStdout(CallStdout);');
-    expect(cliRs).toContain('#[cfg(windows)]\nfn take_mcp_stdio_writer() -> io::Result<WinMcpStdout>');
-    expect(cliRs).toContain('take_call_stdout().map(WinMcpStdout)');
+    expect(cliRs).toContain('#[cfg(windows)]\nfn take_mcp_stdio_writer() -> io::Result<tokio::fs::File>');
+    expect(cliRs).toContain('let CallStdout::WinHandle(h) = take_call_stdout()?;');
+    expect(cliRs).toContain('std::fs::File::from_raw_handle(h)');
+    expect(cliRs).toContain('Ok(tokio::fs::File::from_std(std_file))');
     expect(cliRs).toContain('#[cfg(any(unix, windows))]\n    let (mcp_out_writer, stdout_mux_handle)');
   }, 60_000);
 
