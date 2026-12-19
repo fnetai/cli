@@ -10,6 +10,7 @@ import FlowFrontend, {
   substituteMarkers,
 } from '../src/builder/flow-frontend/index.js';
 import { emitJsExpr, BUN_MARKER_MAP } from '../src/builder/runtimes/bun/lower-ir.js';
+import { emitRustExpr } from '../src/builder/runtimes/rust/lower-ir.js';
 
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const FIXTURES_DIR = path.resolve(import.meta.dir, 'fixtures/flow-ir');
@@ -169,6 +170,16 @@ describe('Phase 8a.2: ExprIR parsing, marker substitution & Bun lowering', () =>
     const ts = new Date('2020-01-02T03:04:05.000Z');
     expect(parseExprIR(ts)).toBe('2020-01-02T03:04:05.000Z');
     expect(emitJsExpr(parseExprIR(ts))).toBe('"2020-01-02T03:04:05.000Z"');
+
+    // #348: YAML !!timestamp Date under an e:: object key also lowers to UTC ISO string (or null if invalid)
+    const eDate = parseExprIR({ 'e::when': ts, 'e::bad': new Date('invalid') });
+    expect(eDate).toEqual({ when: '2020-01-02T03:04:05.000Z', bad: null });
+    expect(emitJsExpr(eDate)).toBe('{"when":"2020-01-02T03:04:05.000Z","bad":null}');
+    const rustDateExpr = emitRustExpr(eDate);
+    expect(rustDateExpr).toContain('"2020-01-02T03:04:05.000Z"');
+    expect(rustDateExpr).not.toContain('GMT');
+    const eDateOverwrite = parseExprIR({ 'e::when': ts, when: 'fallback' });
+    expect(eDateOverwrite).toEqual({ when: '2020-01-02T03:04:05.000Z' });
 
     // L2: own __proto__ keys are encoded via tagged object entries without prototype mutation
     const protoInput = Object.defineProperty({ keep: 1 }, '__proto__', {

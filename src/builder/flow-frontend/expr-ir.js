@@ -21,7 +21,9 @@ export function isExprIR(value) {
 /**
  * Parse a YAML value into a runtime-independent, JSON-serialisable ExprIR tree.
  *
- * - `Date` (`!!timestamp`) -> ISO 8601 string (or `null` for invalid Date), matching JSON serialization.
+ * - `Date` (`!!timestamp`) -> ISO 8601 string (or `null` for invalid Date), matching JSON serialization
+ *   (including when used as the value of an `e::` object key, so build output never depends on
+ *   the build machine's local time zone).
  * - `v::path`, `for::path`, `m::path`, `f::path` -> `{ $expr: '<kind>', path }`.
  * - `e::source` -> `{ $expr: 'e', source }` (verbatim in the flow's runtime language; never translated).
  * - `{ 'e::key': raw }` -> replays legacy `value[stmt] = raw; delete value[key]` ordering and
@@ -61,7 +63,11 @@ export function parseExprIR(value) {
         // Drop `e::__proto__`: assigning a string to `__proto__` on a plain object is a no-op in
         // base, and flow expressions must never set an object's prototype at runtime.
         if (exp.statement !== '__proto__') {
-          map[exp.statement] = { $expr: 'raw-e', source: String(raw) };
+          if (raw instanceof Date) {
+            map[exp.statement] = Number.isNaN(raw.getTime()) ? null : raw.toISOString();
+          } else {
+            map[exp.statement] = { $expr: 'raw-e', source: String(raw) };
+          }
           rawEKeys.add(exp.statement);
         }
         delete map[key];
