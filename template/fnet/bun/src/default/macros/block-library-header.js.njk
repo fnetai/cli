@@ -15,7 +15,7 @@
 {% set readsPart = context.lib.type==='atom' and context.lib.atom.protocol==='npm:' and context.transform.libExp and context.transform.libMember %}
 {% macro defaultOf(path) %}
   {% if readsPart %}
-        import * as LIBRARY_ALL from "{{ path }}";
+        import * as LIBRARY_ALL from {{ path | jsDoubleString | safe }};
         const LIBRARY = ((all, member) => {
           const has = (part) => part !== null && part !== undefined && member in Object(part);
           {# The ES module library: the default. The CommonJS library of bun: what require() gave. #}
@@ -25,29 +25,29 @@
           return has(all) ? all : first;
         })(LIBRARY_ALL, {{ context.transform.libMember | dump | safe }});
   {% elif unwrapsDefault %}
-        import { default as LIBRARY_GIVEN } from "{{ path }}";
+        import { default as LIBRARY_GIVEN } from {{ path | jsDoubleString | safe }};
         const LIBRARY = LIBRARY_GIVEN !== null && typeof LIBRARY_GIVEN === 'object' && LIBRARY_GIVEN.__esModule === true && Object.hasOwn(LIBRARY_GIVEN, 'default') ? LIBRARY_GIVEN.default : LIBRARY_GIVEN;
   {% else %}
-        import { default as LIBRARY } from "{{ path }}";
+        import { default as LIBRARY } from {{ path | jsDoubleString | safe }};
   {% endif %}
 {% endmacro %}
 {% if context.lib.type==='atom'%}
   {# Check if this is a use: protocol (native JS) #}
   {% if context.lib.atom.protocol==='use:' %}
     {# NO IMPORT for use: protocol - it's native JS #}
-    // LIBRARY: {{context.lib.atom.name}} (native)
+    // LIBRARY: {{context.lib.atom.name | jsComment | safe}} (native)
   {% elseif context.lib.atom.protocol==='bin:' %}
-    // BINARY: bin:{{context.lib.atom.name}}
+    // BINARY: bin:{{context.lib.atom.name | jsComment | safe}}
     import { callBin } from "../call-bin.js";
   {% else %}
-    // LIBRARY: {{context.lib.atom.name}}
+    // LIBRARY: {{context.lib.atom.name | jsComment | safe}}
     {% if context.lib.atom.relativePath %}
       {% if context.transform.from and context.transform.import %}
         {# NEW: from + import pattern (e.g., from: npm:eventemitter3, import: EventEmitter) #}
         {% if context.transform.import === 'default' %}
           {{ defaultOf(context.lib.atom.relativePath) }}
         {% else %}
-          import { {{ context.transform.import | safe }} as LIBRARY } from "{{context.lib.atom.relativePath}}";
+          import { {{ context.transform.import | safe }} as LIBRARY } from {{ context.lib.atom.relativePath | jsDoubleString | safe }};
         {% endif %}
       {% elseif context.transform.import %}
         {# EXISTING: import pattern (e.g., import: npm:lodash, call: cloneDeep) #}
@@ -60,7 +60,7 @@
              fnetai/cli#160.) #}
           {{ defaultOf(context.lib.atom.relativePath) }}
         {% else %}
-          import { {{ context.transform.call | safe  }} as LIBRARY } from "{{context.lib.atom.relativePath}}";
+          import { {{ context.transform.call | safe  }} as LIBRARY } from {{ context.lib.atom.relativePath | jsDoubleString | safe }};
         {% endif %}
       {% else %}
         {# EXISTING: default import #}
@@ -70,20 +70,20 @@
       {% if context.transform.from and context.transform.import %}
         {# NEW: from + import pattern for non-relative paths #}
         {% if context.transform.libExp %}
-          import { default as LIBRARY } from "../../libs/{{context.lib.atom.id or context.lib.atom.name}}";
+          import { default as LIBRARY } from {{ ('../../libs/' + (context.lib.atom.id or context.lib.atom.name)) | jsDoubleString | safe }};
         {% else %}
-          import { {{ context.transform.import | safe }} as LIBRARY } from "../../libs/{{context.lib.atom.id or context.lib.atom.name}}";
+          import { {{ context.transform.import | safe }} as LIBRARY } from {{ ('../../libs/' + (context.lib.atom.id or context.lib.atom.name)) | jsDoubleString | safe }};
         {% endif %}
       {% elseif context.transform.import %}
         {# EXISTING: import pattern for non-relative paths #}
-        import { {{ context.transform.call | safe }} as LIBRARY } from "../../libs/{{context.lib.atom.id or context.lib.atom.name}}";
+        import { {{ context.transform.call | safe }} as LIBRARY } from {{ ('../../libs/' + (context.lib.atom.id or context.lib.atom.name)) | jsDoubleString | safe }};
       {% else %}
         {# EXISTING: default import for non-relative paths #}
-        import { default as LIBRARY } from "../../libs/{{context.lib.atom.id or context.lib.atom.name}}";
+        import { default as LIBRARY } from {{ ('../../libs/' + (context.lib.atom.id or context.lib.atom.name)) | jsDoubleString | safe }};
       {% endif %}
     {% endif %}
   {% endif %}
 {% elseif context.lib.type==='subworkflow' %}
-  // LIBRARY: {{context.lib.indexKey}}
+  // LIBRARY: {{context.lib.indexKey | jsComment | safe}}
   import { default as {{context.lib.codeKey}} } from "../{{context.lib.codeKey}}.js";
 {% endif %}

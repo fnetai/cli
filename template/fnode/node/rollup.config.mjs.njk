@@ -301,7 +301,7 @@ const createConfigs = async () => {
     {% for key, value in atom.doc.features.rollup_output %}
     {% if value and value.enabled !== false %}
     {
-      // {{key | upper}}
+      // {{key | upper | jsComment | safe}}
       const config = {
         input: path.normalize(`{{value.input or 'src/${group.name}/index.js'}}`),
         output: {

@@ -21,7 +21,7 @@ import { schema as inputSchema } from '../default/validate_input.js';
 {% if atom.doc.features.cli.extend===true %}
 import NodeOwn from '../../../cli/index.js';
 {% else %}
-import NodeOwn from '{{ atom.relativePath or '../../../src/index.js' }}';
+import NodeOwn from {{ (atom.relativePath or '../../../src/index.js') | jsSingleString | safe }};
 {% endif %}
 import { Secrets, redactError } from '../default/secrets.js';
 // One reader for the program (no wait is given here). An error that leaves says no secret that was read.
@@ -36,7 +36,7 @@ const Node = async (input) => {
 {% else %}{% if atom.doc.features.cli.extend===true %}
 import Node from '../../../cli/index.js';
 {% else %}
-import Node from '{{ atom.relativePath or '../../../src/index.js' }}';
+import Node from {{ (atom.relativePath or '../../../src/index.js') | jsSingleString | safe }};
 {% endif %}{% endif %}
 
 

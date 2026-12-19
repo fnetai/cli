@@ -1,5 +1,5 @@
-Block.TypeId="{{ typeId }}";
-Block.ParentTypeId="{{ parent.typeId }}";
+Block.TypeId={{ typeId | jsDoubleString | safe }};
+Block.ParentTypeId={{ parent.typeId | jsDoubleString | safe }};
 Block.IndexKey={{ indexKey | dump | safe }};
 {# back: false on a step that is not a form, in a flow that keeps its screens (features: back:
    true): whoever runs the step closes the way back once it has run. #}

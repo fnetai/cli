@@ -10,7 +10,7 @@ import { default as Workflow } from "./{{flow.codeKey}}.js";
 {% set form_enabled = false if tool else form_enabled %}
 
 {% if form_enabled %}
-import { App } from "{{ui.package}}";
+import { App } from {{ ui.package | jsDoubleString | safe }};
 {% endif %}{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
 {# secrets: in the project file (fnetai/cli#215): the reader of the secrets it declares, and
    the guard of a form whose props hold a secret read in this leg (see the form steps). #}
@@ -203,7 +203,7 @@ export default class Engine extends Object {
      */
     flow(name) {
         if (typeof name !== 'string' || !globalThis.Object.hasOwn(FLOWS, name))
-            throw new Error(`No flow named ${JSON.stringify(name)} in {{ flow.parent.context.atom.doc.name }}. Its flows: ${globalThis.Object.keys(FLOWS).join(', ')}.`);
+            throw new Error(`No flow named ${JSON.stringify(name)} in {{ flow.parent.context.atom.doc.name | jsTemplatePart | safe }}. Its flows: ${globalThis.Object.keys(FLOWS).join(', ')}.`);
         const load = FLOWS[name];
         const engine = this;
         // main is what run() runs.
@@ -212,7 +212,7 @@ export default class Engine extends Object {
             async run(params) {
                 const Flow = await load();
                 {% if flow.parent.context.atom.doc.features.print_steps %}
-                console.log(new Date().toLocaleString(),'{{ flow.parent.context.atom.doc.title or flow.parent.context.atom.doc.name }}');
+                console.log(new Date().toLocaleString(),{{ (flow.parent.context.atom.doc.title or flow.parent.context.atom.doc.name) | jsSingleString | safe }});
                 {% endif %}
                 await engine.#init({ params });{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
                 // An error that leaves the engine says no secret that was read.
@@ -233,7 +233,7 @@ export default class Engine extends Object {
     async run(params) {
 
         {% if flow.parent.context.atom.doc.features.print_steps %}
-        console.log(new Date().toLocaleString(),'{{ flow.parent.context.atom.doc.title or flow.parent.context.atom.doc.name }}');
+        console.log(new Date().toLocaleString(),{{ (flow.parent.context.atom.doc.title or flow.parent.context.atom.doc.name) | jsSingleString | safe }});
         {% endif %}
 
         await this.#init({ params });

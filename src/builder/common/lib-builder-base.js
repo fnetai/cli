@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 import yaml from "yaml";
 import nunjucks from "nunjucks";
+import { registerJsEscapeFilters } from "./js-escape.js";
 import chalk from '../../utils/color.js';
 
 import fnetListFiles from '@fnet/list-files';
@@ -175,7 +176,7 @@ class BuilderBase {
     this.setProgress({ message: "Initializing nunjucks." });
 
     const templateDir = this.#context.templateDir;
-    this.#njEnv = nunjucks.configure(templateDir, { watch: false, dev: true });
+    this.#njEnv = registerJsEscapeFilters(nunjucks.configure(templateDir, { watch: false, dev: true }));
     this.#apiContext.njEnv = this.#njEnv;
   }
 

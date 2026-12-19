@@ -1,6 +1,6 @@
 {% if atom.doc.features.app.enabled===true %}
 
-import { default as Engine } from "../default/{{ atom.doc.features.app_default_entry_file or atom.doc.features.main_default_entry_file }}";
+import { default as Engine } from {{ ('../default/' + (atom.doc.features.app_default_entry_file or atom.doc.features.main_default_entry_file)) | jsDoubleString | safe }};
 
   {% if atom.doc.features.app.export===true %}
     {% if atom.doc.features.app.extend===true %}

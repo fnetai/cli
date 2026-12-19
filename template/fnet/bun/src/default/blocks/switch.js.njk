@@ -15,7 +15,7 @@
 
   {% for child in own %}
     {% if not child.definition.dynamic %}
-      // CHILD: {{child.indexKey}}
+      // CHILD: {{child.indexKey | jsComment | safe}}
       import {{child.codeKey}} from "./{{child.codeKey}}.js";
     {% endif %}
   {% endfor%}
@@ -40,7 +40,7 @@
     {% endif %} 
       {
         {% if child.definition.dynamic %}
-          // CHILD: {{child.indexKey}}
+          // CHILD: {{child.indexKey | jsComment | safe}}
           const { default: {{child.codeKey}} } = await import("./{{child.codeKey}}.js");
         {% endif %}
 

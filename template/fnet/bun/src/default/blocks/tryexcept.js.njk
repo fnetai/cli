@@ -14,7 +14,7 @@
 {% call block.header() %}
   {% for child in own %}
     {% if not child.definition.dynamic %}
-      // CHILD: {{child.indexKey}}
+      // CHILD: {{child.indexKey | jsComment | safe}}
       import {{child.codeKey}} from "./{{child.codeKey}}.js";
     {% endif %}
   {% endfor%}

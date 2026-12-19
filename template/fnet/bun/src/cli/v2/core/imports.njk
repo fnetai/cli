@@ -19,7 +19,7 @@ import validateInput, { schema as inputSchema } from '../default/validate_input.
 {%- else %}
 import { schema as inputSchema } from '../default/validate_input.js';
 {%- endif %}
-import { default as Engine } from '../default/{{atom.doc.features.cli_default_entry_file or atom.doc.features.main_default_entry_file}}';
+import { default as Engine } from {{ ('../default/' + (atom.doc.features.cli_default_entry_file or atom.doc.features.main_default_entry_file)) | jsSingleString | safe }};
 {% if atom.doc.features.cli.extend===true %}
 import * as extendedModule from '../../../cli/index.js';
 // The function of the project's cli/index.js, however it gives it: export default,
@@ -28,7 +28,7 @@ const runExtended = [extendedModule.default?.default, extendedModule.default, ex
 {% endif %}
 {# The flows that are tools of the MCP server or skills of the A2A agent: each from an entry of its own. #}
 {% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.a2a.enabled === true %}{% for offered in atom.doc.features.offered_entries %}
-import { default as {{ offered.module }} } from '../default/{{ offered.entryFile }}';
+import { default as {{ offered.module }} } from {{ ('../default/' + offered.entryFile) | jsSingleString | safe }};
 {% endfor %}{% endif %}{% if atom.doc.features.receive_ask_enabled === true %}
 import { createTerminalAnswerAsk{% if (atom.doc.features.cli.mcp.enabled === true and atom.doc.features.cli.mcp.sdk === 2) or atom.doc.features.cli.a2a.enabled === true %}, createElicitAnswerAsk{% endif %}{% if atom.doc.features.cli.a2a.enabled === true %}, atTime{% endif %} } from '../default/ask.js';
 {% endif %}

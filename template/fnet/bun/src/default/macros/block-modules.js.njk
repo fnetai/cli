@@ -2,12 +2,12 @@
 
   {% if child.module===true%}
 
-    // MODULE : {{child.indexKey}}
+    // MODULE : {{child.indexKey | jsComment | safe}}
     {% if child.definition.dynamic %}
       const { default: {{child.codeKey}} } = await import("./{{child.codeKey}}.js");
     {% endif %}
 
-    m['{{child.name}}']=async function(){
+    m[{{child.name | jsSingleString | safe}}]=async function(){
       {# A function of a step can be given a screen of its own: called with an app as `this`
          (fn.apply(app, args), as Mount of @fnet/react-app does), the forms of its steps are
          shown in that app and not in place of the form that is on the screen. Called as any
@@ -34,7 +34,7 @@
     }
     
     {% if child.context.transform.export %}
-      flow.setModule({{child.context.transform.export | safe}}, m['{{child.name}}']);
+      flow.setModule({{child.context.transform.export | safe}}, m[{{child.name | jsSingleString | safe}}]);
     {% endif %}
 
   {% endif %}

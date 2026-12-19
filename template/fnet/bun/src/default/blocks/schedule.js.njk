@@ -5,7 +5,7 @@
 {% call block.header() %}
   {% for child in childs %}
     {% if not child.definition.dynamic %}
-      // SCHEDULED CHILD: {{child.indexKey}}
+      // SCHEDULED CHILD: {{child.indexKey | jsComment | safe}}
       import {{child.codeKey}} from "./{{child.codeKey}}.js";
     {% endif %}
   {% endfor %}
@@ -52,7 +52,7 @@
       await scheduledTask.run();
       {% endif %}
     } catch (error) {
-      console.error(`Scheduled task '{{indexKey}}' failed:`, {% if workflow.parent.context.atom.doc.features.secrets_enabled === true %}globalThis[Symbol.for('fnet.secrets.redact')]?.(error) ?? {% endif %}error);
+      console.error({{ ("Scheduled task '" + indexKey + "' failed:") | jsTemplateString | safe }}, {% if workflow.parent.context.atom.doc.features.secrets_enabled === true %}globalThis[Symbol.for('fnet.secrets.redact')]?.(error) ?? {% endif %}error);
     }
   }, scheduleOptions);
 
@@ -61,7 +61,7 @@
   engine?.signal?.addEventListener?.('abort', () => task.stop(), { once: true });
 
   // Store task reference for potential cleanup
-  flow.set('{{indexKey}}_task', task);
+  flow.set({{ (indexKey + '_task') | jsSingleString | safe }}, task);
 
 {% endcall %}
 

@@ -1,6 +1,6 @@
 {% if context.next %}
 
-  // NEXT : {{context.next.indexKey}}
+  // NEXT : {{context.next.indexKey | jsComment | safe}}
   {% if context.next.definition.dynamic %}
     const { default: {{context.next.codeKey}} } = await import("./{{context.next.codeKey}}.js");
   {% endif %}

@@ -1,10 +1,10 @@
-// WORKFLOW: {{ indexKey }}
+// WORKFLOW: {{ indexKey | jsComment | safe }}
 
 import Object from "../core/object.js";
 
 {% if context.next %}
   {% if not context.next.definition.dynamic %}
-    // NEXT: {{context.next.indexKey}}
+    // NEXT: {{context.next.indexKey | jsComment | safe}}
     import {{context.next.codeKey}} from "./blocks/{{context.next.codeKey}}.js";
   {% endif %}
 {% endif %}
@@ -111,14 +111,14 @@ export default class Workflow extends Object {
       {% for param in context.transform.params %}
         {% if param.hasDefault%}
           {% if param.type ==='string'%}
-            this.set('{{param.key}}',  Reflect.has(params,'{{param.key}}')? params['{{param.key}}']:{{param.default | dump | safe}});
+            this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
           {% elif param.type ==='object' %}
-            this.set('{{param.key}}',  Reflect.has(params,'{{param.key}}')? params['{{param.key}}']:{{param.default | dump | safe}});
+            this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
           {% else %}
-            this.set('{{param.key}}',  Reflect.has(params,'{{param.key}}')? params['{{param.key}}']:{{param.default | dump}});
+            this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
           {% endif %}
         {% else %}
-        this.set('{{param.key}}',this.getValue(params,'{{param.key}}'));
+        this.set({{param.key | jsSingleString | safe}},this.getValue(params,{{param.key | jsSingleString | safe}}));
         {% endif %}
       {% endfor%}
 
@@ -576,7 +576,7 @@ export default class Workflow extends Object {
     {% if context.next %}
 
       {% if context.next.definition.dynamic %}
-        // NEXT : {{context.next.indexKey}}
+        // NEXT : {{context.next.indexKey | jsComment | safe}}
         const { default: {{context.next.codeKey}} } = await import("./blocks/{{context.next.codeKey}}.js");
       {% endif %}
       
@@ -633,5 +633,5 @@ export default class Workflow extends Object {
   }
 }
 
-Workflow.TypeId="{{typeId}}";
+Workflow.TypeId={{typeId | jsDoubleString | safe}};
 Workflow.IndexKey={{indexKey | dump | safe}};

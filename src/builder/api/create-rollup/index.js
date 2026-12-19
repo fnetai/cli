@@ -3,6 +3,7 @@ import path from "node:path";
 import nunjucks from "nunjucks";
 import fnetParseImports from '@fnet/parse-imports-js';
 import { renderTemplate } from '../../common/render-template.js';
+import { registerJsEscapeFilters } from '../../common/js-escape.js';
 
 export default async function createRollup({ atom, setProgress, context, packageDependencies }) {
 
@@ -60,7 +61,7 @@ export default async function createRollup({ atom, setProgress, context, package
   const templateDir = context.runtimeTemplateDir;
   let template = nunjucks.compile(
     fs.readFileSync(path.resolve(templateDir, `rollup.config.mjs.njk`), "utf8"),
-    nunjucks.configure(templateDir)
+    registerJsEscapeFilters(nunjucks.configure(templateDir))
   );
 
   let templateRender = await renderTemplate(template, templateContext, "rollup.config.mjs.njk");
