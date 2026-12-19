@@ -172,7 +172,7 @@ export async function runPipeline({
     const stdoutChunks = [];
     const stderrChunks = [];
     let stderrTail = Buffer.alloc(0);
-    const stderrForwarder = forwardStderr ? createStderrForwarder(stepLabel) : null;
+    const stderrForwarder = forwardStderr ? createStderrForwarder(stepLabel{% if secretsEnabled %}, (line) => redactWithEnv(line, mergedEnv){% endif %}) : null;
 
     // Shared live async descendant tracking for non-isolated POSIX steps (#338 item 2, #339 review item 3):
     // one shared snapshot per tick across all active steps with exponential back-off (250 ms -> 3.5 s).
@@ -301,10 +301,10 @@ export async function runPipeline({
     };
 
     const decodeStderrTail = () =>
-      new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
+      {% if secretsEnabled %}redactWithEnv({% endif %}new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim(){% if secretsEnabled %}, mergedEnv){% endif %};
 
     const decodeFullStderr = () =>
-      Buffer.concat(stderrChunks).toString('utf8');
+      {% if secretsEnabled %}redactWithEnv({% endif %}Buffer.concat(stderrChunks).toString('utf8'){% if secretsEnabled %}, mergedEnv){% endif %};
 
     const attachStderrTail = (err) => {
       const tail = decodeStderrTail();
@@ -398,7 +398,11 @@ export async function runPipeline({
       try {
         resolve(JSON.parse(stdout));
       } catch (err) {
+{%- if secretsEnabled %}
+        const parseErr = makeFlowError(`Failed to parse pipeline output as JSON: ${redactWithEnv(err.message, mergedEnv)}`, {
+{%- else %}
         const parseErr = makeFlowError(`Failed to parse pipeline output as JSON: ${err.message}`, {
+{%- endif %}
           name: 'PipelineError',
           code: 'INVALID_OUTPUT',
         });

@@ -158,7 +158,7 @@ export async function callBin({
     const stdoutChunks = [];
     let stdoutBytes = 0;
     let stderrTail = Buffer.alloc(0);
-    const stderrForwarder = createStderrForwarder(stepLabel);
+    const stderrForwarder = createStderrForwarder(stepLabel{% if secretsEnabled %}, (line) => redactWithEnv(line, mergedEnv){% endif %});
 
     const terminateGroup = () => {
       if (terminating) return;
@@ -254,7 +254,7 @@ export async function callBin({
 
     const crashError = (detail, code) => {
       const tail = new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
-      const message = tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`;
+      const message = {% if secretsEnabled %}redactWithEnv({% endif %}tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`{% if secretsEnabled %}, mergedEnv){% endif %};
       return makeFlowError(message, { name: 'BinaryCallError', code });
     };
 
@@ -317,9 +317,9 @@ export async function callBin({
             ? parsed.error
             : null;
         if (envErr) {
-          reject(makeFlowError(envErr.message, {
-            name: envErr.name,
-            code: envErr.code,
+          reject(makeFlowError({% if secretsEnabled %}redactWithEnv(envErr.message, mergedEnv){% else %}envErr.message{% endif %}, {
+            name: {% if secretsEnabled %}redactWithEnv(envErr.name, mergedEnv){% else %}envErr.name{% endif %},
+            code: {% if secretsEnabled %}typeof envErr.code === 'string' ? redactWithEnv(envErr.code, mergedEnv) : envErr.code{% else %}envErr.code{% endif %},
             status: envErr.status,
           }));
           return;

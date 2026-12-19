@@ -255,16 +255,29 @@ fn append_stderr_tail(tail: &mut Vec<u8>, chunk: &[u8]) {
     }
 }
 
+{%- if rust.secretsEnabled %}
+
+fn redact_child_text(text: &str, env: &HashMap<String, String>) -> String {
+    crate::redact_with_env(text, env)
+}
+{%- endif %}
+
 struct StderrForwarder {
     prefix: String,
     partial: Vec<u8>,
+{%- if rust.secretsEnabled %}
+    env: Arc<HashMap<String, String>>,
+{%- endif %}
 }
 
 impl StderrForwarder {
-    fn new(step_label: &str) -> Self {
+    fn new(step_label: &str{% if rust.secretsEnabled %}, env: Arc<HashMap<String, String>>{% endif %}) -> Self {
         Self {
             prefix: format!("[{step_label}] "),
             partial: Vec::new(),
+{%- if rust.secretsEnabled %}
+            env,
+{%- endif %}
         }
     }
 
@@ -274,6 +287,9 @@ impl StderrForwarder {
         while let Some(pos) = self.partial.iter().position(|&b| b == b'\n') {
             let line_bytes: Vec<u8> = self.partial.drain(..=pos).collect();
             let line = String::from_utf8_lossy(&line_bytes);
+{%- if rust.secretsEnabled %}
+            let line = redact_child_text(&line, &self.env);
+{%- endif %}
             let mut err = std::io::stderr().lock();
             let _ = write!(err, "{}{line}", self.prefix);
         }
@@ -283,6 +299,9 @@ impl StderrForwarder {
         use std::io::Write;
         if !self.partial.is_empty() {
             let line = String::from_utf8_lossy(&self.partial);
+{%- if rust.secretsEnabled %}
+            let line = redact_child_text(&line, &self.env);
+{%- endif %}
             let mut err = std::io::stderr().lock();
             let _ = writeln!(err, "{}{line}", self.prefix);
             self.partial.clear();

@@ -199,8 +199,12 @@ pub async fn call_bin(
     let stderr_discard = Arc::new(AtomicBool::new(false));
     let stderr_discard_clone = Arc::clone(&stderr_discard);
     let step_label_clone = step_label.clone();
+{%- if rust.secretsEnabled %}
+    let redact_env = Arc::new(merged_env);
+    let stderr_redact_env = Arc::clone(&redact_env);
+{%- endif %}
     let stderr_task = tokio::spawn(async move {
-        let mut forwarder = StderrForwarder::new(&step_label_clone);
+        let mut forwarder = StderrForwarder::new(&step_label_clone{% if rust.secretsEnabled %}, stderr_redact_env{% endif %});
         if let Some(mut reader) = stderr {
             let mut buf = [0u8; 4096];
             loop {
@@ -447,6 +451,9 @@ pub async fn call_bin(
                 } else {
                     format!("bin:{name} {detail}: {tail_text}")
                 };
+{%- if rust.secretsEnabled %}
+                let msg = redact_child_text(&msg, &redact_env);
+{%- endif %}
                 crate::core::flow_engine::FlowStepError::new(msg)
                     .with_name("BinaryCallError")
                     .with_code(code)
@@ -472,18 +479,18 @@ pub async fn call_bin(
                     if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) {
                         if let Some(Value::Object(err_obj)) = root.get("error") {
                             if let Some(msg) = err_obj.get("message").and_then(|v| v.as_str()) {
-                                let mut err = crate::core::flow_engine::FlowStepError::new(msg);
+                                let mut err = crate::core::flow_engine::FlowStepError::new({% if rust.secretsEnabled %}redact_child_text(msg, &redact_env){% else %}msg{% endif %});
                                 if let Some(n) = err_obj
                                     .get("name")
                                     .and_then(|v| v.as_str())
                                     .filter(|s| !s.is_empty())
                                 {
-                                    err = err.with_name(n);
+                                    err = err.with_name({% if rust.secretsEnabled %}redact_child_text(n, &redact_env){% else %}n{% endif %});
                                 }
                                 if let Some(c) = err_obj.get("code") {
                                     if let Some(cs) = c.as_str() {
                                         if cs != "RUN_STOPPED" {
-                                            err = err.with_code(Value::String(cs.to_string()));
+                                            err = err.with_code(Value::String({% if rust.secretsEnabled %}redact_child_text(cs, &redact_env){% else %}cs.to_string(){% endif %}));
                                         }
                                     } else if c.is_number() {
                                         // F3: preserve numeric code as a JSON number (#317 decision 5).
