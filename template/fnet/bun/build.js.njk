@@ -19,6 +19,7 @@ async function ensureDir(dir) {
   }
 }
 
+{# Plain include tags (and the endif/include seam on main.js.njk) preserve the exact blank lines of the released build.js. -#}
 {% if atom.doc.features.css_enabled === true %}
 {% include "./build/css-plugin.js.njk" %}
 {% endif %}
