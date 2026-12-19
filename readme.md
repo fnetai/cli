@@ -42,7 +42,7 @@ line in the project file. You wrote none of them.
 ## Nodes and flows
 
 **A node** is one function with its input and output schemas: the smallest unit, in
-JavaScript (Node.js or Bun) or Python.
+JavaScript (Bun or Node.js) or Rust.
 
 **A flow** is a list of steps, written in YAML, that calls functions, nodes and other flows
 in an order, branches, loops, waits, and shows forms to a person. It is built into the same
@@ -144,7 +144,7 @@ versions work.
 ## Quick start
 
 ```bash
-fnode create --name hello              # a node (Node.js; --runtime bun or python)
+fnode create --name hello              # a node (Bun by default; --runtime rust for Rust)
 fnet create --name my-flow             # a flow project
 
 cd hello

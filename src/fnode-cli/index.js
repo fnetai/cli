@@ -7,8 +7,6 @@ import chalk from '../utils/color.js';
 import { ProcessManager } from '@fnet/shell-flow';
 import {
   bindSimpleContextCommand,
-  bindCondaContextCommand,
-  bindCondaBinCommand,
   bindWithContextCommand,
   bindRunContextCommand,
   bindCompileCommand,
@@ -76,11 +74,6 @@ async function main() {
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'aws', createContext, processManager });
     cmdBuilder = bindWithContextCommand(cmdBuilder, { name: 'with', createContext, processManager });
     cmdBuilder = bindRunContextCommand(cmdBuilder, { name: 'run', projectType: 'fnode', processManager });
-    cmdBuilder = bindCondaContextCommand(cmdBuilder, { name: 'python', createContext, processManager });
-    cmdBuilder = bindCondaContextCommand(cmdBuilder, { name: 'python3', createContext, processManager });
-    cmdBuilder = bindCondaContextCommand(cmdBuilder, { name: 'pip', createContext, processManager });
-    cmdBuilder = bindCondaContextCommand(cmdBuilder, { name: 'pip3', createContext, processManager });
-    cmdBuilder = bindCondaBinCommand(cmdBuilder, { name: 'bin', createContext, processManager });
 
     cmdBuilder
       .demandCommand(1, 'You need at least one command before moving on')

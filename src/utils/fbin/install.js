@@ -187,7 +187,6 @@ export const installBinary = async ({ source, name, symlink = false, replace = f
           target: compiled.target,
           ...(compiled.bun ? { bun: compiled.bun } : {}),
           ...(compiled.rustc ? { rustc: compiled.rustc } : {}),
-          ...(compiled.python ? { python: compiled.python } : {}),
           ...(compiled.runtime ? { runtime: compiled.runtime } : {}),
           ...(Array.isArray(compiled.protocols) && compiled.protocols.length > 0 ? { protocols: compiled.protocols } : {}),
           ...(typeof compiled.relocatable === 'boolean' ? { relocatable: compiled.relocatable } : {}),

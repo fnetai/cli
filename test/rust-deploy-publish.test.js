@@ -119,7 +119,7 @@ describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#25
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust-warp' } }, { runtime: 'rust' }))
       .toThrow(/type: crates.*type: binary/i);
 
-    for (const rt of ['bun', 'node', 'python', undefined]) {
+    for (const rt of ['bun', 'node', undefined]) {
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'crates' } }, { runtime: rt }))
         .toThrow(/can only publish a Rust node/i);
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'binary' } }, { runtime: rt }))
@@ -132,7 +132,7 @@ describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#25
     }
 
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'crates' } }, { runtime: 'bun' })).not.toThrow();
-    expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'binary' } }, { runtime: 'python' })).not.toThrow();
+    expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'binary' } }, { runtime: 'bun' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'rust' } }, { runtime: 'rust' })).not.toThrow();
   });
 
@@ -228,7 +228,7 @@ describe('Phase 5: crates.io target unit tests (validation, staging, leak guards
     expect(() => validateCrateName('a'.repeat(65))).toThrow(/invalid crate name/i);
   });
 
-  test('resolveCrateVersion matches npm/atom/pypi versioning without touching root version', () => {
+  test('resolveCrateVersion matches npm/atom versioning without touching root version', () => {
     expect(resolveCrateVersion({
       target: { name: 'c', version: '0.1.0' },
       atom: { doc: { version: '2.0.0' } },
@@ -583,7 +583,7 @@ describe('Phase 5: binary release target unit tests', () => {
       .toBe('ftool-v1.2.3-windows-x64.zip');
   });
 
-  test('resolveBinaryVersion follows npm/atom/pypi versioning without touching root version', () => {
+  test('resolveBinaryVersion follows npm/atom versioning without touching root version', () => {
     expect(resolveBinaryVersion({
       target: { name: 'b', version: '1.0.0' },
       atom: { doc: { version: '0.5.0' } },

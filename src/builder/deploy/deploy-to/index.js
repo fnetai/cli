@@ -25,6 +25,9 @@ const REMOVED_TYPES = {
   'macos': PLATFORM,
 };
 
+const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'docker', 'gcs', 'gitlab', 'rust-warp', 'rust'];
+const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, docker, gcs, gitlab, rust-warp';
+
 /**
  * Stops a deploy before any of its targets runs when an enabled one cannot run: nothing is
  * published and no version is raised.
@@ -37,11 +40,14 @@ export function assertTargetsCanRun(targets, { runtime } = {}) {
     if (Object.hasOwn(REMOVED_TYPES, target.type)) {
       throw new Error(`The target '${name}' has type: ${target.type}, ${REMOVED_TYPES[target.type](target.type)}`);
     }
-    if (target.type === 'npm' && (runtime === 'rust' || runtime === 'python')) {
-      const hint = runtime === 'python'
-        ? 'Use type: pypi to publish a Python package.'
-        : 'Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives).';
-      throw new Error(`The target '${name}' (npm) cannot publish a ${runtime} node: type: npm packages a JavaScript build (bun/node runtime). ${hint}`);
+    if (!SUPPORTED_TYPES.includes(target.type)) {
+      throw new Error(`Unsupported deploy target type '${target.type}' on target '${name}'. Supported: ${SUPPORTED_TYPES_LABEL}.`);
+    }
+    if (target.type === 'npm' && runtime === 'rust') {
+      throw new Error(
+        `The target '${name}' (npm) cannot publish a rust node: type: npm packages a JavaScript build (bun/node runtime). ` +
+        `Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives).`
+      );
     }
     if ((target.type === 'rust' || target.type === 'rust-warp') && runtime === 'rust') {
       throw new Error(
@@ -154,22 +160,8 @@ export default async (apiContext) => {
       if (deploymentProjectTarget.dryRun !== true) {
         deploymentProject.isDirty = true;
       }
-    } else if (type === 'pypi') {
-      await (await import('../pypi/index.js')).default({
-        atom,
-        target: deploymentProjectTarget,
-        onProgress: setProgress,
-        projectDir: context.projectDir,
-        dependencies: packageDependencies,
-        context,
-        yamlTarget
-      });
-      if (deploymentProjectTarget.dryRun !== true) {
-        deploymentProject.isDirty = true;
-      }
     } else {
-      console.warn(`No deployer found for type: ${type}`);
-      return;
+      throw new Error(`Unsupported deploy target type '${type}'. Supported: ${SUPPORTED_TYPES_LABEL}.`);
     }
   } catch (error) {
     // Add error handling for require failures or execution errors

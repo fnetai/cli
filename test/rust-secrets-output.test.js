@@ -694,7 +694,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
       `Error: ${nestFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
     );
 
-    // #314: invalid-UTF-8 env var is decoded lossily with U+FFFD (matching Bun & Python), NOT treated as unset
+    // #314: invalid-UTF-8 env var is decoded lossily with U+FFFD (matching Bun), NOT treated as unset
     if (process.platform !== 'win32') {
       const pyBin = ['python3', 'python'].find((b) => spawnSync(b, ['--version'], { stdio: 'ignore' }).status === 0);
       if (pyBin) {

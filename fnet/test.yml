@@ -80,47 +80,6 @@ test::fnode::node:
     - frun test::fnode::node::cli
     - frun test::fnode::node::cleanup
 
-# fnode-python
-test::fnode::python::create:
-  description: Test fnode project creation with python runtime
-  usage: frun test::fnode::python::create
-  steps:
-    - mkdir -p .tests && rm -rf .tests/fnode-python
-    - wdir: .tests
-      steps:
-        - fnode create --name fnode-python --runtime python --no-vscode --no-git 
-
-test::fnode::python::build:
-  description: Test fnode project build and run with python runtime
-  usage: frun test::fnode::python::build
-  steps:
-    - wdir: .tests/fnode-python
-      steps:
-        - fnode build
-
-test::fnode::python::cli:
-  description: Test fnode project CLI with python runtime
-  usage: frun test::fnode::python::cli
-  steps:
-    - wdir: .tests/fnode-python
-      steps:
-        - fnode cli
-
-test::fnode::python::cleanup:
-  description: Test fnode project cleanup with python runtime
-  usage: frun test::fnode::python::cleanup
-  steps:
-    - rm -rf .tests/fnode-python
-
-test::fnode::python:
-  description: Test full fnode project lifecycle with python runtime
-  usage: frun test::fnode::python
-  steps:
-    - frun test::fnode::python::create
-    - frun test::fnode::python::build
-    - frun test::fnode::python::cli
-    - frun test::fnode::python::cleanup
-
 # fnode-rust
 test::fnode::rust::create:
   description: Test fnode project creation with rust runtime
@@ -258,7 +217,6 @@ test::fnode:
   steps:
     - frun test::fnode::bun
     - frun test::fnode::node
-    - frun test::fnode::python
     - frun test::fnode::rust
 
 test:

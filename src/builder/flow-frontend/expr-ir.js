@@ -110,7 +110,7 @@ export function parseExprIR(value) {
  * template, and regex literals via `literals.js` and preserving dash subtraction (`count-v::total`).
  *
  * Note: In Phase 8a.2 this helper implements JS literal protection only; non-JS backends
- * (Rust, Python) will supply their own language-aware literal lexers in Phase 8b.
+ * (Rust) supply their own language-aware literal lexers in Phase 8b.
  *
  * @param {string} source
  * @param {Record<string, string | ((stmt: string) => string)>} markerMap

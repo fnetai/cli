@@ -40,32 +40,6 @@
   //   }
   // ]
 }
-{% elif runtime==='python' %}
-{
-  // Use IntelliSense to learn about possible attributes.
-  // Hover to view descriptions of existing attributes.
-  // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "name": "debug-fnode-cli",
-      "type": "debugpy",
-      "request": "launch",
-      "program": "${workspaceFolder}/.workspace/src/cli/index.py",
-      "console": "integratedTerminal",
-      "cwd": "${workspaceFolder}/.workspace",
-      "env": {
-        "PYTHONPATH": "${workspaceFolder}/.workspace/src"
-      },
-      {% if platform ==='win32' %}
-      "python": "${workspaceFolder}/.workspace/.conda/python.exe",
-      {% else %}
-      "python":"${workspaceFolder}/.workspace/.conda/bin/python",
-      {% endif %}
-      "args": []
-    }
-  ]
-}
 {% else %}
 {
   // Use IntelliSense to learn about possible attributes.

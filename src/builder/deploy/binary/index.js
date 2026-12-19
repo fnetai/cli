@@ -203,7 +203,7 @@ export function resolveRustBinaryTargets(input, hostRustTarget) {
 }
 
 /**
- * Resolve the release version matching npm/atom/pypi/crates versioning rules:
+ * Resolve the release version matching npm/atom/crates versioning rules:
  * - When `target.version` is set: patch-bump and track for live persist.
  * - When `target.version` is omitted: use root `cargo::version` / `version` verbatim
  *   without ever mutating `fnode.yml` root `version:`.

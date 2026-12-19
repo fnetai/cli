@@ -486,7 +486,7 @@ review:
       code: The code to review                    # a text: what it is
       language:
         description: The language of the code
-        complete: [javascript, python, rust]     # a list
+        complete: [javascript, typescript, rust] # a list
 
 order-status:
   resource:

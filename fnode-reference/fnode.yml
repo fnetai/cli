@@ -3,113 +3,11 @@ name: fnode-reference
 features:
   s::runtime.type: rust
   t::bun-01::s::runtime.type: bun
-  t::python-01::s::runtime.type: python
 
 # Entry selection per tag (like fnet-reference selects flows with t::<tag>::flows).
 # Default untagged entry keeps plain `fnode build` from scaffolding a stray src/index.rs.
 entry: ./src/rust/hello.rs
 t::bun-01::entry: ./src/bun/hello.js
-t::python-01::entry: ./src/python/hello.py
-# Guards for compare-generated-python.sh (Phase 6, #253)
-t::python-02::s::features.runtime.type: python
-t::python-02::entry: ./src/python/async_core.py
-t::python-03::s::features.runtime.type: python
-t::python-03::entry: ./src/python/hello.py
-t::python-03::s::features.cli: false
-t::python-04::s::features.runtime.type: python
-t::python-04::entry: ./src/python/hello.py
-t::python-04::s::features.cli.port: 3000
-t::python-04::s::features.cli.host: 127.0.0.1
-t::python-04::s::features.cli.bin: py-tool
-t::python-05::s::features.runtime.type: python
-t::python-05::s::features.runtime.typed_flags: true
-t::python-05::entry: ./src/python/matrix.py
-t::python-05::input:
-  type: object
-  $defs:
-    Tag:
-      type: string
-      description: "Optional tag label"
-  required: [name]
-  properties:
-    name:
-      type: string
-      description: "Person to greet"
-    count:
-      type: integer
-      default: 1
-      description: "Item count"
-    flag:
-      type: boolean
-    tag:
-      $ref: "#/$defs/Tag"
-    user:
-      type: object
-      properties:
-        id:
-          type: integer
-          description: "User id"
-t::python-validate::s::features.runtime.type: python
-t::python-validate::s::features.runtime.typed_flags: true
-t::python-validate::s::features.runtime.validate_input: true
-t::python-validate::entry: ./src/python/matrix.py
-t::python-validate::input:
-  type: object
-  required: [name]
-  properties:
-    name: { type: string }
-    count: { type: integer, minimum: 1, default: 1 }
-t::python-pipeline::s::features.runtime.type: python
-t::python-pipeline::s::features.runtime.typed_flags: true
-t::python-pipeline::s::features.cli.pipeline.enabled: true
-t::python-pipeline::entry: ./src/python/matrix.py
-t::python-http::s::features.runtime.type: python
-t::python-http::s::features.cli.http.enabled: true
-t::python-http::entry: ./src/python/hello.py
-t::python-webhook::s::features.runtime.type: python
-t::python-webhook::s::features.cli.webhook.enabled: true
-t::python-webhook::entry: ./src/python/hello.py
-t::python-ws::s::features.runtime.type: python
-t::python-ws::s::features.cli.websocket.enabled: true
-t::python-ws::entry: ./src/python/hello.py
-t::python-mcp::s::features.runtime.type: python
-t::python-mcp::entry: ./src/python/hello.py
-t::python-mcp::input:
-  type: object
-  required: [name]
-  properties:
-    name: { type: string }
-t::python-mcp::output:
-  type: object
-  required: [message]
-  properties:
-    message: { type: string }
-t::python-mcp::s::features.cli.mcp.enabled: true
-t::python-mcp::s::features.cli.mcp.resources: true
-t::python-mcp::s::features.cli.mcp.tool.title: "Greet"
-t::python-mcp::s::features.cli.mcp.tool.output: true
-t::python-mcp::s::features.cli.mcp.tool.annotations.readOnlyHint: true
-t::python-mcp-http::s::features.runtime.type: python
-t::python-mcp-http::entry: ./src/python/hello.py
-t::python-mcp-http::s::features.cli.host: 127.0.0.1
-t::python-mcp-http::s::features.cli.port: 3000
-t::python-mcp-http::s::features.cli.mcp.enabled: true
-t::python-mcp-http::s::features.cli.mcp.resources: true
-t::python-mcp-http::s::features.cli.mcp.http: true
-t::python-mcp-http::s::features.cli.mcp.ws: true
-t::python-mcp-http::s::features.cli.mcp.session_idle: 60
-t::python-secrets::s::features.runtime.type: python
-t::python-secrets::entry: ./src/python/secrets.py
-t::python-secrets::secrets:
-  api_key:
-    description: Test API key
-t::python-secrets::output:
-  type: object
-  required: [name, hasSecret, tail]
-  properties:
-    name: { type: string }
-    hasSecret: { type: boolean }
-    tail: { type: string }
 
 t::rust-01::entry: ./src/rust/hello.rs
 t::rust-01::input:
@@ -301,53 +199,6 @@ t::mx-rust-secrets::secrets:
   api_key:
     description: Test API key
 
-t::mx-py-core::s::features.runtime.type: python
-t::mx-py-core::s::features.runtime.typed_flags: true
-t::mx-py-core::s::features.runtime.validate_input: true
-t::mx-py-core::entry: ./src/python/matrix.py
-t::mx-py-core::input:
-  type: object
-  $defs:
-    Email:
-      type: string
-      format: email
-      description: "Contact email address"
-  required: [name]
-  properties:
-    name: { type: string, description: "Caller name" }
-    count: { type: integer, minimum: 1, default: 1, description: "Item count" }
-    role: { type: string, enum: [user, admin], description: "Access role" }
-    email: { $ref: "#/$defs/Email" }
-    flag: { type: boolean }
-    fail: { type: boolean }
-    user:
-      type: object
-      properties:
-        id: { type: integer, description: "User id" }
-    date: { type: string, format: date }
-    uri: { type: string, format: uri }
-t::mx-py-core::output:
-  type: object
-  required: [name]
-  properties:
-    name: { type: string }
-t::mx-py-core::s::features.cli.pipeline.enabled: true
-t::mx-py-core::s::features.cli.http.enabled: true
-t::mx-py-core::s::features.cli.webhook.enabled: true
-t::mx-py-core::s::features.cli.websocket.enabled: true
-t::mx-py-core::s::features.cli.mcp.enabled: true
-t::mx-py-core::s::features.cli.mcp.resources: true
-t::mx-py-core::s::features.host: true
-
-t::mx-py-async::s::features.runtime.type: python
-t::mx-py-async::entry: ./src/python/async_core.py
-
-t::mx-py-secrets::s::features.runtime.type: python
-t::mx-py-secrets::entry: ./src/python/secrets.py
-t::mx-py-secrets::secrets:
-  api_key:
-    description: Test API key
-
 t::mx-node-core::s::features.runtime.type: node
 t::mx-node-core::entry: ./src/bun/matrix.js
 t::mx-node-core::input:
@@ -385,20 +236,6 @@ commands:
     steps:
       - fnode build --ftag bun-01
       - fnode cli --name Ada
-
-  python-01:
-    description: Reference Core in Python
-    usage: frun python-01
-    steps:
-      - fnode build --ftag python-01
-      - fnode cli --name Ada
-
-  python-02:
-    description: Async Reference Core in Python
-    usage: frun python-02
-    steps:
-      - fnode build --ftag python-02
-      - fnode cli --name Ada --stdout-format json
 
   rust-01:
     description: Typed serde Input/Output Rust Core with input schema
@@ -586,13 +423,6 @@ commands:
     steps:
       - frun bun-01
 
-  python:
-    description: Run all Python reference node examples
-    usage: frun python
-    steps:
-      - frun python-01
-      - frun python-02
-
   switch:
     description: Verify switching between Bun and Rust in one workspace
     usage: frun switch
@@ -603,11 +433,10 @@ commands:
       - frun rust-02
 
   all:
-    description: Run Bun, Python, Rust, and runtime-switch checks
+    description: Run Bun, Rust, and runtime-switch checks
     usage: frun all
     steps:
       - frun bun
-      - frun python
       - frun rust
       - frun switch
 
@@ -628,12 +457,6 @@ commands:
     usage: frun matrix-rust
     steps:
       - bun ../scripts/matrix/run.mjs --runtime rust
-
-  matrix-python:
-    description: Verify RUNTIME x FEATURE MATRIX probes for Python
-    usage: frun matrix-python
-    steps:
-      - bun ../scripts/matrix/run.mjs --runtime python
 
   matrix-node:
     description: Verify RUNTIME x FEATURE MATRIX probes for Node (deprecated)

@@ -2,20 +2,18 @@
  * Creates the builder of a project from its kind and runtime.
  *
  * kind     'fnode' (a node project, fnode.yml) or 'fnet' (a flow project, fnet.yml)
- * runtime  project.runtime.type: bun, node (deprecated, #196), python, rust
+ * runtime  project.runtime.type: bun, rust, node (deprecated, #196)
  *
  * Each runtime has its folder, src/builder/runtimes/<runtime>/, with node-builder.js (fnode)
  * and flow-builder.js (fnet) where it builds that kind, and api/ for steps only it has. What
  * every runtime uses is in src/builder/common/. The imports below are literal so that the
  * bundler and compiled binaries carry every builder.
  */
-import { warnPythonFlowDeprecated } from './runtimes/node/deprecation.js';
 
 const builders = {
   fnode: {
     bun: () => import('./runtimes/bun/node-builder.js'),
     node: () => import('./runtimes/node/node-builder.js'),
-    python: () => import('./runtimes/python/node-builder.js'),
     rust: () => import('./runtimes/rust/node-builder.js'),
   },
   fnet: {
@@ -52,28 +50,32 @@ class RuntimeFactory {
   }
 
   /**
+   * Validate that `runtimeType` is supported for `kind`, throwing a marked error if not.
+   * @param {string} runtimeType - Runtime type (bun, rust, node)
+   * @param {'fnode'|'fnet'} [kind='fnode'] - The kind of project
+   * @returns {string} Normalized runtime type
+   */
+  static assertSupportedRuntime(runtimeType, kind = 'fnode') {
+    const ofKind = Object.hasOwn(builders, kind) ? builders[kind] : undefined;
+    if (!ofKind) throw new Error(`Unknown kind of project: ${kind}`);
+    const runtime = String(runtimeType).toLowerCase();
+    if (!Object.hasOwn(ofKind, runtime)) {
+      const err = new Error(`Unsupported runtime type: ${runtimeType}. Supported: bun, rust, node (deprecated)`);
+      err.isRuntimeError = true;
+      throw err;
+    }
+    return runtime;
+  }
+
+  /**
    * Load the builder class for a runtime and a kind of project.
-   * @param {string} runtimeType - Runtime type (bun, node, python, rust)
+   * @param {string} runtimeType - Runtime type (bun, rust, node)
    * @param {'fnode'|'fnet'} [kind='fnode'] - The kind of project
    * @returns {Promise<Function>} Builder class
    */
   static async loadBuilderClass(runtimeType, kind = 'fnode') {
-    const ofKind = Object.hasOwn(builders, kind) ? builders[kind] : undefined;
-    if (!ofKind) throw new Error(`Unknown kind of project: ${kind}`);
-    let runtime = String(runtimeType).toLowerCase();
-    // Python flows do not have a native flow builder yet: warn once on stderr via deprecation.js
-    // (shared `said` flag suppresses the node-runtime `fnet migrate` warning) while preserving
-    // the existing fallback to the deprecated node (JavaScript/Rollup) flow builder (refusal is a 2.0 decision, #253).
-    if (kind === 'fnet' && runtime === 'python') {
-      warnPythonFlowDeprecated();
-    }
-    // A flow project has always been built by the JavaScript flow builder whatever its
-    // runtime.type said: as bun when it said bun, otherwise as node. That stays; a runtime that
-    // builds flows its own way adds its flow-builder.js above.
-    if (kind === 'fnet' && !Object.hasOwn(ofKind, runtime)) runtime = 'node';
-    const load = Object.hasOwn(ofKind, runtime) ? ofKind[runtime] : undefined;
-    if (!load) throw new Error(`Unsupported runtime type: ${runtimeType}`);
-    return (await load()).default;
+    const runtime = this.assertSupportedRuntime(runtimeType, kind);
+    return (await builders[kind][runtime]()).default;
   }
 }
 

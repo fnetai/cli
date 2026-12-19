@@ -1,8 +1,8 @@
 # Permanent RUNTIME × FEATURE MATRIX for @fnet/cli (fnetai/cli#253).
 #
-# Single source of truth for runtime parity across Bun, Rust, Python, and Node (deprecated).
+# Single source of truth for runtime parity across Bun, Rust, and Node (deprecated).
 # - Every feature declares ONE shared behavioral `probe` parameterised by runtime (`PROBES[id](rt, { level })`)
-#   so the EXACT same assertion decides `yes` for Bun and `no` for Rust/Python (cells may override `probe`
+#   so the EXACT same assertion decides `yes` for Bun and `no` for Rust (cells may override `probe`
 #   only with an explicit `override_reason`).
 # - Each non-`n/a` cell declares `level: run` (live behavioral check) or `level: file` (generated-file check,
 #   used for offline/frozen `node (deprecated)` and structural artifact checks).
@@ -25,9 +25,6 @@ runtimes:
   - id: rust
     label: Rust
     role: "Native systems runtime (target: full parity with Bun)"
-  - id: python
-    label: Python
-    role: "Non-UX runtime (target: full parity with Bun for non-UX features)"
   - id: node
     label: Node (deprecated)
     role: "Legacy Node/Rollup runtime (deprecated in #196; offline file-level checks)"
@@ -43,7 +40,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Scaffolds fnode.yml + src/index.js" }
       rust:   { status: yes, level: run, note: "Scaffolds fnode.yml + src/index.rs" }
-      python: { status: yes, level: run, note: "Scaffolds fnode.yml + src/index.py" }
       node:   { status: yes, level: file, note: "Deprecated; scaffolds node runtime" }
 
   - id: build-mode-file
@@ -53,7 +49,6 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Generates build.js, package.json, tsconfig.json, src/" }
       rust:   { status: yes, level: file, note: "Generates Cargo.toml, src/lib.rs, src/bin/cli.rs, package.json" }
-      python: { status: yes, level: file, note: "Generates src/cli/index.py, fnode.yml, README.md, src/default symlink" }
       node:   { status: yes, level: file, note: "Generates rollup.config.mjs, package.json, src/" }
 
   - id: build-dev
@@ -63,7 +58,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Builds default, cli, and app bundles" }
       rust:   { status: yes, level: run, note: "Compiles Cargo debug binary to .workspace/.bin/" }
-      python: { status: yes, level: run, note: "Prepares .workspace/.conda env and cli entry" }
       node:   { status: partial, level: file, note: "Deprecated; offline file-level check only" }
 
   - id: custom-entry
@@ -73,7 +67,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Resolves ./src/bun/matrix.js" }
       rust:   { status: yes, level: run, note: "Includes Core via #[path = ...] pub mod core" }
-      python: { status: yes, level: run, note: "Loads entry via importlib.util" }
       node:   { status: yes, level: file, note: "Wires custom entry into src/default/index.js" }
 
   - id: async-core
@@ -83,7 +76,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Awaits export default async natively" }
       rust:   { status: yes, level: run, note: "Auto-detects pub async fn default and wires tokio" }
-      python: { status: yes, level: run, note: "Awaits async def Core via asyncio.run when result is awaitable" }
       node:   { status: yes, level: file, note: "Generated CLI awaits async default" }
 
   - id: error-exit-message
@@ -93,7 +85,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Exits 1 with error message on stderr" }
       rust:   { status: yes, level: run, note: "Exits 1 with Error: <message> on stderr" }
-      python: { status: yes, level: run, note: "Exits 1 with error message in stderr traceback" }
       node:   { status: yes, level: file, note: "Generated CLI catches and exits 1" }
 
   - id: structured-error-format
@@ -103,7 +94,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Clean error message without raw runtime traceback" }
       rust:   { status: yes, level: run, note: "crate::FlowError (name/code/status) + clean stderr line" }
-      python: { status: yes, level: run, note: "Package-local FlowError (name/code/status) + clean Error: <msg> stderr (FLOWNET_TRACEBACK=1 for debug traceback)" }
       node:   { status: yes, level: file, note: "Generated CLI formats Error message" }
 
   - id: readme-generation
@@ -113,7 +103,6 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Renders # fnode-reference" }
       rust:   { status: yes, level: file, note: "Renders # fnode-reference (matches Bun content/howto/input/output with fallback)" }
-      python: { status: yes, level: file, note: "Renders # fnode-reference" }
       node:   { status: yes, level: file, note: "Renders # fnode-reference" }
 
   # =========================================================================
@@ -126,7 +115,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "@fnet/args keeps --name 007 as string, parses int/bool/dots/repeats" }
       rust:   { status: yes, level: run, note: "cli.rs types flags from input: schema (string/i64/bool/dots/repeats)" }
-      python: { status: yes, level: run, note: "index.py types flags from input: schema (string/int/float/bool/dots/repeats); ON in fnode create, opt-in via features.runtime.typed_flags: true" }
       node:   { status: yes, level: file, note: "Generates src/default/input.args.js from input: schema" }
 
   - id: input-schema-validation
@@ -136,7 +124,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Ajv 2020-12 standalone + ajv-formats full (verified on mx-bun-core: required, minimum, $ref, email, date, uri; pipeline validation is partial/later)" }
       rust:   { status: yes, level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; ON in fnode create, opt-in via features.runtime.validate_input: true" }
-      python: { status: yes, level: run, note: "jsonschema==4.26.0 (draft 2020-12/7, $ref, 26 ajv-formats full) + defaults pass; ON in fnode create, opt-in via features.runtime.validate_input: true" }
       node:   { status: yes, level: file, note: "Generates Ajv src/default/validate_input.js" }
 
   - id: output-schema
@@ -146,7 +133,6 @@ features:
     cells:
       bun:    { status: partial, level: file, note: "Used for MCP outputSchema & Atom metadata; no default CLI validator" }
       rust:   { status: partial, level: file, note: "Emits OUTPUT_SCHEMA_JSON / output_schema() in lib.rs + MCP outputSchema; no default CLI validator (matches Bun)" }
-      python: { status: partial, level: file, note: "Emits OUTPUT_SCHEMA_JSON / output_schema() in _flownet.py + MCP outputSchema; no default CLI validator (matches Bun & Rust)" }
       node:   { status: partial, level: file, note: "Carried in generated CLI/MCP metadata" }
 
   - id: stdout-format-json
@@ -156,7 +142,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Prints valid JSON (indented) on stdout" }
       rust:   { status: yes, level: run, note: "Prints compact single-line JSON for nodes and 2-space pretty JSON for flows (matching Bun)" }
-      python: { status: yes, level: run, note: "CLI handles --stdout-format json/pretty without leaking into **kwargs" }
       node:   { status: yes, level: file, note: "Generated CLI includes --stdout-format handling" }
 
   - id: json-input-flag
@@ -166,7 +151,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (Ajv-validated); skipped if no input/params or json is declared" }
       rust:   { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (warns on stderr when non-object is dropped)" }
-      python: { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (skipped when Core/schema declares json; refuses non-object JSON matching Bun)" }
       node:   { status: no, level: file, note: "Not present in generated CLI" }
 
   - id: cli-help-version
@@ -176,7 +160,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Prints usage/schema on --help and version on --version" }
       rust:   { status: yes, level: run, note: "Prints usage + curated input schema on --help and <name> <version> on --version" }
-      python: { status: yes, level: run, note: "CLI handles --help and --version (unless Core declares version) without running Core" }
       node:   { status: yes, level: file, note: "Generated CLI wires @fnet/args (--help/--version)" }
 
   - id: cli-help-from-schema
@@ -186,7 +169,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "@fnet/args prints raw input: schema as YAML (names, types, descriptions, defaults, enums, required)" }
       rust:   { status: yes, level: run, note: "print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref" }
-      python: { status: yes, level: run, note: "_print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref" }
       node:   { status: yes, level: file, note: "Generated CLI passes inputSchema to @fnet/args" }
 
   # =========================================================================
@@ -199,7 +181,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Processes NDJSON lines from stdin and writes JSON lines (no per-line schema validation/defaults yet; #269)" }
       rust:   { status: yes, level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults when validate_input: true), reports failed lines on stderr and continues" }
-      python: { status: yes, level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults when validate_input: true), reports failed lines on stderr and continues" }
       node:   { status: yes, level: file, note: "Generated CLI includes pipeline lines mode" }
 
   - id: cli-mode-pipeline-full
@@ -209,7 +190,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (no schema validation/defaults yet; #269)" }
       rust:   { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults when validate_input: true)" }
-      python: { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults when validate_input: true)" }
       node:   { status: yes, level: file, note: "Generated CLI includes --pipeline-mode full" }
 
   - id: cli-mode-pipeline-text
@@ -219,7 +199,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Reads plain text lines from stdin as { data }" }
       rust:   { status: yes, level: run, note: "Reads plain text from stdin as { data } (--pipeline-format text; skips schema validation and defaults)" }
-      python: { status: yes, level: run, note: "Reads plain text from stdin as { data } (--pipeline-format text; skips schema validation and defaults)" }
       node:   { status: yes, level: file, note: "Generated CLI includes --pipeline-format text" }
 
   - id: cli-mode-http
@@ -229,7 +208,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Serves POST /<name> returning 200 JSON" }
       rust:   { status: yes, level: run, note: "Serves POST /<name> (or cli.http.path) returning 200 JSON, CORS, 405/404/500, --cli-port/--cli-host & cli.port/cli.host env" }
-      python: { status: yes, level: run, note: "Serves POST /<name> (or cli.http.path) via asyncio + h11==0.16.0, CORS, 405/404/500, CL+TE/431/12s hardening, --cli-port/--cli-host & cli.port/cli.host env" }
       node:   { status: yes, level: file, note: "Generated CLI includes HTTP server mode" }
 
   - id: cli-mode-webhook
@@ -239,7 +217,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "401 unsigned, 200 with valid HMAC-SHA256 signature" }
       rust:   { status: yes, level: run, note: "Raw-bytes HMAC-SHA256 (x-hub-signature-256), 401/400/404/405/500/200, CORS, --webhook-* & cli.port/cli.host env" }
-      python: { status: yes, level: run, note: "Raw-bytes HMAC-SHA256 (x-hub-signature-256) via asyncio + h11==0.16.0, 401/400/404/405/500/200, CORS, --webhook-* & cli.port/cli.host env" }
       node:   { status: yes, level: file, note: "Generated CLI includes webhook mode" }
 
   - id: cli-mode-websocket
@@ -249,7 +226,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Answers JSON messages over WebSocket" }
       rust:   { status: yes, level: run, note: "Answers JSON & plain-text ({data}) WebSocket messages, parallel runs, processing_error keeping socket open, --ws-heartbeat" }
-      python: { status: yes, level: run, note: "WebSocket server via asyncio + websockets==15.0.1 (compression=None, 100 MiB max_size, 16 KiB/12 s handshake hardening, --ws-heartbeat, concurrent messages)" }
       node:   { status: yes, level: file, note: "Generated CLI includes WebSocketServer" }
 
   - id: cli-mode-mcp-tools
@@ -259,7 +235,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "MCP SDK v2 stdio server lists and invokes tool" }
       rust:   { status: yes, level: run, note: "MCP stdio + Streamable HTTP server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']" }
-      python: { status: yes, level: run, note: "MCP stdio + Streamable HTTP server (mcp==2.3.0) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']" }
       node:   { status: partial, level: file, note: "Deprecated MCP SDK v1 server" }
 
   - id: cli-mode-mcp-resources
@@ -269,8 +244,7 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
       rust:   { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
-      python: { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
-      node:   { status: no, level: file, note: "Project resources require MCP SDK v2 (bun), rust, or python" }
+      node:   { status: no, level: file, note: "Project resources require MCP SDK v2 (bun) or rust" }
 
   - id: cli-mode-a2a
     group: CLI Modes & Protocols
@@ -279,7 +253,6 @@ features:
     cells:
       bun:    { status: no, level: run, note: "A2A is currently fnet flow-only (via skill:)" }
       rust:   { status: no, level: run, note: "Unknown CLI mode: a2a" }
-      python: { status: no, level: run, note: "No A2A server mode" }
       node:   { status: no, level: file, note: "Not supported on node runtime" }
 
   # =========================================================================
@@ -292,7 +265,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Generates src/default/secrets.js and reads env/.fnet/secrets.fnet/host provider" }
       rust:   { status: yes, level: run, note: "Generates Context::secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/panic redaction" }
-      python: { status: yes, level: run, note: "Generates Context.secret() / secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/traceback redaction" }
       node:   { status: no, level: file, note: "Refused at build (bun/rust runtimes only)" }
 
   - id: host-bundle
@@ -302,7 +274,6 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Emits .workspace/dist/host/esm/index.js" }
       rust:   { status: no, level: file, note: "features.host ignored" }
-      python: { status: no, level: file, note: "features.host ignored" }
       node:   { status: no, level: file, note: "Bun runtime only (warns and skips host build on node)" }
 
   - id: app-ux-layer
@@ -312,7 +283,6 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Emits .workspace/dist/app/esm/{index.html,index.js}" }
       rust:   { status: no, level: file, note: "features.app ignored (no browser/Tauri layer yet)" }
-      python: { status: n/a, note: "UX/browser/React out of scope for Python by design" }
       node:   { status: yes, level: file, note: "Generates src/app/ React host" }
 
   - id: types-declarations
@@ -322,7 +292,6 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Emits .d.ts files under dist/default/types/" }
       rust:   { status: yes, level: file, note: "Natively typed Rust crate (pub mod core, FlowError, call)" }
-      python: { status: yes, level: file, note: "Emits PEP 561 py.typed + __init__.pyi in the PyPI package (to-pyip), with real Core signature parsed via ast" }
       node:   { status: yes, level: file, note: "Configured for tsc .d.ts generation" }
 
   - id: cjs-json-bundler
@@ -332,7 +301,6 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Emits dist/default/{esm,cjs}" }
       rust:   { status: n/a, note: "JS bundler flags are not applicable to Rust" }
-      python: { status: n/a, note: "JS bundler flags are not applicable to Python" }
       node:   { status: yes, level: file, note: "Rollup emits cjs + esm" }
 
   # =========================================================================
@@ -345,7 +313,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "bun build --compile -> runnable .workspace/.bin/<name>" }
       rust:   { status: yes, level: run, note: "cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug)" }
-      python: { status: partial, level: run, note: "Stages non-relocatable exec launcher + .fbin.json (protocols: ['call/1'], relocatable: false) into .workspace/.bin/<name>" }
       node:   { status: n/a, note: "Deprecated runtime; use bun for standalone JS binaries" }
 
   - id: fnode-install-fbin
@@ -355,17 +322,15 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Installs runnable compiled binary into ~/.fnet/bin" }
       rust:   { status: yes, level: run, note: "Installs runnable native release binary into ~/.fnet/bin" }
-      python: { status: yes, level: run, note: "Installs runnable Python launcher + call/1 metadata into ~/.fnet/bin (relocatable: false)" }
       node:   { status: n/a, note: "Deprecated runtime" }
 
   - id: unit-test-passthrough
     group: Binaries, Tooling & Lifecycle
-    feature: "Runtime test/CLI pass-through (`bun` / `cargo test` / `python`)"
+    feature: "Runtime test/CLI pass-through (`bun` / `cargo test`)"
     probe: unit-test-passthrough
     cells:
       bun:    { status: yes, level: run, note: "fnode bun runs inside .workspace" }
       rust:   { status: yes, level: run, note: "fnode cargo test runs inside .workspace" }
-      python: { status: yes, level: run, note: "fnode python uses .workspace/.conda/bin/python" }
       node:   { status: n/a, note: "Deprecated runtime" }
 
   - id: migrate-cmd
@@ -375,7 +340,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Reports project already uses bun" }
       rust:   { status: n/a, note: "migrate only moves deprecated node runtime projects to bun" }
-      python: { status: n/a, note: "migrate only moves deprecated node runtime projects to bun" }
       node:   { status: yes, level: run, note: "Plans rewrite from node runtime to bun + cjs: true" }
 
   # =========================================================================
@@ -383,12 +347,11 @@ features:
   # =========================================================================
   - id: deploy-native-dryrun
     group: Deploy & Flows
-    feature: "Native registry deploy (`npm` / `crates.io` / `pypi`, `dryRun: true`)"
+    feature: "Native registry deploy (`npm` / `crates.io`, `dryRun: true`)"
     probe: deploy-native-dryrun
     cells:
       bun:    { status: yes, level: run, note: "type: npm dryRun stages valid package.json with dist/*" }
       rust:   { status: yes, level: run, note: "type: crates dryRun stages self-contained crate under .workspace/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula" }
-      python: { status: yes, level: run, note: "type: pypi dryRun stages .workspace/.out/<name>/setup.py without uploading or bumping version" }
       node:   { status: partial, level: file, note: "Deprecated; uses npm deployer after full build" }
 
   - id: deploy-atom-dryrun
@@ -398,7 +361,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Packs archive and passes dry-run against Atom registry" }
       rust:   { status: no, level: run, note: "Refused: cannot publish a rust node yet" }
-      python: { status: no, level: run, note: "Refused: cannot publish a python node yet" }
       node:   { status: partial, level: file, note: "Deprecated; JS archive accepted by atom deployer" }
 
   - id: fnet-flow-create
@@ -408,7 +370,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Scaffolds fnet.yml + src/index.yml with Bun runtime" }
       rust:   { status: yes, level: run, note: "Scaffolds fnet.yml + src/index.yml with Rust runtime (s::runtime.type: rust)" }
-      python: { status: no, level: run, note: "Refused by fnet create (valid runtimes: node, bun, rust)" }
       node:   { status: yes, level: file, note: "Deprecated; scaffolds fnet.yml with node runtime" }
 
   - id: fnet-flow-build
@@ -418,7 +379,6 @@ features:
     cells:
       bun:    { status: yes, level: file, note: "Generates native Bun flow (build.js, no rollup.config.mjs)" }
       rust:   { status: yes, level: file, note: "Generates native Rust flow crate (Cargo.toml, flow_engine.rs, flows/*.rs)" }
-      python: { status: no, level: file, note: "Deprecated fallback to Node/Rollup JS (warns on stderr; refusal is a 2.0 decision)" }
       node:   { status: yes, level: file, note: "Deprecated Rollup JS flow" }
 
   - id: fnet-flow-run
@@ -428,7 +388,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Builds and runs native Bun flow returning 2-space pretty JSON on stdout" }
       rust:   { status: yes, level: run, note: "Compiles native Rust flow crate and runs binary returning 2-space pretty JSON on stdout (byte-identical to Bun)" }
-      python: { status: no, level: file, note: "No native Python flow runtime (deprecated fallback to Node/Rollup JS)" }
       node:   { status: partial, level: file, note: "Deprecated Rollup JS flow; offline file-level check only" }
 
   - id: fnet-flow-mcp-tools
@@ -438,7 +397,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Serves multiple flow tool: triggers + flownet://<name>/{readme,input,flows,bpmn} resources over MCP stdio & Streamable HTTP" }
       rust:   { status: yes, level: run, note: "Serves multiple flow tool: triggers + byte-identical flownet://<name>/{readme,input,flows,bpmn} resources over MCP stdio & Streamable HTTP" }
-      python: { status: no, level: file, note: "No native Python flow runtime" }
       node:   { status: no, level: file, note: "Deprecated runtime; multi-tool MCP flows require bun or rust" }
 
   - id: fnet-unsupported-runtime-guard
@@ -448,7 +406,6 @@ features:
     cells:
       bun:    { status: n/a, note: "Native Bun flow runtime is supported" }
       rust:   { status: n/a, note: "Native Rust flow runtime is supported" }
-      python: { status: yes, level: file, note: "Warns on stderr (deprecated fallback to Node/Rollup JS); keeps building until 2.0" }
       node:   { status: n/a, note: "Deprecated JS flow runtime (emits node deprecation warning)" }
 
   - id: cross-runtime-pipeline
@@ -458,7 +415,6 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json)" }
       rust:   { status: yes, level: run, note: "Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow" }
-      python: { status: yes, level: run, note: "Python launcher answers --cli-mode pipeline and --stdout-format json from a Bun flow (relocatable: false)" }
       node:   { status: n/a, note: "Deprecated runtime" }
 
   - id: call-mode
@@ -468,5 +424,4 @@ features:
     cells:
       bun:    { status: yes, level: run, note: "Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes" }
       rust:   { status: yes, level: run, note: "Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes" }
-      python: { status: yes, level: run, note: "Always compiled; pre-import fd-1 diversion, strict UTF-8/depth/surrogate/range checks, SystemExit/GeneratorExit/CancelledError containment, broken-stderr safe" }
       node:   { status: n/a, note: "Deprecated runtime" }

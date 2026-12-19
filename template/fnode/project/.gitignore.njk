@@ -6,8 +6,6 @@
 .npmrc
 .vscode
 {% if runtime === 'node' %}
-{% elif runtime === 'python' %}
-__pycache__
 {% elif runtime === 'rust' %}
 /target
 {% endif %}

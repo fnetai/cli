@@ -304,8 +304,6 @@ A module of Bun is one Bun says is built in and has, written with or without `no
 out. A name that is made when the code runs (`import(name)`) cannot be seen by it; an Atom
 looks for such a name nowhere but in Bun.
 
-A python node does not read the key.
-
 ## Publishing it
 
 The `atom` target (`publish-a-project-into-an-atom.md`) needs nothing more: the file is in

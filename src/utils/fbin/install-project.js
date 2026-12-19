@@ -13,7 +13,6 @@ import { confirmReplace } from '../../fbin-cli/install-cmd.js';
 import binSystem from '../bin-system.js';
 import { buildRustBinary } from '../../builder/runtimes/rust/api/run-cargo-build.js';
 import { toCrateName } from '../../builder/runtimes/rust/api/init-features.js';
-import { compilePythonLauncher } from '../../builder/runtimes/python/api/compile-launcher.js';
 
 /**
  * Resolve the canonical binary name for a Flownet project (#323):
@@ -88,18 +87,6 @@ export const installProject = async (context, argv) => {
       entry: context.project?.entryPath,
       cliEnabled: true,
       inherit: true
-    });
-    compiledFile = staged.file;
-  } else if (runtimeType === 'python') {
-    console.log(chalk.blue('Creating Python CLI launcher...'));
-    const staged = await compilePythonLauncher({
-      workspaceDir: projectDir,
-      binName: binaryName,
-      projectName: parsed.name || defaultName,
-      projectVersion: String(parsed['pypi::version'] || parsed.version || '0.1.0'),
-      projectDir: context.project?.projectDir,
-      entry: context.project?.entryPath,
-      cliEnabled: parsed.features?.cli?.enabled !== false,
     });
     compiledFile = staged.file;
   } else {

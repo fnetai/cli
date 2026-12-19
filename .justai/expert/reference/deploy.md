@@ -57,7 +57,7 @@ queries:
 
   # Symptoms
   - "fnode deploy builds but publishes nothing"
-  - "No deployer found for type"
+  - "Unsupported deploy target type"
   - "which published to the earlier Atom and is no longer in the Flownet CLI"
   - "type: fnet-package"
   - "type: fnet-node"
@@ -294,8 +294,6 @@ A version is published once and never changes. So:
   (fnet.node) would be published into ..., with an archive of 3671 bytes. Nothing was sent.`
   With `runs` or `address` in the target it also says which flows would be let run and
   which addresses would be written.
-- **A python node** is not published yet: the archive is the JavaScript build, as it goes to
-  npm, and the target says so.
 
 With other targets in the project: a target that fails stops the deploy, and what the targets
 before it published is still written down beside them (since 1.37.0; before, a failure after
@@ -392,13 +390,13 @@ Each case with its message: `let-a-deploy-run-a-flow-and-write-its-address-in-an
 
 ## The other types
 
-The CLI has a deployer for these types: `npm`, `atom`, `crates`, `binary`, `pypi`, `rust-warp`
+The CLI has a deployer for these types: `npm`, `atom`, `crates`, `binary`, `rust-warp`
 (legacy alias `rust`), `docker`, `gcs` and `gitlab`. `npm` and `atom` were run for this
-document; `crates`, `binary`, `pypi` and `rust-warp` are also verified in CI. Deploy is to be
+document; `crates`, `binary` and `rust-warp` are also verified in CI. Deploy is to be
 designed again, as templates and agents together; until then the older ones stay as they are.
 
-- **`type: npm`** packages a JavaScript build (`bun`/`node` runtime) and refuses `rust` and
-  `python` nodes up front before any target runs.
+- **`type: npm`** packages a JavaScript build (`bun`/`node` runtime) and refuses `rust`
+  nodes up front before any target runs.
 - **`type: crates`** publishes a Rust node (`features.runtime.type: rust`) to crates.io (or a
   custom Cargo `params.registry`). It stages a self-contained crate under
   `.workspace/.out/<crateName>/` (any `params.outDir` must stay inside `.workspace/.out/`),
@@ -415,7 +413,7 @@ designed again, as templates and agents together; until then the older ones stay
   `env.CARGO_REGISTRY_TOKEN`), the `CARGO_REGISTRY_TOKEN` environment variable (or
   `CARGO_REGISTRIES_<NAME>_TOKEN` for custom registries), existing `$CARGO_HOME/credentials.toml`
   (`cargo login`, checked by existence only), or Cargo's configured credential provider
-  (keychain) when `params.credentials: cargo` is set. Version follows `npm`/`atom`/`pypi`: if
+  (keychain) when `params.credentials: cargo` is set. Version follows `npm`/`atom`: if
   `target.version` is set it is patch-bumped and persisted on live publish; if omitted the
   project's `cargo::version` / `version` is used verbatim without touching `fnode.yml`.
 - **`type: binary`** compiles and stages release binaries for a Rust node (`features.runtime.type:
@@ -430,15 +428,6 @@ designed again, as templates and agents together; until then the older ones stay
   alongside `checksums.txt`, `manifest.json`, and an optional `Formula/<bin>.rb`
   (`params.homebrew`). Local/CI staging only (no network upload, no partial `outDir` on failure);
   `dryRun: true` skips bumping `version:` in `targets.yaml`.
-- **`type: pypi`** packages a Python node (`src/default`) for PyPI; with `dryRun: true`, it
-  stages `.workspace/.out/<name>` (`setup.py`, `pyproject.toml`, `<package_name>/`) without
-  running `twine upload`, requiring credentials, or raising `version:` in `targets.yaml`.
-  On live publish, credentials are resolved before staging/building from `.fnet/<config>.fnet`
-  (default `pypi`, falling back to `pyip` when `config:` is unset; reads `env.TWINE_API_TOKEN`
-  → username `__token__`, or `env.TWINE_USERNAME` + `env.TWINE_PASSWORD`), the shell
-  environment, `~/.pypirc`, or twine's configured credential provider (`keyring`) when
-  `params.credentials: twine` is set, and are passed only in `twine upload --non-interactive`'s
-  child environment (never in argv, logs, or errors).
 - **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template)
   and runs `build.sh` (with `dryRun: true`, it stages `.out/<name>` without running `build.sh`
   or bumping `version:`). When the project declares `cli.host` (such as `cli.host: 127.0.0.1`,
@@ -447,7 +436,7 @@ designed again, as templates and agents together; until then the older ones stay
   injecting CLI flags into default-mode runs; projects without `cli.host` keep their generated
   `Dockerfile` unchanged (Flownet 2.0 flips the built-in default to loopback).
 
-> **fnetai naming convention:** `fnetai`'s own repositories use one consistent package name shape across every registry — `@fnet/<name>` on npm, `fnet-<name>` on PyPI (matching the existing `fnet-*` packages such as `fnet-shell-flow`, `fnet-yaml`, `fnet-args`), and `fnet-<name>` on crates.io — by setting `params.name: fnet-<name>` explicitly in their `crates` and `pypi` targets. The CLI default stays unprefixed so other users publish under their own names.
+> **fnetai naming convention:** `fnetai`'s own repositories use one consistent package name shape across every registry — `@fnet/<name>` on npm and `fnet-<name>` on crates.io — by setting `params.name: fnet-<name>` explicitly in their `crates` targets. The CLI default stays unprefixed so other users publish under their own names.
 - **`type: rust-warp`** (deprecated alias **`type: rust`**) is a **legacy JS web-app wrapper**
   that embeds a JavaScript app bundle (`dist/app/esm`) inside a Rust `warp` static-file HTTP
   server. It is **unrelated** to the Rust `fnode` runtime (`features.runtime.type: rust`) and
@@ -455,8 +444,8 @@ designed again, as templates and agents together; until then the older ones stay
   `type: rust` on a JS project still works with a deprecation warning; `dryRun: true` stages
   `.out/<name>` without running `cargo build` or bumping `version:`.
 
-A type the CLI does not know is passed over, and the deploy goes on:
-`No deployer found for type: nowhere`.
+An enabled target with a type the CLI does not know stops the deploy before any target runs (exit 1):
+`Unsupported deploy target type 'nowhere' on target '<name>'. Supported: atom, npm, crates, binary, docker, gcs, gitlab, rust-warp.`
 
 ## The types that are gone: the earlier Atom, `red`, and the platform apps
 
@@ -502,7 +491,7 @@ The target 'phone' has type: ios, which built an iOS app and is no longer in the
 | Symptom | Cause | Do |
 | --- | --- | --- |
 | the deploy builds, says `Deploying.` and publishes nothing | no target has `enabled: true` | turn one on |
-| `No deployer found for type: <type>` | the type is not one of the list above | correct `type:` |
+| `Unsupported deploy target type '<type>' on target '<name>'. Supported: ...` | an enabled target has a `type:` not in the supported list | correct `type:` or disable the target (`enabled: false`) |
 | `The target '<name>' has type: fnet-package, which published to the earlier Atom ...` | the type was removed in 1.36.0 (`lib`, `fnet-package`, `fnet-node`, `fnet-flow`, `fnet-form`) | remove the target or turn it off; publish with `type: npm`, or into an Atom with `type: atom` |
 | `The target '<name>' has type: red, which is no longer in the Flownet CLI ...` | the type was removed in 1.37.0; it could not run | remove the target or turn it off |
 | `The target '<name>' has type: ios, which built an iOS app and is no longer in the Flownet CLI ...` (also `macos`, `electron`, `webos`, `nextjs`) | the type was removed in 1.54.0 | remove the target or turn it off |
@@ -511,11 +500,10 @@ The target 'phone' has type: ios, which built an iOS app and is no longer in the
 | `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |
 | `... is there already, published ..., with another content than this build, and a version never changes` | the version beside the target is behind what the Atom holds, and what is there is not this build: a deploy from elsewhere, or a build of other files, another tag or another CLI (the same build sent again is accepted, since 1.38.0 also for a flow project) | set it to the highest version the message names |
 | `The target '<name>' (atom) needs params.name` | no name, or one that is not `@scope/name` | write `params.name` |
-| `The target '<name>' (npm) cannot publish a rust/python node` | `type: npm` packages a JavaScript build (`bun`/`node`) | remove or disable the `npm` target; use `type: crates` / `type: binary` for Rust nodes or `type: pypi` for Python nodes |
+| `The target '<name>' (npm) cannot publish a rust node` | `type: npm` packages a JavaScript build (`bun`/`node`) | remove or disable the `npm` target; use `type: crates` / `type: binary` for Rust nodes |
 | `The target '<name>' (rust) wraps a JavaScript web-app bundle ...` | `type: rust` / `type: rust-warp` wraps JS `dist/app/esm` in a `warp` server, not a native Rust node | replace with `type: crates` (crates.io) or `type: binary` (native release archives) |
 | `The target '<name>' (crates) cannot publish to crates.io without a license` | crates.io requires `license` or `license-file` | set `license:` (e.g. `"MIT"`) in `fnode.yml` / target `params`, or add a `LICENSE` file in the project root |
 | `The target '<name>' (crates) has no credentials for crates.io` | live `cargo publish` found no token in `.fnet/crates.fnet`, `CARGO_REGISTRY_TOKEN`, or `$CARGO_HOME/credentials.toml` | set `CARGO_REGISTRY_TOKEN` (in `.fnet/crates.fnet` under `env:` or in the shell), run `cargo login`, or set `dryRun: true` |
-| `... cannot publish a python node yet` | the archive is the JavaScript build | publish the node with its own target (`pypi`) |
 | `Could not pack the build (bun pm pack): ...` | the packer failed; its last lines follow | read them |
 | the package has another name than the project | the name is `params.name` of the target | change it there |
 | `package.json` shows a version that was not published | a deploy with `dryRun: true` left it | build again |

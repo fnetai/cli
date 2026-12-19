@@ -66,12 +66,11 @@ examples were run with the Flownet CLI 1.67.0, in projects made with `fnode crea
 | `why-are-some-flownet-nodes-so-small.md` | Flownet is a Lego framework: a small node is a deliberate piece with a contract, never merged away for its size; npm is one channel, Atom another |
 | `what-is-a-flow.md` | steps in YAML |
 | `node-or-flow-which-one-do-i-make.md` | choosing between the two |
-| `which-runtimes-does-flownet-support.md` | node, bun, python, rust |
+| `which-runtimes-does-flownet-support.md` | bun, rust, node (deprecated) |
 | `move-a-project-from-the-node-runtime-to-bun.md` | the node runtime is deprecated; `fnode migrate` / `fnet migrate` compare what the package publishes and move it to bun |
 | `build-a-project-as-commonjs.md` | `project.format: cjs`: a CommonJS library and program, under node and bun |
-| `keep-a-javascript-and-a-python-core-in-one-node.md` | `src/index.js` and `src/index.py` in one node, switched by a tag |
 | `choose-the-entry-file-of-a-node.md` | `entry:` in `fnode.yml` and `--entry` on `fnode build` / `file` / `deploy` |
-| `what-is-fnode-reference.md` | the reference `fnode` project exercising bun, python, rust and runtime switching |
+| `what-is-fnode-reference.md` | the reference `fnode` project exercising bun, rust and runtime switching |
 
 ## The CLI
 
@@ -139,7 +138,7 @@ examples were run with the Flownet CLI 1.67.0, in projects made with `fnode crea
 | `write-a-flow-in-rust.md` | `fnet create --runtime rust`, verbatim Rust `e::`, `src:`/`crate:`/`bin:`/`pipeline:`/`shell:`, multi-tool MCP, what is refused, and differences vs Bun |
 | `call-a-function-from-a-flow.md` | `call`, `args`, `result`, `params` |
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
-| `call-a-node-binary-from-a-flow.md` | `call: bin:<name>`: call a Rust, Python, or Bun node binary from a Bun flow (`timeout:`, `maxBytes:`, `env:`, `cwd:`, `BinaryNotCallable`, `BinaryCallError`, Windows notes) |
+| `call-a-node-binary-from-a-flow.md` | `call: bin:<name>`: call a Rust or Bun node binary from a Bun flow (`timeout:`, `maxBytes:`, `env:`, `cwd:`, `BinaryNotCallable`, `BinaryCallError`, Windows notes) |
 | `what-do-v-and-e-mean-in-a-flow.md` | variables and expressions |
 | `run-a-flow-of-a-package-from-a-program.md` | `engine.flow(name).run(params)`: any flow of the file from a program that imports the package; `Engine.flows`; a project with several operations as flows |
 | `give-a-flow-project-more-than-one-mcp-tool.md` | `tool:` on a flow: a tool of the MCP server for each flow |
@@ -186,7 +185,7 @@ questions the short documents do not answer yet.
 | `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
 | `reference/bun.md` | Bun's built-ins (fresh as of Bun 1.4.5): why Flownet and Atom reach for them first; for each built-in or family what it does, the Node API or npm package it replaces, its sharp edge checked by a probe, and the official page; files, processes and the shell, the HTTP server, SQL and SQLite, Redis, S3, YAML/TOML/JSON5/XML, glob, hashing, bundling and binaries, tests, TypeScript, semver, values, time and the 24.8-day timer limit, cron, `.env`, Markdown, FFI, cookies, the keychain, archives, images, the headless browser, `bunx` and workspaces; what the docs list that 1.4.5 lacks; how to refresh it |
 | `reference/rust.md` | the Rust runtime of `fnode` and `fnet`: typed vs `Value` Core, `FlowError`, auto-detected `async`/`tokio`, Cargo `dependencies:`, CLI flags & `input:` schema & all 8 CLI modes, `fnode cargo`, `fnode install`/`fbin`, custom profiles, and native Rust flows |
-| `reference/runtime-feature-matrix.md` | the permanent, CI-verified Runtime × Feature Matrix across Bun, Rust, Python (non-UX), and Node (deprecated), generated from `matrix/runtime-features.yml` |
+| `reference/runtime-feature-matrix.md` | the permanent, CI-verified Runtime × Feature Matrix across Bun, Rust, and Node (deprecated), generated from `matrix/runtime-features.yml` |
 
 ## Writing knowledge for Flownet
 

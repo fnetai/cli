@@ -9,6 +9,7 @@ import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
 import { findProjectReadme } from '../utils/readme-file.js';
 import { loadTargets } from '../utils/project-targets.js';
+import RuntimeFactory from '../builder/runtime-factory.js';
 
 /**
  * Create a context object for CLI commands
@@ -47,7 +48,7 @@ export async function createContext(argv, { allowEntry = false } = {}) {
       bpmn: argv.bpmn === true
     };
   } catch (error) {
-    if (error?.isEntryError) {
+    if (error?.isEntryError || error?.isRuntimeError) {
       throw error;
     }
     // If project loading fails, return a minimal context
@@ -86,14 +87,11 @@ async function loadProject({ tags, allowEntry = false, entryPath }) {
   const features = parsed.features;
   features.runtime = features.runtime || {};
   features.runtime.type = features.runtime.type || 'node';
+  RuntimeFactory.assertSupportedRuntime(features.runtime.type, 'fnode');
 
   // Set up runtime template
-  if (features.runtime.type === 'python') {
-    features.runtime.template = features.runtime.template || 'python';
-  } else if (features.runtime.type === 'rust') {
+  if (features.runtime.type === 'rust') {
     features.runtime.template = features.runtime.template || 'rust';
-  } else if (features.runtime.type === 'bun') {
-    features.runtime.template = features.runtime.template || 'node';
   } else {
     features.runtime.template = features.runtime.template || 'node';
   }

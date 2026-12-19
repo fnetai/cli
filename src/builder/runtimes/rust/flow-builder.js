@@ -361,7 +361,7 @@ class RustFlowBuilder {
 
     const assets = fnetListFiles({
       dir: projectDir,
-      ignore: ['.cache', 'node_modules', '.conda', 'target', 'Cargo.lock', '.bin', '.dev'],
+      ignore: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
       absolute: true,
     });
     for (const asset of assets) {
