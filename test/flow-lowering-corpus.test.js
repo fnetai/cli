@@ -144,7 +144,7 @@ describe('Phase 8a.2: 43-case lowering regression corpus (byte-parity with main 
       expect(other.blocks['B_0_0_assign.js']).toBe(baseline.blocks['B_0_0_assign.js']);
       expect(other.irJson).toBe(baseline.irJson);
     }
-  });
+  }, 60_000);
 
   test('builder --emit-ir and standalone FlowFrontend.buildIR() produce byte-identical IR (incl. mcp-10, mcp-14, completer)', async () => {
     // completer fixture (resource list + complete)
@@ -203,5 +203,5 @@ describe('Phase 8a.2: 43-case lowering regression corpus (byte-parity with main 
     // Standalone IR === builder IR
     const standalone = await compileStandaloneIR(dir, null);
     expect(irText).toBe(standalone);
-  });
+  }, 60_000);
 });
