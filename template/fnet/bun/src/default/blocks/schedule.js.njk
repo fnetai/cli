@@ -61,7 +61,7 @@
   engine?.signal?.addEventListener?.('abort', () => task.stop(), { once: true });
 
   // Store task reference for potential cleanup
-  flow.set({{ (indexKey + '_task') | jsSingleString | safe }}, task);
+  flow.set({{ (indexKey + '_task') | replace('\\', '\\\\') | jsSingleString | safe }}, task);
 
 {% endcall %}
 

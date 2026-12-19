@@ -1876,4 +1876,100 @@ process.stdout.write('{"done":true}\\n');
     expect(errRes.json?.name).toBe('InputError');
     expect(errRes.json?.message).toContain('Invalid argument for step /main/guard/try/a{b}"c:');
   }, 120_000);
+
+  test('#383: Bun and Rust twins match raw bytes for literal \\ params, nested dotted params, and dot-prop \\. / \\\\ / \\b assign paths', () => {
+    // 1. Assign paths with dot-prop v10 backslash escapes (\., \\, \b, trailing \, \[0\])
+    const assignPathsYaml = `main:
+  steps:
+    - s1:
+        assign:
+          - "o1.a\\\\.b": 1
+          - "o2.a\\\\\\\\b": 2
+          - "o3.a\\\\b": 3
+          - "o4.a\\\\": 4
+          - "o5.a\\\\[0\\\\]": 5
+    - done:
+        return:
+          o1: v::o1
+          o2: v::o2
+          o3: v::o3
+          o4: v::o4
+          o5: v::o5
+`;
+    const { binPath: rsAssignBin } = buildRustFlow('rs-383-assign-paths', assignPathsYaml);
+    const { entry: bunAssignEntry } = buildBunFlow('bun-383-assign-paths', assignPathsYaml);
+    const rsAssign = runRustBin(rsAssignBin);
+    const bunAssign = runBunFlow(bunAssignEntry);
+    expect(rsAssign.status).toBe(0);
+    expect(bunAssign.status).toBe(0);
+    expect(rsAssign.stdout).toBe(bunAssign.stdout);
+    expect(rsAssign.json).toEqual({
+      o1: { 'a.b': 1 },
+      o2: { 'a\\b': 2 },
+      o3: { ab: 3 },
+      o4: { 'a\\': 4 },
+      o5: { 'a[0]': 5 },
+    });
+
+    // 2. Literal backslash params (with default, without default, trailing \, dotted + \)
+    const paramsSharedYaml = `main:
+  params:
+    - "nested.x\\\\y": def_n
+    - "dot.key": def_dot
+  steps:
+    - done:
+        return:
+          nested: v::nested
+          dot: v::dot
+          dot_key: v::dot.key
+`;
+    const { binPath: rsParamBin } = buildRustFlow('rs-383-params-shared', paramsSharedYaml);
+    const { entry: bunParamEntry } = buildBunFlow('bun-383-params-shared', paramsSharedYaml);
+    for (const payload of [
+      { 'nested.x\\y': 55, 'dot.key': 66 },
+      {},
+    ]) {
+      const cliArgs = ['--json', JSON.stringify(payload)];
+      const rsP = runRustBin(rsParamBin, cliArgs);
+      const bunP = runBunFlow(bunParamEntry, cliArgs);
+      expect(rsP.status).toBe(0);
+      expect(bunP.status).toBe(0);
+      expect(rsP.stdout).toBe(bunP.stdout);
+    }
+
+    // 3. Direct top-level backslash param readback (no-default a\b, default c\d, trailing it's\)
+    const topParamsBunYaml = `main:
+  params:
+    - "a\\\\b"
+    - "c\\\\d": def_cd
+    - "it's\\\\": def_tail
+  steps:
+    - done:
+        return: 'e::({ v_ab: v["a\\\\b"] ?? null, v_ab_mangled: v["ab"] ?? null, v_cd: v["c\\\\d"] ?? null, v_cd_mangled: v["cd"] ?? null, v_tail: v["it''s\\\\"] ?? null })'
+`;
+    const topParamsRustYaml = `main:
+  params:
+    - "a\\\\b"
+    - "c\\\\d": def_cd
+    - "it's\\\\": def_tail
+  steps:
+    - done:
+        return: 'e::serde_json::json!({ "v_ab": flow.get_var("a\\\\b"), "v_ab_mangled": flow.get_var("ab"), "v_cd": flow.get_var("c\\\\d"), "v_cd_mangled": flow.get_var("cd"), "v_tail": flow.get_var("it''s\\\\") })'
+`;
+    const { binPath: rsTopBin } = buildRustFlow('rs-383-top-params', topParamsRustYaml);
+    const { entry: bunTopEntry } = buildBunFlow('bun-383-top-params', topParamsBunYaml);
+    const topPayload = ['--json', JSON.stringify({ 'a\\b': 11, 'c\\d': 33, "it's\\": 44 })];
+    const rsTop = runRustBin(rsTopBin, topPayload);
+    const bunTop = runBunFlow(bunTopEntry, topPayload);
+    expect(rsTop.status).toBe(0);
+    expect(bunTop.status).toBe(0);
+    expect(rsTop.stdout).toBe(bunTop.stdout);
+    expect(rsTop.json).toEqual({
+      v_ab: 11,
+      v_ab_mangled: null,
+      v_cd: 33,
+      v_cd_mangled: null,
+      v_tail: 44,
+    });
+  }, 120_000);
 });

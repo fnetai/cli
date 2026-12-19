@@ -545,4 +545,114 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test('#383: Bun params with backslashes round-trip into v[key] while dotted params stay nested and assign paths keep dot-prop escapes', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-383-bun-'));
+    try {
+      // 1. Backslash params (with and without default, trailing backslash, dotted+backslash) + dotted param
+      const pDir = path.join(root, 'params-bs');
+      fs.mkdirSync(path.join(pDir, 'fnet'), { recursive: true });
+      fs.writeFileSync(
+        path.join(pDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'params-bs-383', features: { runtime: { type: 'bun' }, print_steps: false } })
+      );
+      fs.writeFileSync(
+        path.join(pDir, 'fnet', 'flows.yaml'),
+        Bun.YAML.stringify({
+          main: {
+            params: [
+              'a\\b',
+              { 'c\\d': 'def_cd' },
+              { "it's\\": 'def_tail' },
+              { 'nested.x\\y': 'def_n' },
+              { 'dot.key': 'def_dot' },
+            ],
+            steps: [
+              {
+                done: {
+                  return:
+                    'e::({ ab: v["a\\\\b"] ?? null, ab_mangled: v["ab"] ?? null, cd: v["c\\\\d"] ?? null, cd_mangled: v["cd"] ?? null, tail: v["it\'s\\\\"] ?? null, nested: v.nested, dot: v.dot, dotKey: v.dot?.key ?? null })',
+                },
+              },
+            ],
+          },
+        })
+      );
+      const b1 = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: pDir, stdout: 'pipe', stderr: 'pipe' });
+      expect(b1.exitCode).toBe(0);
+      fs.symlinkSync(path.join(CLI_ROOT, 'node_modules'), path.join(pDir, '.workspace', 'node_modules'), 'junction');
+      const { default: Engine1 } = await import(path.join(pDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}-1`);
+
+      const r1 = await new Engine1().run({ 'a\\b': 11, 'c\\d': 33, "it's\\": 44, 'nested.x\\y': 55, 'dot.key': 66 });
+      expect(r1).toEqual({
+        ab: 11,
+        ab_mangled: null,
+        cd: 33,
+        cd_mangled: null,
+        tail: 44,
+        nested: { 'x\\y': 55 },
+        dot: { key: 66 },
+        dotKey: 66,
+      });
+
+      const r1Def = await new Engine1().run({});
+      expect(r1Def).toEqual({
+        ab: null,
+        ab_mangled: null,
+        cd: 'def_cd',
+        cd_mangled: null,
+        tail: 'def_tail',
+        nested: { 'x\\y': 'def_n' },
+        dot: { key: 'def_dot' },
+        dotKey: 'def_dot',
+      });
+
+      // 2. assign: paths preserve dot-prop v10 escape semantics (\., \\, \b, trailing \, \[0\])
+      const aDir = path.join(root, 'assign-paths');
+      fs.mkdirSync(path.join(aDir, 'fnet'), { recursive: true });
+      fs.writeFileSync(
+        path.join(aDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'assign-paths-383', features: { runtime: { type: 'bun' }, print_steps: false } })
+      );
+      fs.writeFileSync(
+        path.join(aDir, 'fnet', 'flows.yaml'),
+        Bun.YAML.stringify({
+          main: {
+            steps: [
+              {
+                s1: {
+                  assign: [
+                    { 'o1.a\\.b': 1 },
+                    { 'o2.a\\\\b': 2 },
+                    { 'o3.a\\b': 3 },
+                    { 'o4.a\\': 4 },
+                    { 'o5.a\\[0\\]': 5 },
+                  ],
+                },
+              },
+              {
+                done: {
+                  return: { o1: 'v::o1', o2: 'v::o2', o3: 'v::o3', o4: 'v::o4', o5: 'v::o5' },
+                },
+              },
+            ],
+          },
+        })
+      );
+      const b2 = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: aDir, stdout: 'pipe', stderr: 'pipe' });
+      expect(b2.exitCode).toBe(0);
+      fs.symlinkSync(path.join(CLI_ROOT, 'node_modules'), path.join(aDir, '.workspace', 'node_modules'), 'junction');
+      const { default: Engine2 } = await import(path.join(aDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}-2`);
+      const r2 = await new Engine2().run({});
+      expect(r2).toEqual({
+        o1: { 'a.b': 1 },
+        o2: { 'a\\b': 2 },
+        o3: { ab: 3 },
+        o4: { 'a\\': 4 },
+        o5: { 'a[0]': 5 },
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

@@ -673,4 +673,36 @@ pub fn two_typed(a: i64, b: i64) -> i64 { a + b }
     expect(evilRs).toContain('// MODULE: /main/m\\r\\u{2028}\\u{2029}x');
     expect(evilRs).not.toMatch(/^fn evil\(/m);
   });
+
+  test('#383: Rust param codegen doubles backslashes in set_var path while keeping raw keyLit for params_map lookup and dots unchanged', async () => {
+    const ir = makeFlow(
+      {
+        '/main/done': {
+          codeKey: 'B_0_0_return',
+          name: 'done',
+          kind: 'return',
+          common: { return: 1 },
+        },
+      },
+      {
+        entryStep: '/main/done',
+        params: [
+          { key: 'a\\b', hasDefault: false },
+          { key: 'c\\d', hasDefault: true, default: 'ok' },
+          { key: 'a.b', hasDefault: false },
+          { key: 'nested.x\\y', hasDefault: true, default: 7 },
+        ],
+      }
+    );
+    const { flowFiles } = await generateRustFlowsFromIR(ir);
+    const rs = flowFiles[0].content;
+    // params_map.get uses raw key; flow.set_var uses backslash-doubled path so dot-prop escapes keep literal '\'
+    expect(rs).toContain('flow.set_var("a\\\\\\\\b", params_map.and_then(|m| m.get("a\\\\b")).cloned());');
+    expect(rs).toContain('params_map.and_then(|m| m.get("c\\\\d")).cloned()');
+    expect(rs).toContain('flow.set_var("c\\\\\\\\d", __param_val);');
+    // Dotted param without backslash stays byte-identical (dot keeps nested semantics)
+    expect(rs).toContain('flow.set_var("a.b", params_map.and_then(|m| m.get("a.b")).cloned());');
+    // Dotted param with backslash keeps dot nested and escapes only the backslash
+    expect(rs).toContain('flow.set_var("nested.x\\\\\\\\y", __param_val);');
+  });
 });
