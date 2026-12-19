@@ -1,0 +1,97 @@
+{# Main build orchestrator (ESM/CJS, CLI, app, host, CSS check, DTS, copy) and entrypoint; included unconditionally by build.js.njk. -#}
+async function main() {
+  try {
+    {# A CommonJS project gets the ES module library too, unless the project file turns it off:
+       its package.json names that one as main and the CommonJS one as require (fnetai/cli#106). #}
+    {% if atom.doc.features.project.format === 'esm' or atom.doc.features.project.format === undefined or atom.doc.features.rollup_output.esm.enabled === true %}
+      // Build default ESM
+      await buildOutput('default', {
+        format: "esm",
+        {# A CommonJS project: its source may require, which an ES module run by Node can do only
+           through createRequire, as bun writes it for the node target. #}
+        target: {% if atom.doc.features.project.format === 'cjs' %}"node"{% else %}"browser"{% endif %},
+        minify: false,
+        sourcemap: {{ atom.doc.features.sourcemap_bun | default('external') | jsDoubleString | safe }},
+        entrypoints: ["./src/default/index.js"],
+        outdir: "./dist/default/esm",
+        packages: "external"
+    });
+    {% endif %}
+
+    {% if atom.doc.features.project.format !== 'esm' or atom.doc.features.library_cjs %}
+      // Build default CJS
+      await buildOutput('defaultCjs', {
+        format: "cjs",
+        target: "browser",
+        minify: false,
+        sourcemap: {{ atom.doc.features.sourcemap_bun | default('external') | jsDoubleString | safe }},
+        entrypoints: ["./src/default/index.js"],
+        outdir: "./dist/default/cjs",
+        packages: "external",
+        // index.cjs: the file package.json names, which Node reads as CommonJS whatever "type" says.
+        naming: "[dir]/[name].cjs"{% if atom.doc.features.library_cjs %},
+        banner: IMPORT_META_AS_COMMONJS_BANNER,
+        plugins: [importMetaAsCommonJs]{% endif %}
+      });
+    {% endif %}
+
+    {% if atom.doc.features.cli.enabled !== false %}
+      // Build CLI if exists
+      if (fs.existsSync('./src/cli/index.js')) {
+        await buildOutput('cli', {
+          format: "esm",
+          target: "browser",
+          minify: false,
+          sourcemap: {{ atom.doc.features.sourcemap_bun | default('external') | jsDoubleString | safe }},
+          entrypoints: ["./src/cli/index.js"],
+          outdir: {{ atom.doc.features.cli.dir | default('./dist/cli/esm') | jsDoubleString | safe }},
+          packages: "external",
+          banner: "#!/usr/bin/env bun"
+        });
+      } else {
+        console.log('CLI not found, skipping CLI build');
+      }
+    {% endif %}
+
+    {% if atom.doc.features.app.enabled !== false %}
+      // Build App if exists
+      if (fs.existsSync('./src/app/index.js')) {
+        await buildOutput('app', {
+          format: "esm",
+          target: "browser",
+          minify: false,
+          sourcemap: {{ atom.doc.features.sourcemap_bun | default('external') | jsDoubleString | safe }},
+          entrypoints: ["./src/app/index.js"],
+          outdir: {{ atom.doc.features.app.dir | default('./dist/app/esm') | jsDoubleString | safe }},
+          packages: "bundle"{% if atom.doc.features.app.asked !== true %},
+          optional: "the page of this project (dist/app)"{% endif %}
+        });
+      } else {
+        console.log('App not found, skipping App build');
+      }
+    {% endif %}
+
+    {% if atom.doc.features.host_enabled === true %}
+      await buildHost();
+    {% endif %}
+
+    {% if atom.doc.features.css_enabled === true %}
+      await checkSheets();
+    {% endif %}
+
+    {% if atom.doc.features.dts_enabled === true %}
+      await writeTypes();
+    {% endif %}
+
+    {% if atom.doc.features.copy_enabled === true %}
+      await copyTargets();
+    {% endif %}
+
+    console.log('Build completed successfully!');
+  } catch (err) {
+    console.error('Build failed:', err);
+    process.exit(1);
+  }
+}
+
+main();
