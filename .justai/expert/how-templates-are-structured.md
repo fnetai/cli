@@ -8,12 +8,13 @@ tags:
   - partials
 
 summary: |
-  The ten rules for writing and restructuring Nunjucks templates in `fnetai/cli`: one job per
+  The eleven rules for writing and restructuring Nunjucks templates in `fnetai/cli`: one job per
   partial, shared `core/` and `modes/<mode>/` paths across Bun and Rust, `PartialLoader` +
   path-compiled rendering through `src/builder/common/render-template.js`, builder-computed
   flags instead of repeated template logic, no cross-file `set`, tag-free static partials, no
   target-language code built from JS strings, byte-identical one-area-per-commit restructures
-  proven by the compare scripts, and `.justai` path sync.
+  proven by the compare scripts, `.justai` path sync, and context-matched escaping so flow and
+  user data never reach generated code raw.
 
 queries:
   # Questions
@@ -26,6 +27,7 @@ queries:
   - "Where do feature flags and template decisions belong?"
   - "How do I prove a template split is byte-identical?"
   - "When does a partial need a size explanation in its header?"
+  - "How should flow or user data be escaped inside generated code templates?"
 
   # Noun/keyword phrases
   - "template rules"
@@ -38,6 +40,9 @@ queries:
   - "core/ and modes/<mode>/ layout"
   - "flows/blocks/ templates"
   - "byte-identical template restructure"
+  - "jsComment and rustComment"
+  - "jsSingleString and jsTemplateString"
+  - "toRustStringLiteral"
 
   # Imperative/task forms
   - "Split a large .njk template into partials"
@@ -52,6 +57,7 @@ queries:
   - "Template include error inside an if branch was swallowed"
   - "Nunjucks partial cannot read a variable set by another partial"
   - "Template partial is untracked or gitignored"
+  - "Step key with newline or quotes breaks generated JS or Rust"
 ---
 
 # How templates are structured in the Flownet CLI
@@ -60,7 +66,7 @@ Flownet generates the layers around a project's Core from Nunjucks templates und
 Templates stay small, readable and parallel across the `bun` and `rust` runtimes when every file
 owns one job and the builder computes decisions before rendering.
 
-## The ten rules
+## The eleven rules
 
 | # | Rule |
 | --- | --- |
@@ -74,6 +80,7 @@ owns one job and the builder computes decisions before rendering.
 | 8 | **No generated code built from JS strings.** JavaScript computes data, flags and lowered literals/expressions; `.njk` templates hold the target-language code. |
 | 9 | **Byte-identical restructures, one area per commit.** A template split changes zero bytes of generated output, commits one area at a time, and proves 0-diff with the compare scripts and render sweeps below. |
 | 10 | **Keep `.justai` paths in sync.** Any PR that moves, renames or splits a template updates every `.justai` document that names its path. |
+| 11 | **Flow and user data never reach generated code raw.** Every interpolated value goes through a helper matching its context: string literals via `toRustStringLiteral` / `jsSingleString` / `| dump | safe` / `jsTemplateString` (`src/builder/common/js-escape.js`, lands in #377), `//` comments via `rustComment` / `jsComment`, and identifiers via the ident sanitizer. Never place a raw `{{ x }}` inside quotes, a comment, a Rust `format!` string, or a JS template literal; prove with a hazard-key twin test covering `{`, `"`, `'`, `\`, newlines, and `${`. |
 
 ## Layout across runtimes
 

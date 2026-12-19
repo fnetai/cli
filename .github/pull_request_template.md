@@ -32,4 +32,5 @@
 - [ ] **Rule 8 (No JS-built codegen strings):** JS builds data/view models; templates hold target-language code.
 - [ ] **Rule 9 (0-byte-diff proof):** Restructure commits are one area per commit and 0-diff proven via the relevant `.github/scripts/compare-*.sh` / `.mjs` scripts and combinatorial render sweeps (with negative control).
 - [ ] **Rule 10 (`.justai` sync):** Every `.justai` page naming a moved/renamed template path is updated.
+- [ ] **Rule 11 (No raw flow/user data in generated code):** Every interpolated value uses a context-matched escaper (`toRustStringLiteral` / `jsSingleString` / `| dump | safe` / `jsTemplateString` from `src/builder/common/js-escape.js` (lands in #377) for string literals, `rustComment` / `jsComment` for `//` comments, ident sanitizer for identifiers); never raw `{{ x }}` inside quotes, comments, `format!`, or template literals, with a hazard-key twin test (`{`, `"`, `'`, `\`, newlines, `${`).
 - [ ] Ran `flownet-template-architect` review before and after the restructure.
