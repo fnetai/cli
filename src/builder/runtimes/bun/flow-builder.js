@@ -3,7 +3,6 @@ import { isExportName } from '../../../utils/export-name.js';
 import path from 'node:path';
 import yaml from "yaml";
 import nunjucks from "nunjucks";
-import { registerJsEscapeFilters } from "../../common/js-escape.js";
 import { randomUUID } from 'node:crypto';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -109,7 +108,6 @@ class Builder {
   #ir;
   #atom;
   #njEnv;
-  #partialNjEnv;
   #packageDependencies;
   #packageDevDependencies;
   #stepTemplateCache;
@@ -275,8 +273,7 @@ class Builder {
     this.setProgress({ message: "Initializing nunjucks." });
 
     const templateDir = this.#context.templateDir;
-    this.#njEnv = registerJsEscapeFilters(nunjucks.configure(templateDir, { watch: false, dev: true }));
-    this.#partialNjEnv = createPartialEnv(templateDir, { dev: true });
+    this.#njEnv = createPartialEnv(templateDir, { dev: true });
     this.#apiContext.njEnv = this.#njEnv;
   }
 
@@ -625,7 +622,7 @@ class Builder {
     const backEnabled = node.definition?.features?.back === true;
     const flowTemplateRender = await renderPartialFile(
       templatePath,
-      this.#partialNjEnv,
+      this.#njEnv,
       { ...node, backEnabled },
       "src/default/workflow.js.njk"
     );

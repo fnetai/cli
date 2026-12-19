@@ -16,6 +16,7 @@
 
     {% include "src/default/macros/block-body-header.js.njk" %}
 
+
     this.run= function (){
         
       {% include "src/default/macros/block-entry-args.js.njk" %}
@@ -25,6 +26,7 @@
         (async () => {
           try{
               {% include "src/default/macros/block-run-header.js.njk" %}
+
 
               {% include "src/default/macros/page.js.njk" %}
 
@@ -127,10 +129,12 @@
 
               {% if assign === true %}
                 {% include "src/default/macros/block-assign.js.njk" %}
+
               {% endif %}
 
               {% if signal === true %}
                 {% include "src/default/macros/block-signal.js.njk" %}
+
               {% endif %}
 
               {% if resolve === true %}
@@ -205,6 +209,7 @@
 
 {% macro footer() %}
   {% include "src/default/macros/block-footer.js.njk" %}
+
   {{ caller() }}
 {% endmacro %}
 
