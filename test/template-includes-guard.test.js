@@ -6,6 +6,145 @@ import { execFileSync } from 'node:child_process';
 const ROOT = path.resolve(import.meta.dir, '..');
 const TEMPLATE_ROOT = path.join(ROOT, 'template');
 
+/**
+ * Tag-free static partials (Rule 7): pure target-language code after their leading
+ * `{# ... #}` header comment, with no `{% raw %}` wrapper protecting them from accidental
+ * Nunjucks syntax. Guarded against accidental `{{`, `{%`, or `{#` openers after the header.
+ *
+ * When adding a new tag-free static partial under `template/`, add its path here.
+ * When converting a static partial into a dynamic one, remove it here consciously in review.
+ */
+const TAG_FREE_PARTIALS = [
+  'template/common/ask/ask-setup.js.njk',
+  'template/common/ask/elicit.js.njk',
+  'template/common/ask/primitives.js.njk',
+  'template/common/ask/questions.js.njk',
+  'template/common/ask/terminal.js.njk',
+  'template/common/ask/timer.js.njk',
+  'template/common/ask/validate.js.njk',
+  'template/common/call-bin/builtins.js.njk',
+  'template/common/call-bin/call/resolve.js.njk',
+  'template/common/call-bin/call/run.js.njk',
+  'template/common/call-bin/call/spawn.js.njk',
+  'template/common/call-bin/constants.js.njk',
+  'template/common/call-bin/env-and-stdio.js.njk',
+  'template/common/call-bin/errors-and-parsers.js.njk',
+  'template/common/call-bin/pipeline.js.njk',
+  'template/common/call-bin/process/coordinator/signals.js.njk',
+  'template/common/call-bin/process/coordinator/termination.js.njk',
+  'template/common/call-bin/process/live-tracker.js.njk',
+  'template/common/call-bin/process/platform.js.njk',
+  'template/common/call-bin/process/reconcile.js.njk',
+  'template/common/call-bin/process/snapshot.js.njk',
+  'template/common/call-bin/sha-cache.js.njk',
+  'template/common/call-bin/state.js.njk',
+  'template/common/call-bin/test-internals.js.njk',
+  'template/fnet/bun/build/cjs-import-meta.js.njk',
+  'template/fnet/bun/build/css-plugin.js.njk',
+  'template/fnet/bun/play/core/bootstrap.njk',
+  'template/fnet/bun/play/core/header.njk',
+  'template/fnet/bun/play/core/secrets.njk',
+  'template/fnet/bun/play/core/utils.njk',
+  'template/fnet/bun/play/entries/a2a.njk',
+  'template/fnet/bun/play/entries/app-library.njk',
+  'template/fnet/bun/play/entries/host/steps.njk',
+  'template/fnet/bun/play/entries/host/wait-ask.njk',
+  'template/fnet/bun/play/entries/mcp/sessions.njk',
+  'template/fnet/bun/play/entries/mcp/steps.njk',
+  'template/fnet/bun/play/entries/program.njk',
+  'template/fnet/bun/src/cli/v2/core/args-parser.njk',
+  'template/fnet/bun/src/cli/v2/modes/error-facts.njk',
+  'template/fnet/bun/src/cli/v2/modes/websocket/imports.njk',
+  'template/fnet/rust/src/call_bin/call/resolve.rs.njk',
+  'template/fnet/rust/src/call_bin/call/run.rs.njk',
+  'template/fnet/rust/src/call_bin/call/value-type.rs.njk',
+  'template/fnet/rust/src/call_bin/env-and-stdio.rs.njk',
+  'template/fnet/rust/src/call_bin/pipeline.rs.njk',
+  'template/fnet/rust/src/call_bin/process/coordinator/lifecycle.rs.njk',
+  'template/fnet/rust/src/call_bin/process/coordinator/signals.rs.njk',
+  'template/fnet/rust/src/call_bin/process/coordinator/termination.rs.njk',
+  'template/fnet/rust/src/call_bin/process/platform.rs.njk',
+  'template/fnet/rust/src/call_bin/process/reconcile.rs.njk',
+  'template/fnet/rust/src/call_bin/process/snapshot.rs.njk',
+  'template/fnet/rust/src/call_bin/process/spawn-helpers.rs.njk',
+  'template/fnet/rust/src/call_bin/process/types.rs.njk',
+  'template/fnet/rust/src/call_bin/shell/run-one.rs.njk',
+  'template/fnet/rust/src/call_bin/shell/run.rs.njk',
+  'template/fnet/rust/src/call_bin/shell/validate.rs.njk',
+  'template/fnet/rust/src/flow_engine/cancel-token.rs.njk',
+  'template/fnet/rust/src/flow_engine/detached.rs.njk',
+  'template/fnet/rust/src/flow_engine/path.rs.njk',
+  'template/fnet/rust/src/flow_engine/rust-adapters.rs.njk',
+  'template/fnet/rust/src/flow_engine/state.rs.njk',
+  'template/fnet/rust/src/flow_engine/step-ops.rs.njk',
+  'template/fnet/rust/src/flow_engine/unwind.rs.njk',
+  'template/fnode/bun/build/cjs-import-meta.js.njk',
+  'template/fnode/bun/build/css-plugin.js.njk',
+  'template/fnode/bun/src/cli/v2/core/args-parser.njk',
+  'template/fnode/bun/src/cli/v2/modes/default/extend.njk',
+  'template/fnode/bun/src/cli/v2/modes/default/standard.njk',
+  'template/fnode/bun/src/cli/v2/modes/error-facts.njk',
+  'template/fnode/bun/src/cli/v2/modes/pipeline/index.njk',
+  'template/fnode/bun/src/cli/v2/modes/websocket/imports.njk',
+  'template/fnode/rust/src/bin/cli/core/args/raw-opt.rs.njk',
+  'template/fnode/rust/src/bin/cli/core/server/response.rs.njk',
+  'template/fnode/rust/src/bin/cli/core/server/stderr.rs.njk',
+  'template/fnode/rust/src/bin/cli/core/validate/formats.rs.njk',
+  'template/fnode/rust/src/bin/cli/core/validate/validator.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/call/json-tokens.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/http/handler.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/http/run.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/args.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/jsonrpc.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/oversized-id.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/schema.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/transport-http/body.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/transport-http/guards.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/transport-http/response.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/transport-http/state.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/transport-http/ws.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/pipeline/args.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/pipeline/output.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/webhook/args.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/webhook/handler.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/webhook/run.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/webhook/signature.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/websocket/args.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/websocket/handler.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/websocket/run.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/websocket/stream.rs.njk',
+  'template/fnode/rust/src/lib/errors.rs.njk',
+  'template/fnode/rust/src/lib/secrets/context.rs.njk',
+  'template/fnode/rust/src/lib/secrets/yaml-lookup.rs.njk',
+  'template/fnode/rust/src/lib/secrets/yaml-model.rs.njk',
+];
+
+/**
+ * Static partials that intentionally contain inner `{# ... #}` template comments (stripped
+ * from emitted code) but zero `{{` or `{%` tags. Guarded against accidental `{{` or `{%`.
+ */
+const COMMENT_ONLY_PARTIALS = [
+  'template/fnet/bun/src/cli/v2/modes/http/imports.njk',
+  'template/fnet/bun/src/cli/v2/modes/pipeline/imports.njk',
+  'template/fnet/bun/src/cli/v2/modes/webhook/imports.njk',
+  'template/fnet/bun/src/default/workflow/receive-state.js.njk',
+  'template/fnet/bun/src/default/workflow/screen-history.js.njk',
+  'template/fnet/bun/src/default/workflow/wait-signals.js.njk',
+  'template/fnode/bun/src/cli/v2/modes/http/imports.njk',
+  'template/fnode/bun/src/cli/v2/modes/pipeline/imports.njk',
+  'template/fnode/bun/src/cli/v2/modes/webhook/imports.njk',
+];
+
+const LEADING_HEADER_RE = /^\s*\{#[\s\S]*?#\}/;
+
+function lineNumberAt(src, index) {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (src.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
 function walkNjk(dir) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -104,5 +243,80 @@ describe('Template include & git-tracking guard (#356)', () => {
       if (err.status !== 1) throw err;
     }
     expect(ignored).toEqual([]);
+  });
+
+  test('tag-free static partials contain no Nunjucks tag openers ({{, {%, {#) after their header (#385 N5)', () => {
+    const missingFiles = [];
+    const missingHeaders = [];
+    const unexpectedOpeners = [];
+
+    for (const rel of TAG_FREE_PARTIALS) {
+      const abs = path.join(ROOT, rel);
+      if (!fs.existsSync(abs)) {
+        missingFiles.push(rel);
+        continue;
+      }
+      const src = fs.readFileSync(abs, 'utf8');
+      const headerMatch = src.match(LEADING_HEADER_RE);
+      if (!headerMatch) {
+        missingHeaders.push(rel);
+        continue;
+      }
+      const headerLen = headerMatch[0].length;
+      const body = src.slice(headerLen);
+      for (const m of body.matchAll(/\{\{|\{%|\{#/g)) {
+        const line = lineNumberAt(src, headerLen + m.index);
+        unexpectedOpeners.push(`${rel}:${line} contains Nunjucks tag opener "${m[0]}" after header`);
+      }
+    }
+
+    for (const rel of COMMENT_ONLY_PARTIALS) {
+      const abs = path.join(ROOT, rel);
+      if (!fs.existsSync(abs)) {
+        missingFiles.push(rel);
+        continue;
+      }
+      const src = fs.readFileSync(abs, 'utf8');
+      const headerMatch = src.match(LEADING_HEADER_RE);
+      if (!headerMatch) {
+        missingHeaders.push(rel);
+        continue;
+      }
+      // Strip every {# ... #} comment (preserving newlines for accurate line numbers) and forbid {{ / {%
+      const withoutComments = src.replace(/\{#[\s\S]*?#\}/g, (match) => match.replace(/[^\n]/g, ' '));
+      for (const m of withoutComments.matchAll(/\{\{|\{%/g)) {
+        const line = lineNumberAt(withoutComments, m.index);
+        unexpectedOpeners.push(`${rel}:${line} contains Nunjucks tag opener "${m[0]}" in comment-only static partial`);
+      }
+    }
+
+    expect(missingFiles).toEqual([]);
+    expect(missingHeaders).toEqual([]);
+    expect(unexpectedOpeners).toEqual([]);
+
+    // Anti-drift: every headered tag-free or comment-only partial under template/ must be registered
+    const registeredTagFree = new Set(TAG_FREE_PARTIALS);
+    const registeredCommentOnly = new Set(COMMENT_ONLY_PARTIALS);
+    const unregisteredTagFree = [];
+    const unregisteredCommentOnly = [];
+
+    for (const abs of walkNjk(TEMPLATE_ROOT)) {
+      const rel = toPosixRel(abs);
+      const src = fs.readFileSync(abs, 'utf8');
+      const headerMatch = src.match(LEADING_HEADER_RE);
+      if (!headerMatch) continue;
+      const body = src.slice(headerMatch[0].length);
+      if (!/\{\{|\{%|\{#/.test(body)) {
+        if (!registeredTagFree.has(rel)) unregisteredTagFree.push(rel);
+      } else {
+        const withoutComments = src.replace(/\{#[\s\S]*?#\}/g, '');
+        if (!/\{\{|\{%/.test(withoutComments) && !registeredCommentOnly.has(rel)) {
+          unregisteredCommentOnly.push(rel);
+        }
+      }
+    }
+
+    expect(unregisteredTagFree).toEqual([]);
+    expect(unregisteredCommentOnly).toEqual([]);
   });
 });
