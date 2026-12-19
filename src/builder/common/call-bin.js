@@ -82,7 +82,8 @@ export async function createCallBin({ atom, projectDir }) {
   if (atom.doc.features?.call_bin_enabled !== true && atom.doc.features?.pipeline_enabled !== true) return;
   const from = resolveTemplatePath('./template/common/call-bin.js.njk');
   const env = createPartialEnv(path.dirname(from), { autoescape: false });
-  const text = await renderPartialFile(from, env, {}, 'template/common/call-bin.js.njk');
+  const secretsEnabled = atom.doc.features?.secrets_enabled === true;
+  const text = await renderPartialFile(from, env, { secretsEnabled }, 'template/common/call-bin.js.njk');
   const to = path.resolve(projectDir, 'src', 'default', 'call-bin.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(to, text, 'utf8');

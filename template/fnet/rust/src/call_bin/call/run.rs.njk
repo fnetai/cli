@@ -199,8 +199,12 @@ pub async fn call_bin(
     let stderr_discard = Arc::new(AtomicBool::new(false));
     let stderr_discard_clone = Arc::clone(&stderr_discard);
     let step_label_clone = step_label.clone();
+{%- if rust.secretsEnabled %}
+    let redactor = Arc::new(crate::ChildRedactor::new(merged_env));
+    let stderr_redactor = Arc::clone(&redactor);
+{%- endif %}
     let stderr_task = tokio::spawn(async move {
-        let mut forwarder = StderrForwarder::new(&step_label_clone);
+        let mut forwarder = StderrForwarder::new(&step_label_clone{% if rust.secretsEnabled %}, Arc::clone(&stderr_redactor){% endif %});
         if let Some(mut reader) = stderr {
             let mut buf = [0u8; 4096];
             loop {
@@ -212,7 +216,7 @@ pub async fn call_bin(
                             continue;
                         }
                         if let Ok(mut tail) = stderr_tail_clone.lock() {
-                            append_stderr_tail(&mut tail, &buf[..n]);
+                            append_stderr_tail(&mut tail, &buf[..n]{% if rust.secretsEnabled %}, STDERR_TAIL_CAP + stderr_redactor.max_byte_len().saturating_sub(1){% endif %});
                         }
                         forwarder.push(&buf[..n]);
                     }
@@ -438,7 +442,11 @@ pub async fn call_bin(
 
             let tail_text = stderr_tail_shared
                 .lock()
+{%- if rust.secretsEnabled %}
+                .map(|b| redactor.redact_tail(&b, STDERR_TAIL_CAP))
+{%- else %}
                 .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+{%- endif %}
                 .unwrap_or_default();
 
             let crash_error = |detail: String, code: Value| -> crate::core::flow_engine::FlowStepError {
@@ -447,6 +455,9 @@ pub async fn call_bin(
                 } else {
                     format!("bin:{name} {detail}: {tail_text}")
                 };
+{%- if rust.secretsEnabled %}
+                let msg = redactor.redact(&msg);
+{%- endif %}
                 crate::core::flow_engine::FlowStepError::new(msg)
                     .with_name("BinaryCallError")
                     .with_code(code)
@@ -472,22 +483,32 @@ pub async fn call_bin(
                     if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) {
                         if let Some(Value::Object(err_obj)) = root.get("error") {
                             if let Some(msg) = err_obj.get("message").and_then(|v| v.as_str()) {
-                                let mut err = crate::core::flow_engine::FlowStepError::new(msg);
+                                let mut err = crate::core::flow_engine::FlowStepError::new({% if rust.secretsEnabled %}redactor.redact(msg){% else %}msg{% endif %});
                                 if let Some(n) = err_obj
                                     .get("name")
                                     .and_then(|v| v.as_str())
                                     .filter(|s| !s.is_empty())
                                 {
-                                    err = err.with_name(n);
+                                    err = err.with_name({% if rust.secretsEnabled %}redactor.redact(n){% else %}n{% endif %});
                                 }
                                 if let Some(c) = err_obj.get("code") {
                                     if let Some(cs) = c.as_str() {
                                         if cs != "RUN_STOPPED" {
-                                            err = err.with_code(Value::String(cs.to_string()));
+                                            err = err.with_code(Value::String({% if rust.secretsEnabled %}redactor.redact(cs){% else %}cs.to_string(){% endif %}));
                                         }
                                     } else if c.is_number() {
+{%- if rust.secretsEnabled %}
+                                        let cs = c.to_string();
+                                        let redacted = redactor.redact(&cs);
+                                        if redacted != cs {
+                                            err = err.with_code(Value::String(redacted));
+                                        } else {
+                                            err = err.with_code(c.clone());
+                                        }
+{%- else %}
                                         // F3: preserve numeric code as a JSON number (#317 decision 5).
                                         err = err.with_code(c.clone());
+{%- endif %}
                                     }
                                 }
                                 if let Some(st) = err_obj.get("status").and_then(|v| v.as_i64()) {
