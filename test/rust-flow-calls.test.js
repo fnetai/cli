@@ -101,7 +101,7 @@ function runRustBin(binPath, cliArgs = [], { env = process.env, input } = {}) {
   };
 }
 
-function buildBunFlow(name, flowsYaml) {
+function buildBunFlow(name, flowsYaml, { files = {} } = {}) {
   const dir = makeTempDir(`fnet-bun8b2-${name}-`);
   fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
   fs.writeFileSync(
@@ -110,6 +110,11 @@ function buildBunFlow(name, flowsYaml) {
     'utf8'
   );
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, 'utf8');
+  }
   const build = spawnSync('bun', [FNET_CLI, 'build'], { cwd: dir, encoding: 'utf8' });
   if (build.status !== 0) {
     throw new Error(`bun fnet build failed (${build.status}):\n${build.stdout}\n${build.stderr}`);
@@ -1752,4 +1757,81 @@ process.stdout.write('{"done":true}\\n');
     await runMcpCancelCheck(rsMcpBin, ['--cli-mode', 'mcp'], 'rs-mcp-cancel', path.join(workDir, 'rs-mcp.pids.json'));
     await runMcpCancelCheck('bun', [bunMcpEntry, '--cli-mode', 'mcp'], 'bun-mcp-cancel', path.join(workDir, 'bun-mcp.pids.json'));
   }, 180_000);
+
+  test('#374: step keys containing {, ", and newlines build cleanly (Bun-vs-Rust twin for {/" + Rust newline comment-escape & InputError)', () => {
+    const twinYaml = `main:
+  steps:
+    - 'a{b}"c':
+        import: src:calc
+        call: double
+        args: [21]
+        result: doubled
+    - 'x{y}"z':
+        import: src:calc
+        call: add
+        args: [10, 32]
+        result: summed
+    - done:
+        return:
+          doubled: v::doubled
+          summed: v::summed
+`;
+    const { binPath: rsBin } = buildRustFlow('rs-step-key-374', twinYaml, {
+      files: {
+        'src/calc.rs': `pub fn double(x: i64) -> i64 { x * 2 }\npub fn add(a: i64, b: i64) -> i64 { a + b }\n`,
+      },
+    });
+    const { entry: bunEntry } = buildBunFlow('bun-step-key-374', twinYaml, {
+      files: {
+        'src/calc.js': `export function double(x) { return x * 2; }\nexport function add(a, b) { return a + b; }\n`,
+      },
+    });
+
+    const rsRes = runRustBin(rsBin);
+    const bunRes = runBunFlow(bunEntry);
+    expect(rsRes.status).toBe(0);
+    expect(bunRes.status).toBe(0);
+    expect(rsRes.stdout).toBe(bunRes.stdout);
+    expect(rsRes.json).toEqual({ doubled: 42, summed: 42 });
+
+    // Prove newline inside a step key cannot break out of `// STEP:` comments into live Rust code,
+    // and that the formatted Rust InputError message preserves the literal step key with { and ".
+    const { dir: rsErrDir, binPath: rsErrBin } = buildRustFlow(
+      'rs-step-key-err-374',
+      `main:
+  steps:
+    - "a\\nfn evil() {}":
+        import: src:calc
+        call: double
+        args: [7]
+        result: after_nl
+    - guard:
+        try:
+          steps:
+            - 'a{b}"c':
+                import: src:calc
+                call: double
+                args: ["not-a-number"]
+        except:
+          return:
+            after_nl: v::after_nl
+            name: e::error["name"].clone()
+            message: e::error["message"].clone()
+`,
+      {
+        files: {
+          'src/calc.rs': `pub fn double(x: i64) -> i64 { x * 2 }\n`,
+        },
+      }
+    );
+    const generatedFlowRs = fs.readFileSync(path.join(rsErrDir, '.workspace', 'src', 'flows', 'b_0_workflow.rs'), 'utf8');
+    expect(generatedFlowRs).toContain('// STEP: /main/a\\nfn evil() {}');
+    expect(generatedFlowRs).not.toMatch(/^fn evil\(/m);
+
+    const errRes = runRustBin(rsErrBin);
+    expect(errRes.status).toBe(0);
+    expect(errRes.json?.after_nl).toBe(14);
+    expect(errRes.json?.name).toBe('InputError');
+    expect(errRes.json?.message).toContain('Invalid argument for step /main/guard/try/a{b}"c:');
+  }, 120_000);
 });

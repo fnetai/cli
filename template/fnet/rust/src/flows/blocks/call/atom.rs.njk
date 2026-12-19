@@ -15,7 +15,7 @@
     let __arg_{{ param.idx }}_val = match &__args_val { serde_json::Value::Array(arr) => arr.get({{ param.idx }}).cloned().unwrap_or(serde_json::Value::Null), serde_json::Value::Object(map) => map.get({{ param.nameLit }}).cloned().unwrap_or(serde_json::Value::Null), other if {{ param.idx }} == 0 => other.clone(), _ => serde_json::Value::Null };
 {%- endif %}
 {%- if not param.isValue %}
-    let __arg_{{ param.idx }} = serde_json::from_value(__arg_{{ param.idx }}_val).map_err(|e| FlowStepError::new(format!("{{ param.errPrefix }}: {e}")).with_name("InputError"))?;
+    let __arg_{{ param.idx }} = serde_json::from_value(__arg_{{ param.idx }}_val).map_err(|e| FlowStepError::new(format!("{}: {e}", {{ param.errPrefixLit }})).with_name("InputError"))?;
 {%- endif %}
 {%- endfor %}
 {%- if step.atom.hasCtxParam %}

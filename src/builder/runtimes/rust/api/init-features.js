@@ -190,6 +190,19 @@ export function toRustStringLiteral(str) {
   return out;
 }
 
+/**
+ * Sanitize an arbitrary string for interpolation into a single-line Rust `//` comment,
+ * turning line breaks (`\r`, `\n`, `\u2028`, `\u2029`) into visible escapes so user-controlled
+ * keys can never break out of a comment into live Rust code (#374).
+ */
+export function escapeRustComment(str) {
+  return String(str ?? '')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u{2028}')
+    .replace(/\u2029/g, '\\u{2029}');
+}
+
 function extractInputSchemaHelpLines(schema) {
   return extractInputSchemaHelpPlainLines(schema).map(toRustStringLiteral);
 }
