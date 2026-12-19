@@ -149,7 +149,6 @@ describe('CLI strictCommands enforcement (#371)', () => {
         ['express', '--help'],
         ['express', 'create', '--help'],
         ['express', 'list', '--help'],
-        ['express', 'open', '--help'],
         ['express', 'move', '--help'],
         ['express', 'remove', '--help'],
         ['express', 'enter', '--help'],

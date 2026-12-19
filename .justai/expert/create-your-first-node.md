@@ -24,16 +24,12 @@ queries:
   - "fnode create --name hello"
   - "fnode cli:dev"
   - "Getting started with a node"
-  - "--vscode false"
 
   # Imperative/task forms
   - "Create a node project"
   - "Start a new node project"
   - "Run a node from source"
   - "Pass command line arguments to a node"
-
-  # Symptoms
-  - "VS Code opens when I create a project"
 ---
 
 # Create your first node
@@ -42,9 +38,7 @@ queries:
 fnode create --name hello
 ```
 
-This writes the project, builds it once and initialises a git repository. In a terminal it
-then opens VS Code; `--no-vscode` (or `--vscode false`) turns that off. Run by a script or
-an agent, it opens nothing.
+This writes the project, builds it once and initialises a git repository.
 
 Write the function:
 
