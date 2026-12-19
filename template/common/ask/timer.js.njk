@@ -1,0 +1,20 @@
+{# Stepped long-delay timer (atTime) for receive: until: deadlines; included by ask.js.njk unconditionally. #}
+
+// setTimeout reaches at most 2^31 - 1 ms (about 24.8 days); a longer delay is taken as 1 ms. A
+// wait's until may be 30 days ahead (a run's life), so the timer is armed in steps and fires only
+// when the time has come. Gives the function that stops it. now is the clock (Date.now unless one
+// is given).
+const MOST_DELAY = 2 ** 31 - 1;
+export function atTime(untilMs, fire, now = Date.now) {
+  let timer = null;
+  let stopped = false;
+  const arm = () => {
+    if (stopped) return;
+    const left = untilMs - now();
+    if (left <= 0) { stopped = true; fire(); return; }
+    timer = setTimeout(arm, Math.min(left, MOST_DELAY));
+    timer.unref?.();
+  };
+  arm();
+  return () => { stopped = true; if (timer) clearTimeout(timer); };
+}

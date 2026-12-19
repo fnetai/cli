@@ -1,0 +1,169 @@
+{# AS1/AS2/AS8 ask and answer validation plus normalization helpers; included by ask.js.njk unconditionally. #}
+
+/** What is wrong with a single field value (AS8): an issue code, or null. */
+export function valueIssue(field, value) {
+  if (field.type === 'boolean') return typeof value === 'boolean' ? null : 'type';
+  if (field.type === 'number' || field.type === 'integer') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || (field.type === 'integer' && !Number.isSafeInteger(value))) return 'type';
+    if (field.minimum !== undefined && value < field.minimum) return 'minimum';
+    if (field.maximum !== undefined && value > field.maximum) return 'maximum';
+    return null;
+  }
+  if (typeof value !== 'string' || !value.isWellFormed()) return 'type';
+  if (field.enum !== undefined) return field.enum.includes(value) ? null : 'enum';
+  if (field.oneOf !== undefined) return field.oneOf.some((one) => one.const === value) ? null : 'enum';
+  if (field.minLength !== undefined && points(value) < field.minLength) return 'minLength';
+  if (points(value) > (field.maxLength ?? STRING_MOST)) return 'maxLength';
+  if (field.format !== undefined && !FORMAT_OF[field.format](value)) return 'format';
+  return null;
+}
+
+/** Human-readable explanation of an AS8 field issue. */
+export function describeIssue(field, code, name) {
+  const label = field?.title || name || 'value';
+  switch (code) {
+    case 'required': return `${label} is required.`;
+    case 'unknown': return 'Contains a field the form does not define.';
+    case 'unexpected': return 'This answer takes no form data.';
+    case 'minimum': return `${label} must be at least ${field.minimum}.`;
+    case 'maximum': return `${label} must be at most ${field.maximum}.`;
+    case 'minLength': return `${label} must be at least ${field.minLength} characters.`;
+    case 'maxLength': return `${label} must be at most ${field.maxLength ?? STRING_MOST} characters.`;
+    case 'format': return `${label} must be a valid ${field.format}.`;
+    case 'enum': {
+      const opts = field.enum ?? field.oneOf?.map((o) => o.const) ?? [];
+      return `${label} must be one of: ${opts.join(', ')}.`;
+    }
+    case 'type':
+    default:
+      return `${label} must be a valid ${field?.type || 'value'}.`;
+  }
+}
+
+function fieldProblem(field) {
+  if (!isMap(field)) return 'is a map, such as { type: string, title: Reason }';
+  const { type } = field;
+  if (!['string', 'number', 'integer', 'boolean'].includes(type)) return `has type ${JSON.stringify(type)}: a field is a string, a number, an integer or a boolean (a form is flat: no object, list or null)`;
+  const allowed = ['type', 'title', 'description', 'default'];
+  if (type === 'number' || type === 'integer') allowed.push('minimum', 'maximum');
+  if (type === 'string') allowed.push(...(field.enum !== undefined ? ['enum', 'enumNames'] : field.oneOf !== undefined ? ['oneOf'] : ['minLength', 'maxLength', 'format']));
+  const other = onlyKeys(field, allowed);
+  if (other.length > 0) return `says ${other.join(', ')}: a ${type} field takes ${allowed.join(', ')}${type === 'string' ? ' (enum or oneOf, or minLength, maxLength and format: one way, not both)' : ''}. A form never asks for a secret (no writeOnly, no password, no pattern)`;
+  if (field.title !== undefined && !plain(field.title, 100)) return `has a title that is not ${PLAIN}, of 1 to 100 characters`;
+  if (field.description !== undefined && !plain(field.description, 300)) return `has a description that is not ${PLAIN}, of 1 to 300 characters`;
+  if (type === 'number' || type === 'integer') {
+    const number = (one) => typeof one === 'number' && Number.isFinite(one) && (type === 'number' || Number.isSafeInteger(one));
+    if ((field.minimum !== undefined && !number(field.minimum)) || (field.maximum !== undefined && !number(field.maximum)) || (field.minimum !== undefined && field.maximum !== undefined && field.minimum > field.maximum))
+      return `has a minimum or a maximum that is not a${type === 'integer' ? ' whole' : ''} number, or a minimum above its maximum`;
+  }
+  if (type === 'string' && field.enum !== undefined) {
+    if (!Array.isArray(field.enum) || field.enum.length < 1 || field.enum.length > 64 || !field.enum.every((one) => plain(one, 200)) || new Set(field.enum).size !== field.enum.length)
+      return `has an enum that is not a list of 1 to 64 choices, each once, each ${PLAIN}`;
+    if (field.enumNames !== undefined && (!Array.isArray(field.enumNames) || field.enumNames.length !== field.enum.length || !field.enumNames.every((one) => plain(one, 100))))
+      return 'has enumNames that are not one name for each choice of its enum, each plain text of 1 to 100 characters';
+  }
+  if (type === 'string' && field.oneOf !== undefined) {
+    const consts = Array.isArray(field.oneOf) ? field.oneOf.map((one) => one?.const) : [];
+    if (!Array.isArray(field.oneOf) || field.oneOf.length < 1 || field.oneOf.length > 64 || !field.oneOf.every((one) => isMap(one) && onlyKeys(one, ['const', 'title']).length === 0 && plain(one.const, 200) && plain(one.title, 100)) || new Set(consts).size !== consts.length)
+      return 'has a oneOf that is not a list of 1 to 64 choices { const, title }, each const once';
+  }
+  if (type === 'string' && field.enum === undefined && field.oneOf === undefined) {
+    if (field.minLength !== undefined && !(Number.isInteger(field.minLength) && field.minLength >= 0 && field.minLength <= STRING_MOST)) return `has a minLength that is not a whole number from 0 to ${STRING_MOST}`;
+    if (field.maxLength !== undefined && !(Number.isInteger(field.maxLength) && field.maxLength >= 1 && field.maxLength <= STRING_MOST)) return `has a maxLength that is not a whole number from 1 to ${STRING_MOST}`;
+    if (field.minLength !== undefined && field.maxLength !== undefined && field.minLength > field.maxLength) return 'has a minLength above its maxLength';
+    if (field.format !== undefined && !FORMATS.includes(field.format)) return `has format ${JSON.stringify(field.format)}: a format is one of ${FORMATS.join(', ')}`;
+  }
+  if (field.default !== undefined && valueIssue(field, field.default) !== null) return `has a default its own field would refuse (${valueIssue(field, field.default)})`;
+  return null;
+}
+
+/** Validates ask against AS1 and AS2; returns problem text or null. */
+export function askProblem(ask, names) {
+  if (!isMap(ask)) return 'ask is { of, say, form, answers, about }: an object';
+  const other = onlyKeys(ask, ['of', 'say', 'form', 'answers', 'about']);
+  if (other.length > 0) return `ask takes of, say, form, answers and about, not ${other.join(', ')}`;
+  const of = typeof ask.of === 'string' ? [ask.of] : ask.of;
+  if (!Array.isArray(of) || of.length < 1 || of.length > 16 || new Set(of).size !== of.length || !of.every(target))
+    return 'ask.of is who answers: a role (1 to 64 of a-z 0-9 . _ -, such as finance), or a list of 1 to 16, each once; user:<id> and group:<id> only where an administrator lets the flow name them';
+  if (!plain(ask.say, 200, 800)) return `ask.say is what the person is asked: ${PLAIN}, of 1 to 200 characters`;
+  if (ask.about !== undefined && !(typeof ask.about === 'string' && ask.about.length > 0 && ask.about.isWellFormed() && !CONTROL.test(ask.about) && !ask.about.includes('/') && Buffer.byteLength(ask.about) <= 255))
+    return 'ask.about is the id of an atom the ask is about: 1 to 255 bytes of text, with no / and no control character';
+  if (ask.form !== undefined) {
+    const form = ask.form;
+    if (!isMap(form)) return 'ask.form is a flat form: { type: object, properties, required }';
+    const more = onlyKeys(form, ['type', 'properties', 'required', 'additionalProperties']);
+    if (more.length > 0) return `ask.form takes type, properties, required and additionalProperties: false, not ${more.join(', ')}`;
+    if (form.type !== 'object') return 'ask.form has type: object';
+    if (form.additionalProperties !== undefined && form.additionalProperties !== false) return 'ask.form takes additionalProperties: false only: an answer never holds a field the form does not have';
+    if (!isMap(form.properties) || Object.keys(form.properties).length < 1 || Object.keys(form.properties).length > 32) return 'ask.form.properties holds the fields of the form: 1 to 32';
+    for (const [name, field] of Object.entries(form.properties)) {
+      if (!PROPERTY.test(name) || RESERVED.includes(name)) return `ask.form.properties has a field named ${JSON.stringify(name)}: a name is 1 to 64 of A-Z a-z 0-9 . _ -`;
+      const problem = fieldProblem(field);
+      if (problem) return `ask.form.properties.${name} ${problem}`;
+    }
+    if (form.required !== undefined && (!Array.isArray(form.required) || new Set(form.required).size !== form.required.length || !form.required.every((one) => typeof one === 'string' && Object.hasOwn(form.properties, one))))
+      return 'ask.form.required is a list of the names of its fields, each once';
+    if (Buffer.byteLength(JSON.stringify(form)) > 16 * 1024) return 'ask.form is 16 KiB at most, written as JSON';
+  }
+  if (ask.answers !== undefined) {
+    const { answers } = ask;
+    if (!Array.isArray(answers) || answers.length < 1 || answers.length > 8) return 'ask.answers is a list of 1 to 8 answers, each { name, label }';
+    for (const answer of answers) {
+      if (!isMap(answer) || onlyKeys(answer, ['name', 'label', 'form']).length > 0) return 'an answer of ask.answers is { name, label, form }';
+      if (typeof answer.name !== 'string' || !NAME.test(answer.name)) return `ask.answers has the name ${JSON.stringify(answer.name)}: a name is 1 to 64 of a-z 0-9 . _ -`;
+      if (!plain(answer.label, 64)) return `ask.answers: the label of ${answer.name} is what its button says: ${PLAIN}, of 1 to 64 characters`;
+      if (answer.form !== undefined && (answer.form !== false || ask.form === undefined)) return `ask.answers: form on ${answer.name} is only false, where the ask has a form: that answer takes no form (a reject)`;
+    }
+    if (new Set(answers.map((one) => one.name)).size !== answers.length) return 'ask.answers names each answer once';
+    if (names !== undefined) {
+      const outside = answers.filter((one) => !names.includes(one.name)).map((one) => one.name);
+      if (outside.length > 0) return `ask.answers has ${outside.join(', ')}, which the wait is not for (for: ${JSON.stringify(names)}): an answer ends the wait with its name`;
+    }
+  } else if (names === undefined) return 'an ask is answered with a name: give for, or ask.answers (a wait for a time alone asks nobody)';
+  if (Buffer.byteLength(JSON.stringify(ask)) > 32 * 1024) return 'ask is 32 KiB at most, written as JSON';
+  return null;
+}
+
+export function plainAsk(ask) {
+  return JSON.parse(JSON.stringify({ ...ask, of: typeof ask.of === 'string' ? [ask.of] : ask.of }));
+}
+
+export function normalizeNames(rawFor) {
+  if (rawFor === undefined) return undefined;
+  const list = Array.isArray(rawFor) ? rawFor : [rawFor];
+  if (list.length < 1 || list.length > 8 || new Set(list).size !== list.length || !list.every((n) => typeof n === 'string' && NAME.test(n))) {
+    throw new TypeError('wait: for is a name, or a list of one to eight names, each once: 1 to 64 of a-z 0-9 . _ -');
+  }
+  return list;
+}
+
+/** Normalized list of answers a person may choose from: [{ name, label, form }]. */
+export function answersOf(ask, names) {
+  if (Array.isArray(ask.answers)) {
+    return ask.answers.map((one) => ({ name: one.name, label: one.label, form: one.form !== false }));
+  }
+  return (names || []).map((name) => ({ name, label: name, form: true }));
+}
+
+/** Validates answer data against ask.form (AS8). Returns array of { path, code }. */
+export function answerIssues(ask, name, data) {
+  const chosen = ask.answers?.find((one) => one.name === name);
+  if (ask.form === undefined || chosen?.form === false) return data === undefined ? [] : [{ path: '', code: 'unexpected' }];
+  if (!isMap(data)) return [{ path: '', code: 'type' }];
+  const issues = [];
+  for (const key of Object.keys(data)) if (!Object.hasOwn(ask.form.properties, key)) issues.push({ path: '', code: 'unknown' });
+  for (const key of ask.form.required || []) if (!Object.hasOwn(data, key)) issues.push({ path: key, code: 'required' });
+  for (const [key, field] of Object.entries(ask.form.properties)) {
+    if (!Object.hasOwn(data, key)) continue;
+    const code = valueIssue(field, data[key]);
+    if (code !== null) issues.push({ path: key, code });
+  }
+  return issues.slice(0, 64);
+}
+
+export function normalizeData(data) {
+  if (data === undefined) return undefined;
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [key, Object.is(value, -0) ? 0 : value])
+  );
+}
