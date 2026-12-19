@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.68.1](https://github.com/fnetai/cli/compare/v1.68.0...v1.68.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **fnode:** omit raw stack traces before build/deploy errors unless debug or --verbose is set ([#370](https://github.com/fnetai/cli/issues/370)) ([#405](https://github.com/fnetai/cli/issues/405)) ([d10e916](https://github.com/fnetai/cli/commit/d10e9166daa4e0fc8b93a9b910b1600910182ddd))
+* **rust:** align Rust dot-prop path parser, array creation, get_value_path, and unset nested params with dot-prop v10 ([#391](https://github.com/fnetai/cli/issues/391)) ([#399](https://github.com/fnetai/cli/issues/399)) ([090004a](https://github.com/fnetai/cli/commit/090004ae4e7123f11acf41850bb92bdcadd0d7e3))
+
+
+### Documentation
+
+* **changelog:** note the Python runtime removal under 1.68.0 ([#396](https://github.com/fnetai/cli/issues/396)) ([767cf54](https://github.com/fnetai/cli/commit/767cf54451be34c839d2a0d9d82bfc16ea5c0a2a))
+
+
+### Code Refactoring
+
+* **builder,templates:** move MCP/HTTP path defaults and play constants to builder views ([#386](https://github.com/fnetai/cli/issues/386)) ([#395](https://github.com/fnetai/cli/issues/395)) ([fcf6fc5](https://github.com/fnetai/cli/commit/fcf6fc5f5d92d7aa7a92eeddc5e865779254b8ef))
+* **builder,templates:** render Bun CLI through createPartialEnv and unify a2a execute partials ([#397](https://github.com/fnetai/cli/issues/397)) ([#403](https://github.com/fnetai/cli/issues/403)) ([516d696](https://github.com/fnetai/cli/commit/516d696775337da0b8905d0763972d384250b562))
+* **templates,builder:** split modes/a2a/index.njk, add backEnabled flag, dedup constructor-init, unify BunFlowBuilder env ([#389](https://github.com/fnetai/cli/issues/389)) ([#394](https://github.com/fnetai/cli/issues/394)) ([b1f4950](https://github.com/fnetai/cli/commit/b1f49504088857ed628f1ef060658b205fd2650f))
+
 ## [1.68.0](https://github.com/fnetai/cli/compare/v1.67.0...v1.68.0) (2026-12-19)
 
 
