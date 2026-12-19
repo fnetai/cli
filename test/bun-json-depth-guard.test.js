@@ -437,16 +437,18 @@ features:
           id: null,
         });
 
-        // Non-JSON Content-Type still hits SDK's 415 check before depth guard
-        const rMcpWrongCt = await fetch(mcpUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'text/plain',
-            Accept: 'application/json, text/event-stream',
-          },
-          body: deep10k,
-        });
-        expect(rMcpWrongCt.status).toBe(415);
+        // Non-JSON Content-Type (including json-seq & parameter spoofing) still hits SDK's 415 check before depth guard
+        for (const ct of ['text/plain', 'application/json-seq', 'text/plain; x=application/json']) {
+          const rMcpWrongCt = await fetch(mcpUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': ct,
+              Accept: 'application/json, text/event-stream',
+            },
+            body: deep10k,
+          });
+          expect(rMcpWrongCt.status).toBe(415);
+        }
 
         // Server stays up and answers a real MCP initialize request
         const rMcpInit = await fetch(mcpUrl, {

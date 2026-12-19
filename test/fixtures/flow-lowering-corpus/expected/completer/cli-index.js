@@ -1567,9 +1567,9 @@ const run = async () => {
           if (url.pathname === mcpEndpoint) {
             if (
               request.method === "POST" &&
-              (request.headers.get("content-type") || "")
-                .toLowerCase()
-                .includes("application/json")
+              ((request.headers.get("content-type") || "").split(";")[0] || "")
+                .trim()
+                .toLowerCase() === "application/json"
             ) {
               const rawBody = await request.text();
               if (checkJsonDepth(rawBody)) {
