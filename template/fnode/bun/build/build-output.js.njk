@@ -1,0 +1,100 @@
+{# Bun.build output wrapper with app HTML/icon copy and optional terminal-only fallback; included unconditionally by build.js.njk. -#}
+async function buildOutput(name, config) {
+  console.log(`Building ${name}...`);
+
+  const outdir = config.outdir || join(__dirname, `dist/${name}`);
+  await ensureDir(outdir);
+
+  {% if atom.doc.features.app.enabled !== false %}
+  // Copy HTML file if it exists and this is an app build
+  if (name === 'app') {
+    try {
+      const htmlPath = './src/app/index.html';
+      if (fs.existsSync(htmlPath)) {
+        const htmlContent = await Bun.file(htmlPath).text();
+        await writeFile(join(outdir, 'index.html'), htmlContent);
+        {%- if atom.doc.features.app_icon.from %}
+        // app.icon: the file the page names as its icon goes beside it, under its own name.
+        fs.copyFileSync({{ atom.doc.features.app_icon.from | dump | safe }}, join(outdir, {{ atom.doc.features.app_icon.name | dump | safe }}));
+        {%- endif %}
+      }
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        console.warn('Warning: Could not copy HTML file:', err.message);
+      }
+    }
+  }
+  {% endif %}
+
+  const buildConfig = {
+    entrypoints: config.entrypoints || [`./src/${name}/index.js`],
+    outdir: outdir,
+    format: config.format || 'esm',
+    target: config.target || "browser",
+    minify: config.minify !== undefined ? config.minify : false,
+    {#- Each output below names its source map word: features.sourcemap_bun, worked out once
+        in init-features/sourcemap.js (external when the project says nothing, none, linked or
+        inline). The one file an Atom runs writes no map whatever the project says. #}
+    sourcemap: config.sourcemap || 'external',
+    // Bun splits only an ES module output.
+    splitting: (config.format || 'esm') === 'esm',
+    // Add environment variables to help with module resolution
+    define: {
+      'process.env.NODE_PATH': JSON.stringify('./node_modules')
+    },
+
+    plugins: [
+      ...(config.plugins || [])
+    ]
+  };
+
+  if(config.external) buildConfig.external = config.external;
+  if(config.packages) buildConfig.packages = config.packages;
+  if(config.banner) buildConfig.banner = config.banner;
+  if(config.footer) buildConfig.footer = config.footer;
+  if(config.naming) buildConfig.naming = config.naming;
+
+  // Built for production unless the build is asked for development (fnode build --dev),
+  // as the node runtime does: process.env.NODE_ENV written with a dot is that word in
+  // every output. The page of an app then carries the production builds of the packages
+  // in it, and JSX is written for the production runtime of React.
+  buildConfig.define['process.env.NODE_ENV'] = JSON.stringify(process.argv.includes('--dev') ? 'development' : 'production');
+
+  {% if atom.doc.features.css_enabled === true %}
+  buildConfig.plugins = [...buildConfig.plugins, STYLE_SHEETS_INTO_THE_CODE];
+  {% endif %}
+
+  // Build with Bun.build
+  let result;
+  try {
+    result = await Bun.build(buildConfig);
+  } catch (error) {
+    if (!config.optional) throw error;
+    result = { success: false, logs: error?.errors ?? [error] };
+  }
+
+  if (!result.success) {
+    // An output nobody asked for, which cannot be built because the code reaches for what
+    // only Node.js has (a flow that runs in a terminal): left out, and said. Any other
+    // failure stops the build as it always did: the page is the one output that takes the
+    // packages in, so it is also where an import that cannot be found is noticed.
+    const messages = (result.logs ?? []).map(log => String(log?.message ?? log));
+    const onlyForATerminal = messages.length > 0 && messages.every(message => /Node\.js builtin/.test(message));
+    if (config.optional && onlyForATerminal) {
+      const why = messages[0].split('\n')[0];
+      console.warn(
+        `Warning: ${config.optional} was not built: ${why} ` +
+        `Nothing in the project asks for it. Say app: false to leave it out without this line, or app: true to have the build stop here.`
+      );
+      fs.rmSync(outdir, { recursive: true, force: true });
+      // and the folder around it, when nothing else is in it
+      const around = dirname(outdir);
+      if (fs.existsSync(around) && fs.readdirSync(around).length === 0) fs.rmSync(around, { recursive: true, force: true });
+      return null;
+    }
+    console.error(`${name} build failed:`, result.logs);
+    process.exit(1);
+  }
+
+  return result;
+}
