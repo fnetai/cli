@@ -442,7 +442,7 @@ function buildAtomCallView(p, ctx) {
     // Zero data parameters
   } else if (dataParams.length === 1) {
     const p0 = dataParams[0];
-    const errPrefix = `Invalid argument for step ${stepKey}`;
+    const errPrefixLit = toRustStringLiteral(`Invalid argument for step ${stepKey}`);
     if (Array.isArray(args)) {
       params.push({
         idx: 0,
@@ -450,7 +450,7 @@ function buildAtomCallView(p, ctx) {
         defaultKind: 'null',
         nameLit: null,
         isValue: p0.isValue,
-        errPrefix,
+        errPrefixLit,
       });
     } else if (args !== undefined) {
       unpackMode = 'single_scalar';
@@ -461,7 +461,7 @@ function buildAtomCallView(p, ctx) {
         defaultKind: 'null',
         nameLit: null,
         isValue: p0.isValue,
-        errPrefix,
+        errPrefixLit,
       });
     } else {
       params.push({
@@ -470,7 +470,7 @@ function buildAtomCallView(p, ctx) {
         defaultKind: p0.isOption ? 'null' : 'object',
         nameLit: null,
         isValue: p0.isValue,
-        errPrefix,
+        errPrefixLit,
       });
     }
   } else if (Array.isArray(args)) {
@@ -481,7 +481,7 @@ function buildAtomCallView(p, ctx) {
         defaultKind: 'null',
         nameLit: null,
         isValue: param.isValue,
-        errPrefix: `Invalid argument ${idx} for step ${stepKey}`,
+        errPrefixLit: toRustStringLiteral(`Invalid argument ${idx} for step ${stepKey}`),
       });
     });
   } else {
@@ -494,7 +494,7 @@ function buildAtomCallView(p, ctx) {
         defaultKind: 'null',
         nameLit: toRustStringLiteral(param.name),
         isValue: param.isValue,
-        errPrefix: `Invalid argument '${param.name}' for step ${stepKey}`,
+        errPrefixLit: toRustStringLiteral(`Invalid argument '${param.name}' for step ${stepKey}`),
       });
     });
   }

@@ -611,4 +611,42 @@ pub fn two_params(a: i64, b: serde_json::Value, ctx: &crate::Context) -> i64 { a
     });
     await expect(generateRustFlowsFromIR(rtIr2)).rejects.toThrow(/rt_delay_err/);
   });
+
+  test('#374: step key containing {, }, ", \\ is escaped via toRustStringLiteral and passed as format! arg in call/atom', async () => {
+    const srcCode = `
+pub fn one_typed(x: i64) -> i64 { x }
+pub fn two_typed(a: i64, b: i64) -> i64 { a + b }
+`;
+    const srcModules = new Map([
+      ['calc', { relFile: 'src/calc.rs', rustModPath: 'crate::user_src::calc', source: srcCode }],
+    ]);
+    const ir = makeFlow(
+      {
+        '/main/a{b}"c': {
+          codeKey: 'B_0_0_call',
+          name: 'a{b}"c',
+          kind: 'call',
+          payload: { callKind: 'atom', lib: { protocol: 'src:', name: 'src:calc' }, libMember: 'one_typed', args: [1] },
+        },
+        '/main/x{y}"z': {
+          codeKey: 'B_0_1_call',
+          name: 'x{y}"z',
+          kind: 'call',
+          payload: { callKind: 'atom', lib: { protocol: 'src:', name: 'src:calc' }, libMember: 'two_typed', args: [1, 2] },
+        },
+        '/main/d\\{e}"f': {
+          codeKey: 'B_0_2_call',
+          name: 'd\\{e}"f',
+          kind: 'call',
+          payload: { callKind: 'atom', lib: { protocol: 'src:', name: 'src:calc' }, libMember: 'two_typed', args: { a: 1, b: 2 } },
+        },
+      },
+      { entryStep: '/main/a{b}"c' }
+    );
+    const { flowFiles } = await generateRustFlowsFromIR(ir, { srcModules });
+    const rs = flowFiles[0].content;
+    expect(rs).toContain('format!("{}: {e}", "Invalid argument for step /main/a{b}\\"c")');
+    expect(rs).toContain('format!("{}: {e}", "Invalid argument 0 for step /main/x{y}\\"z")');
+    expect(rs).toContain('format!("{}: {e}", "Invalid argument \'a\' for step /main/d\\\\{e}\\"f")');
+  });
 });
