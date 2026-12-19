@@ -1,0 +1,36 @@
+{# `steps:` block: sequential child dispatch loop with end-modifier handoff (`endsWithChildren: true`). #}
+{%- if step.stepsBlock.hasEndMods %}
+    let mut __ended: Option<StepOutcome> = None;
+{%- endif %}
+{%- if step.stepsBlock.hasChildren %}
+    let mut __cur: Option<String> = Some({{ step.stepsBlock.firstChildLit }}.to_string());
+    let mut __cur_input = input;
+    while let Some(__k) = __cur {
+        let __step_in = std::mem::replace(&mut __cur_input, serde_json::Value::Null);
+        match dispatch(&__k, flow, ctx, __step_in, args.clone()).await? {
+            StepOutcome::Return(__v) => return Ok(StepOutcome::Return(__v)),
+            StepOutcome::End => break,
+            StepOutcome::Block { target, ends, input: __next_in } => {
+                if matches!(target.as_str(), {{ step.stepsBlock.childMatch }}) {
+                    __cur = Some(target);
+                    __cur_input = __next_in.unwrap_or(serde_json::Value::Null);
+                } else {
+{%- if step.stepsBlock.hasEndMods %}
+                    if ends.iter().any(|k| k == {{ step.indexKeyLit }}) {
+                        __ended = Some(StepOutcome::Block { target, ends, input: __next_in });
+                        break;
+                    }
+{%- endif %}
+                    return Ok(StepOutcome::Block { target, ends, input: __next_in });
+                }
+            }
+        }
+    }
+{%- endif %}
+{{- stepMacros.modifiers_after(step) }}
+{%- if not step.hasCommonReturn %}
+{%- if step.stepsBlock.hasEndMods %}
+{{- stepMacros.end_block_handoff(step.stepsBlock.endOutputExpr) }}
+{%- endif %}
+    Ok(StepOutcome::End)
+{%- endif %}

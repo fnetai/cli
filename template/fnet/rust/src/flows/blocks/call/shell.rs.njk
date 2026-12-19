@@ -1,0 +1,3 @@
+{# `shell:` shorthand (delegates to native Rust `crate::core::call_bin::run_shell`). #}
+    let __shell_args = {{ step.callShell.argsExpr }};
+    let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::run_shell(__shell_args, {{ step.callShell.stepLit }}, Some(ctx.cancel.clone())).await?);

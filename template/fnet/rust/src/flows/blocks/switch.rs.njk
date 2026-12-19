@@ -1,0 +1,56 @@
+{# `switch:` / `if:` block: evaluates ordered branch conditions, dispatches winner, and handles end modifiers. #}
+    let mut __chosen: Option<&str> = None;
+{%- for br in step.switchBlock.branches %}
+{%- if br.hasCond %}
+    if __chosen.is_none() {
+        let __cond = {{ br.condExpr }};
+        if crate::core::flow_engine::is_truthy_opt(__cond.as_ref()) { __chosen = Some({{ br.keyLit }}); }
+    }
+{%- else %}
+    if __chosen.is_none() { __chosen = Some({{ br.keyLit }}); }
+{%- endif %}
+{%- endfor %}
+{%- if step.switchBlock.trackEnded %}
+    let mut __ended: Option<Option<StepOutcome>> = None;
+{%- endif %}
+    if let Some(__br_key) = __chosen {
+        let __br_out = dispatch(__br_key, flow, ctx, input, args).await?;
+{%- if step.switchBlock.hasIrReturn %}
+        match __br_out {
+            StepOutcome::End => {}
+            __other => return Ok(__other),
+        }
+{%- elif step.switchBlock.hasEndMods %}
+        match __br_out {
+            StepOutcome::Return(__v) => return Ok(StepOutcome::Return(__v)),
+            StepOutcome::End => { __ended = Some(None); }
+            StepOutcome::Block { target, ends, input: __next_in } => {
+                if ends.iter().any(|k| k == {{ step.indexKeyLit }}) {
+                    __ended = Some(Some(StepOutcome::Block { target, ends, input: __next_in }));
+                } else {
+                    return Ok(StepOutcome::Block { target, ends, input: __next_in });
+                }
+            }
+        }
+{%- else %}
+        return Ok(__br_out);
+{%- endif %}
+    }
+{{- stepMacros.modifiers_after(step) }}
+{%- if not step.hasCommonReturn %}
+{%- if step.switchBlock.hasEndMods %}
+    match __ended {
+        Some(Some(StepOutcome::Block { target, ends, input: __next_in })) => {
+{%- if step.switchBlock.endOutputExpr %}
+            let __out_in = {{ step.switchBlock.endOutputExpr }};
+            return Ok(StepOutcome::Block { target, ends, input: __out_in });
+{%- else %}
+            return Ok(StepOutcome::Block { target, ends, input: __next_in });
+{%- endif %}
+        }
+        Some(None) => return Ok(StepOutcome::End),
+        _ => {}
+    }
+{%- endif %}
+{{- stepMacros.next_outcome(step) }}
+{%- endif %}

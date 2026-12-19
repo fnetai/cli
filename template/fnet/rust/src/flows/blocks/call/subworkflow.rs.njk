@@ -1,0 +1,18 @@
+{# Subworkflow call: preserves explicitly-passed undefined keys via `run_subflow_with_undef`. #}
+{%- if step.callSubworkflow.useExplicitUndef %}
+    let (__call_args, __explicit_undef) = {
+        let mut __m = serde_json::Map::new();
+        let mut __u: Vec<String> = Vec::new();
+{%- for entry in step.callSubworkflow.entries %}
+        match {{ entry.valExpr }} {
+            Some(__v) => { __m.insert({{ entry.keyLit }}.to_string(), __v); }
+            None => { __u.push({{ entry.keyLit }}.to_string()); }
+        }
+{%- endfor %}
+        (serde_json::Value::Object(__m), __u)
+    };
+    let __step_result = super::{{ step.callSubworkflow.targetMod }}::run_subflow_with_undef(__call_args, __explicit_undef, ctx).await?;
+{%- else %}
+    let __call_args = {{ step.callSubworkflow.argsExpr }};
+    let __step_result = super::{{ step.callSubworkflow.targetMod }}::run_subflow(__call_args, ctx).await?;
+{%- endif %}

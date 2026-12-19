@@ -1,0 +1,5 @@
+{# Leaf blocks (`assign`, `return`, `output`, `modules`, `next`): modifiers-after + next outcome. #}
+{{- stepMacros.modifiers_after(step) }}
+{%- if not step.hasCommonReturn %}
+{{- stepMacros.next_outcome(step) }}
+{%- endif %}

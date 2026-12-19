@@ -1,0 +1,42 @@
+{# `try:` / `except:` block: catches errors into ErrorView, dispatches recovery, and handles end modifiers. #}
+{%- macro handle_out(varName, step) %}
+            match {{ varName }} {
+                StepOutcome::Return(__v) => return Ok(StepOutcome::Return(__v)),
+                StepOutcome::End => {}
+                StepOutcome::Block { target, ends, input: __next_in } => {
+{%- if step.tryExceptBlock.trackEnded %}
+                    if ends.iter().any(|k| k == {{ step.indexKeyLit }}) {
+                        __ended = Some(StepOutcome::Block { target, ends, input: __next_in });
+                    } else {
+                        return Ok(StepOutcome::Block { target, ends, input: __next_in });
+                    }
+{%- else %}
+                    return Ok(StepOutcome::Block { target, ends, input: __next_in });
+{%- endif %}
+                }
+            }
+{%- endmacro %}
+{%- if step.tryExceptBlock.trackEnded %}
+    let mut __ended: Option<StepOutcome> = None;
+{%- endif %}
+{%- if step.tryExceptBlock.tryKeyLit %}
+    match dispatch({{ step.tryExceptBlock.tryKeyLit }}, flow, ctx, input.clone(), args.clone()).await {
+        Ok(__try_out) => {
+{{- handle_out('__try_out', step) }}
+        }
+        Err(__caught) => {
+{%- if step.tryExceptBlock.exceptKeyLit %}
+            let mut __eflow = flow.with_error(&__caught);
+            let __exc_out = dispatch({{ step.tryExceptBlock.exceptKeyLit }}, &mut __eflow, ctx, input, args).await?;
+{{- handle_out('__exc_out', step) }}
+{%- endif %}
+        }
+    }
+{%- endif %}
+{{- stepMacros.modifiers_after(step) }}
+{%- if not step.hasCommonReturn %}
+{%- if step.tryExceptBlock.hasEndMods %}
+{{- stepMacros.end_block_handoff(step.tryExceptBlock.endOutputExpr) }}
+{%- endif %}
+{{- stepMacros.next_outcome(step) }}
+{%- endif %}

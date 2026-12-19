@@ -1,0 +1,31 @@
+{# Native Rust `src:` / `crate:` function call (signature-typed unpack or `WrapValue` fallback). #}
+{%- if step.atom.hasSig %}
+{%- if step.atom.unpackMode == 'single_scalar' %}
+    let __raw_arg_0 = {{ step.atom.rawArgsExpr }};
+    let __arg_0_val = match __raw_arg_0 { serde_json::Value::Array(mut __arr) => if __arr.is_empty() { serde_json::Value::Null } else { __arr.remove(0) }, __other => __other };
+{%- elif step.atom.unpackMode == 'multi_dynamic' %}
+    let __args_val = {{ step.atom.rawArgsExpr }};
+{%- endif %}
+{%- for param in step.atom.params %}
+{%- if step.atom.unpackMode == 'direct' %}
+    let __arg_{{ param.idx }}_val = {{ param.expr }};
+{%- elif step.atom.unpackMode == 'multi_dynamic' %}
+    let __arg_{{ param.idx }}_val = match &__args_val { serde_json::Value::Array(arr) => arr.get({{ param.idx }}).cloned().unwrap_or(serde_json::Value::Null), serde_json::Value::Object(map) => map.get({{ param.nameLit }}).cloned().unwrap_or(serde_json::Value::Null), other if {{ param.idx }} == 0 => other.clone(), _ => serde_json::Value::Null };
+{%- endif %}
+{%- if not param.isValue %}
+    let __arg_{{ param.idx }} = serde_json::from_value(__arg_{{ param.idx }}_val).map_err(|e| FlowStepError::new(format!("{{ param.errPrefix }}: {e}")).with_name("InputError"))?;
+{%- endif %}
+{%- endfor %}
+{%- if step.atom.hasCtxParam %}
+    let __fallback_ctx = crate::Context::new();
+    let __secrets_ctx_ref: &crate::Context = ctx.secrets.as_deref().unwrap_or(&__fallback_ctx);
+{%- endif %}
+{%- if step.atom.returnsUnit %}
+    let () = {{ step.atom.rustPath }}({{ step.atom.callArgs | join(', ') }}){% if step.atom.isAsync %}.await{% endif %}{% if step.atom.returnsResult %}.map_err(crate::core::flow_engine::IntoFlowStepError::into_flow_step_error)?{% endif %};
+    let __step_result: Option<serde_json::Value> = None;
+{%- else %}
+    let __step_result: Option<serde_json::Value> = Some(crate::core::flow_engine::into_json_value({{ step.atom.rustPath }}({{ step.atom.callArgs | join(', ') }}){% if step.atom.isAsync %}.await{% endif %}{% if step.atom.returnsResult %}.map_err(crate::core::flow_engine::IntoFlowStepError::into_flow_step_error)?{% endif %})?);
+{%- endif %}
+{%- else %}
+    let __step_result = WrapValue(Some({{ step.atom.rustPath }}({{ step.atom.fallbackArgs | join(', ') }}))).into_flow_opt()?;
+{%- endif %}

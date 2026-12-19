@@ -1,0 +1,169 @@
+{# Rust flow module (`src/flows/<mod>.rs`): module helpers, step functions, trampoline dispatch, and subflow/run entrypoints. -#}
+{# Shared macro namespace inherited by all included `./blocks/**/*.rs.njk` partials (imported once per module). -#}
+{% import "./macros/step.rs.njk" as stepMacros -%}
+#![allow(unused_variables, dead_code)]
+// Generated from flow {{ flow.indexKey }} ({{ flow.codeKey }}). Do not edit inside .workspace/.
+
+use std::future::Future;
+use std::pin::Pin;
+use serde_json::Value;
+{%- if flow.usesWrapValue %}
+use crate::core::flow_engine::{FlowContext, FlowState, FlowStepError, StepOutcome, WrapValue, WrapValueFallback};
+{%- else %}
+use crate::core::flow_engine::{FlowContext, FlowState, FlowStepError, StepOutcome};
+{%- endif %}
+
+{% for step in flow.modules -%}
+// MODULE: {{ step.indexKey }}
+async fn {{ step.bodyFnIdent }}(flow: &mut FlowState, ctx: &FlowContext, input: Value, args: Value) -> Result<StepOutcome, FlowStepError> {
+{%- include "./blocks/index.rs.njk" %}
+}
+fn {{ step.fnIdent }}<'a>(flow: &'a FlowState, ctx: &'a FlowContext, raw_args: Vec<Value>) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {
+    Box::pin(async move {
+        let sub_ctx = ctx.enter_subflow()?;
+        let mut mflow = flow.clone();
+        let (args, input) = match raw_args.len() {
+            0 => (Value::Array(Vec::new()), Value::Null),
+            1 => { let a0 = raw_args.into_iter().next().unwrap(); (a0.clone(), a0) }
+            _ => { let first = raw_args.first().cloned().unwrap_or(Value::Null); (Value::Array(raw_args), first) }
+        };
+        if sub_ctx.depth > 0 && sub_ctx.depth % 64 == 0 {
+            let spawned = tokio::spawn(async move {
+                let __res = match crate::core::flow_engine::CatchUnwindFuture({{ step.bodyFnIdent }}(&mut mflow, &sub_ctx, input, args)).await {
+                    Ok(__r) => __r?,
+                    Err(__payload) => return Err(crate::core::flow_engine::panic_payload_to_error(__payload)),
+                };
+                match __res {
+                    StepOutcome::Return(v) => Ok(v),
+                    _ => Ok(None),
+                }
+            });
+            return match spawned.await {
+                Ok(res) => res,
+                Err(e) => Err(FlowStepError::new(format!("Module panicked: {e}")).with_name("Panic")),
+            };
+        }
+        let __res = match crate::core::flow_engine::CatchUnwindFuture({{ step.bodyFnIdent }}(&mut mflow, &sub_ctx, input, args)).await {
+            Ok(__r) => __r?,
+            Err(__payload) => return Err(crate::core::flow_engine::panic_payload_to_error(__payload)),
+        };
+        match __res {
+            StepOutcome::Return(v) => Ok(v),
+            _ => Ok(None),
+        }
+    })
+}
+
+{% endfor -%}
+{% for step in flow.steps -%}
+// STEP: {{ step.indexKey }}
+async fn {{ step.fnIdent }}(flow: &mut FlowState, ctx: &FlowContext, input: Value, args: Value) -> Result<StepOutcome, FlowStepError> {
+{%- include "./blocks/index.rs.njk" %}
+}
+
+{% endfor -%}
+{% if flow.steps.length > 0 -%}
+fn wrap_step<'a, F>(fut: F) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>>
+where
+    F: Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a,
+{
+    Box::pin(async move {
+        match crate::core::flow_engine::CatchUnwindFuture(fut).await {
+            Ok(__res) => __res,
+            Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),
+        }
+    })
+}
+
+fn dispatch<'a>(key: &'a str, flow: &'a mut FlowState, ctx: &'a FlowContext, input: Value, args: Value) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>> {
+    match key {
+{%- for step in flow.steps %}
+        {{ step.indexKeyLit }} => wrap_step({{ step.fnIdent }}(flow, ctx, input, args)),
+{%- endfor %}
+        other => {
+            let __msg = format!("Unknown step '{other}'");
+            Box::pin(async move { Err(FlowStepError::new(__msg)) })
+        }
+    }
+}
+{%- else -%}
+fn dispatch<'a>(key: &'a str, _flow: &'a mut FlowState, _ctx: &'a FlowContext, _input: Value, _args: Value) -> Pin<Box<dyn Future<Output = Result<StepOutcome, FlowStepError>> + Send + 'a>> {
+    let __msg = format!("Unknown step '{key}'");
+    Box::pin(async move { Err(FlowStepError::new(__msg)) })
+}
+{%- endif %}
+
+pub fn run_subflow<'a>(input: Value, ctx: &'a FlowContext) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {
+    run_subflow_with_undef(input, Vec::new(), ctx)
+}
+
+pub fn run_subflow_with_undef<'a>(input: Value, explicit_undef: Vec<String>, ctx: &'a FlowContext) -> Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>> {
+    Box::pin(async move {
+        let sub_ctx = ctx.enter_subflow()?;
+        if sub_ctx.depth > 0 && sub_ctx.depth % 64 == 0 {
+            let spawned = tokio::spawn(async move { run_subflow_inner(input, explicit_undef, sub_ctx).await });
+            return match spawned.await {
+                Ok(res) => res,
+                Err(e) => Err(FlowStepError::new(format!("Subflow panicked: {e}")).with_name("Panic")),
+            };
+        }
+        run_subflow_inner(input, explicit_undef, sub_ctx).await
+    })
+}
+
+async fn run_subflow_inner(input: Value, explicit_undef: Vec<String>, sub_ctx: FlowContext) -> Result<Option<Value>, FlowStepError> {
+    let mut flow = FlowState::new();
+    let params_map = input.as_object();
+{%- for param in flow.params %}
+{%- if param.hasDefault %}
+    let __param_val = if explicit_undef.iter().any(|k| k == {{ param.keyLit }}) {
+        None
+    } else if let Some(__v) = params_map.and_then(|m| m.get({{ param.keyLit }})).cloned() {
+        Some(__v)
+    } else {
+        {{ param.defaultExpr }}
+    };
+    flow.set_var({{ param.keyLit }}, __param_val);
+{%- else %}
+    flow.set_var({{ param.keyLit }}, params_map.and_then(|m| m.get({{ param.keyLit }})).cloned());
+{%- endif %}
+{%- endfor %}
+{%- if flow.params.length > 0 %}
+    flow.set_var("$params", Some(input.clone()));
+{%- endif %}
+{%- if flow.entryStepLit %}
+    let mut cursor: Option<String> = Some({{ flow.entryStepLit }}.to_string());
+{%- else %}
+    let mut cursor: Option<String> = None;
+{%- endif %}
+    let mut cur_input = serde_json::Value::Null;
+    while let Some(key) = cursor {
+        let step_in = std::mem::replace(&mut cur_input, serde_json::Value::Null);
+        match dispatch(&key, &mut flow, &sub_ctx, step_in, Value::Null).await? {
+            StepOutcome::Block { target, input: next_in, .. } => {
+                cursor = Some(target);
+                cur_input = next_in.unwrap_or(serde_json::Value::Null);
+            }
+            StepOutcome::Return(val_opt) => {
+                let mut envelope = serde_json::Map::new();
+                envelope.insert("type".to_string(), Value::String("return".to_string()));
+                if let Some(val) = val_opt {
+                    envelope.insert("value".to_string(), val);
+                }
+                return Ok(Some(Value::Object(envelope)));
+            }
+            StepOutcome::End => cursor = None,
+        }
+    }
+    Ok(None)
+}
+
+pub async fn run(input: Value, ctx: &FlowContext) -> Result<Option<Value>, FlowStepError> {
+    let raw = run_subflow(input, ctx).await?;
+    if let Some(Value::Object(mut m)) = raw {
+        if m.get("type").and_then(|v| v.as_str()) == Some("return") {
+            return Ok(m.remove("value"));
+        }
+    }
+    Ok(None)
+}

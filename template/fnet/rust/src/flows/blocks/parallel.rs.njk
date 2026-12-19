@@ -1,0 +1,76 @@
+{# `parallel:` block: spawns branch tasks, collects via race/any/allsettled/all, and registers detached monitors. #}
+{%- if step.parallelBlock.count == 0 %}
+    let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(Vec::new()));
+{%- else %}
+    let (__tx, mut __rx) = tokio::sync::mpsc::unbounded_channel::<(usize, Result<Option<serde_json::Value>, FlowStepError>)>();
+    let mut __monitors: Vec<tokio::task::JoinHandle<()>> = Vec::with_capacity({{ step.parallelBlock.count }});
+{%- for br in step.parallelBlock.branches %}
+    {
+        let __tx_i = __tx.clone();
+        let mut __bflow = flow.clone();
+        let __bctx = ctx.clone();
+        let __bin = input.clone();
+        let __bargs = args.clone();
+        let __branch_handle = tokio::spawn(async move {
+            dispatch({{ br.keyLit }}, &mut __bflow, &__bctx, __bin, __bargs).await.map(crate::core::flow_engine::branch_outcome_to_value)
+        });
+        let __monitor = tokio::spawn(async move {
+            match __branch_handle.await {
+                Ok(__res) => { let _ = __tx_i.send(({{ br.idx }}, __res)); }
+                Err(__join_err) => {
+                    let _ = __tx_i.send(({{ br.idx }}, Err(FlowStepError::new(format!("Parallel branch panicked: {__join_err}")).with_name("Panic"))));
+                }
+            }
+        });
+        __monitors.push(__monitor);
+    }
+{%- endfor %}
+    drop(__tx);
+{%- if step.parallelBlock.strategy == 'race' %}
+    let __par_res: Result<Option<serde_json::Value>, FlowStepError> = match __rx.recv().await {
+        Some((_, Ok(__v))) => Ok(Some(serde_json::Value::Array(vec![__v.unwrap_or(serde_json::Value::Null)]))),
+        Some((_, Err(__e))) => Err(__e),
+        None => Ok(Some(serde_json::Value::Array(Vec::new()))),
+    };
+    for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
+    let __step_result = __par_res?;
+{%- elif step.parallelBlock.strategy == 'any' %}
+    let mut __winner: Option<Option<serde_json::Value>> = None;
+    let mut __failed = 0usize;
+    while let Some((_, __r)) = __rx.recv().await {
+        match __r {
+            Ok(__v) => { __winner = Some(__v); break; }
+            Err(_) => { __failed += 1; if __failed >= {{ step.parallelBlock.count }} { break; } }
+        }
+    }
+    for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
+    let __step_result: Option<serde_json::Value> = match __winner {
+        Some(__v) => Some(serde_json::Value::Array(vec![__v.unwrap_or(serde_json::Value::Null)])),
+        None => return Err(FlowStepError::new("").with_name("AggregateError")),
+    };
+{%- elif step.parallelBlock.strategy == 'allsettled' %}
+    let mut __slots: Vec<serde_json::Value> = vec![serde_json::Value::Null; {{ step.parallelBlock.count }}];
+    let mut __done = 0usize;
+    while let Some((__idx, __r)) = __rx.recv().await {
+        __slots[__idx] = match __r { Ok(Some(__v)) => __v, _ => serde_json::Value::Null };
+        __done += 1;
+        if __done >= {{ step.parallelBlock.count }} { break; }
+    }
+    for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
+    let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(__slots));
+{%- else %}
+    let mut __slots: Vec<serde_json::Value> = vec![serde_json::Value::Null; {{ step.parallelBlock.count }}];
+    let mut __done = 0usize;
+    let mut __first_err: Option<FlowStepError> = None;
+    while let Some((__idx, __r)) = __rx.recv().await {
+        match __r {
+            Ok(__v) => { __slots[__idx] = __v.unwrap_or(serde_json::Value::Null); __done += 1; if __done >= {{ step.parallelBlock.count }} { break; } }
+            Err(__e) => { __first_err = Some(__e); break; }
+        }
+    }
+    for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
+    if let Some(__e) = __first_err { return Err(__e); }
+    let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(__slots));
+{%- endif %}
+{%- endif %}
+{{- stepMacros.result_tail(step) }}

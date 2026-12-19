@@ -1,0 +1,10 @@
+{# Function call: scoped flow module (`use:m::`) or Rust expression (`use:e::` via `WrapValue`). #}
+{%- if step.callFunction.isModule %}
+{%- if step.callFunction.argExprs.length == 0 %}
+    let __step_result = {{ step.callFunction.fnIdent }}(flow, ctx, Vec::new()).await?;
+{%- else %}
+    let __step_result = {{ step.callFunction.fnIdent }}(flow, ctx, vec![{{ step.callFunction.argExprs | join(', ') }}]).await?;
+{%- endif %}
+{%- else %}
+    let __step_result = WrapValue(Some(({{ step.callFunction.fnExpr }})({{ step.callFunction.argExprs | join(', ') }}))).into_flow_opt()?;
+{%- endif %}
