@@ -15,18 +15,17 @@ export default async function createCli({ atom, setProgress, context, packageDep
         packageDependencies: packageDependencies
     };
 
-    const templateDir = context.templateDir;
+    const cliTemplateDir = path.resolve(context.templateDir, "src/cli");
 
     const outDir = path.resolve(context.projectDir, `src/cli`);
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
     const patterns = ["index.js.njk"];
     const isBunRuntime = atom.doc.features?.runtime?.type === "bun";
-    if (isBunRuntime && fs.existsSync(path.resolve(templateDir, "src/cli/divert.js.njk"))) {
+    if (isBunRuntime && fs.existsSync(path.resolve(cliTemplateDir, "divert.js.njk"))) {
         patterns.push("divert.js.njk");
     }
 
-    const cliTemplateDir = path.resolve(templateDir, "src/cli");
     const env = createPartialEnv(cliTemplateDir);
     for (const file of patterns) {
         const from = path.resolve(cliTemplateDir, file);
