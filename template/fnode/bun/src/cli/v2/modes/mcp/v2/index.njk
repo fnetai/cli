@@ -47,7 +47,7 @@ if (cliMode === 'mcp') {
     const port = Number([args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port | dump | safe }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false));
     const configuredHost = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %};
     const host = String(configuredHost || '0.0.0.0');
-    const basePath = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
+    const basePath = {{ cli.mcpPath | dump | safe }};
     const mcpEndpoint = `/${basePath}`;
     const verbose = !!(args['cli-verbose'] || args.cli_verbose);
     const log = (...values) => { if (verbose) console.log('[MCP]', new Date().toISOString(), ...values); };
