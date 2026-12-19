@@ -4,10 +4,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import nunjucks from 'nunjucks';
 
 import resolveTemplatePath from '../../utils/resolve-template-path.js';
-import { renderTemplate } from './render-template.js';
+import { createPartialEnv, renderPartialFile } from './render-template.js';
 
 // Valid binary names: static, single filename segment, no path separators, traversal, whitespace,
 // control characters, or Flownet expression syntax (::).
@@ -82,11 +81,8 @@ export function parseDurationMs(value) {
 export async function createCallBin({ atom, projectDir }) {
   if (atom.doc.features?.call_bin_enabled !== true && atom.doc.features?.pipeline_enabled !== true) return;
   const from = resolveTemplatePath('./template/common/call-bin.js.njk');
-  const template = nunjucks.compile(
-    fs.readFileSync(from, 'utf8'),
-    new nunjucks.Environment(new nunjucks.FileSystemLoader(path.dirname(from)))
-  );
-  const text = await renderTemplate(template, {}, 'template/common/call-bin.js.njk');
+  const env = createPartialEnv(path.dirname(from), { autoescape: false });
+  const text = await renderPartialFile(from, env, {}, 'template/common/call-bin.js.njk');
   const to = path.resolve(projectDir, 'src', 'default', 'call-bin.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(to, text, 'utf8');
