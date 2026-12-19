@@ -42,10 +42,8 @@
       let over;
       running.set(ctx.taskId, { controller, contextId: ctx.contextId, done: new Promise((done) => { over = done; }) });
       let asking = false;
-{%- if not cliView.receiveAsk %}
       // Once the flow has given its outcome, its steps are over for the task (a branch of it that
       // runs on, such as the loser of a race, shows none).
-{%- endif %}
       let ended = false;
       try {
         const params = paramsOf(started);
@@ -55,19 +53,17 @@
         const answerAsk = createElicitAnswerAsk({ elicit: elicitAsk, by: 'a2a' });
 {%- else %}
         const { ask, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker });
+{%- endif %}
         // Each step the flow starts: the task is working, at that step. (A stopped flow starts
         // no step; the flow left at a question is stopped before the question is published.)
         // (A flow that says steps: false shows none of its own.)
-{%- endif %}
         const step = (path) => {
           if (ended || controller.signal.aborted) return;
           if (quietFlows.has(String(path).split('/')[1])) return;
           bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_WORKING, stepMessage(ctx, path)), metadata: undefined }));
         };
-{%- if not cliView.receiveAsk %}
         // The engine of the flow, with the signal that stops it, the asker of its questions and
         // the hearer of its steps.
-{%- endif %}
         const Engine = class extends target.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal, ask, {% if cliView.receiveAsk %}answerAsk, {% endif %}step }); } };
         {% if cliView.cliExtend %}
         const run = target.extended ? runExtended(params, { Engine }) : new Engine().run(params);
@@ -75,17 +71,13 @@
         const run = new Engine().run(params);
         {% endif %}
         const flow = Promise.resolve(run).then((value) => ({ value }));
-{%- if not cliView.receiveAsk %}
         // A run that is left at a question, and stopped, ends with an error nobody waits for.
-{%- endif %}
         flow.catch(() => {});
         const outcome = await Promise.race([flow, waiting.then((question) => ({ question }))]);
         ended = true;
         if (controller.signal.aborted) return;
         if (outcome.question) {
-{%- if not cliView.receiveAsk %}
           // The task needs input: the question, and the schema of its answer.
-{%- endif %}
           controller.abort();
           asking = true;
 {%- if cliView.receiveAsk %}
@@ -141,17 +133,13 @@
         bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_COMPLETED), metadata: known.length ? { answers: record(), asking: undefined{% if cliView.receiveAsk %}, askingUntil: undefined{% endif %} } : undefined }));
       } catch (error) {
         ended = true;
-{%- if not cliView.receiveAsk %}
         // A cancelled task is over already (cancelTask said so).
-{%- endif %}
         if (controller.signal.aborted) return;
         bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, { ...agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)]), metadata: errorFactsOf(error) ? { error: errorFactsOf(error) } : undefined }), metadata: known.length ? { answers: record(), asking: undefined{% if cliView.receiveAsk %}, askingUntil: undefined{% endif %} } : undefined }));
       } finally {
         running.delete(ctx.taskId);
         over();
-{%- if not cliView.receiveAsk %}
         // A task at a question goes on with the next message: the SDK keeps its events open.
-{%- endif %}
         if (!asking && !controller.signal.aborted) bus.finished();
       }
 {%- if cliView.receiveAsk %}
