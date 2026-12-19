@@ -53,15 +53,16 @@ export function jsSingleString(value) {
 
 /**
  * Escapes content destined for inside a JS template literal (`` `...` ``): escapes `\`, `` ` ``,
- * `${`, control characters, lone surrogates, and `\r`/`\n`/`\u2028`/`\u2029` line terminators so
- * output stays single-line, stable, and non-injectable.
+ * `${`, a leading `{` (so a preceding `$` in surrounding template text cannot form `${`), control
+ * characters, lone surrogates, and `\r`/`\n`/`\u2028`/`\u2029` line terminators so output stays
+ * single-line, stable, and non-injectable.
  *
  * @param {unknown} value
  * @returns {string}
  */
 export function jsTemplatePart(value) {
   const str = value == null ? '' : String(value);
-  return JSON.stringify(str)
+  const escaped = JSON.stringify(str)
     .slice(1, -1)
     .replace(/\\(.)|`|\$\{|[\u2028\u2029]/g, (match, esc) => {
       if (esc === '"') return '"';
@@ -70,6 +71,7 @@ export function jsTemplatePart(value) {
       if (match === '${') return '\\${';
       return match === '\u2028' ? '\\u2028' : '\\u2029';
     });
+  return escaped.startsWith('{') ? '\\' + escaped : escaped;
 }
 
 /**

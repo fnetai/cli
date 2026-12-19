@@ -26,6 +26,8 @@ const HAZARD_STRINGS = [
   'x{y}"z',
   'back`tick',
   'interp ${process.exit(1)} end',
+  '{process.exit(1)}',
+  '{leading-brace',
   'escaped \\${1+1} and \\` and \\" and \\\'',
   'double\\\\backslash\\\\"quote\\\\\'single',
   'line\u2028sep\u2029para',
@@ -93,6 +95,8 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       expect(eval(dbl)).toBe(s);
       expect(eval(tmpl)).toBe(s);
       expect(eval('`pre ' + jsTemplatePart(s) + ' post`')).toBe('pre ' + s + ' post');
+      // N1: even when surrounding template text ends with `$`, a leading `{` cannot form `${`
+      expect(eval('`$' + jsTemplatePart(s) + '`')).toBe('$' + s);
     }
 
     // Normal keys stay byte-identical to raw single/double/backtick quotes
