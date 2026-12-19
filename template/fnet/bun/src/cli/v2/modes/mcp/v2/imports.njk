@@ -8,7 +8,7 @@
 import { McpServer, ResourceTemplate, UriTemplate, ProtocolError, ProtocolErrorCode, fromJsonSchema, inputRequired, createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport, hostHeaderValidationResponse, originValidationResponse, localhostAllowedHostnames, localhostAllowedOrigins } from "@modelcontextprotocol/server";
 {% if cliView.isBun %}
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { PassThrough } from "node:stream";
+import { Transform } from "node:stream";
 {% else %}
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 {% endif %}

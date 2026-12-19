@@ -115,7 +115,7 @@ describe('Bun server JSON nesting depth guard (#278)', () => {
   });
 
   test(
-    'zero-leak guard: deprecated node runtime and plain Bun CLI omit checkJsonDepth and PassThrough',
+    'zero-leak guard: deprecated node runtime and plain Bun CLI omit checkJsonDepth and Transform',
     () => {
       const nodeHttpDir = makeTempDir('fnet-278-node-http-', {
         'fnode.yml': `name: node-http-guard
@@ -140,7 +140,7 @@ features:
         'utf8'
       );
       expect(nodeCliSrc).not.toContain('checkJsonDepth');
-      expect(nodeCliSrc).not.toContain('PassThrough');
+      expect(nodeCliSrc).not.toContain('createDepthGuardedStdioInput');
 
       const plainBunDir = makeTempDir('fnet-278-plain-bun-', {
         'fnode.yml': `name: plain-bun-guard
@@ -161,7 +161,7 @@ features:
         'utf8'
       );
       expect(plainCliSrc).not.toContain('checkJsonDepth');
-      expect(plainCliSrc).not.toContain('PassThrough');
+      expect(plainCliSrc).not.toContain('createDepthGuardedStdioInput');
     },
     TEST_TIMEOUT
   );
@@ -216,11 +216,11 @@ features:
         expect(r127.status).toBe(200);
 
         const r128 = await fetch(url, { method: 'POST', body: deep128 });
-        expect(r128.status).toBe(400);
+        expect(r128.status).toBe(500);
         expect((await r128.json()).error).toContain('maximum nesting depth of 128');
 
         const r10k = await fetch(url, { method: 'POST', body: deep10k });
-        expect(r10k.status).toBe(400);
+        expect(r10k.status).toBe(500);
         expect((await r10k.json()).error).toContain('maximum nesting depth of 128');
 
         // Server stays up and answers the next request cleanly
@@ -324,10 +324,94 @@ features:
 
         expect(lines.map((m) => m.id)).toEqual([1, 2]);
         expect(lines[1].result.tools[0].name).toBe('depth-node');
+        // 4b. MCP stdio preserves the SDK 10 MiB ReadBuffer cap (both flat and deep no-newline payloads exit promptly)
+        for (const fillByte of ['a', '[']) {
+          const capChild = spawn(process.execPath, [cli, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+          });
+          try {
+            let capOut = '';
+            const gotInit = new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error('capChild init timeout')), 10_000);
+              capChild.stdout.on('data', (d) => {
+                capOut += d.toString('utf8');
+                if (capOut.includes('\n')) {
+                  clearTimeout(t);
+                  resolve();
+                }
+              });
+            });
+            capChild.stdin.write(initReq + '\n');
+            await gotInit;
+
+            const exitP = new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error(`MCP stdio did not exit after >10 MiB (${fillByte}) line`)), 10_000);
+              capChild.once('exit', (code, signal) => {
+                clearTimeout(t);
+                resolve({ code, signal });
+              });
+            });
+            const oneMiB = Buffer.alloc(1024 * 1024, fillByte);
+            capChild.stdin.on('error', () => {});
+            for (let i = 0; i < 12; i += 1) {
+              if (capChild.exitCode !== null || capChild.stdin.destroyed) break;
+              capChild.stdin.write(oneMiB);
+            }
+            const res = await exitP;
+            expect(res.code).toBe(0);
+          } finally {
+            if (capChild.exitCode === null) {
+              capChild.kill('SIGTERM');
+              await new Promise((r) => capChild.once('exit', r));
+            }
+          }
+        }
+
+        // 4c. MCP stdio exits promptly when transport closes (e.g. stdout EPIPE) while stdin stays open
+        {
+          const epipeChild = spawn(process.execPath, [cli, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+          });
+          try {
+            let epipeOut = '';
+            const gotInit = new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error('epipeChild init timeout')), 10_000);
+              epipeChild.stdout.on('data', (d) => {
+                epipeOut += d.toString('utf8');
+                if (epipeOut.includes('\n')) {
+                  clearTimeout(t);
+                  resolve();
+                }
+              });
+            });
+            epipeChild.stdin.write(initReq + '\n');
+            await gotInit;
+
+            const exitP = new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error('MCP stdio hung after stdout EPIPE with stdin open')), 5_000);
+              epipeChild.once('exit', (code, signal) => {
+                clearTimeout(t);
+                resolve({ code, signal });
+              });
+            });
+            epipeChild.stdout.destroy();
+            epipeChild.stdin.on('error', () => {});
+            epipeChild.stdin.write(listReq + '\n');
+            const res = await exitP;
+            expect(res.code).toBe(0);
+          } finally {
+            if (epipeChild.exitCode === null) {
+              epipeChild.kill('SIGTERM');
+              await new Promise((r) => epipeChild.once('exit', r));
+            }
+          }
+        }
       } finally {
-        mcpStdio.stdin.end();
-        mcpStdio.kill('SIGTERM');
-        await new Promise((r) => mcpStdio.once('exit', r));
+        if (mcpStdio.exitCode === null) {
+          mcpStdio.stdin.end();
+          mcpStdio.kill('SIGTERM');
+          await new Promise((r) => mcpStdio.once('exit', r));
+        }
       }
 
       // 5. MCP Streamable HTTP + companion /mcp/input + companion /mcp/ws
@@ -353,6 +437,17 @@ features:
           id: null,
         });
 
+        // Non-JSON Content-Type still hits SDK's 415 check before depth guard
+        const rMcpWrongCt = await fetch(mcpUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'text/plain',
+            Accept: 'application/json, text/event-stream',
+          },
+          body: deep10k,
+        });
+        expect(rMcpWrongCt.status).toBe(415);
+
         // Server stays up and answers a real MCP initialize request
         const rMcpInit = await fetch(mcpUrl, {
           method: 'POST',
@@ -373,10 +468,10 @@ features:
         });
         expect(rMcpInit.status).toBe(200);
 
-        // Companion /mcp/input
+        // Companion /mcp/input (matches Rust & Bun invalid-JSON 500 path)
         const inputUrl = `http://127.0.0.1:${mcpHttp.port}/mcp/input`;
         const rInDeep = await fetch(inputUrl, { method: 'POST', body: deepArr10k });
-        expect(rInDeep.status).toBe(400);
+        expect(rInDeep.status).toBe(500);
         expect((await rInDeep.json()).error).toContain('maximum nesting depth of 128');
 
         const rInOk = await fetch(inputUrl, { method: 'POST', body: JSON.stringify({ ping: 4 }) });
@@ -398,7 +493,7 @@ features:
   );
 
   test(
-    'Bun fnet flow HTTP and A2A reject 10k-deep JSON with 400 and keep serving',
+    'Bun fnet flow HTTP (500) and A2A (200 -32700) reject 10k-deep JSON and keep serving',
     async () => {
       const dir = makeTempDir('fnet-278-bun-flow-', {
         'fnet.yml': `name: depth-flow
@@ -440,7 +535,7 @@ features:
       try {
         const url = `http://127.0.0.1:${httpSrv.port}/depth-flow`;
         const rDeep = await fetch(url, { method: 'POST', body: deep10k });
-        expect(rDeep.status).toBe(400);
+        expect(rDeep.status).toBe(500);
         expect((await rDeep.json()).error).toContain('maximum nesting depth of 128');
 
         const rOk = await fetch(url, { method: 'POST', body: JSON.stringify({ ping: 42 }) });
@@ -463,7 +558,7 @@ features:
           headers: { 'Content-Type': 'application/json' },
           body: deep10k,
         });
-        expect(rDeep.status).toBe(400);
+        expect(rDeep.status).toBe(200);
         expect(await rDeep.json()).toEqual({
           jsonrpc: '2.0',
           id: null,

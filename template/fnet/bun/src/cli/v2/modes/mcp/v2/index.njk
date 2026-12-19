@@ -282,7 +282,7 @@ if (cliMode === 'mcp') {
         if (refused) return refused;
 
         if (url.pathname === mcpEndpoint) {
-          if (request.method === 'POST') {
+          if (request.method === 'POST' && (request.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
             const rawBody = await request.text();
             if (checkJsonDepth(rawBody)) {
               return Response.json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error: Invalid JSON' }, id: null }, { status: 400 });
@@ -298,7 +298,7 @@ if (cliMode === 'mcp') {
           try {
             const rawBody = await request.text();
             const depthErr = checkJsonDepth(rawBody);
-            if (depthErr) return Response.json({ error: depthErr }, { status: 400 });
+            if (depthErr) throw new Error(depthErr);
             const input = JSON.parse(rawBody);
             {% if cliView.cliExtend %}
             const result = await runExtended(input, { Engine });

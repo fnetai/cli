@@ -45,7 +45,7 @@
         try { rawText = await request.text(); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
         {%- if cliView.isBun %}
         if (checkJsonDepth(rawText)) {
-          return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, { status: 400 });
+          return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
         }
         {%- endif %}
         try { body = JSON.parse(rawText); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
