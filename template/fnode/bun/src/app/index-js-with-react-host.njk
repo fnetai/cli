@@ -15,7 +15,7 @@ import Library from '../../../app';
 {% elif atom.doc.features.multiple===true %}
 const Library = React.Fragment;
 {% else %}
-import Library from '{{ atom.entryPath and atom.relativePath or '../../../src' }}';
+import Library from {{ (atom.entryPath and atom.relativePath or '../../../src') | jsSingleString | safe }};
 {% endif%}
 
 export default function App(props) {

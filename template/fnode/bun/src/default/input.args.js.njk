@@ -11,7 +11,7 @@
     const fargsIndex = argv.indexOf('--fargs');
     if (fargsIndex !== -1 && argv[fargsIndex + 1]) return argv[fargsIndex + 1];
     {% if atom.doc.features.cli.fargs.default %}
-    else return "{{atom.doc.features.cli.fargs.default}}";
+    else return {{ atom.doc.features.cli.fargs.default | jsDoubleString | safe }};
     {% endif %}
   };
 

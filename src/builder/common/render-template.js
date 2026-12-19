@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import nunjucks from 'nunjucks';
+import { registerJsEscapeFilters } from './js-escape.js';
 
 /**
  * Renders a compiled nunjucks template and gives back its text, or throws the error of the
@@ -58,7 +59,7 @@ class PartialLoader extends nunjucks.FileSystemLoader {
  * @param {Object} [opts] - Optional Nunjucks Environment options.
  */
 export function createPartialEnv(dir, opts = {}) {
-  return new nunjucks.Environment(new PartialLoader(dir, { watch: false }), opts);
+  return registerJsEscapeFilters(new nunjucks.Environment(new PartialLoader(dir, { watch: false }), opts));
 }
 
 /**
@@ -86,7 +87,7 @@ export async function renderPartialFile(templatePath, env, context, name = templ
  * @param {Object} options.context - What the templates read.
  */
 export async function renderTemplatesDir({ pattern, dir, outDir, context }) {
-  const env = nunjucks.configure(dir, { watch: false });
+  const env = registerJsEscapeFilters(nunjucks.configure(dir, { watch: false }));
   const files = [];
   for (const file of pattern) {
     const from = path.resolve(dir, file);

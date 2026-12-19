@@ -301,7 +301,7 @@ const createConfigs = async () => {
     {% for key, value in atom.doc.features.rollup_output %}
     {% if value and value.enabled !== false %}
     {
-      // {{key | upper}}
+      // {{key | upper | jsComment | safe}}
       const config = {
         {# An output that cannot be split (iife, umd) is built from main alone: the library entry
            (index.js) loads the other flows when they are asked for, which such an output has no

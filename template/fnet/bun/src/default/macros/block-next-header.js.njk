@@ -1,6 +1,6 @@
 {% if context.next %}
   {% if not context.next.definition.dynamic %}
-    // NEXT : {{context.next.indexKey}}
+    // NEXT : {{context.next.indexKey | jsComment | safe}}
     import { default as {{context.next.codeKey}} } from "./{{context.next.codeKey}}.js";
   {% endif %}
 {% endif %}

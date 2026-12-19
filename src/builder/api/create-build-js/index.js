@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import nunjucks from "nunjucks";
 import { renderTemplate } from '../../common/render-template.js';
+import { registerJsEscapeFilters } from '../../common/js-escape.js';
 
 export default async function createBuildJs({ atom, setProgress, context, packageDependencies }) {
   await setProgress({ message: "Creating build.js file." });
@@ -15,7 +16,7 @@ export default async function createBuildJs({ atom, setProgress, context, packag
   const templateDir = context.runtimeTemplateDir;
   const template = nunjucks.compile(
     fs.readFileSync(path.resolve(templateDir, `build.js.njk`), "utf8"),
-    nunjucks.configure(templateDir)
+    registerJsEscapeFilters(nunjucks.configure(templateDir))
   );
 
   const templateRender = await renderTemplate(template, templateContext, "build.js.njk");

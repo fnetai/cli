@@ -16,9 +16,9 @@ const mcpToolLabel = {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) |
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [{
-      name: "{{atom.doc.features.cli.mcp.tool.name or atom.doc.name}}",
+      name: {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | jsDoubleString | safe }},
       {% if projectTool.title %}title: {{ projectTool.title | dump | safe }},
-      {% endif %}description: `{{atom.doc.features.cli.mcp.tool.description or atom.doc.description}}`,
+      {% endif %}description: {{ (atom.doc.features.cli.mcp.tool.description or atom.doc.description) | jsTemplateString | safe }},
       inputSchema: inputSchema{% if projectTool.output %},
       outputSchema: {{ projectTool.output | dump | safe }}{% endif %}{% if projectTool.annotations %},
       annotations: {{ projectTool.annotations | dump | safe }}{% endif %}
@@ -28,7 +28,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 
 // Handle tool execution
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  if (request.params.name === "{{atom.doc.features.cli.mcp.tool.name or atom.doc.name}}") {
+  if (request.params.name === {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | jsDoubleString | safe }}) {
     try {
       const result = await Node(request.params.arguments);
       if (mcpToolStructured && (result === null || typeof result !== 'object' || Array.isArray(result))) {

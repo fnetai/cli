@@ -370,7 +370,7 @@ import { readFile } from 'node:fs/promises';
 import { relative, sep } from 'node:path';
 
 const TYPES_ROOT = './types';
-const TYPES_ENTRY = '{{ atom.typesDir }}/default/index.d.ts';
+const TYPES_ENTRY = {{ (atom.typesDir + '/default/index.d.ts') | jsSingleString | safe }};
 const TYPES_OUT = './dist/default/types';
 
 // from "./x.js", import("./x.js"), import "./x.js", require("./x.cjs"); also "." and ".."
@@ -489,7 +489,7 @@ const importMetaAsCommonJs = {
            through createRequire, as bun writes it for the node target. #}
         target: {% if atom.doc.features.project.format === 'cjs' %}"node"{% else %}"browser"{% endif %},
         minify: false,
-        sourcemap: "{{ atom.doc.features.sourcemap_bun | default('external') }}",
+        sourcemap: {{ atom.doc.features.sourcemap_bun | default('external') | jsDoubleString | safe }},
         entrypoints: ["./src/default/index.js"],
         outdir: "./dist/default/esm",
         packages: "external"
@@ -502,7 +502,7 @@ const importMetaAsCommonJs = {
         format: "cjs",
         target: "browser",
         minify: false,
-        sourcemap: "{{ atom.doc.features.sourcemap_bun | default('external') }}",
+        sourcemap: {{ atom.doc.features.sourcemap_bun | default('external') | jsDoubleString | safe }},
         entrypoints: ["./src/default/index.js"],
         outdir: "./dist/default/cjs",
         packages: "external",
@@ -520,9 +520,9 @@ const importMetaAsCommonJs = {
           format: "esm",
           target: "browser",
           minify: false,
-          sourcemap: "{{ atom.doc.features.sourcemap_bun | default('external') }}",
+          sourcemap: {{ atom.doc.features.sourcemap_bun | default('external') | jsDoubleString | safe }},
           entrypoints: ["./src/cli/index.js"],
-          outdir: "{{ atom.doc.features.cli.dir | default('./dist/cli/esm') }}",
+          outdir: {{ atom.doc.features.cli.dir | default('./dist/cli/esm') | jsDoubleString | safe }},
           packages: "external",
           banner: "#!/usr/bin/env bun"
         });
@@ -538,9 +538,9 @@ const importMetaAsCommonJs = {
           format: "esm",
           target: "browser",
           minify: false,
-          sourcemap: "{{ atom.doc.features.sourcemap_bun | default('external') }}",
+          sourcemap: {{ atom.doc.features.sourcemap_bun | default('external') | jsDoubleString | safe }},
           entrypoints: ["./src/app/index.js"],
-          outdir: "{{ atom.doc.features.app.dir | default('./dist/app/esm') }}",
+          outdir: {{ atom.doc.features.app.dir | default('./dist/app/esm') | jsDoubleString | safe }},
           packages: "bundle"{% if atom.doc.features.app.asked !== true %},
           optional: "the page of this project (dist/app)"{% endif %}
         });

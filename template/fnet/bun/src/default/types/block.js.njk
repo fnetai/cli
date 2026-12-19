@@ -44,7 +44,7 @@
 
               {% if waitsAtEnd %}
               {# The wait starts with the step, so a signal that comes while its steps run counts. #}
-              const wait={ key:'{{indexKey}}', forSignal:true, name: {{ waitName | dump | safe }}, next: () => { wait.signalled=true; wait.release?.(); } };
+              const wait={ key:{{indexKey | jsSingleString | safe}}, forSignal:true, name: {{ waitName | dump | safe }}, next: () => { wait.signalled=true; wait.release?.(); } };
               flow.waitForNext(wait);
 
               {# A way out that does not pass the end of this step (a return or a jump in its
@@ -97,7 +97,7 @@
                   }
               };
               const wait={
-                key:'{{indexKey}}',
+                key:{{indexKey | jsSingleString | safe}},
                 forSignal: {{ 'true' if waitName else 'false' }},
                 name: {{ (waitName or 'next') | dump | safe }},
                 next: async () => {

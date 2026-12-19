@@ -62,7 +62,7 @@ function actionClick(){
   screen.leave('click');
   screen.left=true;
   {% endif %}
-  flow.continueForNext({key:'{{indexKey}}',wait});
+  flow.continueForNext({key:{{indexKey | jsSingleString | safe}},wait});
 }
 
 // The form is done, and this is its answer. The answer is the result of the step: result:
@@ -78,7 +78,7 @@ function actionAnswer(value){
   screen.leave('answer');
   screen.left=true;
   {% endif %}
-  flow.continueForNext({key:'{{indexKey}}',wait});
+  flow.continueForNext({key:{{indexKey | jsSingleString | safe}},wait});
 }
 
 formProps.form=form;
@@ -91,12 +91,12 @@ function Form(){
   React.useEffect(()=>{
 
     {% if workflow.parent.context.atom.doc.features.print_form_mounts %}
-      console.log('MOUNT:','{{indexKey}}');
+      console.log('MOUNT:',{{indexKey | jsSingleString | safe}});
     {% endif %}
 
     return ()=>{
       {% if workflow.parent.context.atom.doc.features.print_form_mounts %}
-        console.log('UNMOUNT:','{{indexKey}}');
+        console.log('UNMOUNT:',{{indexKey | jsSingleString | safe}});
       {% endif %}
     }
   },[]);

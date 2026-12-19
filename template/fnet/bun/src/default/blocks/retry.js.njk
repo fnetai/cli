@@ -5,7 +5,7 @@
 {% call block.header() %}
   {% for child in childs %}
     {% if not child.definition.dynamic %}
-      // RETRYABLE CHILD: {{child.indexKey}}
+      // RETRYABLE CHILD: {{child.indexKey | jsComment | safe}}
       import {{child.codeKey}} from "./{{child.codeKey}}.js";
     {% endif %}
   {% endfor %}
@@ -15,7 +15,7 @@
   // Retry configuration (always an object)
   const attempts = {{ context.transform.retry.attempts | safe }};
   const initialDelay = {{ context.transform.retry.delay | safe }};
-  const backoff = "{{ context.transform.retry.backoff }}";
+  const backoff = {{ context.transform.retry.backoff | jsDoubleString | safe }};
   const maxDelay = {% if context.transform.retry.maxDelay %}{{ context.transform.retry.maxDelay | safe }}{% else %}null{% endif %};
 
   {% if childs[0] %}

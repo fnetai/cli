@@ -1,7 +1,7 @@
 {% for child in childs %}
   {% if child.module===true%}
     {% if not child.definition.dynamic %}
-    // MODULE : {{child.indexKey}}
+    // MODULE : {{child.indexKey | jsComment | safe}}
     import { default as {{child.codeKey}} } from "./{{child.codeKey}}.js";
     {% endif %}
   {% endif %}

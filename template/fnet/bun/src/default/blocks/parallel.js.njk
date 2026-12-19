@@ -8,7 +8,7 @@
 {% call block.header() %}
   {% for child in childs %}
     {% if not child.definition.dynamic %}
-      // PARALLEL CHILD: {{child.indexKey}}
+      // PARALLEL CHILD: {{child.indexKey | jsComment | safe}}
       import {{child.codeKey}} from "./{{child.codeKey}}.js";
     {% endif %}
   {% endfor %}
@@ -20,7 +20,7 @@
 
   {% for child in childs %}
     {% if child.definition.dynamic %}
-      // PARALLEL CHILD: {{child.indexKey}}
+      // PARALLEL CHILD: {{child.indexKey | jsComment | safe}}
       const { default: {{child.codeKey}} } = await import("./{{child.codeKey}}.js");
     {% endif %}
 

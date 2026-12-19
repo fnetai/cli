@@ -1,3 +1,3 @@
 {% if context.transform.signal %}
-  flow.continueForNext({key:'{{indexKey}}', name: {{ context.transform.signal | dump | safe }}});
+  flow.continueForNext({key:{{indexKey | jsSingleString | safe}}, name: {{ context.transform.signal | dump | safe }}});
 {% endif %}

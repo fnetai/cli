@@ -3,6 +3,7 @@ import { isExportName } from '../../../utils/export-name.js';
 import path from 'node:path';
 import yaml from "yaml";
 import nunjucks from "nunjucks";
+import { registerJsEscapeFilters } from "../../common/js-escape.js";
 import { randomUUID } from 'node:crypto';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -273,7 +274,7 @@ class Builder {
     this.setProgress({ message: "Initializing nunjucks." });
 
     const templateDir = this.#context.templateDir;
-    this.#njEnv = nunjucks.configure(templateDir, { watch: false, dev: true });
+    this.#njEnv = registerJsEscapeFilters(nunjucks.configure(templateDir, { watch: false, dev: true }));
     this.#apiContext.njEnv = this.#njEnv;
   }
 

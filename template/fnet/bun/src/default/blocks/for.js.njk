@@ -14,7 +14,7 @@
 {% call block.header() %}
   {% if own.length %}
     {% if not own[0].definition.dynamic %}
-      // FIRST CHILD: {{own[0].indexKey}}
+      // FIRST CHILD: {{own[0].indexKey | jsComment | safe}}
       import {{own[0].codeKey}} from "./{{own[0].codeKey}}.js";
     {% endif %}
   {% endif%}
@@ -24,7 +24,7 @@
 
   {% if own.length %}
     {% if own[0].definition.dynamic %}
-      // FIRST CHILD: {{own[0].indexKey}}
+      // FIRST CHILD: {{own[0].indexKey | jsComment | safe}}
       const { default: {{own[0].codeKey}} } = await import("./{{own[0].codeKey}}.js");
     {% endif %}
   {% endif%}

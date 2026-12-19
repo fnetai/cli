@@ -1758,7 +1758,7 @@ process.stdout.write('{"done":true}\\n');
     await runMcpCancelCheck('bun', [bunMcpEntry, '--cli-mode', 'mcp'], 'bun-mcp-cancel', path.join(workDir, 'bun-mcp.pids.json'));
   }, 180_000);
 
-  test('#374: step keys containing {, ", and newlines build cleanly (Bun-vs-Rust twin for {/" + Rust newline comment-escape & InputError)', () => {
+  test('#374/#377: step keys containing {, ", \', \\, backtick, ${}, and newlines build & run identically on Bun and Rust', () => {
     const twinYaml = `main:
   steps:
     - 'a{b}"c':
@@ -1771,17 +1771,35 @@ process.stdout.write('{"done":true}\\n');
         call: add
         args: [10, 32]
         result: summed
+    - "a\\nfn evil() {}":
+        import: src:calc
+        call: double
+        args: [7]
+        result: after_nl
+    - "it's\\\\":
+        import: src:calc
+        call: double
+        args: [9]
+        result: after_quote
+    - 'x\`y\${1+1}z':
+        import: src:calc
+        call: add
+        args: [3, 4]
+        result: after_tmpl
     - done:
         return:
           doubled: v::doubled
           summed: v::summed
+          after_nl: v::after_nl
+          after_quote: v::after_quote
+          after_tmpl: v::after_tmpl
 `;
-    const { binPath: rsBin } = buildRustFlow('rs-step-key-374', twinYaml, {
+    const { dir: rsDir, binPath: rsBin } = buildRustFlow('rs-step-key-374', twinYaml, {
       files: {
         'src/calc.rs': `pub fn double(x: i64) -> i64 { x * 2 }\npub fn add(a: i64, b: i64) -> i64 { a + b }\n`,
       },
     });
-    const { entry: bunEntry } = buildBunFlow('bun-step-key-374', twinYaml, {
+    const { dir: bunDir, entry: bunEntry } = buildBunFlow('bun-step-key-374', twinYaml, {
       files: {
         'src/calc.js': `export function double(x) { return x * 2; }\nexport function add(a, b) { return a + b; }\n`,
       },
@@ -1792,7 +1810,31 @@ process.stdout.write('{"done":true}\\n');
     expect(rsRes.status).toBe(0);
     expect(bunRes.status).toBe(0);
     expect(rsRes.stdout).toBe(bunRes.stdout);
-    expect(rsRes.json).toEqual({ doubled: 42, summed: 42 });
+    expect(rsRes.json).toEqual({
+      doubled: 42,
+      summed: 42,
+      after_nl: 14,
+      after_quote: 18,
+      after_tmpl: 7,
+    });
+
+    // Verify neither Rust nor Bun generated comments allow newline breakout into live code
+    const generatedTwinFlowRs = fs.readFileSync(
+      path.join(rsDir, '.workspace', 'src', 'flows', 'b_0_workflow.rs'),
+      'utf8'
+    );
+    expect(generatedTwinFlowRs).toContain('// STEP: /main/a\\nfn evil() {}');
+    expect(generatedTwinFlowRs).not.toMatch(/^fn evil\(/m);
+
+    const bunBlocksDir = path.join(bunDir, '.workspace', 'src', 'default', 'blocks');
+    const bunBlockSources = fs
+      .readdirSync(bunBlocksDir)
+      .filter((f) => f.endsWith('.js'))
+      .map((f) => fs.readFileSync(path.join(bunBlocksDir, f), 'utf8'));
+    expect(bunBlockSources.some((src) => src.includes('// BLOCK: /main/a\\nfn evil() {}'))).toBe(true);
+    for (const src of bunBlockSources) {
+      expect(src).not.toMatch(/^fn evil\(/m);
+    }
 
     // Prove newline inside a step key cannot break out of `// STEP:` comments into live Rust code,
     // and that the formatted Rust InputError message preserves the literal step key with { and ".

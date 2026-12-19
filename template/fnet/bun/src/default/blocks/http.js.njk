@@ -12,7 +12,7 @@
   
   // HTTP configuration
   let url = {{ context.transform.http.url | safe }};
-  let method = "{{ context.transform.http.method |safe }}";
+  let method = {{ context.transform.http.method | jsDoubleString | safe }};
   let headers = {{ context.transform.http.headers | safe  }};
   let timeout = {{ context.transform.http.timeout }};
   {% if context.transform.http.body !== undefined %}
