@@ -549,9 +549,10 @@ describe('src/builder/common/js-escape.js (#377)', () => {
   test('#383: dot-prop params/assign path semantics and build-time plain-backslash warning', async () => {
     const { findPlainBackslashEscape } = await import(path.join(CLI_ROOT, 'src/builder/common/report.js'));
 
-    // Unit checks for findPlainBackslashEscape
+    // Unit checks for findPlainBackslashEscape (including astral/multi-unit code points)
     expect(findPlainBackslashEscape('a\\b')).toEqual({ seq: '\\b', char: 'b' });
     expect(findPlainBackslashEscape('nested.x\\y')).toEqual({ seq: '\\y', char: 'y' });
+    expect(findPlainBackslashEscape('é\\😀')).toEqual({ seq: '\\😀', char: '😀' });
     expect(findPlainBackslashEscape('u\\\\v')).toBeNull();
     expect(findPlainBackslashEscape('x\\.y')).toBeNull();
     expect(findPlainBackslashEscape('a\\[0\\]')).toBeNull();

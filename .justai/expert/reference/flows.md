@@ -297,7 +297,10 @@ main:
 - Param keys are dot-prop paths (the same path syntax as `assign:`): `.` nests into objects,
   `\.` gives a literal dot, `\\` gives a literal backslash, and `\[` / `\]` give literal
   brackets. Writing `\` before any other character (such as `a\b`) unescapes to that character
-  (`ab`); the build warns and suggests `a\\b` when a literal backslash is intended.
+  (`ab`); the build warns and suggests `a\\b` when a literal backslash is intended. On input
+  lookup, a param **with a default** reads its key raw on the input object (`a.b` reads flat
+  `input["a.b"]`), whereas a param **without a default** reads its input as a dot-prop path
+  (`a.b` reads `input.a.b`; `x\.y` reads flat `input["x.y"]`).
 - A flow takes params only when it declares `params:`. A flow without them gets nothing, from
   the command line or from a caller.
 - `v::$params` holds everything the caller gave, declared or not, without the defaults.

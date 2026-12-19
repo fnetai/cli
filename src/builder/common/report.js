@@ -113,11 +113,12 @@ export function warnExtraKeys({ item, what, where, advice }) {
 // In dot-prop paths `\b` means `b`, so a key like `a\b` writes `ab` instead of `a\b`.
 export function findPlainBackslashEscape(path) {
   if (typeof path !== 'string' || !path.includes('\\')) return null;
-  for (let i = 0; i < path.length; i++) {
-    if (path[i] !== '\\') continue;
-    if (i + 1 >= path.length) break; // trailing `\` stays literal in dot-prop v10
-    const next = path[i + 1];
-    i++; // consume escaped char so `\\b` does not trigger on `\b`
+  const chars = Array.from(path);
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== '\\') continue;
+    if (i + 1 >= chars.length) break; // trailing `\` stays literal in dot-prop v10
+    const next = chars[i + 1];
+    i++; // consume escaped code point so `\\b` does not trigger on `\b`
     if (next !== '.' && next !== '[' && next !== ']' && next !== '\\') {
       return { seq: `\\${next}`, char: next };
     }
@@ -126,10 +127,11 @@ export function findPlainBackslashEscape(path) {
 }
 
 function doublePlainBackslashes(path) {
+  const chars = Array.from(path);
   let out = '';
-  for (let i = 0; i < path.length; i++) {
-    if (path[i] === '\\' && i + 1 < path.length) {
-      const next = path[i + 1];
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === '\\' && i + 1 < chars.length) {
+      const next = chars[i + 1];
       if (next === '.' || next === '[' || next === ']' || next === '\\') {
         out += '\\' + next;
       } else {
@@ -137,7 +139,7 @@ function doublePlainBackslashes(path) {
       }
       i++;
     } else {
-      out += path[i];
+      out += chars[i];
     }
   }
   return out;
