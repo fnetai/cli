@@ -80,7 +80,7 @@ owns one job and the builder computes decisions before rendering.
 | 8 | **No generated code built from JS strings.** JavaScript computes data, flags and lowered literals/expressions; `.njk` templates hold the target-language code. |
 | 9 | **Byte-identical restructures, one area per commit.** A template split changes zero bytes of generated output, commits one area at a time, and proves 0-diff with the compare scripts and render sweeps below. |
 | 10 | **Keep `.justai` paths in sync.** Any PR that moves, renames or splits a template updates every `.justai` document that names its path. |
-| 11 | **Flow and user data never reach generated code raw.** Every interpolated value goes through a helper matching its context: string literals via `toRustStringLiteral` / `jsSingleString` / `| dump | safe` / `jsTemplateString` (`src/builder/common/js-escape.js`, lands in #377), `//` comments via `rustComment` / `jsComment`, and identifiers via the ident sanitizer. Never place a raw `{{ x }}` inside quotes, a comment, a Rust `format!` string, or a JS template literal; prove with a hazard-key twin test covering `{`, `"`, `'`, `\`, newlines, and `${`. |
+| 11 | **Flow and user data never reach generated code raw.** Every interpolated value goes through a helper matching its context: string literals via `toRustStringLiteral` / `jsSingleString` / `| dump | safe` / `jsTemplateString` (`src/builder/common/js-escape.js`), `//` comments via `rustComment` / `jsComment`, and identifiers via the ident sanitizer. Never place a raw `{{ x }}` inside quotes, a comment, a Rust `format!` string, or a JS template literal; prove with a hazard-key twin test covering `{`, `"`, `'`, `\`, newlines, and `${`. |
 
 ## Layout across runtimes
 
