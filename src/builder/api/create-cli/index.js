@@ -11,7 +11,7 @@ export default async function createCli({ atom, setProgress, context, packageDep
 
     const templateContext = {
         atom: atom,
-        cli: buildCliView(atom),
+        cliView: buildCliView(atom),
         packageDependencies: packageDependencies
     }
 

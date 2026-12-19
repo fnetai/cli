@@ -7,12 +7,14 @@
 
 /**
  * Resolve MCP and HTTP endpoint paths for CLI templates (`create-cli`).
+ * `mcpBasePath` omits the leading slash (matching generated `basePath` and
+ * distinguishing it from Rust's `rust.mcpPath`, which includes `/`).
  */
 export function buildCliView(atom) {
   const doc = atom?.doc || {};
   const cli = doc.features?.cli || {};
   return {
-    mcpPath: cli.mcp?.path || 'mcp',
+    mcpBasePath: cli.mcp?.path || 'mcp',
     httpPath: `/${cli.http?.path || doc.name || ''}`,
   };
 }
@@ -24,10 +26,10 @@ export function buildPlayView(atom) {
   const features = atom?.doc?.features || {};
   const app = features.app || {};
   const cli = features.cli || {};
-  const { mcpPath, httpPath } = buildCliView(atom);
+  const { mcpBasePath, httpPath } = buildCliView(atom);
   return {
     app: app.enabled ? (app.output?.file ?? null) : null,
-    mcpPath,
+    mcpBasePath,
     httpPath,
     mcpSdk: cli.mcp?.enabled === true ? (cli.mcp.sdk || 0) : 0,
     program: cli.enabled ? (cli.output?.file ?? null) : null,

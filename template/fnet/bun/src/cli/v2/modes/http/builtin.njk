@@ -26,7 +26,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // Check path
-  const path = {{ cli.httpPath | jsSingleString | safe }};
+  const path = {{ cliView.httpPath | jsSingleString | safe }};
   if (req.url !== path) {
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Not found' }));

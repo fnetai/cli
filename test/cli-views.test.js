@@ -14,7 +14,7 @@ describe('cli-views (#386)', () => {
     const snapshot = JSON.stringify(atom);
 
     expect(buildCliView(atom)).toEqual({
-      mcpPath: 'mcp',
+      mcpBasePath: 'mcp',
       httpPath: '/demo-flow',
     });
     expect(JSON.stringify(atom)).toBe(snapshot);
@@ -34,12 +34,12 @@ describe('cli-views (#386)', () => {
     };
 
     expect(buildCliView(atom)).toEqual({
-      mcpPath: "rpc/v1'\"\\${x}",
+      mcpBasePath: "rpc/v1'\"\\${x}",
       httpPath: "/api/run'\"\\${y}",
     });
   });
 
-  test('buildCliView falls back on empty string paths matching template `or` semantics', () => {
+  test('buildCliView falls back on empty string paths and non-string/missing name', () => {
     const atom = {
       doc: {
         name: 'my-service',
@@ -53,12 +53,21 @@ describe('cli-views (#386)', () => {
     };
 
     expect(buildCliView(atom)).toEqual({
-      mcpPath: 'mcp',
+      mcpBasePath: 'mcp',
       httpPath: '/my-service',
+    });
+
+    expect(buildCliView({ doc: { features: { cli: {} } } })).toEqual({
+      mcpBasePath: 'mcp',
+      httpPath: '/',
+    });
+    expect(buildCliView({ doc: { name: null, features: { cli: {} } } })).toEqual({
+      mcpBasePath: 'mcp',
+      httpPath: '/',
     });
   });
 
-  test('buildPlayView resolves enabled and disabled entry constants and MCP SDK', () => {
+  test('buildPlayView resolves enabled/disabled constants, empty output.file, and MCP SDK', () => {
     const enabled = {
       doc: {
         name: 'cafe',
@@ -75,10 +84,28 @@ describe('cli-views (#386)', () => {
     };
     expect(buildPlayView(enabled)).toEqual({
       app: './dist/app/esm/index.js',
-      mcpPath: 'custom-mcp',
+      mcpBasePath: 'custom-mcp',
       httpPath: '/orders',
       mcpSdk: 2,
       program: './dist/cli/esm/index.js',
+    });
+
+    // Empty output.file stays '' (uses ??, not ||)
+    const emptyOutputFile = {
+      doc: {
+        name: 'cafe',
+        features: {
+          app: { enabled: true, output: { file: '' } },
+          cli: { enabled: true, output: { file: '' } },
+        },
+      },
+    };
+    expect(buildPlayView(emptyOutputFile)).toEqual({
+      app: '',
+      mcpBasePath: 'mcp',
+      httpPath: '/cafe',
+      mcpSdk: 0,
+      program: '',
     });
 
     const disabled = {
@@ -96,7 +123,7 @@ describe('cli-views (#386)', () => {
     };
     expect(buildPlayView(disabled)).toEqual({
       app: null,
-      mcpPath: 'mcp',
+      mcpBasePath: 'mcp',
       httpPath: '/cafe',
       mcpSdk: 0,
       program: null,

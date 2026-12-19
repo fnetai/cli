@@ -63,7 +63,7 @@ export default async function createPlay({ atom, setProgress, context, playLists
   const rendered = await renderPartialFile(
     templatePath,
     env,
-    { atom, play: buildPlayView(atom) },
+    { atom, playView: buildPlayView(atom) },
     'play/index.js.njk',
   );
   fs.writeFileSync(path.resolve(outDir, 'index.js'), rendered, 'utf8');
