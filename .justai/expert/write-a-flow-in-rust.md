@@ -168,7 +168,6 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **`from:` without `import:`** | Refused at build time with a hint to use `import:` | Ignores `call: <fn>` and calls `default` / returns `null` |
 | **Bare top-level list `shell:`** | Runs each command in the list sequentially | Treated as a no-op |
 | **`$params` CLI-internal flags (`#321`)** | Excludes `--stdout-format` and `--cli-mode` from `$params` | Includes `stdout-format` / `stdoutFormat` in `$params` |
-| **`--cli-mode call` detached tasks** | Drains detached parallel background tasks (e.g. `race` losers) before exiting | Exits immediately once the response is written |
 | **Default stdout (without `--stdout-format json`)** | Top-level `null` prints nothing; other non-strings print as 2-space pretty JSON | Top-level `null` prints `null`; other non-strings print via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
 
 ## Related

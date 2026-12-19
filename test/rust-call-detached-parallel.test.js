@@ -131,6 +131,29 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
                           - ${JSON.stringify(touchScript)}
                           - v::marker
                           - uncaught-done
+          - condition: e::v::scenario == "race-late-double-fault"
+            steps:
+              - r:
+                  strategy: race
+                  parallel:
+                    - fast:
+                        return: fast-win
+                    - slow_fault:
+                        steps:
+                          - arm:
+                              assign:
+                                - armed: ${runtime === 'rust' ? '"e::{ let _ = tokio::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(80)).await; panic!(\\"late-fault-1\\"); }); let _ = tokio::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(160)).await; panic!(\\"late-fault-2\\"); }); serde_json::json!(1) }"' : '"e::(setTimeout(() => { throw new Error(\'late-fault-1\'); }, 80), setTimeout(() => { throw new Error(\'late-fault-2\'); }, 160), 1)"'}
+                          - finish:
+                              sleep: 350
+                              pipeline: ${JSON.stringify(process.execPath)}
+                              args:
+                                - ${JSON.stringify(touchScript)}
+                                - v::marker
+                                - double-fault-done
+                  result: out
+              - done:
+                  return:
+                    winner: ${winExpr}
 `;
     };
 
@@ -161,6 +184,20 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
       expect(JSON.parse(errRes.stdout.trim()).error.message).toContain('fast-boom');
       expect(fs.existsSync(mErr)).toBe(true);
       expect(fs.readFileSync(mErr, 'utf8')).toBe('uncaught-done');
+
+      // B1 twin: two late uncaught faults during race-loser drain preserve exit 0 + single stdout envelope
+      const mFault = path.join(markerDir, `${label}-double-fault.txt`);
+      const faultRes = runTarget(
+        target,
+        ['--cli-mode', 'call'],
+        `${JSON.stringify({ scenario: 'race-late-double-fault', marker: mFault })}\n`,
+      );
+      expect({ label, status: faultRes.status }).toMatchObject({ status: 0 });
+      const faultLines = faultRes.stdout.trim().split('\n');
+      expect(faultLines).toHaveLength(1);
+      expect(JSON.parse(faultLines[0])).toEqual({ winner: 'fast-win' });
+      expect(fs.existsSync(mFault)).toBe(true);
+      expect(fs.readFileSync(mFault, 'utf8')).toBe('double-fault-done');
     }
   }, 300_000);
 });

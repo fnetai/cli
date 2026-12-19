@@ -170,6 +170,48 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
               - done:
                   return:
                     winner: e::v::out[0]?.value
+          - condition: e::v::scenario == "double-late-uncaught"
+            steps:
+              - r:
+                  strategy: race
+                  parallel:
+                    - fast:
+                        return: fast-win
+                    - slow_double_throw:
+                        steps:
+                          - arm:
+                              assign:
+                                - armed: "e::(setTimeout(() => { throw new Error('late-uncaught-1'); }, 80), setTimeout(() => { throw new Error('late-uncaught-2'); }, 160), 1)"
+                          - finish:
+                              sleep: 350
+                              pipeline: ${JSON.stringify(process.execPath)}
+                              args:
+                                - ${JSON.stringify(writeMarkerHelper)}
+                                - v::marker
+                                - double-late-done
+                  result: out
+              - done:
+                  return:
+                    winner: e::v::out[0]?.value
+          - condition: e::v::scenario == "uncaught-before-result"
+            steps:
+              - p:
+                  parallel:
+                    - bomb:
+                        steps:
+                          - arm:
+                              assign:
+                                - armed: "e::(setTimeout(() => { throw new Error('early-uncaught-boom'); }, 50), 1)"
+                          - linger:
+                              sleep: 350
+                              return: never
+                    - slow_sib:
+                        sleep: 220
+                        pipeline: ${JSON.stringify(process.execPath)}
+                        args:
+                          - ${JSON.stringify(writeMarkerHelper)}
+                          - v::marker
+                          - early-uncaught-done
 `,
     );
 
@@ -232,6 +274,36 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     expect(JSON.parse(rNested.stdout.trim())).toEqual({ winner: 'outer-fast' });
     expect(fs.existsSync(mNested)).toBe(true);
     expect(fs.readFileSync(mNested, 'utf8')).toBe('nested-done');
+
+    // 6. B1: multiple late uncaught exceptions during drain log to stderr and preserve exit 0 + single envelope
+    const mDoubleLate = path.join(markerDir, 'double-late.txt');
+    const rDoubleLate = runBunFlow(
+      flowDir,
+      ['--cli-mode', 'call'],
+      `${JSON.stringify({ scenario: 'double-late-uncaught', marker: mDoubleLate })}\n`,
+    );
+    expect(rDoubleLate.status).toBe(0);
+    const doubleLines = rDoubleLate.stdout.trim().split('\n');
+    expect(doubleLines).toHaveLength(1);
+    expect(JSON.parse(doubleLines[0])).toEqual({ winner: 'fast-win' });
+    expect(rDoubleLate.stderr).toContain('late-uncaught-1');
+    expect(rDoubleLate.stderr).toContain('late-uncaught-2');
+    expect(fs.existsSync(mDoubleLate)).toBe(true);
+    expect(fs.readFileSync(mDoubleLate, 'utf8')).toBe('double-late-done');
+
+    // 7. uncaught exception BEFORE resultWritten still writes error envelope and drains parallel sibling
+    const mEarly = path.join(markerDir, 'early-uncaught.txt');
+    const rEarly = runBunFlow(
+      flowDir,
+      ['--cli-mode', 'call'],
+      `${JSON.stringify({ scenario: 'uncaught-before-result', marker: mEarly })}\n`,
+    );
+    expect(rEarly.status).toBe(1);
+    const earlyLines = rEarly.stdout.trim().split('\n');
+    expect(earlyLines).toHaveLength(1);
+    expect(JSON.parse(earlyLines[0]).error.message).toContain('early-uncaught-boom');
+    expect(fs.existsSync(mEarly)).toBe(true);
+    expect(fs.readFileSync(mEarly, 'utf8')).toBe('early-uncaught-done');
   });
 
   test('flows without parallel: do not emit detached drain plumbing in call mode', () => {
