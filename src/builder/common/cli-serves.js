@@ -70,7 +70,8 @@ export function normalizeCliServes(cliFeatures, binNameForEnv) {
   }
   if (cliFeatures.serves !== undefined) {
     assertValidCliServes(cliFeatures.serves);
-  } else if (cliFeatures.port !== undefined || cliFeatures.host !== undefined) {
+  }
+  if (cliFeatures.port !== undefined || cliFeatures.host !== undefined) {
     cliFeatures.serves = cliServesEnvNames(binNameForEnv);
   }
 }

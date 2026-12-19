@@ -658,9 +658,19 @@ describe('src/builder/common/js-escape.js (#377)', () => {
     normalizeCliServes(nullServes, 'demo');
     expect(nullServes.serves).toEqual({ port_env: 'DEMO_PORT', host_env: 'DEMO_HOST' });
 
-    const customServes = { host: '127.0.0.1', serves: { port_env: 'CUSTOM_PORT', host_env: 'CUSTOM_HOST' } };
-    normalizeCliServes(customServes, 'demo');
-    expect(customServes.serves).toEqual({ port_env: 'CUSTOM_PORT', host_env: 'CUSTOM_HOST' });
+    // Precedence matches base: port/host overwrites valid serves with derived <BIN>_PORT/<BIN>_HOST
+    const servesWithPort = { port: 8080, serves: { port_env: 'CUSTOM_PORT', host_env: 'CUSTOM_HOST' } };
+    normalizeCliServes(servesWithPort, 'demo');
+    expect(servesWithPort.serves).toEqual({ port_env: 'DEMO_PORT', host_env: 'DEMO_HOST' });
+
+    const servesWithHost = { host: '127.0.0.1', serves: { port_env: 'CUSTOM_PORT', host_env: 'CUSTOM_HOST' } };
+    normalizeCliServes(servesWithHost, 'demo');
+    expect(servesWithHost.serves).toEqual({ port_env: 'DEMO_PORT', host_env: 'DEMO_HOST' });
+
+    // Standalone valid serves without port/host is preserved
+    const standaloneServes = { serves: { port_env: 'CUSTOM_PORT', host_env: 'CUSTOM_HOST' } };
+    normalizeCliServes(standaloneServes, 'demo');
+    expect(standaloneServes.serves).toEqual({ port_env: 'CUSTOM_PORT', host_env: 'CUSTOM_HOST' });
 
     // 2. End-to-end build refusal in both Bun and Rust
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-409-'));
