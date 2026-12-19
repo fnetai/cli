@@ -158,7 +158,10 @@ export async function callBin({
     const stdoutChunks = [];
     let stdoutBytes = 0;
     let stderrTail = Buffer.alloc(0);
-    const stderrForwarder = createStderrForwarder(stepLabel{% if secretsEnabled %}, (line) => redactWithEnv(line, mergedEnv){% endif %});
+{%- if secretsEnabled %}
+    const redactor = createEnvRedactor(mergedEnv);
+{%- endif %}
+    const stderrForwarder = createStderrForwarder(stepLabel{% if secretsEnabled %}, (line) => redactor.redact(line){% endif %});
 
     const terminateGroup = () => {
       if (terminating) return;
@@ -253,8 +256,13 @@ export async function callBin({
     }
 
     const crashError = (detail, code) => {
+{%- if secretsEnabled %}
+      const tail = redactor.redactTail(stderrTail, STDERR_TAIL_CAP);
+      const message = redactor.redact(tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`);
+{%- else %}
       const tail = new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
-      const message = {% if secretsEnabled %}redactWithEnv({% endif %}tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`{% if secretsEnabled %}, mergedEnv){% endif %};
+      const message = tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`;
+{%- endif %}
       return makeFlowError(message, { name: 'BinaryCallError', code });
     };
 
@@ -292,7 +300,11 @@ export async function callBin({
         try {
           resolve(JSON.parse(text));
         } catch (err) {
+{%- if secretsEnabled %}
+          reject(crashError('returned invalid JSON on stdout', 'INVALID_OUTPUT'));
+{%- else %}
           reject(crashError(`returned invalid JSON on stdout (${err.message})`, 'INVALID_OUTPUT'));
+{%- endif %}
         }
         return;
       }
@@ -317,9 +329,9 @@ export async function callBin({
             ? parsed.error
             : null;
         if (envErr) {
-          reject(makeFlowError({% if secretsEnabled %}redactWithEnv(envErr.message, mergedEnv){% else %}envErr.message{% endif %}, {
-            name: {% if secretsEnabled %}redactWithEnv(envErr.name, mergedEnv){% else %}envErr.name{% endif %},
-            code: {% if secretsEnabled %}typeof envErr.code === 'string' ? redactWithEnv(envErr.code, mergedEnv) : envErr.code{% else %}envErr.code{% endif %},
+          reject(makeFlowError({% if secretsEnabled %}redactor.redact(envErr.message){% else %}envErr.message{% endif %}, {
+            name: {% if secretsEnabled %}redactor.redact(envErr.name){% else %}envErr.name{% endif %},
+            code: {% if secretsEnabled %}typeof envErr.code === 'string' ? redactor.redact(envErr.code) : typeof envErr.code === 'number' ? (() => { const s = String(envErr.code); const r = redactor.redact(s); return r === s ? envErr.code : r; })() : envErr.code{% else %}envErr.code{% endif %},
             status: envErr.status,
           }));
           return;
@@ -409,7 +421,7 @@ export async function callBin({
 
     proc.stderr.on('data', (chunk) => {
       if (settled) return;
-      stderrTail = appendStderrTail(stderrTail, chunk);
+      stderrTail = appendStderrTail(stderrTail, chunk{% if secretsEnabled %}, STDERR_TAIL_CAP + Math.max(0, redactor.maxByteLen() - 1){% endif %});
       stderrForwarder.push(chunk);
     });
 

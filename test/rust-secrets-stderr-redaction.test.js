@@ -14,8 +14,26 @@ const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status 
 const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-352-rust-target-'));
 const TMP_DIRS = [SHARED_TARGET_DIR];
 
-const SECRET_VAL = 'sk-twin-9f8e7d6c5b4a';
+function cleanupTmpDirs() {
+  while (TMP_DIRS.length > 0) {
+    const dir = TMP_DIRS.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+process.once('exit', cleanupTmpDirs);
+
+const SECRET_VAL = 'Tr0ub4dorPassw0rd&3x';
 const SECRET_OVERRIDE = 'sk-twin-override-4455';
+const PEM_LINES = [
+  '-----BEGIN PRIVATE KEY-----',
+  'MIIEvQIBADANBgkqhkiG9w0BAQ',
+  '-----END PRIVATE KEY-----',
+];
+const PEM_SECRET = PEM_LINES.join('\n');
+const PIN_SECRET = '987654321';
 
 function makeTempDir(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -102,11 +120,7 @@ function runTarget(target, args = [], envExtra = {}, input) {
   });
 }
 
-afterAll(() => {
-  for (const dir of TMP_DIRS) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
+afterAll(cleanupTmpDirs);
 
 describe('Bun–Rust twin tests: pipeline: & call: bin: secret stderr redaction (#352)', () => {
   test.if(HAS_CARGO)('Bun and Rust twins identically redact declared env secrets across pipeline: and call: bin:', () => {
@@ -121,11 +135,17 @@ describe('Bun–Rust twin tests: pipeline: & call: bin: secret stderr redaction 
       pipeScript,
       `const mode = process.argv[2] || 'exit';
 const tok = process.env.API_TOKEN || '';
+const pem = process.env.PEM_KEY || '';
 if (mode === 'exit') {
   process.stderr.write(\`pipe boom \${tok}\\n\`);
   process.exit(2);
 } else if (mode === 'forward-ok') {
   process.stderr.write(\`pipe fwd \${tok}\\n\`);
+  process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
+} else if (mode === 'bad-json') {
+  process.stdout.write(tok + '\\n');
+} else if (mode === 'pem-fwd') {
+  process.stderr.write(pem + '\\n');
   process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
 }
 `,
@@ -139,9 +159,23 @@ if (mode === 'exit') {
 const raw = await new Response(Bun.stdin.stream()).text();
 const req = JSON.parse(raw.trim() || '{}');
 const tok = process.env.API_TOKEN || '';
+const pem = process.env.PEM_KEY || '';
 if (req.mode === 'crash') {
   process.stderr.write(\`bin crash \${tok}\\n\`);
   process.exit(2);
+} else if (req.mode === 'boundary') {
+  process.stderr.write('X'.repeat(100) + tok + 'Y'.repeat(4086));
+  process.exit(2);
+} else if (req.mode === 'bad-json') {
+  process.stdout.write(tok + '\\n');
+  process.exit(0);
+} else if (req.mode === 'pem-fwd') {
+  process.stderr.write(pem + '\\n');
+  process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
+  process.exit(0);
+} else if (req.mode === 'num-secret') {
+  process.stdout.write(JSON.stringify({ error: { message: 'bad pin', code: 987654321 } }) + '\\n');
+  process.exit(1);
 } else if (req.mode === 'envelope') {
   process.stderr.write(\`bin fwd \${tok}\\n\`);
   process.stdout.write(JSON.stringify({
@@ -173,7 +207,14 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
       'utf8',
     );
 
-    const secretsBlock = `secrets:\n  api_token:\n    description: "API token"\n`;
+    const secretsBlock = `secrets:
+  api_token:
+    description: "API token"
+  pem_key:
+    description: "Multi-line PEM"
+  pin_code:
+    description: "Numeric PIN"
+`;
     const flowYaml = (runtime) => {
       const errMsg = runtime === 'rust' ? 'e::error["message"].clone()' : 'e::error.message';
       return `main:
@@ -226,13 +267,60 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
                   call: bin:twin-leaker
                   args:
                     mode: envelope
+          - condition: e::v::scenario == "bin-boundary"
+            steps:
+              - step_bin_boundary:
+                  call: bin:twin-leaker
+                  args:
+                    mode: boundary
+          - condition: e::v::scenario == "pipe-bad-json"
+            steps:
+              - step_pipe_json:
+                  pipeline: ${JSON.stringify(process.execPath)}
+                  args:
+                    - ${JSON.stringify(pipeScript)}
+                    - bad-json
+          - condition: e::v::scenario == "bin-bad-json"
+            steps:
+              - step_bin_json:
+                  call: bin:twin-leaker
+                  args:
+                    mode: bad-json
+          - condition: e::v::scenario == "pipe-pem"
+            steps:
+              - step_pipe_pem:
+                  pipeline: ${JSON.stringify(process.execPath)}
+                  args:
+                    - ${JSON.stringify(pipeScript)}
+                    - pem-fwd
+                  stderr: forward
+                  return: v::step_pipe_pem
+          - condition: e::v::scenario == "bin-pem"
+            steps:
+              - step_bin_pem:
+                  call: bin:twin-leaker
+                  args:
+                    mode: pem-fwd
+                  return: v::step_bin_pem
+          - condition: e::v::scenario == "bin-num-secret"
+            steps:
+              - step_bin_num:
+                  call: bin:twin-leaker
+                  args:
+                    mode: num-secret
 `;
     };
 
     const bunTarget = buildBunFlow('twin-redact', flowYaml('bun'), secretsBlock);
     const rustTarget = buildRustFlow('twin-redact', flowYaml('rust'), secretsBlock);
 
-    const runEnv = { HOME: fakeHome, USERPROFILE: fakeHome, API_TOKEN: SECRET_VAL };
+    const runEnv = {
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
+      API_TOKEN: SECRET_VAL,
+      PEM_KEY: PEM_SECRET,
+      PIN_CODE: PIN_SECRET,
+    };
 
     // 1. pipeline: uncaught exit (default mode & call mode + forwarded stderr)
     for (const [label, target] of [['bun', bunTarget], ['rust', rustTarget]]) {
@@ -280,11 +368,47 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
       expect(bEnvObj.error.message).toBe('denied [secret api_token]');
       expect(bEnvObj.error.name).toBe('Auth_[secret api_token]');
       expect(bEnvObj.error.code).toBe('ERR_[secret api_token]');
+
+      // 6. B1: 4096-byte tail boundary cut on call: bin:
+      const bBound = runTarget(target, ['--cli-mode', 'call'], runEnv, `${JSON.stringify({ scenario: 'bin-boundary' })}\n`);
+      expect({ label, status: bBound.status }).toMatchObject({ status: 1 });
+      expect(bBound.stdout + bBound.stderr).not.toContain('Passw0rd');
+      expect(bBound.stdout + bBound.stderr).not.toContain('&3x');
+
+      // 7. B2: JSON parse error on invalid stdout containing identifier-like secret
+      for (const sc of ['pipe-bad-json', 'bin-bad-json']) {
+        const bj = runTarget(target, ['--cli-mode', 'call'], runEnv, `${JSON.stringify({ scenario: sc })}\n`);
+        expect({ label, sc, status: bj.status }).toMatchObject({ status: 1 });
+        expect(bj.stdout + bj.stderr).not.toContain('Tr0ub4dorPassw0rd');
+      }
+
+      // 8. B3: 3-line PEM secret on forwarded stderr (pipeline + call:bin)
+      for (const sc of ['pipe-pem', 'bin-pem']) {
+        const bp = runTarget(target, ['--cli-mode', 'call'], runEnv, `${JSON.stringify({ scenario: sc })}\n`);
+        expect({ label, sc, status: bp.status }).toMatchObject({ status: 0 });
+        for (const line of PEM_LINES) {
+          expect(bp.stderr).not.toContain(line);
+        }
+        expect(bp.stderr).toContain('[secret pem_key]');
+      }
+
+      // 9. N1: numeric call/1 envelope code matching declared numeric secret
+      const bNum = runTarget(target, ['--cli-mode', 'call'], runEnv, `${JSON.stringify({ scenario: 'bin-num-secret' })}\n`);
+      expect({ label, status: bNum.status }).toMatchObject({ status: 1 });
+      expect(bNum.stdout + bNum.stderr).not.toContain(PIN_SECRET);
+      expect(JSON.parse(bNum.stdout.trim()).error.code).toBe('[secret pin_code]');
     }
   }, 300_000);
 
   test.if(HAS_CARGO)('RUSTFLAGS=-Dwarnings passes on Rust fnet (secrets + shell-only) and Rust fnode (secrets)', () => {
-    const secretsBlock = `secrets:\n  api_token:\n    description: "API token"\n`;
+    const secretsBlock = `secrets:
+  api_token:
+    description: "API token"
+  pem_key:
+    description: "Multi-line PEM"
+  pin_code:
+    description: "Numeric PIN"
+`;
     buildRustFlow(
       'shell-only-secrets',
       `main:\n  steps:\n    - hi:\n        shell: "echo ok"\n`,

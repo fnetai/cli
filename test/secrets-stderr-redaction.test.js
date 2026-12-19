@@ -53,11 +53,17 @@ function runBunFlow(dir, args = [], envExtra = {}, input) {
   });
 }
 
-afterAll(() => {
-  for (const dir of TMP_DIRS) {
-    fs.rmSync(dir, { recursive: true, force: true });
+function cleanupTmpDirs() {
+  while (TMP_DIRS.length > 0) {
+    const dir = TMP_DIRS.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
-});
+}
+
+process.once('exit', cleanupTmpDirs);
+afterAll(cleanupTmpDirs);
 
 describe('pipeline: and call: bin: secret stderr redaction (#352)', () => {
   test('Bun pipeline: redacts declared env secrets in default mode, call mode, except:, stderrTail, stderr: forward, env override, and JSON parse errors', () => {
@@ -308,7 +314,205 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
 
     const rustDir = buildFlow('plain-rust', 'rust', flowYaml);
     const rustCallBin = fs.readFileSync(path.join(rustDir, '.workspace', 'src', 'call_bin.rs'), 'utf8');
-    expect(rustCallBin).not.toContain('redact_with_env');
-    expect(rustCallBin).not.toContain('redact_child_text');
+    expect(rustCallBin).not.toContain('ChildRedactor');
+    expect(rustCallBin).not.toContain('redact_tail');
+  });
+
+  test('B1/B2/B3/N1: boundary-cut 4096B tail, Bun JSON.parse identifier quote, 3-line PEM secret, and numeric envelope code', () => {
+    const fakeHome = makeTempDir('fnet-352-b123-home-');
+    const binsDir = path.join(fakeHome, '.fnet', 'bin');
+    const metaDir = path.join(fakeHome, '.fnet', 'metadata');
+    fs.mkdirSync(binsDir, { recursive: true });
+    fs.mkdirSync(metaDir, { recursive: true });
+
+    const BOUNDARY_SECRET = 'Tr0ub4dorPassw0rd&3x';
+    const PEM_LINES = [
+      '-----BEGIN PRIVATE KEY-----',
+      'MIIEvQIBADANBgkqhkiG9w0BAQ',
+      '-----END PRIVATE KEY-----',
+    ];
+    const PEM_SECRET = PEM_LINES.join('\n');
+    const PIN_SECRET = '987654321';
+
+    const pipeScript = path.join(fakeHome, 'b123-pipe.mjs');
+    fs.writeFileSync(
+      pipeScript,
+      `const mode = process.argv[2];
+const tok = process.env.API_TOKEN || '';
+const pem = process.env.PEM_KEY || '';
+if (mode === 'boundary') {
+  process.stderr.write('X'.repeat(100) + tok + 'Y'.repeat(4086));
+  process.exit(2);
+} else if (mode === 'bad-json') {
+  process.stdout.write(tok + '\\n');
+} else if (mode === 'pem-fwd') {
+  process.stderr.write(pem + '\\n');
+  process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
+}
+`,
+      'utf8',
+    );
+
+    const calleeBin = path.join(binsDir, 'b123-callee');
+    fs.writeFileSync(
+      calleeBin,
+      `#!${process.execPath}
+const raw = await new Response(Bun.stdin.stream()).text();
+const req = JSON.parse(raw.trim() || '{}');
+const tok = process.env.API_TOKEN || '';
+const pem = process.env.PEM_KEY || '';
+if (req.mode === 'boundary') {
+  process.stderr.write('X'.repeat(100) + tok + 'Y'.repeat(4086));
+  process.exit(2);
+} else if (req.mode === 'bad-json') {
+  process.stdout.write(tok + '\\n');
+  process.exit(0);
+} else if (req.mode === 'pem-fwd') {
+  process.stderr.write(pem + '\\n');
+  process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
+  process.exit(0);
+} else if (req.mode === 'num-secret') {
+  process.stdout.write(JSON.stringify({ error: { message: 'bad pin', code: 987654321 } }) + '\\n');
+  process.exit(1);
+} else if (req.mode === 'num-plain') {
+  process.stdout.write(JSON.stringify({ error: { message: 'not found', code: 404 } }) + '\\n');
+  process.exit(1);
+}
+`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(metaDir, 'binaries.json'),
+      JSON.stringify({
+        binaries: {
+          'b123-callee': {
+            path: calleeBin,
+            protocols: ['call/1'],
+            sha256: sha256File(calleeBin),
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    const secretsBlock = `secrets:
+  api_token:
+    description: "API token"
+  pem_key:
+    description: "Multi-line PEM"
+  pin_code:
+    description: "Numeric PIN"
+`;
+    const flowDir = buildFlow(
+      'b123-bun',
+      'bun',
+      `main:
+  params:
+    - scenario: pipe-boundary
+  steps:
+    - route:
+        switch:
+          - condition: e::v::scenario == "pipe-boundary"
+            steps:
+              - t:
+                  try:
+                    pipeline: ${JSON.stringify(process.execPath)}
+                    args: [${JSON.stringify(pipeScript)}, boundary]
+                  except:
+                    return:
+                      tail: e::error.stderrTail
+          - condition: e::v::scenario == "pipe-bad-json"
+            steps:
+              - s:
+                  pipeline: ${JSON.stringify(process.execPath)}
+                  args: [${JSON.stringify(pipeScript)}, bad-json]
+          - condition: e::v::scenario == "pipe-pem"
+            steps:
+              - s:
+                  pipeline: ${JSON.stringify(process.execPath)}
+                  args: [${JSON.stringify(pipeScript)}, pem-fwd]
+                  stderr: forward
+                  return: v::s
+          - condition: e::v::scenario == "bin-boundary"
+            steps:
+              - s:
+                  call: bin:b123-callee
+                  args: { mode: boundary }
+          - condition: e::v::scenario == "bin-bad-json"
+            steps:
+              - s:
+                  call: bin:b123-callee
+                  args: { mode: bad-json }
+          - condition: e::v::scenario == "bin-pem"
+            steps:
+              - s:
+                  call: bin:b123-callee
+                  args: { mode: pem-fwd }
+                  return: v::s
+          - condition: e::v::scenario == "bin-num-secret"
+            steps:
+              - s:
+                  call: bin:b123-callee
+                  args: { mode: num-secret }
+          - condition: e::v::scenario == "bin-num-plain"
+            steps:
+              - s:
+                  call: bin:b123-callee
+                  args: { mode: num-plain }
+`,
+      secretsBlock,
+    );
+
+    const runEnv = {
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
+      API_TOKEN: BOUNDARY_SECRET,
+      PEM_KEY: PEM_SECRET,
+      PIN_CODE: PIN_SECRET,
+    };
+
+    // B1 pipeline stderrTail
+    const pb = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, '{"scenario":"pipe-boundary"}\n');
+    expect(pb.status).toBe(0);
+    const pbOut = JSON.parse(pb.stdout.trim());
+    expect(Buffer.byteLength(pbOut.tail, 'utf8')).toBeLessThanOrEqual(4096);
+    expect(pbOut.tail).not.toContain('Passw0rd');
+    expect(pbOut.tail).not.toContain('&3x');
+
+    // B1 call:bin crashError tail
+    const bb = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, '{"scenario":"bin-boundary"}\n');
+    expect(bb.status).toBe(1);
+    const bbEnv = JSON.parse(bb.stdout.trim());
+    expect(bbEnv.error.message).not.toContain('Passw0rd');
+    expect(bbEnv.error.message).not.toContain('&3x');
+    expect(bb.stderr).not.toContain(BOUNDARY_SECRET);
+
+    // B2 Bun JSON.parse identifier quoting (pipeline & call:bin)
+    const pj = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, '{"scenario":"pipe-bad-json"}\n');
+    expect(pj.status).toBe(1);
+    expect(pj.stdout + pj.stderr).not.toContain('Tr0ub4dorPassw0rd');
+    const bj = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, '{"scenario":"bin-bad-json"}\n');
+    expect(bj.status).toBe(1);
+    expect(bj.stdout + bj.stderr).not.toContain('Tr0ub4dorPassw0rd');
+
+    // B3 multi-line PEM secret on stderr: forward & call:bin forwarded stderr
+    for (const sc of ['pipe-pem', 'bin-pem']) {
+      const r = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, `${JSON.stringify({ scenario: sc })}\n`);
+      expect(r.status).toBe(0);
+      for (const line of PEM_LINES) {
+        expect(r.stderr).not.toContain(line);
+      }
+      expect(r.stderr).toContain('[secret pem_key]');
+    }
+
+    // N1 numeric envelope code matching secret vs non-secret
+    const ns = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, '{"scenario":"bin-num-secret"}\n');
+    expect(ns.status).toBe(1);
+    expect(ns.stdout + ns.stderr).not.toContain(PIN_SECRET);
+    expect(JSON.parse(ns.stdout.trim()).error.code).toBe('[secret pin_code]');
+
+    const np = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, '{"scenario":"bin-num-plain"}\n');
+    expect(np.status).toBe(1);
+    expect(JSON.parse(np.stdout.trim()).error.code).toBe(404);
   });
 });

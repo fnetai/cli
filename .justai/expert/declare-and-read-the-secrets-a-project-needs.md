@@ -187,6 +187,7 @@ leg (`engine.thisRun.kept`) and not read with `engine.secret` in this one is not
 | A `form:` step whose props hold one (`input.value`, a default, a title, a `URL`) | refused before the form is shown: a form shows what it is given to whoever is at the screen. The props are looked at as JSON writes them, leaving out elements of React and functions |
 | An error that leaves the engine (`engine.run`, `engine.flow(name).run`, a node's host file and program) | each value read in this process is replaced by `[secret <name>]`: in its message and stack, its own texts (the `path` of a failed `fetch`), a `URL` it holds (its text, redacted, in its place), the plain objects and lists it holds, their keys too (a copy is put in their place, three levels deep), the `errors` of an `AggregateError`, and its causes. So in what a program prints, what an Atom is answered and what a play reports with `fails:` |
 | An error of a step of `schedule:` | printed redacted, the same way |
+| Child output of `pipeline:` and `call: bin:` steps (Bun and Rust) | every secret read in this process and every declared `secrets:` value (4+ UTF-16 code units, including each 4+ line of a multi-line secret such as a PEM key) present in the child's environment is replaced by `[secret <name>]` in `PipelineError`/`BinaryCallError` messages, Bun `err.stderrTail` (with overlap around the 4096-byte tail boundary), `call/1` error envelopes (`message`, `name`, string and numeric `code`), and forwarded `[<step>] ` stderr — including errors caught in `except:`/`onerror:` (since #352). In Bun, `JSON.parse` failures on child stdout omit parser token snippets when `secrets:` is declared |
 | What the player prints (`fnet play`) | redacted: the stand-ins of the list and each value read in its process; an object or error it prints is printed as text when what Bun prints of it holds one |
 | `print_steps`, `print_runners` | print the names of the steps alone, never a value |
 
@@ -198,9 +199,15 @@ What is **not** guarded, and why:
   one) is not changed: its texts are the class's. An own property that cannot be set is
   redefined; a frozen error keeps what it says.
 - A value that is changed on the way (a part of it, a `Buffer` of it, encoded, hashed) is not
-  found: the guards
-  look for the value as it was read.
-- Errors caught inside the flow (`try`/`except`, `onerror`) are the flow's until they leave.
+  found: the guards look for the value as it was read (or as JSON escapes `\"` / `\\` inside a
+  string; escapes such as Go's `\u0026` or Python's `\uXXXX` are not matched, and values shorter
+  than 4 UTF-16 code units are not watched).
+- Errors caught inside the flow (`try`/`except`, `onerror`) are the flow's until they leave —
+  except `pipeline:` and `call: bin:` child errors, whose message, `stderrTail`, and `call/1`
+  error envelope are redacted before the step rejects so `except:` sees `[secret <name>]`.
+- A successful `pipeline:` or `call: bin:` stdout result returned into the flow is data, not an
+  error: if the flow later prints or throws it without having read it via `engine.secret`, the
+  engine does not redact it.
 - A `prompt:` step in the terminal (and `object-from-schema` with `x-prompt`) is a call of a
   node: its defaults are not looked at.
 - A run's `keep`, `tell` and `ask` are guarded where Flownet makes the wait. A host that keeps other

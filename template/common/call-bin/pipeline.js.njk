@@ -172,7 +172,10 @@ export async function runPipeline({
     const stdoutChunks = [];
     const stderrChunks = [];
     let stderrTail = Buffer.alloc(0);
-    const stderrForwarder = forwardStderr ? createStderrForwarder(stepLabel{% if secretsEnabled %}, (line) => redactWithEnv(line, mergedEnv){% endif %}) : null;
+{%- if secretsEnabled %}
+    const redactor = createEnvRedactor(mergedEnv);
+{%- endif %}
+    const stderrForwarder = forwardStderr ? createStderrForwarder(stepLabel{% if secretsEnabled %}, (line) => redactor.redact(line){% endif %}) : null;
 
     // Shared live async descendant tracking for non-isolated POSIX steps (#338 item 2, #339 review item 3):
     // one shared snapshot per tick across all active steps with exponential back-off (250 ms -> 3.5 s).
@@ -301,10 +304,18 @@ export async function runPipeline({
     };
 
     const decodeStderrTail = () =>
-      {% if secretsEnabled %}redactWithEnv({% endif %}new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim(){% if secretsEnabled %}, mergedEnv){% endif %};
+{%- if secretsEnabled %}
+      redactor.redactTail(stderrTail, STDERR_TAIL_CAP);
+{%- else %}
+      new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
+{%- endif %}
 
     const decodeFullStderr = () =>
-      {% if secretsEnabled %}redactWithEnv({% endif %}Buffer.concat(stderrChunks).toString('utf8'){% if secretsEnabled %}, mergedEnv){% endif %};
+{%- if secretsEnabled %}
+      redactor.redact(Buffer.concat(stderrChunks).toString('utf8'));
+{%- else %}
+      Buffer.concat(stderrChunks).toString('utf8');
+{%- endif %}
 
     const attachStderrTail = (err) => {
       const tail = decodeStderrTail();
@@ -399,7 +410,7 @@ export async function runPipeline({
         resolve(JSON.parse(stdout));
       } catch (err) {
 {%- if secretsEnabled %}
-        const parseErr = makeFlowError(`Failed to parse pipeline output as JSON: ${redactWithEnv(err.message, mergedEnv)}`, {
+        const parseErr = makeFlowError('Failed to parse pipeline output as JSON', {
 {%- else %}
         const parseErr = makeFlowError(`Failed to parse pipeline output as JSON: ${err.message}`, {
 {%- endif %}
@@ -488,7 +499,7 @@ export async function runPipeline({
       if (settled) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       stderrChunks.push(buf);
-      stderrTail = appendStderrTail(stderrTail, buf);
+      stderrTail = appendStderrTail(stderrTail, buf{% if secretsEnabled %}, STDERR_TAIL_CAP + Math.max(0, redactor.maxByteLen() - 1){% endif %});
       if (stderrForwarder) stderrForwarder.push(buf);
       if (exited && stdoutClosed && !stderrClosed && (exitCode !== 0 || exitSignal)) {
         schedulePostExitIdle(false);

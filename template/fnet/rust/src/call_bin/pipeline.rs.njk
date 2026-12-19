@@ -260,12 +260,12 @@ pub async fn run_pipeline(
     let forward_stderr = opts.stderr_forward;
     let step_label_clone = step_label.clone();
 {%- if rust.secretsEnabled %}
-    let redact_env = Arc::new(merged_env);
-    let stderr_redact_env = Arc::clone(&redact_env);
+    let redactor = Arc::new(crate::ChildRedactor::new(merged_env));
+    let stderr_redactor = Arc::clone(&redactor);
 {%- endif %}
     let stderr_task = tokio::spawn(async move {
         let mut forwarder = if forward_stderr {
-            Some(StderrForwarder::new(&step_label_clone{% if rust.secretsEnabled %}, stderr_redact_env{% endif %}))
+            Some(StderrForwarder::new(&step_label_clone{% if rust.secretsEnabled %}, stderr_redactor{% endif %}))
         } else {
             None
         };
@@ -517,7 +517,7 @@ pub async fn run_pipeline(
         .map(|b| String::from_utf8_lossy(&b).to_string())
         .unwrap_or_default();
 {%- if rust.secretsEnabled %}
-    let full_stderr = redact_child_text(&full_stderr, &redact_env);
+    let full_stderr = redactor.redact(&full_stderr);
 {%- endif %}
 
     if let Some(sig) = exit_sig {
@@ -553,7 +553,7 @@ pub async fn run_pipeline(
 
     serde_json::from_str::<Value>(&stdout_str).map_err(|e| {
 {%- if rust.secretsEnabled %}
-        let parse_err = redact_child_text(&e.to_string(), &redact_env);
+        let parse_err = redactor.redact(&e.to_string());
         crate::core::flow_engine::FlowStepError::new(format!(
             "Failed to parse pipeline output as JSON: {parse_err}"
         ))

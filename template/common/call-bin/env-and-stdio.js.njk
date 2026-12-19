@@ -1,12 +1,12 @@
 {# Stderr tail buffering/forwarding, env validation & merge, tilde expansion, and backpressure stdin writer; included by call-bin.js.njk unconditionally. #}
 
-function appendStderrTail(tail, chunk) {
-  if (chunk.length >= STDERR_TAIL_CAP) {
-    return Buffer.from(chunk.subarray(chunk.length - STDERR_TAIL_CAP));
+function appendStderrTail(tail, chunk{% if secretsEnabled %}, cap = STDERR_TAIL_CAP{% endif %}) {
+  if (chunk.length >= {% if secretsEnabled %}cap{% else %}STDERR_TAIL_CAP{% endif %}) {
+    return Buffer.from(chunk.subarray(chunk.length - {% if secretsEnabled %}cap{% else %}STDERR_TAIL_CAP{% endif %}));
   }
   const combined = Buffer.concat([tail, chunk]);
-  return combined.length > STDERR_TAIL_CAP
-    ? combined.subarray(combined.length - STDERR_TAIL_CAP)
+  return combined.length > {% if secretsEnabled %}cap{% else %}STDERR_TAIL_CAP{% endif %}
+    ? combined.subarray(combined.length - {% if secretsEnabled %}cap{% else %}STDERR_TAIL_CAP{% endif %})
     : combined;
 }
 
