@@ -652,6 +652,7 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
 
   const params = (flowNode.params || []).map((param) => ({
     keyLit: toRustStringLiteral(param.key),
+    isPathKey: /[.\[\\]/.test(String(param.key)),
     hasDefault: Boolean(param.hasDefault),
     defaultExpr: param.hasDefault ? helpers.expr(param.default) : null,
   }));

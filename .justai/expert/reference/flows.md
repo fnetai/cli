@@ -294,6 +294,13 @@ main:
   written: quotes, `&`, `<`, `>`, a backslash, several lines (`params/02.yml`). Before 1.28.0 a
   text default was HTML-escaped (`It's me` gave `It&#39;s me`, fnetai/cli#14), a backslash in
   it began a JavaScript escape, and a default of several lines broke the build.
+- Param keys are dot-prop paths (the same path syntax as `assign:`): `.` nests into objects,
+  `\.` gives a literal dot, `\\` gives a literal backslash, and `\[` / `\]` give literal
+  brackets. Writing `\` before any other character (such as `a\b`) unescapes to that character
+  (`ab`); the build warns and suggests `a\\b` when a literal backslash is intended. On input
+  lookup, a param **with a default** reads its key raw on the input object (`a.b` reads flat
+  `input["a.b"]`), whereas a param **without a default** reads its input as a dot-prop path
+  (`a.b` reads `input.a.b`; `x\.y` reads flat `input["x.y"]`).
 - A flow takes params only when it declares `params:`. A flow without them gets nothing, from
   the command line or from a caller.
 - `v::$params` holds everything the caller gave, declared or not, without the defaults.
@@ -681,7 +688,10 @@ or a regular expression, gives a different value.
   everything set with `assign`. Every step of the flow sees them, inside loops, branches and
   parallel branches too.
 - **`assign` keys are paths.** `user.address.city: London` sets one field and creates the
-  objects on the way to it. The other fields stay as they are. Reference: `assign/06.yml`.
+  objects on the way to it. The other fields stay as they are. Paths follow `dot-prop` escaping:
+  `\.` gives a literal dot, `\\` gives a literal backslash, and `\[` / `\]` give literal
+  brackets; `\` before any other character unescapes to that character and triggers a build
+  warning suggesting `\\`. Reference: `assign/06.yml`.
 - **A called flow has its own variables.** It sees only what the caller passes in `args`, as
   the params it declares. Nothing it assigns reaches the caller (reference: `call/06.yml`).
 - **What a called flow gives back.** Its value comes back wrapped as `{ type: 'return', value }`.
@@ -968,6 +978,7 @@ it: `/main/load/read`.
 | `step ... has new: next to call: use:e::Map` | with `new:`, `call:` names a method of the new object, not the class; the step builds and fails when it runs | `import: use:e::Map` with `new:`, and `call: <method>` for a method of it |
 | `step ... has next: "x", but no step with that name can be reached` | a `next` to a name outside its reach | name a step of the same list or of a containing one, or use `next: end` |
 | `step ... has next: "end". That ends the path at this step; it does not go to the step named "end"` | `next: end` (or `stop`, `none`) where a step within reach has that name | give the step another name and name it in `next` (`next/08.yml`) |
+| `Step ...: key "a\b" — in a path "\b" means "b"; write "a\\b" for a literal backslash.` | a `params`, `assign`, or `result` key contains `\` before a plain character (not `.`, `[`, `]`, or `\`), which `dot-prop` unescapes to that character | write `\\` for a literal backslash, `\.` for a literal dot, or drop the `\` |
 | `created src/x.js for call: x` | a call to a name that is no flow and no function | fill in the function, or correct the flow name |
 | `created src/x.js for form: x` | a form step that names a file which is not there; the file made is a React component with a `Next` button | write the form there |
 | `form: x shows src/x.js, which holds an empty function and not a form` | a form step on a file an earlier build made for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; with a `call:` of the same name, rename one of the two |

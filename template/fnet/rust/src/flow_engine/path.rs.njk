@@ -15,48 +15,89 @@ fn seg_label(seg: &PathSeg) -> String {
 
 fn parse_path_segments(path: &str) -> Vec<PathSeg> {
     let mut out = Vec::new();
-    let bytes = path.as_bytes();
-    let n = bytes.len();
-    let mut i = 0;
-    while i < n {
-        if bytes[i] == b'.' {
-            i += 1;
+    let mut chars = path.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '.' {
             continue;
         }
-        if bytes[i] == b'[' {
-            i += 1;
-            let start = i;
-            while i < n && bytes[i] != b']' {
-                i += 1;
+        if ch == '[' {
+            let mut inner = String::new();
+            while let Some(c) = chars.next() {
+                if c == ']' {
+                    break;
+                }
+                inner.push(c);
             }
-            let inner = &path[start..i];
-            if i < n && bytes[i] == b']' {
-                i += 1;
-            }
-            if let Ok(idx) = inner.trim().parse::<usize>() {
+            let trimmed = inner.trim();
+            if let Ok(idx) = trimmed.parse::<usize>() {
                 out.push(PathSeg::Index(idx));
             } else {
-                let unquoted = inner.trim().trim_matches(|c| c == '"' || c == '\'');
+                let unquoted = trimmed.trim_matches(|c| c == '"' || c == '\'');
                 out.push(PathSeg::Key(unquoted.to_string()));
             }
             continue;
         }
-        let start = i;
-        while i < n && bytes[i] != b'.' && bytes[i] != b'[' {
-            i += 1;
+        let mut token = String::new();
+        if ch == '\\' {
+            if let Some(escaped) = chars.next() {
+                token.push(escaped);
+            } else {
+                token.push('\\');
+            }
+        } else {
+            token.push(ch);
         }
-        if i > start {
-            let token = &path[start..i];
+        while let Some(&next_ch) = chars.peek() {
+            if next_ch == '.' || next_ch == '[' {
+                break;
+            }
+            chars.next();
+            if next_ch == '\\' {
+                if let Some(escaped) = chars.next() {
+                    token.push(escaped);
+                } else {
+                    token.push('\\');
+                }
+            } else {
+                token.push(next_ch);
+            }
+        }
+        if !token.is_empty() {
             if !out.is_empty() {
                 if let Ok(idx) = token.parse::<usize>() {
                     out.push(PathSeg::Index(idx));
                     continue;
                 }
             }
-            out.push(PathSeg::Key(token.to_string()));
+            out.push(PathSeg::Key(token));
         }
     }
     out
+}
+
+pub fn get_value_path(root: &Value, path: &str) -> Option<Value> {
+    let segs = parse_path_segments(path);
+    if segs.is_empty() {
+        return None;
+    }
+    let mut current = root;
+    for seg in &segs {
+        match seg {
+            PathSeg::Key(k) => {
+                current = current.as_object()?.get(k)?;
+            }
+            PathSeg::Index(i) => match current {
+                Value::Array(a) => {
+                    current = a.get(*i)?;
+                }
+                Value::Object(m) => {
+                    current = m.get(&i.to_string())?;
+                }
+                _ => return None,
+            },
+        }
+    }
+    Some(current.clone())
 }
 
 fn traverse_value_checked(cur: &Value, segs: &[PathSeg]) -> Result<Option<Value>, FlowStepError> {

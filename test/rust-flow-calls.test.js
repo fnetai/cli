@@ -1876,4 +1876,119 @@ process.stdout.write('{"done":true}\\n');
     expect(errRes.json?.name).toBe('InputError');
     expect(errRes.json?.message).toContain('Invalid argument for step /main/guard/try/a{b}"c:');
   }, 120_000);
+
+  test('#383: Bun and Rust twins match raw bytes for dot-prop params and assign paths (a\\b -> ab, u\\\\v -> u\\v, x\\.y -> flat x.y, a\\[0\\] -> a[0], nested.x\\y)', () => {
+    // 1. Assign paths with dot-prop v10 backslash escapes (\., \\, \b, trailing \, \[0\])
+    const assignPathsYaml = `main:
+  steps:
+    - s1:
+        assign:
+          - "o1.x\\\\.y": 1
+          - "o2.u\\\\\\\\v": 2
+          - "o3.a\\\\b": 3
+          - "o4.a\\\\": 4
+          - "o5.a\\\\[0\\\\]": 5
+          - "nested.x\\\\y": 6
+    - done:
+        return:
+          o1: v::o1
+          o2: v::o2
+          o3: v::o3
+          o4: v::o4
+          o5: v::o5
+          nested: v::nested
+`;
+    const { binPath: rsAssignBin } = buildRustFlow('rs-383-assign-paths', assignPathsYaml);
+    const { entry: bunAssignEntry } = buildBunFlow('bun-383-assign-paths', assignPathsYaml);
+    const rsAssign = runRustBin(rsAssignBin);
+    const bunAssign = runBunFlow(bunAssignEntry);
+    expect(rsAssign.status).toBe(0);
+    expect(bunAssign.status).toBe(0);
+    expect(rsAssign.stdout).toBe(bunAssign.stdout);
+    expect(rsAssign.json).toEqual({
+      o1: { 'x.y': 1 },
+      o2: { 'u\\v': 2 },
+      o3: { ab: 3 },
+      o4: { 'a\\': 4 },
+      o5: { 'a[0]': 5 },
+      nested: { xy: 6 },
+    });
+
+    // 2. Non-default AND with-default dot-prop params: a\b -> ab, u\\v -> u\v, x\.y -> flat x.y, a\[0\] -> a[0], nested.x\y -> nested.xy
+    const paramsBunYaml = `main:
+  params:
+    - "a\\\\b"
+    - "u\\\\\\\\v"
+    - "x\\\\.y"
+    - "a\\\\[0\\\\]": def_arr
+    - "nested.x\\\\y"
+  steps:
+    - done:
+        return: 'e::({ ab: v["ab"] ?? null, uv: v["u\\\\v"] ?? null, xy: v["x.y"] ?? null, arr: v["a[0]"] ?? null, nested: v.nested ?? null })'
+`;
+    const paramsRustYaml = `main:
+  params:
+    - "a\\\\b"
+    - "u\\\\\\\\v"
+    - "x\\\\.y"
+    - "a\\\\[0\\\\]": def_arr
+    - "nested.x\\\\y"
+  steps:
+    - done:
+        return: 'e::serde_json::json!({ "ab": flow.get_var("ab"), "uv": flow.get_var("u\\\\v"), "xy": flow.get_var("x.y"), "arr": flow.get_var("a[0]"), "nested": flow.get_var("nested") })'
+`;
+    const { binPath: rsParamBin } = buildRustFlow('rs-383-params', paramsRustYaml);
+    const { entry: bunParamEntry } = buildBunFlow('bun-383-params', paramsBunYaml);
+    const payload = ['--json', JSON.stringify({ ab: 11, 'u\\v': 22, 'x.y': 33, nested: { xy: 55 } })];
+    const rsP = runRustBin(rsParamBin, payload);
+    const bunP = runBunFlow(bunParamEntry, payload);
+    expect(rsP.status).toBe(0);
+    expect(bunP.status).toBe(0);
+    expect(rsP.stdout).toBe(bunP.stdout);
+    expect(rsP.json).toEqual({
+      ab: 11,
+      uv: 22,
+      xy: 33,
+      arr: 'def_arr',
+      nested: { xy: 55 },
+    });
+
+    // 3. Default-bearing param with a\[0\] also accepts explicit literal key or falls back to default, and a\b with default writes v.ab
+    const defParamsBunYaml = `main:
+  params:
+    - "a\\\\b": def_ab
+    - "u\\\\\\\\v": def_uv
+    - "x\\\\.y": def_xy
+    - "a\\\\[0\\\\]": def_arr
+    - "nested.x\\\\y": def_n
+  steps:
+    - done:
+        return: 'e::({ ab: v["ab"], uv: v["u\\\\v"], xy: v["x.y"], arr: v["a[0]"], nested: v.nested })'
+`;
+    const defParamsRustYaml = `main:
+  params:
+    - "a\\\\b": def_ab
+    - "u\\\\\\\\v": def_uv
+    - "x\\\\.y": def_xy
+    - "a\\\\[0\\\\]": def_arr
+    - "nested.x\\\\y": def_n
+  steps:
+    - done:
+        return: 'e::serde_json::json!({ "ab": flow.get_var("ab"), "uv": flow.get_var("u\\\\v"), "xy": flow.get_var("x.y"), "arr": flow.get_var("a[0]"), "nested": flow.get_var("nested") })'
+`;
+    const { binPath: rsDefBin } = buildRustFlow('rs-383-def-params', defParamsRustYaml);
+    const { entry: bunDefEntry } = buildBunFlow('bun-383-def-params', defParamsBunYaml);
+    const rsDef = runRustBin(rsDefBin, ['--json', '{}']);
+    const bunDef = runBunFlow(bunDefEntry, ['--json', '{}']);
+    expect(rsDef.status).toBe(0);
+    expect(bunDef.status).toBe(0);
+    expect(rsDef.stdout).toBe(bunDef.stdout);
+    expect(rsDef.json).toEqual({
+      ab: 'def_ab',
+      uv: 'def_uv',
+      xy: 'def_xy',
+      arr: 'def_arr',
+      nested: { xy: 'def_n' },
+    });
+  }, 120_000);
 });

@@ -545,4 +545,98 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test('#383: dot-prop params/assign path semantics and build-time plain-backslash warning', async () => {
+    const { findPlainBackslashEscape } = await import(path.join(CLI_ROOT, 'src/builder/common/report.js'));
+
+    // Unit checks for findPlainBackslashEscape (including astral/multi-unit code points)
+    expect(findPlainBackslashEscape('a\\b')).toEqual({ seq: '\\b', char: 'b' });
+    expect(findPlainBackslashEscape('nested.x\\y')).toEqual({ seq: '\\y', char: 'y' });
+    expect(findPlainBackslashEscape('é\\😀')).toEqual({ seq: '\\😀', char: '😀' });
+    expect(findPlainBackslashEscape('u\\\\v')).toBeNull();
+    expect(findPlainBackslashEscape('x\\.y')).toBeNull();
+    expect(findPlainBackslashEscape('a\\[0\\]')).toBeNull();
+    expect(findPlainBackslashEscape("it's\\")).toBeNull();
+    expect(findPlainBackslashEscape('plain.key')).toBeNull();
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-383-bun-'));
+    try {
+      // 1. Plain backslash in params & assign triggers build-time warning with clear suggestion
+      const warnDir = path.join(root, 'warn-plain-bs');
+      fs.mkdirSync(path.join(warnDir, 'fnet'), { recursive: true });
+      fs.writeFileSync(
+        path.join(warnDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'warn-bs-383', features: { runtime: { type: 'bun' }, print_steps: false } })
+      );
+      fs.writeFileSync(
+        path.join(warnDir, 'fnet', 'flows.yaml'),
+        Bun.YAML.stringify({
+          main: {
+            params: ['a\\b', { 'nested.x\\y': 'def' }],
+            steps: [
+              {
+                s1: {
+                  assign: [{ 'p\\q': 1 }],
+                  return: 'e::({ ab: v.ab, nested: v.nested, pq: v.pq })',
+                },
+              },
+            ],
+          },
+        })
+      );
+      const wb = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: warnDir, stdout: 'pipe', stderr: 'pipe' });
+      expect(wb.exitCode).toBe(0);
+      const warnText = wb.stderr.toString() + wb.stdout.toString();
+      expect(warnText).toContain('key "a\\b" — in a path "\\b" means "b"; write "a\\\\b" for a literal backslash.');
+      expect(warnText).toContain('key "nested.x\\y" — in a path "\\y" means "y"; write "nested.x\\\\y" for a literal backslash.');
+      expect(warnText).toContain('Step /main/s1: key "p\\q" — in a path "\\q" means "q"; write "p\\\\q" for a literal backslash.');
+
+      // 2. Properly escaped dot-prop paths (x\.y, u\\v, a\[0\], trailing \) emit ZERO backslash warnings and preserve Bun semantics
+      const cleanDir = path.join(root, 'clean-escaped');
+      fs.mkdirSync(path.join(cleanDir, 'fnet'), { recursive: true });
+      fs.writeFileSync(
+        path.join(cleanDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'clean-bs-383', features: { runtime: { type: 'bun' }, print_steps: false } })
+      );
+      fs.writeFileSync(
+        path.join(cleanDir, 'fnet', 'flows.yaml'),
+        Bun.YAML.stringify({
+          main: {
+            params: ['x\\.y', 'u\\\\v', { 'a\\[0\\]': 'def_arr' }],
+            steps: [
+              {
+                s1: {
+                  assign: [
+                    { 'o1.a\\.b': 1 },
+                    { 'o2.a\\\\b': 2 },
+                    { 'o4.a\\': 4 },
+                    { 'o5.a\\[0\\]': 5 },
+                  ],
+                  return:
+                    'e::({ xy: v["x.y"], uv: v["u\\\\v"], arr: v["a[0]"], o1: v.o1, o2: v.o2, o4: v.o4, o5: v.o5 })',
+                },
+              },
+            ],
+          },
+        })
+      );
+      const cb = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: cleanDir, stdout: 'pipe', stderr: 'pipe' });
+      expect(cb.exitCode).toBe(0);
+      expect(cb.stderr.toString() + cb.stdout.toString()).not.toContain('for a literal backslash');
+      fs.symlinkSync(path.join(CLI_ROOT, 'node_modules'), path.join(cleanDir, '.workspace', 'node_modules'), 'junction');
+      const { default: Engine } = await import(path.join(cleanDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}`);
+      const res = await new Engine().run({ 'x.y': 10, 'u\\v': 20 });
+      expect(res).toEqual({
+        xy: 10,
+        uv: 20,
+        arr: 'def_arr',
+        o1: { 'a.b': 1 },
+        o2: { 'a\\b': 2 },
+        o4: { 'a\\': 4 },
+        o5: { 'a[0]': 5 },
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

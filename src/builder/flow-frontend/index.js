@@ -3,7 +3,7 @@ import fnetParseNodeUrl from '@fnet/parse-node-url';
 import { playListsOf } from '../api/create-play/index.js';
 import { readProjectResources } from '../api/project-resources/index.js';
 import { initSecrets, checkSecretReads, checkPlaySecrets } from '../common/secrets.js';
-import { warnExtraKeys } from '../common/report.js';
+import { warnExtraKeys, warnPlainBackslashKey } from '../common/report.js';
 import { parseBinTarget } from '../common/call-bin.js';
 import resolveNextBlock from '../block-api/resolve-next-block/index.js';
 import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from '../bpmn/index.js';
@@ -253,6 +253,7 @@ export class FlowFrontend {
     for (let i = 0; i < transform.params?.length; i++) {
       const param = transform.params[i];
       if (typeof param === 'string') {
+        warnPlainBackslashKey({ key: param, where: `Flow '${node.name}'` });
         transform.params[i] = { key: param, hasDefault: false };
       } else {
         if (Object.keys(param).length === 0) {
@@ -262,6 +263,7 @@ export class FlowFrontend {
         }
         warnExtraKeys({ item: param, what: 'a params item', where: `flow '${node.name}'`, advice: 'Write one param per item.' });
         const paramKey = Object.keys(param)[0];
+        warnPlainBackslashKey({ key: paramKey, where: `Flow '${node.name}'` });
         transform.params[i] = { key: paramKey, hasDefault: true, default: param[paramKey], type: typeof param[paramKey] };
       }
     }

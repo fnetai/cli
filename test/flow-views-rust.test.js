@@ -673,4 +673,38 @@ pub fn two_typed(a: i64, b: i64) -> i64 { a + b }
     expect(evilRs).toContain('// MODULE: /main/m\\r\\u{2028}\\u{2029}x');
     expect(evilRs).not.toMatch(/^fn evil\(/m);
   });
+
+  test('#383: Rust param codegen passes dot-prop keys unchanged to set_var and uses get_value_path for non-default path params', async () => {
+    const ir = makeFlow(
+      {
+        '/main/done': {
+          codeKey: 'B_0_0_return',
+          name: 'done',
+          kind: 'return',
+          common: { return: 1 },
+        },
+      },
+      {
+        entryStep: '/main/done',
+        params: [
+          { key: 'plain', hasDefault: false },
+          { key: 'x\\.y', hasDefault: false },
+          { key: 'u\\\\v', hasDefault: false },
+          { key: 'a\\[0\\]', hasDefault: true, default: 'ok' },
+          { key: 'a.b', hasDefault: false },
+        ],
+      }
+    );
+    const { flowFiles } = await generateRustFlowsFromIR(ir);
+    const rs = flowFiles[0].content;
+    // Bare param stays byte-identical
+    expect(rs).toContain('flow.set_var("plain", params_map.and_then(|m| m.get("plain")).cloned());');
+    // Non-default path params read via get_value_path (matching Bun's this.getValue) and pass key unchanged to set_var
+    expect(rs).toContain('flow.set_var("x\\\\.y", crate::core::flow_engine::get_value_path(&input, "x\\\\.y"));');
+    expect(rs).toContain('flow.set_var("u\\\\\\\\v", crate::core::flow_engine::get_value_path(&input, "u\\\\\\\\v"));');
+    expect(rs).toContain('flow.set_var("a.b", crate::core::flow_engine::get_value_path(&input, "a.b"));');
+    // With-default param reads literal params_map.get (matching Bun's Reflect.has) and passes key unchanged to set_var
+    expect(rs).toContain('params_map.and_then(|m| m.get("a\\\\[0\\\\]")).cloned()');
+    expect(rs).toContain('flow.set_var("a\\\\[0\\\\]", __param_val);');
+  });
 });
