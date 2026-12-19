@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { renderTemplatesDir as fnetRender } from '../../common/render-template.js';
+import { buildCliView } from '../../common/cli-views.js';
 
 export default async function createCli({ atom, setProgress, context, packageDependencies }) {
 
@@ -10,6 +11,7 @@ export default async function createCli({ atom, setProgress, context, packageDep
 
     const templateContext = {
         atom: atom,
+        cliView: buildCliView(atom),
         packageDependencies: packageDependencies
     }
 

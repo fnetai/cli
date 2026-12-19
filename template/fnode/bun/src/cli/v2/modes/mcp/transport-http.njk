@@ -16,7 +16,7 @@ app.use(express.json());
 const port = args['cli-port'] || args.cli_port{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %} || {{ atom.doc.features.cli.port | dump | safe }}{% endif %}{% endif %} || 3000;
 const configuredHost = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %};
 const host = configuredHost || '0.0.0.0';
-const basePath = {{ (atom.doc.features.cli.mcp.path or 'mcp') | jsSingleString | safe }};
+const basePath = {{ cliView.mcpBasePath | jsSingleString | safe }};
 const mcpEndpoint = `/${basePath}`;           // MCP protocol endpoint
 const verbose = args['cli-verbose'] || args.cli_verbose || false;
 

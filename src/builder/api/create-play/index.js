@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
+import { buildPlayView } from '../../common/cli-views.js';
 
 /*
  * PLAY: a flow with forms is checked by playing it. A play list says what a person does
@@ -59,7 +60,12 @@ export default async function createPlay({ atom, setProgress, context, playLists
   const playTemplateDir = path.resolve(context.templateDir, 'play');
   const env = createPartialEnv(playTemplateDir);
   const templatePath = path.resolve(playTemplateDir, 'index.js.njk');
-  const rendered = await renderPartialFile(templatePath, env, { atom }, 'play/index.js.njk');
+  const rendered = await renderPartialFile(
+    templatePath,
+    env,
+    { atom, playView: buildPlayView(atom) },
+    'play/index.js.njk',
+  );
   fs.writeFileSync(path.resolve(outDir, 'index.js'), rendered, 'utf8');
 
   fs.writeFileSync(path.resolve(outDir, 'lists.json'), JSON.stringify(playLists, null, 2));
