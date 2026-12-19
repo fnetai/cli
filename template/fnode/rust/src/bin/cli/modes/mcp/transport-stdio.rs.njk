@@ -134,7 +134,7 @@ async fn run_mcp_stdio_server() {
     let (oversized_err_tx, oversized_err_rx) = tokio::sync::mpsc::unbounded_channel();
     let (filtered_stdin, stdin_handle) = spawn_filtered_mcp_stdin(oversized_err_tx);
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let (mcp_out_writer, stdout_mux_handle) = {
         let writer = match take_mcp_stdio_writer() {
             Ok(w) => w,
@@ -146,7 +146,7 @@ async fn run_mcp_stdio_server() {
         spawn_mcp_stdout_mux(writer, oversized_err_rx)
     };
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let (mcp_out_writer, stdout_mux_handle) =
         spawn_mcp_stdout_mux(tokio::io::stdout(), oversized_err_rx);
 
