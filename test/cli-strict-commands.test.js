@@ -1,5 +1,4 @@
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,12 +10,45 @@ const FBIN_ENTRY = path.join(REPO_ROOT, 'src', 'fbin-cli', 'index.js');
 const FRUN_ENTRY = path.join(REPO_ROOT, 'src', 'frun-cli', 'index.js');
 const FSERVICE_ENTRY = path.join(REPO_ROOT, 'src', 'fservice-cli', 'index.js');
 
-function runCli(entry, args, cwd) {
-  return spawnSync(process.execPath, [entry, ...args], {
+const TEST_TIMEOUT = 60_000;
+const SPAWN_CONCURRENCY = 8;
+
+async function runCli(entry, args, cwd) {
+  const proc = Bun.spawn([process.execPath, entry, ...args], {
     cwd,
-    encoding: 'utf8',
-    timeout: 15000,
+    stdout: 'pipe',
+    stderr: 'pipe',
   });
+  const timer = setTimeout(() => {
+    try {
+      proc.kill();
+    } catch {}
+  }, 15_000);
+  try {
+    const [status, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    return { status, stdout, stderr };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runPool(items, worker, concurrency = SPAWN_CONCURRENCY) {
+  const results = new Array(items.length);
+  let next = 0;
+  const lanes = Math.min(concurrency, items.length);
+  await Promise.all(
+    Array.from({ length: lanes }, async () => {
+      while (next < items.length) {
+        const idx = next++;
+        results[idx] = await worker(items[idx]);
+      }
+    })
+  );
+  return results;
 }
 
 describe('CLI strictCommands enforcement (#371)', () => {
@@ -68,128 +100,123 @@ describe('CLI strictCommands enforcement (#371)', () => {
     }
   });
 
-  test('unknown and removed subcommands fail with exit code 1 across all CLIs', () => {
-    const cases = [
-      [FNODE_ENTRY, ['foobar'], /Unknown command: foobar/],
-      [FNODE_ENTRY, ['python'], /Unknown command: python/],
-      [FNODE_ENTRY, ['pip'], /Unknown command: pip/],
-      [FNODE_ENTRY, ['bin'], /Unknown command: bin/],
-      [FNODE_ENTRY, ['express', 'foo', 'bar'], /Unknown command: bar/],
-      [FNET_ENTRY, ['foobar'], /Unknown command: foobar/],
-      [FNET_ENTRY, ['python'], /Unknown command: python/],
-      [FNET_ENTRY, ['pip'], /Unknown command: pip/],
-      [FNET_ENTRY, ['bin'], /Unknown command: bin/],
-      [FNET_ENTRY, ['express', 'foo', 'bar'], /Unknown command: bar/],
-      [FBIN_ENTRY, ['foobar'], /Unknown command: foobar/],
-      [FSERVICE_ENTRY, ['foobar'], /Unknown argument: foobar/],
-    ];
+  test(
+    'unknown and removed subcommands fail with exit code 1 across all CLIs',
+    async () => {
+      const cases = [
+        [FNODE_ENTRY, ['foobar'], /Unknown command: foobar/],
+        [FNODE_ENTRY, ['python'], /Unknown command: python/],
+        [FNODE_ENTRY, ['pip'], /Unknown command: pip/],
+        [FNODE_ENTRY, ['bin'], /Unknown command: bin/],
+        [FNODE_ENTRY, ['express', 'foo', 'bar'], /Unknown command: bar/],
+        [FNET_ENTRY, ['foobar'], /Unknown command: foobar/],
+        [FNET_ENTRY, ['python'], /Unknown command: python/],
+        [FNET_ENTRY, ['pip'], /Unknown command: pip/],
+        [FNET_ENTRY, ['bin'], /Unknown command: bin/],
+        [FNET_ENTRY, ['express', 'foo', 'bar'], /Unknown command: bar/],
+        [FBIN_ENTRY, ['foobar'], /Unknown command: foobar/],
+        [FSERVICE_ENTRY, ['foobar'], /Unknown argument: foobar/],
+      ];
 
-    for (const [entry, args, pattern] of cases) {
-      const res = runCli(entry, args, tmpDir);
-      expect(res.status).toBe(1);
-      expect(res.stderr).toMatch(pattern);
-    }
+      const results = await runPool(cases, ([entry, args]) => runCli(entry, args, tmpDir));
+      for (let i = 0; i < cases.length; i++) {
+        const [, , pattern] = cases[i];
+        expect(results[i].status).toBe(1);
+        expect(results[i].stderr).toMatch(pattern);
+      }
 
-    const frunUnknown = runCli(FRUN_ENTRY, ['__nonexistent__'], fnodeDir);
-    expect(frunUnknown.status).toBe(1);
-    expect(frunUnknown.stderr).toContain("Command group '__nonexistent__' not found");
-  });
+      const frunUnknown = await runCli(FRUN_ENTRY, ['__nonexistent__'], fnodeDir);
+      expect(frunUnknown.status).toBe(1);
+      expect(frunUnknown.stderr).toContain("Command group '__nonexistent__' not found");
+    },
+    TEST_TIMEOUT
+  );
 
-  test('every documented yargs command and alias accepts --help', () => {
-    const fnodeHelpCmds = [
-      ['--help'],
-      ['create', '--help'],
-      ['project', '--help'],
-      ['build', '--help'],
-      ['build:dev', '--help'],
-      ['deploy', '--help'],
-      ['file', '--help'],
-      ['input', '--help'],
-      ['yml', '--help'],
-      ['migrate', '--help'],
-      ['express', '--help'],
-      ['express', 'create', '--help'],
-      ['express', 'list', '--help'],
-      ['express', 'open', '--help'],
-      ['express', 'move', '--help'],
-      ['express', 'remove', '--help'],
-      ['express', 'enter', '--help'],
-      ['cli:install', '--help'],
-      ['install', '--help'],
-    ];
+  test(
+    'every documented yargs command and alias accepts --help',
+    async () => {
+      const fnodeHelpCmds = [
+        ['--help'],
+        ['create', '--help'],
+        ['project', '--help'],
+        ['build', '--help'],
+        ['build:dev', '--help'],
+        ['deploy', '--help'],
+        ['file', '--help'],
+        ['input', '--help'],
+        ['yml', '--help'],
+        ['migrate', '--help'],
+        ['express', '--help'],
+        ['express', 'create', '--help'],
+        ['express', 'list', '--help'],
+        ['express', 'open', '--help'],
+        ['express', 'move', '--help'],
+        ['express', 'remove', '--help'],
+        ['express', 'enter', '--help'],
+        ['cli:install', '--help'],
+        ['install', '--help'],
+      ];
 
-    const fnetHelpCmds = [...fnodeHelpCmds, ['play', '--help']];
+      const fnetHelpCmds = [...fnodeHelpCmds, ['play', '--help']];
 
-    const fbinHelpCmds = [
-      ['--help'],
-      ['setup', '--help'],
-      ['path', '--help'],
-      ['compile', '--help'],
-      ['install', '--help'],
-      ['uninstall', '--help'],
-      ['list', '--help'],
-      ['backup', '--help'],
-      ['restore', '--help'],
-      ['cleanup', '--help'],
-    ];
+      const fbinHelpCmds = [
+        ['--help'],
+        ['setup', '--help'],
+        ['path', '--help'],
+        ['compile', '--help'],
+        ['install', '--help'],
+        ['uninstall', '--help'],
+        ['list', '--help'],
+        ['backup', '--help'],
+        ['restore', '--help'],
+        ['cleanup', '--help'],
+      ];
 
-    for (const args of fnodeHelpCmds) {
-      const res = runCli(FNODE_ENTRY, args, tmpDir);
-      expect(res.status).toBe(0);
-    }
-    for (const args of fnetHelpCmds) {
-      const res = runCli(FNET_ENTRY, args, tmpDir);
-      expect(res.status).toBe(0);
-    }
-    for (const args of fbinHelpCmds) {
-      const res = runCli(FBIN_ENTRY, args, tmpDir);
-      expect(res.status).toBe(0);
-    }
-  });
+      const allCmds = [
+        ...fnodeHelpCmds.map((args) => [FNODE_ENTRY, args]),
+        ...fnetHelpCmds.map((args) => [FNET_ENTRY, args]),
+        ...fbinHelpCmds.map((args) => [FBIN_ENTRY, args]),
+      ];
 
-  test('passthrough commands and run <group> preserve unknown options and positional args', () => {
-    // fnode/fnet/frun run <group> with extra unknown flags
-    const fnodeRun = runCli(FNODE_ENTRY, ['run', 'hello', '--x', '123', '--unknown-flag'], fnodeDir);
-    expect(fnodeRun.status).toBe(0);
-    expect(fnodeRun.stdout).toContain('HI_FROM_FNODE_RUN');
+      const results = await runPool(allCmds, ([entry, args]) => runCli(entry, args, tmpDir));
+      for (const res of results) {
+        expect(res.status).toBe(0);
+      }
+    },
+    TEST_TIMEOUT
+  );
 
-    const fnetRun = runCli(FNET_ENTRY, ['run', 'hello', '--x', '123', '--unknown-flag'], fnetDir);
-    expect(fnetRun.status).toBe(0);
-    expect(fnetRun.stdout).toContain('HI_FROM_FNET_RUN');
+  test(
+    'passthrough commands and run <group> preserve unknown options and positional args',
+    async () => {
+      const checks = [
+        // fnode/fnet/frun run <group> with extra unknown flags
+        [FNODE_ENTRY, ['run', 'hello', '--x', '123', '--unknown-flag'], fnodeDir, 0, 'stdout', 'HI_FROM_FNODE_RUN'],
+        [FNET_ENTRY, ['run', 'hello', '--x', '123', '--unknown-flag'], fnetDir, 0, 'stdout', 'HI_FROM_FNET_RUN'],
+        [FRUN_ENTRY, ['hello', '--x', '123', '--unknown-flag'], fnodeDir, 0, 'stdout', 'HI_FROM_FNODE_RUN'],
+        // run without required <group> fails cleanly
+        [FNODE_ENTRY, ['run'], fnodeDir, 1, 'stderr', /Not enough non-option arguments/],
+        // cli passthrough with `-- --foo bar` and subcommand + unknown flag
+        [FNODE_ENTRY, ['cli', '--', '--foo', 'bar'], fnodeDir, 0, 'stdout', 'CLI_ARGS:'],
+        [FNODE_ENTRY, ['cli', 'subcmd', '--foo', 'bar'], fnodeDir, 0, 'stdout', 'CLI_ARGS:'],
+        [FNET_ENTRY, ['cli', '--', '--foo', 'bar'], fnetDir, 0, 'stdout', 'CLI_ARGS:'],
+        // runtime & with passthroughs
+        [FNODE_ENTRY, ['bun', '--version'], fnodeDir, 0, 'stdout', /^\d+\.\d+/],
+        [FNET_ENTRY, ['bun', '--version'], fnetDir, 0, 'stdout', /^\d+\.\d+/],
+        [FNODE_ENTRY, ['with', 'dev', 'bun', '--version'], fnodeDir, 0, 'stdout', /^\d+\.\d+/],
+      ];
 
-    const frunOk = runCli(FRUN_ENTRY, ['hello', '--x', '123', '--unknown-flag'], fnodeDir);
-    expect(frunOk.status).toBe(0);
-    expect(frunOk.stdout).toContain('HI_FROM_FNODE_RUN');
-
-    // run without required <group> fails cleanly
-    const fnodeRunMissing = runCli(FNODE_ENTRY, ['run'], fnodeDir);
-    expect(fnodeRunMissing.status).toBe(1);
-    expect(fnodeRunMissing.stderr).toMatch(/Not enough non-option arguments/);
-
-    // cli passthrough with `-- --foo bar` and subcommand + unknown flag
-    const fnodeCliDash = runCli(FNODE_ENTRY, ['cli', '--', '--foo', 'bar'], fnodeDir);
-    expect(fnodeCliDash.status).toBe(0);
-    expect(fnodeCliDash.stdout).toContain('CLI_ARGS:');
-
-    const fnodeCliSub = runCli(FNODE_ENTRY, ['cli', 'subcmd', '--foo', 'bar'], fnodeDir);
-    expect(fnodeCliSub.status).toBe(0);
-    expect(fnodeCliSub.stdout).toContain('CLI_ARGS:');
-
-    const fnetCliDash = runCli(FNET_ENTRY, ['cli', '--', '--foo', 'bar'], fnetDir);
-    expect(fnetCliDash.status).toBe(0);
-    expect(fnetCliDash.stdout).toContain('CLI_ARGS:');
-
-    // runtime & with passthroughs
-    const fnodeBun = runCli(FNODE_ENTRY, ['bun', '--version'], fnodeDir);
-    expect(fnodeBun.status).toBe(0);
-    expect(fnodeBun.stdout.trim()).toMatch(/^\d+\.\d+/);
-
-    const fnetBun = runCli(FNET_ENTRY, ['bun', '--version'], fnetDir);
-    expect(fnetBun.status).toBe(0);
-    expect(fnetBun.stdout.trim()).toMatch(/^\d+\.\d+/);
-
-    const fnodeWith = runCli(FNODE_ENTRY, ['with', 'dev', 'bun', '--version'], fnodeDir);
-    expect(fnodeWith.status).toBe(0);
-    expect(fnodeWith.stdout.trim()).toMatch(/^\d+\.\d+/);
-  });
+      const results = await runPool(checks, ([entry, args, cwd]) => runCli(entry, args, cwd));
+      for (let i = 0; i < checks.length; i++) {
+        const [, , , expectedStatus, stream, expected] = checks[i];
+        expect(results[i].status).toBe(expectedStatus);
+        if (expected instanceof RegExp) {
+          expect(results[i][stream].trim()).toMatch(expected);
+        } else {
+          expect(results[i][stream]).toContain(expected);
+        }
+      }
+    },
+    TEST_TIMEOUT
+  );
 });
