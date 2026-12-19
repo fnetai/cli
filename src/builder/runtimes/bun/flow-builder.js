@@ -50,6 +50,9 @@ import {
 } from './js-frontend-hooks.js';
 import { lowerTreeToBun } from './lower-ir.js';
 
+// Whether a flow definition enables back-navigation (`features.back === true`).
+const backEnabledOf = (definition) => definition?.features?.back === true;
+
 // Whether a file still holds that empty function. Earlier releases named its argument `args`,
 // and a file they wrote is the same thing.
 const isEmptyFunction = (content) => /^export default async \((input|args)\)=>\{\s*\}$/.test(content.trim());
@@ -619,7 +622,7 @@ class Builder {
 
   async createTypeWorkflow({ node }) {
     const templatePath = path.resolve(this.#context.templateDir, `src/default/workflow.js.njk`);
-    const backEnabled = node.definition?.features?.back === true;
+    const backEnabled = backEnabledOf(node.definition);
     const flowTemplateRender = await renderPartialFile(
       templatePath,
       this.#njEnv,
@@ -673,7 +676,7 @@ class Builder {
 
   async createBlockFromTemplate({ node }) {
     const template = this.getBlockTemplate({ node });
-    const backEnabled = node.workflow?.definition?.features?.back === true;
+    const backEnabled = backEnabledOf(node.workflow?.definition);
     node.context.render = await renderTemplate(
       template,
       { ...node, backEnabled },
