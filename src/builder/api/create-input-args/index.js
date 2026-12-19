@@ -74,6 +74,7 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   const templateContext = {
     imports,
     atom: atom,
+    isBun,
     enableJsonFlag,
     flowNonBooleanParams: flowParamsInfo.nonBooleanNames,
   };

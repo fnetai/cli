@@ -166,7 +166,6 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **Recursion depth cap** | Capped at 50,000 frames → clean `RangeError` (`Maximum call stack size exceeded`) | Bounded by JS call stack |
 | **Missing values inside `e::`** | Absent `v::` / `for::` and missing error fields (`error["code"]`) evaluate to `Value::Null` (YAML `{ k: v::missing }` still omits `"k"`) | `undefined` (omitted by `JSON.stringify`) |
 | **`from:` without `import:`** | Refused at build time with a hint to use `import:` | Ignores `call: <fn>` and calls `default` / returns `null` |
-| **`$params` CLI-internal flags (`#321`)** | Excludes `--stdout-format` and `--cli-mode` from `$params` | Includes `stdout-format` / `stdoutFormat` in `$params` |
 | **Default stdout (without `--stdout-format json`)** | Top-level `null` prints nothing; other non-strings print as 2-space pretty JSON | Top-level `null` prints `null`; other non-strings print via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
 
 ## Related
