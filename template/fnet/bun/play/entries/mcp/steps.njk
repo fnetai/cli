@@ -1,0 +1,214 @@
+{# MCP protocol-era loop, step assertions, and stray-stdout check; included by entries/mcp/index.njk unconditionally. #}
+
+  const textOf = (result) => (result?.content || []).filter((part) => part.type === 'text').map((part) => part.text).join('');
+  const valueOf = (text) => { try { return JSON.parse(text); } catch { return text; } };
+
+  let failed = 0;
+  let unplayed = false;
+  for (const era of eras) {
+    if (eras.length > 1) console.log(`── protocol ${era} ──`);
+    const report = (ok, line, detail) => {
+      console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
+      if (!ok) {
+        failed += 1;
+        console.log(`        ${detail}`);
+      }
+    };
+
+    const session = await (transport === 'http' ? httpSession(era) : (era === MODERN ? modernSession(era) : legacySession(era)));
+    if (session.error) {
+      console.error(`The MCP server did not answer a ${era} client: ${session.error}`);
+      session.close();
+      unplayed = true;
+      continue;
+    }
+    const toolOf = async (name) => {
+      const { tools, error } = await session.list();
+      if (error) return { error: `tools/list failed: ${error}` };
+      const tool = tools.find((one) => one.name === name);
+      return tool ? { tool } : { error: `the server lists no tool named ${name}; it lists: ${tools.map((one) => one.name).join(', ') || 'none'}` };
+    };
+
+    // The last call: what it gave, read as JSON when its text is JSON.
+    let last = null;
+    for (const step of play.steps) {
+      if (step === null || typeof step !== 'object') {
+        report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "tools: [quote]"');
+      } else if ('tools' in step) {
+        const { tools, error } = await session.list();
+        const names = tools ? tools.map((one) => one.name) : null;
+        report(!error && isDeepStrictEqual(names, step.tools), `tools: ${JSON.stringify(step.tools)}`,
+          error ? `tools/list failed: ${error}` : `the server lists: ${JSON.stringify(names)}`);
+      } else if ('description' in step) {
+        const { tool, error } = await toolOf(step.of);
+        report(!error && tool.description === step.description, `description of ${step.of}: ${JSON.stringify(step.description)}`,
+          error || `the tool says: ${JSON.stringify(tool.description)}`);
+      } else if (['input', 'output', 'title', 'annotations'].some((key) => key in step)) {
+        // What tools/list says of a tool, under the name MCP gives it.
+        const key = ['input', 'output', 'title', 'annotations'].find((one) => one in step);
+        const field = { input: 'inputSchema', output: 'outputSchema', title: 'title', annotations: 'annotations' }[key];
+        const { tool, error } = await toolOf(step.of);
+        report(!error && isDeepStrictEqual(tool[field], step[key]), `${key} of ${step.of}: ${JSON.stringify(step[key])}`,
+          error || `it says: ${JSON.stringify(tool[field]) ?? 'nothing'}`);
+      } else if ('resources' in step || 'templates' in step) {
+        // What resources/list (the URIs) or resources/templates/list (the URI templates) says.
+        const key = 'resources' in step ? 'resources' : 'templates';
+        const answer = await session.request(key === 'resources' ? 'resources/list' : 'resources/templates/list', {});
+        const got = answer.error ? null : (key === 'resources' ? (answer.result.resources || []).map((one) => one.uri) : (answer.result.resourceTemplates || []).map((one) => one.uriTemplate));
+        report(!answer.error && isDeepStrictEqual(got, step[key]), `${key}: ${JSON.stringify(step[key])}`,
+          answer.error ? `the server refused it: ${answer.error.message}` : `the server lists: ${JSON.stringify(got)}`);
+      } else if ('prompts' in step) {
+        // The names prompts/list gives, in order.
+        const answer = await session.request('prompts/list', {});
+        const got = answer.error ? null : (answer.result.prompts || []).map((one) => one.name);
+        report(!answer.error && isDeepStrictEqual(got, step.prompts), `prompts: ${JSON.stringify(step.prompts)}`,
+          answer.error ? `the server refused it: ${answer.error.message}` : `the server lists: ${JSON.stringify(got)}`);
+      } else if ('arguments' in step) {
+        // The arguments of a prompt (of:), as prompts/list gives them: { name, required, description }.
+        const answer = await session.request('prompts/list', {});
+        const prompt = answer.error ? null : (answer.result.prompts || []).find((one) => one.name === step.of);
+        const got = prompt ? (prompt.arguments || []).map((one) => Object.fromEntries(Object.entries({ name: one.name, required: one.required === true, description: one.description }).filter(([, value]) => value !== undefined))) : null;
+        report(!!prompt && isDeepStrictEqual(got, step.arguments), `arguments of ${step.of}: ${JSON.stringify(step.arguments)}`,
+          answer.error ? `the server refused it: ${answer.error.message}` : (prompt ? `it says: ${JSON.stringify(got)}` : `the server lists no prompt named ${step.of}`));
+      } else if ('get' in step) {
+        // A get of a prompt, with: its arguments; messages looks at it.
+        answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
+        answering.asked = [];
+        const answer = await session.request('prompts/get', { name: step.get, arguments: step.with || {} });
+        last = { got: step.get, ...answer };
+        console.log(`ok      get: ${step.get}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}`);
+      } else if ('messages' in step) {
+        // The messages of the prompt got last, as { role, text } (other content as it is).
+        const got = last?.got && !last.error ? (last.result?.messages || []).map((one) => (one.content?.type === 'text' ? { role: one.role, text: one.content.text } : { role: one.role, content: one.content })) : undefined;
+        report(isDeepStrictEqual(got, step.messages), `messages: ${JSON.stringify(step.messages)}`,
+          !last?.got ? 'no prompt was got' : (last.error ? `the get was refused: ${last.error.message}` : `the prompt gave: ${JSON.stringify(got)}`));
+      } else if ('subscribe' in step) {
+        // A subscription to a resource: what changes it is told by updated (and listChanged).
+        const answer = await session.subscribe(step.subscribe);
+        answering.updated = [];
+        answering.listChanged = 0;
+        report(!answer.error, `subscribe: ${step.subscribe}`, `the server refused it: ${answer.error?.message}`);
+      } else if ('write' in step) {
+        // A file written (a resource that watches it is told): the path from where the program runs.
+        const { file, text } = step.write || {};
+        if (typeof file !== 'string' || !file) { report(false, `write: ${JSON.stringify(step.write)}`, 'write needs a file'); continue; }
+        try {
+          mkdirSync(dirname(resolve(String(file))), { recursive: true });
+          writeFileSync(resolve(String(file)), String(text ?? ''));
+          console.log(`ok      write: ${file}`);
+        } catch (error) { report(false, `write: ${file}`, error.message); }
+      } else if ('updated' in step) {
+        // The resources the server said changed since the last call or subscription, each once, in
+        // any order (they may come over more than one stream, more than once, and take a moment).
+        const want = [...new Set(Array.isArray(step.updated) ? step.updated : [step.updated])].sort();
+        const heard = () => [...new Set(answering.updated)].sort();
+        await until(() => want.every((uri) => heard().includes(uri)), Number(step.within) > 0 ? Number(step.within) : 3000);
+        report(isDeepStrictEqual(heard(), want), `updated: ${JSON.stringify(want)}`, `the server said: ${JSON.stringify(heard())}`);
+      } else if ('listChanged' in step) {
+        const want = step.listChanged !== false;
+        if (want) await until(() => answering.listChanged > 0, 3000);
+        report((answering.listChanged > 0) === want, `listChanged: ${want}`, `the server said the list changed ${answering.listChanged} time(s)`);
+      } else if ('complete' in step) {
+        // A completion: of an argument of a prompt ({ prompt, argument, value }) or of a variable
+        // of a resource template ({ resource, argument, value }); values looks at it.
+        const asked = step.complete || {};
+        const ref = asked.prompt !== undefined ? { type: 'ref/prompt', name: asked.prompt } : { type: 'ref/resource', uri: asked.resource };
+        const answer = await session.request('completion/complete', { ref, argument: { name: asked.argument, value: String(asked.value ?? '') }, ...(asked.arguments ? { context: { arguments: asked.arguments } } : {}) });
+        last = { completed: true, ...answer };
+        console.log(`ok      complete: ${JSON.stringify(asked)}`);
+      } else if ('values' in step) {
+        const got = last?.completed && !last.error ? last.result?.completion?.values : undefined;
+        report(isDeepStrictEqual(got, step.values), `values: ${JSON.stringify(step.values)}`,
+          !last?.completed ? 'nothing was completed' : (last.error ? `the completion was refused: ${last.error.message}` : `the server gave: ${JSON.stringify(got)}`));
+      } else if ('read' in step) {
+        // A read of a resource: returns, mimeType or missing look at it.
+        answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
+        answering.asked = [];
+        const answer = await session.request('resources/read', { uri: step.read });
+        last = { read: step.read, ...answer };
+        console.log(`ok      read: ${step.read}`);
+      } else if ('mimeType' in step) {
+        const content = last?.read ? last.result?.contents?.[0] : undefined;
+        report(!!content && content.mimeType === step.mimeType, `mimeType: ${step.mimeType}`,
+          !last?.read ? 'no resource was read' : (last.error ? `the read was refused: ${last.error.message}` : `the content is ${content?.mimeType ?? 'without one'}`));
+      } else if ('missing' in step) {
+        // A URI that matches no resource: the server says the resource is not found.
+        const missing = !!last?.read && !!last.error && /not found/i.test(last.error.message || '');
+        report(missing === (step.missing !== false), `missing: ${step.missing !== false}`,
+          !last?.read ? 'no resource was read' : (last.error ? `the read was refused: ${last.error.message}` : 'the resource was read'));
+      } else if ('call' in step) {
+        answering.answers = Array.isArray(step.answers) ? [...step.answers] : (step.answers !== undefined ? [step.answers] : []);
+        answering.asked = [];
+        answering.reported = [];
+        answering.updated = [];
+        answering.listChanged = 0;
+        const cancelAfter = Number(step.cancel_after) >= 0 && step.cancel_after !== undefined ? Number(step.cancel_after) : undefined;
+        const answer = await session.call(step.call, step.with || {}, Number(step.timeout) > 0 ? Number(step.timeout) : listTimeout, cancelAfter);
+        last = answer;
+        const line = `call: ${step.call}${step.with ? ` with ${JSON.stringify(step.with)}` : ''}${cancelAfter !== undefined ? `, cancelled after ${cancelAfter} ms` : ''}`;
+        if (cancelAfter !== undefined) report(answer.cancelled === true, line, answer.error ? `the server refused it: ${answer.error.message}` : 'the call ended before it was cancelled');
+        else report(!answer.error, line, `the server refused it: ${answer.error?.message}`);
+      } else if (isValueStep(step) && last?.read) {
+        // The content of the resource read last: a text, read as JSON when it is JSON.
+        const content = last.result?.contents?.[0];
+        const value = content ? (content.text !== undefined ? valueOf(content.text) : content.blob) : undefined;
+        report(!last.error && valueHolds(step, value), valueLine(step),
+          last.error ? `the read was refused: ${last.error.message}` : `the resource gave: ${JSON.stringify(value)}`);
+      } else if (isValueStep(step)) {
+        const result = last?.result;
+        const value = result && !result.isError ? valueOf(textOf(result)) : undefined;
+        report(!!result && !result.isError && valueHolds(step, value), valueLine(step),
+          !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the call gave: ${JSON.stringify(value)}`)));
+      } else if ('structured' in step) {
+        const result = last?.result;
+        report(!!result && !result.isError && isDeepStrictEqual(result.structuredContent, step.structured), `structured: ${JSON.stringify(step.structured)}`,
+          !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the call failed: ${textOf(result)}` : `the structured content: ${JSON.stringify(result.structuredContent) ?? 'none'}`)));
+      } else if ('reported' in step) {
+        // The steps the tool reported as progress during the last call, in order.
+        const want = Array.isArray(step.reported) ? step.reported : [step.reported];
+        report(isDeepStrictEqual(answering.reported, want), `reported: ${JSON.stringify(want)}`, `the tool reported: ${JSON.stringify(answering.reported)}`);
+      } else if ('pause' in step) {
+        // Time for the server: to show that it starts no step after a cancel.
+        await sleep(Number(step.pause) || 0);
+        console.log(`ok      pause: ${Number(step.pause) || 0} ms`);
+      } else if ('asked' in step) {
+        // What the tool asked during the last call, in order.
+        const want = Array.isArray(step.asked) ? step.asked : [step.asked];
+        report(isDeepStrictEqual(answering.asked, want), `asked: ${JSON.stringify(want)}`, `the tool asked: ${JSON.stringify(answering.asked)}`);
+      } else if ('refuses' in step) {
+        // An HTTP endpoint refuses a request from a host or a page it does not serve.
+        const said = step.refuses && typeof step.refuses === 'object' ? step.refuses : {};
+        if (transport !== 'http') {
+          report(false, `refuses: ${JSON.stringify(said)}`, 'refuses is a step of transport: http');
+        } else {
+          const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(said.origin ? { origin: said.origin } : {}), ...(said.host ? { host: said.host } : {}) };
+          const status = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) }).then((response) => response.status, (error) => error.message);
+          report(status === 403, `refuses: ${JSON.stringify(said)}`, `the endpoint answered ${status}`);
+        }
+      } else if ('fails' in step) {
+        const result = last?.result;
+        report(!!result && result.isError === true && textOf(result) === step.fails, `fails: ${JSON.stringify(step.fails)}`,
+          !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `it said: ${JSON.stringify(textOf(result))}` : `the call did not fail; it gave: ${textOf(result)}`)));
+      } else if ('error' in step) {
+        // What the failure of the last call says of itself besides its message: the name of the
+        // error, its code, its status (the _meta of the result). null: nothing.
+        const result = last?.result;
+        const facts = result?._meta?.['ai.flownet/error'] ?? null;
+        report(!!result && result.isError === true && isDeepStrictEqual(facts, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
+          !last ? 'no tool was called' : (last.error ? `the call was refused: ${last.error.message}` : (result.isError ? `the failure says of itself: ${JSON.stringify(facts)}` : `the call did not fail; it gave: ${textOf(result)}`)));
+      } else {
+        report(false, JSON.stringify(step), 'not a play step of entry: mcp: tools, description, title, input, output, annotations, call, asked, reported, pause, returns, includes, structured, fails, error, refuses, resources, templates, read, mimeType, missing, prompts, arguments, get, messages, complete, values, subscribe, updated, listChanged or write');
+      }
+    }
+
+    // Standard output of a stdio server carries only MCP messages; a client cannot read
+    // anything else. (The 2025 client sees every line; the SDK's client skips such lines.)
+    if (session.stray) {
+      report(session.stray.length === 0, 'standard output: MCP messages only',
+        `the server wrote ${session.stray.length} line(s) that are not MCP messages, which a client cannot read; the first: ${JSON.stringify(session.stray[0])}`);
+    }
+    await session.close();
+  }
+
+  console.log(failed ? `${failed} step(s) differ` : (unplayed ? 'Not every protocol could be played' : 'All steps as written'));
+  process.exit(unplayed ? 2 : (failed ? 1 : 0));

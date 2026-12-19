@@ -1,0 +1,152 @@
+{# MCP client session factories (legacy stdio, modern SDK stdio, Streamable HTTP); included by entries/mcp/index.njk unconditionally. #}
+
+  // A 2025 client of its own, one JSON-RPC message per line each way. It sees every line the
+  // server writes on standard output, so it can say when one is not an MCP message.
+  const legacySession = async (version) => {
+    const mcp = spawn(process.execPath, [PROGRAM, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    process.on('exit', () => { try { mcp.kill(); } catch {} });
+    const waiting = new Map();
+    const stray = [];
+    let buffer = '';
+    let lastId = 0;
+    let ended = null;
+    mcp.stdout.setEncoding('utf8');
+    mcp.stdout.on('data', (chunk) => {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end).trim();
+        buffer = buffer.slice(end + 1);
+        if (!line) continue;
+        let message;
+        try { message = JSON.parse(line); } catch { stray.push(line); continue; }
+        // The progress of a call: the steps the tool reports (heard also after a cancel, so that
+        // a list can see that no step started after it).
+        if (message.method === 'notifications/progress') { answering.reported.push(message.params?.message); continue; }
+        // What the server tells of resources (a subscription).
+        if (message.method === 'notifications/resources/updated') { answering.updated.push(message.params?.uri); continue; }
+        if (message.method === 'notifications/resources/list_changed') { answering.listChanged += 1; continue; }
+        // A request of the server: a question of a tool (elicitation/create).
+        if (message.method && message.id !== undefined) {
+          const result = message.method === 'elicitation/create' ? answerQuestion(message.params) : undefined;
+          mcp.stdin.write(JSON.stringify(result ? { jsonrpc: '2.0', id: message.id, result } : { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `The player does not answer ${message.method}` } }) + '\n');
+          continue;
+        }
+        const done = waiting.get(message.id);
+        if (done) { waiting.delete(message.id); done(message); }
+      }
+    });
+    mcp.on('exit', (code) => {
+      ended = `the server ended (exit code ${code})`;
+      for (const done of waiting.values()) done({ error: { message: ended } });
+      waiting.clear();
+    });
+    const ask = (method, params, seconds = listTimeout, cancelAfter) => new Promise((done) => {
+      if (ended) return done({ error: { message: ended } });
+      const id = ++lastId;
+      const timer = setTimeout(() => { waiting.delete(id); done({ error: { message: `no answer to ${method} in ${seconds} seconds` } }); }, seconds * 1000);
+      waiting.set(id, (message) => { clearTimeout(timer); done(message); });
+      mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: method === 'tools/call' ? { ...params, _meta: { progressToken: `call-${id}` } } : params }) + '\n');
+      // A cancel, as a client sends it: the server answers it no more.
+      if (cancelAfter !== undefined) {
+        setTimeout(() => {
+          if (!waiting.has(id)) return;
+          waiting.delete(id);
+          clearTimeout(timer);
+          mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'cancelled by the play list' } }) + '\n');
+          done({ cancelled: true });
+        }, cancelAfter);
+      }
+    });
+    const hello = await ask('initialize', { protocolVersion: version, capabilities: { elicitation: { form: {} } }, clientInfo: { name: 'fnet-play', version: '1' } });
+    if (hello.error) return { error: hello.error.message, close: () => mcp.kill() };
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    return {
+      list: async () => { const answer = await ask('tools/list', {}); return answer.error ? { error: answer.error.message } : { tools: answer.result.tools || [] }; },
+      call: (name, args, seconds, cancelAfter) => ask('tools/call', { name, arguments: args }, seconds, cancelAfter),
+      request: (method, params) => ask(method, params),
+      subscribe: async (uri) => { const answer = await ask('resources/subscribe', { uri }); return answer.error ? { error: answer.error } : { result: {} }; },
+      stray,
+      close: () => mcp.kill(),
+    };
+  };
+
+  // A 2026-07-28 client: the SDK's own, pinned to the revision, so a server that does not
+  // offer it fails here instead of falling back.
+  const modernSession = async (version) => {
+    let client;
+    try {
+      const { Client } = await import('@modelcontextprotocol/client');
+      const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
+      client = new Client({ name: 'fnet-play', version: '1' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: version } } });
+      client.setRequestHandler('elicitation/create', async (request) => answerQuestion(request.params));
+      // env: the server gets this process's environment, as the 2025 session's spawn gives it;
+      // without it the SDK passes only a few variables (HOME, PATH, ...) and drops the rest.
+      const transport = new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], env: process.env, stderr: 'inherit' });
+      await client.connect(transport);
+      hearProgress(transport);
+      hearResources(client);
+    } catch (error) {
+      return { error: error.message, close: () => client?.close().catch(() => {}) };
+    }
+    return {
+      list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
+      // The other requests a list plays (resources), through the SDK's own client.
+      request: async (method, params) => {
+        const send = { 'resources/list': () => client.listResources(params), 'resources/templates/list': () => client.listResourceTemplates(params), 'resources/read': () => client.readResource(params), 'prompts/list': () => client.listPrompts(params), 'prompts/get': () => client.getPrompt(params), 'completion/complete': () => client.complete(params) }[method];
+        try { return { result: await send() }; } catch (error) { return { error: { code: error.code, message: error.message } }; }
+      },
+      call: async (name, args, seconds, cancelAfter) => {
+        const stop = new AbortController();
+        let cancelled = false;
+        const timer = cancelAfter === undefined ? null : setTimeout(() => { cancelled = true; stop.abort(new Error('cancelled by the play list')); }, cancelAfter);
+        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000, signal: stop.signal, onprogress: () => {} }) }; }
+        catch (error) { return cancelled ? { cancelled: true } : { error: { message: error.message } }; }
+        finally { if (timer) clearTimeout(timer); }
+      },
+      subscribe: subscribeWith(client, true),
+      stray: null,
+      close: () => client.close().catch(() => {}),
+    };
+  };
+
+  // An HTTP server, and the SDK's client at its endpoint: as a 2025 client (no negotiation) or
+  // pinned to 2026-07-28.
+  const httpSession = async (version) => {
+    const server = spawn(process.execPath, [PROGRAM, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'] });
+    process.on('exit', () => { try { server.kill(); } catch {} });
+    const stop = async () => { server.kill(); await new Promise((done) => (server.exitCode !== null ? done() : server.once('exit', done))); };
+    const up = await until(() => fetch(endpoint, { method: 'GET' }).then(() => true, () => false), 10000);
+    if (!up) return { error: `the server did not answer at ${endpoint}`, close: stop };
+    let client;
+    try {
+      const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
+      client = new Client({ name: 'fnet-play', version: '1' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: version === MODERN ? { pin: version } : 'legacy' } });
+      client.setRequestHandler('elicitation/create', async (request) => answerQuestion(request.params));
+      const transport = new StreamableHTTPClientTransport(new URL(endpoint));
+      await client.connect(transport);
+      hearProgress(transport);
+      hearResources(client);
+    } catch (error) {
+      return { error: error.message, close: stop };
+    }
+    return {
+      list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
+      // The other requests a list plays (resources), through the SDK's own client.
+      request: async (method, params) => {
+        const send = { 'resources/list': () => client.listResources(params), 'resources/templates/list': () => client.listResourceTemplates(params), 'resources/read': () => client.readResource(params), 'prompts/list': () => client.listPrompts(params), 'prompts/get': () => client.getPrompt(params), 'completion/complete': () => client.complete(params) }[method];
+        try { return { result: await send() }; } catch (error) { return { error: { code: error.code, message: error.message } }; }
+      },
+      call: async (name, args, seconds, cancelAfter) => {
+        const stop = new AbortController();
+        let cancelled = false;
+        const timer = cancelAfter === undefined ? null : setTimeout(() => { cancelled = true; stop.abort(new Error('cancelled by the play list')); }, cancelAfter);
+        try { return { result: await client.callTool({ name, arguments: args }, { timeout: seconds * 1000, signal: stop.signal, onprogress: () => {} }) }; }
+        catch (error) { return cancelled ? { cancelled: true } : { error: { message: error.message } }; }
+        finally { if (timer) clearTimeout(timer); }
+      },
+      subscribe: subscribeWith(client, version === MODERN),
+      stray: null,
+      close: async () => { await client.close().catch(() => {}); await stop(); },
+    };
+  };
