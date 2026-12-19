@@ -95,7 +95,7 @@ owns one job and the builder computes decisions before rendering.
 Every template restructure PR runs:
 
 1. **Architect review:** `flownet-template-architect` review before and after any PR that adds or restructures templates (and whenever a template grows past a few hundred lines).
-2. **Include & git hygiene guard:** `test/template-includes-guard.test.js` (included in `bun run test:fast`) walks every relative `{% include %}` under `template/**` and asserts the target exists, is git-tracked and is not git-ignored.
+2. **Include, git hygiene & tag-free guard:** `test/template-includes-guard.test.js` (included in `bun run test:fast`) walks every relative `{% include %}` under `template/**` and asserts the target exists, is git-tracked and is not git-ignored, and verifies that registered tag-free static partials contain no Nunjucks tag openers (`{{`, `{%`, `{#`) after their header comment (and that newly added tag-free partials are registered).
 3. **Strict 0-byte compare scripts:**
    - `.github/scripts/compare-generated-rust.sh --strict` (all 16 `fnode-reference` Rust tags)
    - `.github/scripts/compare-generated-rust-flows.sh --strict` (all `fnet-reference` Rust flows + BPMN)
