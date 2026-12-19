@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { buildCliView, buildPlayView } from '../src/builder/common/cli-views.js';
+import createCli from '../src/builder/api/create-cli/index.js';
+import initFeaturesRust from '../src/builder/runtimes/rust/api/init-features.js';
+import { createPartialEnv, renderPartialFile } from '../src/builder/common/render-template.js';
+
+const REPO_ROOT = path.resolve(import.meta.dir, '..');
 
 describe('cli-views (#386)', () => {
   test('buildCliView resolves MCP and HTTP defaults without mutating atom', () => {
@@ -108,6 +116,30 @@ describe('cli-views (#386)', () => {
         port: null,
         host: null,
       },
+    });
+
+    // receiveAsk + MCP SDK v1 (without A2A) keeps elicitAsk false
+    expect(
+      buildCliView({
+        doc: {
+          name: 'sdk1-ask',
+          features: {
+            receive_ask_enabled: true,
+            cli: {
+              mcp: { enabled: true, sdk: 1 },
+              a2a: { enabled: false },
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      mcpBasePath: 'mcp',
+      httpPath: '/sdk1-ask',
+      receiveAsk: true,
+      cliExtend: false,
+      mcpSdk2: false,
+      elicitAsk: false,
+      serves: null,
     });
   });
 
@@ -229,5 +261,189 @@ describe('cli-views (#386)', () => {
       },
     };
     expect(buildPlayView(mcpNoSdk).mcpSdk).toBe(0);
+  });
+
+  test('Bun–Rust twin parity for http.path and mcp.path with and without leading slashes (#402)', async () => {
+    const httpCases = [
+      { input: 'lead', expected: '/lead' },
+      { input: '/lead', expected: '/lead' },
+      { input: '///lead', expected: '/lead' },
+      { input: 'api/v1/lead', expected: '/api/v1/lead' },
+      { input: '/api/v1/lead', expected: '/api/v1/lead' },
+      { input: '/', expected: '/' },
+      { input: '', expected: '/demo' },
+      { input: undefined, expected: '/demo' },
+    ];
+
+    const mcpCases = [
+      { input: 'rpc', expected: '/rpc' },
+      { input: '/rpc', expected: '/rpc' },
+      { input: '///rpc', expected: '/rpc' },
+      { input: 'v1/mcp', expected: '/v1/mcp' },
+      { input: '/v1/mcp', expected: '/v1/mcp' },
+      { input: '/', expected: '/mcp' },
+      { input: '///', expected: '/mcp' },
+      { input: '', expected: '/mcp' },
+      { input: undefined, expected: '/mcp' },
+    ];
+
+    const rustTemplateRoot = path.join(REPO_ROOT, 'template', 'fnode', 'rust');
+    const rustEnv = createPartialEnv(rustTemplateRoot);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-views-402-twin-'));
+    try {
+      for (const { input, expected } of httpCases) {
+        // Rust side: initFeaturesRust + rendered constants.rs
+        const rustAtom = {
+          id: 'demo',
+          type: 'node',
+          coreFilePath: path.join(tmpDir, 'missing.rs'),
+          doc: {
+            name: 'demo',
+            features: {
+              runtime: { type: 'rust' },
+              cli: { enabled: true, http: { enabled: true, ...(input !== undefined ? { path: input } : {}) } },
+            },
+          },
+        };
+        await initFeaturesRust({ atom: rustAtom, context: { dev: false }, setProgress: () => {} });
+        const rustConst = await renderPartialFile(
+          path.join(rustTemplateRoot, 'src', 'bin', 'cli', 'modes', 'http', 'constants.rs.njk'),
+          rustEnv,
+          { rust: rustAtom.doc.features.rust },
+        );
+        const rustMatch = rustConst.match(/const HTTP_PATH: &str = ("(?:[^"\\]|\\.)*");/);
+        expect(rustMatch).not.toBeNull();
+        const rustRoute = JSON.parse(rustMatch[1]);
+        expect(rustRoute).toBe(expected);
+
+        // Bun side (both fnode and fnet): buildCliView + buildPlayView + rendered src/cli/index.js
+        for (const kind of ['fnode', 'fnet']) {
+          const outDir = path.join(tmpDir, `http-${kind}-${String(input).replace(/[^a-z0-9]/gi, '_')}`);
+          fs.mkdirSync(outDir, { recursive: true });
+          const bunAtom = {
+            id: 'demo',
+            type: kind === 'fnet' ? 'workflow' : 'node',
+            doc: {
+              name: 'demo',
+              version: '1.0.0',
+              features: {
+                runtime: { type: 'bun' },
+                cli_default_entry_file: 'index.js',
+                main_default_entry_file: 'index.js',
+                cli: {
+                  enabled: true,
+                  http: { enabled: true, ...(input !== undefined ? { path: input } : {}) },
+                  mcp: {},
+                  webhook: {},
+                  websocket: {},
+                  pipeline: {},
+                  call: {},
+                  a2a: {},
+                },
+              },
+            },
+          };
+          expect(buildCliView(bunAtom).httpPath).toBe(rustRoute);
+          expect(buildPlayView(bunAtom).httpPath).toBe(rustRoute);
+          await createCli({
+            atom: bunAtom,
+            setProgress: () => {},
+            context: {
+              projectDir: outDir,
+              templateDir: path.join(REPO_ROOT, 'template', kind, 'bun'),
+              atom: bunAtom,
+            },
+            packageDependencies: [],
+          });
+          const bunSrc = fs.readFileSync(path.join(outDir, 'src', 'cli', 'index.js'), 'utf8');
+          const bunMatch = bunSrc.match(/const path = '((?:[^'\\]|\\.)*)';/);
+          expect(bunMatch).not.toBeNull();
+          expect(bunMatch[1]).toBe(rustRoute);
+        }
+      }
+
+      for (const { input, expected } of mcpCases) {
+        // Rust side: initFeaturesRust + rendered constants.rs
+        const rustAtom = {
+          id: 'demo',
+          type: 'node',
+          coreFilePath: path.join(tmpDir, 'missing.rs'),
+          doc: {
+            name: 'demo',
+            features: {
+              runtime: { type: 'rust' },
+              cli: { enabled: true, mcp: { enabled: true, ...(input !== undefined ? { path: input } : {}) } },
+            },
+          },
+        };
+        await initFeaturesRust({ atom: rustAtom, context: { dev: false }, setProgress: () => {} });
+        const rustConst = await renderPartialFile(
+          path.join(rustTemplateRoot, 'src', 'bin', 'cli', 'modes', 'mcp', 'transport-http', 'constants.rs.njk'),
+          rustEnv,
+          { rust: rustAtom.doc.features.rust },
+        );
+        const rustMatch = rustConst.match(/const MCP_HTTP_PATH: &str = ("(?:[^"\\]|\\.)*");/);
+        expect(rustMatch).not.toBeNull();
+        const rustRoute = JSON.parse(rustMatch[1]);
+        expect(rustRoute).toBe(expected);
+
+        // Bun side (both fnode and fnet, both MCP SDK v1 and v2): buildCliView + buildPlayView + rendered src/cli/index.js
+        for (const kind of ['fnode', 'fnet']) {
+          for (const sdk of [1, 2]) {
+            const outDir = path.join(tmpDir, `mcp-${kind}-v${sdk}-${String(input).replace(/[^a-z0-9]/gi, '_')}`);
+            fs.mkdirSync(outDir, { recursive: true });
+            const bunAtom = {
+              id: 'demo',
+              type: kind === 'fnet' ? 'workflow' : 'node',
+              doc: {
+                name: 'demo',
+                version: '1.0.0',
+                features: {
+                  runtime: { type: 'bun' },
+                  cli_default_entry_file: 'index.js',
+                  main_default_entry_file: 'index.js',
+                  offered_entries: [],
+                  mcp_tools: [],
+                  mcp_resources: [],
+                  mcp_prompts: [],
+                  cli: {
+                    enabled: true,
+                    mcp: { enabled: true, sdk, http: true, ...(input !== undefined ? { path: input } : {}) },
+                    http: {},
+                    webhook: {},
+                    websocket: {},
+                    pipeline: {},
+                    call: {},
+                    a2a: {},
+                  },
+                },
+              },
+            };
+            const view = buildCliView(bunAtom);
+            expect(`/${view.mcpBasePath}`).toBe(rustRoute);
+            expect(`/${buildPlayView(bunAtom).mcpBasePath}`).toBe(rustRoute);
+            await createCli({
+              atom: bunAtom,
+              setProgress: () => {},
+              context: {
+                projectDir: outDir,
+                templateDir: path.join(REPO_ROOT, 'template', kind, 'bun'),
+                atom: bunAtom,
+              },
+              packageDependencies: [],
+            });
+            const bunSrc = fs.readFileSync(path.join(outDir, 'src', 'cli', 'index.js'), 'utf8');
+            const bunMatch = sdk === 2
+              ? bunSrc.match(/const basePath = ("(?:[^"\\]|\\.)*");/)
+              : bunSrc.match(/const basePath = '((?:[^'\\]|\\.)*)';/);
+            expect(bunMatch).not.toBeNull();
+            const bunBasePath = sdk === 2 ? JSON.parse(bunMatch[1]) : bunMatch[1];
+            expect(`/${bunBasePath}`).toBe(rustRoute);
+          }
+        }
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
