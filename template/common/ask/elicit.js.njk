@@ -1,0 +1,53 @@
+{# MCP elicitation answerAsk handler (1-step and 2-step); included by ask.js.njk unconditionally. #}
+
+/**
+ * MCP elicitation answerAsk handler (also reusable by A2A in a follow-up).
+ * Uses 1-step elicitation for 1 answer + form or multiple answers without form, and 2-step
+ * elicitation for multiple answers + form so `form: false` answers skip required form fields.
+ * Expiration (`until`) is checked by `elicit` only for un-answered rounds so replayed earlier
+ * answers remain deterministic across multi-step flows.
+ */
+export function createElicitAnswerAsk({ elicit, by = 'mcp' } = {}) {
+  return async function answerAsk(asked) {
+    const { ask, answers } = validateAndNormalizeAsk(asked);
+    let chosen;
+    let activeUntil = asked.until;
+
+    if (answers.length === 1 && ask.form !== undefined && answers[0].form !== false) {
+      chosen = answers[0];
+    } else {
+      const schema = choiceSchemaOf(answers);
+      const names = answers.map((one) => one.name);
+      const step1 = await elicit(
+        ask.say,
+        schema,
+        (content) => (names.includes(content?.answer) ? null : `Choose one of: ${names.join(', ')}.`),
+        { until: activeUntil }
+      );
+      if (step1?.timedOut) return null;
+      if (step1?.until !== undefined) activeUntil = step1.until;
+      chosen = answers.find((one) => one.name === step1?.content?.answer);
+      if (!chosen) throw new Error(`Invalid answer ${JSON.stringify(step1?.content?.answer)}.`);
+      if (ask.form === undefined || chosen.form === false) {
+        return { name: chosen.name, by, asked: true };
+      }
+    }
+
+    const formMessage = answers.length === 1 ? ask.say : `${chosen.label}: ${ask.say}`;
+    const formSchema = { ...ask.form, additionalProperties: false };
+    const step2 = await elicit(
+      formMessage,
+      formSchema,
+      (content) => {
+        const issues = answerIssues(ask, chosen.name, content);
+        if (issues.length === 0) return null;
+        return issues.map((issue) => describeIssue(ask.form.properties[issue.path], issue.code, issue.path)).join('; ');
+      },
+      { until: activeUntil }
+    );
+    if (step2?.timedOut) return null;
+
+    const data = normalizeData(step2.content);
+    return { name: chosen.name, data, by, asked: true };
+  };
+}

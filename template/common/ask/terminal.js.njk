@@ -1,0 +1,182 @@
+{# Terminal answerAsk handler (@fnet/prompt interactive and play/ transcript runner); included by ask.js.njk unconditionally. #}
+
+/**
+ * Evaluates a structured transcript reply against built prompt question(s), running the
+ * exact same choices / validate / result hooks that interactive @fnet/prompt uses.
+ * Does not inject field defaults (matching MCP and Atom AS8) and refuses timeout/null when
+ * the step has no until:.
+ */
+function applyTranscriptToQuestions(questions, entry, { hasUntil = false } = {}) {
+  const list = Array.isArray(questions) ? questions : [questions];
+  if (entry === 'cancel' || entry === 'decline') {
+    const err = new Error('The question was cancelled.');
+    err.code = 'PROMPT_CANCELLED';
+    throw err;
+  }
+  if (entry === 'timeout' || entry === null) {
+    if (!hasUntil) {
+      throw new Error('Transcript answer timed out (null/"timeout"), but this receive: { ask } step has no until:.');
+    }
+    return { timedOut: true };
+  }
+  const values = {};
+  if (list.length === 1 && list[0].name === 'answer' && typeof entry === 'string') {
+    entry = { answer: entry };
+  }
+  if (!isMap(entry)) {
+    throw new Error(`Transcript answer must be an object (or answer name / "cancel" / "timeout"), got ${JSON.stringify(entry)}.`);
+  }
+  for (const q of list) {
+    const has = Object.hasOwn(entry, q.name);
+    let raw = has ? entry[q.name] : undefined;
+    if (q.type === 'select' && raw !== undefined && q.choices) {
+      if (q.booleanSelect && typeof raw === 'boolean') raw = raw ? 'yes' : 'no';
+      const valid = q.choices.some((c) => c.name === raw);
+      if (!valid) {
+        const names = q.choices.filter((c) => c.name !== OPTIONAL_SKIP).map((c) => c.name);
+        throw new Error(`Invalid choice ${JSON.stringify(raw)} for ${q.name} (expected one of: ${names.join(', ')}).`);
+      }
+    }
+    if (typeof q.validate === 'function') {
+      const verdict = q.validate(raw);
+      if (verdict !== true) throw new Error(typeof verdict === 'string' ? verdict : `Invalid value for ${q.name}.`);
+    }
+    const final = typeof q.result === 'function' ? q.result(raw) : raw;
+    if (final !== undefined) values[q.name] = final;
+  }
+  // Preserve any unknown keys passed in the transcript so answerIssues catches them (AS8 `unknown`).
+  for (const key of Object.keys(entry)) {
+    if (!list.some((q) => q.name === key)) values[key] = entry[key];
+  }
+  return { values };
+}
+
+/**
+ * Terminal answerAsk handler for cliMode === 'default'.
+ * Uses @fnet/prompt interactively (cancelling cleanly when until: expires). Structured answers
+ * are accepted only in-process via options.transcript or globalThis[Symbol.for('fnet.play.askAnswers')]
+ * (set by the play/ runner before importing dist/cli), so shipped programs keep no env or fd reader.
+ */
+export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, username } = {}) {
+  let queue = transcript;
+  if (queue === undefined && Array.isArray(globalThis[PLAY_ASK_ANSWERS])) {
+    queue = [...globalThis[PLAY_ASK_ANSWERS]];
+    delete globalThis[PLAY_ASK_ANSWERS];
+  } else if (Array.isArray(queue)) {
+    queue = [...queue];
+  }
+
+  let loadedPrompt = promptFn;
+  const getPrompt = async () => {
+    if (!loadedPrompt) {
+      const mod = await import('@fnet/prompt');
+      loadedPrompt = mod.default;
+    }
+    return loadedPrompt;
+  };
+
+  const runInteractive = async (questions, untilMs) => {
+    if (untilMs !== undefined && untilMs <= now()) return { timedOut: true };
+    const prompt = await getPrompt();
+    let activePrompt = null;
+    let timedOut = false;
+    let stop = null;
+
+    if (untilMs !== undefined) {
+      stop = atTime(untilMs, () => {
+        timedOut = true;
+        try { activePrompt?.cancel?.(); } catch {}
+      }, now);
+    }
+
+    const withHook = (q) => ({
+      ...q,
+      onRun(instance) {
+        activePrompt = instance;
+        if (timedOut) {
+          try { instance.cancel(); } catch {}
+        }
+      },
+    });
+
+    try {
+      const list = Array.isArray(questions) ? questions.map(withHook) : withHook(questions);
+      const result = await prompt(list);
+      if (timedOut || (untilMs !== undefined && untilMs <= now())) return { timedOut: true };
+      const cleaned = {};
+      for (const [k, v] of Object.entries(result || {})) {
+        if (v !== undefined) cleaned[k] = v;
+      }
+      return { values: cleaned };
+    } catch (error) {
+      if (timedOut) return { timedOut: true };
+      throw error;
+    } finally {
+      stop?.();
+      activePrompt = null;
+    }
+  };
+
+  const runStep = async (questions, untilMs) => {
+    if (untilMs !== undefined && untilMs <= now()) return { timedOut: true };
+    if (queue !== undefined) {
+      if (queue.length === 0) {
+        const err = new Error('The question was cancelled (no more transcript answers).');
+        err.code = 'PROMPT_CANCELLED';
+        throw err;
+      }
+      const next = queue.shift();
+      return applyTranscriptToQuestions(questions, next, { hasUntil: untilMs !== undefined });
+    }
+    return await runInteractive(questions, untilMs);
+  };
+
+  return async function answerAsk(asked) {
+    const { ask, answers } = validateAndNormalizeAsk(asked);
+    const untilMs = parseUntilMs(asked.until);
+    if (untilMs !== undefined && untilMs <= now()) return null;
+
+    const answerQuestion = buildAnswerQuestion(ask, answers);
+    let chosenName;
+
+    if (answerQuestion !== null) {
+      const step1 = await runStep(answerQuestion, untilMs);
+      if (step1.timedOut) return null;
+      chosenName = step1.values.answer;
+    } else {
+      chosenName = answers[0].name;
+      // Show ask.say on stderr when jumping straight to a single-answer form in interactive mode
+      // so stdout stays clean for --stdout-format json.
+      if (queue === undefined && process.stderr?.write) {
+        process.stderr.write(`${ask.say}\n`);
+      }
+    }
+
+    const chosen = answers.find((one) => one.name === chosenName);
+    if (!chosen) {
+      throw new Error(`Unknown answer ${JSON.stringify(chosenName)} (expected one of: ${answers.map((a) => a.name).join(', ')}).`);
+    }
+
+    let data;
+    if (ask.form !== undefined && chosen.form !== false) {
+      const formQuestions = buildFormQuestions(ask.form);
+      const step2 = await runStep(formQuestions, untilMs);
+      if (step2.timedOut) return null;
+      const candidate = normalizeData(step2.values);
+      const issues = answerIssues(ask, chosen.name, candidate);
+      if (issues.length > 0) {
+        const details = issues.map((issue) => describeIssue(ask.form.properties[issue.path], issue.code, issue.path)).join('; ');
+        throw new Error(`Invalid form answer: ${details}`);
+      }
+      data = candidate;
+    }
+
+    const by = username ?? localUsername();
+    return {
+      name: chosen.name,
+      ...(data !== undefined ? { data } : {}),
+      by,
+      asked: true,
+    };
+  };
+}

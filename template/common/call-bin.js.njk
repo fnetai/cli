@@ -4,18 +4,11 @@
 {%- include "./call-bin/builtins.js.njk" %}
 {%- include "./call-bin/constants.js.njk" %}
 {%- include "./call-bin/state.js.njk" %}
-{%- include "./call-bin/helpers.js.njk" %}
+{%- include "./call-bin/errors-and-parsers.js.njk" %}
 {%- include "./call-bin/sha-cache.js.njk" %}
 {%- include "./call-bin/call/resolve.js.njk" %}
 {%- include "./call-bin/process/index.js.njk" %}
 {%- include "./call-bin/env-and-stdio.js.njk" %}
 {%- include "./call-bin/call/index.js.njk" %}
 {%- include "./call-bin/pipeline.js.njk" %}
-
-// Internal pure helpers exposed for unit-testing PID-identity verification and snapshot parsers (#338, #339).
-export const __processTreeInternals = {
-  parseProcStat,
-  parsePsOutput,
-  reconcileTrackedTree,
-  getPreSpawnBaselineCount: () => preSpawnBaselineCount,
-};
+{%- include "./call-bin/test-internals.js.njk" %}

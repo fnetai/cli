@@ -1,0 +1,27 @@
+{# Shared runtime helpers (localUsername, parseUntilMs, validateAndNormalizeAsk); included by ask.js.njk unconditionally. #}
+
+/** Machine user name for terminal `by` (not an Atom user id). */
+export function localUsername() {
+  try {
+    const name = os.userInfo()?.username;
+    if (name && name.trim()) return name.trim();
+  } catch {}
+  return process.env.USER?.trim() || process.env.USERNAME?.trim() || 'local';
+}
+
+function parseUntilMs(until) {
+  if (until === undefined || until === null) return undefined;
+  const ms = Date.parse(until);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function validateAndNormalizeAsk(asked) {
+  if (!isMap(asked)) throw new TypeError('receive: ask step received an invalid wait object.');
+  const names = normalizeNames(asked.for);
+  const problem = askProblem(asked.ask, names);
+  if (problem) throw new TypeError(`wait: ${problem}`);
+  const ask = plainAsk(asked.ask);
+  const effectiveNames = names ?? ask.answers.map((one) => one.name);
+  const answers = answersOf(ask, effectiveNames);
+  return { ask, names: effectiveNames, answers };
+}

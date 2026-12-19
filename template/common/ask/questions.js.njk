@@ -1,0 +1,167 @@
+{# MCP choice schema and @fnet/prompt question builders for AS2 forms; included by ask.js.njk unconditionally. #}
+
+/** MCP flat requestedSchema for choosing among answers (Step 1 when >1 answer or no form). */
+export function choiceSchemaOf(answers) {
+  const hasLabels = answers.some((one) => one.label !== one.name);
+  return {
+    type: 'object',
+    properties: {
+      answer: {
+        type: 'string',
+        title: 'Answer',
+        enum: answers.map((one) => one.name),
+        ...(hasLabels ? { enumNames: answers.map((one) => one.label) } : {}),
+      },
+    },
+    required: ['answer'],
+    additionalProperties: false,
+  };
+}
+
+/**
+ * Builds the @fnet/prompt question for choosing an answer, or null when there is a single
+ * answer with a form (the person goes straight to filling the form).
+ */
+export function buildAnswerQuestion(ask, answers) {
+  if (answers.length === 1 && ask.form !== undefined && answers[0].form !== false) return null;
+  return {
+    type: 'select',
+    name: 'answer',
+    message: ask.say,
+    choices: answers.map((one) => ({ name: one.name, message: one.label })),
+  };
+}
+
+const OPTIONAL_SKIP = '__fnet_optional_skip__';
+
+/**
+ * Builds @fnet/prompt questions for every property of an AS2 flat form.
+ * Each question carries validate/result hooks backed by AS8 valueIssue so both interactive
+ * TTY prompting and structured play transcripts run the exact same mapping and validation.
+ */
+export function buildFormQuestions(form) {
+  const required = new Set(form.required || []);
+  const questions = [];
+
+  for (const [name, field] of Object.entries(form.properties)) {
+    const isReq = required.has(name);
+    const label = field.title || name;
+    const hint = field.description ? ` (${field.description})` : '';
+    const message = `${label}${hint}${isReq ? '' : ' [optional]'}`;
+
+    if (field.type === 'boolean') {
+      if (!isReq && field.default === undefined) {
+        questions.push({
+          type: 'select',
+          name,
+          message,
+          booleanSelect: true,
+          choices: [
+            { name: 'yes', message: 'Yes' },
+            { name: 'no', message: 'No' },
+            { name: OPTIONAL_SKIP, message: '(skip)' },
+          ],
+          result(val) {
+            if (val === OPTIONAL_SKIP || val === undefined) return undefined;
+            if (typeof val === 'boolean') return val;
+            return val === 'yes';
+          },
+          validate(val) {
+            if (val === OPTIONAL_SKIP || val === undefined || val === 'yes' || val === 'no' || typeof val === 'boolean') return true;
+            return describeIssue(field, 'type', name);
+          },
+        });
+      } else {
+        questions.push({
+          type: 'confirm',
+          name,
+          message,
+          ...(field.default !== undefined ? { initial: field.default } : {}),
+          validate(val) {
+            if (typeof val !== 'boolean') return describeIssue(field, 'type', name);
+            return true;
+          },
+        });
+      }
+      continue;
+    }
+
+    if (field.type === 'string' && (field.enum !== undefined || field.oneOf !== undefined)) {
+      const choices = field.oneOf
+        ? field.oneOf.map((one) => ({ name: one.const, message: one.title }))
+        : field.enum.map((val, i) => ({ name: val, message: field.enumNames?.[i] ?? val }));
+      const allChoices = isReq ? choices : [...choices, { name: OPTIONAL_SKIP, message: '(skip)' }];
+      const initialIndex = field.default !== undefined ? allChoices.findIndex((c) => c.name === field.default) : -1;
+      questions.push({
+        type: 'select',
+        name,
+        message,
+        choices: allChoices,
+        ...(initialIndex >= 0 ? { initial: initialIndex } : {}),
+        result(val) {
+          return val === OPTIONAL_SKIP ? undefined : val;
+        },
+        validate(val) {
+          if (!isReq && (val === undefined || val === OPTIONAL_SKIP)) return true;
+          const code = valueIssue(field, val);
+          return code === null ? true : describeIssue(field, code, name);
+        },
+      });
+      continue;
+    }
+
+    if (field.type === 'number' || field.type === 'integer') {
+      const parseNum = (raw) => {
+        if (typeof raw === 'number') return raw;
+        const text = String(raw ?? '').trim();
+        if (text === '') return undefined;
+        const num = Number(text);
+        return Number.isFinite(num) ? num : NaN;
+      };
+      questions.push({
+        type: 'input',
+        name,
+        message,
+        ...(field.default !== undefined ? { initial: String(field.default) } : {}),
+        validate(raw) {
+          if (raw === undefined || String(raw).trim() === '') {
+            return isReq ? describeIssue(field, 'required', name) : true;
+          }
+          const num = parseNum(raw);
+          const code = valueIssue(field, num);
+          return code === null ? true : describeIssue(field, code, name);
+        },
+        result(raw) {
+          if (raw === undefined || String(raw).trim() === '') return undefined;
+          const num = parseNum(raw);
+          return Object.is(num, -0) ? 0 : num;
+        },
+      });
+      continue;
+    }
+
+    // Plain string field (optional format / minLength / maxLength)
+    const fmtHint = field.format ? ` [${field.format}]` : '';
+    questions.push({
+      type: 'input',
+      name,
+      message: `${label}${fmtHint}${hint}${isReq ? '' : ' [optional]'}`,
+      ...(field.default !== undefined ? { initial: field.default } : {}),
+      validate(raw) {
+        if (raw === undefined || raw === '') {
+          if (!isReq) return true;
+          const code = valueIssue(field, '');
+          return code === null ? true : describeIssue(field, code, name);
+        }
+        const code = valueIssue(field, raw);
+        return code === null ? true : describeIssue(field, code, name);
+      },
+      result(raw) {
+        if (!isReq && (raw === undefined || raw === '')) return undefined;
+        return raw;
+      },
+    });
+  }
+
+  return questions;
+}

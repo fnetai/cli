@@ -1,0 +1,9 @@
+{# Internal pure helpers exposed for unit-testing PID-identity verification and snapshot parsers (#338, #339); included by call-bin.js.njk unconditionally. #}
+
+// Internal pure helpers exposed for unit-testing PID-identity verification and snapshot parsers (#338, #339).
+export const __processTreeInternals = {
+  parseProcStat,
+  parsePsOutput,
+  reconcileTrackedTree,
+  getPreSpawnBaselineCount: () => preSpawnBaselineCount,
+};
