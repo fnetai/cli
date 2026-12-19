@@ -3,6 +3,10 @@
 ## [1.68.0](https://github.com/fnetai/cli/compare/v1.67.0...v1.68.0) (2026-12-19)
 
 
+### Removed
+
+* **runtime:** the Python runtime has been removed: `runtime.type: python`, the PyPI deploy target, the `fnode python|python3|pip|pip3|bin` conda subcommands and the Windows Python launcher path in `call: bin:` ([#368](https://github.com/fnetai/cli/issues/368), [#372](https://github.com/fnetai/cli/issues/372)). A project that sets `runtime.type: python` now fails with `Unsupported runtime type: python. Supported: bun, rust, node (deprecated)`. Python programs can still use Flownet through the CLI binary, MCP, `call/1` or HTTP/WS, and a flow can run Python through `pipeline:`/`shell:`, for example `uv run --script`.
+
 ### Bug Fixes
 
 * **rust,builder:** align Rust dot-prop path escaping with Bun, warn and document plain backslashes ([#383](https://github.com/fnetai/cli/issues/383)) ([#390](https://github.com/fnetai/cli/issues/390)) ([52697bf](https://github.com/fnetai/cli/commit/52697bf6359de004abd3f1e52cca01d2a75cd9e5))
