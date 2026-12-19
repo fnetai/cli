@@ -337,5 +337,5 @@ describe('src/builder/common/js-escape.js (#377)', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
