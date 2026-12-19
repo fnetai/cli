@@ -1,0 +1,214 @@
+{# ProcessCoordinator::begin_termination: graceful SIGTERM -> SIGKILL descendant escalation. #}
+
+    fn begin_termination(
+        self: &Arc<Self>,
+        pid: u32,
+        isolated: bool,
+        step_label: String,
+        from_parent_signal: bool,
+        entry: Option<Arc<ActiveChildEntry>>,
+        initial_tracked: HashMap<u32, String>,
+        root_start_id: Option<String>,
+        pre_spawn_pgid_baseline: Option<Arc<HashMap<u32, String>>>,
+        step_spawn_epoch_sec: Option<i64>,
+        step_spawn_start_tick: Option<u64>,
+        warned_walk_unavailable: bool,
+    ) {
+        if pid == 0 {
+            return;
+        }
+        let group = Arc::new(LingeringGroup {
+            pid,
+            isolated,
+            step_label,
+            from_parent_signal,
+            entry,
+            tracked_pids: Mutex::new(initial_tracked),
+            root_start_id: Mutex::new(root_start_id),
+            pre_spawn_pgid_baseline,
+            step_spawn_epoch_sec,
+            step_spawn_start_tick,
+            warned_walk_unavailable: AtomicBool::new(warned_walk_unavailable),
+            cancelled: AtomicBool::new(false),
+            done: AtomicBool::new(false),
+        });
+        {
+            let Ok(mut m) = self.lingering.lock() else {
+                return;
+            };
+            if m.contains_key(&pid) {
+                return;
+            }
+            m.insert(pid, Arc::clone(&group));
+        }
+
+        let coord = Arc::clone(self);
+        let handle = tokio::spawn(async move {
+            #[cfg(windows)]
+            {
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+                group.done.store(true, Ordering::SeqCst);
+                if let Ok(mut m) = coord.lingering.lock() {
+                    m.remove(&pid);
+                }
+                return;
+            }
+
+            #[cfg(unix)]
+            {
+                let deadline = Instant::now() + Duration::from_millis(KILL_GRACE_MS);
+                if group.isolated {
+                    signal_process_group(pid, SIG_TERM, group.is_root_exited());
+                    while !group.cancelled.load(Ordering::SeqCst) {
+                        if !is_group_alive(pid, group.is_root_exited()) {
+                            break;
+                        }
+                        if Instant::now() >= deadline {
+                            signal_process_group(pid, SIG_KILL, group.is_root_exited());
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(ISOLATED_POLL_MS)).await;
+                    }
+                    group.done.store(true, Ordering::SeqCst);
+                    if let Ok(mut m) = coord.lingering.lock() {
+                        m.remove(&pid);
+                    }
+                    return;
+                }
+
+                // Non-isolated POSIX descendant tree cleanup (#338 / #339)
+                let self_pid = std::process::id();
+                let mut walk_unavailable = false;
+                let mut last_scan = Instant::now() - Duration::from_secs(10);
+                let mut is_initial = true;
+
+                while !group.cancelled.load(Ordering::SeqCst) {
+                    let now = Instant::now();
+                    let at_deadline = now >= deadline;
+
+                    if walk_unavailable {
+                        if group.is_root_exited() || !is_pid_alive(pid) {
+                            break;
+                        }
+                        if at_deadline {
+                            if !group.is_root_exited() && is_pid_alive(pid) {
+                                signal_pid_list(&[pid], SIG_KILL);
+                            }
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(TREE_POLL_ALIVE_MS)).await;
+                        continue;
+                    }
+
+                    let any_fast_alive = {
+                        let tracked_alive = group
+                            .tracked_pids
+                            .lock()
+                            .map(|m| m.keys().any(|&p| p > 1 && p != self_pid && is_pid_alive(p)))
+                            .unwrap_or(false);
+                        tracked_alive || (!group.is_root_exited() && is_pid_alive(pid))
+                    };
+
+                    let due_rescan =
+                        is_initial || at_deadline || !any_fast_alive || now.duration_since(last_scan) >= Duration::from_millis(TREE_RESCAN_INTERVAL_MS);
+
+                    if due_rescan {
+                        let (snap_opt, reason) = snapshot_processes_async_uncached().await;
+                        last_scan = Instant::now();
+                        if group.cancelled.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match snap_opt {
+                            None => {
+                                walk_unavailable = true;
+                                warn_walk_unavailable(
+                                    &group.step_label,
+                                    reason.as_deref().unwrap_or("snapshot unavailable"),
+                                    &group.warned_walk_unavailable,
+                                );
+                                if at_deadline || Instant::now() >= deadline {
+                                    if !group.is_root_exited() && is_pid_alive(pid) {
+                                        signal_pid_list(&[pid], SIG_KILL);
+                                    }
+                                    break;
+                                }
+                                if is_initial && !group.is_root_exited() && is_pid_alive(pid) {
+                                    signal_pid_list(&[pid], SIG_TERM);
+                                }
+                                if group.is_root_exited() || !is_pid_alive(pid) {
+                                    break;
+                                }
+                            }
+                            Some(snap) => {
+                                let mut tracked = group
+                                    .tracked_pids
+                                    .lock()
+                                    .map(|g| g.clone())
+                                    .unwrap_or_default();
+                                let cur_root_start = group
+                                    .root_start_id
+                                    .lock()
+                                    .ok()
+                                    .and_then(|g| g.clone());
+                                let rec = reconcile_tracked_tree(
+                                    &mut tracked,
+                                    &snap,
+                                    ReconcileOpts {
+                                        root_pid: pid,
+                                        root_exited: group.is_root_exited(),
+                                        root_start_id: cur_root_start,
+                                        adopt_init_orphans_in_pgid: group.from_parent_signal,
+                                        pre_spawn_pgid_baseline: group
+                                            .pre_spawn_pgid_baseline
+                                            .as_deref(),
+                                        step_spawn_epoch_sec: group.step_spawn_epoch_sec,
+                                        step_spawn_start_tick: group.step_spawn_start_tick,
+                                        self_pid,
+                                        self_pgid_override: None,
+                                    },
+                                );
+                                if let Ok(mut g) = group.root_start_id.lock() {
+                                    *g = rec.root_start_id;
+                                }
+                                if let Ok(mut g) = group.tracked_pids.lock() {
+                                    *g = tracked;
+                                }
+                                if rec.verified_pids.is_empty() {
+                                    break;
+                                }
+                                if at_deadline || Instant::now() >= deadline {
+                                    signal_pid_list(&rec.verified_pids, SIG_KILL);
+                                    break;
+                                }
+                                if is_initial {
+                                    signal_pid_list(&rec.verified_pids, SIG_TERM);
+                                } else if !rec.newly_added.is_empty() {
+                                    signal_pid_list(&rec.newly_added, SIG_TERM);
+                                }
+                            }
+                        }
+                        is_initial = false;
+                    }
+
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        continue;
+                    }
+                    tokio::time::sleep(remaining.min(Duration::from_millis(TREE_POLL_ALIVE_MS)))
+                        .await;
+                }
+
+                group.done.store(true, Ordering::SeqCst);
+                if let Ok(mut m) = coord.lingering.lock() {
+                    m.remove(&pid);
+                }
+            }
+        });
+        crate::core::flow_engine::register_detached(handle);
+    }

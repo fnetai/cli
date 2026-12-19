@@ -1,0 +1,214 @@
+{# Truthiness, key/iter/error/duration conversions, retry backoff, sleep, print, assert, and branch outcome helpers. #}
+
+/// JavaScript/Bun-aligned truthiness check for `if` / `switch` / `assert` conditions.
+pub fn is_truthy(val: &Value) -> bool {
+    match val {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                i != 0
+            } else if let Some(u) = n.as_u64() {
+                u != 0
+            } else if let Some(f) = n.as_f64() {
+                f != 0.0 && !f.is_nan()
+            } else {
+                false
+            }
+        }
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+pub fn is_truthy_opt(val: Option<&Value>) -> bool {
+    match val {
+        Some(v) => is_truthy(v),
+        None => false,
+    }
+}
+
+/// Convert an optional JSON value into a string key (for dynamic `assign:` / `result:` keys).
+pub fn value_to_key_opt(val: Option<&Value>) -> String {
+    match val {
+        None => "undefined".to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) => "null".to_string(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// Convert an optional JSON value into an iterable `Vec<Value>` for `for:` loops.
+pub fn value_to_iter_opt(val: Option<Value>) -> Result<Vec<Value>, FlowStepError> {
+    let Some(v) = val else {
+        return Err(FlowStepError::new("undefined is not iterable").with_name("TypeError"));
+    };
+    match v {
+        Value::Array(items) => Ok(items),
+        Value::String(s) => Ok(s.chars().map(|c| Value::String(c.to_string())).collect()),
+        Value::Null => Err(FlowStepError::new("null is not iterable").with_name("TypeError")),
+        Value::Object(_) => Err(FlowStepError::new("object is not iterable").with_name("TypeError")),
+        Value::Number(_) => Err(FlowStepError::new("number is not iterable").with_name("TypeError")),
+        Value::Bool(_) => Err(FlowStepError::new("boolean is not iterable").with_name("TypeError")),
+    }
+}
+
+/// Convert a `raise:` value into a `FlowStepError`, reading `{ message, name, code, status }`
+/// from any object and mapping `None`/`null`/falsy to `"Unknown error"` (#349 H4).
+pub fn value_to_flow_error_opt(val: Option<Value>) -> FlowStepError {
+    let Some(v) = val else {
+        return FlowStepError::new("Unknown error");
+    };
+    if v.is_null() {
+        return FlowStepError::new("Unknown error");
+    }
+    if let Value::Object(map) = &v {
+        let msg = map
+            .get("message")
+            .and_then(|mv| match mv {
+                Value::String(s) if !s.is_empty() => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                Value::Bool(true) => Some("true".to_string()),
+                _ => None,
+            })
+            .unwrap_or_else(|| "[object Object]".to_string());
+        let mut err = FlowStepError::new(msg);
+        if let Some(name) = map
+            .get("name")
+            .and_then(|nv| nv.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            err = err.with_name(name);
+        }
+        if let Some(code) = map.get("code") {
+            match code {
+                Value::String(s) if s != "RUN_STOPPED" => {
+                    err = err.with_code(Value::String(s.clone()));
+                }
+                Value::Number(n) => {
+                    err = err.with_code(Value::Number(n.clone()));
+                }
+                _ => {}
+            }
+        }
+        if let Some(status) = map.get("status").and_then(|sv| sv.as_i64()) {
+            err = err.with_status(status);
+        }
+        return err;
+    }
+    match v {
+        Value::String(s) if s.is_empty() => FlowStepError::new("Unknown error"),
+        Value::String(s) => FlowStepError::new(s),
+        Value::Bool(false) => FlowStepError::new("Unknown error"),
+        Value::Number(ref n) if n.as_f64() == Some(0.0) => FlowStepError::new("Unknown error"),
+        other => FlowStepError::new(other.to_string()),
+    }
+}
+
+/// Wrap a final retry failure with Bun-aligned message while preserving `name`, `code`, and `status`.
+pub fn wrap_retry_error(attempts: u64, err: FlowStepError) -> FlowStepError {
+    let mut wrapped = FlowStepError::new(format!(
+        "Retry failed after {attempts} attempts: {}",
+        err.message
+    ));
+    if let Some(name) = err.name {
+        wrapped = wrapped.with_name(name);
+    }
+    if let Some(code) = err.code {
+        wrapped = wrapped.with_code(code);
+    }
+    if let Some(status) = err.status {
+        wrapped = wrapped.with_status(status);
+    }
+    wrapped
+}
+
+/// Convert an optional `Value` to positive milliseconds for `sleep:` / `retry` delays.
+pub fn value_to_u64_ms_opt(val: Option<&Value>, default_ms: u64) -> u64 {
+    let Some(v) = val else {
+        return default_ms;
+    };
+    if let Some(u) = v.as_u64() {
+        u
+    } else if let Some(i) = v.as_i64() {
+        if i >= 0 { i as u64 } else { default_ms }
+    } else if let Some(f) = v.as_f64() {
+        if f.is_finite() && f >= 0.0 { f.round() as u64 } else { default_ms }
+    } else {
+        default_ms
+    }
+}
+
+/// Compute retry backoff delay in milliseconds (matching Bun's `retry.js.njk`).
+pub fn compute_retry_delay_ms(attempt: u64, base_delay: u64, max_delay: Option<u64>, backoff: &str) -> u64 {
+    let raw = match backoff {
+        "linear" => base_delay.saturating_mul(attempt),
+        "fixed" => base_delay,
+        _ => {
+            let exp = attempt.saturating_sub(1).min(30) as u32;
+            base_delay.saturating_mul(1u64.checked_shl(exp).unwrap_or(u64::MAX))
+        }
+    };
+    match max_delay {
+        Some(cap) if cap > 0 => raw.min(cap),
+        _ => raw,
+    }
+}
+
+/// `sleep:` step modifier.
+pub async fn sleep_ms_opt(val: Option<&Value>) {
+    let ms = value_to_u64_ms_opt(val, 0);
+    if ms > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
+}
+
+/// `print:` step modifier (writes compact JSON or raw strings to stderr so stdout stays clean for JSON/call-1).
+pub fn print_value_opt(val: Option<&Value>) {
+    match val {
+        None => eprintln!("undefined"),
+        Some(Value::String(s)) => eprintln!("{s}"),
+        Some(other) => eprintln!("{other}"),
+    }
+}
+
+/// `assert:` step modifier (matching Bun's `core/assert.js`: supports `[cond, msg]` or `cond`).
+pub fn assert_value_opt(val: Option<&Value>) -> Result<(), FlowStepError> {
+    let Some(v) = val else {
+        return Err(FlowStepError::new("Assertion failed"));
+    };
+    if let Value::Array(arr) = v {
+        let cond = arr.first();
+        let msg = arr.get(1).and_then(|m| m.as_str());
+        if is_truthy_opt(cond) {
+            return Ok(());
+        }
+        return Err(FlowStepError::new(msg.unwrap_or("Assertion failed")));
+    }
+    if is_truthy(v) {
+        Ok(())
+    } else {
+        Err(FlowStepError::new("Assertion failed"))
+    }
+}
+
+/// Convert a parallel branch's `StepOutcome` into its JSON slot in `result`
+/// (matching empirical Bun `parallel.js.njk` behaviour sheet P4/P5/P8).
+pub fn branch_outcome_to_value(outcome: StepOutcome) -> Option<Value> {
+    match outcome {
+        StepOutcome::Return(opt_v) => {
+            let mut m = Map::new();
+            m.insert("type".to_string(), Value::String("return".to_string()));
+            if let Some(v) = opt_v {
+                m.insert("value".to_string(), v);
+            }
+            Some(Value::Object(m))
+        }
+        StepOutcome::Block { .. } => {
+            let mut m = Map::new();
+            m.insert("type".to_string(), Value::String("block".to_string()));
+            Some(Value::Object(m))
+        }
+        StepOutcome::End => None,
+    }
+}

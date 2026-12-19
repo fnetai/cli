@@ -1,0 +1,344 @@
+{# ProcInfo/ProcSnapshot structs, Linux /proc and POSIX ps parsers, and sync/async process snapshots. #}
+
+#[cfg(unix)]
+#[derive(Debug, Clone)]
+pub struct ProcInfo {
+    pub pid: u32,
+    pub ppid: u32,
+    pub pgid: u32,
+    pub zombie: bool,
+    pub start_id: String,
+    pub start_tick: Option<u64>,
+    pub start_sec: Option<i64>,
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone)]
+pub struct ProcSnapshot {
+    pub by_pid: HashMap<u32, ProcInfo>,
+    pub children_by_ppid: HashMap<u32, Vec<u32>>,
+}
+
+#[cfg(unix)]
+fn build_snapshot_from_entries(infos: Vec<ProcInfo>) -> Option<ProcSnapshot> {
+    if infos.is_empty() {
+        return None;
+    }
+    let mut by_pid = HashMap::with_capacity(infos.len());
+    let mut children_by_ppid: HashMap<u32, Vec<u32>> = HashMap::new();
+    for info in infos {
+        children_by_ppid.entry(info.ppid).or_default().push(info.pid);
+        by_pid.insert(info.pid, info);
+    }
+    Some(ProcSnapshot {
+        by_pid,
+        children_by_ppid,
+    })
+}
+
+/// Parse a single Linux `/proc/<pid>/stat` line handling spaces and parens inside `<comm>`.
+#[cfg(unix)]
+pub fn parse_proc_stat(text: &str) -> Option<ProcInfo> {
+    let lparen = text.find('(')?;
+    let rparen = text.rfind(')')?;
+    if lparen == 0 || rparen <= lparen {
+        return None;
+    }
+    let pid: u32 = text[..lparen].trim().parse().ok()?;
+    if pid == 0 {
+        return None;
+    }
+    let rest: Vec<&str> = text[rparen + 1..].split_whitespace().collect();
+    // Fields after `)`: [0]=state, [1]=ppid, [2]=pgrp, [19]=starttime (field 22).
+    if rest.len() < 20 {
+        return None;
+    }
+    let state = rest[0];
+    let ppid: u32 = rest[1].parse().ok()?;
+    let pgid: u32 = rest[2].parse().ok()?;
+    let starttime_str = rest[19];
+    let start_tick: u64 = starttime_str.parse().ok()?;
+    Some(ProcInfo {
+        pid,
+        ppid,
+        pgid,
+        zombie: state == "Z" || state == "X",
+        start_id: format!("proc:{starttime_str}"),
+        start_tick: Some(start_tick),
+        start_sec: None,
+    })
+}
+
+/// Pure-Rust civil date to Unix epoch seconds (Howard Hinnant algorithm, UTC).
+#[cfg(unix)]
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let d = day as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + (doe as i64) - 719468
+}
+
+/// Parse `LC_ALL=C TZ=UTC` `ps` `lstart` (e.g. `Thu Dec 17 23:00:02 2026`) into UTC epoch seconds.
+#[cfg(unix)]
+pub fn parse_ps_lstart_sec(raw: &str) -> Option<i64> {
+    let s = raw.strip_prefix("ps:").unwrap_or(raw).trim();
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() != 5 {
+        return None;
+    }
+    let month = match parts[1] {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let day: i64 = parts[2].parse().ok()?;
+    let hms: Vec<&str> = parts[3].split(':').collect();
+    if hms.len() != 3 {
+        return None;
+    }
+    let hour: i64 = hms[0].parse().ok()?;
+    let min: i64 = hms[1].parse().ok()?;
+    let sec: i64 = hms[2].parse().ok()?;
+    let year: i64 = parts[4].parse().ok()?;
+    let days = days_from_civil(year, month, day);
+    Some(days * 86400 + hour * 3600 + min * 60 + sec)
+}
+
+#[cfg(unix)]
+fn parse_proc_start_tick(start_id: &str) -> Option<u64> {
+    start_id.strip_prefix("proc:")?.parse::<u64>().ok()
+}
+
+/// Parse `LC_ALL=C TZ=UTC ps -o pid=,ppid=,pgid=,state=,lstart= -ax` output.
+#[cfg(unix)]
+pub fn parse_ps_output(stdout: &str) -> Option<ProcSnapshot> {
+    let mut infos = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut iter = trimmed.split_whitespace();
+        let Some(p_s) = iter.next() else { continue };
+        let Some(pp_s) = iter.next() else { continue };
+        let Some(pg_s) = iter.next() else { continue };
+        let Some(state) = iter.next() else { continue };
+        let lstart_parts: Vec<&str> = iter.collect();
+        if lstart_parts.is_empty() {
+            continue;
+        }
+        let Ok(pid) = p_s.parse::<u32>() else { continue };
+        let Ok(ppid) = pp_s.parse::<u32>() else { continue };
+        let Ok(pgid) = pg_s.parse::<u32>() else { continue };
+        if pid == 0 {
+            continue;
+        }
+        let lstart = lstart_parts.join(" ");
+        let start_sec = parse_ps_lstart_sec(&lstart);
+        infos.push(ProcInfo {
+            pid,
+            ppid,
+            pgid,
+            zombie: state.starts_with('Z') || state.starts_with('X'),
+            start_id: format!("ps:{lstart}"),
+            start_tick: None,
+            start_sec,
+        });
+    }
+    build_snapshot_from_entries(infos)
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_start_id_sync(pid: u32) -> Option<String> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_proc_stat(&text).map(|p| p.start_id)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn read_linux_start_id_sync(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_uptime_ticks_sync() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/uptime").ok()?;
+    let sec: f64 = text.split_whitespace().next()?.parse().ok()?;
+    if !sec.is_finite() {
+        return None;
+    }
+    Some(((sec - 1.0).max(0.0) * 100.0).floor() as u64)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn read_linux_uptime_ticks_sync() -> Option<u64> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_proc_snapshot_sync() -> Option<ProcSnapshot> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    let mut infos = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else { continue };
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(format!("/proc/{s}/stat")) {
+            if let Some(info) = parse_proc_stat(&text) {
+                infos.push(info);
+            }
+        }
+    }
+    build_snapshot_from_entries(infos)
+}
+
+#[cfg(unix)]
+fn read_ps_snapshot_sync() -> (Option<ProcSnapshot>, Option<String>) {
+    match std::process::Command::new("ps")
+        .args(["-o", "pid=,ppid=,pgid=,state=,lstart=", "-ax"])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(out) => {
+            if !out.status.success() {
+                return (
+                    None,
+                    Some(format!(
+                        "ps exited with status {}",
+                        out.status
+                            .code()
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "unknown".to_string())
+                    )),
+                );
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            match parse_ps_output(&stdout) {
+                Some(snap) => (Some(snap), None),
+                None => (None, Some("ps output could not be parsed".to_string())),
+            }
+        }
+        Err(e) => {
+            let reason = if e.kind() == std::io::ErrorKind::NotFound {
+                "ps not found".to_string()
+            } else {
+                format!("ps failed ({e})")
+            };
+            (None, Some(reason))
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn read_ps_snapshot_async() -> (Option<ProcSnapshot>, Option<String>) {
+    let mut cmd = Command::new("ps");
+    cmd.args(["-o", "pid=,ppid=,pgid=,state=,lstart=", "-ax"])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let reason = if e.kind() == std::io::ErrorKind::NotFound {
+                "ps not found".to_string()
+            } else {
+                format!("ps failed ({e})")
+            };
+            return (None, Some(reason));
+        }
+    };
+    match tokio::time::timeout(Duration::from_millis(PS_TIMEOUT_MS), child.wait_with_output()).await {
+        Ok(Ok(out)) => {
+            if !out.status.success() {
+                return (
+                    None,
+                    Some(format!(
+                        "ps exited with status {}",
+                        out.status
+                            .code()
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "unknown".to_string())
+                    )),
+                );
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            match parse_ps_output(&stdout) {
+                Some(snap) => (Some(snap), None),
+                None => (None, Some("ps output could not be parsed".to_string())),
+            }
+        }
+        Ok(Err(e)) => (None, Some(format!("ps failed ({e})"))),
+        Err(_) => (None, Some("ps timed out".to_string())),
+    }
+}
+
+#[cfg(unix)]
+fn snapshot_processes_sync() -> (Option<ProcSnapshot>, Option<String>) {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(snap) = read_linux_proc_snapshot_sync() {
+            return (Some(snap), None);
+        }
+        let (ps_snap, ps_err) = read_ps_snapshot_sync();
+        if ps_snap.is_some() {
+            return (ps_snap, None);
+        }
+        return (
+            None,
+            Some(format!(
+                "/proc unreadable and {}",
+                ps_err.unwrap_or_else(|| "ps failed".to_string())
+            )),
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        read_ps_snapshot_sync()
+    }
+}
+
+#[cfg(unix)]
+async fn snapshot_processes_async_uncached() -> (Option<ProcSnapshot>, Option<String>) {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(Some(snap)) = tokio::task::spawn_blocking(read_linux_proc_snapshot_sync).await {
+            return (Some(snap), None);
+        }
+        let (ps_snap, ps_err) = read_ps_snapshot_async().await;
+        if ps_snap.is_some() {
+            return (ps_snap, None);
+        }
+        return (
+            None,
+            Some(format!(
+                "/proc unreadable and {}",
+                ps_err.unwrap_or_else(|| "ps failed".to_string())
+            )),
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        read_ps_snapshot_async().await
+    }
+}

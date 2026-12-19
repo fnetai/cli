@@ -1,0 +1,554 @@
+{#- PipelineOpts and run_pipeline async runner (#335/#339 contract) — a single Rust function; splitting it changes generated code, so it's out of scope for a byte-identical restructure (step 7 / code issue). -#}
+// ============================================================================
+// 2. `pipeline:` (exact #335/#339 contract — ZERO extra flags!)
+// ============================================================================
+
+pub struct PipelineOpts {
+    pub binary: String,
+    pub step: String,
+    pub format: String,
+    pub stderr_forward: bool,
+    pub has_args: bool,
+    pub args: Option<Value>,
+    pub has_input: bool,
+    pub input: Option<Value>,
+    pub timeout: Option<Value>,
+    pub isolate: Option<Value>,
+    pub env: Option<Value>,
+    pub cwd: Option<Value>,
+    pub cancel: Option<crate::core::flow_engine::CancelToken>,
+}
+
+pub async fn run_pipeline(
+    opts: PipelineOpts,
+) -> Result<Value, crate::core::flow_engine::FlowStepError> {
+    let binary = &opts.binary;
+    if binary.trim().is_empty() {
+        return Err(
+            crate::core::flow_engine::FlowStepError::new(
+                "pipeline requires a non-empty binary name",
+            )
+            .with_name("InputError"),
+        );
+    }
+
+    let step_label = if opts.step.is_empty() {
+        binary.clone()
+    } else {
+        opts.step.clone()
+    };
+
+    // B3: null/undefined args -> []; F4: JS String() semantics for non-string items.
+    let str_args: Vec<String> = if !opts.has_args {
+        Vec::new()
+    } else {
+        match opts.args {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(items)) => items.iter().map(js_value_to_string).collect(),
+            Some(_) => {
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "pipeline '{binary}' args must be an array"
+                ))
+                .with_name("InputError"));
+            }
+        }
+    };
+
+    // B4: invalid runtime timeout warns on stderr and is ignored.
+    let timeout_ms: Option<u64> = match opts.timeout {
+        None | Some(Value::Null) => None,
+        Some(ref t) => match parse_duration_ms(t) {
+            Some(ms) => Some(ms),
+            None => {
+                eprintln!("[{step_label}] warning: invalid pipeline timeout {t}; ignoring");
+                None
+            }
+        },
+    };
+
+    // B3 / F4: omit null env values, refuse object values with exact Bun InputError wording.
+    let merged_env =
+        validate_and_merge_env(&format!("pipeline '{binary}'"), opts.env.as_ref(), true)?;
+
+    // B3: cwd "" / null -> inherit; non-string or NUL -> InputError.
+    let resolved_cwd: Option<String> = match opts.cwd {
+        None | Some(Value::Null) => None,
+        Some(Value::String(ref s)) if s.is_empty() => None,
+        Some(Value::String(ref s)) => {
+            if s.contains('\0') {
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "pipeline '{binary}' cwd must be a string without NUL bytes"
+                ))
+                .with_name("InputError"));
+            }
+            Some(expand_tilde(s))
+        }
+        Some(_) => {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "pipeline '{binary}' cwd must be a string without NUL bytes"
+            ))
+            .with_name("InputError"));
+        }
+    };
+
+    let input_bytes: Option<Vec<u8>> = if !opts.has_input {
+        None
+    } else {
+        match opts.input {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                let mut b = s.into_bytes();
+                b.push(b'\n');
+                Some(b)
+            }
+            Some(v) => {
+                let mut b = serde_json::to_vec(&v).map_err(|e| {
+                    crate::core::flow_engine::FlowStepError::new(format!(
+                        "pipeline '{binary}' input could not be serialized to JSON: {e}"
+                    ))
+                    .with_name("InputError")
+                })?;
+                b.push(b'\n');
+                Some(b)
+            }
+        }
+    };
+
+    let isolated = matches!(opts.isolate, Some(Value::Bool(true)));
+    let resolved_binary = expand_tilde(binary);
+
+    let coord = coordinator();
+    if coord.is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+    if opts.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+        return Err(crate::core::flow_engine::FlowStepError::new(format!(
+            "Pipeline '{binary}' cancelled"
+        ))
+        .with_name("PipelineError")
+        .with_code(Value::String("CANCELLED".to_string())));
+    }
+
+    // TTY-gated fresh pre-spawn pgid baseline (#339 #470, #473): zero cost when not on a TTY.
+    let pre_spawn_pgid_baseline = capture_pre_spawn_pgid_baseline(isolated).await;
+    if coord.is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+    if opts.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+        return Err(crate::core::flow_engine::FlowStepError::new(format!(
+            "Pipeline '{binary}' cancelled"
+        ))
+        .with_name("PipelineError")
+        .with_code(Value::String("CANCELLED".to_string())));
+    }
+
+    let mut cmd = Command::new(&resolved_binary);
+    cmd.args(&str_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_clear()
+        .envs(&merged_env);
+
+    if let Some(ref dir) = resolved_cwd {
+        cmd.current_dir(dir);
+    }
+
+    #[cfg(unix)]
+    if isolated {
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let step_spawn_epoch_sec = Some(current_epoch_sec());
+    #[cfg(unix)]
+    let step_spawn_start_tick = if !isolated {
+        read_linux_uptime_ticks_sync()
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let step_spawn_start_tick: Option<u64> = None;
+
+    let mut child = cmd.spawn().map_err(|e| {
+        let (code_str, detail) = format_spawn_io_error(&e, &resolved_binary);
+        crate::core::flow_engine::FlowStepError::new(format!(
+            "Failed to execute pipeline '{binary}': {detail}"
+        ))
+        .with_name("PipelineError")
+        .with_code(Value::String(code_str))
+    })?;
+
+    let pid = child.id().unwrap_or(0);
+    #[cfg(unix)]
+    let initial_root_start_id = if !isolated && pid > 0 {
+        read_linux_start_id_sync(pid)
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let initial_root_start_id: Option<String> = None;
+
+    let entry = Arc::new(ActiveChildEntry {
+        id: coord.next_id.fetch_add(1, Ordering::SeqCst),
+        pid,
+        isolated,
+        step_label: step_label.clone(),
+        root_exited: AtomicBool::new(false),
+        terminating: AtomicBool::new(false),
+        signal_cancelled: AtomicBool::new(false),
+        warned_walk_unavailable: AtomicBool::new(false),
+        cancel_notify: tokio::sync::Notify::new(),
+        tracked_pids: Mutex::new(HashMap::new()),
+        root_start_id: Mutex::new(initial_root_start_id),
+        pre_spawn_pgid_baseline,
+        step_spawn_epoch_sec,
+        step_spawn_start_tick,
+    });
+    if pid > 0 {
+        coord.register_active(&entry);
+    }
+
+    let mut stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let stdin_task = tokio::spawn(async move {
+        if let Some(mut s) = stdin.take() {
+            if let Some(bytes) = input_bytes {
+                let _ = s.write_all(&bytes).await;
+            }
+            let _ = s.shutdown().await;
+        }
+    });
+
+    // Stream stdout through an mpsc channel so post-exit 5s idle timer resets on every chunk (B2).
+    // F2: once `stdout_discard` is set (or receiver drops), keep draining until EOF to avoid SIGPIPE.
+    let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+    let stdout_discard = Arc::new(AtomicBool::new(false));
+    let stdout_discard_clone = Arc::clone(&stdout_discard);
+    let stdout_reader_task = tokio::spawn(async move {
+        let mut draining_only = false;
+        if let Some(mut reader) = stdout {
+            let mut buf = [0u8; 8192];
+            loop {
+                match reader.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if draining_only || stdout_discard_clone.load(Ordering::Relaxed) {
+                            draining_only = true;
+                            continue;
+                        }
+                        if stdout_tx.send(buf[..n].to_vec()).await.is_err() {
+                            draining_only = true;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    });
+
+    let stderr_buf_shared = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stderr_buf_clone = stderr_buf_shared.clone();
+    let stderr_discard = Arc::new(AtomicBool::new(false));
+    let stderr_discard_clone = Arc::clone(&stderr_discard);
+    let forward_stderr = opts.stderr_forward;
+    let step_label_clone = step_label.clone();
+    let stderr_task = tokio::spawn(async move {
+        let mut forwarder = if forward_stderr {
+            Some(StderrForwarder::new(&step_label_clone))
+        } else {
+            None
+        };
+        if let Some(mut reader) = stderr {
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if stderr_discard_clone.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        if let Ok(mut all) = stderr_buf_clone.lock() {
+                            all.extend_from_slice(&buf[..n]);
+                        }
+                        if let Some(ref mut fwd) = forwarder {
+                            fwd.push(&buf[..n]);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        if !stderr_discard_clone.load(Ordering::Relaxed) {
+            if let Some(ref mut fwd) = forwarder {
+                fwd.flush();
+            }
+        }
+    });
+
+    // Collect stdout concurrently while waiting for child exit + optional timeout + cancel + parent signal.
+    let mut stdout_collected = Vec::<u8>::new();
+    let mut stdout_closed = false;
+
+    enum PipeWait {
+        Exited(std::process::ExitStatus),
+        WaitErr(std::io::Error),
+        TimedOut(u64),
+        Cancelled,
+        SignalShutdown,
+    }
+
+    let wait_res = if let Some(ms) = timeout_ms {
+        let deadline = tokio::time::sleep(Duration::from_millis(ms));
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                res = child.wait() => {
+                    break match res {
+                        Ok(st) => PipeWait::Exited(st),
+                        Err(e) => PipeWait::WaitErr(e),
+                    };
+                }
+                _ = entry.cancel_notify.notified() => break PipeWait::SignalShutdown,
+                _ = wait_cancelled(&opts.cancel) => break PipeWait::Cancelled,
+                maybe_chunk = stdout_rx.recv(), if !stdout_closed => {
+                    match maybe_chunk {
+                        Some(chunk) => stdout_collected.extend_from_slice(&chunk),
+                        None => stdout_closed = true,
+                    }
+                }
+                _ = &mut deadline => break PipeWait::TimedOut(ms),
+            }
+        }
+    } else {
+        loop {
+            tokio::select! {
+                res = child.wait() => {
+                    break match res {
+                        Ok(st) => PipeWait::Exited(st),
+                        Err(e) => PipeWait::WaitErr(e),
+                    };
+                }
+                _ = entry.cancel_notify.notified() => break PipeWait::SignalShutdown,
+                _ = wait_cancelled(&opts.cancel) => break PipeWait::Cancelled,
+                maybe_chunk = stdout_rx.recv(), if !stdout_closed => {
+                    match maybe_chunk {
+                        Some(chunk) => stdout_collected.extend_from_slice(&chunk),
+                        None => stdout_closed = true,
+                    }
+                }
+            }
+        }
+    };
+
+    let status = match wait_res {
+        PipeWait::SignalShutdown => {
+            stdin_task.abort();
+            drain_pipe_in_background(stdout_discard, stdout_reader_task);
+            drain_pipe_in_background(stderr_discard, stderr_task);
+            spawn_reaper(child, Arc::clone(&entry));
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
+        PipeWait::Cancelled => {
+            stdin_task.abort();
+            drain_pipe_in_background(stdout_discard, stdout_reader_task);
+            drain_pipe_in_background(stderr_discard, stderr_task);
+            coord.unregister_active(&entry);
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    pid,
+                    isolated,
+                    step_label.clone(),
+                    false,
+                    Some(Arc::clone(&entry)),
+                    entry.snapshot_tracked(),
+                    entry.get_root_start_id(),
+                    entry.pre_spawn_pgid_baseline.clone(),
+                    entry.step_spawn_epoch_sec,
+                    entry.step_spawn_start_tick,
+                    entry.warned_walk_unavailable.load(Ordering::SeqCst),
+                );
+            }
+            spawn_reaper(child, entry);
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "Pipeline '{binary}' cancelled"
+            ))
+            .with_name("PipelineError")
+            .with_code(Value::String("CANCELLED".to_string())));
+        }
+        PipeWait::TimedOut(ms) => {
+            stdin_task.abort();
+            drain_pipe_in_background(stdout_discard, stdout_reader_task);
+            drain_pipe_in_background(stderr_discard, stderr_task);
+            coord.unregister_active(&entry);
+            if !entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    pid,
+                    isolated,
+                    step_label.clone(),
+                    false,
+                    Some(Arc::clone(&entry)),
+                    entry.snapshot_tracked(),
+                    entry.get_root_start_id(),
+                    entry.pre_spawn_pgid_baseline.clone(),
+                    entry.step_spawn_epoch_sec,
+                    entry.step_spawn_start_tick,
+                    entry.warned_walk_unavailable.load(Ordering::SeqCst),
+                );
+            }
+            spawn_reaper(child, entry);
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "Pipeline '{binary}' timed out after {ms}ms"
+            ))
+            .with_name("PipelineError")
+            .with_code(Value::String("TIMEOUT".to_string())));
+        }
+        PipeWait::WaitErr(e) => {
+            entry.mark_root_exited();
+            coord.unregister_active(&entry);
+            stdin_task.abort();
+            stdout_reader_task.abort();
+            stderr_task.abort();
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "Failed to execute pipeline '{binary}': {e}"
+            ))
+            .with_name("PipelineError")
+            .with_code(Value::String("SPAWN_ERROR".to_string())));
+        }
+        PipeWait::Exited(st) => st,
+    };
+
+    entry.mark_root_exited();
+    stdin_task.abort();
+
+    let exit_sig = exit_signal_name(&status);
+    let exit_code = status.code();
+
+    // Hold non-isolated SIGINT/SIGTERM exit trees briefly BEFORE unregistering from active_children
+    // so there is zero gap where both maps are empty during a killpg(SIGINT) race (#338 / #339 / #342).
+    let hold_recent_for_ctrl_c = !isolated
+        && cfg!(unix)
+        && pid > 0
+        && matches!(exit_sig.as_deref(), Some("SIGINT") | Some("SIGTERM"))
+        && !entry.terminating.load(Ordering::SeqCst)
+        && !coord.is_shutting_down();
+    if hold_recent_for_ctrl_c {
+        coord.record_recent_exit(&entry);
+    }
+    coord.unregister_active(&entry);
+
+    if entry.is_signal_cancelled() || coord.is_shutting_down() {
+        drain_pipe_in_background(stdout_discard, stdout_reader_task);
+        drain_pipe_in_background(stderr_discard, stderr_task);
+        std::future::pending::<()>().await;
+        unreachable!()
+    }
+
+    // B2: Post-exit stdout drain with 5s idle timer reset on every chunk (cancelled immediately on parent signal).
+    let mut stdout_reader_opt = Some(stdout_reader_task);
+    let mut stderr_task_opt = Some(stderr_task);
+    while !stdout_closed {
+        tokio::select! {
+            _ = entry.cancel_notify.notified() => {
+                if let Some(t) = stdout_reader_opt.take() {
+                    drain_pipe_in_background(Arc::clone(&stdout_discard), t);
+                }
+                if let Some(t) = stderr_task_opt.take() {
+                    drain_pipe_in_background(Arc::clone(&stderr_discard), t);
+                }
+                std::future::pending::<()>().await;
+                unreachable!()
+            }
+            res = tokio::time::timeout(Duration::from_millis(PIPELINE_POST_EXIT_IDLE_MS), stdout_rx.recv()) => {
+                match res {
+                    Ok(Some(chunk)) => stdout_collected.extend_from_slice(&chunk),
+                    Ok(None) => stdout_closed = true,
+                    Err(_) => {
+                        eprintln!("[{step_label}] stopped waiting for output 5 s after exit; a background process still holds stdout");
+                        if let Some(t) = stdout_reader_opt.take() {
+                            t.abort();
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(t) = stdout_reader_opt.take() {
+        t.abort();
+    }
+
+    let stderr_grace = if exit_code == Some(0) && exit_sig.is_none() {
+        STDERR_EXIT0_DRAIN_MS
+    } else {
+        POST_EXIT_GRACE_MS
+    };
+    let mut stderr_handle = stderr_task_opt.take().unwrap();
+    tokio::select! {
+        _ = entry.cancel_notify.notified() => {
+            drain_pipe_in_background(stderr_discard, stderr_handle);
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
+        res = tokio::time::timeout(Duration::from_millis(stderr_grace), &mut stderr_handle) => {
+            if res.is_err() {
+                stderr_handle.abort();
+            }
+        }
+    }
+
+    if entry.is_signal_cancelled() || coord.is_shutting_down() {
+        std::future::pending::<()>().await;
+    }
+
+    let full_stderr = stderr_buf_shared
+        .lock()
+        .map(|b| String::from_utf8_lossy(&b).to_string())
+        .unwrap_or_default();
+
+    if let Some(sig) = exit_sig {
+        if hold_recent_for_ctrl_c {
+            // #339 / #342 settle-defer window: let parent's SIGINT/SIGTERM handler run first on
+            // terminal/killpg Ctrl+C; if third-party killed child, reject normally after 50ms.
+            tokio::time::sleep(Duration::from_millis(CTRL_C_SETTLE_DEFER_MS)).await;
+            if entry.is_signal_cancelled() || coord.is_shutting_down() {
+                std::future::pending::<()>().await;
+            }
+        }
+        return Err(crate::core::flow_engine::FlowStepError::new(format!(
+            "Pipeline '{binary}' terminated by signal {sig}: {full_stderr}"
+        ))
+        .with_name("PipelineError")
+        .with_code(Value::String(sig.clone()))
+        .with_signal(sig));
+    }
+
+    if exit_code != Some(0) {
+        let code = exit_code.unwrap_or(1);
+        return Err(crate::core::flow_engine::FlowStepError::new(format!(
+            "Pipeline '{binary}' exited with code {code}: {full_stderr}"
+        ))
+        .with_name("PipelineError")
+        .with_code(serde_json::json!(code)));
+    }
+
+    let stdout_str = String::from_utf8_lossy(&stdout_collected).trim().to_string();
+    if opts.format == "text" {
+        return Ok(Value::String(stdout_str));
+    }
+
+    serde_json::from_str::<Value>(&stdout_str).map_err(|e| {
+        crate::core::flow_engine::FlowStepError::new(format!(
+            "Failed to parse pipeline output as JSON: {e}"
+        ))
+        .with_name("PipelineError")
+        .with_code(Value::String("INVALID_OUTPUT".to_string()))
+    })
+}

@@ -1,0 +1,194 @@
+{# ProcessCoordinator lifecycle: shutdown flag, signal listener, live tracker, active/recent-exit tracking. #}
+    fn is_shutting_down(&self) -> bool {
+        self.shutdown_signal.load(Ordering::SeqCst) != 0
+    }
+
+    fn ensure_signal_listener(self: &Arc<Self>) {
+        if self.signal_listener_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            let coord = Arc::clone(self);
+            tokio::spawn(async move {
+                use tokio::signal::unix::{signal as unix_sig, SignalKind};
+                let Ok(mut sigint) = unix_sig(SignalKind::interrupt()) else {
+                    return;
+                };
+                let Ok(mut sigterm) = unix_sig(SignalKind::terminate()) else {
+                    return;
+                };
+                loop {
+                    let sig = tokio::select! {
+                        Some(()) = sigint.recv() => SIG_INT,
+                        Some(()) = sigterm.recv() => SIG_TERM,
+                        else => break,
+                    };
+                    coord.on_parent_signal(sig);
+                }
+            });
+        }
+        #[cfg(windows)]
+        {
+            let coord = Arc::clone(self);
+            tokio::spawn(async move {
+                loop {
+                    if tokio::signal::ctrl_c().await.is_ok() {
+                        coord.on_parent_signal(2);
+                    } else {
+                        break;
+                    }
+                }
+            });
+        }
+    }
+
+    #[cfg(unix)]
+    fn ensure_live_tracker(self: &Arc<Self>) {
+        if self.live_tracker_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let coord = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut backoff_ms = LIVE_TRACK_MIN_MS;
+            loop {
+                let has_entries = coord
+                    .live_tracked
+                    .lock()
+                    .map(|m| !m.is_empty())
+                    .unwrap_or(false);
+                if !has_entries {
+                    backoff_ms = LIVE_TRACK_MIN_MS;
+                    coord.live_tracker_notify.notified().await;
+                    tokio::time::sleep(Duration::from_millis(LIVE_TRACK_INITIAL_MS)).await;
+                }
+
+                let entries: Vec<Arc<ActiveChildEntry>> = coord
+                    .live_tracked
+                    .lock()
+                    .map(|m| m.values().cloned().collect())
+                    .unwrap_or_default();
+                if entries.is_empty() {
+                    continue;
+                }
+
+                let (snap_opt, _reason) = snapshot_processes_async_uncached().await;
+                let Some(snap) = snap_opt else {
+                    if let Ok(mut m) = coord.live_tracked.lock() {
+                        m.clear();
+                    }
+                    backoff_ms = LIVE_TRACK_MIN_MS;
+                    continue;
+                };
+
+                let mut any_initial_only = false;
+                let mut any_changed_after_init = false;
+                let self_pid = std::process::id();
+                for entry in entries {
+                    if entry.pid == 0 || entry.is_root_exited() {
+                        if let Ok(mut m) = coord.live_tracked.lock() {
+                            m.remove(&entry.id);
+                        }
+                        continue;
+                    }
+                    let mut tracked = entry
+                        .tracked_pids
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    let prev_size = tracked.len();
+                    let cur_root_start = entry.get_root_start_id();
+                    let rec = reconcile_tracked_tree(
+                        &mut tracked,
+                        &snap,
+                        ReconcileOpts {
+                            root_pid: entry.pid,
+                            root_exited: entry.is_root_exited(),
+                            root_start_id: cur_root_start,
+                            adopt_init_orphans_in_pgid: false,
+                            pre_spawn_pgid_baseline: None,
+                            step_spawn_epoch_sec: None,
+                            step_spawn_start_tick: None,
+                            self_pid,
+                            self_pgid_override: None,
+                        },
+                    );
+                    if let Ok(mut g) = entry.root_start_id.lock() {
+                        *g = rec.root_start_id;
+                    }
+                    let new_size = tracked.len();
+                    if let Ok(mut g) = entry.tracked_pids.lock() {
+                        *g = tracked;
+                    }
+                    if !rec.newly_added.is_empty() || new_size != prev_size {
+                        if prev_size == 0 {
+                            any_initial_only = true;
+                        } else {
+                            any_changed_after_init = true;
+                        }
+                    }
+                }
+
+                if any_changed_after_init {
+                    backoff_ms = LIVE_TRACK_MIN_MS;
+                } else if any_initial_only {
+                    backoff_ms = LIVE_TRACK_POST_INIT_MS;
+                } else {
+                    backoff_ms = (backoff_ms * 4).min(LIVE_TRACK_MAX_MS);
+                }
+
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                    _ = coord.live_tracker_notify.notified() => {
+                        backoff_ms = LIVE_TRACK_MIN_MS;
+                        tokio::time::sleep(Duration::from_millis(LIVE_TRACK_INITIAL_MS)).await;
+                    }
+                }
+            }
+        });
+    }
+
+    fn register_active(self: &Arc<Self>, entry: &Arc<ActiveChildEntry>) {
+        self.ensure_signal_listener();
+        if let Ok(mut m) = self.active_children.lock() {
+            m.insert(entry.id, Arc::clone(entry));
+        }
+        #[cfg(unix)]
+        if !entry.isolated && entry.pid > 0 {
+            if let Ok(mut m) = self.live_tracked.lock() {
+                m.insert(entry.id, Arc::clone(entry));
+            }
+            self.ensure_live_tracker();
+            self.live_tracker_notify.notify_one();
+        }
+    }
+
+    fn unregister_active(&self, entry: &Arc<ActiveChildEntry>) {
+        if let Ok(mut m) = self.active_children.lock() {
+            m.remove(&entry.id);
+        }
+        if let Ok(mut m) = self.live_tracked.lock() {
+            m.remove(&entry.id);
+        }
+    }
+
+    fn record_recent_exit(&self, entry: &Arc<ActiveChildEntry>) {
+        let mut descendants = entry.snapshot_tracked();
+        descendants.remove(&entry.pid);
+        let now = Instant::now();
+        let rec = RecentExitedTree {
+            pid: entry.pid,
+            step_label: entry.step_label.clone(),
+            tracked_pids: descendants,
+            root_start_id: entry.get_root_start_id(),
+            pre_spawn_pgid_baseline: entry.pre_spawn_pgid_baseline.clone(),
+            step_spawn_epoch_sec: entry.step_spawn_epoch_sec,
+            step_spawn_start_tick: entry.step_spawn_start_tick,
+            warned_walk_unavailable: entry.warned_walk_unavailable.load(Ordering::SeqCst),
+            expires_at: now + Duration::from_millis(RECENT_EXIT_HOLD_MS),
+        };
+        if let Ok(mut m) = self.recently_exited.lock() {
+            m.retain(|_, v| v.expires_at > now);
+            m.insert(entry.pid, rec);
+        }
+    }

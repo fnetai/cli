@@ -1,0 +1,8 @@
+{# `call: bin:<name>` (#317 call/1 protocol) orchestrator. #}
+{%- include "./value-type.rs.njk" %}
+
+{# Whitespace exception: base emits 1 newline after this gated block when on and 2 when off; do not copy this trailing-dash / trimmed-comment leaf form to new partials. -#}
+{% if rust.flowNeedsCallBin -%}
+{% include "./resolve.rs.njk" %}
+{%- include "./run.rs.njk" %}
+{% endif -%}

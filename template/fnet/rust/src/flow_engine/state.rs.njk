@@ -1,0 +1,162 @@
+{# FlowState: shared v:: variables, per-task for:: stack, and active except: error. #}
+
+/// Shared flow variable state (`v::`), per-task `for::` stack, and active `except:` error.
+#[derive(Clone)]
+pub struct FlowState {
+    vars: Arc<Mutex<Map<String, Value>>>,
+    for_stack: Vec<(String, Value)>,
+    current_error: Option<ErrorView>,
+}
+
+impl FlowState {
+    pub fn new() -> Self {
+        Self {
+            vars: Arc::new(Mutex::new(Map::new())),
+            for_stack: Vec::new(),
+            current_error: None,
+        }
+    }
+
+    pub fn with_error(&self, err: &FlowStepError) -> Self {
+        Self {
+            vars: self.vars.clone(),
+            for_stack: self.for_stack.clone(),
+            current_error: Some(ErrorView::from_error(err)),
+        }
+    }
+
+    pub fn current_error(&self) -> ErrorView {
+        self.current_error.clone().unwrap_or_else(ErrorView::empty)
+    }
+
+    /// Assign a flow variable (dot-prop semantics into objects and arrays).
+    /// Assigning `None` (undefined) removes the key so it stays absent from JSON output (#349 N1).
+    pub fn set_var(&self, key: &str, value: Option<Value>) {
+        let mut guard = self.vars.lock().unwrap_or_else(|e| e.into_inner());
+        let segs = parse_path_segments(key);
+        if segs.is_empty() {
+            return;
+        }
+        match value {
+            Some(val) => {
+                if segs.len() == 1 {
+                    if let PathSeg::Key(ref k) = segs[0] {
+                        guard.insert(k.clone(), val);
+                        return;
+                    }
+                }
+                set_nested_root(&mut guard, &segs, val);
+            }
+            None => {
+                remove_nested_root(&mut guard, &segs);
+            }
+        }
+    }
+
+    /// Infallible `e::` accessor for bare `v::x`: returns `Value::Null` when unset (#349 N1/N2).
+    pub fn get_var(&self, key: &str) -> Value {
+        let guard = self.vars.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(key).cloned().unwrap_or(Value::Null)
+    }
+
+    /// Infallible `e::` accessor for dotted/indexed `v::a.b`: returns `Value::Null` when missing
+    /// (no `?`, safe inside Rust closures, #349 N2).
+    pub fn get_var_path(&self, path: &str) -> Value {
+        self.get_var_path_opt(path)
+            .ok()
+            .flatten()
+            .unwrap_or(Value::Null)
+    }
+
+    /// ExprIR accessor for bare `v::x`: returns `Option<Value>` (`None` when unset).
+    pub fn get_var_opt(&self, key: &str) -> Option<Value> {
+        let guard = self.vars.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(key).cloned()
+    }
+
+    /// ExprIR accessor for dotted/indexed `v::a.b` outside `e::`:
+    /// traversing through missing/`null` throws `TypeError` (matching Bun).
+    pub fn get_var_path_opt(&self, path: &str) -> Result<Option<Value>, FlowStepError> {
+        let guard = self.vars.lock().unwrap_or_else(|e| e.into_inner());
+        let segs = parse_path_segments(path);
+        if segs.is_empty() {
+            return Ok(None);
+        }
+        let first = match &segs[0] {
+            PathSeg::Key(k) => guard.get(k),
+            PathSeg::Index(i) => guard.get(&i.to_string()),
+        };
+        if segs.len() == 1 {
+            return Ok(first.cloned());
+        }
+        let Some(root_val) = first else {
+            return Err(FlowStepError::new(format!(
+                "Cannot read properties of undefined (reading '{}')",
+                seg_label(&segs[1])
+            ))
+            .with_name("TypeError"));
+        };
+        traverse_value_checked(root_val, &segs[1..])
+    }
+
+    pub fn push_for(&mut self, name: &str, val: Value) {
+        self.for_stack.push((name.to_string(), val));
+    }
+
+    pub fn pop_for(&mut self) {
+        self.for_stack.pop();
+    }
+
+    /// Infallible `e::` accessor for bare `for::x`: returns `Value::Null` when unset (#349 N1/N2).
+    pub fn get_for(&self, key: &str) -> Value {
+        self.for_stack
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .unwrap_or(Value::Null)
+    }
+
+    /// Infallible `e::` accessor for dotted/indexed `for::row.n` (no `?`, safe inside closures, #349 N2).
+    pub fn get_for_path(&self, path: &str) -> Value {
+        self.get_for_path_opt(path)
+            .ok()
+            .flatten()
+            .unwrap_or(Value::Null)
+    }
+
+    /// ExprIR accessor for bare `for::x`: returns `Option<Value>`.
+    pub fn get_for_opt(&self, key: &str) -> Option<Value> {
+        self.for_stack
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    }
+
+    /// ExprIR accessor for dotted/indexed `for::row.n` outside `e::`.
+    pub fn get_for_path_opt(&self, path: &str) -> Result<Option<Value>, FlowStepError> {
+        let segs = parse_path_segments(path);
+        if segs.is_empty() {
+            return Ok(None);
+        }
+        let root_name = seg_label(&segs[0]);
+        let found = self
+            .for_stack
+            .iter()
+            .rev()
+            .find(|(k, _)| k == &root_name)
+            .map(|(_, v)| v);
+        if segs.len() == 1 {
+            return Ok(found.cloned());
+        }
+        let Some(root_val) = found else {
+            return Err(FlowStepError::new(format!(
+                "Cannot read properties of undefined (reading '{}')",
+                seg_label(&segs[1])
+            ))
+            .with_name("TypeError"));
+        };
+        traverse_value_checked(root_val, &segs[1..])
+    }
+}

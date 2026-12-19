@@ -1,0 +1,94 @@
+{# JSON serialization, IntoFlowStepError trait impls, and WrapValue dispatch wrapper. #}
+
+/// Convert any `serde::Serialize` Rust expression result into a `serde_json::Value`.
+pub fn into_json_value<T: serde::Serialize>(val: T) -> Result<Value, FlowStepError> {
+    serde_json::to_value(val)
+        .map_err(|e| FlowStepError::new(format!("Failed to convert value to JSON: {e}")))
+}
+
+/// Conversion trait for error types returned from `use:e::` / Rust closures.
+pub trait IntoFlowStepError {
+    fn into_flow_step_error(self) -> FlowStepError;
+}
+
+impl IntoFlowStepError for FlowStepError {
+    fn into_flow_step_error(self) -> FlowStepError {
+        self
+    }
+}
+
+impl IntoFlowStepError for crate::FlowError {
+    fn into_flow_step_error(self) -> FlowStepError {
+        FlowStepError::from(self)
+    }
+}
+
+impl IntoFlowStepError for Box<dyn std::error::Error> {
+    fn into_flow_step_error(self) -> FlowStepError {
+        FlowStepError::new(self.to_string())
+    }
+}
+
+impl IntoFlowStepError for Box<dyn std::error::Error + Send + Sync> {
+    fn into_flow_step_error(self) -> FlowStepError {
+        FlowStepError::new(self.to_string())
+    }
+}
+
+impl IntoFlowStepError for String {
+    fn into_flow_step_error(self) -> FlowStepError {
+        FlowStepError::new(self)
+    }
+}
+
+impl IntoFlowStepError for &str {
+    fn into_flow_step_error(self) -> FlowStepError {
+        FlowStepError::new(self)
+    }
+}
+
+impl IntoFlowStepError for std::io::Error {
+    fn into_flow_step_error(self) -> FlowStepError {
+        FlowStepError::new(self.to_string())
+    }
+}
+
+impl IntoFlowStepError for serde_json::Error {
+    fn into_flow_step_error(self) -> FlowStepError {
+        FlowStepError::new(self.to_string())
+    }
+}
+
+/// Inherent-method-over-trait dispatch wrapper (#349 M7 & N1):
+/// - `WrapValue<Result<T, E>>`: unwraps `Ok(v)` or raises `Err(e)`!
+/// - `WrapValue<Option<T>>`: `Some(v)` -> `Ok(Some(json))`, `None` -> `Ok(None)` (undefined)!
+/// - `WrapValue<T>` (fallback): serialises any plain `T: Serialize` to `Ok(Some(json))`!
+pub struct WrapValue<T>(pub Option<T>);
+
+impl<T: serde::Serialize, E: IntoFlowStepError> WrapValue<Result<T, E>> {
+    pub fn into_flow_opt(&mut self) -> Result<Option<Value>, FlowStepError> {
+        match self.0.take().unwrap() {
+            Ok(v) => into_json_value(v).map(Some),
+            Err(e) => Err(e.into_flow_step_error()),
+        }
+    }
+}
+
+impl<T: serde::Serialize> WrapValue<Option<T>> {
+    pub fn into_flow_opt(&mut self) -> Result<Option<Value>, FlowStepError> {
+        match self.0.take().unwrap() {
+            Some(v) => into_json_value(v).map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+pub trait WrapValueFallback {
+    fn into_flow_opt(&mut self) -> Result<Option<Value>, FlowStepError>;
+}
+
+impl<T: serde::Serialize> WrapValueFallback for WrapValue<T> {
+    fn into_flow_opt(&mut self) -> Result<Option<Value>, FlowStepError> {
+        into_json_value(self.0.take().unwrap()).map(Some)
+    }
+}

@@ -1,0 +1,30 @@
+{# Zero-crate catch-unwind future wrapper and panic-to-FlowStepError conversion. #}
+
+/// Zero-crate catch-unwind future wrapper (same idiom as call/1 mode in #327) so a panic
+/// inside any step converts into `FlowStepError { name: "Panic" }` catchable by `try`/`except`
+/// at any recursion depth (#349 N3).
+pub struct CatchUnwindFuture<F>(pub F);
+
+impl<F: Future> Future for CatchUnwindFuture<F> {
+    type Output = Result<F::Output, Box<dyn Any + Send>>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let inner = unsafe { self.map_unchecked_mut(|s| &mut s.0) };
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.poll(cx))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(val)) => Poll::Ready(Ok(val)),
+            Err(payload) => Poll::Ready(Err(payload)),
+        }
+    }
+}
+
+pub fn panic_payload_to_error(payload: Box<dyn Any + Send>) -> FlowStepError {
+    let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "Step panicked".to_string()
+    };
+    FlowStepError::new(msg).with_name("Panic")
+}

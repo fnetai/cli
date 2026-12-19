@@ -1,0 +1,94 @@
+{# Shared FlowContext passed to every step and subworkflow (depth, optional secrets and cancel). #}
+
+/// Shared execution context passed to every step and subworkflow.
+#[derive(Clone)]
+pub struct FlowContext {
+    pub depth: usize,
+{%- if rust.secretsEnabled %}
+    pub secrets: Option<Arc<crate::Context>>,
+{%- endif %}
+{%- if rust.flowNeedsProcess %}
+    pub cancel: CancelToken,
+{%- endif %}
+}
+
+impl Default for FlowContext {
+    fn default() -> Self {
+        Self {
+            depth: 0,
+{%- if rust.secretsEnabled %}
+            secrets: None,
+{%- endif %}
+{%- if rust.flowNeedsProcess %}
+            cancel: CancelToken::new(),
+{%- endif %}
+        }
+    }
+}
+
+const MAX_CALL_DEPTH: usize = 50_000;
+
+impl FlowContext {
+    pub fn new() -> Self {
+        Self::default()
+    }
+{%- if rust.flowNeedsProcess %}
+
+    pub fn with_cancel(cancel: CancelToken) -> Self {
+        Self {
+            depth: 0,
+{%- if rust.secretsEnabled %}
+            secrets: None,
+{%- endif %}
+            cancel,
+        }
+    }
+{%- endif %}
+
+    pub fn enter_subflow(&self) -> Result<Self, FlowStepError> {
+        if self.depth >= MAX_CALL_DEPTH {
+            return Err(
+                FlowStepError::new("Maximum call stack size exceeded").with_name("RangeError")
+            );
+        }
+        Ok(Self {
+            depth: self.depth + 1,
+{%- if rust.secretsEnabled %}
+            secrets: self.secrets.clone(),
+{%- endif %}
+{%- if rust.flowNeedsProcess %}
+            cancel: self.cancel.clone(),
+{%- endif %}
+        })
+    }
+{%- if rust.secretsEnabled %}
+
+    pub fn with_secrets(ctx: &crate::Context) -> Self {
+        Self {
+            depth: 0,
+            secrets: Some(Arc::new(ctx.clone())),
+{%- if rust.flowNeedsProcess %}
+            cancel: CancelToken::new(),
+{%- endif %}
+        }
+    }
+{%- if rust.flowNeedsProcess %}
+
+    pub fn with_secrets_and_cancel(ctx: &crate::Context, cancel: CancelToken) -> Self {
+        Self {
+            depth: 0,
+            secrets: Some(Arc::new(ctx.clone())),
+            cancel,
+        }
+    }
+{%- endif %}
+
+    pub fn secret(&self, name: &str) -> Result<String, FlowStepError> {
+        let res = match &self.secrets {
+            Some(c) => c.secret(name),
+            None => crate::Context::new().secret(name),
+        };
+        res.map_err(FlowStepError::from)
+    }
+{%- endif %}
+}

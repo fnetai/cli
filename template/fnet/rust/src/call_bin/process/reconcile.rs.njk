@@ -1,0 +1,219 @@
+{# PID-identity descendant-tree reconciliation and group/PID signaling helpers. #}
+
+#[cfg(unix)]
+pub struct ReconcileOpts<'a> {
+    pub root_pid: u32,
+    pub root_exited: bool,
+    pub root_start_id: Option<String>,
+    pub adopt_init_orphans_in_pgid: bool,
+    pub pre_spawn_pgid_baseline: Option<&'a HashMap<u32, String>>,
+    pub step_spawn_epoch_sec: Option<i64>,
+    pub step_spawn_start_tick: Option<u64>,
+    pub self_pid: u32,
+    pub self_pgid_override: Option<u32>,
+}
+
+#[cfg(unix)]
+pub struct ReconcileResult {
+    pub verified_pids: Vec<u32>,
+    pub newly_added: Vec<u32>,
+    pub root_start_id: Option<String>,
+}
+
+/// Reconcile `tracked_pids` (`pid -> start_id`) against a fresh snapshot (#338 / #339):
+/// - Prunes dead, zombie, or reused PIDs (`start_id` mismatch).
+/// - Seeds `root_pid` only while unreaped.
+/// - On parent-signal path only (with valid pre-spawn pgid baseline), adopts `ppid == 1` orphans
+///   in our own `pgid` absent from baseline and started >= step spawn.
+/// - BFS walks descendants from all surviving verified PIDs (catching reparented & post-snapshot forks).
+/// - Returns verified & newly-added PIDs ordered deepest-descendant-first.
+#[cfg(unix)]
+pub fn reconcile_tracked_tree(
+    tracked_pids: &mut HashMap<u32, String>,
+    snapshot: &ProcSnapshot,
+    opts: ReconcileOpts<'_>,
+) -> ReconcileResult {
+    let mut next_root_start_id = opts.root_start_id;
+    let self_pid = opts.self_pid;
+
+    let mut surviving = Vec::new();
+    let mut pruned_reused = HashSet::new();
+    let existing: Vec<(u32, String)> = tracked_pids
+        .iter()
+        .map(|(&p, s)| (p, s.clone()))
+        .collect();
+    for (p, expected_start_id) in existing {
+        if p <= 1 || p == self_pid || (p == opts.root_pid && opts.root_exited) {
+            tracked_pids.remove(&p);
+            continue;
+        }
+        match snapshot.by_pid.get(&p) {
+            Some(info) if !info.zombie && info.start_id == expected_start_id => {
+                surviving.push(p);
+            }
+            Some(info) => {
+                if info.start_id != expected_start_id {
+                    pruned_reused.insert(p);
+                }
+                tracked_pids.remove(&p);
+            }
+            None => {
+                tracked_pids.remove(&p);
+            }
+        }
+    }
+
+    // 2. Seed root_pid only while unreaped.
+    if opts.root_pid > 1 && opts.root_pid != self_pid && !opts.root_exited {
+        if let Some(root_info) = snapshot.by_pid.get(&opts.root_pid) {
+            if !root_info.zombie {
+                if next_root_start_id.is_none() {
+                    next_root_start_id = Some(root_info.start_id.clone());
+                }
+                if next_root_start_id.as_deref() == Some(root_info.start_id.as_str())
+                    && !tracked_pids.contains_key(&opts.root_pid)
+                {
+                    tracked_pids.insert(opts.root_pid, root_info.start_id.clone());
+                    surviving.push(opts.root_pid);
+                }
+            }
+        }
+    }
+
+    let mut newly_added_set = HashSet::new();
+
+    // 3. Parent-signal path ONLY: adopt init-reparented orphans in self_pgid absent from baseline.
+    if opts.adopt_init_orphans_in_pgid {
+        if let Some(baseline) = opts.pre_spawn_pgid_baseline {
+            let self_pgid = opts
+                .self_pgid_override
+                .or_else(|| snapshot.by_pid.get(&self_pid).map(|i| i.pgid));
+            if let Some(pgid) = self_pgid.filter(|&g| g > 1) {
+                let min_tick = next_root_start_id
+                    .as_deref()
+                    .and_then(parse_proc_start_tick)
+                    .or(opts.step_spawn_start_tick);
+                let min_sec = next_root_start_id
+                    .as_deref()
+                    .and_then(parse_ps_lstart_sec)
+                    .or(opts.step_spawn_epoch_sec);
+                for info in snapshot.by_pid.values() {
+                    let p = info.pid;
+                    if p <= 1
+                        || p == self_pid
+                        || (p == opts.root_pid && opts.root_exited)
+                        || info.zombie
+                        || info.pgid != pgid
+                        || info.ppid != 1
+                        || tracked_pids.contains_key(&p)
+                        || pruned_reused.contains(&p)
+                        || baseline.get(&p).map(|s| s.as_str()) == Some(info.start_id.as_str())
+                    {
+                        continue;
+                    }
+                    let started_at_or_after = if let Some(tick) = info.start_tick {
+                        min_tick.map(|mt| tick >= mt).unwrap_or(false)
+                    } else if let Some(sec) = info.start_sec {
+                        min_sec.map(|ms| sec >= ms).unwrap_or(false)
+                    } else {
+                        false
+                    };
+                    if !started_at_or_after {
+                        continue;
+                    }
+                    tracked_pids.insert(p, info.start_id.clone());
+                    surviving.push(p);
+                    newly_added_set.insert(p);
+                }
+            }
+        }
+    }
+
+    // 4. BFS descendants from all verified surviving PIDs.
+    let mut queue: VecDeque<u32> = surviving.iter().copied().collect();
+    let mut visited: HashSet<u32> = surviving.iter().copied().collect();
+    while let Some(cur) = queue.pop_front() {
+        if let Some(kids) = snapshot.children_by_ppid.get(&cur) {
+            for &kid in kids {
+                if kid <= 1 || kid == self_pid || visited.contains(&kid) {
+                    continue;
+                }
+                let Some(kid_info) = snapshot.by_pid.get(&kid) else {
+                    continue;
+                };
+                if kid_info.zombie {
+                    continue;
+                }
+                visited.insert(kid);
+                if !tracked_pids.contains_key(&kid) {
+                    tracked_pids.insert(kid, kid_info.start_id.clone());
+                    newly_added_set.insert(kid);
+                }
+                queue.push_back(kid);
+            }
+        }
+    }
+
+    // 5. Order deepest-descendant-first.
+    let depth_of = |pid: u32| -> usize {
+        let mut depth = 0usize;
+        let mut cur = pid;
+        let mut seen = HashSet::new();
+        seen.insert(pid);
+        while depth < 256 {
+            let Some(ppid) = snapshot.by_pid.get(&cur).map(|i| i.ppid) else {
+                break;
+            };
+            if ppid == 0 || !tracked_pids.contains_key(&ppid) || !seen.insert(ppid) {
+                break;
+            }
+            depth += 1;
+            cur = ppid;
+        }
+        depth
+    };
+
+    let mut verified_pids: Vec<u32> = tracked_pids.keys().copied().collect();
+    verified_pids.sort_by(|a, b| depth_of(*b).cmp(&depth_of(*a)));
+    let mut newly_added: Vec<u32> = newly_added_set.into_iter().collect();
+    newly_added.sort_by(|a, b| depth_of(*b).cmp(&depth_of(*a)));
+
+    ReconcileResult {
+        verified_pids,
+        newly_added,
+        root_start_id: next_root_start_id,
+    }
+}
+
+#[cfg(unix)]
+fn signal_process_group(pid: u32, sig: i32, root_exited: bool) {
+    if pid == 0 {
+        return;
+    }
+    if let Err(err) = unix_kill_errno(-(pid as i32), sig) {
+        if err == 3 && !root_exited {
+            // ESRCH -> fall back to direct pid if unreaped
+            let _ = unix_kill_errno(pid as i32, sig);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn signal_pid_list(pids: &[u32], sig: i32) {
+    let self_pid = std::process::id();
+    for &p in pids {
+        if p <= 1 || p == self_pid {
+            continue;
+        }
+        let _ = unix_kill_errno(p as i32, sig);
+    }
+}
+
+#[cfg(unix)]
+fn warn_walk_unavailable(step_label: &str, reason: &str, warned: &AtomicBool) {
+    if !warned.swap(true, Ordering::SeqCst) {
+        eprintln!(
+            "[{step_label}] warning: unable to walk descendant processes ({reason}); only the direct child will be signaled (use isolate: true for process-group cleanup)"
+        );
+    }
+}
