@@ -77,6 +77,7 @@ async function main() {
 
     cmdBuilder
       .demandCommand(1, 'You need at least one command before moving on')
+      .strictCommands()
       .help()
       .version(process.env.FNET_CLI_VERSION || 'unknown')
       .parse();
