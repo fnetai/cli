@@ -4,6 +4,6 @@
    @a2a-js/sdk (A2A v1.0): the request handler, the task store and the
    JSON-RPC transport, served by Bun.serve.
    ============================================================================ #}
-import { DefaultRequestHandler, InMemoryTaskStore, JsonRpcTransportHandler, ServerCallContext, AgentEvent, UnauthenticatedUser, validateVersion{% if atom.doc.features.receive_ask_enabled === true %}, ExecutionEventQueue, ResultManager{% endif %} } from "@a2a-js/sdk/server";
+import { DefaultRequestHandler, InMemoryTaskStore, JsonRpcTransportHandler, ServerCallContext, AgentEvent, UnauthenticatedUser, validateVersion{% if cliView.receiveAsk %}, ExecutionEventQueue, ResultManager{% endif %} } from "@a2a-js/sdk/server";
 import { TaskState, Role } from "@a2a-js/sdk";
 import { UnsupportedOperationError } from "@a2a-js/sdk/errors";

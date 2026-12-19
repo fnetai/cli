@@ -16,6 +16,8 @@ describe('cli-views (#386)', () => {
     expect(buildCliView(atom)).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/demo-flow',
+      receiveAsk: false,
+      cliExtend: false,
     });
     expect(JSON.stringify(atom)).toBe(snapshot);
   });
@@ -36,6 +38,25 @@ describe('cli-views (#386)', () => {
     expect(buildCliView(atom)).toEqual({
       mcpBasePath: "rpc/v1'\"\\${x}",
       httpPath: "/api/run'\"\\${y}",
+      receiveAsk: false,
+      cliExtend: false,
+    });
+
+    expect(
+      buildCliView({
+        doc: {
+          name: 'a2a-app',
+          features: {
+            receive_ask_enabled: true,
+            cli: { extend: true },
+          },
+        },
+      }),
+    ).toEqual({
+      mcpBasePath: 'mcp',
+      httpPath: '/a2a-app',
+      receiveAsk: true,
+      cliExtend: true,
     });
   });
 
@@ -55,15 +76,21 @@ describe('cli-views (#386)', () => {
     expect(buildCliView(atom)).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/my-service',
+      receiveAsk: false,
+      cliExtend: false,
     });
 
     expect(buildCliView({ doc: { features: { cli: {} } } })).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/',
+      receiveAsk: false,
+      cliExtend: false,
     });
     expect(buildCliView({ doc: { name: null, features: { cli: {} } } })).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/',
+      receiveAsk: false,
+      cliExtend: false,
     });
   });
 
