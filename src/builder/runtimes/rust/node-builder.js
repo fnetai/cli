@@ -181,7 +181,6 @@ class RustNodeBuilder extends BuilderBase {
         }
       }
     } catch (error) {
-      console.log(error);
       throw error;
     }
   }
