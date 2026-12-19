@@ -187,7 +187,7 @@ leg (`engine.thisRun.kept`) and not read with `engine.secret` in this one is not
 | A `form:` step whose props hold one (`input.value`, a default, a title, a `URL`) | refused before the form is shown: a form shows what it is given to whoever is at the screen. The props are looked at as JSON writes them, leaving out elements of React and functions |
 | An error that leaves the engine (`engine.run`, `engine.flow(name).run`, a node's host file and program) | each value read in this process is replaced by `[secret <name>]`: in its message and stack, its own texts (the `path` of a failed `fetch`), a `URL` it holds (its text, redacted, in its place), the plain objects and lists it holds, their keys too (a copy is put in their place, three levels deep), the `errors` of an `AggregateError`, and its causes. So in what a program prints, what an Atom is answered and what a play reports with `fails:` |
 | An error of a step of `schedule:` | printed redacted, the same way |
-| Child output of `pipeline:` and `call: bin:` steps (Bun and Rust) | every secret read in this process and every declared `secrets:` value (4+ UTF-16 code units, including each 4+ line of a multi-line secret such as a PEM key) present in the child's environment is replaced by `[secret <name>]` in `PipelineError`/`BinaryCallError` messages, Bun `err.stderrTail` (with overlap around the 4096-byte tail boundary), `call/1` error envelopes (`message`, `name`, string and numeric `code`), and forwarded `[<step>] ` stderr — including errors caught in `except:`/`onerror:` (since #352). In Bun, `JSON.parse` failures on child stdout omit parser token snippets when `secrets:` is declared |
+| Child output of `pipeline:` and `call: bin:` steps (Bun and Rust) | every secret read in this process and every declared `secrets:` value (4+ UTF-16 code units, including each 4+ line of a multi-line secret such as a PEM key) present in the child's environment is replaced by `[secret <name>]` in `PipelineError`/`BinaryCallError` messages, Bun `err.stderrTail` (with overlap around the 4096-byte tail boundary), `call/1` error envelopes (`message`, `name`, string and numeric `code` — a numeric `code` matching a secret becomes the string `"[secret <name>]"`), and forwarded `[<step>] ` stderr — including errors caught in `except:`/`onerror:` (since #352). Overlapping matches are merged so no uncovered fragment leaks. In Bun, `JSON.parse` failures on child stdout omit parser token snippets and live stderr forwarding buffers until end-of-line (`\n` or `flush()`, matching Rust) when `secrets:` is declared |
 | What the player prints (`fnet play`) | redacted: the stand-ins of the list and each value read in its process; an object or error it prints is printed as text when what Bun prints of it holds one |
 | `print_steps`, `print_runners` | print the names of the steps alone, never a value |
 
@@ -200,8 +200,13 @@ What is **not** guarded, and why:
   redefined; a frozen error keeps what it says.
 - A value that is changed on the way (a part of it, a `Buffer` of it, encoded, hashed) is not
   found: the guards look for the value as it was read (or as JSON escapes `\"` / `\\` inside a
-  string; escapes such as Go's `\u0026` or Python's `\uXXXX` are not matched, and values shorter
-  than 4 UTF-16 code units are not watched).
+  string; escapes such as Go's `\u0026` or Python's `\uXXXX` are not matched, and values or
+  individual lines of a multi-line secret shorter than 4 UTF-16 code units pass through
+  unredacted). Each 4+ character line of a multi-line secret is redacted wherever it appears in
+  that step's child output, so a generic line such as `Error` or a PEM header can rewrite
+  unrelated diagnostics in that step. When `secrets:` is declared, Bun's forwarded stderr waits
+  for a full line (`\n`) before writing, so `\r` progress output or prompts without a newline
+  appear on the next newline or when the step finishes.
 - Errors caught inside the flow (`try`/`except`, `onerror`) are the flow's until they leave —
   except `pipeline:` and `call: bin:` child errors, whose message, `stderrTail`, and `call/1`
   error envelope are redacted before the step rejects so `except:` sees `[secret <name>]`.

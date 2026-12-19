@@ -323,6 +323,9 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     fs.mkdirSync(metaDir, { recursive: true });
 
     const BOUNDARY_SECRET = 'Tr0ub4dorPassw0rd&3x';
+    const OVERLAP_A = 'sk-hz-ABCDEFGHIJ0123456789';
+    const OVERLAP_B = '0123456789QRSTUVWXYZ';
+    const OVERLAP_COMBINED = 'sk-hz-ABCDEFGHIJ0123456789QRSTUVWXYZ';
     const PEM_LINES = [
       '-----BEGIN PRIVATE KEY-----',
       'MIIEvQIBADANBgkqhkiG9w0BAQ',
@@ -345,6 +348,9 @@ if (mode === 'boundary') {
 } else if (mode === 'pem-fwd') {
   process.stderr.write(pem + '\\n');
   process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
+} else if (mode === 'overlap') {
+  process.stderr.write('ov=' + ${JSON.stringify(OVERLAP_COMBINED)} + '\\n');
+  process.exit(2);
 }
 `,
       'utf8',
@@ -374,6 +380,9 @@ if (req.mode === 'boundary') {
 } else if (req.mode === 'num-plain') {
   process.stdout.write(JSON.stringify({ error: { message: 'not found', code: 404 } }) + '\\n');
   process.exit(1);
+} else if (req.mode === 'overlap') {
+  process.stderr.write('ov=' + ${JSON.stringify(OVERLAP_COMBINED)} + '\\n');
+  process.exit(2);
 }
 `,
       { mode: 0o755 },
@@ -399,6 +408,10 @@ if (req.mode === 'boundary') {
     description: "Multi-line PEM"
   pin_code:
     description: "Numeric PIN"
+  overlap_a:
+    description: "Overlap secret A"
+  overlap_b:
+    description: "Overlap secret B"
 `;
     const flowDir = buildFlow(
       'b123-bun',
@@ -456,6 +469,17 @@ if (req.mode === 'boundary') {
               - s:
                   call: bin:b123-callee
                   args: { mode: num-plain }
+          - condition: e::v::scenario == "pipe-overlap"
+            steps:
+              - s:
+                  pipeline: ${JSON.stringify(process.execPath)}
+                  args: [${JSON.stringify(pipeScript)}, overlap]
+                  stderr: forward
+          - condition: e::v::scenario == "bin-overlap"
+            steps:
+              - s:
+                  call: bin:b123-callee
+                  args: { mode: overlap }
 `,
       secretsBlock,
     );
@@ -466,6 +490,8 @@ if (req.mode === 'boundary') {
       API_TOKEN: BOUNDARY_SECRET,
       PEM_KEY: PEM_SECRET,
       PIN_CODE: PIN_SECRET,
+      OVERLAP_A,
+      OVERLAP_B,
     };
 
     // B1 pipeline stderrTail
@@ -511,5 +537,16 @@ if (req.mode === 'boundary') {
     const np = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, '{"scenario":"bin-num-plain"}\n');
     expect(np.status).toBe(1);
     expect(JSON.parse(np.stdout.trim()).error.code).toBe(404);
+
+    // Overlapping secrets: neither secret nor uncovered tail leaks in message, tail, or forwarded stderr
+    for (const sc of ['pipe-overlap', 'bin-overlap']) {
+      const ov = runBunFlow(flowDir, ['--cli-mode', 'call'], runEnv, `${JSON.stringify({ scenario: sc })}\n`);
+      expect(ov.status).toBe(1);
+      expect(ov.stdout + ov.stderr).not.toContain('ABCDEFGHIJ');
+      expect(ov.stdout + ov.stderr).not.toContain('QRSTUVWXYZ');
+      expect(ov.stdout + ov.stderr).not.toContain('0123456789');
+      expect(ov.stderr).toContain('ov=[secret overlap_a]');
+      expect(JSON.parse(ov.stdout.trim()).error.message).toContain('ov=[secret overlap_a]');
+    }
   });
 });

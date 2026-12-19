@@ -32,6 +32,9 @@ const PEM_LINES = [
 ];
 const PEM_SECRET = PEM_LINES.join('\n');
 const PIN_SECRET = '987654321';
+const OVERLAP_A = 'sk-hz-ABCDEFGHIJ0123456789';
+const OVERLAP_B = '0123456789QRSTUVWXYZ';
+const OVERLAP_COMBINED = 'sk-hz-ABCDEFGHIJ0123456789QRSTUVWXYZ';
 
 function makeTempDir(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -144,6 +147,9 @@ if (mode === 'exit') {
 } else if (mode === 'pem-fwd') {
   process.stderr.write(pem + '\\n');
   process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
+} else if (mode === 'overlap') {
+  process.stderr.write('ov=' + ${JSON.stringify(OVERLAP_COMBINED)} + '\\n');
+  process.exit(2);
 }
 `,
       'utf8',
@@ -173,6 +179,9 @@ if (req.mode === 'crash') {
 } else if (req.mode === 'num-secret') {
   process.stdout.write(JSON.stringify({ error: { message: 'bad pin', code: 987654321 } }) + '\\n');
   process.exit(1);
+} else if (req.mode === 'overlap') {
+  process.stderr.write('ov=' + ${JSON.stringify(OVERLAP_COMBINED)} + '\\n');
+  process.exit(2);
 } else if (req.mode === 'envelope') {
   process.stderr.write(\`bin fwd \${tok}\\n\`);
   process.stdout.write(JSON.stringify({
@@ -211,6 +220,10 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     description: "Multi-line PEM"
   pin_code:
     description: "Numeric PIN"
+  overlap_a:
+    description: "Overlap secret A"
+  overlap_b:
+    description: "Overlap secret B"
 `;
     const flowYaml = (runtime) => {
       const errMsg = runtime === 'rust' ? 'e::error["message"].clone()' : 'e::error.message';
@@ -305,6 +318,20 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
                   call: bin:twin-leaker
                   args:
                     mode: num-secret
+          - condition: e::v::scenario == "pipe-overlap"
+            steps:
+              - step_pipe_ov:
+                  pipeline: ${JSON.stringify(process.execPath)}
+                  args:
+                    - ${JSON.stringify(pipeScript)}
+                    - overlap
+                  stderr: forward
+          - condition: e::v::scenario == "bin-overlap"
+            steps:
+              - step_bin_ov:
+                  call: bin:twin-leaker
+                  args:
+                    mode: overlap
 `;
     };
 
@@ -317,6 +344,8 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
       API_TOKEN: SECRET_VAL,
       PEM_KEY: PEM_SECRET,
       PIN_CODE: PIN_SECRET,
+      OVERLAP_A,
+      OVERLAP_B,
     };
 
     // 1. pipeline: uncaught exit (default mode & call mode + forwarded stderr)
@@ -394,6 +423,17 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
       expect({ label, status: bNum.status }).toMatchObject({ status: 1 });
       expect(bNum.stdout + bNum.stderr).not.toContain(PIN_SECRET);
       expect(JSON.parse(bNum.stdout.trim()).error.code).toBe('[secret pin_code]');
+
+      // 10. Overlapping secrets: merged span leaks zero characters of either secret in message, tail, or forwarded stderr
+      for (const sc of ['pipe-overlap', 'bin-overlap']) {
+        const ov = runTarget(target, ['--cli-mode', 'call'], runEnv, `${JSON.stringify({ scenario: sc })}\n`);
+        expect({ label, sc, status: ov.status }).toMatchObject({ status: 1 });
+        expect(ov.stdout + ov.stderr).not.toContain('ABCDEFGHIJ');
+        expect(ov.stdout + ov.stderr).not.toContain('QRSTUVWXYZ');
+        expect(ov.stdout + ov.stderr).not.toContain('0123456789');
+        expect(ov.stderr).toContain('ov=[secret overlap_a]');
+        expect(JSON.parse(ov.stdout.trim()).error.message).toContain('ov=[secret overlap_a]');
+      }
     }
   }, 300_000);
 
@@ -405,6 +445,10 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     description: "Multi-line PEM"
   pin_code:
     description: "Numeric PIN"
+  overlap_a:
+    description: "Overlap secret A"
+  overlap_b:
+    description: "Overlap secret B"
 `;
     buildRustFlow(
       'shell-only-secrets',
