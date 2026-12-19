@@ -40,13 +40,7 @@
       
       {% for param in context.transform.params %}
         {% if param.hasDefault%}
-          {% if param.type ==='string'%}
             this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
-          {% elif param.type ==='object' %}
-            this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
-          {% else %}
-            this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
-          {% endif %}
         {% else %}
         this.set({{param.key | jsSingleString | safe}},this.getValue(params,{{param.key | jsSingleString | safe}}));
         {% endif %}
