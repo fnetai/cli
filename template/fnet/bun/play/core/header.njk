@@ -1,0 +1,189 @@
+{# Static play-list reference header comment; included by play/index.js.njk unconditionally. -#}
+// The player of this project's play lists. Written by the build; run with `fnet play`.
+//
+// A flow with form steps is checked by playing it: this file gives the built flow a DOM
+// (jsdom) inside its own process, and does what a play list says: look at the screen, type,
+// click, go back. No browser is opened. `fnet app` shows the same page in a real one.
+//
+// The lists are in lists.json beside this file, as the flows file gave them ($play):
+//
+//   entry: app             # app (default): the page, as index.html starts it.
+//                          # library: the flow as a library, to see what it returns.
+//   server:                # optional: start the command line program of the project first,
+//     port: 8791           # and let the page ask it (a flow whose main is a server).
+//     args: { dir: <tmp> } # more for its command line; <tmp> is a new, empty folder
+//   steps:
+//     - screen: "What is your name? | Send"    # the texts on the screen, joined with " | "
+//     - type: Ada                              # type into an input ...
+//       into: "#name"                          # ... found by a CSS selector
+//     - click: Send                            # a button, an option or a link by its words, or a CSS selector
+//     - choose: { name: cv.pdf, type: application/pdf, text: "..." }   # give a file (or a list of
+//       into: "[data-picker]"                  # files) to a file input, as the dialog of a browser would
+//     - field: Ada                             # what an input holds now ...
+//       of: "#name"                            # ... found by a CSS selector
+//     - progress: 50                           # how far the screen says it is, in percent; none: no line
+//     - there: ".asya-back"                    # something is on the screen, by a CSS selector
+//     - gone: ".asya-back"                     # ... or is not
+//     - transition: push                       # how the last screen came: the name of the transition
+//                                              # (with " back" when the person went back), or none
+//     - browser: back                          # the back of the browser (or forward), as a person presses it
+//     - kept: [C-0001/report.json]             # with a <tmp> folder: the files the server wrote into it
+//     - returns: { name: Ada }                 # entry: library only: what the flow returned
+//     - call: quote                            # entry: library only: run a flow of the file by its
+//       with: { items: [tea] }                 # name, as a program that imports the package does
+//                                              # (engine.flow(name).run(params)); returns: then says
+//     - fails: No flow named "x" ...           # what it gave, fails: the message it failed with.
+//     - error: { name: order.unknown }         # what that error says of itself besides the message:
+//                                              # its name (not the plain Error), code and status
+//                                              # A list with a call: does not start main by itself.
+//
+// entry: library with format: cjs plays the CommonJS library of the build
+// (dist/default/cjs/index.cjs, taken with require()), in place of the ES module one.
+//
+// entry: host plays the one file an Atom runs (dist/host/esm/index.js, built when the project
+// says features: host: true and uses the bun runtime) as an Atom runs it: no page, no DOM, and
+// a new engine for each call, given the request it answers:
+//
+//   entry: host
+//   steps:
+//     - flows: [main, quote]                   # the names the file holds (Engine.flows), in order
+//     - call: quote                            # new Engine({ request, signal }).flow(name).run(with)
+//       with: { items: [tea] }                 # the params (an object; {} when nothing is said)
+//       request: { method: GET, query: { currency: EUR } }   # what the engine is given as the
+//                                              # request: { method, path, query }; without it
+//                                              # { method: POST, path: [], query: {} }
+//     - returns: { total: 2.5 }                # what it gave; fails: and error: as with library
+//     - call: tidy                             # a run fired by a time: the engine is given the
+//       trigger: { id: t1, name: nightly, due: "2026-12-13T03:00:00.000Z" }   # trigger, and no request
+//     - call: order                            # a leg of a run that waits: the engine is given
+//       run: { leg: 2, kept: { item: tea }, message: { name: paid } }   # engine.thisRun, and a wait
+//     - returns: { wait: { for: [paid], keep: { item: tea } } }  # whose value is written plainly
+//     - continue: { message: { name: paid, data: { amount: 2.5 } } }  # the next leg of the last run:
+//                                              # the same flow and params, the leg one more, the
+//                                              # last wait's keep as kept, and this message (none:
+//                                              # the wait's until ended it). tell is answered on a
+//                                              # first leg only: on a later one it is dropped, and
+//                                              # the player says so in a note
+//     - continue: { message: { name: refunded }, refused: run.not_waiting }   # a message the wait
+//                                              # is not for: an Atom answers 409, and no leg begins
+//     - continue: { answer: { name: approve, data: { amount: 120 }, by: adaLovelace1 } }   # a person
+//                                              # answers the wait's ask (by: playAnswerer when not
+//                                              # said): the next leg's message is { name, data,
+//                                              # by, asked: true }; the data is checked against
+//                                              # the ask's form as an Atom checks it
+//     - continue: { answer: { name: approve, data: { amount: -1 } }, refused: ask.invalid,
+//                   issues: [{ path: amount, code: minimum }] }   # the form refuses the data: an
+//                                              # Atom answers 422, and no leg begins (issues:
+//                                              # optional); refused: run.not_waiting where the
+//                                              # ask does not take that name (409), and
+//                                              # refused: atom.not_found where the wait asks
+//                                              # nobody (404)
+//
+// entry: mcp plays the project as an MCP server: no page, no DOM. The command line program of
+// the project (features: cli, with cli.mcp) is started with --cli-mode mcp, and the player
+// talks to it over its standard input and output, as an MCP client such as an assistant does:
+//
+//   entry: a2a                                 # the A2A agent of the project, as another agent
+//   port: 8791                                 # asks it (--cli-mode a2a on 127.0.0.1 and this port)
+//   steps:
+//     - card: { name: Café counter }           # what the agent card says (the keys written)
+//     - skills: [order]                        # the ids of its skills, in order
+//     - skill: { id: order, tags: [coffee] }   # what the card says of a skill
+//     - send: "A latte, please"                # a message: a text, or { text, data, skill, files,
+//       continue: true                         # background, stream }; ... to the last task
+//       refused: "The task ... is working ..." # ... and the agent refuses it, and says this
+//     - reported: [/order/size, /order/place]  # the steps a stream: true send showed, in order
+//     - cancel: true                           # cancel the last task
+//     - pause: 300                             # wait so many milliseconds
+//     - get: true                              # the last task as the agent has it now (GetTask)
+//     - state: completed                       # the state of the last task (input-required ...)
+//     - says: "Which size?"                    # the message of the agent in its status
+//     - history: ["A latte", "Which size?"]    # the texts of the history of the task, in order
+//     - schema: { required: [size] }           # the schema of the answer its question wants
+//     - answers: [{ size: large }]             # the answers the task was given, in order
+//     - artifact: { cup: latte }               # the artifact of the task: its data, or its text
+//     - refuses: { origin: "https://x.example" }
+//
+//   entry: mcp
+//   timeout: 10                                # seconds a call may take (also on a call step)
+//   transport: http                            # stdio (when nothing is said) or http ...
+//   port: 8791                                 # ... on 127.0.0.1 and this port
+//   protocol: 2026-07-28                       # one revision; without it the list is played as a
+//                                              # 2025 client, and as a 2026-07-28 one when the
+//                                              # server is built with the SDK v2
+//   steps:
+//     - tools: [quote]                         # the names of the tools the server lists, in order
+//     - description: "Prices an order."        # what a tool says it does ...
+//       of: quote                              # ... for this tool
+//     - input: { type: object, ... }           # the input schema of a tool ...
+//       of: quote
+//     - output: { type: object, ... }          # its output schema (or title, annotations) ...
+//       of: quote
+//     - call: quote                            # call a tool ...
+//       with: { items: [latte] }               # ... with these arguments
+//       answers: [{ size: large }, decline]    # ... and answer its questions, in order: an
+//                                              # object is the answer; decline, cancel
+//     - asked: ["Which size?", "Pay now?"]     # what the tool asked during the last call
+//     - call: brew                             # call, and cancel the call after 300 ms
+//       cancel_after: 300
+//     - pause: 2000                            # wait (to see that no step starts after a cancel)
+//     - reported: [/brew/grind, /brew/brew]    # the steps the tool reported as progress
+//     - returns: { total: 4.5 }                # what the last call gave: its text, read as JSON
+//     - structured: { total: 4.5 }             # what the last call gave as structured content
+//     - fails: "Error: no such item"           # the last call ended with an error, and said this
+//     - error: { name: order.unknown }         # what that failure says of itself (its _meta): the
+//                                              # name of the error, its code, its status; null: nothing
+//     - refuses: { origin: "https://x.example" }   # transport: http: the endpoint refuses (403) a
+//                                              # request from this page (origin) or host
+//     - resources: [cafe://menu]               # the URIs resources/list gives, in order
+//     - templates: ["cafe://orders/{id}"]      # the URI templates resources/templates/list gives
+//     - read: cafe://orders/42                 # read a resource; then:
+//     - returns: { id: "42" }                  #   its content: the text, read as JSON
+//     - mimeType: application/json             #   the mimeType of its content
+//     - missing: true                          #   no resource has that URI (not found)
+//     - prompts: [review]                      # the names prompts/list gives, in order
+//     - arguments: [{ name: code, required: true }]   # the arguments of a prompt (of: review)
+//       of: review
+//     - get: review                            # get a prompt, with its arguments; then:
+//       with: { code: "x = 1" }
+//     - messages: [{ role: user, text: "..." }]   #   its messages
+//     - complete: { prompt: review, argument: language, value: py }   # a completion (or resource:)
+//     - values: [python]                       #   the values it gave
+//     - subscribe: cafe://orders/42            # subscribe to a resource (2026: a listen stream)
+//     - updated: [cafe://orders/42]            # what the server said changed since the last call
+//     - listChanged: true                      # the server said the list of resources changed
+//     - write: { file: ../notes/today.md, text: "..." }   # write a file (a resource may watch it)
+//
+// entry: program plays the command line program of the project, as a shell or a client uses
+// it. Without mode: each run: step runs it to its end:
+//
+//   entry: program
+//   steps:
+//     - run: [--name, Ada, --stdout-format, json]   # the arguments (a list, or one text)
+//     - prints: { hello: Ada }                 # what it printed, read as JSON when it is JSON
+//     - exit: 0                                # the code it ended with
+//     - run: [--cli-mode, pipeline]            # ... with what it reads on its standard input
+//       input: |
+//         {"name":"a"}
+//         {"name":"b"}
+//     - lines: [{ hello: a }, { hello: b }]    # what it printed, line by line
+//     - complains: "Error processing line: ..."  # what it wrote on its standard error
+//
+// With mode: http, webhook or websocket the program is started once as that server, on
+// 127.0.0.1 and the port: of the list (args: adds arguments; secret: is the secret of a
+// webhook, with which each body is signed):
+//
+//   entry: program
+//   mode: http
+//   port: 8791
+//   steps:
+//     - post: { name: Ada }                    # POST to the address of the mode (path: another)
+//     - status: 200
+//     - returns: { hello: Ada }                # the body of the answer, read as JSON
+//     - request: { method: GET }               # any other request
+//     - status: 405
+//     - post: { name: Ada }                    # mode: webhook: signature: none sends none,
+//       signature: sha256=00                   # signature: <text> sends that one
+//     - send: { name: Ada }                    # mode: websocket: one message; returns: its answer
+//
+// Without a name every list is played, each in a process of its own; with names, those.

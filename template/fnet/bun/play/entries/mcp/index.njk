@@ -1,0 +1,76 @@
+{# MCP server entry player orchestrator (entry: mcp); included by play/index.js.njk unconditionally. #}
+
+// ── An MCP server: the program of the project, asked as an assistant asks it ──────────────
+if (play.entry === 'mcp') {
+  if (!PROGRAM) {
+    console.error('This list plays the MCP server of the project, and the project has no command line program (features: cli).');
+    process.exit(2);
+  }
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
+
+  // How long a call may take: timeout: on the list or on the step, in seconds (10).
+  const listTimeout = Number(play.timeout) > 0 ? Number(play.timeout) : 10;
+
+  // stdio (when nothing is said), or http: the program is started with --mcp-transport http
+  // on 127.0.0.1 and the port of the list, and the client talks to its MCP endpoint.
+  const transport = play.transport === undefined ? 'stdio' : String(play.transport);
+  if (!['stdio', 'http'].includes(transport)) {
+    console.error(`transport: ${transport} is not one the player speaks: stdio or http.`);
+    process.exit(2);
+  }
+  const port = Number(play.port) || 8791;
+  const endpoint = `http://127.0.0.1:${port}/${MCP_PATH}`;
+
+  // The protocol revisions the list is played in, each with a client and a server of its own:
+  // a 2025 client (initialize), and a 2026-07-28 client (server/discover) when the server is
+  // built with the SDK v2, which answers both. protocol: on the list names one.
+  const MODERN = '2026-07-28';
+  const eras = play.protocol !== undefined ? [String(play.protocol)] : (MCP_SDK === 2 ? ['2025-06-18', MODERN] : ['2025-06-18']);
+  const unknownEra = eras.find((era) => era !== MODERN && !/^2025-\d\d-\d\d$/.test(era));
+  if (unknownEra) {
+    console.error(`protocol: ${unknownEra} is not a revision the player speaks: a 2025 one (2025-06-18) or ${MODERN}.`);
+    process.exit(2);
+  }
+
+  // The questions of a tool (elicitation): the client answers them with the answers: of the
+  // call step, in order (an object is accepted as the answer; decline and cancel are what a
+  // person who declines or closes the question does), and keeps what it was asked (asked:).
+  // A question with no answer left is cancelled.
+  // updated and listChanged: what the server told of resources since the last call.
+  const answering = { answers: [], asked: [], reported: [], updated: [], listChanged: 0 };
+  // The progress of a call is read where the server sends it, from the messages of the
+  // transport, not from onprogress: the SDK's client runs onprogress later and forgets the call
+  // when its result comes, so the last steps could be missing although the server sent them, in
+  // order, before the result. (onprogress is still given: it is what puts a progress token on
+  // the call.)
+  const hearProgress = (transport) => {
+    const handle = transport.onmessage;
+    transport.onmessage = (message, extra) => {
+      if (message?.method === 'notifications/progress') answering.reported.push(message.params?.message);
+      return handle?.(message, extra);
+    };
+  };
+  // What the server tells of resources, through the SDK's client (a 2025 subscription or a
+  // 2026 listen stream reach the same handlers).
+  const hearResources = (client) => {
+    client.setNotificationHandler('notifications/resources/updated', (notification) => { answering.updated.push(notification.params?.uri); });
+    client.setNotificationHandler('notifications/resources/list_changed', () => { answering.listChanged += 1; });
+  };
+  // A subscription: in the 2025 revision resources/subscribe, in 2026-07-28 a listen stream.
+  const subscribeWith = (client, modern) => async (uri) => {
+    try {
+      if (modern) await client.listen({ resourceSubscriptions: [uri], resourcesListChanged: true });
+      else await client.subscribeResource({ uri });
+      return { result: {} };
+    } catch (error) { return { error: { message: error.message } }; }
+  };
+  const answerQuestion = (params) => {
+    answering.asked.push(params?.message);
+    const next = answering.answers.shift();
+    if (next === undefined || next === 'cancel') return { action: 'cancel' };
+    if (next === 'decline') return { action: 'decline' };
+    return { action: 'accept', content: next };
+  };
+{%- include "./sessions.njk" %}
+{%- include "./steps.njk" %}
+}

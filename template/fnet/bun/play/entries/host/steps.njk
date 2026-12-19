@@ -1,0 +1,108 @@
+{# Atom host step loop (flows, call, continue, fails, error, returns/includes); included by entries/host/index.njk unconditionally. #}
+
+  // A list without a call: runs main, as a list of entry: library does.
+  if (!play.steps.some((step) => isMap(step) && 'call' in step)) start('main', {});
+
+  for (const step of play.steps) {
+    if (!isMap(step)) {
+      report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "call: quote"');
+    } else if ('flows' in step) {
+      report(isDeepStrictEqual(Engine?.flows, step.flows), `flows: ${JSON.stringify(step.flows)}`, `the file holds: ${JSON.stringify(Engine?.flows)}`);
+    } else if ('call' in step) {
+      const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}${step.request === undefined ? '' : `, request ${JSON.stringify(step.request)}`}${step.trigger === undefined ? '' : `, trigger ${JSON.stringify(step.trigger)}`}${step.run === undefined ? '' : `, run ${JSON.stringify(step.run)}`}`;
+      if (step.with !== undefined && !isMap(step.with)) report(false, line, 'with: holds the params of the flow, by name: an object');
+      else if (step.request !== undefined && !isMap(step.request)) report(false, line, 'request: is what the engine is given as the request it answers: an object, { method, path, query }');
+      else if (step.trigger !== undefined && !isMap(step.trigger)) report(false, line, 'trigger: is what the engine is given as the trigger that fired the run: an object, { id, name, due }');
+      else if (step.trigger !== undefined && step.request !== undefined) report(false, line, 'a run answers a request or is fired by a trigger: say request: or trigger:, not both');
+      else if (step.run !== undefined && !isMap(step.run)) report(false, line, 'run: is the leg of a run that waits, as the engine is given it: an object, { leg, kept, message, again }');
+      else if (step.run !== undefined && runProblem(step.run)) report(false, line, runProblem(step.run));
+      else {
+        start(step.call, step.with || {}, step.request, step.trigger, step.run);
+        report(true, line);
+      }
+    } else if ('continue' in step) {
+      // The next leg of the last run, as an Atom begins it when the message or the time comes
+      // (RN6, RN8), or when a person answers its ask (AS7): the last leg must have returned a
+      // wait that ends so.
+      const said = step.continue;
+      const line = `continue: ${JSON.stringify(said)}`;
+      if (!isMap(said) || Object.keys(said).some((key) => !['message', 'answer', 'refused', 'issues'].includes(key))) { report(false, line, 'continue: says the message that ended the wait, { message: { name, data } }, the answer of a person to its ask, { answer: { name, data, by } }, or nothing ({}) where its until ended it; refused: run.not_waiting or ask.invalid where an Atom refuses it'); continue; }
+      if (said.message !== undefined && said.answer !== undefined) { report(false, line, 'continue: says a message or an answer, not both'); continue; }
+      if (said.refused !== undefined && !((said.refused === 'run.not_waiting' && (said.message !== undefined || said.answer !== undefined)) || ((said.refused === 'ask.invalid' || said.refused === 'atom.not_found') && said.answer !== undefined))) { report(false, line, 'continue: refused: is run.not_waiting, next to a message or an answer the wait does not take; ask.invalid, next to an answer whose data the form refuses; or atom.not_found, next to an answer to a wait that asks nobody'); continue; }
+      if (said.issues !== undefined && (said.refused !== 'ask.invalid' || !Array.isArray(said.issues))) { report(false, line, 'continue: issues: is the list of what the form refuses, [{ path, code }], next to refused: ask.invalid'); continue; }
+      await settled();
+      const wait = hasReturned && isMap(returned) && waits.has(returned) ? returned.wait : undefined;
+      const message = said.message;
+      const answer = said.answer;
+      // What an Atom answers 404 atom.not_found for: an answer to a wait that asks nobody (AS7: a
+      // wait without ask keeps no asked, AS4, so there is nobody it is for).
+      const asksNobody = wait !== undefined && answer !== undefined && wait.ask === undefined;
+      // What an Atom answers 409 run.not_waiting for: a message the wait does not name (RN6), or
+      // an answer with a name the ask does not take (AS7).
+      const notWaiting = wait !== undefined && !asksNobody && ((message !== undefined && isMap(message) && !(wait.for || []).includes(message.name))
+        || (answer !== undefined && isMap(answer) && !answerable(wait).includes(answer.name)));
+      if (last === undefined || wait === undefined) report(false, line, `the last run does not wait: ${hasFailed ? `it failed with ${JSON.stringify(failure?.message ?? String(failure))}` : `it returned ${JSON.stringify(returned)}`}${last === undefined ? ', and it was not a leg (run:)' : ''}`);
+      else if (message !== undefined && !(isMap(message) && typeof message.name === 'string' && NAME.test(message.name) && Object.keys(message).every((key) => key === 'name' || key === 'data'))) report(false, line, 'continue: message is { name, data }, its name 1 to 64 of a-z 0-9 . _ -');
+      else if (answer !== undefined && !(isMap(answer) && typeof answer.name === 'string' && NAME.test(answer.name) && Object.keys(answer).every((key) => ['name', 'data', 'by'].includes(key)) && (answer.by === undefined || (typeof answer.by === 'string' && answer.by.length > 0)))) report(false, line, 'continue: answer is { name, data, by }: the name of the answer (1 to 64 of a-z 0-9 . _ -), the data of its form, and who answered (by, playAnswerer when it is not said)');
+      // Refused as expected: no leg begins, and the run still waits.
+      else if (said.refused === 'atom.not_found') report(asksNobody, asksNobody ? `${line}: refused, the run still waits` : line, `the wait asks ${JSON.stringify(wait.ask?.of)}: an Atom finds the run for whoever it asks (no leg was begun)`);
+      else if (asksNobody) report(false, line, `the wait asks nobody: an Atom answers an answer with 404 atom.not_found (say refused: atom.not_found where that is expected), and only a message ends it (continue: { message })`);
+      else if (said.refused === 'run.not_waiting') report(notWaiting, notWaiting ? `${line}: refused, the run still waits` : line, answer !== undefined ? `the ask takes ${JSON.stringify(answerable(wait))}: it takes ${answer.name}, and a leg would begin (no leg was begun)` : `the wait is for ${JSON.stringify(wait.for || [])}: it takes ${message.name}, and a leg would begin (no leg was begun)`);
+      else if (notWaiting && answer !== undefined) report(false, line, `the ask takes ${JSON.stringify(answerable(wait))}: an Atom answers ${answer.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
+      else if (notWaiting) report(false, line, `the wait is for ${JSON.stringify(wait.for || [])}: an Atom answers ${message.name} with 409 run.not_waiting (say refused: run.not_waiting where that is expected)`);
+      else if (message === undefined && answer === undefined && wait.until === undefined) report(false, line, `the wait has no until, so only a message ends it: ${JSON.stringify(wait.for)}`);
+      // The data of an answer is 64 KiB at most, written as JSON (AS7): an Atom answers 400.
+      else if (answer !== undefined && answer.data !== undefined && Buffer.byteLength(JSON.stringify(answer.data) ?? '') > 64 * 1024) report(false, line, 'an Atom answers 400 input.invalid: the data of an answer is 64 KiB at most, written as JSON');
+      else {
+        // An answer's data is checked against the form, as Atom checks it (AS8).
+        const issues = answer === undefined ? [] : answerIssues(wait.ask, answer.name, answer.data);
+        if (said.refused === 'ask.invalid') {
+          const holds = issues.length > 0 && (said.issues === undefined || isDeepStrictEqual(issues, said.issues));
+          report(holds, holds ? `${line}: refused, the run still waits` : line, issues.length === 0 ? 'the form takes the data, and a leg would begin (no leg was begun)' : `an Atom answers 422 ask.invalid with the issues ${JSON.stringify(issues)}`);
+        } else if (issues.length > 0) report(false, line, `an Atom answers 422 ask.invalid with the issues ${JSON.stringify(issues)} (say refused: ask.invalid where that is expected)`);
+        else {
+          const run = { leg: last.leg + 1 };
+          if (wait.keep !== undefined) run.kept = wait.keep;
+          if (message !== undefined) run.message = message;
+          // A person's answer: who answered, and that it was a person (AS9); -0 is 0 (AS8).
+          if (answer !== undefined) {
+            const data = answer.data === undefined ? undefined : Object.fromEntries(Object.entries(answer.data).map(([key, value]) => [key, Object.is(value, -0) ? 0 : value]));
+            run.message = { name: answer.name, ...(data === undefined ? {} : { data }), by: answer.by ?? 'playAnswerer', asked: true };
+          }
+          start(last.name, last.params, last.asked, last.trigger, run);
+          report(true, `${line}: leg ${run.leg} of ${last.name}`);
+        }
+      }
+    } else if ('fails' in step) {
+      await settled();
+      const said = failure?.message ?? String(failure);
+      report(hasFailed && said === step.fails, `fails: ${JSON.stringify(step.fails)}`,
+        hasFailed ? `it failed with: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
+    } else if ('error' in step) {
+      // What the error says of itself besides its message: the name it was given (not the plain
+      // "Error"), its code, its status; what an Atom answers a refusal with. null: nothing.
+      await settled();
+      const facts = {};
+      if (failure !== null && typeof failure === 'object') {
+        if (typeof failure.name === 'string' && failure.name && failure.name !== 'Error') facts.name = failure.name;
+        if (typeof failure.code === 'string' || typeof failure.code === 'number') facts.code = failure.code;
+        if (typeof failure.status === 'number') facts.status = failure.status;
+      }
+      const said = Object.keys(facts).length > 0 ? facts : null;
+      report(hasFailed && isDeepStrictEqual(said, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
+        hasFailed ? `the error says of itself: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
+    } else if (isValueStep(step)) {
+      await settled();
+      if (hasReturned && lookalike(returned)) {
+        report(false, valueLine(step), `the flow returned ${JSON.stringify(returned)}, which looks like a wait and is not one: engine.wait did not give it, and in an Atom the run would be over`);
+        continue;
+      }
+      report(hasReturned && valueHolds(step, returned), valueLine(step),
+        hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
+    } else {
+      report(false, JSON.stringify(step), 'not a play step of entry: host: flows, call (with with:, request: or trigger:, and run:), continue, returns, includes, fails or error');
+    }
+  }
+
+  console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
+  process.exit(failed ? 1 : 0);

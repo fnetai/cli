@@ -1,0 +1,13 @@
+{# Shared async timing helpers (sleep, until); included by play/index.js.njk unconditionally. #}
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Tries until check() gives something, for at most `ms`.
+const until = async (check, ms = 5000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await check();
+    if (value || Date.now() > end) return value;
+    await sleep(50);
+  }
+};

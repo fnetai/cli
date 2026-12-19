@@ -1,0 +1,269 @@
+{# Default JSDOM page and library entry player (entry: app, entry: library); included by play/index.js.njk unconditionally. #}
+
+const { JSDOM } = await import('jsdom');
+
+
+// The command line program of the project, when the page needs its server.
+let server;
+let fresh;
+let address = 'http://localhost/';
+// However this process ends (a list that is over, a step that cannot be read, an app that
+// throws), the server it started ends with it.
+process.on('exit', () => { try { server?.kill(); } catch {} });
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
+if (play.server) {
+  if (!PROGRAM) {
+    console.error('This list starts the server of the project, and the project has no command line program (features: cli).');
+    process.exit(2);
+  }
+  address = `http://127.0.0.1:${play.server.port}/`;
+  const more = [];
+  for (const [name, value] of Object.entries(play.server.args || {})) {
+    // <tmp>: a new, empty folder, so that what the server keeps can be looked at (kept:).
+    const said = value === '<tmp>' ? (fresh = mkdtempSync(join(tmpdir(), 'fnet-play-'))) : value;
+    more.push(`--${name}`, String(said));
+  }
+  server = spawn(process.execPath, [PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit' });
+  const up = await until(() => fetch(address).then(() => true, () => false), 10000);
+  if (!up) {
+    console.error(`The server did not answer at ${address}`);
+    server.kill();
+    process.exit(1);
+  }
+}
+
+// A page: a container, as the index.html of the app has it.
+const { window } = new JSDOM('<!doctype html><html><head></head><body><div id="container" style="height:100%"></div></body></html>', {
+  url: address,
+  pretendToBeVisual: true,
+});
+window.matchMedia ||= () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+window.ResizeObserver ||= class { observe() {} unobserve() {} disconnect() {} };
+
+// A DOM without a screen has no view transitions. A stand-in takes their place: the app goes
+// the way it goes in a browser that has them, nothing moves, and the play can ask how the last
+// screen came.
+let came = 'none';
+window.document.startViewTransition = (update) => {
+  const root = window.document.documentElement;
+  came = [root.getAttribute('data-fnet-transition') || 'unnamed', root.getAttribute('data-fnet-way') === 'back' ? 'back' : null].filter(Boolean).join(' ');
+  const done = Promise.resolve().then(update);
+  return { ready: done, updateCallbackDone: done, finished: done };
+};
+
+// The app is written for a browser: what it reads from the global scope comes from the page.
+for (const key of Object.getOwnPropertyNames(window)) {
+  if (key in globalThis || key === 'window' || key === 'document') continue;
+  try {
+    Object.defineProperty(globalThis, key, { configurable: true, get: () => window[key], set: (value) => { try { window[key] = value; } catch {} } });
+  } catch {}
+}
+for (const [key, value] of Object.entries({ window, document: window.document, navigator: window.navigator })) {
+  Object.defineProperty(globalThis, key, { configurable: true, value });
+}
+
+// A page asks its own server with a path; fetch outside a browser needs the whole address.
+const plainFetch = globalThis.fetch;
+const pageFetch = (input, init) => plainFetch(typeof input === 'string' ? new URL(input, window.location.href).href : input, init);
+Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: pageFetch });
+window.fetch = pageFetch;
+
+const container = window.document.getElementById('container');
+
+// The texts on the screen, in order, joined with " | ".
+const screen = () => {
+  const texts = [];
+  const walker = window.document.createTreeWalker(container, window.NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const text = walker.currentNode.textContent.replace(/\s+/g, ' ').trim();
+    if (text) texts.push(text);
+  }
+  return texts.join(' | ');
+};
+
+// What a person clicks: a button, or anything that says by its role that it is clicked (an
+// option of a list, a box to tick, a link).
+const CLICKED = 'button, a, [role="button"], [role="radio"], [role="checkbox"], [role="option"], [role="link"]';
+
+// The words of an element as they are read out: its aria-label when it has one (a star is
+// "3 of 5"), else its text without the parts that are only decoration (aria-hidden), such as
+// the letter key before an option.
+const wordsOf = (element) => {
+  const label = element.getAttribute('aria-label');
+  if (label) return label.trim();
+  const copy = element.cloneNode(true);
+  copy.querySelectorAll('[aria-hidden="true"]').forEach((hidden) => hidden.remove());
+  return copy.textContent.trim();
+};
+
+const find = (target) => {
+  let element = null;
+  try { element = window.document.querySelector(target); } catch {}
+  return element || [...window.document.querySelectorAll(CLICKED)].find((clicked) => wordsOf(clicked) === target);
+};
+
+// Start the flow.
+let returned;
+let hasReturned = false;
+// With entry: library, a flow that failed: its error.
+let failure;
+let hasFailed = false;
+let Engine;
+if (play.entry === 'library') {
+  if (play.format !== undefined && play.format !== 'esm' && play.format !== 'cjs') {
+    console.error(`format: ${JSON.stringify(play.format)} is not a library of a build: esm (the default) or cjs.`);
+    process.exit(2);
+  }
+  if (play.format === 'cjs') {
+    if (!existsSync(resolve(LIBRARY_CJS))) {
+      console.error(`This build has no CommonJS library (${LIBRARY_CJS}): a project builds one when its project file says features: project: format: cjs, or, an ES module project under bun, features: cjs: true.`);
+      process.exit(2);
+    }
+    const required = createRequire(import.meta.url)(resolve(LIBRARY_CJS));
+    Engine = required?.default ?? required;
+  } else {
+    ({ default: Engine } = await import(pathToFileURL(resolve(LIBRARY)).href));
+  }
+  // A list that calls flows by name (call:) starts each itself; any other runs main, as always.
+  const calls = play.steps.some((step) => step !== null && typeof step === 'object' && 'call' in step);
+  if (!calls) new Engine().run({ container }).then((value) => { returned = value; hasReturned = true; }, (error) => { failure = error; hasFailed = true; });
+} else {
+  if (!APP) {
+    console.error('This list plays the page of the project, and the project has none (features: app). Say entry: library to play the flow as a library.');
+    server?.kill();
+    process.exit(2);
+  }
+  const { createApp } = await import(pathToFileURL(resolve(APP)).href);
+  createApp({ container })();
+}
+
+let failed = 0;
+const report = (ok, line, detail) => {
+  console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
+  if (!ok) {
+    failed += 1;
+    console.log(`        ${detail}`);
+  }
+};
+
+for (const step of play.steps) {
+  if (step === null || typeof step !== 'object') {
+    report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "screen: Hello"');
+  } else if ('screen' in step) {
+    const same = await until(() => screen() === step.screen);
+    report(same, `screen: ${step.screen}`, `the screen shows: ${screen()}`);
+  } else if ('type' in step) {
+    came = 'none';
+    const input = await until(() => find(step.into));
+    if (input) {
+      // React watches the value setter of the element, so the value is set through it. A
+      // field with lines (a textarea) has a setter of its own.
+      const kind = input.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement : window.HTMLInputElement;
+      Object.getOwnPropertyDescriptor(kind.prototype, 'value').set.call(input, String(step.type));
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    report(!!input, `type: ${step.type} into ${step.into}`, 'no such input on the screen');
+  } else if ('click' in step) {
+    const button = await until(() => find(step.click));
+    // What the person does next starts anew: a screen that then simply takes the place says none.
+    came = 'none';
+    if (button) button.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    report(!!button, `click: ${step.click}`, `nothing to click; the screen shows: ${screen()}`);
+  } else if ('choose' in step) {
+    const input = await until(() => find(step.into));
+    const chosen = Array.isArray(step.choose) ? step.choose : [step.choose];
+    if (input) {
+      // What a person would pick in the dialog of the browser, which a DOM without a screen
+      // does not have: the files are made here and given to the file input.
+      const files = chosen.map((one) => new window.File([one.text ?? ''], one.name, { type: one.type ?? '' }));
+      Object.defineProperty(input, 'files', { configurable: true, value: files });
+      input.dispatchEvent(new window.Event('change', { bubbles: true }));
+    }
+    report(!!input, `choose: ${chosen.map((one) => one.name).join(', ')} into ${step.into}`, 'no such file input on the screen');
+  } else if ('field' in step) {
+    const holds = () => find(step.of)?.value;
+    const same = await until(() => holds() === String(step.field));
+    report(!!same, `field: ${JSON.stringify(String(step.field))} of ${step.of}`,
+      holds() === undefined ? 'no such input on the screen' : `the field holds: ${JSON.stringify(holds())}`);
+  } else if ('progress' in step) {
+    // How far, as the line of the screen says it to a screen reader.
+    const far = () => {
+      const line = window.document.querySelector('[role="progressbar"]');
+      return line ? (line.getAttribute('aria-valuenow') ?? 'busy') : 'none';
+    };
+    const same = await until(() => far() === String(step.progress));
+    report(!!same, `progress: ${step.progress}`, `the screen says: ${far()}`);
+  } else if ('there' in step) {
+    const found = await until(() => window.document.querySelector(step.there));
+    report(!!found, `there: ${step.there}`, 'not on the screen');
+  } else if ('gone' in step) {
+    const none = await until(() => !window.document.querySelector(step.gone));
+    report(!!none, `gone: ${step.gone}`, 'it is on the screen');
+  } else if ('browser' in step) {
+    came = 'none';
+    const known = step.browser === 'back' || step.browser === 'forward';
+    if (known) {
+      window.history[step.browser]();
+      // The browser moves a moment later, and tells the page then.
+      await sleep(100);
+    }
+    report(known, `browser: ${step.browser}`, 'back or forward');
+  } else if ('transition' in step) {
+    // How the screen came since the last thing the person did (a click, typing).
+    const same = await until(() => came === String(step.transition), 1000);
+    report(!!same, `transition: ${step.transition}`, `the last screen came with: ${came}`);
+  } else if ('kept' in step) {
+    // What the server wrote into the folder it was given: the files, by their path in it.
+    const filesIn = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : [relative(fresh, join(dir, entry.name))]));
+    const want = [...step.kept].sort();
+    const has = await until(() => { const now = fresh ? filesIn(fresh).sort() : []; return isDeepStrictEqual(now, want) ? now : null; }, 3000);
+    report(!!has, `kept: ${want.join(', ')}`, `the server kept: ${fresh ? filesIn(fresh).sort().join(', ') : 'nothing; it was given no folder'}`);
+  } else if ('call' in step) {
+    // A flow of the file, by its name, run as a program that imports the package runs it.
+    const line = `call: ${step.call}${step.with === undefined ? '' : ` with ${JSON.stringify(step.with)}`}`;
+    if (play.entry !== 'library') {
+      report(false, line, 'call: runs a flow from the library: say entry: library (entry: host runs it from the one file an Atom runs; entry: mcp calls a tool)');
+    } else if (step.with !== undefined && (step.with === null || typeof step.with !== 'object' || Array.isArray(step.with))) {
+      report(false, line, 'with: holds the params of the flow, by name: an object');
+    } else {
+      returned = undefined; hasReturned = false; failure = undefined; hasFailed = false;
+      try {
+        new Engine().flow(step.call).run({ container, ...(step.with || {}) })
+          .then((value) => { returned = value; hasReturned = true; }, (error) => { failure = error; hasFailed = true; });
+      } catch (error) { failure = error; hasFailed = true; }
+      report(true, line);
+    }
+  } else if ('fails' in step && play.entry !== 'library') {
+    report(false, `fails: ${JSON.stringify(step.fails)}`, 'fails: is what a flow run from the library failed with: say entry: library (with entry: mcp, what a call failed with)');
+  } else if ('fails' in step) {
+    await until(() => hasFailed || hasReturned);
+    const said = failure?.message ?? String(failure);
+    report(hasFailed && said === step.fails, `fails: ${JSON.stringify(step.fails)}`,
+      hasFailed ? `it failed with: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
+  } else if ('error' in step && play.entry !== 'library') {
+    report(false, `error: ${JSON.stringify(step.error ?? null)}`, 'error: is what the error of a flow run from the library says of itself: say entry: library (with entry: mcp or a2a, what a failed call or task says)');
+  } else if ('error' in step) {
+    // What the error says of itself besides its message: the name it was given (not the plain
+    // "Error"), its code, its status. null: nothing.
+    await until(() => hasFailed || hasReturned);
+    const facts = {};
+    if (failure !== null && typeof failure === 'object') {
+      if (typeof failure.name === 'string' && failure.name && failure.name !== 'Error') facts.name = failure.name;
+      if (typeof failure.code === 'string' || typeof failure.code === 'number') facts.code = failure.code;
+      if (typeof failure.status === 'number') facts.status = failure.status;
+    }
+    const said = Object.keys(facts).length > 0 ? facts : null;
+    report(hasFailed && isDeepStrictEqual(said, step.error ?? null), `error: ${JSON.stringify(step.error ?? null)}`,
+      hasFailed ? `the error says of itself: ${JSON.stringify(said)}` : (hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : 'the flow has not ended'));
+  } else if (isValueStep(step)) {
+    await until(() => hasReturned || hasFailed);
+    report(hasReturned && valueHolds(step, returned), valueLine(step),
+      hasReturned ? `the flow returned: ${JSON.stringify(returned)}` : (hasFailed ? `the flow failed: ${failure?.message ?? failure}` : 'the flow has not returned'));
+  } else {
+    report(false, JSON.stringify(step), 'not a play step: screen, type, click, choose, field, progress, there, gone, transition, browser, kept, call, fails, error, returns or includes');
+  }
+}
+
+server?.kill();
+console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
+process.exit(failed ? 1 : 0);

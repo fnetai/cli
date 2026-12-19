@@ -22,7 +22,7 @@ for t in $tags; do
       exits="$exits $t($ea/$eb)"
     fi
   fi
-  for part in src build.js package.json rollup.config.mjs; do
+  for part in src build.js package.json rollup.config.mjs play; do
     [ -e "$WORK/a/.workspace/$part" ] || [ -e "$WORK/b/.workspace/$part" ] || continue
     diff -r "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 >> "$WORK/lines"
     diff -rq "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | sed -E "s#.*\.workspace/([^ ]+)( and .*| differ)?\$#\1#" >> "$WORK/files"

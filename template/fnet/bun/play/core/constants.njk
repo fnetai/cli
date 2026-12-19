@@ -1,0 +1,15 @@
+{# Build-time entry paths and feature flags; included by play/index.js.njk unconditionally. -#}
+const LIBRARY = './dist/default/esm/index.js';
+// format: cjs on a list of entry: library: the CommonJS library of the build, taken with
+// require() as a CommonJS program takes the package.
+const LIBRARY_CJS = './dist/default/cjs/index.cjs';
+// entry: host: the one file an Atom runs (features: host: true).
+const HOST = './dist/host/esm/index.js';
+const APP = {% if atom.doc.features.app.enabled %}{{ atom.doc.features.app.output.file | dump | safe }}{% else %}null{% endif %};
+{# The same file the cli script of package.json starts. #}
+{# Which SDK builds the MCP server: 2 answers the 2025 and 2026-07-28 revisions. #}
+const MCP_PATH = {{ (atom.doc.features.cli.mcp.path or 'mcp') | dump | safe }};
+{# Where the http mode of the program answers: POST /<path>. #}
+const HTTP_PATH = {{ ('/' + (atom.doc.features.cli.http.path or atom.doc.name)) | dump | safe }};
+const MCP_SDK = {{ (atom.doc.features.cli.mcp.sdk or 0) if atom.doc.features.cli.mcp.enabled === true else 0 }};
+const PROGRAM = {% if atom.doc.features.cli.enabled %}{{ atom.doc.features.cli.output.file | dump | safe }}{% else %}null{% endif %};

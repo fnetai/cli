@@ -1,0 +1,71 @@
+{# Play runner bootstrap (imports, value-matching helpers, lists.json, multi-list spawner, single-list loader); included by play/index.js.njk unconditionally. #}
+
+import { readFileSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { spawn, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { resolve, join, relative, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+
+// returns: says the whole value; includes: says part of it. An object holds the keys it names
+// (others may be there too, such as a time), a list holds as many items as it names, each
+// holding its own, and any other value is equal.
+function holdsPart(value, part) {
+  if (Array.isArray(part)) return Array.isArray(value) && value.length === part.length && part.every((one, i) => holdsPart(value[i], one));
+  if (part !== null && typeof part === 'object') {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      && Object.keys(part).every((key) => Object.hasOwn(value, key) && holdsPart(value[key], part[key]));
+  }
+  return isDeepStrictEqual(value, part);
+}
+const isValueStep = (step) => 'returns' in step || 'includes' in step;
+// A step says the whole value or a part of it, not both: one of them would go unchecked.
+const valueHolds = (step, value) => !('returns' in step && 'includes' in step)
+  && ('returns' in step ? isDeepStrictEqual(value, step.returns) : holdsPart(value, step.includes));
+const valueLine = (step) => ('returns' in step && 'includes' in step
+  ? `${JSON.stringify(step)}: a step says returns: or includes:, not both`
+  : ('returns' in step ? `returns: ${JSON.stringify(step.returns)}` : `includes: ${JSON.stringify(step.includes)}`));
+import { createHmac } from 'node:crypto';
+
+const self = fileURLToPath(import.meta.url);
+const lists = JSON.parse(readFileSync(fileURLToPath(new URL('./lists.json', import.meta.url)), 'utf8'));
+
+const given = process.argv.slice(2);
+
+// ── Every list, or the ones that are named: each in a process of its own ──────────────────
+if (given[0] !== '--one') {
+  const names = given.length > 0 ? given : Object.keys(lists);
+  const unknown = names.filter((name) => !Object.hasOwn(lists, name));
+  if (unknown.length > 0) {
+    console.error(`No play list named ${unknown.join(', ')}. The lists: ${Object.keys(lists).join(', ') || 'none'}`);
+    process.exit(2);
+  }
+
+  // 1: a list differs. 2: a list could not be played at all (the project has no page or no
+  // program for it, the list is not a list).
+  let differ = 0;
+  let unplayed = 0;
+  for (const name of names) {
+    if (names.length > 1) console.log(`\n── ${name} ──`);
+    const played = spawnSync(process.execPath, [self, '--one', name], { stdio: 'inherit' });
+    if (played.status === 2) unplayed += 1;
+    else if (played.status !== 0) differ += 1;
+  }
+  if (names.length > 1) {
+    const wrong = [differ ? `${differ} differ` : null, unplayed ? `${unplayed} could not be played` : null].filter(Boolean).join(', ');
+    console.log(wrong ? `\nOf ${names.length} lists, ${wrong}` : `\nAll ${names.length} lists as written`);
+  }
+  process.exit(unplayed ? 2 : (differ ? 1 : 0));
+}
+
+// ── One list ──────────────────────────────────────────────────────────────────────────────
+const play = lists[given[1]];
+if (!play) {
+  console.error(`No play list named ${given[1]}`);
+  process.exit(2);
+}
+if (play.format !== undefined && play.entry !== 'library') {
+  console.error('format: says which library of the build a list of entry: library plays (esm or cjs); this list plays something else.');
+  process.exit(2);
+}

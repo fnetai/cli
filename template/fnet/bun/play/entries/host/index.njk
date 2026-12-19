@@ -1,0 +1,80 @@
+{# Atom host entry player orchestrator (entry: host); included by play/index.js.njk unconditionally. #}
+
+// ── The one file an Atom runs, as an Atom runs it: one engine for each run ────────────────
+if (play.entry === 'host') {
+  if (!existsSync(resolve(HOST))) {
+    console.error(`This list plays the one file an Atom runs (${HOST}), and the build has none: the project says features: host: true and uses the bun runtime (features: runtime: type: bun).`);
+    process.exit(2);
+  }
+  const { default: Engine } = await import(pathToFileURL(resolve(HOST)).href);
+
+  let failed = 0;
+  const report = (ok, line, detail) => {
+    console.log(`${ok ? 'ok     ' : 'DIFFERS'} ${line}`);
+    if (!ok) { failed += 1; console.log(`        ${detail}`); }
+  };
+  const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+  // The last run: what it gave, or the error it failed with.
+  let returned;
+  let hasReturned = false;
+  let failure;
+  let hasFailed = false;
+  // A leg of a run that waits (run: on a call): the engine is given the run, as an Atom gives
+  // it (the-runs-that-wait.md, RN1), and a wait that stands in for Atom's. What the stand-in
+  // gives back is what the leg returns to say it waits, written plainly, so that a step can
+  // say it: { wait: { for, until, keep, tell } }. It refuses what Atom's wait refuses (RN2).
+  let legs = 0;
+  const NAME = /^[a-z0-9._-]{1,64}$/;
+  // The waits the stand-in gave: only those are a wait. A value that only looks like one is an
+  // ordinary return, and in an Atom the run would be over (RN2).
+  const waits = new WeakSet();
+  // A run lives thirty days unless the Atom's settings say otherwise (RN13): no until is later.
+  const RUN_DAYS = 30;
+  const json = (value, what, most) => {
+    let text;
+    try { text = JSON.stringify(value); } catch { text = undefined; }
+    if (text === undefined) throw new TypeError(`wait: ${what} is a JSON value, and this one JSON cannot write`);
+    const size = Buffer.byteLength(text);
+    if (size > most) throw new RangeError(`wait: ${what} is ${size} bytes written, and may be ${most} at most`);
+  };
+  // The leg the last engine was given: tell answers the request of a first leg only (RN2).
+  let legNow = 1;
+  const notes = [];
+  // Waits until the last run has ended, and says the notes of its legs.
+  const settled = async () => {
+    await until(() => hasReturned || hasFailed);
+    for (const note of notes.splice(0)) console.log(`note    ${note}`);
+  };
+{%- include "./wait-ask.njk" %}
+
+  // The last run that was a leg, for continue:.
+  let last;
+
+  // As an Atom does: a new engine for this one run, given a signal and the request it answers,
+  // or, for a run fired by a time, the trigger and no request; and, for a leg, the run.
+  const start = (name, params, asked, trigger, run) => {
+    returned = undefined; hasReturned = false; failure = undefined; hasFailed = false;
+    const context = trigger === undefined
+      ? { request: { method: 'POST', path: [], query: {}, ...(asked || {}) } }
+      : { trigger };
+{%- if atom.doc.features.secrets_enabled === true %}
+    // The secrets an Atom gives: those of the list (secrets:), and nothing for another name.
+    context.secret = async (name) => (Object.hasOwn(SECRETS, name) ? String(SECRETS[name]) : undefined);
+{%- endif %}
+    if (run !== undefined) {
+      legs += 1;
+      context.run = { id: 'play-run-0000000000000', key: `play-key-${String(legs).padStart(13, '0')}`, leg: 1, again: 0, ...run };
+      context.wait = standInWait;
+      legNow = context.run.leg;
+    }
+    // What continue: needs to begin the next leg: the same flow, params and request or trigger.
+    last = run === undefined ? undefined : { name, params, asked, trigger, leg: context.run.leg };
+    try {
+      const engine = new Engine({ ...context, signal: new AbortController().signal });
+      Promise.resolve(engine.flow(name).run(params))
+        .then((value) => { returned = value; hasReturned = true; }, (error) => { failure = error; hasFailed = true; });
+    } catch (error) { failure = error; hasFailed = true; }
+  };
+{%- include "./steps.njk" %}
+}
