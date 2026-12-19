@@ -1,0 +1,264 @@
+{# Immediate tracked-group cleanup (`killAllTrackedGroupsNow`), process exit hook, shutdown rejection guard, and SIGINT/SIGTERM re-raise & hook lifecycle; included by process/coordinator/index.js.njk unconditionally. #}
+
+function killAllTrackedGroupsNow() {
+  const fromSignal = shutdownSignal !== null;
+  const targets = new Map(); // pid -> { isolated, trackedPids, rootStartId, rootExited, stepLabel, warnState, fromParentSignal, preSpawnPgidBaseline, stepSpawnEpochSec, stepSpawnStartTick }
+  for (const [pid, rec] of lingeringGroups.entries()) {
+    targets.set(pid, {
+      isolated: rec.isolated,
+      trackedPids: new Map(rec.trackedPids),
+      rootStartId: rec.rootStartId,
+      rootExited: rec.isRootExited(),
+      stepLabel: rec.stepLabel,
+      warnState: rec,
+      fromParentSignal: rec.fromParentSignal === true || fromSignal,
+      preSpawnPgidBaseline: rec.preSpawnPgidBaseline ?? null,
+      stepSpawnEpochSec: rec.stepSpawnEpochSec ?? null,
+      stepSpawnStartTick: rec.stepSpawnStartTick ?? null,
+    });
+  }
+  for (const entry of activeChildren) {
+    if (entry.pid && !targets.has(entry.pid)) {
+      targets.set(entry.pid, {
+        isolated: entry.isolated !== false,
+        trackedPids: entry.trackedPids ? new Map(entry.trackedPids) : new Map(),
+        rootStartId: entry.getRootStartId?.() ?? null,
+        rootExited: entry.isRootExited?.() ?? false,
+        stepLabel: entry.stepLabel || String(entry.pid),
+        warnState: entry,
+        fromParentSignal: fromSignal,
+        preSpawnPgidBaseline: entry.preSpawnPgidBaseline ?? null,
+        stepSpawnEpochSec: entry.stepSpawnEpochSec ?? null,
+        stepSpawnStartTick: entry.stepSpawnStartTick ?? null,
+      });
+    }
+  }
+  for (const entry of shutdownEntries) {
+    if (entry.pid && !targets.has(entry.pid)) {
+      targets.set(entry.pid, {
+        isolated: entry.isolated !== false,
+        trackedPids: entry.trackedPids ? new Map(entry.trackedPids) : new Map(),
+        rootStartId: entry.getRootStartId?.() ?? null,
+        rootExited: entry.isRootExited?.() ?? false,
+        stepLabel: entry.stepLabel || String(entry.pid),
+        warnState: entry,
+        fromParentSignal: true,
+        preSpawnPgidBaseline: entry.preSpawnPgidBaseline ?? null,
+        stepSpawnEpochSec: entry.stepSpawnEpochSec ?? null,
+        stepSpawnStartTick: entry.stepSpawnStartTick ?? null,
+      });
+    }
+  }
+  for (const [pid, recent] of recentlyExitedTrees.entries()) {
+    if (recent.timer) clearTimeout(recent.timer);
+    recentlyExitedTrees.delete(pid);
+    if (pid && !targets.has(pid)) {
+      targets.set(pid, {
+        isolated: false,
+        trackedPids: new Map(recent.trackedPids),
+        rootStartId: recent.rootStartId,
+        rootExited: true,
+        stepLabel: recent.stepLabel,
+        warnState: recent,
+        fromParentSignal: true,
+        preSpawnPgidBaseline: recent.preSpawnPgidBaseline ?? null,
+        stepSpawnEpochSec: recent.stepSpawnEpochSec ?? null,
+        stepSpawnStartTick: recent.stepSpawnStartTick ?? null,
+      });
+    }
+  }
+
+  let needsSyncSnapshot = false;
+  if (process.platform !== 'win32') {
+    for (const info of targets.values()) {
+      if (!info.isolated) {
+        needsSyncSnapshot = true;
+        break;
+      }
+    }
+  }
+  // Take one fresh synchronous snapshot shared across all non-isolated targets so every
+  // PID's identity (`startId`) is verified immediately before SIGKILL (#338 item 1).
+  const syncSnap = needsSyncSnapshot ? snapshotProcessesSync() : null;
+
+  for (const [pid, info] of targets.entries()) {
+    clearLingeringGroup(pid);
+    if (process.platform === 'win32') {
+      try {
+        const cp = getBuiltin('node:child_process');
+        cp?.spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {
+        // ignore
+      }
+    } else if (info.isolated) {
+      if (isGroupAlive(pid, info.rootExited)) {
+        signalProcessGroup(pid, 'SIGKILL', info.rootExited);
+      }
+    } else if (syncSnap?.snapshot) {
+      const { verifiedPids } = reconcileTrackedTree(info.trackedPids, syncSnap.snapshot, {
+        rootPid: pid,
+        rootExited: info.rootExited,
+        rootStartId: info.rootStartId,
+        adoptInitOrphansInPgid: info.fromParentSignal === true,
+        preSpawnPgidBaseline: info.preSpawnPgidBaseline,
+        stepSpawnEpochSec: info.stepSpawnEpochSec,
+        stepSpawnStartTick: info.stepSpawnStartTick,
+      });
+      signalPidList(verifiedPids, 'SIGKILL');
+    } else {
+      warnWalkUnavailable(info.stepLabel, syncSnap?.reason || 'process snapshot unavailable', info.warnState);
+      // Never SIGKILL unverified descendants; only signal our unreaped direct child.
+      if (!info.rootExited && isPidAlive(pid)) {
+        signalPidList([pid], 'SIGKILL');
+      }
+    }
+  }
+}
+
+function onProcessExit() {
+  killAllTrackedGroupsNow();
+}
+
+function ensureExitHook() {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.on('exit', onProcessExit);
+}
+
+function installShutdownRejectionGuard() {
+  if (rejectionGuardInstalled) return;
+  rejectionGuardInstalled = true;
+  process.on('unhandledRejection', (reason) => {
+    // Only absorb our own signal-shutdown cancellations while waiting to re-raise SIGINT/SIGTERM;
+    // re-throw anything else so normal unhandled rejections behave identically.
+    if (shutdownSignal && reason?.__signalShutdown) return;
+    throw reason;
+  });
+}
+
+function reRaiseSignal(sig) {
+  if (shutdownTimer) {
+    clearTimeout(shutdownTimer);
+    shutdownTimer = null;
+  }
+  removeSignalHooks();
+  if (process.platform === 'win32') {
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+    return;
+  }
+  // If another signal handler (e.g. an embedder) owns this signal, let it handle exit;
+  // otherwise re-raise with default OS disposition so the flow exits 130/143.
+  if (process.listenerCount(sig) === 0) {
+    try {
+      process.kill(process.pid, sig);
+    } catch {
+      process.exit(sig === 'SIGINT' ? 130 : 143);
+    }
+  }
+}
+
+function handleParentSignal(sig) {
+  // Second signal during shutdown: skip the 5 s wait, SIGKILL every verified group/tree, and re-raise immediately.
+  if (shutdownSignal !== null) {
+    killAllTrackedGroupsNow();
+    reRaiseSignal(sig);
+    return;
+  }
+
+  shutdownSignal = sig;
+  installShutdownRejectionGuard();
+  shutdownEntries = [...activeChildren];
+
+  // Mark every active call CANCELLED and start termination on every group/tree.
+  for (const entry of shutdownEntries) {
+    entry.cancelBySignal(sig);
+  }
+
+  // Also terminate any non-isolated tree whose direct child died of terminal SIGINT/SIGTERM
+  // just before this handler ran (leaving reparented background grandchildren, #338 item 2, #339).
+  for (const [pid, recent] of [...recentlyExitedTrees.entries()]) {
+    if (recent.timer) clearTimeout(recent.timer);
+    recentlyExitedTrees.delete(pid);
+    if (!lingeringGroups.has(pid)) {
+      beginGroupTermination(pid, {
+        isolated: false,
+        initialTrackedPids: recent.trackedPids,
+        rootStartId: recent.rootStartId,
+        isRootExited: () => true,
+        stepLabel: recent.stepLabel,
+        warnedWalkUnavailable: recent.warnedWalkUnavailable,
+        fromParentSignal: true,
+        preSpawnPgidBaseline: recent.preSpawnPgidBaseline ?? null,
+        stepSpawnEpochSec: recent.stepSpawnEpochSec,
+        stepSpawnStartTick: recent.stepSpawnStartTick,
+      });
+    }
+  }
+
+  // Wait up to 5 s (ref'd) for all groups/trees to terminate, escalate to verified SIGKILL, then re-raise sig.
+  const deadline = Date.now() + KILL_GRACE_MS;
+  const poll = () => {
+    shutdownTimer = null;
+    const anyAlive =
+      lingeringGroups.size > 0 ||
+      shutdownEntries.some((entry) => {
+        const rec = lingeringGroups.get(entry.pid);
+        if (rec) return isLingeringRecordAlive(entry.pid, rec);
+        if (entry.isolated !== false) {
+          return isGroupAlive(entry.pid, entry.isRootExited?.() ?? false);
+        }
+        return !(entry.isRootExited?.() ?? false) && isPidAlive(entry.pid);
+      });
+    if (!anyAlive || Date.now() >= deadline) {
+      killAllTrackedGroupsNow();
+      reRaiseSignal(sig);
+      return;
+    }
+    shutdownTimer = setTimeout(poll, 50);
+  };
+  shutdownTimer = setTimeout(poll, 50);
+}
+
+const onSigInt = () => handleParentSignal('SIGINT');
+const onSigTerm = () => handleParentSignal('SIGTERM');
+
+function ensureSignalHooks() {
+  if (signalUnhookTimer) {
+    clearTimeout(signalUnhookTimer);
+    signalUnhookTimer = null;
+  }
+  if (signalHooksInstalled) return;
+  signalHooksInstalled = true;
+  process.on('SIGINT', onSigInt);
+  process.on('SIGTERM', onSigTerm);
+}
+
+function removeSignalHooks() {
+  if (signalUnhookTimer) {
+    clearTimeout(signalUnhookTimer);
+    signalUnhookTimer = null;
+  }
+  if (!signalHooksInstalled) return;
+  signalHooksInstalled = false;
+  process.off('SIGINT', onSigInt);
+  process.off('SIGTERM', onSigTerm);
+}
+
+function scheduleRemoveSignalHooksIfIdle(delayMs = 0) {
+  if (activeChildren.size > 0 || shutdownSignal !== null) return;
+  if (delayMs <= 0) {
+    removeSignalHooks();
+    return;
+  }
+  if (signalUnhookTimer) clearTimeout(signalUnhookTimer);
+  signalUnhookTimer = setTimeout(() => {
+    signalUnhookTimer = null;
+    if (activeChildren.size === 0 && shutdownSignal === null) {
+      removeSignalHooks();
+    }
+  }, delayMs);
+  signalUnhookTimer.unref?.();
+}
