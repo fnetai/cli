@@ -11,10 +11,10 @@
 {%- endmacro %}
 {%- macro modifiers_after(step) %}
 {%- for keyExpr in step.after.resultTargets %}
-    flow.set_var(&({{ keyExpr }}), __step_result.clone());
+    flow.set_var(&({{ keyExpr }}), __step_result.clone())?;
 {%- endfor %}
 {%- for a in step.after.assigns %}
-    flow.set_var(&({{ a.keyExpr }}), {% if a.isResult %}__step_result.clone(){% else %}{{ a.valExpr }}{% endif %});
+    flow.set_var(&({{ a.keyExpr }}), {% if a.isResult %}__step_result.clone(){% else %}{{ a.valExpr }}{% endif %})?;
 {%- endfor %}
 {%- if step.after.printExpr %}
     crate::core::flow_engine::print_value_opt(({{ step.after.printExpr }}).as_ref());
