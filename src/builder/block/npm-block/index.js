@@ -5,12 +5,14 @@ class NpmWrapper {
   #npm;
   #master;
   #extras;
+  #arrayToMaster;
 
-  constructor({ key, npm, master, extras }) {
+  constructor({ key, npm, master, extras, arrayToMaster = false }) {
     this.#key = key;
     this.#npm = npm;
     this.#master = master;
     this.#extras = extras;
+    this.#arrayToMaster = Boolean(arrayToMaster);
   }
 
   // The key that makes a step this block: shell, config, ai ...
@@ -27,11 +29,15 @@ class NpmWrapper {
 
     const name = this.#key;
     const definition = node.definition;
-    const valueType = typeof definition[name];
+    const value = definition[name];
+    const valueType = typeof value;
 
     definition.call = `npm:${this.#npm}`;
-    if (valueType !== 'object') definition.args = { ...definition.args, [`${this.#master}`]: definition[name] };
-    else definition.args = definition[name];
+    if (valueType !== 'object' || (this.#arrayToMaster && Array.isArray(value))) {
+      definition.args = { ...definition.args, [`${this.#master}`]: value };
+    } else {
+      definition.args = value;
+    }
     delete definition[name];
 
     if (this.#extras) {

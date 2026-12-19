@@ -466,7 +466,6 @@ Flow projects (`fnet.yml` + `src/index.yml` or `fnet/flows.yaml`) compile direct
   4. **`Value::Null` for missing values inside `e::`:** inside verbatim Rust `e::` expressions, absent `v::missing` / `for::missing` and absent error fields (`error["code"]`) evaluate to `serde_json::Value::Null` (so `serde_json::json!({"k": v::missing})` keeps `"k": null`, whereas YAML `{ k: v::missing }` omits `"k"`, and `error.get("code").cloned()` yields `Option::None` → undefined/omitted).
   5. **Panics in `src:` code:** a Rust panic inside a `call: src:` module is caught as `FlowStepError` with `name: "Panic"` (whereas a runtime type/null error in a Bun JS `src/` module throws `TypeError`).
   6. **`from:` without `import:` is refused:** writing `from: src:<mod>` (or `from: crate:<name>`) with `call: <fn>` without `import:` is refused at build time and points to `import: src:<mod>` + `call: <fn>` (in Bun, `from:` without `import:` ignores `call: <fn>` and calls `default` or returns `null`).
-  7. **Plain list `shell: ["echo a", "echo b"]`:** Rust runs each command in a bare top-level list sequentially (whereas Bun currently treats a bare top-level list as a no-op).
 
 ## Related
 
