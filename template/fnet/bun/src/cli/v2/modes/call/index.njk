@@ -8,6 +8,14 @@ if (cliMode === 'call') {
 
   const protocolStdout = divertStdoutToStderr();
   let resultWritten = false;
+{%- if atom.doc.features.parallel_enabled === true %}
+  const __detached = (globalThis[Symbol.for('fnet.parallel.detached')] = new Set());
+  const drainDetached = async () => {
+    while (__detached.size > 0) {
+      await Promise.all([...__detached]);
+    }
+  };
+{%- endif %}
 
   const redactCallError = (err) => {
     let safeErr = err;
@@ -23,6 +31,9 @@ if (cliMode === 'call') {
   };
 
   const writeAndExit = async (payload, exitCode) => {
+{%- if atom.doc.features.parallel_enabled === true %}
+    if (resultWritten) return;
+{%- endif %}
     const raw = JSON.stringify(payload);
     const line = `${raw === undefined ? 'null' : raw}\n`;
     resultWritten = true;
@@ -34,6 +45,9 @@ if (cliMode === 'call') {
       } catch {}
       process.exit(2);
     }
+{%- if atom.doc.features.parallel_enabled === true %}
+    await drainDetached();
+{%- endif %}
     process.exit(exitCode);
   };
 
@@ -44,7 +58,17 @@ if (cliMode === 'call') {
 {%- if atom.doc.features.call_bin_enabled === true %}
     if (err?.__signalShutdown) return;
 {%- endif %}
+{%- if atom.doc.features.parallel_enabled === true %}
+    if (resultWritten) {
+      const { message } = redactCallError(err);
+      try {
+        process.stderr.write(`[call/1] uncaught error during parallel drain: ${message}\n`);
+      } catch {}
+      return;
+    }
+{%- else %}
     if (resultWritten) return;
+{%- endif %}
     resultWritten = true;
     const { message, facts } = redactCallError(err);
     const line = `${JSON.stringify({ error: { message, ...(facts || {}) } })}\n`;
@@ -56,10 +80,19 @@ if (cliMode === 'call') {
       } catch {}
       process.exit(2);
     }
+{%- if atom.doc.features.parallel_enabled === true %}
+    drainDetached().then(() => process.exit(1), () => process.exit(1));
+{%- else %}
     process.exit(1);
+{%- endif %}
   };
+{%- if atom.doc.features.parallel_enabled === true %}
+  process.on('uncaughtException', handleUncaught);
+  process.on('unhandledRejection', handleUncaught);
+{%- else %}
   process.once('uncaughtException', handleUncaught);
   process.once('unhandledRejection', handleUncaught);
+{%- endif %}
 
   const parseHex4 = (src, pos) => {
     if (pos + 4 > src.length) return -1;
