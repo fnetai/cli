@@ -11,7 +11,7 @@
     this[WAITS]=new Set();
     this[RUNNING]=new Set();
 
-    {% if definition.features and definition.features.back === true %}
+    {% if backEnabled %}
     {# Called by a step that ran before: the screens this flow showed then (see calledScreens). #}
     if(Array.isArray(context?.screens)) this.#screens=context.screens;
     {# Come back into (resume): the form that shows this flow in itself was come back to.

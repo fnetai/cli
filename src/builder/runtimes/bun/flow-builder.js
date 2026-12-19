@@ -622,10 +622,11 @@ class Builder {
 
   async createTypeWorkflow({ node }) {
     const templatePath = path.resolve(this.#context.templateDir, `src/default/workflow.js.njk`);
+    const backEnabled = node.definition?.features?.back === true;
     const flowTemplateRender = await renderPartialFile(
       templatePath,
       this.#partialNjEnv,
-      node,
+      { ...node, backEnabled },
       "src/default/workflow.js.njk"
     );
 
@@ -675,7 +676,12 @@ class Builder {
 
   async createBlockFromTemplate({ node }) {
     const template = this.getBlockTemplate({ node });
-    node.context.render = await renderTemplate(template, node, `of step ${node.indexKey} (${node.type})`);
+    const backEnabled = node.workflow?.definition?.features?.back === true;
+    node.context.render = await renderTemplate(
+      template,
+      { ...node, backEnabled },
+      `of step ${node.indexKey} (${node.type})`
+    );
     this.createStepFile({ node });
   }
 
