@@ -2,11 +2,13 @@ name: Release Please
 
 # Maintains the rolling Release PR from Conventional Commit squash titles on `main`
 # (bumping package.json, CHANGELOG.md, and the two `.justai` version lines via extra-files).
-# Uses GITHUB_TOKEN (no App token):
-# - When release-please creates or updates the Release PR, dispatches `regression.yml` on
-#   the Release PR branch (`gh workflow run regression.yml --ref <branch>`) so that the PR's
-#   head SHA reports the required `ci` check (PRs opened by GITHUB_TOKEN do not trigger
-#   `pull_request` workflows automatically).
+# Uses GITHUB_TOKEN for release-please-action@v5 (no App token):
+# - When release-please creates or updates the Release PR, GitHub creates the PR's
+#   `pull_request` `regression.yml` run in `action_required`. `approve-release-pr-ci.mjs`
+#   approves that exact run on the PR's head SHA using the optional least-privilege repo
+#   secret `RELEASE_CI_APPROVE_TOKEN` (fine-grained PAT with `Actions: write` only) so the
+#   fast tier runs and reports the required `ci` check directly to the PR / merge queue.
+#   If the secret is not yet set, it logs the one-line manual `gh api` approval command.
 # - When the Release PR is merged and release-please creates a draft GitHub Release + `v*` tag,
 #   this workflow invokes `release-binaries.yml` via `workflow_call` (the single publish path)
 #   to build standalone binaries, upload them, un-draft the release, publish npm `latest`, and
@@ -23,7 +25,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
-  actions: write
+  actions: read
 
 concurrency:
   group: release-please-${{ github.ref }}
@@ -45,32 +47,22 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      - name: Dispatch ci check on Release PR branch
+      - name: Checkout approval helper
+        if: steps.release.outputs.pr != ''
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Approve Release PR ci run
         if: steps.release.outputs.pr != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_CI_APPROVE_TOKEN: ${{ secrets.RELEASE_CI_APPROVE_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_JSON: ${{ steps.release.outputs.pr }}
-        run: |
-          BRANCH=$(node -e '
-            const pr = JSON.parse(process.env.PR_JSON || "{}");
-            process.stdout.write(pr.headBranchName || pr.headRefName || "");
-          ')
-          if [ -z "$BRANCH" ]; then
-            PR_NUM=$(node -e '
-              const pr = JSON.parse(process.env.PR_JSON || "{}");
-              process.stdout.write(String(pr.number || ""));
-            ')
-            if [ -n "$PR_NUM" ]; then
-              BRANCH=$(gh pr view "$PR_NUM" --repo "$GITHUB_REPOSITORY" --json headRefName -q .headRefName)
-            fi
-          fi
-          if [ -z "$BRANCH" ]; then
-            echo "Could not determine Release PR branch from release-please output" >&2
-            exit 1
-          fi
-          echo "Dispatching regression.yml on Release PR branch: $BRANCH"
-          gh workflow run regression.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+        run: node scripts/ci/approve-release-pr-ci.mjs
 
   release-binaries:
     name: release-binaries
