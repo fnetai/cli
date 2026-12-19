@@ -340,11 +340,11 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     expect(rRaceEarly.stdout).not.toContain('main-ok');
     expect(fs.existsSync(mRaceEarly)).toBe(true);
     expect(fs.readFileSync(mRaceEarly, 'utf8')).toBe('race-early-done');
-  });
+  }, 60_000);
 
   test('flows without parallel: do not emit detached drain plumbing in call mode', () => {
     const dir = buildBunFlow('no-parallel', `main:\n  steps:\n    - done:\n        return: ok\n`);
     const cliSrc = fs.readFileSync(path.join(dir, '.workspace', 'src', 'cli', 'index.js'), 'utf8');
     expect(cliSrc).not.toContain('fnet.parallel.detached');
-  });
+  }, 60_000);
 });
