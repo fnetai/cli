@@ -1,0 +1,287 @@
+{# Screen history and way-back navigation; included by workflow.js.njk when definition.features.back is true. #}
+  {# THE SCREENS OF THE FLOW (features: back: true). The flow keeps the form steps it showed,
+     in order, and where the person is among them. Each is kept with the variables of the
+     flow as they were when it was shown, and with its answer.
+
+     Going back is going to the moment a screen was shown: the variables are what they were
+     then, and the step runs again, with the answer it had offered in its form. What the
+     flow did after that moment it does again when the person goes on; what was set on a way
+     that is not taken again is gone.
+
+     The variables are kept by name: a value that a later step changed in place (a list it
+     pushed to) is not put back.
+
+     WHERE THE WAY BACK LEADS. Steps are run by loops: the flow runs its steps, a step that
+     contains steps runs those (steps, each pass of a for, try, except). Each such loop gives
+     the steps it runs a token of its own (run, in their context). A loop can run a step of
+     its list again, and nothing else can: so a screen can be gone back to from a step whose
+     loop, or a loop around it, is the one that ran that screen.
+
+     A step that was not started by such a loop has no token. A branch of an if or a switch
+     is reached by running the step around it again (again), so a form there is gone back to
+     through that step. A function of a step and a retry hand a jump on to the step around
+     (up), but are not run again from outside. Anything else (a branch of a parallel, a
+     schedule) ends the way: nothing outside it can be gone back to from inside.
+
+     A step that is run again is given what it was given the first time (its arguments, the
+     input an output: handed to it). #}
+  #screens=[];
+  #at=-1;
+  #returning;
+  {# For the flows this one calls before its first screen: see calledScreens. #}
+  #start={};
+  #calledBy;
+  {# A flow that is come back into: where it goes on to (see the constructor). #}
+  #resume;
+  #ended;
+
+  {# Screens are numbered in the order they are shown, over all the flows of one run. #}
+  #tick() {
+    const engine=this.engine;
+    engine.screenClock=(engine.screenClock || 0)+1;
+    return engine.screenClock;
+  }
+  {# A flow this one called showed a screen: the newest screen of this run is in there. #}
+  touch(stamp) {
+    this.#screens.last=stamp;
+    this.#calledBy?.touch?.(stamp);
+  }
+  {# The passing is over: the screen to go on to is shown, or a screen was shown before it.
+     What is shown from here on is shown going on; the flows around are told. #}
+  endResume() {
+    this.#resume=undefined;
+    this.#ended?.();
+  }
+  {# Whether a screen holds the newest screen of the run inside itself: in a flow that a
+     function of its form showed in a screen of its own (mounted). #}
+  #holds(entry, last) {
+    for(const lists of entry.called?.values() || []) {
+      for(const list of lists) {
+        if(list.mounted===true && list.last===last) return true;
+      }
+    }
+    return false;
+  }
+  {# The function of a step that `block` is in (its first step), when it is in one. #}
+  #functionOf(block) {
+    for(let step=block; step?.context; step=step.context.parent) {
+      if(step.context.module===true) return step;
+    }
+  }
+
+  {# The tokens of the loops around `block`, as far as a jump from it is handed on. #}
+  #loops(block) {
+    const loops=new Set();
+    for(let step=block; step?.context; step=step.context.parent) {
+      if(step.context.run) loops.add(step.context.run);
+      else if(!step.context.up) break;
+    }
+    return loops;
+  }
+
+  {# What a loop runs to show the form of `block` again: the step itself, or the step around
+     it when it is a branch of one (again). Nothing when no loop can. #}
+  #place(block) {
+    let step=block;
+    while(step?.context && !step.context.run && step.context.up==='again') step=step.context.parent;
+    return step?.context?.run ? { to: step.constructor, run: step.context.run } : {};
+  }
+
+  {# The screen before that `block` can go back to. #}
+  #before(block) {
+    const loops=this.#loops(block);
+    for(let index=this.#at-1; index>=0; index--) {
+      const screen=this.#screens[index];
+      if(screen.run && loops.has(screen.run)) return index;
+    }
+    return -1;
+  }
+
+  {# A form step is about to show its form. #}
+  enterScreen({ block, args, closed }) {
+    const type=block.constructor;
+    let entry, arrived, pass;
+
+    if(this.#returning!==undefined) {
+      {# The person came back. To this screen; or, when the step that was run again shows
+         another form now (a condition that does not read the variables alone), to this one
+         in its place. #}
+      const at=this.#returning;
+      this.#returning=undefined;
+      this.#resume=undefined;
+      arrived='back';
+      if(this.#screens[at]?.type===type) { this.#at=at; entry=this.#screens[at]; }
+      else this.#at=at-1;
+    }
+
+    if(!entry) {
+      {# A screen that is ahead on the way the person came back along is that screen again:
+         its answer is kept. The screens between are not on the way any more. #}
+      const known=this.#screens.findIndex((screen,index) => index>this.#at && screen.type===type);
+      if(known!==-1) {
+        this.#screens.splice(this.#at+1, known-this.#at-1);
+        entry=this.#screens[this.#at+1];
+        entry.variables={ ...this.get() };
+      }
+      else {
+        {# A new screen takes its place after the one the flow is at. The screens ahead stay
+           where they are: one of them may be come to again further on, and then it has the
+           answer it had. #}
+        entry={ type, variables:{ ...this.get() } };
+        this.#screens.splice(this.#at+1, 0, entry);
+      }
+      this.#at++;
+
+      {# Come back into: a screen the flow showed then, before the one it was left at, is
+         passed: it is not shown, and is answered as it was. The one it was left at is shown,
+         as a screen the person came back to. A screen that was not on the way then, or one
+         that was left another way than by its answer, ends the passing: it is shown. #}
+      if(this.#resume!==undefined) {
+        const kept=known!==-1;
+        const target=this.#resume.target;
+        {# How it was left the last time it was shown: by its answer, by being done without
+           one, or another way (a function of the form that jumps, the way back). #}
+        const done=entry.how==='answer' || entry.how==='click';
+        {# The screen to go on to: this flow's own; or a screen whose form shows a flow in
+           itself, when the newest screen is in there. It is shown as come back to, and the
+           flow inside it is come back into in its turn. #}
+        const within=target===null && this.#resume.last!==undefined && this.#holds(entry, this.#resume.last);
+        if(kept && (entry===target || within)) { arrived='back'; this.endResume(); }
+        else if(kept && done && (target===null || this.#screens.includes(target))) pass=entry.how;
+        else this.endResume();
+      }
+    }
+
+    {# Where it is run from now: the loop of this showing, and what the step was given. A
+       branch of an if is given what the if was given. #}
+    const place=this.#place(block);
+    entry.to=place.to;
+    entry.run=place.run;
+    entry.args=args;
+
+    {# A new visit: the flows that are called from here are counted from the first again. #}
+    entry.calling=new Map();
+
+    {# back: false on the step: nothing before this screen can be gone back to. #}
+    if(closed) { this.#screens.splice(0,this.#at); this.#at=0; }
+
+    {# For a flow that is shown inside this screen (cameBack), and for the flow that calls
+       this one again: where it is. The list is the one the caller keeps. #}
+    entry.cameBack=arrived==='back';
+    entry.how=undefined;
+    {# The functions of this showing that were come back into: each once. #}
+    entry.cameInto=new Set();
+    entry.stamp=this.#tick();
+    this.#screens.at=this.#at;
+    this.touch(entry.stamp);
+
+    return {
+      entry,
+      arrived,
+      pass,
+      answered: entry.answered===true,
+      answer: entry.answer,
+      back: this.#before(block)!==-1,
+      keep: (value) => { entry.answer=value; entry.answered=true; },
+      {# How this showing is left: the first that is said counts. #}
+      leave: (how) => { entry.how ??= how; }
+    };
+  }
+
+  {# The person goes back from the screen that is shown. Gives the step to run, or nothing
+     when there is none, or when the screen that asks is not the one that is shown. #}
+  back({ block, screen, value, given }) {
+    if(this.#screens[this.#at]!==screen?.entry) return;
+    const to=this.#before(block);
+    if(to===-1) return;
+
+    if(given) screen.keep(value);
+
+    {# (Object is the class of this file's flow here, not the one of the language.) #}
+    const target=this.#screens[to];
+    const variables=this.get();
+    for(const key of Reflect.ownKeys(variables)) delete variables[key];
+    for(const key of Reflect.ownKeys(target.variables)) variables[key]=target.variables[key];
+
+    this.#returning=to;
+    return { to: target.to, args: target.args };
+  }
+
+  {# A function of the form that is on the screen is run with a screen of its own (mounted).
+     When the person came back to that form, the flows the function calls are come back
+     into. Gives what says so to the steps of the function (see resumeOf), or nothing: the
+     form was come to going on, it is left already, or the function showed no screen the
+     last time. `first` is the first step of the function. #}
+  comeBackInto(first) {
+    const here=this.#screens[this.#at];
+    if(!here || here.cameBack!==true || here.how!==undefined) return;
+    {# Once for each showing: a function that the form runs again starts at its first screen. #}
+    if(here.cameInto?.has(first)) return;
+    here.cameInto?.add(first);
+    let last;
+    for(const lists of here.called?.values() || []) {
+      for(const list of lists) {
+        if(list.by===first && list.last!==undefined && (last===undefined || list.last>last)) last=list.last;
+      }
+    }
+    if(last===undefined) return;
+    return { last };
+  }
+
+  {# What a flow that `block` calls says when its passing is over: the function it is called
+     in is done with coming back (each function has its own), and so is this flow, when it
+     is passing itself. #}
+  resumeEnded(block) {
+    const resuming=this.#functionOf(block)?.context.resume;
+    return () => {
+      if(resuming) resuming.ended=true;
+      if(this.#resume!==undefined) this.endResume();
+    };
+  }
+
+  {# What a flow that `block` calls is told about coming back into it, with the screens it
+     kept (`list`): true (the screen to go on to is in it), 'all' (it comes before that
+     screen: all of it is passed) or nothing (it starts at its first screen, as always). #}
+  resumeOf(block, list) {
+    if(list.last===undefined) return false;
+    {# Called by a flow that is passing its own screens. #}
+    if(this.#resume!==undefined) return this.#resume.target===null && list.last===this.#resume.last ? true : 'all';
+    {# Called by a function that was given a screen of its own, in a form the person came back to. #}
+    const resuming=this.#functionOf(block)?.context.resume;
+    if(!resuming || resuming.ended) return false;
+    return list.last===resuming.last ? true : 'all';
+  }
+
+  {# A step calls a flow. A flow that keeps its screens is given the list it filled when this
+     step ran before from the same screen, so that the person who went back and comes this
+     way again finds the answers. The list belongs to the screen the flow is at, and to how
+     often the step has run since that screen was shown: a step that calls a flow in a loop
+     has a list for each time. #}
+  calledScreens(type, block) {
+    const here=this.#screens[this.#at] || this.#start;
+    here.calling ??= new Map();
+    here.called ??= new Map();
+    const nth=here.calling.get(type) || 0;
+    here.calling.set(type, nth+1);
+    if(!here.called.has(type)) here.called.set(type, []);
+    const lists=here.called.get(type);
+    const list=lists[nth] ??= [];
+    {# Which function of a step the call is made in (the class of its first step), and
+       whether that function was given a screen of its own: for comeBackInto and #holds. #}
+    const made=this.#functionOf(block);
+    list.by=made?.constructor;
+    list.mounted=made?.context.mounted===true;
+    return list;
+  }
+
+  {# A step with back: false has run: no way back to the screens before it. Not in this
+     flow, and not in the flow that called it: what cannot be taken back here cannot be
+     gone back past there, or going on would do it a second time. #}
+  closeWayBack() {
+    this.#screens.length=0;
+    this.#at=-1;
+    this.#returning=undefined;
+    this.#resume=undefined;
+    this.#start={};
+    this.#calledBy?.closeWayBack?.();
+  }

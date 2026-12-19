@@ -33,7 +33,7 @@ import fnetParseImports from '@fnet/parse-imports-js';
 import { warn, closestName } from '../../common/report.js';
 import chalk from '../../../utils/color.js';
 import fnetListFiles from '@fnet/list-files';
-import { renderTemplate } from '../../common/render-template.js';
+import { createPartialEnv, renderPartialFile, renderTemplate } from '../../common/render-template.js';
 import which from '../../common/which.js';
 import fnetParseNpmPath from '@fnet/parse-npm-path';
 import os from 'node:os';
@@ -109,6 +109,7 @@ class Builder {
   #ir;
   #atom;
   #njEnv;
+  #partialNjEnv;
   #packageDependencies;
   #packageDevDependencies;
   #stepTemplateCache;
@@ -275,6 +276,7 @@ class Builder {
 
     const templateDir = this.#context.templateDir;
     this.#njEnv = registerJsEscapeFilters(nunjucks.configure(templateDir, { watch: false, dev: true }));
+    this.#partialNjEnv = createPartialEnv(templateDir, { dev: true });
     this.#apiContext.njEnv = this.#njEnv;
   }
 
@@ -619,13 +621,13 @@ class Builder {
   }
 
   async createTypeWorkflow({ node }) {
-    const templateDir = this.#context.templateDir;
-    const template = nunjucks.compile(
-      fs.readFileSync(path.resolve(templateDir, `src/default/workflow.js.njk`), "utf8"),
-      this.#njEnv
+    const templatePath = path.resolve(this.#context.templateDir, `src/default/workflow.js.njk`);
+    const flowTemplateRender = await renderPartialFile(
+      templatePath,
+      this.#partialNjEnv,
+      node,
+      "src/default/workflow.js.njk"
     );
-
-    const flowTemplateRender = await renderTemplate(template, node, "src/default/workflow.js.njk");
 
     const projectDir = this.#context.projectDir;
     const flowFilePath = path.resolve(projectDir, `src/default/${node.codeKey}.js`);

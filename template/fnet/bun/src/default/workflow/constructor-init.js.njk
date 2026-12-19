@@ -1,0 +1,58 @@
+{# Workflow constructor and params initializer; included unconditionally by workflow.js.njk. #}
+  constructor(context) {
+    super(context);
+
+    this.engine=context.engine;
+    {# The flow that called this one, if one did: a signal reaches along this line. #}
+    this[CALLED_BY]=context?.flow;
+    {# The steps of this flow that wait, and the flows it called that still run. Kept on the
+       flow and nowhere else: what is no longer reachable from a flow that runs goes, also a
+       step that waits for ever. #}
+    this[WAITS]=new Set();
+    this[RUNNING]=new Set();
+
+    {% if definition.features and definition.features.back === true %}
+    {# Called by a step that ran before: the screens this flow showed then (see calledScreens). #}
+    if(Array.isArray(context?.screens)) this.#screens=context.screens;
+    {# Come back into (resume): the form that shows this flow in itself was come back to.
+       The flow goes on to the screen that was shown last when it was left, past the ones
+       before it, which are done as they were (see enterScreen).
+         true   this flow has that screen: its own last one (target), or, when a flow it
+                called showed a screen after that, one in that flow (target null, and
+                `last` says which call).
+         'all'  that screen comes after this flow: all its screens are passed. #}
+    if(context?.resume==='all') this.#resume={ target:null };
+    else if(context?.resume===true && this.#screens.at>=0 && this.#screens[this.#screens.at]) {
+      const own=this.#screens[this.#screens.at];
+      this.#resume=this.#screens.last>own.stamp ? { target:null, last:this.#screens.last } : { target:own };
+    }
+    {# The flow that called this one: a door that closes here closes there too. #}
+    this.#calledBy=context?.flow;
+    {# What the one that called says when the passing of this flow is over (see resumeEnded). #}
+    this.#ended=context?.ended;
+    {% endif %}
+  }
+
+  async init(context) {
+
+    {% if context.transform.params %}
+      const params = context?.params || {};
+      
+      {% for param in context.transform.params %}
+        {% if param.hasDefault%}
+          {% if param.type ==='string'%}
+            this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
+          {% elif param.type ==='object' %}
+            this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
+          {% else %}
+            this.set({{param.key | jsSingleString | safe}},  Reflect.has(params,{{param.key | jsSingleString | safe}})? params[{{param.key | jsSingleString | safe}}]:{{param.default | dump | safe}});
+          {% endif %}
+        {% else %}
+        this.set({{param.key | jsSingleString | safe}},this.getValue(params,{{param.key | jsSingleString | safe}}));
+        {% endif %}
+      {% endfor%}
+
+      this.set('$params',params);
+
+    {% endif %}
+  }
