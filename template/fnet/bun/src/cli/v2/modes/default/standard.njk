@@ -6,7 +6,7 @@
 
 if (cliMode === 'default') {
   // Default mode code
-  const engine = new Engine({% if atom.doc.features.receive_ask_enabled === true %}{ answerAsk: createTerminalAnswerAsk() }{% endif %});
+  const engine = new Engine({% if cliView.receiveAsk %}{ answerAsk: createTerminalAnswerAsk() }{% endif %});
   const result = await engine.run(await argv());
 
   if (typeof result !== 'undefined') {

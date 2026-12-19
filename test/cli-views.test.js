@@ -18,6 +18,9 @@ describe('cli-views (#386)', () => {
       httpPath: '/demo-flow',
       receiveAsk: false,
       cliExtend: false,
+      mcpSdk2: false,
+      elicitAsk: false,
+      serves: null,
     });
     expect(JSON.stringify(atom)).toBe(snapshot);
   });
@@ -40,6 +43,9 @@ describe('cli-views (#386)', () => {
       httpPath: "/api/run'\"\\${y}",
       receiveAsk: false,
       cliExtend: false,
+      mcpSdk2: false,
+      elicitAsk: false,
+      serves: null,
     });
 
     expect(
@@ -48,7 +54,14 @@ describe('cli-views (#386)', () => {
           name: 'a2a-app',
           features: {
             receive_ask_enabled: true,
-            cli: { extend: true },
+            cli: {
+              extend: true,
+              a2a: { enabled: true },
+              mcp: { enabled: true, sdk: 2 },
+              port: 8080,
+              host: '127.0.0.1',
+              serves: { port_env: 'A2A_APP_PORT', host_env: 'A2A_APP_HOST' },
+            },
           },
         },
       }),
@@ -57,6 +70,44 @@ describe('cli-views (#386)', () => {
       httpPath: '/a2a-app',
       receiveAsk: true,
       cliExtend: true,
+      mcpSdk2: true,
+      elicitAsk: true,
+      serves: {
+        portEnv: 'A2A_APP_PORT',
+        hostEnv: 'A2A_APP_HOST',
+        port: 8080,
+        host: '127.0.0.1',
+      },
+    });
+
+    // mcpSdk2 requires mcp.enabled === true; elicitAsk requires receiveAsk
+    expect(
+      buildCliView({
+        doc: {
+          name: 'sdk2-off',
+          features: {
+            receive_ask_enabled: false,
+            cli: {
+              mcp: { enabled: false, sdk: 2 },
+              a2a: { enabled: true },
+              serves: { port_env: 'X_PORT', host_env: 'X_HOST' },
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      mcpBasePath: 'mcp',
+      httpPath: '/sdk2-off',
+      receiveAsk: false,
+      cliExtend: false,
+      mcpSdk2: false,
+      elicitAsk: false,
+      serves: {
+        portEnv: 'X_PORT',
+        hostEnv: 'X_HOST',
+        port: null,
+        host: null,
+      },
     });
   });
 
@@ -78,6 +129,9 @@ describe('cli-views (#386)', () => {
       httpPath: '/my-service',
       receiveAsk: false,
       cliExtend: false,
+      mcpSdk2: false,
+      elicitAsk: false,
+      serves: null,
     });
 
     expect(buildCliView({ doc: { features: { cli: {} } } })).toEqual({
@@ -85,12 +139,18 @@ describe('cli-views (#386)', () => {
       httpPath: '/',
       receiveAsk: false,
       cliExtend: false,
+      mcpSdk2: false,
+      elicitAsk: false,
+      serves: null,
     });
     expect(buildCliView({ doc: { name: null, features: { cli: {} } } })).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/',
       receiveAsk: false,
       cliExtend: false,
+      mcpSdk2: false,
+      elicitAsk: false,
+      serves: null,
     });
   });
 

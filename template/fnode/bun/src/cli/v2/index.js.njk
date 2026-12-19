@@ -88,7 +88,7 @@ const run = async () => {
      --------------------------------------------------------------------------
      Standard or extended mode based on CLI configuration
      -------------------------------------------------------------------------- #}
-  {% if atom.doc.features.cli.extend===true %}
+  {% if cliView.cliExtend %}
   {% include "./modes/default/extend.njk" %}
   {% else %}
   {% include "./modes/default/standard.njk" %}

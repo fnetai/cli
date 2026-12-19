@@ -4,6 +4,7 @@
    Simple REST API server using Node.js built-in http module
    No external dependencies required
    ============================================================================ #}
+{%- from "../serves.njk" import portFind, hostOr %}
 
 const server = http.createServer(async (req, res) => {
   // CORS headers
@@ -42,7 +43,7 @@ const server = http.createServer(async (req, res) => {
   req.on('end', async () => {
     try {
       const data = JSON.parse(body);
-      {% if atom.doc.features.cli.extend===true %}
+      {% if cliView.cliExtend %}
       const result = await runExtended(data, { Engine });
       {% else %}
       const engine = new Engine();
@@ -58,9 +59,9 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-const port = [args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port | dump | safe }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
+const port = {{ portFind(cliView.serves) }};
 // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
-const host = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %};
+const host = {{ hostOr(cliView.serves) }};
 server.listen(port, ...(host ? [host] : []), () => {
   const boundPort = server.address()?.port ?? port;
   console.log(`HTTP server started on port ${boundPort} (native http)`);

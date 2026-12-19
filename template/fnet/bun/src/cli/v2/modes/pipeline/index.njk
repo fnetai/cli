@@ -36,7 +36,7 @@ if (cliMode === 'pipeline') {
         // TODO: Add schema validation if needed
 
         // Process with Engine
-        {% if atom.doc.features.cli.extend===true %}
+        {% if cliView.cliExtend %}
         const result = await runExtended(input, { Engine });
         {% else %}
         const engine = new Engine();
@@ -94,7 +94,7 @@ if (cliMode === 'pipeline') {
         // TODO: Add schema validation if needed
 
         // Process with Engine
-        {% if atom.doc.features.cli.extend===true %}
+        {% if cliView.cliExtend %}
         const result = await runExtended(input, { Engine });
         {% else %}
         const engine = new Engine();

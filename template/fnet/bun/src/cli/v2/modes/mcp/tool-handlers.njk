@@ -14,7 +14,7 @@
 // The tools: the flows of the project that say tool:, in the order of the flows file.
 const tools = [
 {% for tool in atom.doc.features.mcp_tools %}
-  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and cliView.cliExtend) else 'false' }} },
 {% endfor %}
 ];
 
@@ -28,7 +28,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const tool = tools.find((one) => one.definition.name === request.params.name);
   if (!tool) throw new Error(`Tool not found: ${request.params.name}`);
   try {
-    {% if atom.doc.features.cli.extend === true %}
+    {% if cliView.cliExtend %}
     // The flow the program runs goes through cli/index.js of the project, as its own runs do.
     const result = tool.extended
       ? await runExtended(request.params.arguments || {}, { Engine: tool.Engine })
@@ -79,12 +79,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   if (request.params.name === {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | jsDoubleString | safe }}) {
     try {
-      {% if atom.doc.features.cli.extend===true %}{% if atom.doc.features.receive_ask_enabled === true %}
+      {% if cliView.cliExtend %}{% if cliView.receiveAsk %}
       const Sdk1Engine = class extends Engine { constructor(context) { super({ answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); }, ...(context || {}) }); } };
       const result = await runExtended(request.params.arguments, { Engine: Sdk1Engine });{% else %}
       const result = await runExtended(request.params.arguments, { Engine });{% endif %}
       {% else %}
-      const engine = new Engine({% if atom.doc.features.receive_ask_enabled === true %}{ answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); } }{% endif %});
+      const engine = new Engine({% if cliView.receiveAsk %}{ answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); } }{% endif %});
       const result = await engine.run(request.params.arguments);
       {% endif %}
       if (mcpToolStructured && (result === null || typeof result !== 'object' || Array.isArray(result))) {

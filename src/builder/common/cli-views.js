@@ -14,11 +14,24 @@ export function buildCliView(atom) {
   const doc = atom?.doc || {};
   const features = doc.features || {};
   const cli = features.cli || {};
+  const receiveAsk = features.receive_ask_enabled === true;
+  const mcpSdk2 = cli.mcp?.enabled === true && cli.mcp?.sdk === 2;
+  const a2aEnabled = cli.a2a?.enabled === true;
   return {
     mcpBasePath: cli.mcp?.path || 'mcp',
     httpPath: `/${cli.http?.path || doc.name || ''}`,
-    receiveAsk: features.receive_ask_enabled === true,
+    receiveAsk,
     cliExtend: cli.extend === true,
+    mcpSdk2,
+    elicitAsk: receiveAsk && (mcpSdk2 || a2aEnabled),
+    serves: cli.serves
+      ? {
+          portEnv: cli.serves.port_env,
+          hostEnv: cli.serves.host_env,
+          port: cli.port || null,
+          host: cli.host || null,
+        }
+      : null,
   };
 }
 

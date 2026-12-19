@@ -5,7 +5,7 @@
    Supports both standard and extend modes
    ============================================================================ #}
 
-{% if atom.doc.features.cli.extend===true %}
+{% if cliView.cliExtend %}
 {# Extend mode - with then() chain #}
 run()
   .then(() => {
