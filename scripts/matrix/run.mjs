@@ -983,7 +983,7 @@ export const PROBES = {
   'fnet-flow-create': async (rt, { level }) => {
     const dir = path.join(SCRATCH, `fnet-create-${rt}-${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
-    const r = runCmd('fnet', ['create', '--name', `demo-flow-${rt}`, '--runtime', rt, '--no-build', '--no-git', '--no-vscode'], { cwd: dir, input: '' });
+    const r = runCmd('fnet', ['create', '--name', `demo-flow-${rt}`, '--runtime', rt, '--no-build', '--no-git'], { cwd: dir, input: '' });
     assert(r.status === 0, `fnet create --runtime ${rt} exited ${r.status}: ${r.stderr || r.stdout}`);
     const proj = path.join(dir, `demo-flow-${rt}`);
     const fnetYml = path.join(proj, 'fnet.yml');

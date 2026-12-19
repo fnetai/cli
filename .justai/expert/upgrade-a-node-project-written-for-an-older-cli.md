@@ -174,7 +174,7 @@ To see what a deploy would publish without publishing, set `dryRun: true` on the
   the end of the readme of the package and published with it. An argument made of digits
   only is read as a number, so leave `type: string` off a value that can be all digits (a
   password, a database name): it would be refused.
-- **`commands:`** What a `.vscode/launch.json` entry or a note in a readme ran becomes a
+- **`commands:`** What an editor launch configuration or a note in a readme ran becomes a
   command of the project, run with `frun <name>`. `fnode cli` runs in the workspace, so a
   path of the project starts with `../`.
 - **`readme.md`** The build puts it into the published package. `readme.fnet.md` was

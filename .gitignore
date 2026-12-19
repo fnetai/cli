@@ -19,10 +19,6 @@ dist
 # Exclude .vscode directories in general
 .vscode
 
-# But include .vscode directories in template folders
-!template/**/.vscode
-!template/**/project/.vscode
-
 .examples
 .puppet-page
 examples

@@ -93,7 +93,7 @@ examples were run with the Flownet CLI 1.68.0, in projects made with `fnode crea
 | Document | Holds |
 | --- | --- |
 | `which-files-of-a-flownet-project-do-i-write.md` | the layout of a node and a flow project |
-| `what-does-create-write-into-a-new-project.md` | the files and steps of `create`, its options, the `.vscode` folder |
+| `what-does-create-write-into-a-new-project.md` | the files and steps of `create`, its options |
 | `update-the-files-of-an-existing-project.md` | `project -u`: missing template files, never an overwrite |
 | `upgrade-a-node-project-written-for-an-older-cli.md` | `node.yaml` and `node.devops.yaml`: what the CLI moves by itself, what is pinned and checked by hand |
 | `what-is-the-workspace-folder.md` | the generated folder and its contents |

@@ -74,25 +74,6 @@ export async function expressCmd(yargs) {
       }
     )
     .command(
-      'open [project-name]',
-      'Open an express project',
-      (yargs) => {
-        return yargs
-          .positional('project-name', {
-            describe: 'Name of the project to open',
-            type: 'string'
-          })
-          .option('latest', {
-            describe: 'Open the most recent project',
-            type: 'boolean',
-            default: false
-          });
-      },
-      async (argv) => {
-        await handleExpressOpen(argv);
-      }
-    )
-    .command(
       'move [project-name] [destination]',
       'Move an express project to a real project location',
       (yargs) => {
@@ -312,13 +293,7 @@ async function handleExpressCreate(argv) {
         if (code === 0) {
           console.log(chalk.green(`\nExpress project "${projectName}" created successfully!`));
           console.log(chalk.blue(`\nProject location: ${projectDir}`));
-
-          // Offer to open the project in an IDE
-          if (!argv.yes) {
-            offerToOpenInIDE(projectDir);
-          } else {
-            resolve();
-          }
+          resolve();
         } else {
           console.error(chalk.red(`\nFailed to create express project "${projectName}".`));
           reject(new Error(`Process exited with code ${code}`));
@@ -460,55 +435,6 @@ async function handleExpressList(argv) {
 }
 
 /**
- * Handle express open command
- */
-async function handleExpressOpen(argv) {
-  try {
-    // Ensure express base directory exists
-    if (!fs.existsSync(EXPRESS_BASE_DIR)) {
-      console.log(chalk.yellow('No express projects found.'));
-      return;
-    }
-
-    let projectPath;
-
-    // If --latest flag is used, find the most recent project
-    if (argv.latest) {
-      projectPath = await findLatestProject();
-      if (!projectPath) {
-        console.log(chalk.yellow('No express projects found.'));
-        return;
-      }
-    }
-    // If project name is provided, find that project
-    else if (argv.projectName) {
-      projectPath = await findProjectByName(argv.projectName);
-      if (!projectPath) {
-        console.log(chalk.yellow(`Project "${argv.projectName}" not found.`));
-        return;
-      }
-    }
-    // Otherwise, show a list of projects to choose from
-    else {
-      const relativeProjectPath = await selectProjectInteractively();
-      if (!relativeProjectPath) {
-        console.log(chalk.yellow('No project selected.'));
-        return;
-      }
-
-      // Convert relative path to absolute path
-      projectPath = path.join(EXPRESS_BASE_DIR, relativeProjectPath);
-    }
-
-    // Open the project in an IDE
-    await openInIDE(projectPath);
-  } catch (error) {
-    console.error(chalk.red(`Error opening express project: ${error.message}`));
-    process.exit(1);
-  }
-}
-
-/**
  * Handle express move command
  */
 async function handleExpressMove(argv) {
@@ -629,9 +555,6 @@ async function handleExpressMove(argv) {
       fs.rmSync(projectPath, { recursive: true, force: true });
       console.log(chalk.green(`Original project deleted.`));
     }
-
-    // Offer to open the project in an IDE
-    await openInIDE(destinationPath);
   } catch (error) {
     console.error(chalk.red(`Error moving express project: ${error.message}`));
     process.exit(1);
@@ -786,94 +709,6 @@ async function selectProjectInteractively() {
   }
 
   return selectedProject;
-}
-
-/**
- * Offer to open a project in an IDE
- */
-async function offerToOpenInIDE(projectPath) {
-  try {
-    const answers = await fnetPrompt({
-      type: 'confirm',
-      name: 'openIDE',
-      message: 'Would you like to open the project in an IDE?',
-      initial: true
-    });
-
-    if (answers.openIDE) {
-      await openInIDE(projectPath);
-    }
-  } catch (error) {
-    console.error(chalk.red(`Error opening IDE: ${error.message}`));
-  }
-}
-
-/**
- * Open a project in an IDE
- */
-async function openInIDE(projectPath) {
-  // Check for available IDEs
-  const hasVSCode = await checkCommand('code --version');
-  const hasVSCodeInsiders = await checkCommand('code-insiders --version');
-
-  let ideCommand = null;
-
-  if (hasVSCode && hasVSCodeInsiders) {
-    // Ask which IDE to use
-    const answers = await fnetPrompt({
-      type: 'select',
-      name: 'ide',
-      message: 'Which IDE would you like to use?',
-      choices: [
-        { name: 'Visual Studio Code', value: 'code' },
-        { name: 'Visual Studio Code Insiders', value: 'code-insiders' }
-      ]
-    });
-
-    ideCommand = answers.ide;
-  } else if (hasVSCode) {
-    ideCommand = 'code';
-  } else if (hasVSCodeInsiders) {
-    ideCommand = 'code-insiders';
-  } else {
-    console.log(chalk.yellow('No supported IDE found. Please open the project manually.'));
-    console.log(chalk.blue(`Project path: ${projectPath}`));
-    return;
-  }
-
-  // Open the project in the selected IDE
-  console.log(chalk.blue(`Opening project in ${ideCommand}...`));
-  console.log(chalk.blue(`Project path: ${projectPath}`));
-
-  // Remove quotes from command to avoid shell issues
-  const ideProcess = spawn(ideCommand, [projectPath], {
-    stdio: 'inherit',
-    shell: false
-  });
-
-  return new Promise((resolve, reject) => {
-    ideProcess.on('close', (code) => {
-      if (code === 0) {
-        console.log(chalk.green(`Project opened in ${ideCommand}.`));
-        resolve();
-      } else {
-        console.error(chalk.red(`Failed to open project in ${ideCommand}.`));
-        reject(new Error(`Process exited with code ${code}`));
-      }
-    });
-  });
-}
-
-/**
- * Check if a command is available
- */
-async function checkCommand(command) {
-  return new Promise((resolve) => {
-    const process = spawn(command, { shell: false, stdio: 'ignore' });
-    process.on('close', (code) => {
-      resolve(code === 0);
-    });
-  });
 }
 
 /**
