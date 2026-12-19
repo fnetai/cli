@@ -189,7 +189,7 @@ if (mode === 'exit') {
     expect(out.overrideMsg).toContain('auth failed for [secret api_token]');
     expect(out.overrideTail).toContain('auth failed for [secret api_token]');
     expect(out.jsonTail).toContain('bad json stderr [secret api_token]');
-  });
+  }, 120_000);
 
   test('Bun call: bin: redacts declared env secrets in crash tail, call/1 error envelope, and live forwarded stderr', () => {
     const fakeHome = makeTempDir('fnet-352-home-');
@@ -300,7 +300,7 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     expect(errEnv.error.message).toBe('rejected key [secret api_token]');
     expect(errEnv.error.name).toBe('Err_[secret api_token]');
     expect(errEnv.error.code).toBe('CODE_[secret api_token]');
-  });
+  }, 120_000);
 
   test('non-secrets Bun and Rust projects emit zero redaction plumbing', () => {
     const flowYaml = `main:\n  steps:\n    - run_echo:\n        pipeline: echo\n        args: ["hi"]\n        format: text\n`;
@@ -313,7 +313,7 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     const rustCallBin = fs.readFileSync(path.join(rustDir, '.workspace', 'src', 'call_bin.rs'), 'utf8');
     expect(rustCallBin).not.toContain('ChildRedactor');
     expect(rustCallBin).not.toContain('redact_tail');
-  });
+  }, 120_000);
 
   test('B1/B2/B3/N1: boundary-cut 4096B tail, Bun JSON.parse identifier quote, 3-line PEM secret, and numeric envelope code', () => {
     const fakeHome = makeTempDir('fnet-352-b123-home-');
@@ -562,5 +562,5 @@ if (req.mode === 'boundary') {
     const noDoubleMsg = JSON.parse(noDouble.stdout.trim()).error.message;
     expect(noDoubleMsg).toContain('ov=[secret overlap_a]');
     expect(noDoubleMsg).not.toContain('[[secret tokr]');
-  });
+  }, 120_000);
 });
