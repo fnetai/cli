@@ -1,0 +1,104 @@
+---
+tags:
+  - flownet
+  - cli
+  - templates
+  - nunjucks
+  - architecture
+  - partials
+
+summary: |
+  The ten rules for writing and restructuring Nunjucks templates in `fnetai/cli`: one job per
+  partial, shared `core/` and `modes/<mode>/` paths across Bun and Rust, `PartialLoader` +
+  path-compiled rendering through `src/builder/common/render-template.js`, builder-computed
+  flags instead of repeated template logic, no cross-file `set`, tag-free static partials, no
+  target-language code built from JS strings, byte-identical one-area-per-commit restructures
+  proven by the compare scripts, and `.justai` path sync.
+
+queries:
+  # Questions
+  - "How are templates structured in fnetai/cli?"
+  - "What are the rules for writing Nunjucks templates in Flownet CLI?"
+  - "Where do CLI and flow block partials live under template/?"
+  - "How should a template partial be included in Flownet CLI?"
+  - "How do I render a template with relative includes in fnetai/cli?"
+  - "Why does PartialLoader trim one trailing newline?"
+  - "Where do feature flags and template decisions belong?"
+  - "How do I prove a template split is byte-identical?"
+  - "When does a partial need a size explanation in its header?"
+
+  # Noun/keyword phrases
+  - "template rules"
+  - "Nunjucks partials"
+  - "PartialLoader"
+  - "createPartialEnv"
+  - "renderPartialFile"
+  - "template-includes-guard"
+  - "flownet-template-architect"
+  - "core/ and modes/<mode>/ layout"
+  - "flows/blocks/ templates"
+  - "byte-identical template restructure"
+
+  # Imperative/task forms
+  - "Split a large .njk template into partials"
+  - "Add a new runtime template partial in fnetai/cli"
+  - "Review a template pull request"
+  - "Verify zero-byte diff after a template refactor"
+  - "Move repeated Nunjucks conditions into the builder"
+
+  # Symptoms
+  - "Relative include resolves against the wrong directory"
+  - "Included partial adds an unexpected blank line"
+  - "Template include error inside an if branch was swallowed"
+  - "Nunjucks partial cannot read a variable set by another partial"
+  - "Template partial is untracked or gitignored"
+---
+
+# How templates are structured in the Flownet CLI
+
+Flownet generates the layers around a project's Core from Nunjucks templates under `template/`.
+Templates stay small, readable and parallel across the `bun` and `rust` runtimes when every file
+owns one job and the builder computes decisions before rendering.
+
+## The ten rules
+
+| # | Rule |
+| --- | --- |
+| 1 | **One job per template.** A root template is mostly `{%- include %}` lines. Keep partials small and focused; any partial over ~400 lines explains why in its header. |
+| 2 | **Same concept, same path across `bun` and `rust`.** Use `core/*` and `modes/<mode>/*` for CLI templates, `call_bin/*` for binary/pipeline/shell runtimes, and `flows/blocks/<type>.<ext>.njk` for flow blocks so runtimes can be read and reviewed side by side. |
+| 3 | **Header and include form.** Every partial opens with `{# what; included by X when Y #}` and is included with `{%- include "./rel/path.<ext>.njk" %}` on its own line. Never place literal `-#}` inside a `{# ... -#}` comment, and import macros explicitly in every partial that calls them. |
+| 4 | **Path-compiled rendering through `common/render-template.js`.** Runtime templates render through `src/builder/common/render-template.js` (`createPartialEnv` + `renderTemplate` or `renderPartialFile`), compiled with their file path so relative `./` and `../` includes resolve against the template's own folder and `PartialLoader` trims one trailing `\n` from each included partial. |
+| 5 | **Decisions belong in the builder.** Any condition checked twice, any compound `a or b or c`, or any `set` + `push` list becomes one named flag or list in the builder's non-mutating template context (`template-context.js`, `flow-views.js`, or equivalent). |
+| 6 | **No cross-file `set`.** A partial never `{% set %}`s a value that another file reads. Template-wide aliases belong in the builder context (or, at most, the root template). |
+| 7 | **Static code in tag-free partials.** Pure target-language code with no conditionals goes in a tag-free partial (wrap literal `{{` sequences with `{% raw %}...{% endraw %}` where needed). |
+| 8 | **No generated code built from JS strings.** JavaScript computes data, flags and lowered literals/expressions; `.njk` templates hold the target-language code. |
+| 9 | **Byte-identical restructures, one area per commit.** A template split changes zero bytes of generated output, commits one area at a time, and proves 0-diff with the compare scripts and render sweeps below. |
+| 10 | **Keep `.justai` paths in sync.** Any PR that moves, renames or splits a template updates every `.justai` document that names its path. |
+
+## Layout across runtimes
+
+- **Rust CLI (`template/fnode/rust/src/bin/`):** root `cli.rs.njk` + partials under `cli/core/*` (`args/`, `help`, `main-async`, `main-sync`, `net/strict-http1`, `output`, `secrets`, `server/`, `validate/`) and `cli/modes/*` (`call/`, `http/`, `mcp/`, `mcp/transport-http/`, `pipeline/`, `webhook/`, `websocket/`).
+- **Rust library (`template/fnode/rust/src/`):** root `lib.rs.njk` + partials under `lib/` (`errors`, `output-schema`, `secrets/`, `call/`).
+- **Rust flow runtime (`template/fnet/rust/src/`):** `flow_engine.rs.njk` + `flow_engine/*`; `call_bin.rs.njk` + `call_bin/{sha-cache,env-and-stdio,process/**,call/**,pipeline,shell/**}`; `flow_core.rs.njk`.
+- **Rust flow blocks (`template/fnet/rust/src/flows/`):** `mod.rs.njk`, `flow.rs.njk`, `macros/step.rs.njk`, `blocks/{index,simple,raise,steps,switch,for,tryexcept,retry,parallel,pipeline}.rs.njk` and `blocks/call/{index,bin,shell,subworkflow,function,atom}.rs.njk`, fed by pure view-model objects from `src/builder/runtimes/rust/flow-views.js`.
+- **Bun CLI (`template/fnode/bun/src/cli/`):** `core/*` and `modes/<mode>/*` include tree (the reference layout that Rust mirrors). Shared/Bun monoliths under `template/common/` and `template/fnet/bun/` follow the same rules as they are split.
+
+## Proof and review for template PRs
+
+Every template restructure PR runs:
+
+1. **Architect review:** `flownet-template-architect` review before and after any PR that adds or restructures templates (and whenever a template grows past a few hundred lines).
+2. **Include & git hygiene guard:** `test/template-includes-guard.test.js` (included in `bun run test:fast`) walks every relative `{% include %}` under `template/**` and asserts the target exists, is git-tracked and is not git-ignored.
+3. **Strict 0-byte compare scripts:**
+   - `.github/scripts/compare-generated-rust.sh --strict` (all 16 `fnode-reference` Rust tags)
+   - `.github/scripts/compare-generated-rust-flows.sh --strict` (all `fnet-reference` Rust flows + BPMN)
+   - `.github/scripts/compare-rust-flow-ir.mjs --strict` (Rust flow IR codegen corpus)
+   - `.github/scripts/compare-generated.sh` and `.github/scripts/compare-generated-packages.sh` (Bun flows and node packages)
+4. **Combinatorial render sweep + negative control:** render the split template across every feature/branch combination against the base commit and verify a deliberate 1-byte mutation fails the harness.
+
+## Related
+
+- `why-is-flownet-built-on-templates.md`
+- `how-the-flownet-cli-is-released.md`
+- `reference/rust.md`
+- `reference/vision.md`

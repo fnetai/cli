@@ -86,6 +86,7 @@ examples were run with the Flownet CLI 1.67.0, in projects made with `fnode crea
 | `install-the-flownet-cli.md` | Homebrew, npm, Bun |
 | `check-and-update-the-flownet-cli.md` | version and update |
 | `how-the-flownet-cli-is-released.md` | release trains (RT1–RT12): fast PR `ci`, merge queue full tier, nightly npm `next`, weekly `latest` via release-please, `main-red`, and workflow contract tests |
+| `how-templates-are-structured.md` | rules for Nunjucks templates under `template/` (one job per partial, shared `core/` & `modes/` layout, `PartialLoader` + path-compiled rendering, builder flags, 0-diff proofs, `.justai` path sync) |
 
 ## A project
 
