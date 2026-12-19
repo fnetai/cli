@@ -47,7 +47,7 @@ queries:
 
   # Symptoms
   - "bin:foo is not installed with fbin"
-  - "was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall"
+  - "was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust), rebuild and reinstall"
   - "has changed since it was installed (sha256 mismatch)"
   - "call: bin: is only supported on the Bun runtime"
   - "cannot be invoked safely through cmd.exe because its path contains '%'"
@@ -146,7 +146,7 @@ Catch errors with `try:` / `except:` and inspect `error.name`, `error.code`, `er
 ### Exact runtime refusal messages
 
 - Not installed: `bin:<name> is not installed with fbin`
-- Pre-`call/1` or deprecated `node`-runtime binary (an unspecified `runtime.type` defaults to `node`, which does not compile `call/1`): `bin:<name> was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust/python), rebuild and reinstall`
+- Pre-`call/1` or deprecated `node`-runtime binary (an unspecified `runtime.type` defaults to `node`, which does not compile `call/1`): `bin:<name> was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust), rebuild and reinstall`
 - Missing file: `bin:<name> is missing at <path>; reinstall it with fbin`
 - Modified file: `bin:<name> at <path> has changed since it was installed (sha256 mismatch); reinstall it with fbin`
 - Missing `sha256` on non-symlink record: `bin:<name> is missing sha256 in fbin registry; reinstall it with fbin`
