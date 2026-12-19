@@ -1,4 +1,5 @@
-{# Leaf blocks (`assign`, `return`, `output`, `modules`, `next`): modifiers-after + next outcome. #}
+{# Included by `blocks/index.rs.njk` when `step.block == 'simple'` (folds `assign`, `return`, `output`, `modules`, and `next` — unlike Bun, which has one file per type — since all five emit the identical modifiers-after + next-outcome body in Rust). #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
 {{- stepMacros.modifiers_after(step) }}
 {%- if not step.hasCommonReturn %}
 {{- stepMacros.next_outcome(step) }}

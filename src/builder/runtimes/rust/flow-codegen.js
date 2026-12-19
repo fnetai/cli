@@ -722,7 +722,7 @@ let flowsNjEnv;
 
 function getFlowsNjEnv() {
   if (!flowsNjEnv) {
-    flowsNjEnv = createPartialEnv(FLOWS_TEMPLATE_DIR, { autoescape: false });
+    flowsNjEnv = createPartialEnv(FLOWS_TEMPLATE_DIR, { autoescape: false, throwOnUndefined: true });
   }
   return flowsNjEnv;
 }

@@ -1,4 +1,6 @@
-{# Shared step-level Rust codegen macros used across Rust flow block templates (4-space base indent). -#}
+{# Imported by `blocks/**/*.rs.njk` partials for shared step modifiers, outcome handoffs, and JSON unwrap wrappers. -#}
+{%- macro unwrap_null(expr) %}{% if expr %}({{ expr }}).unwrap_or(serde_json::Value::Null){% else %}serde_json::Value::Null{% endif %}{% endmacro %}
+{%- macro unwrap_obj(expr) %}{% if expr %}({{ expr }}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())){% else %}serde_json::Value::Object(serde_json::Map::new()){% endif %}{% endmacro %}
 {%- macro modifiers_before(step) %}
 {%- if step.printStepLit %}
     eprintln!("{}", {{ step.printStepLit }});
@@ -12,7 +14,7 @@
     flow.set_var(&({{ keyExpr }}), __step_result.clone());
 {%- endfor %}
 {%- for a in step.after.assigns %}
-    flow.set_var(&({{ a.keyExpr }}), {{ a.valExpr }});
+    flow.set_var(&({{ a.keyExpr }}), {% if a.isResult %}__step_result.clone(){% else %}{{ a.valExpr }}{% endif %});
 {%- endfor %}
 {%- if step.after.printExpr %}
     crate::core::flow_engine::print_value_opt(({{ step.after.printExpr }}).as_ref());

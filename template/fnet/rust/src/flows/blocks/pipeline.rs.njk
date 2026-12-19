@@ -1,4 +1,5 @@
-{# `pipeline:` block: emits dynamic binary error or delegates to `crate::core::call_bin::run_pipeline`. #}
+{# Included by `blocks/index.rs.njk` when `step.block == 'pipeline'`. #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
 {%- if step.pipelineBlock.dynamicErrorLit %}
     return Err(FlowStepError::new({{ step.pipelineBlock.dynamicErrorLit }}).with_name("PipelineError").with_code(serde_json::Value::String("INVALID_BINARY".to_string())));
 {%- else %}
@@ -6,10 +7,10 @@
         binary: {{ step.pipelineBlock.binaryLit }}.to_string(),
         step: {{ step.pipelineBlock.stepLit }}.to_string(),
         format: {{ step.pipelineBlock.formatLit }}.to_string(),
-        stderr_forward: {{ 'true' if step.pipelineBlock.stderrForward else 'false' }},
-        has_args: {{ 'true' if step.pipelineBlock.hasArgs else 'false' }},
+        stderr_forward: {{ step.pipelineBlock.stderrForward }},
+        has_args: {{ step.pipelineBlock.hasArgs }},
         args: {{ step.pipelineBlock.argsOpt }},
-        has_input: {{ 'true' if step.pipelineBlock.hasInput else 'false' }},
+        has_input: {{ step.pipelineBlock.hasInput }},
         input: {{ step.pipelineBlock.inputOpt }},
         timeout: {{ step.pipelineBlock.timeoutOpt }},
         isolate: {{ step.pipelineBlock.isolateOpt }},

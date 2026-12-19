@@ -515,4 +515,100 @@ pub fn two_params(a: i64, b: serde_json::Value, ctx: &crate::Context) -> i64 { a
     expect(view.modules).toHaveLength(1);
     expect(view.steps).toHaveLength(15);
   });
+
+  test('B2: WrapValue( in step name/comment does not import unused WrapValueFallback', async () => {
+    const ir = makeFlow(
+      {
+        '/main/WrapValue(fake)': {
+          kind: 'assign',
+          codeKey: 'B_0_0_assign',
+          common: {
+            assign: [{ key: 'msg', value: 'hello' }],
+          },
+        },
+      },
+      { entryStep: '/main/WrapValue(fake)' }
+    );
+    const { flowFiles } = await generateRustFlowsFromIR(ir);
+    const rs = flowFiles[0].content;
+    expect(rs).toContain('// STEP: /main/WrapValue(fake)');
+    expect(rs).not.toContain('WrapValueFallback');
+    expect(rs).toContain('use crate::core::flow_engine::{FlowContext, FlowState, FlowStepError, StepOutcome};');
+  });
+
+  test('B1: lowering order matches base for steps, switch, tryexcept, and retry on multiple out-of-scope m:: errors', async () => {
+    // steps: modifiers_after (assign) lowers before end-block output
+    const stepsIr = makeFlow({
+      '/main/g': {
+        kind: 'steps',
+        hasEndModifiers: true,
+        common: {
+          assign: [{ key: 'a', value: { $expr: 'e', source: 'm::after_err()' } }],
+          output: { $expr: 'e', source: 'm::output_err()' },
+        },
+        children: [],
+      },
+    });
+    await expect(generateRustFlowsFromIR(stepsIr)).rejects.toThrow(/after_err/);
+
+    // switch: branch condition -> modifiers_after -> end-block output -> next_outcome
+    const swIr = makeFlow({
+      '/main/sw': {
+        kind: 'switch',
+        hasEndModifiers: true,
+        hasReturn: false,
+        common: {
+          assign: [{ key: 'a', value: { $expr: 'e', source: 'm::sw_after_err()' } }],
+          output: { $expr: 'e', source: 'm::sw_output_err()' },
+        },
+        children: [],
+      },
+    });
+    await expect(generateRustFlowsFromIR(swIr)).rejects.toThrow(/sw_after_err/);
+
+    // tryexcept: modifiers_after -> end-block output
+    const teIr = makeFlow({
+      '/main/te': {
+        kind: 'tryexcept',
+        hasEndModifiers: true,
+        hasReturn: false,
+        common: {
+          assign: [{ key: 'a', value: { $expr: 'e', source: 'm::te_after_err()' } }],
+          output: { $expr: 'e', source: 'm::te_output_err()' },
+        },
+        payload: {},
+        children: [],
+      },
+    });
+    await expect(generateRustFlowsFromIR(teIr)).rejects.toThrow(/te_after_err/);
+
+    // retry: attempts -> delay -> maxDelay -> onRetry
+    const rtIr = makeFlow({
+      '/main/rt': {
+        kind: 'retry',
+        payload: {
+          attempts: { $expr: 'e', source: 'm::rt_attempts_err()' },
+          delay: { $expr: 'e', source: 'm::rt_delay_err()' },
+          maxDelay: { $expr: 'e', source: 'm::rt_max_err()' },
+          onRetry: { $expr: 'e', source: 'm::rt_onretry_err()' },
+        },
+        children: ['/main/rt/c'],
+      },
+      '/main/rt/c': { _parent: true, kind: 'assign' },
+    });
+    await expect(generateRustFlowsFromIR(rtIr)).rejects.toThrow(/rt_attempts_err/);
+
+    const rtIr2 = makeFlow({
+      '/main/rt': {
+        kind: 'retry',
+        payload: {
+          attempts: 2,
+          delay: { $expr: 'e', source: 'm::rt_delay_err()' },
+          maxDelay: { $expr: 'e', source: 'm::rt_max_err()' },
+        },
+        children: [],
+      },
+    });
+    await expect(generateRustFlowsFromIR(rtIr2)).rejects.toThrow(/rt_delay_err/);
+  });
 });

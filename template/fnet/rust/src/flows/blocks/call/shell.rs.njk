@@ -1,3 +1,4 @@
-{# `shell:` shorthand (delegates to native Rust `crate::core::call_bin::run_shell`). #}
-    let __shell_args = {{ step.callShell.argsExpr }};
+{# Included by `blocks/call/index.rs.njk` when `step.callKind == 'shell'` (native Rust `shell:` runner). #}
+{%- import "../../macros/step.rs.njk" as stepMacros %}
+    let __shell_args = {{ stepMacros.unwrap_obj(step.callShell.argsExpr) }};
     let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::run_shell(__shell_args, {{ step.callShell.stepLit }}, Some(ctx.cancel.clone())).await?);

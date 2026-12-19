@@ -1,6 +1,4 @@
-{# Rust flow module (`src/flows/<mod>.rs`): module helpers, step functions, trampoline dispatch, and subflow/run entrypoints. -#}
-{# Shared macro namespace inherited by all included `./blocks/**/*.rs.njk` partials (imported once per module). -#}
-{% import "./macros/step.rs.njk" as stepMacros -%}
+{# Top-level Rust flow module (`src/flows/<mod>.rs`); rendered directly by `flow-codegen.js` once per flow in `ir.flows`. -#}
 #![allow(unused_variables, dead_code)]
 // Generated from flow {{ flow.indexKey }} ({{ flow.codeKey }}). Do not edit inside .workspace/.
 

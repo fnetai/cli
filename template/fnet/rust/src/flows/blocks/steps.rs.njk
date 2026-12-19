@@ -1,4 +1,5 @@
-{# `steps:` block: sequential child dispatch loop with end-modifier handoff (`endsWithChildren: true`). #}
+{# Included by `blocks/index.rs.njk` when `step.block == 'steps'` (sequential child dispatch with `endsWithChildren: true`). #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
 {%- if step.stepsBlock.hasEndMods %}
     let mut __ended: Option<StepOutcome> = None;
 {%- endif %}
@@ -11,7 +12,7 @@
             StepOutcome::Return(__v) => return Ok(StepOutcome::Return(__v)),
             StepOutcome::End => break,
             StepOutcome::Block { target, ends, input: __next_in } => {
-                if matches!(target.as_str(), {{ step.stepsBlock.childMatch }}) {
+                if matches!(target.as_str(), {{ step.stepsBlock.childLits | join(' | ') }}) {
                     __cur = Some(target);
                     __cur_input = __next_in.unwrap_or(serde_json::Value::Null);
                 } else {

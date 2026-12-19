@@ -1,4 +1,5 @@
-{# `raise:` block: evaluates error payload, runs post-modifiers (excluding return), and returns FlowStepError. #}
+{# Included by `blocks/index.rs.njk` when `step.block == 'raise'`. #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
     let __err_val = {{ step.raiseValueExpr }};
 {{- stepMacros.modifiers_after(step) }}
     return Err(crate::core::flow_engine::value_to_flow_error_opt(__err_val));

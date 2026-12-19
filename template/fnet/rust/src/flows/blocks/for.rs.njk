@@ -1,4 +1,5 @@
-{# `for:` block: iterates JSON array/string with push_for/pop_for scope and inner child dispatch loop. #}
+{# Included by `blocks/index.rs.njk` when `step.block == 'for'` (iterates JSON array/string with push_for/pop_for scope). #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
     let __in_val = {{ step.forBlock.inExpr }};
     let __items = crate::core::flow_engine::value_to_iter_opt(__in_val)?;
     for __item in __items {
@@ -13,7 +14,7 @@
                 Ok(StepOutcome::Return(__v)) => { __loop_res = Ok(Some(StepOutcome::Return(__v))); break; }
                 Ok(StepOutcome::End) => { break; }
                 Ok(StepOutcome::Block { target, ends, input: __next_in }) => {
-                    if matches!(target.as_str(), {{ step.forBlock.childMatch }}) {
+                    if matches!(target.as_str(), {{ step.forBlock.childLits | join(' | ') }}) {
                         __cur = Some(target);
                         __cur_input = __next_in.unwrap_or(serde_json::Value::Null);
                     } else {

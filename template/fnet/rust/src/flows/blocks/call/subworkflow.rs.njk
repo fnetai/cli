@@ -1,4 +1,5 @@
-{# Subworkflow call: preserves explicitly-passed undefined keys via `run_subflow_with_undef`. #}
+{# Included by `blocks/call/index.rs.njk` when `step.callKind == 'subworkflow'`. #}
+{%- import "../../macros/step.rs.njk" as stepMacros %}
 {%- if step.callSubworkflow.useExplicitUndef %}
     let (__call_args, __explicit_undef) = {
         let mut __m = serde_json::Map::new();
@@ -13,6 +14,6 @@
     };
     let __step_result = super::{{ step.callSubworkflow.targetMod }}::run_subflow_with_undef(__call_args, __explicit_undef, ctx).await?;
 {%- else %}
-    let __call_args = {{ step.callSubworkflow.argsExpr }};
+    let __call_args = {{ stepMacros.unwrap_obj(step.callSubworkflow.argsExpr) }};
     let __step_result = super::{{ step.callSubworkflow.targetMod }}::run_subflow(__call_args, ctx).await?;
 {%- endif %}

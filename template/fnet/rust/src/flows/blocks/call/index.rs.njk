@@ -1,4 +1,5 @@
-{# `call:` block router: delegates to callKind leaf (sets `__step_result`) and emits shared result tail. #}
+{# Included by `blocks/index.rs.njk` when `step.block == 'call'` (routes `step.callKind` and emits shared result tail). #}
+{%- import "../../macros/step.rs.njk" as stepMacros %}
 {%- if step.callKind == 'bin' %}
 {%- include "./bin.rs.njk" %}
 {%- elif step.callKind == 'shell' %}

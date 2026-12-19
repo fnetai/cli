@@ -1,10 +1,11 @@
-{# Function call: scoped flow module (`use:m::`) or Rust expression (`use:e::` via `WrapValue`). #}
+{# Included by `blocks/call/index.rs.njk` when `step.callKind == 'function'` (`use:m::` module or `use:e::` Rust expression). #}
+{%- import "../../macros/step.rs.njk" as stepMacros %}
 {%- if step.callFunction.isModule %}
 {%- if step.callFunction.argExprs.length == 0 %}
     let __step_result = {{ step.callFunction.fnIdent }}(flow, ctx, Vec::new()).await?;
 {%- else %}
-    let __step_result = {{ step.callFunction.fnIdent }}(flow, ctx, vec![{{ step.callFunction.argExprs | join(', ') }}]).await?;
+    let __step_result = {{ step.callFunction.fnIdent }}(flow, ctx, vec![{% for a in step.callFunction.argExprs %}{% if not loop.first %}, {% endif %}{{ stepMacros.unwrap_null(a) }}{% endfor %}]).await?;
 {%- endif %}
 {%- else %}
-    let __step_result = WrapValue(Some(({{ step.callFunction.fnExpr }})({{ step.callFunction.argExprs | join(', ') }}))).into_flow_opt()?;
+    let __step_result = WrapValue(Some(({% if step.callFunction.fnIsRaw %}{{ step.callFunction.fnExpr }}{% else %}{{ stepMacros.unwrap_null(step.callFunction.fnExpr) }}{% endif %})({% for a in step.callFunction.argExprs %}{% if not loop.first %}, {% endif %}{{ stepMacros.unwrap_null(a) }}{% endfor %}))).into_flow_opt()?;
 {%- endif %}

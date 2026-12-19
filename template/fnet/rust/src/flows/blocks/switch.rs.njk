@@ -1,4 +1,5 @@
-{# `switch:` / `if:` block: evaluates ordered branch conditions, dispatches winner, and handles end modifiers. #}
+{# Included by `blocks/index.rs.njk` when `step.block == 'switch'` (`switch:` / `if:` ordered branch dispatch). #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
     let mut __chosen: Option<&str> = None;
 {%- for br in step.switchBlock.branches %}
 {%- if br.hasCond %}

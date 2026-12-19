@@ -1,4 +1,5 @@
-{# `parallel:` block: spawns branch tasks, collects via race/any/allsettled/all, and registers detached monitors. #}
+{# Included by `blocks/index.rs.njk` when `step.block == 'parallel'` (branch fan-out and race/any/allsettled/all fan-in). #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
 {%- if step.parallelBlock.count == 0 %}
     let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(Vec::new()));
 {%- else %}
