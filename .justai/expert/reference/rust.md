@@ -349,7 +349,7 @@ features:
   - A request with an unknown top-level field gets an answer from Rust, while Bun drops it.
   - Passing `"arguments": null` on `tools/call` produces different error wording.
   - Rare JSON Schema validation keyword details come from Rust `jsonschema` rather than Ajv.
-  - MCP `structuredContent` (serialized directly by `rmcp` via `serde_json::Value` without `arbitrary_precision`) normalizes `-0.0` and integral floats up to `u64::MAX` / `i64::MIN` (including `2^53`..`2^64` via JS shortest digits), while `content[0].text` uses full ECMA-262 formatting; two float sub-ranges still follow plain `serde_json` inside `structuredContent`: integral floats `>= 2^64` below `1e21` (e.g. `1e20` → `1e+20`) and floats in `[1e-6, 1e-5)` (e.g. `1e-6` → `1e-6` instead of `0.000001`).
+  - MCP `structuredContent` (serialized directly by `rmcp` via `serde_json::Value` without `arbitrary_precision`) normalizes `-0.0` and integral floats in `(-2^63, 2^64)` (including `2^53`..`2^64` via JS shortest digits), while `content[0].text` uses full ECMA-262 formatting; two float sub-ranges still follow plain `serde_json` inside `structuredContent`: integral floats with `|x| >= 2^64` or `x <= -2^63` below `1e21` (e.g. `1e20` → `1e+20`, `-2^63` → `-9.223372036854776e+18` instead of `-9223372036854776000`) and floats in `[1e-6, 1e-5)` (e.g. `1e-6` → `1e-6` instead of `0.000001`).
 
 ## Secrets (`secrets:`)
 

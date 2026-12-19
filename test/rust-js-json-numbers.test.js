@@ -202,6 +202,7 @@ output:
     v_tie_neg25: 2 ** -25,
     w_tie_big: 1125899906842624.25,
     x_pow60: 2 ** 60,
+    y_neg_pow63: -(2 ** 63),
   };
 };
 `,
@@ -258,6 +259,7 @@ struct NumPayload {
     v_tie_neg25: f64,
     w_tie_big: f64,
     x_pow60: f64,
+    y_neg_pow63: f64,
 }
 
 pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
@@ -297,6 +299,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         v_tie_neg25: 2.0_f64.powi(-25),
         w_tie_big: 1125899906842624.25,
         x_pow60: 2.0_f64.powi(60),
+        y_neg_pow63: -(2.0_f64.powi(63)),
     };
     Ok(serde_json::to_value(payload)?)
 }
@@ -355,6 +358,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         v_tie_neg25: 2 ** -25,
         w_tie_big: 1125899906842624.25,
         x_pow60: 2 ** 60,
+        y_neg_pow63: -(2 ** 63),
       });
       const expectedPretty = JSON.stringify(JSON.parse(expectedCompact), null, 2);
 
@@ -369,6 +373,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(expectedCompact).toContain('"v_tie_neg25":2.9802322387695312e-8');
       expect(expectedCompact).toContain('"w_tie_big":1125899906842624.2');
       expect(expectedCompact).toContain('"x_pow60":1152921504606847000');
+      expect(expectedCompact).toContain('"y_neg_pow63":-9223372036854776000');
 
       // 1. CLI default & --stdout-format json
       const rustDefault = spawnSync(rustBin, [], { encoding: 'utf8', timeout: 15_000 });
@@ -510,6 +515,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(scSlice).not.toContain('"b_neg_zero":-0.0');
       // Documented rmcp/serde_json::Value structuredContent sub-range limitations (content[0].text is exact)
       expect(scSlice).toMatch(/"i_e20":1e\+?20/);
+      expect(scSlice).toMatch(/"y_neg_pow63":-9\.223372036854776e\+?18/);
       expect(scSlice).toContain('"n_e_neg6":1e-6');
 
       // 8. MCP Streamable HTTP companion /mcp/input & /mcp/ws (raw bytes identical to Bun)
