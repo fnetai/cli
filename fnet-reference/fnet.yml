@@ -36,6 +36,7 @@ features:
   t::program-03::print_steps: false
   t::program-04::print_steps: false
   t::program-05::print_steps: false
+  t::program-06::print_steps: false
   # call/13: cross-runtime call: bin: showcase played as a CLI program (stdout JSON + prefixed stderr).
   t::call-13::print_steps: false
   # pipeline: what the program prints is looked at, so the steps are not printed among it.
@@ -89,6 +90,10 @@ features:
   t::program-03::s::cli.http.enabled: true
   t::program-04::s::cli.webhook.enabled: true
   t::program-05::s::cli.websocket.enabled: true
+  t::program-06::s::cli.http.enabled: true
+  t::program-06::s::cli.http.path: /x
+  t::program-06::s::cli.mcp.enabled: true
+  t::program-06::s::cli.mcp.path: /x
   # The resources of the project itself (mcp/12): readme, input, flows, bpmn.
   t::mcp-12::s::cli.mcp:
     resources: true
@@ -317,6 +322,7 @@ t::program-02::flows: g::file://./fnet/program/02.yml
 t::program-03::flows: g::file://./fnet/program/03.yml
 t::program-04::flows: g::file://./fnet/program/04.yml
 t::program-05::flows: g::file://./fnet/program/05.yml
+t::program-06::flows: g::file://./fnet/program/06.yml
 
 t::schedule-01::flows: g::file://./fnet/schedule/01.yml
 t::pipeline-01::flows: g::file://./fnet/pipeline/01.yml
@@ -982,6 +988,7 @@ commands:
       - frun program-03
       - frun program-04
       - frun program-05
+      - frun program-06
 
   a2a:
     usage: frun a2a
@@ -1236,6 +1243,7 @@ commands:
   program-03: frun play --category program --index 03
   program-04: frun play --category program --index 04
   program-05: frun play --category program --index 05
+  program-06: frun play --category program --index 06
 
   host-01: frun play --category host --index 01
   host-02: frun play --category host --index 02

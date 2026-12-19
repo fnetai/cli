@@ -30,7 +30,7 @@ const runExtended = [extendedModule.default?.default, extendedModule.default, ex
 {% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.a2a.enabled === true %}{% for offered in atom.doc.features.offered_entries %}
 import { default as {{ offered.module }} } from {{ ('../default/' + offered.entryFile) | jsSingleString | safe }};
 {% endfor %}{% endif %}{% if cliView.receiveAsk %}
-import { createTerminalAnswerAsk{% if cliView.elicitAsk %}, createElicitAnswerAsk{% endif %}{% if atom.doc.features.cli.a2a.enabled === true %}, atTime{% endif %} } from '../default/ask.js';
+import { createTerminalAnswerAsk{% if cliView.elicitAsk %}, createElicitAnswerAsk{% endif %}{% if cliView.a2aEnabled %}, atTime{% endif %} } from '../default/ask.js';
 {% endif %}
 
 

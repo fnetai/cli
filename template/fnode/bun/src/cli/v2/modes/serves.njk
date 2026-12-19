@@ -1,4 +1,4 @@
-{# Server port/host precedence chains: --cli-port/--cli-host > <BIN>_PORT/<BIN>_HOST > cli.port/cli.host > default. -#}
+{# Server port/host precedence chains: --cli-port/--cli-host > <BIN>_PORT/<BIN>_HOST > cli.port/cli.host > default; imported by modes/{http/builtin,webhook,websocket,mcp/transport-http,mcp/v2}. -#}
 {% macro portFind(serves) -%}
 [args['cli-port'], args.cli_port{% if serves %}, process.env[{{ serves.portEnv | dump | safe }}]{% if serves.port %}, {{ serves.port | dump | safe }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false)
 {%- endmacro %}

@@ -10,8 +10,8 @@
  * templates (`create-cli`). Leading slashes are stripped to match Rust
  * (`init-features.js`): `mcpBasePath` omits the leading `/` (falling back to `'mcp'`
  * when empty or slash-only) while `httpPath` always starts with a single `/`.
- * Also precomputes `receiveAsk`, `cliExtend`, `mcpSdk2`, `elicitAsk`, and structured
- * `serves` (`{ portEnv, hostEnv, port, host } | null`).
+ * Also precomputes `receiveAsk`, `cliExtend`, `mcpSdk2`, `a2aEnabled`, `elicitAsk`,
+ * and structured `serves` (`{ portEnv, hostEnv, port, host } | null`).
  */
 export function buildCliView(atom) {
   const doc = atom?.doc || {};
@@ -28,6 +28,7 @@ export function buildCliView(atom) {
     receiveAsk,
     cliExtend: cli.extend === true,
     mcpSdk2,
+    a2aEnabled,
     elicitAsk: receiveAsk && (mcpSdk2 || a2aEnabled),
     serves: cli.serves
       ? {

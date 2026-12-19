@@ -27,6 +27,7 @@ describe('cli-views (#386)', () => {
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
+      a2aEnabled: false,
       elicitAsk: false,
       serves: null,
     });
@@ -52,6 +53,7 @@ describe('cli-views (#386)', () => {
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
+      a2aEnabled: false,
       elicitAsk: false,
       serves: null,
     });
@@ -79,6 +81,7 @@ describe('cli-views (#386)', () => {
       receiveAsk: true,
       cliExtend: true,
       mcpSdk2: true,
+      a2aEnabled: true,
       elicitAsk: true,
       serves: {
         portEnv: 'A2A_APP_PORT',
@@ -109,6 +112,7 @@ describe('cli-views (#386)', () => {
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
+      a2aEnabled: true,
       elicitAsk: false,
       serves: {
         portEnv: 'X_PORT',
@@ -138,6 +142,7 @@ describe('cli-views (#386)', () => {
       receiveAsk: true,
       cliExtend: false,
       mcpSdk2: false,
+      a2aEnabled: false,
       elicitAsk: false,
       serves: null,
     });
@@ -162,6 +167,7 @@ describe('cli-views (#386)', () => {
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
+      a2aEnabled: false,
       elicitAsk: false,
       serves: null,
     });
@@ -172,6 +178,7 @@ describe('cli-views (#386)', () => {
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
+      a2aEnabled: false,
       elicitAsk: false,
       serves: null,
     });
@@ -181,6 +188,7 @@ describe('cli-views (#386)', () => {
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
+      a2aEnabled: false,
       elicitAsk: false,
       serves: null,
     });
@@ -268,6 +276,8 @@ describe('cli-views (#386)', () => {
       { input: 'lead', expected: '/lead' },
       { input: '/lead', expected: '/lead' },
       { input: '///lead', expected: '/lead' },
+      { input: 'lead/', expected: '/lead/' },
+      { input: '/lead/', expected: '/lead/' },
       { input: 'api/v1/lead', expected: '/api/v1/lead' },
       { input: '/api/v1/lead', expected: '/api/v1/lead' },
       { input: '/', expected: '/' },
@@ -279,8 +289,11 @@ describe('cli-views (#386)', () => {
       { input: 'rpc', expected: '/rpc' },
       { input: '/rpc', expected: '/rpc' },
       { input: '///rpc', expected: '/rpc' },
+      { input: 'rpc/', expected: '/rpc/' },
+      { input: '/rpc/', expected: '/rpc/' },
       { input: 'v1/mcp', expected: '/v1/mcp' },
       { input: '/v1/mcp', expected: '/v1/mcp' },
+      { input: 5, expected: '/5' },
       { input: '/', expected: '/mcp' },
       { input: '///', expected: '/mcp' },
       { input: '', expected: '/mcp' },
