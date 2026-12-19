@@ -185,3 +185,43 @@ function distance(a, b) {
   }
   return previous[b.length];
 }
+
+const DEBUG_LOG_LEVELS = new Set(['verbose', 'debug', 'silly']);
+const DEBUG_STACK_CATEGORIES = new Set(['debug', 'error', 'stack', 'all', '*']);
+
+/**
+ * Whether CLI build/deploy errors should include a full JS stack trace (#370).
+ * Off by default so user-facing errors print only the message (plus distinct cause).
+ */
+export function shouldPrintErrorStack({ verbose = false, env = process.env } = {}) {
+  if (verbose === true) return true;
+  const level = String(env?.FNET_LOG_LEVEL || '').trim().toLowerCase();
+  if (DEBUG_LOG_LEVELS.has(level)) return true;
+  const categories = String(env?.FNET_LOG_CATEGORIES || '')
+    .split(',')
+    .map((c) => c.trim().toLowerCase())
+    .filter(Boolean);
+  return categories.some((c) => DEBUG_STACK_CATEGORIES.has(c));
+}
+
+/**
+ * Format a CLI build/deploy error for stderr: concise message (plus distinct cause),
+ * with stack trace only when debug/verbose logging is enabled (#370).
+ */
+export function formatBuildError(prefix, error, { verbose = false, env = process.env } = {}) {
+  const message = error?.message || String(error);
+  const lines = [prefix ? `${prefix} ${message}` : message];
+  const causeMessage = error?.cause?.message || (typeof error?.cause === 'string' ? error.cause : '');
+  if (causeMessage && !message.includes(causeMessage)) {
+    lines.push(`Caused by: ${causeMessage}`);
+  }
+  if (shouldPrintErrorStack({ verbose, env })) {
+    if (error?.stack) lines.push(error.stack);
+    if (error?.cause?.stack) lines.push(`Cause stack:\n${error.cause.stack}`);
+  }
+  return lines.join('\n');
+}
+
+export function reportBuildError(prefix, error, opts = {}) {
+  console.error(formatBuildError(prefix, error, opts));
+}

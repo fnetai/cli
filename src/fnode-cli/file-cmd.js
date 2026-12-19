@@ -2,6 +2,7 @@
  * File command for fnode CLI
  */
 import RuntimeFactory from '../builder/runtime-factory.js';
+import { reportBuildError } from '../builder/common/report.js';
 import { createContext } from './context.js';
 
 /**
@@ -24,6 +25,11 @@ const command = {
       .option('entry', {
         type: 'string',
         describe: 'Path to entry source file'
+      })
+      .option('verbose', {
+        type: 'boolean',
+        default: false,
+        describe: 'Include stack trace on failure'
       });
   },
   handler: async (argv) => {
@@ -36,7 +42,7 @@ const command = {
       console.log('Building library succeeded!');
       process.exit(0);
     } catch (error) {
-      console.error('Building library failed!', error.message);
+      reportBuildError('Building library failed!', error, { verbose: argv.verbose === true });
       process.exit(1);
     }
   }
