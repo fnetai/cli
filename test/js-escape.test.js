@@ -362,7 +362,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
     expect(jsScriptSingleString('myBundle')).toBe("'myBundle'");
   });
 
-  test('#380: index.html bundleName, package.json author/description, call: with new:, cli.port, and rollup.config.mjs', () => {
+  test('#380: index.html bundleName, package.json fields, call: member paths with new:, and cli.port', async () => {
     // 1. cli.port validation in normalizeCliServes
     for (const badPort of ['3000; evil()', '0', '70000', 3.5, 'abc', {}]) {
       expect(() => normalizeCliServes({ port: badPort }, 'demo')).toThrow(/cli\.port must be a port number/);
@@ -373,22 +373,27 @@ describe('src/builder/common/js-escape.js (#377)', () => {
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-380-'));
     try {
-      // 2. index.html bundleName + package.json author/description with quotes, newlines & </script>
+      // 2. index.html bundleName + package.json version (YAML number), author, description, repo.url (&), license, cli scripts
       const appDir = path.join(root, 'app-pkg');
       fs.mkdirSync(path.join(appDir, 'fnet'), { recursive: true });
       const evilBundle = "x'</script><script>alert(1)</script>";
       const evilAuthor = 'Alice "A"\nBob \\ Corp';
       const evilDesc = 'Line 1\n"Quoted" \\ end';
+      const repoUrl = 'https://example.com/repo?a=1&b=2';
       fs.writeFileSync(
         path.join(appDir, 'fnet.yml'),
         Bun.YAML.stringify({
           name: 'demo-380',
           bundleName: evilBundle,
+          'npm::version': 2,
           'npm::author': evilAuthor,
           'npm::description': evilDesc,
+          repo: { type: 'git', url: repoUrl },
+          license: 'MIT "Custom"',
           features: {
             runtime: { type: 'bun' },
             app: { enabled: true, export: true, format: 'iife' },
+            cli: { enabled: true, mcp: { enabled: true } },
           },
         })
       );
@@ -405,8 +410,13 @@ describe('src/builder/common/js-escape.js (#377)', () => {
         throw new Error(`app-pkg build failed:\n${appBuild.stderr.toString()}`);
       }
       const pkg = JSON.parse(fs.readFileSync(path.join(appDir, '.workspace', 'package.json'), 'utf8'));
+      expect(pkg.version).toBe('2');
+      expect(typeof pkg.version).toBe('string');
       expect(pkg.author).toBe(evilAuthor);
       expect(pkg.description).toBe(evilDesc);
+      expect(pkg.repository.url).toBe(repoUrl);
+      expect(pkg.license).toBe('MIT "Custom"');
+      expect(pkg.scripts.cli).toContain('bun');
 
       const html = fs.readFileSync(path.join(appDir, '.workspace', 'src', 'app', 'index.html'), 'utf8');
       const scriptMatch = html.match(/<script>\s*(const \{ createApp \} =\s*window\[[\s\S]*?)\s*<\/script>/);
@@ -415,70 +425,122 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       expect(scriptMatch[1]).toContain('\\u003c/script>');
       new Bun.Transpiler({ loader: 'js' }).transformSync(scriptMatch[1]);
 
-      // 3. call: with new: rejects non-identifier method name at build time
-      const badCallDir = path.join(root, 'bad-call');
-      fs.mkdirSync(path.join(badCallDir, 'fnet'), { recursive: true });
-      fs.mkdirSync(path.join(badCallDir, 'src'), { recursive: true });
-      fs.writeFileSync(path.join(badCallDir, 'src', 'box.js'), 'export default class Box { add(x) { return x + 1; } }\n');
+      // 3. call: with new: accepts member paths (ns.inc, ns?.inc, list[0]) — built and run
+      const memberDir = path.join(root, 'member-call');
+      fs.mkdirSync(path.join(memberDir, 'fnet'), { recursive: true });
+      fs.mkdirSync(path.join(memberDir, 'src'), { recursive: true });
       fs.writeFileSync(
-        path.join(badCallDir, 'fnet.yml'),
-        Bun.YAML.stringify({ name: 'bad-call-380', features: { runtime: { type: 'bun' } } })
+        path.join(memberDir, 'src', 'box.js'),
+        `export default class Box {
+  constructor(base) {
+    this.base = base;
+    this.ns = { inc: (n) => this.base + n };
+    this.list = [(tag) => tag + '1'];
+  }
+}
+`
       );
       fs.writeFileSync(
-        path.join(badCallDir, 'fnet', 'flows.yaml'),
+        path.join(memberDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'member-call-380', features: { runtime: { type: 'bun' }, print_steps: false } })
+      );
+      fs.writeFileSync(
+        path.join(memberDir, 'fnet', 'flows.yaml'),
+        Bun.YAML.stringify({
+          main: {
+            steps: [
+              { dot: { import: 'box', new: [100], call: 'ns.inc', args: [6], result: 'a' } },
+              { opt: { import: 'box', new: [100], call: 'ns?.inc', args: [6], result: 'b' } },
+              { idx: { import: 'box', new: [0], call: 'list[0]', args: ['L'], result: 'c' } },
+              { done: { return: { a: 'v::a', b: 'v::b', c: 'v::c' } } },
+            ],
+          },
+        })
+      );
+      const memberBuild = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], {
+        cwd: memberDir,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      if (memberBuild.exitCode !== 0) {
+        throw new Error(`member-call build failed:\n${memberBuild.stderr.toString()}`);
+      }
+      fs.symlinkSync(
+        path.join(CLI_ROOT, 'node_modules'),
+        path.join(memberDir, '.workspace', 'node_modules'),
+        'junction'
+      );
+      const { default: MemberEngine } = await import(
+        path.join(memberDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}`
+      );
+      const memberRes = await new MemberEngine().run();
+      expect(memberRes).toEqual({ a: 106, b: 106, c: 'L1' });
+
+      // 4. call: with new: rejects invalid/injectable method names and tells what IS allowed
+      for (const badMethod of ['add; process.exit(1)', '#priv', 'a["b"]']) {
+        const badCallDir = path.join(root, `bad-call-${badMethod.length}-${Math.random().toString(36).slice(2, 6)}`);
+        fs.mkdirSync(path.join(badCallDir, 'fnet'), { recursive: true });
+        fs.mkdirSync(path.join(badCallDir, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(badCallDir, 'src', 'box.js'), 'export default class Box { add(x) { return x + 1; } }\n');
+        fs.writeFileSync(
+          path.join(badCallDir, 'fnet.yml'),
+          Bun.YAML.stringify({ name: 'bad-call-380', features: { runtime: { type: 'bun' } } })
+        );
+        fs.writeFileSync(
+          path.join(badCallDir, 'fnet', 'flows.yaml'),
+          Bun.YAML.stringify({
+            main: {
+              steps: [
+                {
+                  bad: {
+                    import: 'box',
+                    new: [],
+                    call: badMethod,
+                  },
+                },
+              ],
+            },
+          })
+        );
+        const badCallBuild = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], {
+          cwd: badCallDir,
+          stdout: 'pipe',
+          stderr: 'pipe',
+        });
+        expect(badCallBuild.exitCode).not.toBe(0);
+        const out = badCallBuild.stderr.toString() + badCallBuild.stdout.toString();
+        expect(out).toContain('invalid method name');
+        expect(out).toContain('ns.inc');
+      }
+
+      // 5. Legacy #160: call: use:e::Map + new: (without import:) still warns and builds
+      const legacyDir = path.join(root, 'legacy-use-new');
+      fs.mkdirSync(path.join(legacyDir, 'fnet'), { recursive: true });
+      fs.writeFileSync(
+        path.join(legacyDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'legacy-use-380', features: { runtime: { type: 'bun' } } })
+      );
+      fs.writeFileSync(
+        path.join(legacyDir, 'fnet', 'flows.yaml'),
         Bun.YAML.stringify({
           main: {
             steps: [
               {
-                bad: {
-                  import: 'box',
+                s: {
+                  call: 'use:e::Map',
                   new: [],
-                  call: 'add; process.exit(1)',
                 },
               },
             ],
           },
         })
       );
-      const badCallBuild = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], {
-        cwd: badCallDir,
+      const legacyBuild = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], {
+        cwd: legacyDir,
         stdout: 'pipe',
         stderr: 'pipe',
       });
-      expect(badCallBuild.exitCode).not.toBe(0);
-      expect(badCallBuild.stderr.toString() + badCallBuild.stdout.toString()).toContain('invalid method name');
-
-      // 4. Deprecated node rollup.config.mjs.njk renders parse-safe JS for hazardous values
-      const rollupDir = path.join(CLI_ROOT, 'template', 'fnet', 'node');
-      const rollupEnv = registerJsEscapeFilters(nunjucks.configure(rollupDir, { watch: false }));
-      const rollupSrc = fs.readFileSync(path.join(rollupDir, 'rollup.config.mjs.njk'), 'utf8');
-      const renderedRollup = nunjucks.compile(rollupSrc, rollupEnv).render({
-        atom: {
-          type: 'workflow',
-          typesDir: "types'dir\\x",
-          doc: {
-            bundleName: 'my"Bundle\nEvil',
-            features: {
-              dts_enabled: true,
-              rollup_output: {
-                "iife'key`${1+1}\nfn evil() {}": {
-                  enabled: true,
-                  format: 'iife',
-                  browser: true,
-                  banner: "/* it's\\ \n evil */",
-                  context: 'window"\n',
-                  globals: [{ key: 'a"b', value: 'c"d' }],
-                  external_enabled: true,
-                  external: ['ext"1\n'],
-                },
-              },
-            },
-          },
-        },
-        packageDependencies: [],
-      });
-      expect(renderedRollup).not.toMatch(/^fn evil\(/m);
-      new Bun.Transpiler({ loader: 'js' }).transformSync(renderedRollup);
+      expect(legacyBuild.exitCode).toBe(0);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

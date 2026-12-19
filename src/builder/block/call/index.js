@@ -162,11 +162,21 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
   }
 
   // new: next to call: makes an object from the class that import: names, and call: names a
-  // method of it. Validate that call: is a valid JS identifier so generated code never interpolates
-  // arbitrary text into `instance.<method>.bind(instance)` (fnetai/cli#380).
+  // method (or member path like ns.inc, ns?.inc, list[0]) of it. Validate at build time so
+  // generated code never interpolates arbitrary text into `instance.<method>.bind(instance)`
+  // (fnetai/cli#380), while keeping the legacy #160 `call: use:...` warning path intact.
   if (Reflect.has(node.definition, 'new') && transform.call !== undefined && transform.call !== null && transform.call !== '') {
-    if (typeof transform.call !== 'string' || !/^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u.test(transform.call)) {
-      throw new Error(`Step ${stepPath(node)} has invalid method name ${JSON.stringify(called)} next to new:. Expected a valid JavaScript identifier.`);
+    const isLegacyUseWarn = typeof called === 'string' && called.startsWith('use:')
+      && !Reflect.has(node.definition, 'from') && !Reflect.has(node.definition, 'import');
+    if (
+      !isLegacyUseWarn &&
+      (typeof transform.call !== 'string' ||
+        !/^[\p{ID_Start}_$][\p{ID_Continue}$]*(?:\??\.[\p{ID_Start}_$][\p{ID_Continue}$]*|\[\d+\])*$/u.test(transform.call))
+    ) {
+      throw new Error(
+        `Step ${stepPath(node)} has invalid method name ${JSON.stringify(called)} next to new:. `
+        + `Expected a JavaScript identifier or member path (e.g. "add", "ns.inc", "ns?.inc", "list[0]").`
+      );
     }
   }
 
