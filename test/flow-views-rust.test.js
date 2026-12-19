@@ -648,5 +648,29 @@ pub fn two_typed(a: i64, b: i64) -> i64 { a + b }
     expect(rs).toContain('format!("{}: {e}", "Invalid argument for step /main/a{b}\\"c")');
     expect(rs).toContain('format!("{}: {e}", "Invalid argument 0 for step /main/x{y}\\"z")');
     expect(rs).toContain('format!("{}: {e}", "Invalid argument \'a\' for step /main/d\\\\{e}\\"f")');
+
+    // Also verify line-break characters (\n, \r, \u2028, \u2029) cannot break out of `//` comments into live Rust code
+    const evilIr = makeFlow(
+      {
+        '/main/a\nfn evil() {}': {
+          codeKey: 'B_0_0_assign',
+          name: 'a\nfn evil() {}',
+          kind: 'assign',
+        },
+        '/main/m\r\u2028\u2029x': {
+          codeKey: 'B_0_m',
+          name: 'm\r\u2028\u2029x',
+          kind: 'return',
+          module: true,
+          common: { export: true, return: 1 },
+        },
+      },
+      { entryStep: '/main/a\nfn evil() {}' }
+    );
+    const { flowFiles: evilFiles } = await generateRustFlowsFromIR(evilIr);
+    const evilRs = evilFiles[0].content;
+    expect(evilRs).toContain('// STEP: /main/a\\nfn evil() {}');
+    expect(evilRs).toContain('// MODULE: /main/m\\r\\u{2028}\\u{2029}x');
+    expect(evilRs).not.toMatch(/^fn evil\(/m);
   });
 });

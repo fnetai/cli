@@ -4,6 +4,7 @@ import { rustLiteralRanges } from './lower-ir.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { buildParentMap, buildModView, buildFlowView } from './flow-views.js';
+import { escapeRustComment } from './api/init-features.js';
 
 const RUST_KEYWORDS = new Set([
   'as', 'async', 'await', 'break', 'const', 'continue', 'crate', 'dyn', 'else', 'enum',
@@ -723,6 +724,7 @@ let flowsNjEnv;
 function getFlowsNjEnv() {
   if (!flowsNjEnv) {
     flowsNjEnv = createPartialEnv(FLOWS_TEMPLATE_DIR, { autoescape: false, throwOnUndefined: true });
+    flowsNjEnv.addFilter('rustComment', escapeRustComment);
   }
   return flowsNjEnv;
 }

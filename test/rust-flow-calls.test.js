@@ -1758,7 +1758,7 @@ process.stdout.write('{"done":true}\\n');
     await runMcpCancelCheck('bun', [bunMcpEntry, '--cli-mode', 'mcp'], 'bun-mcp-cancel', path.join(workDir, 'bun-mcp.pids.json'));
   }, 180_000);
 
-  test('#374: step key containing { and " builds and matches Bun-vs-Rust twin (and formats Rust InputError cleanly)', () => {
+  test('#374: step keys containing {, ", and newlines build cleanly (Bun-vs-Rust twin for {/" + Rust newline comment-escape & InputError)', () => {
     const twinYaml = `main:
   steps:
     - 'a{b}"c':
@@ -1794,11 +1794,17 @@ process.stdout.write('{"done":true}\\n');
     expect(rsRes.stdout).toBe(bunRes.stdout);
     expect(rsRes.json).toEqual({ doubled: 42, summed: 42 });
 
-    // Also prove the formatted Rust InputError message preserves the literal step key with { and "
-    const { binPath: rsErrBin } = buildRustFlow(
+    // Prove newline inside a step key cannot break out of `// STEP:` comments into live Rust code,
+    // and that the formatted Rust InputError message preserves the literal step key with { and ".
+    const { dir: rsErrDir, binPath: rsErrBin } = buildRustFlow(
       'rs-step-key-err-374',
       `main:
   steps:
+    - "a\\nfn evil() {}":
+        import: src:calc
+        call: double
+        args: [7]
+        result: after_nl
     - guard:
         try:
           steps:
@@ -1808,6 +1814,7 @@ process.stdout.write('{"done":true}\\n');
                 args: ["not-a-number"]
         except:
           return:
+            after_nl: v::after_nl
             name: e::error["name"].clone()
             message: e::error["message"].clone()
 `,
@@ -1817,8 +1824,13 @@ process.stdout.write('{"done":true}\\n');
         },
       }
     );
+    const generatedFlowRs = fs.readFileSync(path.join(rsErrDir, '.workspace', 'src', 'flows', 'b_0_workflow.rs'), 'utf8');
+    expect(generatedFlowRs).toContain('// STEP: /main/a\\nfn evil() {}');
+    expect(generatedFlowRs).not.toMatch(/^fn evil\(/m);
+
     const errRes = runRustBin(rsErrBin);
     expect(errRes.status).toBe(0);
+    expect(errRes.json?.after_nl).toBe(14);
     expect(errRes.json?.name).toBe('InputError');
     expect(errRes.json?.message).toContain('Invalid argument for step /main/guard/try/a{b}"c:');
   }, 120_000);

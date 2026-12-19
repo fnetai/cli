@@ -1,6 +1,6 @@
 {# Top-level Rust flow module (`src/flows/<mod>.rs`); rendered directly by `flow-codegen.js` once per flow in `ir.flows`. -#}
 #![allow(unused_variables, dead_code)]
-// Generated from flow {{ flow.indexKey }} ({{ flow.codeKey }}). Do not edit inside .workspace/.
+// Generated from flow {{ flow.indexKey | rustComment }} ({{ flow.codeKey | rustComment }}). Do not edit inside .workspace/.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -12,7 +12,7 @@ use crate::core::flow_engine::{FlowContext, FlowState, FlowStepError, StepOutcom
 {%- endif %}
 
 {% for step in flow.modules -%}
-// MODULE: {{ step.indexKey }}
+// MODULE: {{ step.indexKey | rustComment }}
 async fn {{ step.bodyFnIdent }}(flow: &mut FlowState, ctx: &FlowContext, input: Value, args: Value) -> Result<StepOutcome, FlowStepError> {
 {%- include "./blocks/index.rs.njk" %}
 }
@@ -54,7 +54,7 @@ fn {{ step.fnIdent }}<'a>(flow: &'a FlowState, ctx: &'a FlowContext, raw_args: V
 
 {% endfor -%}
 {% for step in flow.steps -%}
-// STEP: {{ step.indexKey }}
+// STEP: {{ step.indexKey | rustComment }}
 async fn {{ step.fnIdent }}(flow: &mut FlowState, ctx: &FlowContext, input: Value, args: Value) -> Result<StepOutcome, FlowStepError> {
 {%- include "./blocks/index.rs.njk" %}
 }
