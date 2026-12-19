@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.68.0](https://github.com/fnetai/cli/compare/v1.67.0...v1.68.0) (2026-12-19)
+
+
+### Bug Fixes
+
+* **rust,builder:** align Rust dot-prop path escaping with Bun, warn and document plain backslashes ([#383](https://github.com/fnetai/cli/issues/383)) ([#390](https://github.com/fnetai/cli/issues/390)) ([52697bf](https://github.com/fnetai/cli/commit/52697bf6359de004abd3f1e52cca01d2a75cd9e5))
+* **rust:** escape step key via toRustStringLiteral in call/atom format! ([#374](https://github.com/fnetai/cli/issues/374)) ([#376](https://github.com/fnetai/cli/issues/376)) ([c34eae3](https://github.com/fnetai/cli/commit/c34eae396f60faa2f371a0324f34f1e196c8cc1a))
+* **templates:** escape JS comments and string/template literals across Bun/Node templates ([#377](https://github.com/fnetai/cli/issues/377)) ([#379](https://github.com/fnetai/cli/issues/379)) ([fdf6e35](https://github.com/fnetai/cli/commit/fdf6e35f600785ce53a08f0a88c1c0f4b046fc2f))
+* **templates:** escape remaining raw interpolations (index.html, call:, cli.port, package.json, rollup) ([#380](https://github.com/fnetai/cli/issues/380)) ([#382](https://github.com/fnetai/cli/issues/382)) ([4916c99](https://github.com/fnetai/cli/commit/4916c99db9696900ae8c8fef9e147b2335e6407f))
+
+
+### Documentation
+
+* **templates:** codify template rules in .justai and PR checklist ([#356](https://github.com/fnetai/cli/issues/356)) ([#378](https://github.com/fnetai/cli/issues/378)) ([35ff1a7](https://github.com/fnetai/cli/commit/35ff1a7adf6df0fdaf231fef805380507e7b4f73))
+
+
+### Code Refactoring
+
+* **call-bin:** remove Windows Python launcher branch and rust/python refusal text ([#372](https://github.com/fnetai/cli/issues/372)) ([ac5da7a](https://github.com/fnetai/cli/commit/ac5da7ab5195f58beef181e3ff770cb9c3f62fe0))
+* **runtime:** remove Python runtime ([#368](https://github.com/fnetai/cli/issues/368)) ([8dd47da](https://github.com/fnetai/cli/commit/8dd47dae4b8797466f340d44e5d8959ff205b889))
+* **templates:** call-bin.js.njk nits and split template/common/ask.js.njk into partials ([#375](https://github.com/fnetai/cli/issues/375) Step 2) ([#384](https://github.com/fnetai/cli/issues/384)) ([10be425](https://github.com/fnetai/cli/commit/10be4255983be837d4de6e612d3e512a698b12f3))
+* **templates:** extract Rust cli.rs MCP mode partials ([#356](https://github.com/fnetai/cli/issues/356) Step 3a) ([#364](https://github.com/fnetai/cli/issues/364)) ([5217a23](https://github.com/fnetai/cli/commit/5217a2389722849b2f7952084c2e28bf4891fdd1))
+* **templates:** finish Rust cli.rs split and deduplicate server helpers ([#356](https://github.com/fnetai/cli/issues/356) Step 3b) ([#365](https://github.com/fnetai/cli/issues/365)) ([2968938](https://github.com/fnetai/cli/commit/2968938b6df1167803f75a964417bec68974f72b))
+* **templates:** proof tooling, PartialLoader & path-compiled rendering ([#356](https://github.com/fnetai/cli/issues/356) Steps 0+1) ([#359](https://github.com/fnetai/cli/issues/359)) ([f590e96](https://github.com/fnetai/cli/commit/f590e96a592b8235557ecc5549617a560dafcb1a))
+* **templates:** rename Rust yaml-scalar to yaml-model and add template include/gitignore guard test ([#356](https://github.com/fnetai/cli/issues/356)) ([#367](https://github.com/fnetai/cli/issues/367)) ([83d20c5](https://github.com/fnetai/cli/commit/83d20c5bd6aa84f71104bca54d4759d04f303e52))
+* **templates:** render Rust flow IR via flow-views.js and Nunjucks block templates ([#356](https://github.com/fnetai/cli/issues/356)) ([#373](https://github.com/fnetai/cli/issues/373)) ([2ec509f](https://github.com/fnetai/cli/commit/2ec509f5c0585cb760524669faf55c8d8cf438cc))
+* **templates:** Rust & Python builder flags and rust context alias ([#356](https://github.com/fnetai/cli/issues/356) Step 2) ([#363](https://github.com/fnetai/cli/issues/363)) ([861062f](https://github.com/fnetai/cli/commit/861062fc557c4714b3ad8a9eccd0c287dc73f300))
+* **templates:** split Rust flow_engine.rs.njk and call_bin.rs.njk into partials ([#356](https://github.com/fnetai/cli/issues/356)) ([#369](https://github.com/fnetai/cli/issues/369)) ([7f4da76](https://github.com/fnetai/cli/commit/7f4da769509d9b5dd6981d040d9ee715af4768ce))
+* **templates:** split Rust lib.rs into focused partials ([#356](https://github.com/fnetai/cli/issues/356) Step 4) ([#366](https://github.com/fnetai/cli/issues/366)) ([1646180](https://github.com/fnetai/cli/commit/1646180e5be9685764c106b6d5088ea421640baf))
+* **templates:** split template/{fnet,fnode}/bun/build.js.njk into 7 mirrored partials ([#375](https://github.com/fnetai/cli/issues/375) Step 5) ([#388](https://github.com/fnetai/cli/issues/388)) ([96c1419](https://github.com/fnetai/cli/commit/96c14193ecdc2ec588e4f8bb5692db59acf6341c))
+* **templates:** split template/common/call-bin.js.njk into partials mirroring Rust call_bin/ ([#375](https://github.com/fnetai/cli/issues/375) Step 1) ([#381](https://github.com/fnetai/cli/issues/381)) ([4ad28ac](https://github.com/fnetai/cli/commit/4ad28acbc758af4bba6ba0f28dd70c50084160b3))
+* **templates:** split template/fnet/bun/play/index.js.njk into core and entries partials ([#375](https://github.com/fnetai/cli/issues/375) Step 3) ([#385](https://github.com/fnetai/cli/issues/385)) ([ca4e169](https://github.com/fnetai/cli/commit/ca4e169371f9cbb7886dcb95cee7732ebee9ca4e))
+* **templates:** split template/fnet/bun/src/default/workflow.js.njk into 6 domain partials ([#375](https://github.com/fnetai/cli/issues/375) Step 4) ([#387](https://github.com/fnetai/cli/issues/387)) ([a09dddc](https://github.com/fnetai/cli/commit/a09dddcdc63c690a9703752c0a4161f293211f2b))
+
+
+### Miscellaneous Chores
+
+* release 1.68.0 ([#392](https://github.com/fnetai/cli/issues/392)) ([574b6c2](https://github.com/fnetai/cli/commit/574b6c215f2e922029f3ae7bc7191cc74c3a2836))
+
 ## [1.67.0](https://github.com/fnetai/cli/compare/v1.66.0...v1.67.0) (2026-12-18)
 
 
