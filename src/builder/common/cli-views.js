@@ -4,6 +4,7 @@
  * Centralises MCP/HTTP endpoint path defaults and play entry constants so
  * templates read plain values without mutating `atom.doc.features`.
  */
+import { assertValidCliServes } from './cli-serves.js';
 
 /**
  * Resolve normalized MCP/HTTP endpoint paths and derived feature flags for Bun CLI
@@ -22,6 +23,16 @@ export function buildCliView(atom) {
   const a2aEnabled = cli.a2a?.enabled === true;
   const rawMcpPath = String(cli.mcp?.path || 'mcp').replace(/^\/+/, '');
   const rawHttpPath = String(cli.http?.path || doc.name || '').replace(/^\/+/, '');
+  let serves = null;
+  if (cli.serves !== undefined && cli.serves !== null) {
+    assertValidCliServes(cli.serves);
+    serves = {
+      portEnv: cli.serves.port_env,
+      hostEnv: cli.serves.host_env,
+      port: cli.port || null,
+      host: cli.host || null,
+    };
+  }
   return {
     mcpBasePath: rawMcpPath || 'mcp',
     httpPath: `/${rawHttpPath}`,
@@ -30,14 +41,7 @@ export function buildCliView(atom) {
     mcpSdk2,
     a2aEnabled,
     elicitAsk: receiveAsk && (mcpSdk2 || a2aEnabled),
-    serves: cli.serves
-      ? {
-          portEnv: cli.serves.port_env,
-          hostEnv: cli.serves.host_env,
-          port: cli.port || null,
-          host: cli.host || null,
-        }
-      : null,
+    serves,
   };
 }
 

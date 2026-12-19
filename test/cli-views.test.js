@@ -192,6 +192,26 @@ describe('cli-views (#386)', () => {
       elicitAsk: false,
       serves: null,
     });
+
+    // #409: buildCliView refuses non-object cli.serves and invalid env var names (null stays unset)
+    expect(buildCliView({ doc: { name: 'demo', features: { cli: { serves: null } } } }).serves).toBeNull();
+    for (const badServes of [[], 'MY_APP', 123, true, false]) {
+      expect(() =>
+        buildCliView({ doc: { name: 'demo', features: { cli: { serves: badServes } } } })
+      ).toThrow(/cli\.serves must be an object/);
+    }
+    for (const badEnv of [undefined, '', '123_BAD', 'MY-PORT', 'FOO=1\nRUN id', 'A B']) {
+      expect(() =>
+        buildCliView({
+          doc: { name: 'demo', features: { cli: { serves: { port_env: badEnv, host_env: 'OK_HOST' } } } },
+        })
+      ).toThrow(/cli\.serves\.port_env must be a valid environment variable name/);
+      expect(() =>
+        buildCliView({
+          doc: { name: 'demo', features: { cli: { serves: { port_env: 'OK_PORT', host_env: badEnv } } } },
+        })
+      ).toThrow(/cli\.serves\.host_env must be a valid environment variable name/);
+    }
   });
 
   test('buildPlayView resolves enabled/disabled constants, empty output.file, and MCP SDK', () => {

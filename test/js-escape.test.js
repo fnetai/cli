@@ -639,4 +639,107 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test('#409: cli.serves rejects non-object values and invalid env var names across Bun, Rust, and Docker deployer', async () => {
+    // 1. normalizeCliServes validation (with and without cli.port/cli.host)
+    for (const badServes of [[], 'not-an-object', 42, true, false]) {
+      expect(() => normalizeCliServes({ serves: badServes }, 'demo')).toThrow(/cli\.serves must be an object/);
+      expect(() => normalizeCliServes({ port: 8080, serves: badServes }, 'demo')).toThrow(/cli\.serves must be an object/);
+    }
+    for (const badEnv of [undefined, null, '', '123_BAD', 'BAD-NAME', 'FOO=1\nRUN id', 'A B', 99]) {
+      expect(() =>
+        normalizeCliServes({ serves: { port_env: badEnv, host_env: 'OK_HOST' } }, 'demo')
+      ).toThrow(/cli\.serves\.port_env must be a valid environment variable name/);
+      expect(() =>
+        normalizeCliServes({ host: '127.0.0.1', serves: { port_env: 'OK_PORT', host_env: badEnv } }, 'demo')
+      ).toThrow(/cli\.serves\.host_env must be a valid environment variable name/);
+    }
+    const nullServes = { port: 8080, serves: null };
+    normalizeCliServes(nullServes, 'demo');
+    expect(nullServes.serves).toEqual({ port_env: 'DEMO_PORT', host_env: 'DEMO_HOST' });
+
+    const customServes = { host: '127.0.0.1', serves: { port_env: 'CUSTOM_PORT', host_env: 'CUSTOM_HOST' } };
+    normalizeCliServes(customServes, 'demo');
+    expect(customServes.serves).toEqual({ port_env: 'CUSTOM_PORT', host_env: 'CUSTOM_HOST' });
+
+    // 2. End-to-end build refusal in both Bun and Rust
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-409-'));
+    try {
+      const badCases = [
+        ['array', [], /cli\.serves must be an object/],
+        ['string', 'MY_APP', /cli\.serves must be an object/],
+        ['dockerfile-injection', { port_env: 'OK_PORT', host_env: 'FOO=1\nRUN id' }, /cli\.serves\.host_env must be a valid environment variable name/],
+      ];
+      for (const runtime of ['bun', 'rust']) {
+        for (const [label, servesVal, pattern] of badCases) {
+          const dir = path.join(root, `${runtime}-${label}`);
+          fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+          fs.writeFileSync(
+            path.join(dir, 'fnet.yml'),
+            Bun.YAML.stringify({
+              name: `probe-${runtime}`,
+              features: {
+                runtime: { type: runtime },
+                app: false,
+                cli: { enabled: true, http: { enabled: true }, serves: servesVal },
+              },
+            }),
+          );
+          fs.writeFileSync(
+            path.join(dir, 'fnet', 'flows.yaml'),
+            Bun.YAML.stringify({ main: { steps: [{ ok: { return: 1 } }] } }),
+          );
+          const r = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], {
+            cwd: dir,
+            stdout: 'pipe',
+            stderr: 'pipe',
+          });
+          expect(r.exitCode).not.toBe(0);
+          expect(r.stderr.toString() + r.stdout.toString()).toMatch(pattern);
+        }
+      }
+
+      // 3. Direct Docker deployer defense-in-depth check (Rule 11)
+      const { default: dockerDeployer } = await import('../src/builder/deploy/docker/deployer.js');
+      const srcDir = path.join(root, 'dock-src');
+      const destDir = path.join(root, 'dock-dest');
+      fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(srcDir, 'package.json'), '{"name":"dock-409"}\n');
+      fs.mkdirSync(destDir, { recursive: true });
+
+      await expect(
+        dockerDeployer({
+          atom: {
+            doc: {
+              name: 'dock-409',
+              features: { cli: { host: '127.0.0.1', serves: { host_env: 'FOO=1\nRUN id' } } },
+            },
+          },
+          params: { name: 'dock-409', template: 'docker' },
+          config: { scripts: {} },
+          src: srcDir,
+          dest: destDir,
+          dryRun: true,
+        })
+      ).rejects.toThrow(/cli\.serves\.host_env must be a valid environment variable name/);
+
+      const okRes = await dockerDeployer({
+        atom: {
+          doc: {
+            name: 'dock-409',
+            features: { cli: { host: '127.0.0.1', serves: { host_env: 'SAFE_APP_HOST' } } },
+          },
+        },
+        params: { name: 'dock-409', template: 'docker' },
+        config: { scripts: {} },
+        src: srcDir,
+        dest: destDir,
+        dryRun: true,
+      });
+      const dockerfile = fs.readFileSync(path.join(okRes.outDir, 'Dockerfile'), 'utf8');
+      expect(dockerfile).toContain('ENV SAFE_APP_HOST=0.0.0.0');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
