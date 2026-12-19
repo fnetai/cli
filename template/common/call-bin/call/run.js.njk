@@ -258,7 +258,8 @@ export async function callBin({
     const crashError = (detail, code) => {
 {%- if secretsEnabled %}
       const tail = redactor.redactTail(stderrTail, STDERR_TAIL_CAP);
-      const message = redactor.redact(tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`);
+      const prefix = redactor.redact(`bin:${name} ${detail}`);
+      const message = tail ? `${prefix}: ${tail}` : prefix;
 {%- else %}
       const tail = new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
       const message = tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`;
