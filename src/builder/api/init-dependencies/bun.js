@@ -37,7 +37,7 @@ export default async function initDependenciesBun(apiContext) {
   }
 
   if (atom.doc.features.cli.enabled === true) {
-    packageDependencies.push({ package: "@fnet/args", version: "^0.1.36" });
+    packageDependencies.push({ package: "@fnet/args", version: "^0.1.38" });
     // packageDevDependencies.push({ package: "ajv", version: "^8" });
 
     if (atom.doc.features.cli.fargs && atom.doc.features.cli.fargs?.enabled !== false) {
