@@ -4,13 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const IS_WIN = process.platform === 'win32';
 const FNET_CLI = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const FNODE_CLI = path.resolve(import.meta.dir, '../src/fnode-cli/index.js');
 const TMP_DIRS = [];
-const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-win-target-'));
-TMP_DIRS.push(SHARED_TARGET_DIR);
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-rust-win-target-');
+const SHARED_TARGET_DIR = CARGO_TARGET.dir;
+if (CARGO_TARGET.owned) TMP_DIRS.push(SHARED_TARGET_DIR);
 
 function makeTempDir(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

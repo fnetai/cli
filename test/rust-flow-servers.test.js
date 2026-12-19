@@ -5,11 +5,13 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
-const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-8c-target-'));
-const TMP_DIRS = [SHARED_TARGET_DIR];
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-rust-8c-target-');
+const SHARED_TARGET_DIR = CARGO_TARGET.dir;
+const TMP_DIRS = CARGO_TARGET.owned ? [SHARED_TARGET_DIR] : [];
 const SPAWNED = [];
 
 function makeTempDir(prefix) {

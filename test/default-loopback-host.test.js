@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import nunjucks from 'nunjucks';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(REPO_ROOT, 'src', 'fnode-cli', 'index.js');
@@ -356,6 +357,10 @@ features:
   }, 60000);
 
   test.if(HAS_CARGO)('Rust servers print stderr notice only when no host is set, and cli.host: 127.0.0.1 protects MCP HTTP by default', async () => {
+    const cargoTarget = resolveTestCargoTargetDir('fnet-288-rust-target-');
+    if (cargoTarget.owned) tempDirs.push(cargoTarget.dir);
+    const cargoEnv = { ...process.env, CARGO_TARGET_DIR: cargoTarget.dir };
+
     // 1. Legacy Rust node (no cli.host) with http + webhook + websocket + mcp
     const legacyDir = makeTempDir('fnet-288-rust-legacy-', {
       'fnode.yml': `name: rust-legacy-srv
@@ -378,7 +383,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
 `,
     });
 
-    const buildLegacy = spawnSync(process.execPath, [FNODE_CLI, 'build', '--dev'], { cwd: legacyDir, encoding: 'utf8' });
+    const buildLegacy = spawnSync(process.execPath, [FNODE_CLI, 'build', '--dev'], { cwd: legacyDir, env: cargoEnv, encoding: 'utf8' });
     if (buildLegacy.status !== 0) throw new Error(`Rust legacy build failed:\n${buildLegacy.stdout}\n${buildLegacy.stderr}`);
     const binExt = process.platform === 'win32' ? '.exe' : '';
     const legacyBin = path.join(legacyDir, '.workspace', '.bin', `rust-legacy-srv${binExt}`);
@@ -420,7 +425,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
 }
 `,
     });
-    const buildLo = spawnSync(process.execPath, [FNODE_CLI, 'build', '--dev'], { cwd: loDir, encoding: 'utf8' });
+    const buildLo = spawnSync(process.execPath, [FNODE_CLI, 'build', '--dev'], { cwd: loDir, env: cargoEnv, encoding: 'utf8' });
     if (buildLo.status !== 0) throw new Error(`Rust loopback build failed:\n${buildLo.stdout}\n${buildLo.stderr}`);
     const loBin = path.join(loDir, '.workspace', '.bin', `rust-lo-srv${binExt}`);
 

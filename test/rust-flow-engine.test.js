@@ -3,16 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const TMP_DIRS = [];
 
-// Reuse one shared Cargo target directory across all tests in this file so dependencies
+// Reuse one shared Cargo target directory across tests so dependencies
 // (serde, serde_json, tokio) compile ONCE instead of per test!
-const SHARED_CARGO_TARGET = fs.realpathSync(
-  fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-8b1-cargo-target-'))
-);
-TMP_DIRS.push(SHARED_CARGO_TARGET);
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-8b1-cargo-target-');
+const SHARED_CARGO_TARGET = CARGO_TARGET.dir;
+if (CARGO_TARGET.owned) TMP_DIRS.push(SHARED_CARGO_TARGET);
 
 function buildAndRunRust(name, flowsYaml, cliArgs = ['--stdout-format', 'json'], extraEnv = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `fnet-8b1-rs-${name}-`)));

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const IS_WIN = process.platform === 'win32';
 const HAS_PYTHON3 = !IS_WIN && spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -28,8 +29,9 @@ async function waitForPidDead(pid, timeoutMs = 6000) {
 }
 
 const FNET_CLI = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
-const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-8b2-target-'));
-const TMP_DIRS = [SHARED_TARGET_DIR];
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-rust-8b2-target-');
+const SHARED_TARGET_DIR = CARGO_TARGET.dir;
+const TMP_DIRS = CARGO_TARGET.owned ? [SHARED_TARGET_DIR] : [];
 
 function sha256File(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');

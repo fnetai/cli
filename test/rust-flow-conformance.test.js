@@ -4,13 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const FNET_REF_DIR = path.resolve(import.meta.dir, '../fnet-reference');
-const SHARED_CARGO_TARGET = fs.realpathSync(
-  fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-8b1-conf-target-'))
-);
-const TMP_DIRS = [SHARED_CARGO_TARGET];
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-8b1-conf-target-');
+const SHARED_CARGO_TARGET = CARGO_TARGET.dir;
+const TMP_DIRS = CARGO_TARGET.owned ? [SHARED_CARGO_TARGET] : [];
 
 function makeTempDir(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
