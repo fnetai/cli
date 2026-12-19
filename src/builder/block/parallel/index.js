@@ -44,6 +44,14 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
 
   node.context.transform = node.context.transform || structuredClone(node.definition);
 
+  if (node.childs.length > 0) {
+    const atom = node.workflow?.parent?.context?.atom;
+    if (atom?.doc) {
+      atom.doc.features = atom.doc.features || {};
+      atom.doc.features.parallel_enabled = true;
+    }
+  }
+
   await initCommonResolve({ node, transformExpression });
 
   // print, sleep and assert are expressions here too, as on every other step.

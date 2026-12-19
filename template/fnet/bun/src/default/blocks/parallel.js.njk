@@ -17,6 +17,17 @@
 {% call block.definition() %}
   // PARALLEL EXECUTION
   const promises = [];
+{%- if childs.length %}
+  const __detached = globalThis[Symbol.for('fnet.parallel.detached')];
+  const __track = (p) => {
+    if (__detached) {
+      let t;
+      t = p.then(() => { __detached.delete(t); }, () => { __detached.delete(t); });
+      __detached.add(t);
+    }
+    return p;
+  };
+{%- endif %}
 
   {% for child in childs %}
     {% if child.definition.dynamic %}
@@ -24,7 +35,7 @@
       const { default: {{child.codeKey}} } = await import("./{{child.codeKey}}.js");
     {% endif %}
 
-    promises.push((async () => {
+    promises.push(__track((async () => {
       const current = new {{child.codeKey}}({ parent: _this, engine, flow, caller: c, error });
 
       {% if workflow.parent.context.atom.doc.features.print_runners %}
@@ -41,7 +52,7 @@
       {% endif %}
 
       return nextBlock;
-    })());
+    })()));
   {% endfor %}
 
   // Execute based on strategy
