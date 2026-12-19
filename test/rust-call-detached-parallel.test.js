@@ -154,6 +154,27 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
               - done:
                   return:
                     winner: ${winExpr}
+          - condition: e::v::scenario == "race-early-fault"
+            steps:
+              - r:
+                  strategy: race
+                  parallel:
+                    - fast:
+                        return: fast-win
+                    - slow_loser:
+                        sleep: 600
+                        pipeline: ${JSON.stringify(process.execPath)}
+                        args:
+                          - ${JSON.stringify(touchScript)}
+                          - v::marker
+                          - race-early-done
+                  result: out
+              - trigger_fault:
+                  assign:
+                    - faulted: ${runtime === 'rust' ? '"e::{ if true { panic!(\\"race-early-fault-err\\"); } serde_json::json!(1) }"' : '"e::(setTimeout(() => { throw new Error(\'race-early-fault-err\'); }, 80), 1)"'}
+              - main_done:
+                  sleep: 250
+                  return: main-ok
 `;
     };
 
@@ -198,6 +219,21 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
       expect(JSON.parse(faultLines[0])).toEqual({ winner: 'fast-win' });
       expect(fs.existsSync(mFault)).toBe(true);
       expect(fs.readFileSync(mFault, 'utf8')).toBe('double-fault-done');
+
+      // Early fault while race loser is still running: exactly one error line on stdout, exit 1, loser drained
+      const mRaceEarly = path.join(markerDir, `${label}-race-early.txt`);
+      const raceEarlyRes = runTarget(
+        target,
+        ['--cli-mode', 'call'],
+        `${JSON.stringify({ scenario: 'race-early-fault', marker: mRaceEarly })}\n`,
+      );
+      expect({ label, status: raceEarlyRes.status }).toMatchObject({ status: 1 });
+      const raceEarlyLines = raceEarlyRes.stdout.trim().split('\n');
+      expect(raceEarlyLines).toHaveLength(1);
+      expect(JSON.parse(raceEarlyLines[0]).error.message).toContain('race-early-fault-err');
+      expect(raceEarlyRes.stdout).not.toContain('main-ok');
+      expect(fs.existsSync(mRaceEarly)).toBe(true);
+      expect(fs.readFileSync(mRaceEarly, 'utf8')).toBe('race-early-done');
     }
   }, 300_000);
 });

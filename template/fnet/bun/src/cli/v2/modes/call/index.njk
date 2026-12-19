@@ -31,6 +31,9 @@ if (cliMode === 'call') {
   };
 
   const writeAndExit = async (payload, exitCode) => {
+{%- if atom.doc.features.parallel_enabled === true %}
+    if (resultWritten) return;
+{%- endif %}
     const raw = JSON.stringify(payload);
     const line = `${raw === undefined ? 'null' : raw}\n`;
     resultWritten = true;

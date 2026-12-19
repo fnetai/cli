@@ -212,6 +212,27 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
                           - ${JSON.stringify(writeMarkerHelper)}
                           - v::marker
                           - early-uncaught-done
+          - condition: e::v::scenario == "race-early-uncaught"
+            steps:
+              - r:
+                  strategy: race
+                  parallel:
+                    - fast:
+                        return: fast-win
+                    - slow_loser:
+                        sleep: 600
+                        pipeline: ${JSON.stringify(process.execPath)}
+                        args:
+                          - ${JSON.stringify(writeMarkerHelper)}
+                          - v::marker
+                          - race-early-done
+                  result: out
+              - arm_early:
+                  assign:
+                    - armed: "e::(setTimeout(() => { throw new Error('race-early-uncaught-err'); }, 80), 1)"
+              - main_done:
+                  sleep: 250
+                  return: main-ok
 `,
     );
 
@@ -304,6 +325,21 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     expect(JSON.parse(earlyLines[0]).error.message).toContain('early-uncaught-boom');
     expect(fs.existsSync(mEarly)).toBe(true);
     expect(fs.readFileSync(mEarly, 'utf8')).toBe('early-uncaught-done');
+
+    // 8. early uncaught during race-loser drain prevents writeAndExit from emitting a second stdout line or exiting 0
+    const mRaceEarly = path.join(markerDir, 'race-early-uncaught.txt');
+    const rRaceEarly = runBunFlow(
+      flowDir,
+      ['--cli-mode', 'call'],
+      `${JSON.stringify({ scenario: 'race-early-uncaught', marker: mRaceEarly })}\n`,
+    );
+    expect(rRaceEarly.status).toBe(1);
+    const raceEarlyLines = rRaceEarly.stdout.trim().split('\n');
+    expect(raceEarlyLines).toHaveLength(1);
+    expect(JSON.parse(raceEarlyLines[0]).error.message).toContain('race-early-uncaught-err');
+    expect(rRaceEarly.stdout).not.toContain('main-ok');
+    expect(fs.existsSync(mRaceEarly)).toBe(true);
+    expect(fs.readFileSync(mRaceEarly, 'utf8')).toBe('race-early-done');
   });
 
   test('flows without parallel: do not emit detached drain plumbing in call mode', () => {
