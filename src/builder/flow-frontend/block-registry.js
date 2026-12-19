@@ -43,7 +43,7 @@ export function createBlockRegistry() {
     npmBlock({ key: 'html-link', npm: '@fnet/load-browser-link-url', master: 'src' }),
     npmBlock({ key: 'html-script', npm: '@fnet/load-browser-script-url', master: 'src' }),
     npmBlock({ key: 'http-server', npm: '@fnet/node-express', master: 'server_port' }),
-    npmBlock({ key: 'shell', npm: '@fnet/shell-flow', master: 'commands' }),
+    npmBlock({ key: 'shell', npm: '@fnet/shell-flow', master: 'commands', arrayToMaster: true }),
     npmBlock({ key: 'list-files', npm: '@fnet/list-files', master: 'pattern' }),
     npmBlock({ key: 'up-list-files', npm: '@fnet/up-list-files', master: 'pattern' }),
     npmBlock({ key: 'auto-conda-env', npm: '@fnet/auto-conda-env', master: 'envDir' }),
