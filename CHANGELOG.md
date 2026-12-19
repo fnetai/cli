@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.68.1](https://github.com/fnetai/cli/compare/v1.68.0...v1.68.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **builder,templates:** normalize Bun http.path/mcp.path leading slashes and move remaining CLI decisions into cliView ([#402](https://github.com/fnetai/cli/issues/402)) ([#407](https://github.com/fnetai/cli/issues/407)) ([e7d3f38](https://github.com/fnetai/cli/commit/e7d3f38093ce3a57108d1fa2eb09b47a6085839b))
+* **builder:** validate cli.serves shape and env var names across Bun, Rust, and Docker deploy ([#409](https://github.com/fnetai/cli/issues/409)) ([#414](https://github.com/fnetai/cli/issues/414)) ([088ec38](https://github.com/fnetai/cli/commit/088ec38a4da3a1d7d2c5c979242d9146193426f6))
+* **bun:** drain detached parallel siblings before exiting in --cli-mode call ([#354](https://github.com/fnetai/cli/issues/354)) ([#410](https://github.com/fnetai/cli/issues/410)) ([6a4f64f](https://github.com/fnetai/cli/commit/6a4f64fba11eb4ece06289bffefef2eac52eb09a))
+* **call-bin:** redact crashError prefix only without re-redacting stderr tail in Bun and Rust ([#411](https://github.com/fnetai/cli/issues/411)) ([#416](https://github.com/fnetai/cli/issues/416)) ([ad747b6](https://github.com/fnetai/cli/commit/ad747b6c36a91a251e481cf24fd8ca4ccde14d9f))
+* **cli:** enforce yargs strictCommands on fnode, fnet, and fbin ([#371](https://github.com/fnetai/cli/issues/371)) ([#406](https://github.com/fnetai/cli/issues/406)) ([d266e6c](https://github.com/fnetai/cli/commit/d266e6c262f290b3fe5f6f20c9ea6e62b72dcaa5))
+* **flow:** lower plain-list shell: steps to commands: in Bun flows ([#351](https://github.com/fnetai/cli/issues/351)) ([#412](https://github.com/fnetai/cli/issues/412)) ([3273a33](https://github.com/fnetai/cli/commit/3273a335accf3b7a75421d0f01841b4bcd3b83fc))
+* **flow:** lower YAML !!timestamp under e:: to UTC ISO string ([#348](https://github.com/fnetai/cli/issues/348)) ([#413](https://github.com/fnetai/cli/issues/413)) ([b1a8b46](https://github.com/fnetai/cli/commit/b1a8b46b24e36758a0018a330af9bfc217d31e63))
+* **fnode:** omit raw stack traces before build/deploy errors unless debug or --verbose is set ([#370](https://github.com/fnetai/cli/issues/370)) ([#405](https://github.com/fnetai/cli/issues/405)) ([d10e916](https://github.com/fnetai/cli/commit/d10e9166daa4e0fc8b93a9b910b1600910182ddd))
+* **rust:** align Rust dot-prop path parser, array creation, get_value_path, and unset nested params with dot-prop v10 ([#391](https://github.com/fnetai/cli/issues/391)) ([#399](https://github.com/fnetai/cli/issues/399)) ([090004a](https://github.com/fnetai/cli/commit/090004ae4e7123f11acf41850bb92bdcadd0d7e3))
+* **security:** redact declared env secrets from pipeline and call:bin error messages and stderr in Bun and Rust ([#352](https://github.com/fnetai/cli/issues/352)) ([#408](https://github.com/fnetai/cli/issues/408)) ([56fb863](https://github.com/fnetai/cli/commit/56fb863373c8766685036cc27ee7af4b9d86ab82))
+
+
+### Documentation
+
+* **changelog:** note the Python runtime removal under 1.68.0 ([#396](https://github.com/fnetai/cli/issues/396)) ([767cf54](https://github.com/fnetai/cli/commit/767cf54451be34c839d2a0d9d82bfc16ea5c0a2a))
+
+
+### Code Refactoring
+
+* **builder,templates:** move MCP/HTTP path defaults and play constants to builder views ([#386](https://github.com/fnetai/cli/issues/386)) ([#395](https://github.com/fnetai/cli/issues/395)) ([fcf6fc5](https://github.com/fnetai/cli/commit/fcf6fc5f5d92d7aa7a92eeddc5e865779254b8ef))
+* **builder,templates:** render Bun CLI through createPartialEnv and unify a2a execute partials ([#397](https://github.com/fnetai/cli/issues/397)) ([#403](https://github.com/fnetai/cli/issues/403)) ([516d696](https://github.com/fnetai/cli/commit/516d696775337da0b8905d0763972d384250b562))
+* **templates,builder:** split modes/a2a/index.njk, add backEnabled flag, dedup constructor-init, unify BunFlowBuilder env ([#389](https://github.com/fnetai/cli/issues/389)) ([#394](https://github.com/fnetai/cli/issues/394)) ([b1f4950](https://github.com/fnetai/cli/commit/b1f49504088857ed628f1ef060658b205fd2650f))
+
 ## [1.68.0](https://github.com/fnetai/cli/compare/v1.67.0...v1.68.0) (2026-12-19)
 
 
