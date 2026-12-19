@@ -140,7 +140,7 @@
 
     "@flownet/lib-parse-npm-path": ["@flownet/lib-parse-npm-path@0.1.8", "", {}, "sha512-AHbJwFgVINIjQg6DyOHZCWswTnuk3esGqYPOvkul7Ep0xm/trui5Cs6YcRjufzUSVyj92E/kZYCmti5i6xatoQ=="],
 
-    "@fnet/args": ["@fnet/args@0.1.27", "", { "dependencies": { "@fnet/args": "^0.1", "ajv": "^8.17", "merge": "^2.1", "minimist": "^1.2" } }, "sha512-zFWodMyY3LONgq1cYAJecnU/fQSCdngR70f+LDVkbGQmYOkiNgz+/YfcQps72sD0YlMBNjR4Mzaqy1ef5ieh8A=="],
+    "@fnet/args": ["@fnet/args@0.1.36", "", { "dependencies": { "ajv": "^8.20", "merge": "^2.1", "yargs-parser": "^22.0" } }, "sha512-0gOwtVwxqo55w9Kpj7OHXE6v8KzG9A38b5jbZyxWgbpXqkjIuHSxQTTkD2MTGEPzGxTm3w3hPgKOPlwuoyLVrQ=="],
 
     "@fnet/atom-registry": ["@fnet/atom-registry@0.1.3", "", { "dependencies": { "@fnet/args": "^0.1", "@modelcontextprotocol/server": "^2.4", "dot-prop": "^10" }, "bin": { "atom-registry": "dist/cli/esm/index.js" } }, "sha512-b7JxZsTtjrs7AQk5dUherXcoCi2P8TVzTU76Sdhn9w56qNnQiwhzwaFui0NIrmv5SQaKRgNuLf50UUUaZQ8gVg=="],
 
@@ -647,8 +647,6 @@
     "@aws-crypto/util/@smithy/util-utf8": ["@smithy/util-utf8@2.3.0", "", { "dependencies": { "@smithy/util-buffer-from": "^2.2.0", "tslib": "^2.6.2" } }, "sha512-R8Rdn8Hy72KKcebgLiv8jQcQkXoLMOGGv5uI1/k0l+snqkOzQ1R0ChUBCxWMlBsFMekWjq0wRudIweFs7sKT5A=="],
 
     "@aws-sdk/core/fast-xml-parser": ["fast-xml-parser@4.4.1", "", { "dependencies": { "strnum": "^1.0.5" }, "bin": { "fxparser": "src/cli/cli.js" } }, "sha512-xkjOecfnKGkSsOwtZ5Pz7Us/T6mrbPQrq0nh+aCO5V9nk5NLWmasAHumTKjiPJPWANe+kAZ84Jc8ooJkzZ88Sw=="],
-
-    "@fnet/args/ajv": ["ajv@8.17.1", "", { "dependencies": { "fast-deep-equal": "^3.1.3", "fast-uri": "^3.0.1", "json-schema-traverse": "^1.0.0", "require-from-string": "^2.0.2" } }, "sha512-B/gBuNg5SiMTrPkC+A2+cW0RszwxYmn6VYxB/inlBStS5nx6xHIt/ehKRhIMhqusl7a8LjQoZnjCs5vhwxOQ1g=="],
 
     "@fnet/npm-list-versions/semver": ["semver@7.7.1", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-hlq8tAfn0m/61p4BVRcPzIGr6LKiMwo4VM6dGi6pt4qcRkmNzTcWq6eCEjEh+qXjkMDvPlOFFSGwQjoEa6gyMA=="],
 

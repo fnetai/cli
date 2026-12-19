@@ -182,7 +182,7 @@ When `features.runtime.validate_input: true` is set (written automatically by `f
 
 Known CLI differences vs Bun:
 - Passing a single value for an `array`-typed flag (`--tags x`) wraps it as `["x"]` in Rust (matching repeated `--tags x --tags y`), whereas Bun's `@fnet/args` leaves a single `--tags x` as `"x"`.
-- Validation errors are always printed to stderr in Rust. Common keywords match Ajv's `params` and message wording; rarer keyword details differ slightly (`type` array order, inline `const`/`enum` params, `uniqueItems` `i`/`j` indices, `anyOf`/`if`/`contains` sub-errors, `oneOf` `passingSchemas`, `dependentRequired`, `propertyNames`).
+- Validation errors are printed to stderr in both Rust and Bun (since #265; no ANSI escapes when piped). Common keywords match Ajv's `params` and message wording; rarer keyword details differ slightly (`type` array order, inline `const`/`enum` params, `uniqueItems` `i`/`j` indices, `anyOf`/`if`/`contains` sub-errors, `oneOf` `passingSchemas`, `dependentRequired`, `propertyNames`).
 
 ### Pipeline mode (`--cli-mode pipeline`)
 
