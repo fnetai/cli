@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import fnetRender from '@fnet/render-templates-dir';
+import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 
 /*
  * PLAY: a flow with forms is checked by playing it. A play list says what a person does
@@ -56,12 +56,11 @@ export default async function createPlay({ atom, setProgress, context, playLists
   const outDir = path.resolve(context.projectDir, 'play');
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
-  await fnetRender({
-    pattern: ["index.js.njk"],
-    dir: path.resolve(context.templateDir, 'play'),
-    outDir,
-    context: { atom }
-  });
+  const playTemplateDir = path.resolve(context.templateDir, 'play');
+  const env = createPartialEnv(playTemplateDir);
+  const templatePath = path.resolve(playTemplateDir, 'index.js.njk');
+  const rendered = await renderPartialFile(templatePath, env, { atom }, 'play/index.js.njk');
+  fs.writeFileSync(path.resolve(outDir, 'index.js'), rendered, 'utf8');
 
   fs.writeFileSync(path.resolve(outDir, 'lists.json'), JSON.stringify(playLists, null, 2));
 }
