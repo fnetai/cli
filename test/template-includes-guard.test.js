@@ -113,6 +113,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/rust/src/bin/cli/modes/websocket/run.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/websocket/stream.rs.njk',
   'template/fnode/rust/src/lib/errors.rs.njk',
+  'template/fnode/rust/src/lib/js-json.rs.njk',
   'template/fnode/rust/src/lib/secrets/context.rs.njk',
   'template/fnode/rust/src/lib/secrets/yaml-lookup.rs.njk',
   'template/fnode/rust/src/lib/secrets/yaml-model.rs.njk',

@@ -5,6 +5,7 @@ pub mod core;
 
 pub use core::default;
 {%- include "./lib/errors.rs.njk" %}
+{%- include "./lib/js-json.rs.njk" %}
 {%- if rust.outputSchemaLiteral %}
 {%- include "./lib/output-schema.rs.njk" %}
 {%- endif %}

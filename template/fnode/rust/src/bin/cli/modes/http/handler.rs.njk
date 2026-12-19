@@ -55,7 +55,7 @@ async fn handle_http_request(
     };
 
     match invoke_server_core(parsed).await {
-        Ok(result) => match serde_json::to_string(&result) {
+        Ok(result) => match js_json::to_string(&result) {
             Ok(json_body) => Ok(cors_response(
                 hyper::StatusCode::OK,
                 "Content-Type",

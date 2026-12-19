@@ -197,7 +197,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
 
             match core_result {
                 Ok(val) => {
-                    let serialized = serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
+                    let serialized = js_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
                     if let Some(ref output_validator) = entry.output_validator {
                         if !val.is_object() {
                             let res = rmcp::model::CallToolResult::error(vec![
@@ -208,6 +208,8 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                             ]);
                             return Ok(rmcp::model::CallToolResponse::from(res));
                         }
+                        let mut val = val;
+                        js_json::normalize_value(&mut val);
                         let out_errors: Vec<String> = output_validator
                             .iter_errors(&val)
                             .map(|e| format_mcp_validation_error(&e))

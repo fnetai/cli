@@ -115,7 +115,7 @@ async fn handle_webhook_request(
     };
 
     match invoke_server_core(parsed).await {
-        Ok(result) => match serde_json::to_string(&result) {
+        Ok(result) => match js_json::to_string(&result) {
             Ok(json_body) => Ok(cors_response(
                 hyper::StatusCode::OK,
                 allow_headers,

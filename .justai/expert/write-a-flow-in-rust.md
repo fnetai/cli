@@ -157,7 +157,6 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **MCP `resources/list` when `resources: false`** | `rmcp` `-32601` method-not-found message | MCP SDK `-32601` method-not-found message |
 | **Panics vs runtime type errors** | Caught as `FlowStepError` (`name: "Panic"`) at any recursion depth | JS runtime faults throw `TypeError` |
 | **Integers above `2^53` (`#276`)** | Exact 64-bit integer (`i64`/`u64`, e.g. `12345678901234567`) | IEEE-754 float64 rounds above `Number.MAX_SAFE_INTEGER` |
-| **Floats (`1.0`, `-0`)** | `1.0` formats as `1.0`; `-0` formats as `-0.0` | `1.0` formats as `1`; `-0` formats as `0` (`--stdout-format json`) or `-0` (default output) |
 | **Lone surrogates in `--json`** | Refused with exit 1 | Accepted |
 | **No return value in server & pipeline modes** | `http`, `webhook`, and `websocket` send `null`; `pipeline` prints `null` | `http`, `webhook`, and `websocket` send an empty body; `pipeline` prints `undefined` |
 | **`print:` output** | Compact JSON or raw string to `stderr` (keeps `stdout` clean) | Writes to `stdout` |

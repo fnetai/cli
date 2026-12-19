@@ -41,7 +41,7 @@ async fn run_call_mode() {
     }
 {% endif %}    // Poll on the main thread (same stack size as default mode) with catch_unwind containment.
     match CatchUnwindFuture({{ rust.libIdent }}::call_checked(parsed)).await {
-        Ok(Ok(val)) => match serde_json::to_string(&val) {
+        Ok(Ok(val)) => match js_json::to_string(&val) {
             Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
             Err(e) => {
                 write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);
@@ -93,7 +93,7 @@ async fn run_call_mode() {
 {% endif %}    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         {{ rust.libIdent }}::call_checked(parsed).map_err(extract_call_error_tuple)
     })) {
-        Ok(Ok(val)) => match serde_json::to_string(&val) {
+        Ok(Ok(val)) => match js_json::to_string(&val) {
             Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
             Err(e) => {
                 write_call_error(&mut proto_out, &format!("Failed to serialize output: {e}"), None, None, None);

@@ -13,7 +13,7 @@ fn write_stdout_line(s: &str) {
 
 fn write_output(value: &Value, format: &str) {
     if format == "json" {
-        match serde_json::{% if rust.isFlow %}to_string_pretty{% else %}to_string{% endif %}(value) {
+        match js_json::{% if rust.isFlow %}to_string_pretty{% else %}to_string{% endif %}(value) {
             Ok(s) => write_stdout_line(&s),
             Err(e) => {
                 eprintln!("Error: {e}");
@@ -26,7 +26,7 @@ fn write_output(value: &Value, format: &str) {
     match value {
         Value::Null => {}
         Value::String(s) => write_stdout_line(s),
-        other => match serde_json::to_string_pretty(other) {
+        other => match js_json::to_string_pretty(other) {
             Ok(s) => write_stdout_line(&s),
             Err(e) => {
                 eprintln!("Error: {e}");

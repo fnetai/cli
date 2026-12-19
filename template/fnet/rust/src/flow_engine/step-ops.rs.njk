@@ -34,7 +34,7 @@ pub fn value_to_key_opt(val: Option<&Value>) -> String {
         None => "undefined".to_string(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) => "null".to_string(),
-        Some(other) => other.to_string(),
+        Some(other) => crate::js_json::to_string(other).unwrap_or_else(|_| other.to_string()),
     }
 }
 
@@ -67,7 +67,7 @@ pub fn value_to_flow_error_opt(val: Option<Value>) -> FlowStepError {
             .get("message")
             .and_then(|mv| match mv {
                 Value::String(s) if !s.is_empty() => Some(s.clone()),
-                Value::Number(n) => Some(n.to_string()),
+                Value::Number(n) => Some(crate::js_json::to_string(n).unwrap_or_else(|_| n.to_string())),
                 Value::Bool(true) => Some("true".to_string()),
                 _ => None,
             })
@@ -101,7 +101,7 @@ pub fn value_to_flow_error_opt(val: Option<Value>) -> FlowStepError {
         Value::String(s) => FlowStepError::new(s),
         Value::Bool(false) => FlowStepError::new("Unknown error"),
         Value::Number(ref n) if n.as_f64() == Some(0.0) => FlowStepError::new("Unknown error"),
-        other => FlowStepError::new(other.to_string()),
+        other => FlowStepError::new(crate::js_json::to_string(&other).unwrap_or_else(|_| other.to_string())),
     }
 }
 
@@ -168,7 +168,7 @@ pub fn print_value_opt(val: Option<&Value>) {
     match val {
         None => eprintln!("undefined"),
         Some(Value::String(s)) => eprintln!("{s}"),
-        Some(other) => eprintln!("{other}"),
+        Some(other) => eprintln!("{}", crate::js_json::to_string(other).unwrap_or_else(|_| other.to_string())),
     }
 }
 

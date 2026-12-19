@@ -130,7 +130,7 @@ fn validate_and_merge_env(
         }
         let s = match v {
             Value::String(s) => s.clone(),
-            Value::Number(n) => n.to_string(),
+            Value::Number(n) => crate::js_json::to_string(n).unwrap_or_else(|_| n.to_string()),
             Value::Bool(b) => b.to_string(),
             _ => {
                 return Err(crate::core::flow_engine::FlowStepError::new(format!(
@@ -157,7 +157,7 @@ fn js_value_to_string(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Null => "null".to_string(),
         Value::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
-        Value::Number(n) => n.to_string(),
+        Value::Number(n) => crate::js_json::to_string(n).unwrap_or_else(|_| n.to_string()),
         Value::Array(arr) => arr
             .iter()
             .map(|item| match item {

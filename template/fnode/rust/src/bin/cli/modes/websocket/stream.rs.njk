@@ -6,7 +6,7 @@ async fn process_ws_text(msg: &str) -> String {
         Err(_) => serde_json::json!({ "data": msg }),
     };
     match invoke_server_core(parsed).await {
-        Ok(result) => match serde_json::to_string(&result) {
+        Ok(result) => match js_json::to_string(&result) {
             Ok(json_body) => json_body,
             Err(e) => serde_json::json!({
                 "error": e.to_string(),
