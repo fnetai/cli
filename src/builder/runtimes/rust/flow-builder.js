@@ -490,7 +490,7 @@ class RustFlowBuilder {
       }
       await this.#renderFlowTemplate(path.join('src', 'flow_core.rs.njk'), path.join('src', 'flow_core.rs'));
 
-      const { modRs, flowFiles } = generateRustFlowsFromIR(this.#ir, {
+      const { modRs, flowFiles } = await generateRustFlowsFromIR(this.#ir, {
         printSteps: Boolean(this.#atom.doc.features?.print_steps),
         srcModules: this.#referencedSrcModules,
         pathCrates: this.#pathCrates,

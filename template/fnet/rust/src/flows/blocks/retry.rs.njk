@@ -1,0 +1,34 @@
+{# Included by `blocks/index.rs.njk` when `step.block == 'retry'`. #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
+    let __attempts = crate::core::flow_engine::value_to_u64_ms_opt(({{ step.retryBlock.attemptsExpr }}).as_ref(), 3).max(1);
+    let __base_delay = crate::core::flow_engine::value_to_u64_ms_opt(({{ step.retryBlock.delayExpr }}).as_ref(), 1000);
+{%- if step.retryBlock.maxDelayExpr %}
+    let __max_delay = Some(crate::core::flow_engine::value_to_u64_ms_opt(({{ step.retryBlock.maxDelayExpr }}).as_ref(), 0));
+{%- else %}
+    let __max_delay: Option<u64> = None;
+{%- endif %}
+{%- if step.retryBlock.childKeyLit %}
+    let mut __child_out = StepOutcome::End;
+    for __attempt in 1..=__attempts {
+        match dispatch({{ step.retryBlock.childKeyLit }}, flow, ctx, input.clone(), args.clone()).await {
+            Ok(__out) => { __child_out = __out; break; }
+            Err(__err) => {
+                if __err.is_run_stopped() { return Err(__err); }
+                if __attempt >= __attempts { return Err(crate::core::flow_engine::wrap_retry_error(__attempts, __err)); }
+{%- if step.retryBlock.onRetryExpr %}
+                let _ = {{ step.retryBlock.onRetryExpr }};
+{%- endif %}
+                let __wait_ms = crate::core::flow_engine::compute_retry_delay_ms(__attempt, __base_delay, __max_delay, {{ step.retryBlock.backoffLit }});
+                if __wait_ms > 0 { tokio::time::sleep(std::time::Duration::from_millis(__wait_ms)).await; }
+            }
+        }
+    }
+{%- endif %}
+{{- stepMacros.modifiers_after(step) }}
+{%- if not step.hasCommonReturn %}
+{%- if step.retryBlock.childKeyLit %}
+    Ok(__child_out)
+{%- else %}
+{{- stepMacros.next_outcome(step) }}
+{%- endif %}
+{%- endif %}

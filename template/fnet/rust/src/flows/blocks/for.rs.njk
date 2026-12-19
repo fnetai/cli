@@ -1,0 +1,37 @@
+{# Included by `blocks/index.rs.njk` when `step.block == 'for'` (iterates JSON array/string with push_for/pop_for scope). #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
+    let __in_val = {{ step.forBlock.inExpr }};
+    let __items = crate::core::flow_engine::value_to_iter_opt(__in_val)?;
+    for __item in __items {
+        flow.push_for({{ step.forBlock.asNameLit }}, __item);
+{%- if step.forBlock.hasChildren %}
+        let mut __cur: Option<String> = Some({{ step.forBlock.firstChildLit }}.to_string());
+        let mut __cur_input = input.clone();
+        let mut __loop_res: Result<Option<StepOutcome>, FlowStepError> = Ok(None);
+        while let Some(__k) = __cur {
+            let __step_in = std::mem::replace(&mut __cur_input, serde_json::Value::Null);
+            match dispatch(&__k, flow, ctx, __step_in, args.clone()).await {
+                Ok(StepOutcome::Return(__v)) => { __loop_res = Ok(Some(StepOutcome::Return(__v))); break; }
+                Ok(StepOutcome::End) => { break; }
+                Ok(StepOutcome::Block { target, ends, input: __next_in }) => {
+                    if matches!(target.as_str(), {{ step.forBlock.childLits | join(' | ') }}) {
+                        __cur = Some(target);
+                        __cur_input = __next_in.unwrap_or(serde_json::Value::Null);
+                    } else {
+                        __loop_res = Ok(Some(StepOutcome::Block { target, ends, input: __next_in }));
+                        break;
+                    }
+                }
+                Err(__e) => { __loop_res = Err(__e); break; }
+            }
+        }
+        flow.pop_for();
+        if let Some(__out) = __loop_res? { return Ok(__out); }
+{%- else %}
+        flow.pop_for();
+{%- endif %}
+    }
+{{- stepMacros.modifiers_after(step) }}
+{%- if not step.hasCommonReturn %}
+{{- stepMacros.next_outcome(step) }}
+{%- endif %}

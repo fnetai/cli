@@ -1,0 +1,12 @@
+{# Included by `blocks/call/index.rs.njk` when `step.callKind == 'bin'` (`call: bin:<name>`, #317 call/1 protocol). #}
+    let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::call_bin(crate::core::call_bin::CallBinOpts {
+        name: {{ step.callBin.nameLit }}.to_string(),
+        step: {{ step.callBin.stepLit }}.to_string(),
+        has_args: {{ step.callBin.hasArgs }},
+        args: {{ step.callBin.argsOpt }},
+        timeout: {{ step.callBin.timeoutOpt }},
+        max_bytes: {{ step.callBin.maxBytesOpt }},
+        env: {{ step.callBin.envOpt }},
+        cwd: {{ step.callBin.cwdOpt }},
+        cancel: Some(ctx.cancel.clone()),
+    }).await?);

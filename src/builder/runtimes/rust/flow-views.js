@@ -1,0 +1,668 @@
+/**
+ * Rust-only view-model builders for `template/fnet/rust/src/flows/` (#356 Step 8).
+ *
+ * Converts a validated `FlowProgramIR` into pure template data (pre-lowered Rust
+ * expressions from `lower-ir.js`, string literals, identifiers, and boolean/mode
+ * switches) so the `.rs.njk` templates own all Rust syntax, wrappers, and local
+ * variable bindings — never IR traversal or `{% set %}` logic.
+ */
+import { isExprIR } from '../../flow-frontend/expr-ir.js';
+import { emitRustExpr, emitRustKeyExpr, substituteRustMarkers } from './lower-ir.js';
+import { toRustStringLiteral } from './api/init-features.js';
+import { toRustIdent, inspectRustFn, parseSrcModuleRef, parseCrateCallRef } from './flow-codegen.js';
+
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
+
+const SIMPLE_BLOCK_KINDS = new Set(['assign', 'return', 'output', 'modules', 'next']);
+
+export function buildParentMap(ir) {
+  const parentOf = new Map();
+  for (const [key, node] of Object.entries(ir.nodes || {})) {
+    for (const ck of node.children || []) {
+      parentOf.set(ck, key);
+    }
+  }
+  return parentOf;
+}
+
+function collectFlowNodes(ir, flowKey) {
+  const all = [];
+  const visit = (key) => {
+    const node = ir.nodes[key];
+    if (!node) return;
+    all.push(node);
+    for (const childKey of node.children || []) {
+      visit(childKey);
+    }
+  };
+  const flowNode = ir.nodes[flowKey];
+  for (const childKey of flowNode.children || []) {
+    visit(childKey);
+  }
+  return all;
+}
+
+/**
+ * Resolve `m::<name>` following Bun's exact scoping rules (#349 H7 & Low):
+ * 1. Walk `currentStepNode` -> ancestors up to flow root: each ancestor's `module: true`
+ *    direct children are in scope (innermost shadows outer, matching `caller?.module` chain).
+ * 2. Behind those, flow-level exported modules (`export: true` -> `node.name`,
+ *    `export: "alias"` -> `"alias"`).
+ * 3. Non-exported modules in sibling steps are NOT reachable.
+ */
+function buildModuleResolver(ir, flowNodes, currentStepNode, parentOf) {
+  const flowExports = new Map();
+  for (const n of flowNodes) {
+    if (!n.module) continue;
+    const fnIdent = `mod_${toRustIdent(n.codeKey.toLowerCase(), 'm_')}`;
+    const exp = n.common?.export;
+    if (exp === true) {
+      flowExports.set(n.name, fnIdent);
+    } else if (typeof exp === 'string' && exp) {
+      flowExports.set(exp, fnIdent);
+    }
+  }
+
+  const chainMaps = [];
+  let cur = currentStepNode;
+  while (cur) {
+    const scope = new Map();
+    for (const ck of cur.children || []) {
+      const child = ir.nodes[ck];
+      if (child?.module) {
+        scope.set(child.name, `mod_${toRustIdent(child.codeKey.toLowerCase(), 'm_')}`);
+      }
+    }
+    if (scope.size > 0) chainMaps.push(scope);
+    const pKey = parentOf.get(cur.indexKey);
+    cur = pKey ? ir.nodes[pKey] : null;
+  }
+
+  return (modName) => {
+    for (const scope of chainMaps) {
+      if (scope.has(modName)) return scope.get(modName);
+    }
+    if (flowExports.has(modName)) return flowExports.get(modName);
+    return null;
+  };
+}
+
+function buildAssignEntries(entries, opts, helpers) {
+  const out = [];
+  if (!Array.isArray(entries)) return out;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const keyExpr = helpers.keyExpr(entry.key, opts);
+    const isResult = entry.value === 'result';
+    const valExpr = isResult ? null : helpers.expr(entry.value, opts);
+    out.push({ keyExpr, isResult, valExpr });
+  }
+  return out;
+}
+
+function buildAfterView(node, opts, helpers, { hasResult = false, emitReturn = true } = {}) {
+  const common = node.common || {};
+  const resultTargets = [];
+  if (hasResult && Array.isArray(common.result) && common.result.length > 0) {
+    for (const entry of common.result) {
+      resultTargets.push(helpers.keyExpr(entry.key, opts));
+    }
+  }
+  const assigns =
+    Array.isArray(common.assign) && common.assign.length > 0
+      ? buildAssignEntries(common.assign, opts, helpers)
+      : [];
+  const printExpr = hasOwn(common, 'print') ? helpers.expr(common.print, opts) : null;
+  const assertExpr = hasOwn(common, 'assert') ? helpers.expr(common.assert, opts) : null;
+  const returnExpr = emitReturn && hasOwn(common, 'return') ? helpers.expr(common.return, opts) : null;
+
+  return {
+    resultTargets,
+    assigns,
+    printExpr,
+    assertExpr,
+    returnExpr,
+  };
+}
+
+function buildNextBlockView(node, opts, helpers) {
+  if (!node.next || node.endsWithChildren) return null;
+  const common = node.common || {};
+  return {
+    targetLit: toRustStringLiteral(node.next),
+    endsLits: (node.ends || []).map((k) => toRustStringLiteral(k)),
+    outputExpr: hasOwn(common, 'output') ? helpers.expr(common.output, opts) : 'None',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Per-block view builders (mirroring `template/fnet/rust/src/flows/blocks/`)
+// ---------------------------------------------------------------------------
+
+function buildSimpleView(ctx) {
+  ctx.populateTail();
+}
+
+function buildRaiseView(ctx) {
+  ctx.view.raiseValueExpr = ctx.helpers.expr(ctx.node.payload?.value, ctx.opts);
+  ctx.populateTail({ emitReturn: false, emitNext: false });
+}
+
+function buildStepsView(ctx) {
+  const { node, common, ownChildren, hasCommonReturn, opts, helpers, view } = ctx;
+  const hasEndMods = Boolean(node.hasEndModifiers);
+  const hasOutput = hasOwn(common, 'output');
+  // Base lowering order: modifiers_after first, then end-block output expression.
+  ctx.populateTail({ emitNext: false });
+  view.stepsBlock = {
+    hasEndMods,
+    hasChildren: ownChildren.length > 0,
+    firstChildLit: ownChildren.length > 0 ? toRustStringLiteral(ownChildren[0]) : null,
+    childLits: ownChildren.map((k) => toRustStringLiteral(k)),
+    endOutputExpr: !hasCommonReturn && hasEndMods && hasOutput ? helpers.expr(common.output, opts) : null,
+  };
+}
+
+function buildSwitchView(ctx) {
+  const { ir, node, common, ownChildren, hasCommonReturn, opts, helpers, view } = ctx;
+  const hasEndMods = Boolean(node.hasEndModifiers);
+  const hasIrReturn = Boolean(node.hasReturn);
+  const hasOutput = hasOwn(common, 'output');
+  // Base lowering order: branch conditions -> modifiers_after -> end-block output -> next_outcome.
+  const branches = ownChildren.map((ck) => {
+    const br = ir.nodes[ck];
+    const hasCond = hasOwn(br, 'branchCondition');
+    return {
+      keyLit: toRustStringLiteral(br.indexKey),
+      hasCond,
+      condExpr: hasCond ? helpers.expr(br.branchCondition, opts) : null,
+    };
+  });
+  view.after = buildAfterView(node, opts, helpers);
+  const endOutputExpr = !hasCommonReturn && hasEndMods && hasOutput ? helpers.expr(common.output, opts) : null;
+  if (!hasCommonReturn) {
+    view.nextBlock = buildNextBlockView(node, opts, helpers);
+  }
+  view.switchBlock = {
+    branches,
+    hasEndMods,
+    hasIrReturn,
+    trackEnded: hasEndMods && !hasIrReturn,
+    endOutputExpr,
+  };
+}
+
+function buildForView(ctx) {
+  const { node, ownChildren, opts, helpers, view } = ctx;
+  const asName = node.payload?.as || 'item';
+  view.forBlock = {
+    inExpr: helpers.expr(node.payload?.in, opts),
+    asNameLit: toRustStringLiteral(asName),
+    hasChildren: ownChildren.length > 0,
+    firstChildLit: ownChildren.length > 0 ? toRustStringLiteral(ownChildren[0]) : null,
+    childLits: ownChildren.map((k) => toRustStringLiteral(k)),
+  };
+  ctx.populateTail();
+}
+
+function buildTryExceptView(ctx) {
+  const { node, common, hasCommonReturn, opts, helpers, view } = ctx;
+  const hasEndMods = Boolean(node.hasEndModifiers);
+  const hasIrReturn = Boolean(node.hasReturn);
+  const hasOutput = hasOwn(common, 'output');
+  // Base lowering order: modifiers_after -> end-block output -> next_outcome.
+  view.after = buildAfterView(node, opts, helpers);
+  const endOutputExpr = !hasCommonReturn && hasEndMods && hasOutput ? helpers.expr(common.output, opts) : null;
+  if (!hasCommonReturn) {
+    view.nextBlock = buildNextBlockView(node, opts, helpers);
+  }
+  view.tryExceptBlock = {
+    tryKeyLit: node.payload?.tryNode ? toRustStringLiteral(node.payload.tryNode) : null,
+    exceptKeyLit: node.payload?.exceptNode ? toRustStringLiteral(node.payload.exceptNode) : null,
+    hasEndMods,
+    trackEnded: hasEndMods && !hasIrReturn,
+    endOutputExpr,
+  };
+}
+
+function buildRetryView(ctx) {
+  const { node, ownChildren, opts, helpers, view } = ctx;
+  const p = node.payload || {};
+  const childKey = ownChildren[0];
+  // Base lowering order: attempts -> delay -> maxDelay -> onRetry -> modifiers_after -> next_outcome.
+  const attemptsExpr = helpers.expr(p.attempts ?? 3, opts);
+  const delayExpr = helpers.expr(p.delay ?? 1000, opts);
+  const maxDelayExpr = p.maxDelay !== undefined && p.maxDelay !== null ? helpers.expr(p.maxDelay, opts) : null;
+  const onRetryExpr = childKey && p.onRetry !== undefined ? helpers.expr(p.onRetry, opts) : null;
+  view.retryBlock = {
+    attemptsExpr,
+    delayExpr,
+    maxDelayExpr,
+    backoffLit: toRustStringLiteral(p.backoff || 'exponential'),
+    childKeyLit: childKey ? toRustStringLiteral(childKey) : null,
+    onRetryExpr,
+  };
+  ctx.populateTail({ emitNext: !childKey });
+}
+
+function buildParallelView(ctx) {
+  const { node, ownChildren, view } = ctx;
+  const rawStrategy = String(node.payload?.strategy || 'all');
+  const strategy =
+    rawStrategy === 'race' || rawStrategy === 'any' || rawStrategy === 'allsettled'
+      ? rawStrategy
+      : 'all';
+  view.parallelBlock = {
+    strategy,
+    branches: ownChildren.map((ck, idx) => ({
+      idx,
+      keyLit: toRustStringLiteral(ck),
+    })),
+    count: ownChildren.length,
+  };
+  ctx.populateTail({ hasResult: true });
+}
+
+function buildPipelineView(ctx) {
+  const { node, opts, helpers, view } = ctx;
+  const p = node.payload || {};
+  if (p.dynamicError) {
+    view.pipelineBlock = {
+      dynamicErrorLit: toRustStringLiteral(p.dynamicError),
+    };
+    return;
+  }
+  const hasArgs = Boolean(p.hasArgs);
+  const hasInput = Boolean(p.hasInput);
+  view.pipelineBlock = {
+    dynamicErrorLit: null,
+    binaryLit: toRustStringLiteral(p.binaryName || ''),
+    stepLit: toRustStringLiteral(p.stepLabel || node.name || node.indexKey),
+    formatLit: toRustStringLiteral(p.format || 'json'),
+    stderrForward: p.stderr === 'forward',
+    hasArgs,
+    argsOpt: hasArgs ? helpers.expr(p.args, opts) : 'None',
+    hasInput,
+    inputOpt: hasInput ? helpers.expr(p.input, opts) : 'None',
+    timeoutOpt: p.timeout !== undefined ? helpers.expr(p.timeout, opts) : 'None',
+    isolateOpt: p.isolate !== undefined ? helpers.expr(p.isolate, opts) : 'None',
+    envOpt: p.env !== undefined ? helpers.expr(p.env, opts) : 'None',
+    cwdOpt: p.cwd !== undefined ? helpers.expr(p.cwd, opts) : 'None',
+  };
+  ctx.populateTail({ hasResult: true });
+}
+
+// ---------------------------------------------------------------------------
+// `call:` sub-kind view builders (mirroring `blocks/call/*.rs.njk`)
+// ---------------------------------------------------------------------------
+
+function buildCallBinView(p, ctx) {
+  const { node, opts, helpers } = ctx;
+  const hasArgs = Boolean(p.hasArgs);
+  return {
+    nameLit: toRustStringLiteral(p.binName || ''),
+    stepLit: toRustStringLiteral(p.stepLabel || node.name || node.indexKey),
+    hasArgs,
+    argsOpt: hasArgs ? helpers.expr(p.args, opts) : 'None',
+    timeoutOpt: p.timeout !== undefined ? helpers.expr(p.timeout, opts) : 'None',
+    maxBytesOpt: p.maxBytes !== undefined ? helpers.expr(p.maxBytes, opts) : 'None',
+    envOpt: p.env !== undefined ? helpers.expr(p.env, opts) : 'None',
+    cwdOpt: p.cwd !== undefined ? helpers.expr(p.cwd, opts) : 'None',
+  };
+}
+
+function buildCallShellView(p, ctx) {
+  const { node, opts, helpers } = ctx;
+  return {
+    argsExpr: p.args !== undefined ? helpers.expr(p.args, opts) : null,
+    stepLit: toRustStringLiteral(node.name || node.indexKey),
+  };
+}
+
+function buildCallSubworkflowView(p, ctx) {
+  const { node, flowNameToMod, opts, helpers } = ctx;
+  const targetFlowName = p.lib?.name || p.call;
+  const targetMod = flowNameToMod.get(targetFlowName);
+  if (!targetMod) {
+    throw new Error(`Step ${node.indexKey} calls unknown subworkflow '${targetFlowName}'.`);
+  }
+  const argEntries =
+    p.args && isExprIR(p.args) && p.args.$expr === 'object'
+      ? p.args.entries
+      : p.args && typeof p.args === 'object' && !Array.isArray(p.args) && !isExprIR(p.args)
+        ? Object.entries(p.args)
+        : null;
+  if (argEntries !== null) {
+    return {
+      targetMod,
+      useExplicitUndef: true,
+      entries: argEntries.map(([k, v]) => ({
+        keyLit: toRustStringLiteral(String(k)),
+        valExpr: helpers.expr(v, opts),
+      })),
+      argsExpr: null,
+    };
+  }
+  return {
+    targetMod,
+    useExplicitUndef: false,
+    entries: [],
+    argsExpr: p.args !== undefined ? helpers.expr(p.args, opts) : null,
+  };
+}
+
+function buildCallFunctionView(p, ctx) {
+  const { node, resolveModule, opts, helpers } = ctx;
+  const collectArgExprs = () => {
+    if (Array.isArray(p.args)) return p.args.map((a) => helpers.expr(a, opts));
+    if (p.args !== undefined) return [helpers.expr(p.args, opts)];
+    return [];
+  };
+
+  if (p.call?.$expr === 'm') {
+    const modName = String(p.call.path || '').trim();
+    const fnIdent = resolveModule(modName);
+    if (!fnIdent) {
+      throw new Error(
+        `Step ${node.indexKey} calls 'use:m::${modName}', which is not in scope (either undefined or not marked with 'export:').`
+      );
+    }
+    return {
+      isModule: true,
+      fnIdent,
+      fnIsRaw: false,
+      fnExpr: null,
+      argExprs: collectArgExprs(),
+    };
+  }
+
+  helpers.markWrapValue();
+  const fnIsRaw = p.call?.$expr === 'e';
+  const fnExpr = fnIsRaw ? helpers.subst(p.call.source, opts) : helpers.expr(p.call, opts);
+  return {
+    isModule: false,
+    fnIdent: null,
+    fnIsRaw,
+    fnExpr,
+    argExprs: collectArgExprs(),
+  };
+}
+
+function buildAtomCallView(p, ctx) {
+  const { node, codegenCtx, opts, helpers } = ctx;
+  const libName = String(p.lib?.name || p.from || p.import || p.call || '');
+  const protocol = p.lib?.protocol || '';
+  const isCrate = protocol === 'crate:' || libName.startsWith('crate:');
+
+  let rustPath;
+  let sig = null;
+  if (isCrate) {
+    const ref = parseCrateCallRef(p);
+    rustPath = ref.rustPath;
+    const crateInfo = codegenCtx.pathCrates?.get(ref.crateName) || codegenCtx.pathCrates?.get(ref.crateIdent);
+    if (crateInfo?.source && ref.memberName) {
+      sig = inspectRustFn(crateInfo.source, ref.memberName);
+    }
+  } else {
+    const { moduleName, memberName } = parseSrcModuleRef(p);
+    const modInfo = codegenCtx.srcModules?.get(moduleName);
+    if (!modInfo) {
+      throw new Error(`Step ${node.indexKey} references missing Rust src module '${moduleName}'.`);
+    }
+    rustPath = `${modInfo.rustModPath}::${memberName}`;
+    sig = inspectRustFn(modInfo.source, memberName);
+  }
+
+  const args = p.args;
+  const stepKey = node.indexKey;
+  const secretsEnabled = Boolean(codegenCtx.secretsEnabled);
+
+  if (!sig) {
+    helpers.markWrapValue();
+    let fallbackArgs = [];
+    if (Array.isArray(args)) {
+      fallbackArgs = args.map((a) => helpers.expr(a, opts));
+    } else if (args !== undefined) {
+      fallbackArgs = [helpers.expr(args, opts)];
+    }
+    return {
+      hasSig: false,
+      rustPath,
+      fallbackArgs,
+    };
+  }
+
+  const dataParams = sig.params.filter((param) => !param.isContext);
+  const hasCtxParam = sig.params.some((param) => param.isContext);
+  let unpackMode = 'direct';
+  let rawArgsExpr = null;
+  const params = [];
+
+  if (dataParams.length === 0) {
+    // Zero data parameters
+  } else if (dataParams.length === 1) {
+    const p0 = dataParams[0];
+    const errPrefix = `Invalid argument for step ${stepKey}`;
+    if (Array.isArray(args)) {
+      params.push({
+        idx: 0,
+        expr: args.length > 0 ? helpers.expr(args[0], opts) : null,
+        defaultKind: 'null',
+        nameLit: null,
+        isValue: p0.isValue,
+        errPrefix,
+      });
+    } else if (args !== undefined) {
+      unpackMode = 'single_scalar';
+      rawArgsExpr = helpers.expr(args, opts);
+      params.push({
+        idx: 0,
+        expr: null,
+        defaultKind: 'null',
+        nameLit: null,
+        isValue: p0.isValue,
+        errPrefix,
+      });
+    } else {
+      params.push({
+        idx: 0,
+        expr: null,
+        defaultKind: p0.isOption ? 'null' : 'object',
+        nameLit: null,
+        isValue: p0.isValue,
+        errPrefix,
+      });
+    }
+  } else if (Array.isArray(args)) {
+    dataParams.forEach((param, idx) => {
+      params.push({
+        idx,
+        expr: idx < args.length ? helpers.expr(args[idx], opts) : null,
+        defaultKind: 'null',
+        nameLit: null,
+        isValue: param.isValue,
+        errPrefix: `Invalid argument ${idx} for step ${stepKey}`,
+      });
+    });
+  } else {
+    unpackMode = 'multi_dynamic';
+    rawArgsExpr = args !== undefined ? helpers.expr(args, opts) : null;
+    dataParams.forEach((param, idx) => {
+      params.push({
+        idx,
+        expr: null,
+        defaultKind: 'null',
+        nameLit: toRustStringLiteral(param.name),
+        isValue: param.isValue,
+        errPrefix: `Invalid argument '${param.name}' for step ${stepKey}`,
+      });
+    });
+  }
+
+  if (hasCtxParam && !secretsEnabled) {
+    throw new Error(
+      `Step ${stepKey} calls '${rustPath}' which requires '&crate::Context', but 'secrets:' is not declared in fnet.yml.`
+    );
+  }
+
+  return {
+    hasSig: true,
+    rustPath,
+    unpackMode,
+    rawArgsExpr,
+    params,
+    hasCtxParam,
+    isAsync: Boolean(sig.isAsync),
+    returnsResult: Boolean(sig.returnsResult),
+    returnsUnit: Boolean(sig.returnsUnit),
+  };
+}
+
+function buildCallView(ctx) {
+  const { node, view } = ctx;
+  const p = node.payload || {};
+  if (p.callKind === 'bin') {
+    view.callKind = 'bin';
+    view.callBin = buildCallBinView(p, ctx);
+  } else if (p.shorthand === 'shell') {
+    view.callKind = 'shell';
+    view.callShell = buildCallShellView(p, ctx);
+  } else if (p.callKind === 'subworkflow') {
+    view.callKind = 'subworkflow';
+    view.callSubworkflow = buildCallSubworkflowView(p, ctx);
+  } else if (p.callKind === 'function') {
+    view.callKind = 'function';
+    view.callFunction = buildCallFunctionView(p, ctx);
+  } else if (p.callKind === 'atom') {
+    view.callKind = 'atom';
+    view.atom = buildAtomCallView(p, ctx);
+  } else {
+    throw new Error(`Unsupported callKind '${p.callKind}' at step ${node.indexKey}.`);
+  }
+  ctx.populateTail({ hasResult: true });
+}
+
+const BLOCK_BUILDERS = {
+  simple: buildSimpleView,
+  raise: buildRaiseView,
+  steps: buildStepsView,
+  switch: buildSwitchView,
+  for: buildForView,
+  tryexcept: buildTryExceptView,
+  retry: buildRetryView,
+  parallel: buildParallelView,
+  pipeline: buildPipelineView,
+  call: buildCallView,
+};
+
+function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) {
+  const { printSteps = false, parentOf } = codegenCtx;
+  const resolveModule = buildModuleResolver(ir, flowNodes, node, parentOf);
+  const opts = { resolveModule };
+  const common = node.common || {};
+  const ownChildren = (node.children || []).filter((ck) => !ir.nodes[ck]?.module);
+  const hasCommonReturn = hasOwn(common, 'return');
+  const block = SIMPLE_BLOCK_KINDS.has(node.kind) ? 'simple' : node.kind;
+
+  const view = {
+    kind: node.kind,
+    block,
+    indexKey: node.indexKey,
+    indexKeyLit: toRustStringLiteral(node.indexKey),
+    printStepLit: printSteps ? toRustStringLiteral(node.indexKey) : null,
+    sleepExpr: hasOwn(common, 'sleep') ? helpers.expr(common.sleep, opts) : null,
+    hasCommonReturn,
+    after: null,
+    nextBlock: null,
+  };
+
+  const populateTail = ({ hasResult = false, emitReturn = true, emitNext = true } = {}) => {
+    view.after = buildAfterView(node, opts, helpers, { hasResult, emitReturn });
+    if (emitNext && !hasCommonReturn) {
+      view.nextBlock = buildNextBlockView(node, opts, helpers);
+    }
+  };
+
+  const builder = Object.hasOwn(BLOCK_BUILDERS, block) ? BLOCK_BUILDERS[block] : null;
+  if (!builder) {
+    throw new Error(`Step ${node.indexKey} has unsupported kind '${node.kind}' in Rust flow runtime.`);
+  }
+
+  builder({
+    ir,
+    node,
+    common,
+    ownChildren,
+    hasCommonReturn,
+    flowNameToMod,
+    codegenCtx,
+    resolveModule,
+    opts,
+    helpers,
+    view,
+    populateTail,
+  });
+
+  return view;
+}
+
+export function buildModView(flowEntries, flowNameToMod) {
+  return {
+    flows: flowEntries.map(({ flowNode, modIdent }) => ({
+      modIdent,
+      nameLit: toRustStringLiteral(flowNode.name),
+    })),
+    mainMod: flowNameToMod.get('main') || flowEntries[0]?.modIdent || null,
+  };
+}
+
+export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
+  const flowNode = ir.nodes[flowKey];
+  const flowNodes = collectFlowNodes(ir, flowKey);
+  const stepNodes = flowNodes.filter((n) => !n.module);
+  const modNodes = flowNodes.filter((n) => n.module);
+
+  let usesWrapValue = false;
+  const trackExpr = (code) => {
+    if (code.includes('WrapValue(')) usesWrapValue = true;
+    return code;
+  };
+  const helpers = {
+    expr: (val, opts) => trackExpr(emitRustExpr(val, opts)),
+    keyExpr: (val, opts) => trackExpr(emitRustKeyExpr(val, opts)),
+    subst: (src, opts) => trackExpr(substituteRustMarkers(src, opts)),
+    markWrapValue: () => {
+      usesWrapValue = true;
+    },
+  };
+
+  const modules = modNodes.map((m) => {
+    const fnIdent = `mod_${toRustIdent(m.codeKey.toLowerCase(), 'm_')}`;
+    return {
+      ...buildStepView(ir, flowNodes, m, flowNameToMod, codegenCtx, helpers),
+      fnIdent,
+      bodyFnIdent: `${fnIdent}_body`,
+    };
+  });
+
+  const steps = stepNodes.map((s) => ({
+    ...buildStepView(ir, flowNodes, s, flowNameToMod, codegenCtx, helpers),
+    fnIdent: `step_${toRustIdent(s.codeKey.toLowerCase(), 's_')}`,
+  }));
+
+  const params = (flowNode.params || []).map((param) => ({
+    keyLit: toRustStringLiteral(param.key),
+    hasDefault: Boolean(param.hasDefault),
+    defaultExpr: param.hasDefault ? helpers.expr(param.default) : null,
+  }));
+
+  return {
+    indexKey: flowNode.indexKey,
+    codeKey: flowNode.codeKey,
+    usesWrapValue,
+    modules,
+    steps,
+    params,
+    entryStepLit: flowNode.entryStep ? toRustStringLiteral(flowNode.entryStep) : null,
+  };
+}

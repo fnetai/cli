@@ -1,0 +1,25 @@
+{# Included by `flow.rs.njk` for every module helper body (`mod_*_body`) and step function (`step_*`). #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
+    let error = flow.current_error();
+{{- stepMacros.modifiers_before(step) }}
+{%- if step.block == 'simple' %}
+{%- include "./simple.rs.njk" %}
+{%- elif step.block == 'raise' %}
+{%- include "./raise.rs.njk" %}
+{%- elif step.block == 'steps' %}
+{%- include "./steps.rs.njk" %}
+{%- elif step.block == 'switch' %}
+{%- include "./switch.rs.njk" %}
+{%- elif step.block == 'for' %}
+{%- include "./for.rs.njk" %}
+{%- elif step.block == 'tryexcept' %}
+{%- include "./tryexcept.rs.njk" %}
+{%- elif step.block == 'retry' %}
+{%- include "./retry.rs.njk" %}
+{%- elif step.block == 'parallel' %}
+{%- include "./parallel.rs.njk" %}
+{%- elif step.block == 'pipeline' %}
+{%- include "./pipeline.rs.njk" %}
+{%- elif step.block == 'call' %}
+{%- include "./call/index.rs.njk" %}
+{%- endif %}

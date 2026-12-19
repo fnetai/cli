@@ -1,0 +1,22 @@
+{# Included by `blocks/index.rs.njk` when `step.block == 'pipeline'`. #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
+{%- if step.pipelineBlock.dynamicErrorLit %}
+    return Err(FlowStepError::new({{ step.pipelineBlock.dynamicErrorLit }}).with_name("PipelineError").with_code(serde_json::Value::String("INVALID_BINARY".to_string())));
+{%- else %}
+    let __step_result: Option<serde_json::Value> = Some(crate::core::call_bin::run_pipeline(crate::core::call_bin::PipelineOpts {
+        binary: {{ step.pipelineBlock.binaryLit }}.to_string(),
+        step: {{ step.pipelineBlock.stepLit }}.to_string(),
+        format: {{ step.pipelineBlock.formatLit }}.to_string(),
+        stderr_forward: {{ step.pipelineBlock.stderrForward }},
+        has_args: {{ step.pipelineBlock.hasArgs }},
+        args: {{ step.pipelineBlock.argsOpt }},
+        has_input: {{ step.pipelineBlock.hasInput }},
+        input: {{ step.pipelineBlock.inputOpt }},
+        timeout: {{ step.pipelineBlock.timeoutOpt }},
+        isolate: {{ step.pipelineBlock.isolateOpt }},
+        env: {{ step.pipelineBlock.envOpt }},
+        cwd: {{ step.pipelineBlock.cwdOpt }},
+        cancel: Some(ctx.cancel.clone()),
+    }).await?);
+{{- stepMacros.result_tail(step) }}
+{%- endif %}

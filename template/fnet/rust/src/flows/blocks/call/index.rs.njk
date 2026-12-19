@@ -1,0 +1,14 @@
+{# Included by `blocks/index.rs.njk` when `step.block == 'call'` (routes `step.callKind` and emits shared result tail). #}
+{%- import "../../macros/step.rs.njk" as stepMacros %}
+{%- if step.callKind == 'bin' %}
+{%- include "./bin.rs.njk" %}
+{%- elif step.callKind == 'shell' %}
+{%- include "./shell.rs.njk" %}
+{%- elif step.callKind == 'subworkflow' %}
+{%- include "./subworkflow.rs.njk" %}
+{%- elif step.callKind == 'function' %}
+{%- include "./function.rs.njk" %}
+{%- elif step.callKind == 'atom' %}
+{%- include "./atom.rs.njk" %}
+{%- endif %}
+{{- stepMacros.result_tail(step) }}
