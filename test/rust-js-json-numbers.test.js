@@ -380,9 +380,12 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(rustDefault.status).toBe(0);
       expect(rustDefault.stdout).toBe(expectedPretty + '\n');
 
+      const bunJson = spawnSync(process.execPath, [bunCli, '--stdout-format', 'json'], { encoding: 'utf8', timeout: 15_000 });
       const rustJson = spawnSync(rustBin, ['--stdout-format', 'json'], { encoding: 'utf8', timeout: 15_000 });
+      expect(bunJson.status).toBe(0);
       expect(rustJson.status).toBe(0);
-      expect(rustJson.stdout).toBe(expectedCompact + '\n');
+      expect(rustJson.stdout).toBe(bunJson.stdout);
+      expect(rustJson.stdout).toBe(expectedPretty + '\n');
 
       // Exact >2^53 integers stay exact in Rust (P3 intentional exception)
       const rustBig = spawnSync(rustBin, ['--json', '{"bigInt":true}', '--stdout-format', 'json'], {
@@ -390,7 +393,9 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         timeout: 15_000,
       });
       expect(rustBig.status).toBe(0);
-      expect(rustBig.stdout).toBe('{"i64_min":-9223372036854775808,"integral_f64":1,"neg_zero":0,"u64_exact":12345678901234567890}\n');
+      expect(rustBig.stdout).toBe(
+        '{\n  "i64_min": -9223372036854775808,\n  "integral_f64": 1,\n  "neg_zero": 0,\n  "u64_exact": 12345678901234567890\n}\n'
+      );
 
       // 2. Pipeline lines & full (raw bytes identical to Bun)
       const bunPipeLines = spawnSync(process.execPath, [bunCli, '--cli-mode', 'pipeline', '--pipeline-mode', 'lines', '--pipeline-format', 'json'], {

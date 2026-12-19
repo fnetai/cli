@@ -86,6 +86,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/bun/src/cli/v2/modes/pipeline/index.njk',
   'template/fnode/bun/src/cli/v2/modes/websocket/imports.njk',
   'template/fnode/rust/src/bin/cli/core/args/raw-opt.rs.njk',
+  'template/fnode/rust/src/bin/cli/core/output.rs.njk',
   'template/fnode/rust/src/bin/cli/core/server/response.rs.njk',
   'template/fnode/rust/src/bin/cli/core/server/stderr.rs.njk',
   'template/fnode/rust/src/bin/cli/core/validate/formats.rs.njk',
