@@ -674,7 +674,7 @@ pub fn two_typed(a: i64, b: i64) -> i64 { a + b }
     expect(evilRs).not.toMatch(/^fn evil\(/m);
   });
 
-  test('#383: Rust param codegen doubles backslashes in set_var path while keeping raw keyLit for params_map lookup and dots unchanged', async () => {
+  test('#383: Rust param codegen passes dot-prop keys unchanged to set_var and uses get_value_path for non-default path params', async () => {
     const ir = makeFlow(
       {
         '/main/done': {
@@ -687,22 +687,24 @@ pub fn two_typed(a: i64, b: i64) -> i64 { a + b }
       {
         entryStep: '/main/done',
         params: [
-          { key: 'a\\b', hasDefault: false },
-          { key: 'c\\d', hasDefault: true, default: 'ok' },
+          { key: 'plain', hasDefault: false },
+          { key: 'x\\.y', hasDefault: false },
+          { key: 'u\\\\v', hasDefault: false },
+          { key: 'a\\[0\\]', hasDefault: true, default: 'ok' },
           { key: 'a.b', hasDefault: false },
-          { key: 'nested.x\\y', hasDefault: true, default: 7 },
         ],
       }
     );
     const { flowFiles } = await generateRustFlowsFromIR(ir);
     const rs = flowFiles[0].content;
-    // params_map.get uses raw key; flow.set_var uses backslash-doubled path so dot-prop escapes keep literal '\'
-    expect(rs).toContain('flow.set_var("a\\\\\\\\b", params_map.and_then(|m| m.get("a\\\\b")).cloned());');
-    expect(rs).toContain('params_map.and_then(|m| m.get("c\\\\d")).cloned()');
-    expect(rs).toContain('flow.set_var("c\\\\\\\\d", __param_val);');
-    // Dotted param without backslash stays byte-identical (dot keeps nested semantics)
-    expect(rs).toContain('flow.set_var("a.b", params_map.and_then(|m| m.get("a.b")).cloned());');
-    // Dotted param with backslash keeps dot nested and escapes only the backslash
-    expect(rs).toContain('flow.set_var("nested.x\\\\\\\\y", __param_val);');
+    // Bare param stays byte-identical
+    expect(rs).toContain('flow.set_var("plain", params_map.and_then(|m| m.get("plain")).cloned());');
+    // Non-default path params read via get_value_path (matching Bun's this.getValue) and pass key unchanged to set_var
+    expect(rs).toContain('flow.set_var("x\\\\.y", crate::core::flow_engine::get_value_path(&input, "x\\\\.y"));');
+    expect(rs).toContain('flow.set_var("u\\\\\\\\v", crate::core::flow_engine::get_value_path(&input, "u\\\\\\\\v"));');
+    expect(rs).toContain('flow.set_var("a.b", crate::core::flow_engine::get_value_path(&input, "a.b"));');
+    // With-default param reads literal params_map.get (matching Bun's Reflect.has) and passes key unchanged to set_var
+    expect(rs).toContain('params_map.and_then(|m| m.get("a\\\\[0\\\\]")).cloned()');
+    expect(rs).toContain('flow.set_var("a\\\\[0\\\\]", __param_val);');
   });
 });

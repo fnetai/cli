@@ -121,9 +121,13 @@ async fn run_subflow_inner(input: Value, explicit_undef: Vec<String>, sub_ctx: F
     } else {
         {{ param.defaultExpr }}
     };
-    flow.set_var({{ param.varPathLit }}, __param_val);
+    flow.set_var({{ param.keyLit }}, __param_val);
 {%- else %}
-    flow.set_var({{ param.varPathLit }}, params_map.and_then(|m| m.get({{ param.keyLit }})).cloned());
+{%- if param.isPathKey %}
+    flow.set_var({{ param.keyLit }}, crate::core::flow_engine::get_value_path(&input, {{ param.keyLit }}));
+{%- else %}
+    flow.set_var({{ param.keyLit }}, params_map.and_then(|m| m.get({{ param.keyLit }})).cloned());
+{%- endif %}
 {%- endif %}
 {%- endfor %}
 {%- if flow.params.length > 0 %}

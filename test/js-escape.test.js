@@ -546,108 +546,91 @@ describe('src/builder/common/js-escape.js (#377)', () => {
     }
   }, 30_000);
 
-  test('#383: Bun params with backslashes round-trip into v[key] while dotted params stay nested and assign paths keep dot-prop escapes', async () => {
+  test('#383: dot-prop params/assign path semantics and build-time plain-backslash warning', async () => {
+    const { findPlainBackslashEscape } = await import(path.join(CLI_ROOT, 'src/builder/common/report.js'));
+
+    // Unit checks for findPlainBackslashEscape
+    expect(findPlainBackslashEscape('a\\b')).toEqual({ seq: '\\b', char: 'b' });
+    expect(findPlainBackslashEscape('nested.x\\y')).toEqual({ seq: '\\y', char: 'y' });
+    expect(findPlainBackslashEscape('u\\\\v')).toBeNull();
+    expect(findPlainBackslashEscape('x\\.y')).toBeNull();
+    expect(findPlainBackslashEscape('a\\[0\\]')).toBeNull();
+    expect(findPlainBackslashEscape("it's\\")).toBeNull();
+    expect(findPlainBackslashEscape('plain.key')).toBeNull();
+
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-383-bun-'));
     try {
-      // 1. Backslash params (with and without default, trailing backslash, dotted+backslash) + dotted param
-      const pDir = path.join(root, 'params-bs');
-      fs.mkdirSync(path.join(pDir, 'fnet'), { recursive: true });
+      // 1. Plain backslash in params & assign triggers build-time warning with clear suggestion
+      const warnDir = path.join(root, 'warn-plain-bs');
+      fs.mkdirSync(path.join(warnDir, 'fnet'), { recursive: true });
       fs.writeFileSync(
-        path.join(pDir, 'fnet.yml'),
-        Bun.YAML.stringify({ name: 'params-bs-383', features: { runtime: { type: 'bun' }, print_steps: false } })
+        path.join(warnDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'warn-bs-383', features: { runtime: { type: 'bun' }, print_steps: false } })
       );
       fs.writeFileSync(
-        path.join(pDir, 'fnet', 'flows.yaml'),
+        path.join(warnDir, 'fnet', 'flows.yaml'),
         Bun.YAML.stringify({
           main: {
-            params: [
-              'a\\b',
-              { 'c\\d': 'def_cd' },
-              { "it's\\": 'def_tail' },
-              { 'nested.x\\y': 'def_n' },
-              { 'dot.key': 'def_dot' },
-            ],
+            params: ['a\\b', { 'nested.x\\y': 'def' }],
             steps: [
               {
-                done: {
-                  return:
-                    'e::({ ab: v["a\\\\b"] ?? null, ab_mangled: v["ab"] ?? null, cd: v["c\\\\d"] ?? null, cd_mangled: v["cd"] ?? null, tail: v["it\'s\\\\"] ?? null, nested: v.nested, dot: v.dot, dotKey: v.dot?.key ?? null })',
+                s1: {
+                  assign: [{ 'p\\q': 1 }],
+                  return: 'e::({ ab: v.ab, nested: v.nested, pq: v.pq })',
                 },
               },
             ],
           },
         })
       );
-      const b1 = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: pDir, stdout: 'pipe', stderr: 'pipe' });
-      expect(b1.exitCode).toBe(0);
-      fs.symlinkSync(path.join(CLI_ROOT, 'node_modules'), path.join(pDir, '.workspace', 'node_modules'), 'junction');
-      const { default: Engine1 } = await import(path.join(pDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}-1`);
+      const wb = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: warnDir, stdout: 'pipe', stderr: 'pipe' });
+      expect(wb.exitCode).toBe(0);
+      const warnText = wb.stderr.toString() + wb.stdout.toString();
+      expect(warnText).toContain('key "a\\b" — in a path "\\b" means "b"; write "a\\\\b" for a literal backslash.');
+      expect(warnText).toContain('key "nested.x\\y" — in a path "\\y" means "y"; write "nested.x\\\\y" for a literal backslash.');
+      expect(warnText).toContain('Step /main/s1: key "p\\q" — in a path "\\q" means "q"; write "p\\\\q" for a literal backslash.');
 
-      const r1 = await new Engine1().run({ 'a\\b': 11, 'c\\d': 33, "it's\\": 44, 'nested.x\\y': 55, 'dot.key': 66 });
-      expect(r1).toEqual({
-        ab: 11,
-        ab_mangled: null,
-        cd: 33,
-        cd_mangled: null,
-        tail: 44,
-        nested: { 'x\\y': 55 },
-        dot: { key: 66 },
-        dotKey: 66,
-      });
-
-      const r1Def = await new Engine1().run({});
-      expect(r1Def).toEqual({
-        ab: null,
-        ab_mangled: null,
-        cd: 'def_cd',
-        cd_mangled: null,
-        tail: 'def_tail',
-        nested: { 'x\\y': 'def_n' },
-        dot: { key: 'def_dot' },
-        dotKey: 'def_dot',
-      });
-
-      // 2. assign: paths preserve dot-prop v10 escape semantics (\., \\, \b, trailing \, \[0\])
-      const aDir = path.join(root, 'assign-paths');
-      fs.mkdirSync(path.join(aDir, 'fnet'), { recursive: true });
+      // 2. Properly escaped dot-prop paths (x\.y, u\\v, a\[0\], trailing \) emit ZERO backslash warnings and preserve Bun semantics
+      const cleanDir = path.join(root, 'clean-escaped');
+      fs.mkdirSync(path.join(cleanDir, 'fnet'), { recursive: true });
       fs.writeFileSync(
-        path.join(aDir, 'fnet.yml'),
-        Bun.YAML.stringify({ name: 'assign-paths-383', features: { runtime: { type: 'bun' }, print_steps: false } })
+        path.join(cleanDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'clean-bs-383', features: { runtime: { type: 'bun' }, print_steps: false } })
       );
       fs.writeFileSync(
-        path.join(aDir, 'fnet', 'flows.yaml'),
+        path.join(cleanDir, 'fnet', 'flows.yaml'),
         Bun.YAML.stringify({
           main: {
+            params: ['x\\.y', 'u\\\\v', { 'a\\[0\\]': 'def_arr' }],
             steps: [
               {
                 s1: {
                   assign: [
                     { 'o1.a\\.b': 1 },
                     { 'o2.a\\\\b': 2 },
-                    { 'o3.a\\b': 3 },
                     { 'o4.a\\': 4 },
                     { 'o5.a\\[0\\]': 5 },
                   ],
-                },
-              },
-              {
-                done: {
-                  return: { o1: 'v::o1', o2: 'v::o2', o3: 'v::o3', o4: 'v::o4', o5: 'v::o5' },
+                  return:
+                    'e::({ xy: v["x.y"], uv: v["u\\\\v"], arr: v["a[0]"], o1: v.o1, o2: v.o2, o4: v.o4, o5: v.o5 })',
                 },
               },
             ],
           },
         })
       );
-      const b2 = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: aDir, stdout: 'pipe', stderr: 'pipe' });
-      expect(b2.exitCode).toBe(0);
-      fs.symlinkSync(path.join(CLI_ROOT, 'node_modules'), path.join(aDir, '.workspace', 'node_modules'), 'junction');
-      const { default: Engine2 } = await import(path.join(aDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}-2`);
-      const r2 = await new Engine2().run({});
-      expect(r2).toEqual({
+      const cb = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: cleanDir, stdout: 'pipe', stderr: 'pipe' });
+      expect(cb.exitCode).toBe(0);
+      expect(cb.stderr.toString() + cb.stdout.toString()).not.toContain('for a literal backslash');
+      fs.symlinkSync(path.join(CLI_ROOT, 'node_modules'), path.join(cleanDir, '.workspace', 'node_modules'), 'junction');
+      const { default: Engine } = await import(path.join(cleanDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}`);
+      const res = await new Engine().run({ 'x.y': 10, 'u\\v': 20 });
+      expect(res).toEqual({
+        xy: 10,
+        uv: 20,
+        arr: 'def_arr',
         o1: { 'a.b': 1 },
         o2: { 'a\\b': 2 },
-        o3: { ab: 3 },
         o4: { 'a\\': 4 },
         o5: { 'a[0]': 5 },
       });

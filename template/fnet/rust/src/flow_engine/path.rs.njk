@@ -75,6 +75,31 @@ fn parse_path_segments(path: &str) -> Vec<PathSeg> {
     out
 }
 
+pub fn get_value_path(root: &Value, path: &str) -> Option<Value> {
+    let segs = parse_path_segments(path);
+    if segs.is_empty() {
+        return None;
+    }
+    let mut current = root;
+    for seg in &segs {
+        match seg {
+            PathSeg::Key(k) => {
+                current = current.as_object()?.get(k)?;
+            }
+            PathSeg::Index(i) => match current {
+                Value::Array(a) => {
+                    current = a.get(*i)?;
+                }
+                Value::Object(m) => {
+                    current = m.get(&i.to_string())?;
+                }
+                _ => return None,
+            },
+        }
+    }
+    Some(current.clone())
+}
+
 fn traverse_value_checked(cur: &Value, segs: &[PathSeg]) -> Result<Option<Value>, FlowStepError> {
     let mut current = cur;
     for (idx, seg) in segs.iter().enumerate() {

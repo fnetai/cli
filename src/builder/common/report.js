@@ -109,6 +109,48 @@ export function warnExtraKeys({ item, what, where, advice }) {
   warn(`${where} has ${what} with more than one key (${list(keys)}); only '${keys[0]}' is read. ${advice}`);
 }
 
+// A param or assign key containing `\` before a plain character (not `.`, `[`, `]`, or `\`).
+// In dot-prop paths `\b` means `b`, so a key like `a\b` writes `ab` instead of `a\b`.
+export function findPlainBackslashEscape(path) {
+  if (typeof path !== 'string' || !path.includes('\\')) return null;
+  for (let i = 0; i < path.length; i++) {
+    if (path[i] !== '\\') continue;
+    if (i + 1 >= path.length) break; // trailing `\` stays literal in dot-prop v10
+    const next = path[i + 1];
+    i++; // consume escaped char so `\\b` does not trigger on `\b`
+    if (next !== '.' && next !== '[' && next !== ']' && next !== '\\') {
+      return { seq: `\\${next}`, char: next };
+    }
+  }
+  return null;
+}
+
+function doublePlainBackslashes(path) {
+  let out = '';
+  for (let i = 0; i < path.length; i++) {
+    if (path[i] === '\\' && i + 1 < path.length) {
+      const next = path[i + 1];
+      if (next === '.' || next === '[' || next === ']' || next === '\\') {
+        out += '\\' + next;
+      } else {
+        out += '\\\\' + next;
+      }
+      i++;
+    } else {
+      out += path[i];
+    }
+  }
+  return out;
+}
+
+export function warnPlainBackslashKey({ key, where }) {
+  if (typeof key !== 'string' || /^[a-z]+::/.test(key)) return;
+  const hit = findPlainBackslashEscape(key);
+  if (!hit) return;
+  const suggested = doublePlainBackslashes(key);
+  warn(`${where}: key "${key}" — in a path "${hit.seq}" means "${hit.char}"; write "${suggested}" for a literal backslash.`);
+}
+
 // THE CLOSEST NAME to one that was not found, for "did you mean". Close means a few letters
 // apart, not any name: a wrong guess sends the reader the wrong way.
 export function closestName(name, candidates) {

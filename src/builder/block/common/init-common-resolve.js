@@ -1,4 +1,4 @@
-import { warn, warnExtraKeys } from '../../common/report.js';
+import { warn, warnExtraKeys, warnPlainBackslashKey } from '../../common/report.js';
 
 export default async function initCommonResolve({ node, transformExpression }) {
   const transform = node.context.transform;
@@ -43,6 +43,7 @@ export default async function initCommonResolve({ node, transformExpression }) {
 
       let assignKey = Object.keys(assign)[0];
       let assingValue = assign[assignKey];
+      warnPlainBackslashKey({ key: assignKey, where: `Step ${node.indexKey}` });
 
       let assignTransform = {
         key: await transformExpression(assignKey),
@@ -62,6 +63,7 @@ export default async function initCommonResolve({ node, transformExpression }) {
       let assign = transform.result[i];
       let assignKey = Object.keys(assign)[0];
       let assingValue = assign[assignKey];
+      warnPlainBackslashKey({ key: assignKey, where: `Step ${node.indexKey}` });
 
       let assignTransform = {
         key: await transformExpression(assignKey),
