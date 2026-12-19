@@ -42,6 +42,7 @@ async function main() {
       .command(restoreCommand)
       .command(cleanupCommand)
       .demandCommand(1, 'You need to specify a command')
+      .strictCommands()
       .help()
       .version(process.env.FNET_CLI_VERSION || 'unknown')
       .parse();

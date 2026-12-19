@@ -160,6 +160,7 @@ export async function expressCmd(yargs) {
       }
     )
     .demandCommand(1, 'You need to specify a command')
+    .strictCommands()
     .help();
 }
 

@@ -166,7 +166,7 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
  */
 export function bindRunContextCommand(builder, { name, projectType = 'auto', processManager }) {
   return builder.command(
-    `${name} group [options..]`, `Run a command group.`,
+    `${name} <group> [options..]`, `Run a command group.`,
     (yargs) => {
       return yargs
         .positional('group', { type: 'string' })
