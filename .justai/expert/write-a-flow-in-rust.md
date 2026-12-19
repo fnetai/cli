@@ -158,7 +158,6 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **Panics vs runtime type errors** | Caught as `FlowStepError` (`name: "Panic"`) at any recursion depth | JS runtime faults throw `TypeError` |
 | **Integers above `2^53` (`#276`)** | Exact 64-bit integer (`i64`/`u64`, e.g. `12345678901234567`) | IEEE-754 float64 rounds above `Number.MAX_SAFE_INTEGER` |
 | **Lone surrogates in `--json`** | Refused with exit 1 | Accepted |
-| **No return value in server & pipeline modes** | `http`, `webhook`, and `websocket` send `null`; `pipeline` prints `null` | `http`, `webhook`, and `websocket` send an empty body; `pipeline` prints `undefined` |
 | **`print:` output** | Compact JSON or raw string to `stderr` (keeps `stdout` clean) | Writes to `stdout` |
 | **Plain-object `raise:`** | Reads `name`, `code`, and `status` on any raised plain object | Reads `name`/`code`/`status` only on map-form `raise:` |
 | **Recursion depth cap** | Capped at 50,000 frames → clean `RangeError` (`Maximum call stack size exceeded`) | Bounded by JS call stack |

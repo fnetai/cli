@@ -67,7 +67,7 @@ if (cliMode === 'websocket') {
         const result = await Node(input);
         
         // Send response back to client
-        ws.send(JSON.stringify(result));
+        ws.send(JSON.stringify(result ?? null));
         
       } catch (error) {
         // Send error to client
