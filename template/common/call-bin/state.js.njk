@@ -1,0 +1,28 @@
+{# Module-level SHA-256 cache and process/snapshot/signal coordinator state; included by call-bin.js.njk unconditionally. #}
+
+// Per-process sha256 cache keyed by `${path}\0${size}\0${mtimeMs}\0${ino}\0${ctimeMs}` so loops
+// calling the same compiled binary avoid re-hashing ~90 MB executables while detecting same-size
+// in-place swaps (ctimeMs changes) and renames onto a new inode (ino changes).
+const sha256Cache = new Map();
+
+// Active calls, recently signal-exited non-isolated trees (Ctrl+C race window), and terminating targets.
+const activeChildren = new Set();
+const liveTrackedEntries = new Set();
+const recentlyExitedTrees = new Map(); // pid -> { trackedPids: Map<number, string>, rootStartId, stepLabel, timer }
+const lingeringGroups = new Map(); // pid -> termination record
+let inFlightAsyncSnapshot = null;
+let inFlightBaselineSnapshot = null;
+let preSpawnBaselineCount = 0;
+let cachedHasControllingTty = null;
+let sharedLiveTrackTimer = null;
+let sharedLiveTrackDueAt = 0;
+let sharedLiveTrackInFlight = false;
+let sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+let sharedLiveTrackPendingNewEntry = false;
+let signalHooksInstalled = false;
+let signalUnhookTimer = null;
+let exitHookInstalled = false;
+let shutdownSignal = null;
+let shutdownEntries = [];
+let shutdownTimer = null;
+let rejectionGuardInstalled = false;
