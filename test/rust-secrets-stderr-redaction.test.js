@@ -23,8 +23,6 @@ function cleanupTmpDirs() {
   }
 }
 
-process.once('exit', cleanupTmpDirs);
-
 const SECRET_VAL = 'Tr0ub4dorPassw0rd&3x';
 const SECRET_OVERRIDE = 'sk-twin-override-4455';
 const PEM_LINES = [
@@ -120,9 +118,8 @@ function runTarget(target, args = [], envExtra = {}, input) {
   });
 }
 
-afterAll(cleanupTmpDirs);
-
 describe('Bun–Rust twin tests: pipeline: & call: bin: secret stderr redaction (#352)', () => {
+  afterAll(cleanupTmpDirs);
   test.if(HAS_CARGO)('Bun and Rust twins identically redact declared env secrets across pipeline: and call: bin:', () => {
     const fakeHome = makeTempDir('fnet-352-twin-home-');
     const binsDir = path.join(fakeHome, '.fnet', 'bin');

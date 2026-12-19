@@ -8,6 +8,14 @@ import { spawnSync } from 'node:child_process';
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const TMP_DIRS = [];
+function cleanupTmpDirs() {
+  while (TMP_DIRS.length > 0) {
+    const dir = TMP_DIRS.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
 
 const SECRET_VAL = 'sk-live-9f8e7d6c5b4a';
 const SECRET_OVERRIDE = 'sk-override-77889900';
@@ -53,19 +61,8 @@ function runBunFlow(dir, args = [], envExtra = {}, input) {
   });
 }
 
-function cleanupTmpDirs() {
-  while (TMP_DIRS.length > 0) {
-    const dir = TMP_DIRS.pop();
-    if (dir && fs.existsSync(dir)) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
-}
-
-process.once('exit', cleanupTmpDirs);
-afterAll(cleanupTmpDirs);
-
 describe('pipeline: and call: bin: secret stderr redaction (#352)', () => {
+  afterAll(cleanupTmpDirs);
   test('Bun pipeline: redacts declared env secrets in default mode, call mode, except:, stderrTail, stderr: forward, env override, and JSON parse errors', () => {
     const helperDir = makeTempDir('fnet-352-helper-');
     const leakerScript = path.join(helperDir, 'leaker.mjs');
