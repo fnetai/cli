@@ -1,0 +1,111 @@
+{# fbin registry reader and callable binary resolver (`readRegistry`, `lookupRecord`, `resolveCallableBinary`); included by call-bin.js.njk unconditionally (right after sha-cache.js.njk to preserve verbatim JS declaration order). #}
+
+function readRegistry({ fs, os, path }) {
+  const file = path.join(getHomeDir(os), '.fnet', 'metadata', 'binaries.json');
+  if (!fs.existsSync(file)) return { binaries: {} };
+  const readOnce = () => {
+    const text = fs.readFileSync(file, 'utf8');
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('not a JSON object');
+    }
+    return parsed.binaries && typeof parsed.binaries === 'object' && !Array.isArray(parsed.binaries)
+      ? parsed
+      : { binaries: {} };
+  };
+  try {
+    return readOnce();
+  } catch (err) {
+    // Retry once in case an older fbin wrote binaries.json in place concurrently.
+    try {
+      return readOnce();
+    } catch {
+      throw makeFlowError(
+        `fbin registry at ${file} could not be read (${err.message})`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+  }
+}
+
+function lookupRecord(binaries, name) {
+  if (Object.hasOwn(binaries, name)) return binaries[name];
+  if (process.platform === 'win32') {
+    const exeKey = `${name}.exe`;
+    if (Object.hasOwn(binaries, exeKey)) return binaries[exeKey];
+    const cmdKey = `${name}.cmd`;
+    if (Object.hasOwn(binaries, cmdKey)) return binaries[cmdKey];
+  }
+  return null;
+}
+
+async function resolveCallableBinary(name, mods) {
+  const { fs } = mods;
+  const registry = readRegistry(mods);
+  const record = lookupRecord(registry.binaries || {}, name);
+  if (!record || typeof record !== 'object') {
+    throw makeFlowError(`bin:${name} is not installed with fbin`, { name: 'BinaryNotCallable' });
+  }
+  const protocols = record.protocols;
+  if (!Array.isArray(protocols) || !protocols.includes('call/1')) {
+    throw makeFlowError(
+      `bin:${name} was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust), rebuild and reinstall`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+  if (typeof record.path !== 'string' || !record.path) {
+    throw makeFlowError(
+      `bin:${name} has no installed path in fbin registry (missing); reinstall it with fbin`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+  let stat;
+  try {
+    stat = fs.statSync(record.path);
+  } catch {
+    throw makeFlowError(
+      `bin:${name} is missing at ${record.path}; reinstall it with fbin`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+  if (!stat.isFile()) {
+    throw makeFlowError(
+      `bin:${name} at ${record.path} is not a file (missing); reinstall it with fbin`,
+      { name: 'BinaryNotCallable' }
+    );
+  }
+
+  // Strict integrity check: only boolean `isSymlink === true` may skip sha256 verification,
+  // and every non-symlink record must carry a non-empty sha256 string.
+  const isSymlink = record.isSymlink === true;
+  if (!isSymlink) {
+    if (record.isSymlink !== undefined && record.isSymlink !== false) {
+      throw makeFlowError(
+        `bin:${name} has invalid isSymlink value in fbin registry; reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+    if (typeof record.sha256 !== 'string' || !record.sha256.trim()) {
+      throw makeFlowError(
+        `bin:${name} is missing sha256 in fbin registry; reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+    let actual;
+    try {
+      actual = await cachedFileSha256(record.path, stat, mods);
+    } catch (err) {
+      throw makeFlowError(
+        `bin:${name} at ${record.path} could not be read (${err.message}); reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+    if (actual !== record.sha256) {
+      throw makeFlowError(
+        `bin:${name} at ${record.path} has changed since it was installed (sha256 mismatch); reinstall it with fbin`,
+        { name: 'BinaryNotCallable' }
+      );
+    }
+  }
+  return record;
+}

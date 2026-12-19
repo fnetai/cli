@@ -1,0 +1,107 @@
+{# Shared adaptive-interval descendant tracker across active non-isolated POSIX pipeline steps; included by process/index.js.njk unconditionally. #}
+
+// Shared live descendant tracker across all active non-isolated POSIX pipeline steps:
+// takes ONE snapshot per tick and backs off exponentially from 250 ms to 2.5 s while
+// trees stay unchanged, keeping CPU overhead minimal even with many concurrent steps.
+function scheduleSharedLiveTrack(delayMs) {
+  if (liveTrackedEntries.size === 0 || sharedLiveTrackInFlight) return;
+  const now = Date.now();
+  const dueAt = now + delayMs;
+  if (sharedLiveTrackTimer && sharedLiveTrackDueAt <= dueAt) return;
+  if (sharedLiveTrackTimer) {
+    clearTimeout(sharedLiveTrackTimer);
+    sharedLiveTrackTimer = null;
+  }
+  sharedLiveTrackDueAt = dueAt;
+  sharedLiveTrackTimer = setTimeout(runSharedLiveTrackTick, delayMs);
+  sharedLiveTrackTimer.unref?.();
+}
+
+function runSharedLiveTrackTick() {
+  sharedLiveTrackTimer = null;
+  sharedLiveTrackDueAt = 0;
+  if (liveTrackedEntries.size === 0 || sharedLiveTrackInFlight) return;
+
+  sharedLiveTrackInFlight = true;
+  sharedLiveTrackPendingNewEntry = false;
+
+  snapshotProcessesAsync().then((res) => {
+    sharedLiveTrackInFlight = false;
+    if (liveTrackedEntries.size === 0) return;
+
+    if (!res.snapshot) {
+      // Stop retrying missing ps during normal execution; termination still attempts once and warns.
+      liveTrackedEntries.clear();
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      return;
+    }
+
+    let anyInitialOnly = false;
+    let anyChangedAfterInit = false;
+    for (const entry of [...liveTrackedEntries]) {
+      if (!entry.pid || entry.isRootExited()) {
+        liveTrackedEntries.delete(entry);
+        continue;
+      }
+      const prevSize = entry.trackedPids.size;
+      const reconciled = reconcileTrackedTree(entry.trackedPids, res.snapshot, {
+        rootPid: entry.pid,
+        rootExited: entry.isRootExited(),
+        rootStartId: entry.getRootStartId(),
+      });
+      entry.setRootStartId(reconciled.rootStartId);
+      if (reconciled.newlyAdded.length > 0 || entry.trackedPids.size !== prevSize) {
+        if (prevSize === 0) {
+          anyInitialOnly = true;
+        } else {
+          anyChangedAfterInit = true;
+        }
+      }
+    }
+
+    if (liveTrackedEntries.size === 0) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      return;
+    }
+
+    if (sharedLiveTrackPendingNewEntry) {
+      sharedLiveTrackPendingNewEntry = false;
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+      scheduleSharedLiveTrack(LIVE_TRACK_INITIAL_MS);
+      return;
+    }
+
+    if (anyChangedAfterInit) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+    } else if (anyInitialOnly) {
+      sharedLiveTrackBackoffMs = LIVE_TRACK_POST_INIT_MS;
+    } else {
+      sharedLiveTrackBackoffMs = Math.min(LIVE_TRACK_MAX_MS, sharedLiveTrackBackoffMs * 4);
+    }
+    scheduleSharedLiveTrack(sharedLiveTrackBackoffMs);
+  });
+}
+
+function registerLiveTrackedEntry(entry) {
+  if (!entry?.pid || entry.isolated || process.platform === 'win32') return;
+  liveTrackedEntries.add(entry);
+  sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+  if (sharedLiveTrackInFlight) {
+    sharedLiveTrackPendingNewEntry = true;
+  } else {
+    scheduleSharedLiveTrack(LIVE_TRACK_INITIAL_MS);
+  }
+}
+
+function unregisterLiveTrackedEntry(entry) {
+  liveTrackedEntries.delete(entry);
+  if (liveTrackedEntries.size === 0) {
+    if (sharedLiveTrackTimer) {
+      clearTimeout(sharedLiveTrackTimer);
+      sharedLiveTrackTimer = null;
+      sharedLiveTrackDueAt = 0;
+    }
+    sharedLiveTrackBackoffMs = LIVE_TRACK_MIN_MS;
+    sharedLiveTrackPendingNewEntry = false;
+  }
+}

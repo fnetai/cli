@@ -1,0 +1,22 @@
+{# Subprocess spawn helper for call: bin:<name> (including Windows .cmd/.bat cmd.exe quoting); included by call/index.js.njk unconditionally. #}
+
+function spawnCallBinary(name, record, spawnOpts, { spawn }) {
+  if (process.platform === 'win32') {
+    if (/\.(cmd|bat)$/i.test(record.path)) {
+      if (record.path.includes('%')) {
+        throw makeFlowError(
+          `bin:${name} at ${record.path} cannot be invoked safely through cmd.exe because its path contains '%' (cmd.exe expands %VAR% even inside quotes); reinstall it under a path without '%'`,
+          { name: 'BinaryNotCallable' }
+        );
+      }
+      const cmdExe = process.env.COMSPEC || 'cmd.exe';
+      const quoted = `"${record.path.replace(/"/g, '""')}"`;
+      return spawn(cmdExe, ['/d', '/s', '/c', `"${quoted} --cli-mode call"`], {
+        ...spawnOpts,
+        windowsVerbatimArguments: true,
+      });
+    }
+  }
+
+  return spawn(record.path, ['--cli-mode', 'call'], spawnOpts);
+}

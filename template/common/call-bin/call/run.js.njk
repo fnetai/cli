@@ -1,0 +1,437 @@
+{# Single cohesive exported `callBin` function (~435L; shared closure state across stdout/stderr/timeout/exit handlers — kept intact for byte-identical output, mirroring Rust call_bin/call/run.rs.njk); included by call/index.js.njk unconditionally. #}
+
+/**
+ * Invokes an fbin-installed Flownet binary using the call/1 protocol.
+ * @param {object} opts
+ * @returns {Promise<any>}
+ */
+export async function callBin({
+  name,
+  args,
+  hasArgs = false,
+  step,
+  timeout,
+  maxBytes,
+  env,
+  cwd,
+  signal,
+}) {
+  // 0. Once parent SIGINT/SIGTERM shutdown has started, leave any new call pending so
+  // no except: handler or further flow step runs before the signal is re-raised (N2).
+  if (shutdownSignal !== null) {
+    return new Promise(() => {});
+  }
+
+  // 1. Validate inputs before touching the registry or spawning.
+  let payloadObj;
+  if (!hasArgs) {
+    payloadObj = {};
+  } else {
+    if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+      throw makeFlowError(
+        `call: bin:${name} requires an object for args (got ${args === null ? 'null' : Array.isArray(args) ? 'array' : typeof args})`,
+        { name: 'InputError' }
+      );
+    }
+    payloadObj = args;
+  }
+
+  let inputJson;
+  try {
+    inputJson = JSON.stringify(payloadObj);
+  } catch (err) {
+    throw makeFlowError(
+      `call: bin:${name} args could not be serialized to JSON: ${err.message}`,
+      { name: 'InputError' }
+    );
+  }
+  if (typeof inputJson !== 'string' || !inputJson.startsWith('{')) {
+    throw makeFlowError(
+      `call: bin:${name} args did not serialize to a JSON object`,
+      { name: 'InputError' }
+    );
+  }
+  const inputBuf = Buffer.from(`${inputJson}\n`, 'utf8');
+
+  let timeoutMs;
+  if (timeout !== undefined) {
+    timeoutMs = parseDurationMs(timeout);
+    if (timeoutMs === null) {
+      throw makeFlowError(
+        `call: bin:${name} has invalid timeout ${JSON.stringify(timeout)} (expected positive ms number or duration like "30s", "500ms", "2m")`,
+        { name: 'InputError' }
+      );
+    }
+  }
+
+  const outputCap = parseMaxBytes(maxBytes);
+  if (outputCap === null) {
+    throw makeFlowError(
+      `call: bin:${name} has invalid maxBytes ${JSON.stringify(maxBytes)} (expected positive integer)`,
+      { name: 'InputError' }
+    );
+  }
+
+  const mergedEnv = validateAndMergeEnv(`call: bin:${name}`, env);
+
+  if (cwd !== undefined && (typeof cwd !== 'string' || !cwd || cwd.includes('\0'))) {
+    throw makeFlowError(
+      `call: bin:${name} cwd must be a non-empty string without NUL bytes`,
+      { name: 'InputError' }
+    );
+  }
+
+  if (signal?.aborted) {
+    throw makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' });
+  }
+
+  // 2. Load runtime builtins, validate cwd existence, resolve binary record & verify capability + integrity.
+  const mods = requireBuiltins(name);
+
+  if (cwd !== undefined) {
+    let cwdStat;
+    try {
+      cwdStat = mods.fs.statSync(cwd);
+    } catch {
+      throw makeFlowError(
+        `call: bin:${name} cwd does not exist: ${cwd}`,
+        { name: 'InputError' }
+      );
+    }
+    if (!cwdStat.isDirectory()) {
+      throw makeFlowError(
+        `call: bin:${name} cwd is not a directory: ${cwd}`,
+        { name: 'InputError' }
+      );
+    }
+  }
+
+  const record = await resolveCallableBinary(name, mods);
+
+  if (shutdownSignal !== null) {
+    return new Promise(() => {});
+  }
+  if (signal?.aborted) {
+    throw makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' });
+  }
+
+  // 3. Spawn and run call/1 protocol.
+  const stepLabel = step || `bin:${name}`;
+  const spawnOpts = {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    env: mergedEnv,
+    ...(cwd !== undefined ? { cwd } : {}),
+  };
+
+  return new Promise((resolve, reject) => {
+    let proc;
+    try {
+      proc = spawnCallBinary(name, record, spawnOpts, mods);
+    } catch (err) {
+      if (err && (err.name === 'BinaryNotCallable' || err.name === 'BinaryCallError')) {
+        reject(err);
+        return;
+      }
+      reject(makeFlowError(`Failed to spawn bin:${name}: ${err.message}`, {
+        name: 'BinaryCallError',
+        code: err?.code || 'SPAWN_ERROR',
+      }));
+      return;
+    }
+
+    const pid = proc.pid;
+    let settled = false;
+    let exited = false;
+    let exitCode = null;
+    let exitSignal = null;
+    let stdoutClosed = false;
+    let stderrClosed = false;
+    let abortError = null;
+    let signalCancelled = false;
+    let terminating = false;
+    let timeoutTimer = null;
+    let postExitGraceTimer = null;
+    let stderrDrainTimer = null;
+
+    const stdoutChunks = [];
+    let stdoutBytes = 0;
+    let stderrTail = Buffer.alloc(0);
+    const stderrForwarder = createStderrForwarder(stepLabel);
+
+    const terminateGroup = () => {
+      if (terminating) return;
+      terminating = true;
+      if (pid) {
+        beginGroupTermination(pid, {
+          isolated: true,
+          isRootExited: () => exited,
+          stepLabel,
+        });
+      }
+    };
+
+    const failAbort = (err) => {
+      if (abortError || signalCancelled) return;
+      abortError = err;
+      try { proc.stdin?.destroy(); } catch {}
+      try { proc.stdout?.destroy(); } catch {}
+      try { proc.stderr?.destroy(); } catch {}
+      terminateGroup();
+      if (exited) finish();
+    };
+
+    const activeEntry = {
+      pid,
+      isolated: true,
+      stepLabel,
+      isRootExited: () => exited,
+      terminate: terminateGroup,
+      cancelBySignal: () => {
+        if (signalCancelled) return;
+        signalCancelled = true;
+        try { proc.stdin?.destroy(); } catch {}
+        try { proc.stdout?.destroy(); } catch {}
+        try { proc.stderr?.destroy(); } catch {}
+        terminateGroup();
+        if (exited) finish();
+      },
+    };
+    if (pid) {
+      ensureExitHook();
+      activeChildren.add(activeEntry);
+      ensureSignalHooks();
+    }
+
+    const cleanup = () => {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (postExitGraceTimer) {
+        clearTimeout(postExitGraceTimer);
+        postExitGraceTimer = null;
+      }
+      if (stderrDrainTimer) {
+        clearTimeout(stderrDrainTimer);
+        stderrDrainTimer = null;
+      }
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      activeChildren.delete(activeEntry);
+      scheduleRemoveSignalHooksIfIdle(0);
+      if (pid && lingeringGroups.has(pid) && !isGroupAlive(pid, exited)) {
+        clearLingeringGroup(pid);
+      }
+    };
+
+    const onAbort = () => {
+      failAbort(makeFlowError(`bin:${name} cancelled`, {
+        name: 'BinaryCallError',
+        code: 'CANCELLED',
+      }));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+
+    if (timeoutMs !== undefined) {
+      timeoutTimer = setTimeout(() => {
+        timeoutTimer = null;
+        failAbort(makeFlowError(`bin:${name} timed out after ${timeoutMs}ms`, {
+          name: 'BinaryCallError',
+          code: 'TIMEOUT',
+        }));
+      }, timeoutMs);
+    }
+
+    const crashError = (detail, code) => {
+      const tail = new TextDecoder('utf-8', { fatal: false }).decode(stderrTail).trim();
+      const message = tail ? `bin:${name} ${detail}: ${tail}` : `bin:${name} ${detail}`;
+      return makeFlowError(message, { name: 'BinaryCallError', code });
+    };
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      stderrForwarder.flush();
+      // Destroy all child stdio handles so a grandchild holding stdout or stderr
+      // cannot keep the flow process alive after this step settles (M1).
+      try { proc.stdin?.destroy(); } catch {}
+      try { proc.stdout?.destroy(); } catch {}
+      try { proc.stderr?.destroy(); } catch {}
+
+      // Once the parent received SIGINT/SIGTERM, leave the step promise pending so no
+      // except: block or further step runs before the signal is re-raised (N2).
+      if (signalCancelled || shutdownSignal !== null) {
+        return;
+      }
+
+      if (abortError) {
+        reject(abortError);
+        return;
+      }
+
+      if (exitCode === 0 && !exitSignal) {
+        const raw = Buffer.concat(stdoutChunks, stdoutBytes);
+        let text;
+        try {
+          text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+        } catch (err) {
+          reject(crashError(`returned invalid UTF-8 on stdout (${err.message})`, 'INVALID_OUTPUT'));
+          return;
+        }
+        try {
+          resolve(JSON.parse(text));
+        } catch (err) {
+          reject(crashError(`returned invalid JSON on stdout (${err.message})`, 'INVALID_OUTPUT'));
+        }
+        return;
+      }
+
+      if (exitCode === 1 && !exitSignal) {
+        const raw = Buffer.concat(stdoutChunks, stdoutBytes);
+        let parsed = null;
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = null;
+        }
+        const envErr =
+          parsed !== null &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          parsed.error !== null &&
+          typeof parsed.error === 'object' &&
+          !Array.isArray(parsed.error) &&
+          typeof parsed.error.message === 'string'
+            ? parsed.error
+            : null;
+        if (envErr) {
+          reject(makeFlowError(envErr.message, {
+            name: envErr.name,
+            code: envErr.code,
+            status: envErr.status,
+          }));
+          return;
+        }
+        reject(crashError('exited with code 1 without a valid error envelope', 1));
+        return;
+      }
+
+      const code = exitSignal || (exitCode !== null ? exitCode : 1);
+      const detail = exitSignal
+        ? `terminated by signal ${exitSignal}`
+        : `exited with code ${code}`;
+      reject(crashError(detail, code));
+    };
+
+    proc.on('error', (err) => {
+      exited = true;
+      stdoutClosed = true;
+      stderrClosed = true;
+      abortError = makeFlowError(`Failed to spawn bin:${name}: ${err.message}`, {
+        name: 'BinaryCallError',
+        code: err?.code || 'SPAWN_ERROR',
+      });
+      finish();
+    });
+
+    proc.stdout.on('data', (chunk) => {
+      if (settled || abortError) return;
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > outputCap) {
+        failAbort(makeFlowError(`bin:${name} output larger than ${outputCap} bytes`, {
+          name: 'BinaryCallError',
+          code: 'OUTPUT_TOO_LARGE',
+        }));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+
+    const maybeFinishAfterExit = () => {
+      if (settled || !exited) return;
+      if (signalCancelled || abortError) {
+        finish();
+        return;
+      }
+      if (!stdoutClosed) return;
+      if (stderrClosed) {
+        finish();
+        return;
+      }
+      // On exit 0, resolve on exit + stdout closed after a short <= 50 ms drain window for
+      // already-buffered stderr, then destroy stderr so a grandchild holding stderr (e.g. via
+      // call/1 dup2(2,1)) neither delays resolution by 5 s nor keeps the flow alive (N1, M1).
+      if (exitCode === 0 && !exitSignal) {
+        if (!stderrDrainTimer) {
+          stderrDrainTimer = setTimeout(() => {
+            stderrDrainTimer = null;
+            finish();
+          }, STDERR_EXIT0_DRAIN_MS);
+        }
+        return;
+      }
+      // On non-zero exit / signal, give stderr up to 5 s grace so crash tail is complete.
+      if (!postExitGraceTimer) {
+        postExitGraceTimer = setTimeout(() => {
+          postExitGraceTimer = null;
+          finish();
+        }, POST_EXIT_GRACE_MS);
+      }
+    };
+
+    const markStdoutClosed = () => {
+      if (stdoutClosed) return;
+      stdoutClosed = true;
+      maybeFinishAfterExit();
+    };
+    proc.stdout.on('end', markStdoutClosed);
+    proc.stdout.on('close', markStdoutClosed);
+
+    const markStderrClosed = () => {
+      if (stderrClosed) return;
+      stderrClosed = true;
+      maybeFinishAfterExit();
+    };
+    proc.stderr.on('end', markStderrClosed);
+    proc.stderr.on('close', markStderrClosed);
+
+    proc.stderr.on('data', (chunk) => {
+      if (settled) return;
+      stderrTail = appendStderrTail(stderrTail, chunk);
+      stderrForwarder.push(chunk);
+    });
+
+    proc.on('exit', (code, sig) => {
+      exited = true;
+      exitCode = code;
+      exitSignal = sig;
+      if (signalCancelled || abortError || stdoutClosed) {
+        maybeFinishAfterExit();
+        return;
+      }
+      // Give stdout up to 5 s post-exit grace if a grandchild holds stdout open (M1).
+      postExitGraceTimer = setTimeout(() => {
+        postExitGraceTimer = null;
+        finish();
+      }, POST_EXIT_GRACE_MS);
+    });
+
+    // Write stdin with backpressure; EPIPE or early exit is not an error by itself.
+    proc.stdin.on('error', () => {});
+    proc.stdout.on('error', () => {});
+    proc.stderr.on('error', () => {});
+    writeStdinWithBackpressure(proc.stdin, inputBuf, () => settled || Boolean(abortError));
+  });
+}

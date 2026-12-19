@@ -1,0 +1,25 @@
+{# Process-tree, stdio, timeout, and SHA-256 cache constants; included by call-bin.js.njk unconditionally. #}
+
+const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
+const STDERR_TAIL_CAP = 4096;
+const STDIN_CHUNK_SIZE = 64 * 1024;
+const KILL_GRACE_MS = 5000;
+const ISOLATED_POLL_MS = 50;
+const TREE_POLL_ALIVE_MS = 100;
+const TREE_RESCAN_INTERVAL_MS = 250;
+const LIVE_TRACK_INITIAL_MS = 100;
+const LIVE_TRACK_MIN_MS = 250;
+const LIVE_TRACK_POST_INIT_MS = 1000;
+const LIVE_TRACK_MAX_MS = 3500;
+const RECENT_EXIT_HOLD_MS = 500;
+const CTRL_C_SETTLE_DEFER_MS = 50;
+const SIGNAL_UNHOOK_DELAY_MS = 150;
+const PS_TIMEOUT_MS = 2000;
+const POST_EXIT_GRACE_MS = 5000;
+const PIPELINE_POST_EXIT_IDLE_MS = 5000;
+const STDERR_EXIT0_DRAIN_MS = 50;
+const SHA256_CACHE_MAX = 256;
+
+const DURATION_RE = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)\s*$/;
+const DURATION_UNITS = { ms: 1, s: 1000, m: 60000, h: 3600000 };
+const MAX_TIMEOUT_MS = 2147483647;

@@ -1,0 +1,6 @@
+{# Cross-platform process-group, PID-identity descendant-tree, and signal coordinator; included by call-bin.js.njk unconditionally. #}
+{%- include "./platform.js.njk" %}
+{%- include "./snapshot.js.njk" %}
+{%- include "./live-tracker.js.njk" %}
+{%- include "./reconcile.js.njk" %}
+{%- include "./coordinator/index.js.njk" %}

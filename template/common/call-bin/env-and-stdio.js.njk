@@ -1,0 +1,144 @@
+{# Stderr tail buffering/forwarding, env validation & merge, tilde expansion, and backpressure stdin writer; included by call-bin.js.njk unconditionally. #}
+
+function appendStderrTail(tail, chunk) {
+  if (chunk.length >= STDERR_TAIL_CAP) {
+    return Buffer.from(chunk.subarray(chunk.length - STDERR_TAIL_CAP));
+  }
+  const combined = Buffer.concat([tail, chunk]);
+  return combined.length > STDERR_TAIL_CAP
+    ? combined.subarray(combined.length - STDERR_TAIL_CAP)
+    : combined;
+}
+
+function createStderrForwarder(stepLabel) {
+  const prefix = `[${stepLabel}] `;
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  let atLineStart = true;
+
+  const writeText = (text) => {
+    if (!text) return;
+    let out = '';
+    let start = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (atLineStart) {
+        out += prefix;
+        atLineStart = false;
+      }
+      if (text.charCodeAt(i) === 10) {
+        out += text.slice(start, i + 1);
+        start = i + 1;
+        atLineStart = true;
+      }
+    }
+    if (start < text.length) {
+      out += text.slice(start);
+    }
+    if (out) {
+      try {
+        process.stderr.write(out);
+      } catch {
+        // Parent stderr may be closed; never fail the step over log forwarding.
+      }
+    }
+  };
+
+  return {
+    push(chunk) {
+      writeText(decoder.decode(chunk, { stream: true }));
+    },
+    flush() {
+      writeText(decoder.decode());
+      if (!atLineStart) {
+        atLineStart = true;
+        try {
+          process.stderr.write('\n');
+        } catch {
+          // ignore
+        }
+      }
+    },
+  };
+}
+
+function validateAndMergeEnv(label, env, { omitNullish = false } = {}) {
+  if (env === undefined || (omitNullish && env === null)) return process.env;
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) {
+    throw makeFlowError(
+      `${label} env must be an object`,
+      { name: 'InputError' }
+    );
+  }
+  const merged = { ...process.env };
+  for (const [k, v] of Object.entries(env)) {
+    if (!k || k.includes('=') || k.includes('\0')) {
+      throw makeFlowError(
+        `${label} env contains an invalid variable name`,
+        { name: 'InputError' }
+      );
+    }
+    if (omitNullish && (v === null || v === undefined)) {
+      delete merged[k];
+      continue;
+    }
+    const isScalar =
+      typeof v === 'string' ||
+      (typeof v === 'number' && Number.isFinite(v)) ||
+      typeof v === 'boolean';
+    if (!isScalar) {
+      throw makeFlowError(
+        `${label} env.${k} must be a string, finite number, or boolean`,
+        { name: 'InputError' }
+      );
+    }
+    const strVal = String(v);
+    if (strVal.includes('\0')) {
+      // Never echo the value (may be a secret).
+      throw makeFlowError(
+        `${label} env.${k} contains a NUL byte`,
+        { name: 'InputError' }
+      );
+    }
+    merged[k] = strVal;
+  }
+  return merged;
+}
+
+function expandTilde(value, os, path) {
+  if (typeof value !== 'string') return value;
+  if (value === '~') return getHomeDir(os);
+  if (value.startsWith('~/') || (process.platform === 'win32' && value.startsWith('~\\'))) {
+    return path.join(getHomeDir(os), value.slice(2));
+  }
+  return value;
+}
+
+function writeStdinWithBackpressure(stdin, inputBuf, isDone) {
+  (async () => {
+    try {
+      if (inputBuf && inputBuf.length > 0) {
+        for (let offset = 0; offset < inputBuf.length; offset += STDIN_CHUNK_SIZE) {
+          if (isDone() || stdin.destroyed || stdin.writableEnded) break;
+          const slice = inputBuf.subarray(offset, Math.min(offset + STDIN_CHUNK_SIZE, inputBuf.length));
+          if (!stdin.write(slice)) {
+            await new Promise((res) => {
+              const done = () => {
+                stdin.off('drain', done);
+                stdin.off('close', done);
+                stdin.off('error', done);
+                res();
+              };
+              stdin.once('drain', done);
+              stdin.once('close', done);
+              stdin.once('error', done);
+            });
+          }
+        }
+      }
+      if (!stdin.destroyed && !stdin.writableEnded) {
+        stdin.end();
+      }
+    } catch {
+      // Outcome is decided by exit status; EPIPE/early exit is not an unhandled crash.
+    }
+  })();
+}
