@@ -175,29 +175,35 @@ features:
 output:
   type: object
 `,
-        'src/index.js': `export default async () => ({
-  a_zero: 0.0,
-  b_neg_zero: -0.0,
-  c_one: 1.0,
-  d_neg_one: -1.0,
-  e_hundred: 1e2,
-  f_frac: 1.5,
-  g_neg_frac: -2.5,
-  h_safe_max: 9007199254740992.0,
-  i_e20: 1e20,
-  j_neg_e20: -1e20,
-  k_e21: 1e21,
-  l_neg_e21: -1e21,
-  m_frac_e21: 1.5e21,
-  n_e_neg6: 1e-6,
-  o_e_neg7: 1e-7,
-  p_neg_e_neg6: -1e-6,
-  q_max: Number.MAX_VALUE,
-  r_min_sub: Number.MIN_VALUE,
-  s_nan: NaN,
-  t_inf: Infinity,
-  u_neg_inf: -Infinity,
-});
+        'src/index.js': `export default async (input) => {
+  if (input && input.echo) return input;
+  return {
+    a_zero: 0.0,
+    b_neg_zero: -0.0,
+    c_one: 1.0,
+    d_neg_one: -1.0,
+    e_hundred: 1e2,
+    f_frac: 1.5,
+    g_neg_frac: -2.5,
+    h_safe_max: 9007199254740992.0,
+    i_e20: 1e20,
+    j_neg_e20: -1e20,
+    k_e21: 1e21,
+    l_neg_e21: -1e21,
+    m_frac_e21: 1.5e21,
+    n_e_neg6: 1e-6,
+    o_e_neg7: 1e-7,
+    p_neg_e_neg6: -1e-6,
+    q_max: Number.MAX_VALUE,
+    r_min_sub: Number.MIN_VALUE,
+    s_nan: NaN,
+    t_inf: Infinity,
+    u_neg_inf: -Infinity,
+    v_tie_neg25: 2 ** -25,
+    w_tie_big: 1125899906842624.25,
+    x_pow60: 2 ** 60,
+  };
+};
 `,
       });
 
@@ -249,9 +255,15 @@ struct NumPayload {
     s_nan: f64,
     t_inf: f64,
     u_neg_inf: f64,
+    v_tie_neg25: f64,
+    w_tie_big: f64,
+    x_pow60: f64,
 }
 
 pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    if input.get("echo").and_then(Value::as_bool) == Some(true) {
+        return Ok(input);
+    }
     if input.get("bigInt").and_then(Value::as_bool) == Some(true) {
         return Ok(json!({
             "u64_exact": 12345678901234567890u64,
@@ -282,6 +294,9 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         s_nan: f64::NAN,
         t_inf: f64::INFINITY,
         u_neg_inf: f64::NEG_INFINITY,
+        v_tie_neg25: 2.0_f64.powi(-25),
+        w_tie_big: 1125899906842624.25,
+        x_pow60: 2.0_f64.powi(60),
     };
     Ok(serde_json::to_value(payload)?)
 }
@@ -337,10 +352,13 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         s_nan: null,
         t_inf: null,
         u_neg_inf: null,
+        v_tie_neg25: 2 ** -25,
+        w_tie_big: 1125899906842624.25,
+        x_pow60: 2 ** 60,
       });
       const expectedPretty = JSON.stringify(JSON.parse(expectedCompact), null, 2);
 
-      // Sanity-check key substrings in expectedCompact
+      // Sanity-check key substrings in expectedCompact (including round-to-even ties & 2**60)
       expect(expectedCompact).toContain('"b_neg_zero":0');
       expect(expectedCompact).toContain('"c_one":1');
       expect(expectedCompact).toContain('"i_e20":100000000000000000000');
@@ -348,6 +366,9 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(expectedCompact).toContain('"n_e_neg6":0.000001');
       expect(expectedCompact).toContain('"o_e_neg7":1e-7');
       expect(expectedCompact).toContain('"s_nan":null');
+      expect(expectedCompact).toContain('"v_tie_neg25":2.9802322387695312e-8');
+      expect(expectedCompact).toContain('"w_tie_big":1125899906842624.2');
+      expect(expectedCompact).toContain('"x_pow60":1152921504606847000');
 
       // 1. CLI default & --stdout-format json
       const rustDefault = spawnSync(rustBin, [], { encoding: 'utf8', timeout: 15_000 });
@@ -396,7 +417,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(rustPipeFull.status).toBe(0);
       expect(rustPipeFull.stdout).toBe(bunPipeFull.stdout);
 
-      // 3. call/1 mode (raw bytes identical to Bun)
+      // 3. call/1 mode (raw bytes identical to Bun, including float_roundtrip echo parity)
       const bunCall = spawnSync(process.execPath, [bunCli, '--cli-mode', 'call'], {
         input: '{}\n',
         encoding: 'utf8',
@@ -411,6 +432,23 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(rustCall.status).toBe(0);
       expect(rustCall.stdout).toBe(bunCall.stdout);
       expect(rustCall.stdout).toBe(expectedCompact + '\n');
+
+      // float_roundtrip echo parity: 1.4000000000000001 stays exact, 9007199254740993.0 rounds to even (...992)
+      const echoInput = '{"a":1.4000000000000001,"b":9007199254740993.0,"echo":true}\n';
+      const bunEcho = spawnSync(process.execPath, [bunCli, '--cli-mode', 'call'], {
+        input: echoInput,
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      const rustEcho = spawnSync(rustBin, ['--cli-mode', 'call'], {
+        input: echoInput,
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      expect(bunEcho.status).toBe(0);
+      expect(rustEcho.status).toBe(0);
+      expect(rustEcho.stdout).toBe(bunEcho.stdout);
+      expect(rustEcho.stdout).toBe('{"a":1.4000000000000001,"b":9007199254740992,"echo":true}\n');
 
       // 4. HTTP mode (raw bytes identical to Bun)
       const bunHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
@@ -451,19 +489,28 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         await rustWs.stop();
       }
 
-      // 7. MCP stdio (content[0].text identical to Bun + structuredContent normalized ints, no 1.0/-0.0)
+      // 7. MCP stdio (content[0].text identical to Bun + structuredContent normalized ints & round-to-even ties)
       const bunMcpRaw = await mcpStdioCallTool(process.execPath, [bunCli, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], 'num-twin');
       const rustMcpRaw = await mcpStdioCallTool(rustBin, ['--cli-mode', 'mcp', '--mcp-transport', 'stdio'], 'num-twin');
       const bunMcpMsg = JSON.parse(bunMcpRaw);
       const rustMcpMsg = JSON.parse(rustMcpRaw);
       expect(rustMcpMsg.result.content[0].text).toBe(bunMcpMsg.result.content[0].text);
       expect(rustMcpMsg.result.content[0].text).toBe(expectedCompact);
-      // Verify structuredContent wire tokens normalized (no "c_one":1.0 or "b_neg_zero":-0.0)
-      expect(rustMcpRaw).toContain('"b_neg_zero":0');
-      expect(rustMcpRaw).toContain('"c_one":1');
-      expect(rustMcpRaw).toContain('"e_hundred":100');
-      expect(rustMcpRaw).not.toContain('"c_one":1.0');
-      expect(rustMcpRaw).not.toContain('"b_neg_zero":-0.0');
+      // Verify structuredContent wire tokens: normalized ints (incl. 2**60 JS shortest digits) & round-to-even ties
+      const scIdx = rustMcpRaw.indexOf('"structuredContent":');
+      expect(scIdx).toBeGreaterThan(-1);
+      const scSlice = rustMcpRaw.slice(scIdx);
+      expect(scSlice).toContain('"b_neg_zero":0');
+      expect(scSlice).toContain('"c_one":1');
+      expect(scSlice).toContain('"e_hundred":100');
+      expect(scSlice).toContain('"v_tie_neg25":2.9802322387695312e-8');
+      expect(scSlice).toContain('"w_tie_big":1125899906842624.2');
+      expect(scSlice).toContain('"x_pow60":1152921504606847000');
+      expect(scSlice).not.toContain('"c_one":1.0');
+      expect(scSlice).not.toContain('"b_neg_zero":-0.0');
+      // Documented rmcp/serde_json::Value structuredContent sub-range limitations (content[0].text is exact)
+      expect(scSlice).toMatch(/"i_e20":1e\+?20/);
+      expect(scSlice).toContain('"n_e_neg6":1e-6');
 
       // 8. MCP Streamable HTTP companion /mcp/input & /mcp/ws (raw bytes identical to Bun)
       const bunMcpHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Listening on [^:]+:(\d+)/);

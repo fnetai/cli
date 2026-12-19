@@ -19,16 +19,46 @@ pub mod js_json {
         } else {
             value
         };
-        let sci = format!("{abs:e}");
-        let (mantissa, exp_str) = sci.split_once('e').expect("scientific notation contains e");
-        let exp: i32 = exp_str.parse().expect("valid decimal exponent");
+        // Obtain shortest round-to-even decimal digits from serde_json's CompactFormatter
+        // (matching ECMA-262 Number::toString / JS JSON.stringify on exact halfway ties).
+        let mut raw = Vec::with_capacity(32);
+        CompactFormatter.write_f64(&mut raw, abs)?;
+        let raw_str = std::str::from_utf8(&raw).expect("ASCII float");
+        let (mantissa, base_exp): (&str, i32) = match raw_str.split_once(['e', 'E']) {
+            Some((m, e)) => (m, e.parse().expect("valid decimal exponent")),
+            None => (raw_str, 0),
+        };
         let mut digits = [0u8; 32];
         let mut k: usize = 0;
+        let mut exp = base_exp;
+        let mut seen_dot = false;
+        let mut first_nonzero = false;
         for b in mantissa.bytes() {
-            if b != b'.' {
+            if b == b'.' {
+                seen_dot = true;
+            } else if !first_nonzero {
+                if b == b'0' {
+                    if seen_dot {
+                        exp -= 1;
+                    }
+                } else {
+                    first_nonzero = true;
+                    digits[0] = b;
+                    k = 1;
+                    if seen_dot {
+                        exp -= 1;
+                    }
+                }
+            } else {
                 digits[k] = b;
                 k += 1;
+                if !seen_dot {
+                    exp += 1;
+                }
             }
+        }
+        while k > 1 && digits[k - 1] == b'0' {
+            k -= 1;
         }
         let n = exp + 1;
         let k_i32 = k as i32;
@@ -154,10 +184,17 @@ pub mod js_json {
                         if f == 0.0 {
                             *n = Number::from(0u64);
                         } else if f.is_finite() && f.fract() == 0.0 {
-                            if f >= 0.0 && f < 18446744073709551616.0 {
-                                *n = Number::from(f as u64);
-                            } else if f >= -9223372036854775808.0 && f < 0.0 {
-                                *n = Number::from(f as i64);
+                            let mut buf = Vec::with_capacity(32);
+                            if write_js_f64(&mut buf, f).is_ok() {
+                                if let Ok(s) = std::str::from_utf8(&buf) {
+                                    if f >= 0.0 {
+                                        if let Ok(u) = s.parse::<u64>() {
+                                            *n = Number::from(u);
+                                        }
+                                    } else if let Ok(i) = s.parse::<i64>() {
+                                        *n = Number::from(i);
+                                    }
+                                }
                             }
                         }
                     }

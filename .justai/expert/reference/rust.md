@@ -230,7 +230,7 @@ features:
 - Supports concurrent requests (parallel for both sync and async Cores) and HTTP/1.1 keep-alive (idle keep-alive connections and incomplete request headers time out after 12 s via `hyper` `header_read_timeout`; Bun closes idle keep-alive connections at ~6 s, and a pooled client reusing a connection right as it closes can see `ECONNRESET`). Installs no custom `SIGINT`/`SIGTERM` handler (default OS signal disposition, matching Bun so supervisors such as systemd see clean signal termination rather than a non-zero exit code). Server log writes ignore both stdout and stderr write errors (`EPIPE` / broken stderr) so closing a downstream pipe reader (`| head -2`) or dropping stderr never panics or stops the server.
 
 Known differences vs Bun in HTTP mode:
-- JSON number output uses JS `JSON.stringify` formatting across all Rust modes (`1.0` → `1`, `-0.0` → `0`, non-finite floats → `null`, ECMA-262 scientific/fixed thresholds, since #276/#358). Remaining `serde_json` differences: exact 64-bit integers beyond `2^53` stay exact instead of rounding to IEEE-754 float64, while input parsing of float overflow such as `1e400` and lone UTF-16 surrogates still follow `serde_json` rules.
+- JSON number output uses JS `JSON.stringify` formatting across all Rust modes (`1.0` → `1`, `-0.0` → `0`, non-finite floats → `null`, ECMA-262 scientific/fixed thresholds, round-to-even ties, and exact `serde_json` `float_roundtrip` input parsing, since #276/#358). Remaining `serde_json` differences: exact 64-bit integers beyond `2^53` stay exact instead of rounding to IEEE-754 float64, while input parsing of float overflow such as `1e400` and lone UTF-16 surrogates still follow `serde_json` rules.
 - JSON parse error messages come from `serde_json` rather than JavaScriptCore.
 - A leading slash on `cli.http.path` or `cli.mcp.path` (e.g. `path: /custom`) is normalized to `/custom` in both Bun and Rust (since #402).
 - When `[::]` is already held by an IPv6-only socket, Bun falls back to IPv4 whereas Rust exits with `AddrInUse`.
@@ -349,6 +349,7 @@ features:
   - A request with an unknown top-level field gets an answer from Rust, while Bun drops it.
   - Passing `"arguments": null` on `tools/call` produces different error wording.
   - Rare JSON Schema validation keyword details come from Rust `jsonschema` rather than Ajv.
+  - MCP `structuredContent` (serialized directly by `rmcp` via `serde_json::Value` without `arbitrary_precision`) normalizes `-0.0` and integral floats up to `u64::MAX` / `i64::MIN` (including `2^53`..`2^64` via JS shortest digits), while `content[0].text` uses full ECMA-262 formatting; two float sub-ranges still follow plain `serde_json` inside `structuredContent`: integral floats `>= 2^64` below `1e21` (e.g. `1e20` → `1e+20`) and floats in `[1e-6, 1e-5)` (e.g. `1e-6` → `1e-6` instead of `0.000001`).
 
 ## Secrets (`secrets:`)
 

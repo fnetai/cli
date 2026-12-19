@@ -90,7 +90,12 @@ export default async function initDependenciesRust(apiContext) {
 
   // Base dependencies required by the Flownet Rust Layers
   depMap.set('serde', { version: '1', features: ['derive'] });
-  depMap.set('serde_json', rust.isFlow ? { version: '1', features: ['preserve_order'] } : '1');
+  depMap.set(
+    'serde_json',
+    rust.isFlow
+      ? { version: '1', features: ['preserve_order', 'float_roundtrip'] }
+      : { version: '1', features: ['float_roundtrip'] }
+  );
 
   if (rust.isAsync) {
     depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros'] });

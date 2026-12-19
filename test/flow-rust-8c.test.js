@@ -185,8 +185,8 @@ flows: g::file://./src/index.yml
     expect(rsCli).toContain('(Flownet Rust flow)');
     expect(rsCli).not.toContain('(Flownet Rust node)');
 
-    // Flow enables serde_json preserve_order while Rust node keeps plain serde_json = "1"
-    expect(cargo).toContain('serde_json = { version = "1", features = ["preserve_order"] }');
+    // Flow enables serde_json preserve_order (+ float_roundtrip) while Rust node omits preserve_order
+    expect(cargo).toContain('serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }');
   }, 60_000);
 
   test('H2: flows declaring tool: automatically enable MCP and emit MCP_FLOW_TOOL_SPECS without single-tool constants', () => {
@@ -273,7 +273,7 @@ order:
     expect(cliNormal).toContain('--json <json>');
   }, 60_000);
 
-  test('run_call_mode drains detached tasks on Rust flows and stays untouched on Rust nodes (and Rust nodes keep serde_json = "1")', () => {
+  test('run_call_mode drains detached tasks on Rust flows and stays untouched on Rust nodes (and Rust nodes omit preserve_order)', () => {
     const flowDir = makeTempDir('fnet-8c-call-drain-', {
       'fnet.yml': `name: call-drain-flow\nfeatures:\n  s::runtime.type: rust\nflows: g::file://./src/index.yml\n`,
       'src/index.yml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
@@ -293,7 +293,7 @@ order:
     const nodeCargo = fs.readFileSync(path.join(nodeDir, '.workspace', 'Cargo.toml'), 'utf8');
     expect(nodeCli).not.toContain('drain_detached');
     expect(nodeCli).toContain('(Flownet Rust node)');
-    expect(nodeCargo).toContain('serde_json = "1"');
+    expect(nodeCargo).toContain('serde_json = { version = "1", features = ["float_roundtrip"] }');
     expect(nodeCargo).not.toContain('preserve_order');
   }, 60_000);
 
