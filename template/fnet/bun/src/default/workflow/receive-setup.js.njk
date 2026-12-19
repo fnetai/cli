@@ -1,0 +1,51 @@
+{# Receive continuation imports, RECEIVES dispatch table, and JSON checker; included by workflow.js.njk when receives is truthy. #}
+{# THE STEPS THAT RECEIVE (receive:, fnetai/cli#212). A step that receives makes the leg wait
+   in a host that keeps runs (an Atom), and keeps in what the run keeps the place to go on at
+   and the variables of the flow: { $flownet: { flow, step, at, fingerprint, variables } }. The
+   next leg of this flow begins at the step after it. The fingerprint is a digest of the flow as
+   it is written: a leg of another build does not guess where to go on. #}
+{% for step in receives %}{% if step.context.next and not step.context.next.definition.dynamic %}
+import R{{ loop.index }}_{{ step.context.next.codeKey }} from "./blocks/{{ step.context.next.codeKey }}.js";
+{% endif %}{% endfor %}
+{% for step in receiveDefines %}{% if not step.definition.dynamic %}
+import D_{{ step.codeKey }} from "./blocks/{{ step.codeKey }}.js";
+{% endif %}{% endfor %}
+const NAME = {{ name | dump | safe }};
+const FINGERPRINT = {{ fingerprint | dump | safe }};
+{# What a run keeps of one wait, at most (Atom's RN2). #}
+const KEEP_MOST = 256 * 1024;
+{# Each step that receives, by its path: the step the next leg begins at (null: the flow ends
+   there), the variable that gets the message, the block of that step, and the steps before it
+   whose functions (modules with export:) are defined again first. #}
+const RECEIVES = new Map([
+{% for step in receives %}  [{{ step.indexKey | dump | safe }}, { at: {{ (step.context.next.indexKey if step.context.next else null) | dump | safe }}, as: {{ (step.context.transform.receiveAs or null) | dump | safe }}, to: {% if step.context.next %}async () => {% if step.context.next.definition.dynamic %}(await import("./blocks/{{ step.context.next.codeKey }}.js")).default{% else %}R{{ loop.index }}_{{ step.context.next.codeKey }}{% endif %}{% else %}null{% endif %},
+    defines: [{% for one in step.defines %}async () => {% if one.definition.dynamic %}(await import("./blocks/{{ one.codeKey }}.js")).default{% else %}D_{{ one.codeKey }}{% endif %}, {% endfor %}] }],
+{% endfor %}]);
+const bytes = (text) => new TextEncoder().encode(text).length;
+{# What JSON cannot write as it is, by its path: a function, a class instance (a Date too), a
+   cycle, a number that is not finite. A key whose value is undefined is not written, as JSON
+   does; in a list it would be null, so there it is refused. #}
+function notJson(value, path, seen) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return undefined;
+  if (typeof value === 'number') return Number.isFinite(value) ? undefined : `${path} is ${value}, which JSON writes as null`;
+  if (typeof value === 'undefined') return `${path} is undefined, which JSON writes as null in a list`;
+  if (typeof value !== 'object') return `${path} is a ${typeof value}, which JSON cannot write`;
+  if (seen.includes(value)) return `${path} holds itself (a cycle), which JSON cannot write`;
+  if (Array.isArray(value)) {
+    seen.push(value);
+    for (let i = 0; i < value.length; i++) { const said = notJson(value[i], `${path}[${i}]`, seen); if (said) return said; }
+    seen.pop();
+    return undefined;
+  }
+  const proto = globalThis.Object.getPrototypeOf(value);
+  if (proto !== globalThis.Object.prototype && proto !== null)
+    return value instanceof Date ? `${path} is a Date (keep it as text: its toISOString())` : `${path} is an instance of ${proto?.constructor?.name || 'a class'}, which JSON writes as a plain object`;
+  seen.push(value);
+  for (const key of globalThis.Object.keys(value)) {
+    if (value[key] === undefined) continue;
+    const said = notJson(value[key], `${path}.${key}`, seen);
+    if (said) return said;
+  }
+  seen.pop();
+  return undefined;
+}
