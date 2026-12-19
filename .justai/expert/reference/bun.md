@@ -8,7 +8,7 @@ tags:
   - reference
 
 summary: |
-  A map of what Bun 1.4.5 has built in, for the agents and developers who build Flownet and
+  A map of what Bun 1.5.0 has built in, for the agents and developers who build Flownet and
   Atom on Bun: for each built-in or family, what it does, which Node API or npm package it
   replaces, its sharp edge (checked with a `bun -e` probe), and the official page. Reach for a
   built-in before adding a package: one runtime, fewer dependencies, speed, and the code we
@@ -59,7 +59,7 @@ queries:
   - "Why did my setTimeout fire immediately?"
   - "Why did bun install -g not run the postinstall script?"
   - "Why was my binary killed after I replaced it on macOS?"
-  - "Which Bun APIs from the docs are missing in Bun 1.4.5?"
+  - "What changed in Bun 1.5.0 built-ins?"
   - "How do I refresh the Bun built-ins document?"
 
   # Noun/keyword phrases
@@ -162,8 +162,8 @@ queries:
 
 # Bun's built-ins
 
-Fresh as of **Bun 1.4.5** (`bun --version`, revision `a7733435c`), checked on macOS arm64 on
-2026-12-16. Each sharp edge below was checked with a `bun -e` probe on 1.4.5 unless it says
+Fresh as of **Bun 1.5.0** (`bun --version`, revision `9749a871a`), checked on macOS arm64 on
+2026-12-19. Each sharp edge below was checked with a `bun -e` probe on 1.5.0 unless it says
 "per the Bun docs".
 
 **Refresh it** when the Bun version changes. Before each release of the CLI, the version pinned
@@ -186,16 +186,20 @@ So the first question before a dependency is: does Bun already do it?
 Keep a package when the built-in lacks what you need (e.g. `semver.inc`), and say why. Code that
 may still run under node guards the call: `globalThis.Bun?.YAML ? Bun.YAML.parse(t) : fallback(t)`.
 
-## Missing in 1.4.5
+## New in 1.5.0
 
-The docs on `main` are ahead of the release. Not in 1.4.5, though documented there:
+The features that were missing in 1.4.5 are all present in 1.5.0:
 
-- `Bun.diff`: `typeof Bun.diff` is `undefined`.
-- `bun lint`: "Script not found".
-- `Bun.Archive` zip: `{ format: "zip" }` is ignored and a tar comes out. Reading an archive
-  from a `Bun.file(...)` fails with `ReadError`.
+- `Bun.diff` (`lines`, `words`, `chars`, `arrays`, `hunks`, `createPatch`, `parsePatch`, `applyPatch`).
+- `bun lint` (ESLint/oxlint-compatible linter), `bun fmt` (Prettier-compatible formatter), `bun check` (type checker), and `bun compile` (experimental ahead-of-time native compiler).
+- `Bun.Archive` zip support (`Bun.Archive.write("a.zip", files)` writes a zip archive, and `new Bun.Archive(Bun.file(p))` reads it directly).
 
-`bun check` (type checking) is in 1.4.5.
+Notable 1.5.0 breaking changes to keep in mind:
+
+- `Bun.serve()` and `bun build` default to production mode (use `--hot` / `--watch` or `development: true` for dev mode).
+- Async assertions in `bun test` (`.resolves`, `.rejects`, async `toThrow()`) require an explicit `await`.
+- A top-level `await` with nothing keeping the event loop alive exits with code `13` (a signal listener alone does not keep the process open).
+- `os.userInfo()` on macOS and Linux reads the system user database instead of `$USER`/`$HOME`/`$SHELL`; `os.homedir()` still reads `HOME` at process start and caches it.
 
 ---
 
@@ -247,6 +251,8 @@ bundled assets as well. Replaces `node:http`, `express`, `fastify`, `ws` and `se
 - A route that has only `GET` does not answer a `POST`: the request falls to the next route that
   matches (here a `/api/*` wildcard), then to `fetch`.
 - A handler that throws, with no `error` handler, answers 500. A busy port throws `EADDRINUSE`.
+- Since 1.5.0, `Bun.serve()` defaults to production mode unless run with `--hot`/`--watch` (or
+  `development: true`), and supports HTTP/2.
 - Per the Bun docs, a connection with no bytes for 10 s is closed (`idleTimeout`, at most 255,
   `0` off). A slow handler that writes nothing gets a reset.
 
@@ -354,7 +360,10 @@ embedded assets. Replaces `esbuild`, `rollup`, `webpack`, `tsup`, `pkg` and `nex
 
 - A failed build throws an `AggregateError`; with `throw: false` it gives `success: false` and
   `logs`.
-- A compiled hello-world was 89 MB on macOS arm64: the runtime is inside.
+- Since 1.5.0, `bun build` defaults to production mode regardless of `NODE_ENV` (pass
+  `--development` or `development: true` for dev builds).
+- A compiled hello-world was ~139 MB on macOS arm64 in 1.5.0 (the runtime is inside; `--trim`
+  drops unused built-ins). `bun compile` (`compile: { aot: true }`) compiles ahead of time.
 - Per the Bun docs, a compiled program loads a `.env` (and `bunfig.toml`) from its working folder
   unless built with `--no-compile-autoload-dotenv`.
 
@@ -367,6 +376,8 @@ embedded assets. Replaces `esbuild`, `rollup`, `webpack`, `tsup`, `pkg` and `nex
 Replaces `jest`, `vitest`, `mocha`, `chai` and `sinon` for most uses.
 
 - `toEqual` ignores `undefined` properties; `toStrictEqual` does not.
+- Since 1.5.0, async assertions (`.resolves`, `.rejects`, async `toThrow()`) return a promise and
+  must be `await`ed.
 - A new snapshot fails under `CI=true` ("Snapshot creation is disabled in CI environments") until
   `--update-snapshots`. Commit the `__snapshots__` folder.
 - The default timeout per test is 5000 ms (`--timeout`).
@@ -502,13 +513,11 @@ developer machine (`declare-and-read-the-secrets-a-project-needs.md`).
 
 ## Archives and compression: `Bun.Archive`, `Bun.gzipSync`, `Bun.zstdCompress`
 
-`new Bun.Archive({ "path": data })` makes a tar (`compress: "gzip"` for `.tar.gz`); `.bytes()`,
-`.files()` and `.extract(dir)` read one. `gzipSync`/`gunzipSync`, `deflateSync`/`inflateSync`
-and `zstdCompress(Sync)`/`zstdDecompress(Sync)` compress bytes. Replaces `tar`, `tar-stream`,
-`pako` and `zstd` packages; zip still needs a package in 1.4.5.
-
-- In 1.4.5 `{ format: "zip" }` gave a tar, and `new Bun.Archive(Bun.file(p))` failed with
-  `ReadError`. Pass `await Bun.file(p).bytes()`.
+`new Bun.Archive({ "path": data })` makes a tar (`compress: "gzip"` for `.tar.gz`) or a zip
+(`Bun.Archive.write("a.zip", files)` since 1.5.0); `.bytes()`, `.files()` and `.extract(dir)`
+read one (including directly from `new Bun.Archive(Bun.file(p))`). `gzipSync`/`gunzipSync`,
+`deflateSync`/`inflateSync` and `zstdCompress(Sync)`/`zstdDecompress(Sync)` compress bytes.
+Replaces `tar`, `tar-stream`, `pako`, `zstd`, and zip packages.
 
 <https://bun.com/docs/runtime/archive> · <https://bun.com/docs/runtime/utils>
 

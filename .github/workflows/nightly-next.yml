@@ -45,7 +45,7 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Evaluate nightly next eligibility
         id: due
         env:
@@ -69,7 +69,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Install dependencies (skip postinstall to keep bin/ as shims)
         run: bun install --frozen-lockfile --ignore-scripts
@@ -129,7 +129,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Open or update main-red issue
         env:
           GH_TOKEN: ${{ github.token }}

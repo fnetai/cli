@@ -56,7 +56,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -192,7 +192,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Install dependencies (skip postinstall to keep bin/ as shims)
         run: bun install --frozen-lockfile --ignore-scripts
@@ -260,7 +260,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       # npm accepts a publish at once but serves the new version only after it has
       # processed it, which can take minutes. Ask the registry the way an install does
@@ -355,7 +355,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       # npm accepts a publish at once but serves the new version only after it has
       # processed it, which can take minutes. Ask the registry the way an install does
@@ -485,10 +485,10 @@ jobs:
             echo "✗ failed to pull $target from: $*" >&2
             return 1
           }
-          pull_image oven/bun:1.4.5 \
-            mirror.gcr.io/oven/bun:1.4.5 \
-            oven/bun:1.4.5
-          docker run --rm -e VERSION="$VERSION" oven/bun:1.4.5 bash -euo pipefail -c '
+          pull_image oven/bun:1.5.0 \
+            mirror.gcr.io/oven/bun:1.5.0 \
+            oven/bun:1.5.0
+          docker run --rm -e VERSION="$VERSION" oven/bun:1.5.0 bash -euo pipefail -c '
             while NODE_BIN=$(command -v node 2>/dev/null); do rm -f "$NODE_BIN"; done
             if command -v node >/dev/null 2>&1; then
               echo "✗ node must not be present in oven/bun container"
