@@ -3,13 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
 const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
 const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
 
-const TMP_DIRS = [];
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-rust-p1-target-');
+const TMP_DIRS = CARGO_TARGET.owned ? [CARGO_TARGET.dir] : [];
 function makeTempProject(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-p1-'));
   TMP_DIRS.push(dir);
@@ -24,6 +26,7 @@ function makeTempProject(files) {
 function runFnode(cwd, args) {
   return spawnSync(process.execPath, [FNODE_CLI, ...args], {
     cwd,
+    env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir },
     encoding: 'utf8',
     timeout: 180_000,
   });
@@ -168,7 +171,12 @@ describe('Rust cli:compile and cli:compile:dev staging into .bin', () => {
     // 2. Direct `bun run cli:compile:dev` inside .workspace stages even when .bin is removed AND clears stale .fbin.json
     fs.rmSync(binPath, { force: true });
     fs.writeFileSync(metaPath, '{"sha256":"stale"}\n', 'utf8');
-    const pkgDev = spawnSync('bun', ['run', 'cli:compile:dev'], { cwd: wsDir, encoding: 'utf8', timeout: 180_000 });
+    const pkgDev = spawnSync('bun', ['run', 'cli:compile:dev'], {
+      cwd: wsDir,
+      env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir },
+      encoding: 'utf8',
+      timeout: 180_000,
+    });
     expect(pkgDev.status).toBe(0);
     expect(fs.existsSync(binPath)).toBe(true);
     expect(fs.existsSync(metaPath)).toBe(false);

@@ -4,14 +4,16 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
 const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
 const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
 
-const SHARED_TARGET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-mcp-http-target-'));
-const TMP_DIRS = [SHARED_TARGET_DIR];
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-rust-mcp-http-target-');
+const SHARED_TARGET_DIR = CARGO_TARGET.dir;
+const TMP_DIRS = CARGO_TARGET.owned ? [SHARED_TARGET_DIR] : [];
 
 function makeTempDir(prefix, files = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

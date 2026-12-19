@@ -22,6 +22,7 @@ import deployToBinary, {
   createArchive,
 } from '../src/builder/deploy/binary/index.js';
 import { sha256 } from '../src/utils/fbin/compile.js';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
@@ -41,7 +42,9 @@ function makeTempDir(prefix, files = {}) {
 }
 
 // Reuse one Cargo target dir across Rust deploy tests so serde/serde_json compile once.
-const SHARED_TARGET_DIR = makeTempDir('fnet-p5-cargo-target-');
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-p5-cargo-target-');
+const SHARED_TARGET_DIR = CARGO_TARGET.dir;
+if (CARGO_TARGET.owned) TMP_DIRS.push(SHARED_TARGET_DIR);
 
 afterAll(() => {
   for (const dir of TMP_DIRS) {
