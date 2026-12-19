@@ -4,6 +4,7 @@ import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
+import { assertValidEnvVarName } from '../../common/cli-serves.js';
 
 export default async ({
   atom,
@@ -100,6 +101,14 @@ export default async ({
 
   // Handle params.files
   await processFiles(params?.files, outDir);
+
+  // Validate cli.serves.host_env before Dockerfile template rendering (Rule 11)
+  const cliServesHostEnv = atom?.doc?.features?.cli?.host
+    ? atom?.doc?.features?.cli?.serves?.host_env
+    : undefined;
+  if (cliServesHostEnv !== undefined) {
+    assertValidEnvVarName('cli.serves.host_env', cliServesHostEnv);
+  }
 
   // Render templates with updated config
   await fnetRenderTemplatesDir({
