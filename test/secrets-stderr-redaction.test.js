@@ -412,6 +412,8 @@ if (req.mode === 'boundary') {
     description: "Overlap secret A"
   overlap_b:
     description: "Overlap secret B"
+  tokr:
+    description: "Token-substring secret (#411)"
 `;
     const flowDir = buildFlow(
       'b123-bun',
@@ -548,5 +550,17 @@ if (req.mode === 'boundary') {
       expect(ov.stderr).toContain('ov=[secret overlap_a]');
       expect(JSON.parse(ov.stdout.trim()).error.message).toContain('ov=[secret overlap_a]');
     }
+
+    // #411: crashError must not double-redact the stderr tail (short secret "secret" must not mangle [secret api_token])
+    const noDouble = runBunFlow(
+      flowDir,
+      ['--cli-mode', 'call'],
+      { ...runEnv, TOKR: 'secret' },
+      '{"scenario":"bin-overlap"}\n',
+    );
+    expect(noDouble.status).toBe(1);
+    const noDoubleMsg = JSON.parse(noDouble.stdout.trim()).error.message;
+    expect(noDoubleMsg).toContain('ov=[secret overlap_a]');
+    expect(noDoubleMsg).not.toContain('[[secret tokr]');
   });
 });

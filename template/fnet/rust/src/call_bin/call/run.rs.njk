@@ -450,13 +450,19 @@ pub async fn call_bin(
                 .unwrap_or_default();
 
             let crash_error = |detail: String, code: Value| -> crate::core::flow_engine::FlowStepError {
+{%- if rust.secretsEnabled %}
+                let prefix = redactor.redact(&format!("bin:{name} {detail}"));
+                let msg = if tail_text.is_empty() {
+                    prefix
+                } else {
+                    format!("{prefix}: {tail_text}")
+                };
+{%- else %}
                 let msg = if tail_text.is_empty() {
                     format!("bin:{name} {detail}")
                 } else {
                     format!("bin:{name} {detail}: {tail_text}")
                 };
-{%- if rust.secretsEnabled %}
-                let msg = redactor.redact(&msg);
 {%- endif %}
                 crate::core::flow_engine::FlowStepError::new(msg)
                     .with_name("BinaryCallError")

@@ -224,6 +224,8 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     description: "Overlap secret A"
   overlap_b:
     description: "Overlap secret B"
+  tokr:
+    description: "Token-substring secret (#411)"
 `;
     const flowYaml = (runtime) => {
       const errMsg = runtime === 'rust' ? 'e::error["message"].clone()' : 'e::error.message';
@@ -434,6 +436,19 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
         expect(ov.stderr).toContain('ov=[secret overlap_a]');
         expect(JSON.parse(ov.stdout.trim()).error.message).toContain('ov=[secret overlap_a]');
       }
+
+      // 11. #411: call:bin crash message must not double-redact the stderr tail (TOKR="secret" must not mangle [secret ...])
+      const noDouble = runTarget(
+        target,
+        ['--cli-mode', 'call'],
+        { ...runEnv, TOKR: 'secret' },
+        '{"scenario":"bin-crash"}\n',
+      );
+      expect({ label, status: noDouble.status }).toMatchObject({ status: 1 });
+      const noDoubleMsg = JSON.parse(noDouble.stdout.trim()).error.message;
+      expect(noDoubleMsg).toContain('[secret api_token]');
+      expect(noDoubleMsg).not.toContain('[[secret tokr]');
+      expect(noDouble.stdout + noDouble.stderr).not.toContain(SECRET_VAL);
     }
   }, 300_000);
 
@@ -449,6 +464,8 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
     description: "Overlap secret A"
   overlap_b:
     description: "Overlap secret B"
+  tokr:
+    description: "Token-substring secret (#411)"
 `;
     buildRustFlow(
       'shell-only-secrets',
