@@ -59,7 +59,7 @@ const runAsking = async (run, ctx) => {
   } catch {}
   const known = Array.isArray(state.answers) ? state.answers : [];
   for (const [key, response] of Object.entries(ctx?.mcpReq?.inputResponses || {})) {
-    {% if atom.doc.features.receive_ask_enabled === true %}
+    {% if cliView.receiveAsk %}
     if (key === `q${known.length}`) {
       const expired = state.askingUntil !== undefined && Date.now() >= Date.parse(state.askingUntil);
       known.push(expired
@@ -71,7 +71,7 @@ const runAsking = async (run, ctx) => {
     {% endif %}
   }
 
-  {% if atom.doc.features.receive_ask_enabled === true %}
+  {% if cliView.receiveAsk %}
   let progressed = Number.isInteger(state.progressed) && state.progressed > 0 ? state.progressed : 0;
   const cancelled = ctx?.mcpReq?.signal;
   const token = ctx?.mcpReq?._meta?.progressToken;
@@ -215,7 +215,7 @@ const compileSchema = (schema, what) => {
 // The tools: the flows of the project that say tool:, in the order of the flows file.
 const mcpTools = [
 {% for tool in atom.doc.features.mcp_tools %}
-  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and atom.doc.features.cli.extend === true) else 'false' }}{% if atom.doc.features.mcp_subscriptions %}, changes: {{ (tool.changes or []) | dump | safe }}{% endif %} },
+  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and cliView.cliExtend) else 'false' }}{% if atom.doc.features.mcp_subscriptions %}, changes: {{ (tool.changes or []) | dump | safe }}{% endif %} },
 {% endfor %}
 ].map((tool) => {
   const { name, inputSchema, outputSchema, ...config } = tool.definition;
@@ -249,7 +249,7 @@ const mcpToolConfig = {
 // A URI with variables is a template: its variables are the params of the flow.
 const mcpResources = [
 {% for resource in atom.doc.features.mcp_resources %}
-  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, template: {{ 'true' if resource.template else 'false' }}, metadata: {{ resource.metadata | dump | safe }}, Engine: {{ resource.module }}, List: {{ resource.listModule or 'null' }}, variables: {{ resource.variables | dump | safe }}{% if atom.doc.features.mcp_updates %}, updates: {{ (resource.updates or null) | dump | safe }}{% endif %}, extended: {{ 'true' if (resource.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, template: {{ 'true' if resource.template else 'false' }}, metadata: {{ resource.metadata | dump | safe }}, Engine: {{ resource.module }}, List: {{ resource.listModule or 'null' }}, variables: {{ resource.variables | dump | safe }}{% if atom.doc.features.mcp_updates %}, updates: {{ (resource.updates or null) | dump | safe }}{% endif %}, extended: {{ 'true' if (resource.entry and cliView.cliExtend) else 'false' }} },
 {% endfor %}
 ];
 
@@ -303,7 +303,7 @@ const contentsOf = (uri, value, mimeType) => {
 // file. Their arguments are the params of the flow, as texts.
 const mcpPrompts = [
 {% for prompt in atom.doc.features.mcp_prompts %}
-  { name: {{ prompt.name | dump | safe }}, title: {{ (prompt.title or null) | dump | safe }}, description: {{ (prompt.description or null) | dump | safe }}, arguments: {{ (prompt.arguments or null) | dump | safe }}, kinds: {{ prompt.kinds | dump | safe }}, Engine: {{ prompt.module }}, extended: {{ 'true' if (prompt.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+  { name: {{ prompt.name | dump | safe }}, title: {{ (prompt.title or null) | dump | safe }}, description: {{ (prompt.description or null) | dump | safe }}, arguments: {{ (prompt.arguments or null) | dump | safe }}, kinds: {{ prompt.kinds | dump | safe }}, Engine: {{ prompt.module }}, extended: {{ 'true' if (prompt.entry and cliView.cliExtend) else 'false' }} },
 {% endfor %}
 ].map((prompt) => ({
   ...prompt,

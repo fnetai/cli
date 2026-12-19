@@ -7,7 +7,7 @@ for (const tool of mcpTools) {
         // The engine of the flow, with what the tool gives it: its prompt: steps ask the client,
         // a cancelled call stops it, and each step it starts is progress.
         const Engine = class extends tool.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
-        {% if atom.doc.features.cli.extend === true %}
+        {% if cliView.cliExtend %}
         // The flow the program runs goes through cli/index.js of the project, as its own runs do.
         return tool.extended ? await runExtended(args || {}, { Engine }) : await new Engine().run(args || {});
         {% else %}
@@ -34,7 +34,7 @@ server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
   try {
     const outcome = await runAsking(async (given) => {
       const AskingEngine = class extends Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
-      {% if atom.doc.features.cli.extend===true %}
+      {% if cliView.cliExtend %}
       return await runExtended(args, { Engine: AskingEngine });
       {% else %}
       return await new AskingEngine().run(args);
@@ -55,7 +55,7 @@ for (const resource of mcpResources) {
   const read = async (uri, variables, ctx) => {
     const outcome = await runAsking(async (given) => {
       const Engine = class extends resource.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
-      {% if atom.doc.features.cli.extend === true %}
+      {% if cliView.cliExtend %}
       // The flow the program runs goes through cli/index.js of the project, as its own runs do.
       return resource.extended ? await runExtended({ ...(variables || {}) }, { Engine }) : await new Engine().run({ ...(variables || {}) });
       {% else %}
@@ -86,7 +86,7 @@ for (const prompt of mcpPrompts) {
   const get = async (args, ctx) => {
     const outcome = await runAsking(async (given) => {
       const Engine = class extends prompt.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
-      {% if atom.doc.features.cli.extend === true %}
+      {% if cliView.cliExtend %}
       return prompt.extended ? await runExtended({ ...(args || {}) }, { Engine }) : await new Engine().run({ ...(args || {}) });
       {% else %}
       return await new Engine().run({ ...(args || {}) });

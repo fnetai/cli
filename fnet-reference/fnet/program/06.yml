@@ -1,0 +1,61 @@
+$meta:
+  subject: program
+  tags:
+    - cli
+    - cli-mode
+    - http
+    - mcp
+    - path
+  queries:
+    - "How do I set a custom HTTP or MCP path with a leading slash?"
+    - "features.cli.http.path"
+    - "features.cli.mcp.path"
+  notes:
+    - |
+      A leading slash on cli.http.path or cli.mcp.path (such as /x) is
+      normalized to a single leading slash (/x) in both Bun and Rust, so
+      writing /x and x serve the exact same endpoint.
+
+$play:
+  http:
+    entry: program
+    mode: http
+    port: 8794
+    steps:
+      - post: { name: Ada }
+      - status: 200
+      - returns: { greeting: "Hello, Ada" }
+      - post: { name: Ada }
+        path: /x
+      - status: 200
+      - returns: { greeting: "Hello, Ada" }
+      - post: { name: Ada }
+        path: /elsewhere
+      - status: 404
+
+  mcp:
+    entry: mcp
+    transport: http
+    port: 8795
+    steps:
+      - tools: [greet]
+      - call: greet
+        with: { name: Ada }
+      - returns: { greeting: "Hello, Ada" }
+
+main:
+  params:
+    - name: world
+  steps:
+    - done:
+        return:
+          greeting: e::'Hello, ' + v.name
+
+greet:
+  tool: Greets a caller by name.
+  params:
+    - name: world
+  steps:
+    - done:
+        return:
+          greeting: e::'Hello, ' + v.name

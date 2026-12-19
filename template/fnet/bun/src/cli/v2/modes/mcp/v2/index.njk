@@ -11,6 +11,7 @@
    - http: Bun.serve, the MCP endpoint at /<path> (mcp), with the Host and
      Origin guards of a local server; optional /<path>/input and /<path>/ws.
    ============================================================================ #}
+{%- from "../../serves.njk" import portFind, hostOr %}
 
 if (cliMode === 'mcp') {
   {% include "./tools.njk" %}
@@ -181,8 +182,8 @@ if (cliMode === 'mcp') {
   }
 
   if (transportType === 'http') {
-    const port = Number([args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port | dump | safe }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false));
-    const configuredHost = args['cli-host'] || args.cli_host{% if atom.doc.features.cli.serves %} || process.env[{{ atom.doc.features.cli.serves.host_env | dump | safe }}]{% if atom.doc.features.cli.host %} || {{ atom.doc.features.cli.host | dump | safe }}{% endif %}{% endif %};
+    const port = Number({{ portFind(cliView.serves) }});
+    const configuredHost = {{ hostOr(cliView.serves) }};
     const host = String(configuredHost || '0.0.0.0');
     const basePath = {{ cliView.mcpBasePath | dump | safe }};
     const mcpEndpoint = `/${basePath}`;
@@ -287,7 +288,7 @@ if (cliMode === 'mcp') {
         if (url.pathname === httpEndpoint && request.method === 'POST') {
           try {
             const input = await request.json();
-            {% if atom.doc.features.cli.extend===true %}
+            {% if cliView.cliExtend %}
             const result = await runExtended(input, { Engine });
             {% else %}
             const result = await new Engine().run(input);
@@ -311,7 +312,7 @@ if (cliMode === 'mcp') {
         async message(ws, message) {
           try {
             const input = JSON.parse(typeof message === 'string' ? message : new TextDecoder().decode(message));
-            {% if atom.doc.features.cli.extend===true %}
+            {% if cliView.cliExtend %}
             const result = await runExtended(input, { Engine });
             {% else %}
             const result = await new Engine().run(input);

@@ -232,7 +232,7 @@ features:
 Known differences vs Bun in HTTP mode:
 - JSON number formatting and edge cases follow `serde_json` rather than JavaScriptCore (`1.0` and `-0.0` serialize as `1.0`/`-0.0` instead of `1`/`0`; overflow such as `1e400`, lone UTF-16 surrogates, and 20-digit integers follow `serde_json` parsing/serialization rules).
 - JSON parse error messages come from `serde_json` rather than JavaScriptCore.
-- A leading slash on `cli.http.path` (e.g. `path: /custom`) is normalized to `/custom` in Rust, whereas Bun currently produces `//custom`.
+- A leading slash on `cli.http.path` or `cli.mcp.path` (e.g. `path: /custom`) is normalized to `/custom` in both Bun and Rust (since #402).
 - When `[::]` is already held by an IPv6-only socket, Bun falls back to IPv4 whereas Rust exits with `AddrInUse`.
 - On a truncated request body followed by TCP half-close, Bun returns `400` without CORS headers whereas Rust returns `500` with CORS headers.
 - Rust validates `--cli-port` strictly as a `u16` and rejects values like `abc` or `8808.0`, whereas Bun binds `8808.0` and interprets `abc` as a Unix socket path.

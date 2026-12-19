@@ -235,7 +235,7 @@ if (cliMode === 'call') {
   }
 
   try {
-    {% if atom.doc.features.cli.extend===true %}
+    {% if cliView.cliExtend %}
     const result = await runExtended(parsed, { Engine });
     {% else %}
     const engine = new Engine();

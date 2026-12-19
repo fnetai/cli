@@ -6,19 +6,38 @@
  */
 
 /**
- * Resolve MCP and HTTP endpoint paths for CLI templates (`create-cli`).
- * `mcpBasePath` omits the leading slash (matching generated `basePath` and
- * distinguishing it from Rust's `rust.mcpPath`, which includes `/`).
+ * Resolve normalized MCP/HTTP endpoint paths and derived feature flags for Bun CLI
+ * templates (`create-cli`). Leading slashes are stripped to match Rust
+ * (`init-features.js`): `mcpBasePath` omits the leading `/` (falling back to `'mcp'`
+ * when empty or slash-only) while `httpPath` always starts with a single `/`.
+ * Also precomputes `receiveAsk`, `cliExtend`, `mcpSdk2`, `a2aEnabled`, `elicitAsk`,
+ * and structured `serves` (`{ portEnv, hostEnv, port, host } | null`).
  */
 export function buildCliView(atom) {
   const doc = atom?.doc || {};
   const features = doc.features || {};
   const cli = features.cli || {};
+  const receiveAsk = features.receive_ask_enabled === true;
+  const mcpSdk2 = cli.mcp?.enabled === true && cli.mcp?.sdk === 2;
+  const a2aEnabled = cli.a2a?.enabled === true;
+  const rawMcpPath = String(cli.mcp?.path || 'mcp').replace(/^\/+/, '');
+  const rawHttpPath = String(cli.http?.path || doc.name || '').replace(/^\/+/, '');
   return {
-    mcpBasePath: cli.mcp?.path || 'mcp',
-    httpPath: `/${cli.http?.path || doc.name || ''}`,
-    receiveAsk: features.receive_ask_enabled === true,
+    mcpBasePath: rawMcpPath || 'mcp',
+    httpPath: `/${rawHttpPath}`,
+    receiveAsk,
     cliExtend: cli.extend === true,
+    mcpSdk2,
+    a2aEnabled,
+    elicitAsk: receiveAsk && (mcpSdk2 || a2aEnabled),
+    serves: cli.serves
+      ? {
+          portEnv: cli.serves.port_env,
+          hostEnv: cli.serves.host_env,
+          port: cli.port || null,
+          host: cli.host || null,
+        }
+      : null,
   };
 }
 

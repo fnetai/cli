@@ -223,7 +223,7 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker }) => {
     return answers;
   };
 
-  {% if atom.doc.features.receive_ask_enabled === true %}
+  {% if cliView.receiveAsk %}
   // Elicitation step for receive: { ask } (fnetai/cli#221): preserves until across replay rounds
   // and returns { timedOut: true } when until expired before or while waiting for the reply.
   const elicitAsk = async (message, requestedSchema, check, meta) => {
@@ -257,5 +257,5 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker }) => {
   };
   {% endif %}
 
-  return { ask, {% if atom.doc.features.receive_ask_enabled === true %}elicitAsk, {% endif %}waiting };
+  return { ask, {% if cliView.receiveAsk %}elicitAsk, {% endif %}waiting };
 };
