@@ -53,6 +53,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/play/entries/mcp/steps.njk',
   'template/fnet/bun/play/entries/program.njk',
   'template/fnet/bun/src/cli/v2/core/args-parser.njk',
+  'template/fnet/bun/src/cli/v2/modes/a2a/task-store.njk',
   'template/fnet/bun/src/cli/v2/modes/error-facts.njk',
   'template/fnet/bun/src/cli/v2/modes/websocket/imports.njk',
   'template/fnet/rust/src/call_bin/call/resolve.rs.njk',
