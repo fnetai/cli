@@ -82,6 +82,8 @@ features:
   t::rust-11::s::cli.mcp:
     enabled: true
     resources: true
+  t::rust-12::print_steps: false
+  t::rust-12::s::runtime.type: rust
   # program: the modes of the command line program that are switched on in the project file.
   t::program-02::s::cli.pipeline.enabled: true
   t::program-03::s::cli.http.enabled: true
@@ -356,6 +358,7 @@ t::rust-11::flows: g::file://./fnet/rust/11.yml
 t::rust-11::secrets:
   api_secret:
     description: API secret for rust-11 combo flow (secrets + call:bin + webhook + mcp tool)
+t::rust-12::flows: g::file://./fnet/rust/12.yml
 
 # The one file an Atom runs at an address (features: host: true), played as an Atom runs it
 # (entry: host): `frun host`.
@@ -1248,3 +1251,4 @@ commands:
   rust-01: frun base --category rust --index 01
   rust-02: frun base --category rust --index 02
   rust-03: frun base --category rust --index 03
+  rust-12: frun base --category rust --index 12

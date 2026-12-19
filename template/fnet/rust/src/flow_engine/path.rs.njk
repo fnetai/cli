@@ -283,28 +283,51 @@ pub fn get_value_path(root: &Value, path: &str) -> Result<Option<Value>, FlowSte
     if segs.is_empty() || !matches!(root, Value::Object(_) | Value::Array(_)) {
         return Ok(None);
     }
-    let mut current = root.clone();
+    let mut current = std::borrow::Cow::Borrowed(root);
     for (idx, seg) in segs.iter().enumerate() {
-        let next = match (seg, &current) {
-            (PathSeg::Key(k), Value::Object(m)) => m.get(k).cloned(),
-            (PathSeg::Key(k), Value::Array(a)) if k == "length" => {
-                Some(serde_json::json!(a.len()))
+        let next: Option<std::borrow::Cow<'_, Value>> = match (seg, current) {
+            (PathSeg::Key(k), std::borrow::Cow::Borrowed(Value::Object(m))) => {
+                m.get(k).map(std::borrow::Cow::Borrowed)
             }
-            (PathSeg::Key(k), Value::String(s)) if k == "length" => {
-                Some(serde_json::json!(s.encode_utf16().count()))
+            (PathSeg::Key(k), std::borrow::Cow::Owned(Value::Object(mut m))) => {
+                m.remove(k).map(std::borrow::Cow::Owned)
             }
-            (PathSeg::Index(i), Value::Array(a)) => a.get(*i).cloned(),
-            (PathSeg::Index(i), Value::Object(m)) => m.get(&i.to_string()).cloned(),
-            (PathSeg::Index(i), Value::String(s)) => {
-                let units: Vec<u16> = s.encode_utf16().collect();
-                units
-                    .get(*i)
-                    .map(|&u| Value::String(String::from_utf16_lossy(&[u])))
+            (PathSeg::Key(k), cur) if k == "length" => match cur.as_ref() {
+                Value::Array(a) => Some(std::borrow::Cow::Owned(serde_json::json!(a.len()))),
+                Value::String(s) => Some(std::borrow::Cow::Owned(serde_json::json!(
+                    s.encode_utf16().count()
+                ))),
+                _ => None,
+            },
+            (PathSeg::Index(i), std::borrow::Cow::Borrowed(Value::Array(a))) => {
+                a.get(*i).map(std::borrow::Cow::Borrowed)
             }
+            (PathSeg::Index(i), std::borrow::Cow::Owned(Value::Array(mut a))) => {
+                if *i < a.len() {
+                    Some(std::borrow::Cow::Owned(a.swap_remove(*i)))
+                } else {
+                    None
+                }
+            }
+            (PathSeg::Index(i), std::borrow::Cow::Borrowed(Value::Object(m))) => {
+                m.get(&i.to_string()).map(std::borrow::Cow::Borrowed)
+            }
+            (PathSeg::Index(i), std::borrow::Cow::Owned(Value::Object(mut m))) => {
+                m.remove(&i.to_string()).map(std::borrow::Cow::Owned)
+            }
+            (PathSeg::Index(i), cur) => match cur.as_ref() {
+                Value::String(s) => {
+                    let units: Vec<u16> = s.encode_utf16().collect();
+                    units.get(*i).map(|&u| {
+                        std::borrow::Cow::Owned(Value::String(String::from_utf16_lossy(&[u])))
+                    })
+                }
+                _ => None,
+            },
             _ => None,
         };
         match next {
-            Some(Value::Null) => {
+            Some(v) if v.is_null() => {
                 if idx + 1 != segs.len() {
                     return Ok(None);
                 }
@@ -316,7 +339,7 @@ pub fn get_value_path(root: &Value, path: &str) -> Result<Option<Value>, FlowSte
             None => return Ok(None),
         }
     }
-    Ok(Some(current))
+    Ok(Some(current.into_owned()))
 }
 
 fn traverse_value_checked(cur: &Value, segs: &[PathSeg]) -> Result<Option<Value>, FlowStepError> {

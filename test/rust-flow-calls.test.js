@@ -2070,7 +2070,7 @@ process.stdout.write('{"done":true}\\n');
     });
 
     // 2. Invalid dot-prop paths throw exact dot-prop v10 error messages at runtime (catchable in try:/except:)
-    const invalidYaml = `main:
+    const invalidBunYaml = `main:
   params:
     - key
   steps:
@@ -2085,30 +2085,49 @@ process.stdout.write('{"done":true}\\n');
                   ok: true
         except:
           return:
-            err: err::message
+            err: e::error.message
 `;
-    const { binPath: rsInvalidBin } = buildRustFlow('rs-391-invalid', invalidYaml);
-    const { entry: bunInvalidEntry } = buildBunFlow('bun-391-invalid', invalidYaml);
+    const invalidRustYaml = `main:
+  params:
+    - key
+  steps:
+    - guard:
+        try:
+          steps:
+            - set_bad:
+                assign:
+                  - v::key: 1
+            - ok:
+                return:
+                  ok: true
+        except:
+          return:
+            err: e::error["message"].clone()
+`;
+    const { binPath: rsInvalidBin } = buildRustFlow('rs-391-invalid', invalidRustYaml);
+    const { entry: bunInvalidEntry } = buildBunFlow('bun-391-invalid', invalidBunYaml);
     const invalidKeys = [
-      'a[x]',
-      'a[0]x',
-      'a[0\\]',
-      'a[0]\\x',
-      'a[0',
-      'a[',
-      'a[+1]',
-      'a[-1]',
-      'a[ 0 ]',
-      '😀[x]',
+      ['a[x]', "Invalid character 'x' in an index at position 3"],
+      ['a[\'k\']', "Invalid character ''' in an index at position 3"],
+      ['a["k"]', 'Invalid character \'"\' in an index at position 3'],
+      ['a[0]x', "Invalid character 'x' after an index at position 5"],
+      ['a[0\\]', "Invalid character '\\' in an index at position 4"],
+      ['a[0]\\x', "Invalid character '\\' after an index at position 5"],
+      ['a[0', 'Index was not closed'],
+      ['a[', 'Index was not closed'],
+      ['a[+1]', "Invalid character '+' in an index at position 3"],
+      ['a[-1]', "Invalid character '-' in an index at position 3"],
+      ['a[ 0 ]', "Invalid character ' ' in an index at position 3"],
+      ['😀[x]', "Invalid character 'x' in an index at position 3"],
     ];
-    for (const key of invalidKeys) {
+    for (const [key, expectedMsg] of invalidKeys) {
       const payload = ['--json', JSON.stringify({ key })];
       const rsErr = runRustBin(rsInvalidBin, payload);
       const bunErr = runBunFlow(bunInvalidEntry, payload);
       expect(rsErr.status).toBe(0);
       expect(bunErr.status).toBe(0);
       expect(rsErr.stdout).toBe(bunErr.stdout);
-      expect(rsErr.json?.err).toBeTruthy();
+      expect(rsErr.json?.err).toBe(expectedMsg);
     }
 
     // 3. get_value_path (.length on string/array, string index, disallowed keys) + non-default dotted params with & without input
