@@ -24,8 +24,6 @@
      that says steps: false (a skill, the front desk) shows none of its own.
    - The same guards as the MCP server: on a loopback address only local hosts
      and pages, and those the project file names (cli.a2a.hosts, origins).
-   - Rule 3 note: plain include tags below preserve exact blank-line seams
-     under renderTemplatesDir (standard FileSystemLoader keeps EOF \n).
    ============================================================================ #}
 
 if (cliMode === 'a2a') {
@@ -40,13 +38,13 @@ if (cliMode === 'a2a') {
   // The skills: the flows of the project that say skill:, in the order of the flows file.
   const skills = [
 {% for skill in atom.doc.features.a2a_skills %}
-    { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and atom.doc.features.cli.extend === true) else 'false' }} },
+    { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and cliView.cliExtend) else 'false' }} },
 {% endfor %}
   ];
   // The front desk: the flow that says agent:. Every message that names no skill goes to it; it
   // routes it (a step that calls a skill), answers it, or asks.
 {% if atom.doc.features.a2a_agent %}
-  const desk = { flow: {{ atom.doc.features.a2a_agent.flow | dump | safe }}, Engine: {{ atom.doc.features.a2a_agent.module }}, extended: {{ 'true' if (atom.doc.features.a2a_agent.entry and atom.doc.features.cli.extend === true) else 'false' }} };
+  const desk = { flow: {{ atom.doc.features.a2a_agent.flow | dump | safe }}, Engine: {{ atom.doc.features.a2a_agent.module }}, extended: {{ 'true' if (atom.doc.features.a2a_agent.entry and cliView.cliExtend) else 'false' }} };
 {% else %}
   const desk = null;
 {% endif %}
@@ -77,11 +75,13 @@ if (cliMode === 'a2a') {
     skills: skills.map(({ card }) => ({ ...card, securityRequirements: [] })),
     signatures: []
   };
-{% include "./task-store.njk" %}
+{%- include "./task-store.njk" %}
+
   // QUESTIONS. A skill asks its prompt: steps of the agent that sent the task, as a tool asks
   // its client (the same questions, the same answers).
-  {% include "../questions.njk" %}
+{%- include "../questions.njk" %}
+  {# plain include: error-facts.njk has no blank line after header #}
   {% include "../error-facts.njk" %}
-{% include "./executor.njk" %}
-{%- include "./server.njk" -%}
+{%- include "./executor.njk" %}
+{%- include "./server.njk" %}
 }

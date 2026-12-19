@@ -12,10 +12,13 @@
  */
 export function buildCliView(atom) {
   const doc = atom?.doc || {};
-  const cli = doc.features?.cli || {};
+  const features = doc.features || {};
+  const cli = features.cli || {};
   return {
     mcpBasePath: cli.mcp?.path || 'mcp',
     httpPath: `/${cli.http?.path || doc.name || ''}`,
+    receiveAsk: features.receive_ask_enabled === true,
+    cliExtend: cli.extend === true,
   };
 }
 
