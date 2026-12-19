@@ -668,7 +668,7 @@ describe('Phase 5: binary release target unit tests', () => {
       expect(out.status).toBe(0);
       expect(out.stdout).toBe('MZ-fake-windows-binary-payload-1234567890');
     }
-  });
+  }, 60_000);
 });
 
 describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {

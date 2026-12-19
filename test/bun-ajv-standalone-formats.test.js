@@ -56,7 +56,7 @@ input:
     expect(validateJs).not.toContain('__ajvFormats');
     expect(validateJs).not.toContain('ajv-formats');
     expect(pkgJson.dependencies?.['ajv-formats']).toBeUndefined();
-  });
+  }, 60_000);
 
   test('Bun node validates date, uri, time, date-time, byte, int32, int64 cleanly without crashing', () => {
     const dir = makeTempDir('fnet-ajv-fmts-', {

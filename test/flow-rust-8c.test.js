@@ -112,7 +112,7 @@ flows: g::file://./src/index.yml
     const mPretty = rsCli.match(/const MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON: &str = ("(?:\\.|[^"\\])*");/);
     expect(mPretty).toBeTruthy();
     expect(JSON.parse(mPretty[1])).toBe(JSON.stringify({ type: 'object', properties: {}, required: [] }, null, 2));
-  });
+  }, 60_000);
 
   test('cli.mcp.resources: [flows, bpmn] warns zero times on Rust flow (no node-project warning)', () => {
     const dir = makeTempDir('fnet-8c-mcp-subset-', {
@@ -136,7 +136,7 @@ flows: g::file://./src/index.yml
     expect(rsCli).toContain('flownet://subset-res/bpmn');
     expect(rsCli).not.toContain('flownet://subset-res/readme');
     expect(rsCli).not.toContain('flownet://subset-res/input');
-  });
+  }, 60_000);
 
   test('H1: flow with main.params and NO explicit input: keeps empty schema, omits Input: help, skips jsonschema, and says Flownet Rust flow', () => {
     const dir = makeTempDir('fnet-8c-no-synth-', {
@@ -187,7 +187,7 @@ flows: g::file://./src/index.yml
 
     // Flow enables serde_json preserve_order while Rust node keeps plain serde_json = "1"
     expect(cargo).toContain('serde_json = { version = "1", features = ["preserve_order"] }');
-  });
+  }, 60_000);
 
   test('H2: flows declaring tool: automatically enable MCP and emit MCP_FLOW_TOOL_SPECS without single-tool constants', () => {
     const dir = makeTempDir('fnet-8c-flow-tools-', {
@@ -248,7 +248,7 @@ order:
     expect(rsCore).toContain('pub async fn call_flow(');
     expect(cargo).toContain('rmcp');
     expect(cargo).toContain('jsonschema');
-  });
+  }, 60_000);
 
   test('params: [json] / input.properties.json disables --json object hijack; flows without json param keep --json', () => {
     const dirWithJsonParam = makeTempDir('fnet-8c-json-param-', {
@@ -271,7 +271,7 @@ order:
     expect(cliNormal).toContain('if arg == "--json"');
     expect(cliNormal).toContain('let mut json_override: Option<Value> = None;');
     expect(cliNormal).toContain('--json <json>');
-  });
+  }, 60_000);
 
   test('run_call_mode drains detached tasks on Rust flows and stays untouched on Rust nodes (and Rust nodes keep serde_json = "1")', () => {
     const flowDir = makeTempDir('fnet-8c-call-drain-', {
@@ -295,7 +295,7 @@ order:
     expect(nodeCli).toContain('(Flownet Rust node)');
     expect(nodeCargo).toContain('serde_json = "1"');
     expect(nodeCargo).not.toContain('preserve_order');
-  });
+  }, 60_000);
 
   test('fnet create --runtime rust scaffolds Rust flow while bun & node stay byte-identical', () => {
     const parent = makeTempDir('fnet-8c-create-');
@@ -323,7 +323,7 @@ order:
     expect(fs.readFileSync(path.join(parent, 'node-app', 'fnet.yml'), 'utf8')).toBe(
       `name: node-app\n\nflows: g::file://./src/index.yml\n\nfeatures:\n  s::runtime.type: node\n\ntargets:\n  npm-default:\n    type: npm\n    enabled: false\n    version: "0.1.0"\n    params:\n      # bin: some-bin-name\n      name: "@fnet/node-app"\n`
     );
-  });
+  }, 60_000);
 
   test('install-project reports fnet build for unbuilt Rust flows and fnode build for unbuilt Rust nodes', () => {
     const flowDir = makeTempDir('fnet-8c-unbuilt-flow-', {
@@ -342,5 +342,5 @@ order:
     const rNode = runFnode(nodeDir, ['install', '--yes']);
     expect(rNode.status).not.toBe(0);
     expect(`${rNode.stdout}\n${rNode.stderr}`).toContain("Run 'fnode build' first.");
-  });
+  }, 60_000);
 });

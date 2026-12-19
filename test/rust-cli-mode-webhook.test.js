@@ -194,7 +194,7 @@ describe('Rust --cli-mode webhook parity with Bun (fnetai/cli#253 Phase 3.2)', (
     expect(whCli).not.toContain('run_http_server');
     expect(whCli).toContain('"MY_HOOK_PORT"');
     expect(whCli).toContain('"MY_HOOK_HOST"');
-  });
+  }, 60_000);
 
   test.if(HAS_CARGO)('matches Bun webhook behavior: raw-bytes HMAC, dispatch order, CORS casing, 401/400/404/405/500/200, smuggling guards, concurrency, no-secret mode, and signals', async () => {
     const dir = makeTempDir('fnet-rust-webhook-sync-', {

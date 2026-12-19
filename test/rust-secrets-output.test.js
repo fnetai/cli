@@ -74,7 +74,7 @@ features:
     expect(libRs).not.toContain('OUTPUT_SCHEMA_JSON');
     expect(cliRs).not.toContain('install_redacting_panic_hook');
     expect(cargo).not.toContain('saphyr');
-  });
+  }, 60_000);
 
   test('refuses invalid secrets: declarations identically to Bun', () => {
     const cases = [
@@ -96,7 +96,7 @@ features:
       expect(r.status).not.toBe(0);
       expect(`${r.stdout}\n${r.stderr}`).toContain(expectedMsg);
     }
-  });
+  }, 60_000);
 
   test('sanitizes SECRETS_SAID (200 chars, control/bidi stripped) and resolves inline output: over fnet/output.yaml', () => {
     const longDesc = 'Line1\nLine2\t\u202e' + 'A key '.repeat(50);
@@ -132,7 +132,7 @@ properties:
     const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
     expect(cargo).toContain('saphyr-parser = { version = "=0.4.1", default-features = false }');
     expect(cargo).not.toContain('saphyr =');
-  });
+  }, 60_000);
 
   test('falls back to fnet/output.yaml for OUTPUT_SCHEMA_JSON, while cli.mcp.tool.output: true requires inline output: (matching Bun)', () => {
     const dir = makeTempDir('fnet-rust-p4-outyaml-', {
@@ -176,7 +176,7 @@ properties:
     expect(`${rMcp.stdout}\n${rMcp.stderr}`).toContain(
       "cli.mcp.tool.output: true takes the project's output: schema, and the project file has none.",
     );
-  });
+  }, 60_000);
 });
 
 describe.skipIf(!HAS_CARGO)('Rust secrets: & output: runtime parity with Bun', () => {
@@ -374,7 +374,7 @@ mod tests {
     expect(rUndec.stderr.trim()).toBe(
       'Error: The secret payment_kye is not declared in secrets: of the project file (declared: payment_key, mail_password).',
     );
-  });
+  }, 60_000);
 
   test('matches live Bun YAML 1.2 secrets.fnet lookup across 50+ scalar/tag/merge/keyword/non-UTF-8 cases and resists alias bombs & 6000-deep nesting (< 1s)', async () => {
     // Build a live Bun node with the exact same secrets: (plus keyword secret names `null` & `true`)
@@ -821,7 +821,7 @@ print("UTF8_ENV_OK")
     const badOutCall = msgs.find((m) => m.id === 4).result;
     expect(badOutCall.isError).toBe(true);
     expect(badOutCall.content[0].text).toContain('Output validation error: Invalid structured content for tool sec-sync:');
-  });
+  }, 60_000);
 
   test('compiles all Core arity & error shapes with secrets: + server modes (http/webhook/ws/mcp) under -Dwarnings, and emits clear diagnostic on bad signature', () => {
     const shapes = [

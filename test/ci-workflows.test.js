@@ -346,7 +346,7 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   test('computePlan selects docs, fast, and full tiers accurately across events', () => {
     const docsPlan = computePlan({

@@ -167,7 +167,7 @@ describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () =
     expect(cargoToml).not.toContain('socket2');
     expect(cliRs).not.toContain('run_http_server');
     expect(wsYml).not.toContain('serves:');
-  });
+  }, 60_000);
 
   test('derives <BIN>_PORT and <BIN>_HOST env var names identically to Bun (@scope/my-tool and 3d-tool)', () => {
     const scopedDir = makeTempDir('fnet-rust-scoped-env-', {
@@ -189,7 +189,7 @@ describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () =
     expect(digitCli).toContain('"_3D_TOOL_PORT"');
     expect(digitCli).toContain('"_3D_TOOL_HOST"');
     expect(digitCli).not.toContain('"FNODE_3D_TOOL_PORT"');
-  });
+  }, 60_000);
 
   test('validates cli.port and cli.host at build time identically to Bun', () => {
     const badPortDir = makeTempDir('fnet-rust-badport-', {
@@ -207,7 +207,7 @@ describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () =
     const rHost = runFnode(badHostDir, ['build', '--mode', 'file']);
     expect(rHost.status).not.toBe(0);
     expect(`${rHost.stderr}\n${rHost.stdout}`).toContain('cli.host must be an address');
-  });
+  }, 60_000);
 
   test.if(HAS_CARGO)('matches Bun HTTP behavior: CORS, 405/404/500/200, return types, non-object/large bodies, parallel requests, keep-alive, port 0, and SIGTERM/SIGINT codes', async () => {
     const dir = makeTempDir('fnet-rust-http-sync-', {

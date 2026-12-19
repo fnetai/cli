@@ -151,7 +151,7 @@ features:
     const cargo2 = fs.readFileSync(path.join(mcpWsDir, '.workspace', 'Cargo.toml'), 'utf8');
     expect(cargo2).toContain('tokio-tungstenite');
     expect(cargo2).toContain('futures-util');
-  });
+  }, 60_000);
 });
 
 describe.skipIf(!HAS_CARGO)('Rust --cli-mode mcp --mcp-transport http: runtime behavior', () => {

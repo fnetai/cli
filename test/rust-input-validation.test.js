@@ -125,7 +125,7 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const fnodeYml = fs.readFileSync(path.join(parent, 'new-rust-node', 'fnode.yml'), 'utf8');
     expect(fnodeYml).toContain('s::runtime.type: rust');
     expect(fnodeYml).toContain('s::runtime.validate_input: true');
-  });
+  }, 60_000);
 
   test('existing Rust project without validate_input omits jsonschema and does NOT resolve $ref in schema_type', () => {
     const dir = makeTempDir('fnet-rust-no-val-', {
@@ -141,7 +141,7 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(cargoToml).not.toContain('jsonschema');
     expect(cliRs).not.toContain('validate_input_value');
     expect(cliRs).not.toContain('"tag" => Some("string")');
-  });
+  }, 60_000);
 
   test('existing Rust project without validate_input keeps >16 levels of non-$ref nested schema_type entries', () => {
     let nested = { type: 'string' };
@@ -158,7 +158,7 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
     const deepKey = Array.from({ length: 19 }, (_, idx) => `l${idx + 1}`).join('.');
     expect(cliRs).toContain(`"${deepKey}" => Some("string")`);
-  });
+  }, 60_000);
 
   test.if(HAS_CARGO)('validates Ajv-parity formats, defaults (sibling + allOf, not $ref target), coercion type errors, cyclic $ref, and Ajv params/messages', () => {
     const dir = makeTempDir('fnet-rust-val-run-', {

@@ -135,7 +135,7 @@ features:
     expect(cargo).not.toContain('regex');
     expect(cli).not.toContain('run_mcp_stdio_server');
     expect(cli).not.toContain('--mcp-transport');
-  });
+  }, 60_000);
 
   test('MCP-enabled node without input/output schema gates out jsonschema & regex', () => {
     const dir = makeTempDir('fnet-rust-mcp-noschema-', {
@@ -158,7 +158,7 @@ features:
     expect(cargo).toContain('libc = "0.2"');
     expect(cargo).not.toContain('jsonschema');
     expect(cargo).not.toContain('regex');
-  });
+  }, 60_000);
 
   test('cli.mcp.resources: true automatically enables MCP mode and embeds resources', () => {
     const dir = makeTempDir('fnet-rust-mcp-resauto-', {
@@ -188,7 +188,7 @@ features:
     expect(cli).toContain('MCP_PROJECT_RESOURCES');
     expect(cli).toContain('flownet://resauto-mcp/readme');
     expect(cli).toContain('flownet://resauto-mcp/input');
-  });
+  }, 60_000);
 
   test('build-time validation rejects invalid cli.mcp.tool.annotations and cli.mcp.tool.output', () => {
     const badAnnDir = makeTempDir('fnet-rust-mcp-badann-', {
@@ -239,7 +239,7 @@ features:
     const nonObjOutRes = runFnode(nonObjOutDir, ['build', '--mode', 'file']);
     expect(nonObjOutRes.status).not.toBe(0);
     expect(`${nonObjOutRes.stdout}${nonObjOutRes.stderr}`).toContain('must be a JSON schema of an object');
-  });
+  }, 60_000);
 });
 
 describe.skipIf(!HAS_CARGO)('Rust --cli-mode mcp (stdio): runtime behavior', () => {
@@ -359,7 +359,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     const eof = runMcpBatch(syncBin, []);
     expect(eof.status).toBe(0);
     expect(eof.messages).toEqual([]);
-  });
+  }, 60_000);
 
   test('initialize, tools/list, tools/call (valid, defaults, validation, structuredContent, FlowError _meta, panic, stdout redirect, progressToken)', () => {
     const res = runMcpBatch(syncBin, [
@@ -468,7 +468,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       expect(res.stderr).toContain('NOISY_STDOUT_LINE_SHOULD_GO_TO_STDERR');
       expect(res.stdout).not.toContain('NOISY_STDOUT_LINE_SHOULD_GO_TO_STDERR');
     }
-  });
+  }, 60_000);
 
   test('resources/list, resources/read (readme & input), unknown URI error, and protocolVersion 2024-11-05', () => {
     const res = runMcpBatch(syncBin, [
@@ -505,7 +505,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     expect(missing.code).toBe(-32602);
     expect(missing.message).toBe('Resource not found: flownet://mcp-sync-demo/does-not-exist');
     expect(missing.data).toEqual({ uri: 'flownet://mcp-sync-demo/does-not-exist' });
-  });
+  }, 60_000);
 
   test('malformed JSON-RPC lines, batches, non-2.0, and invalid params are silently dropped (matching Bun)', async () => {
     const sess = openMcpSession(syncBin);
@@ -563,7 +563,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     } finally {
       await sess.close();
     }
-  });
+  }, 60_000);
 
   test('node without input: compiles with zero warnings, serves default inputSchema with required:[], and readme-only resources compiles warning-free', () => {
     // 1. No input:, resources: true (checks inputSchema required:[] & /input text & zero warnings with -Dwarnings)

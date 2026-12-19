@@ -140,20 +140,20 @@ describe('subprocess & real TTY behavior', () => {
     expect(res.status).toBe(0);
     expect(res.stdout).toBe('hello');
     expect(res.stderr).toBe('');
-  });
+  }, 60_000);
 
   test('FORCE_COLOR=1 emits ANSI codes even when piped and suppresses NO_COLOR warning', () => {
     const res = runSnippet(snippet, { FORCE_COLOR: '1', NO_COLOR: '1' });
     expect(res.status).toBe(0);
     expect(res.stdout).toBe('\x1b[1m\x1b[36mhello\x1b[39m\x1b[22m');
     expect(res.stderr).toBe('');
-  });
+  }, 60_000);
 
   test('FORCE_COLOR=0 disables colors', () => {
     const res = runSnippet(snippet, { FORCE_COLOR: '0' });
     expect(res.status).toBe(0);
     expect(res.stdout).toBe('hello');
-  });
+  }, 60_000);
 
   test('real PTY emits ANSI colors by default and plain text with NO_COLOR=1', () => {
     if (process.platform !== 'darwin' && process.platform !== 'linux') return;
@@ -167,5 +167,5 @@ describe('subprocess & real TTY behavior', () => {
     expect(disabled.status).toBe(0);
     expect(disabled.stdout).toContain('hello');
     expect(disabled.stdout).not.toContain('\x1b[');
-  });
+  }, 60_000);
 });

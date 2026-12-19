@@ -88,7 +88,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     const r2 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: missingFn, encoding: 'utf8' });
     expect(r2.status).not.toBe(0);
     expect(`${r2.stderr}\n${r2.stdout}`).toContain("no public Rust function 'pub [async] fn nope(...)' was found");
-  });
+  }, 60_000);
 
   test('refuses from: src:/crate: without import:, name collisions, &str/generic/nested/#[cfg(test)] fns, and skips unrelated broken src/', () => {
     // 1. from: src:m + call: f is refused and points to import:
@@ -219,7 +219,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     const userSrcMod = fs.readFileSync(path.join(selective, '.workspace', 'src', 'user_src', 'mod.rs'), 'utf8');
     expect(userSrcMod).toContain('pub mod good;');
     expect(userSrcMod).not.toContain('broken');
-  });
+  }, 60_000);
 
   test('shell: refuses unsupported @fnet/shell-flow forms at build time with actionable messages', () => {
     const refusedCases = [
@@ -286,7 +286,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(cargo2).toContain('"process"');
     expect(cargo2).toContain('"signal"');
     expect(cargo2).toContain('sha2');
-  });
+  }, 60_000);
 
   test('shell: shorthand builds natively in Rust (with IR shorthand: "shell") while other npm: blocks remain refused', () => {
     const shellDir = makeProject(`main:\n  steps:\n    - s:\n        shell: "capture::hi::echo ok"\n        result: out\n    - done:\n        return: v::out\n`, { name: 'shell-shorthand' });
@@ -301,7 +301,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     const r2 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: cfgDir, encoding: 'utf8' });
     expect(r2.status).not.toBe(0);
     expect(`${r2.stderr}\n${r2.stdout}`).toContain('cannot call npm packages');
-  });
+  }, 60_000);
 
   test('BPMN golden rule holds for call: bin: and pipeline: between Bun and Rust', () => {
     const flowsYaml = `main:

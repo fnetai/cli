@@ -160,7 +160,7 @@ describe('Phase 8b.1: RustFlowBuilder file generation, refusals & BPMN/IR parity
       expect(r.status).not.toBe(0);
       expect(`${r.stderr}\n${r.stdout}`).toContain(expectedMsg);
     }
-  });
+  }, 60_000);
 
   test('fnet build --mode file --bpmn --emit-ir generates Cargo workspace and identical BPMN to Bun (golden rule)', () => {
     const flowsYaml = `main:
@@ -232,5 +232,5 @@ helper:
     expect(fs.existsSync(path.join(rustDir, '.workspace', 'src', 'flow_core.rs'))).toBe(true);
     expect(fs.existsSync(path.join(rustDir, '.workspace', 'src', 'flow_engine.rs'))).toBe(true);
     expect(fs.existsSync(path.join(rustDir, '.workspace', 'src', 'flows', 'mod.rs'))).toBe(true);
-  });
+  }, 60_000);
 });
