@@ -1,0 +1,71 @@
+{# A2A protocol part builders, in-memory TaskStore, and paramsOf; included unconditionally by modes/a2a/index.njk. #}
+  // The parts of the protocol, in the shape the SDK keeps them.
+  const textPart = (value) => ({ content: { $case: 'text', value }, metadata: undefined, filename: '', mediaType: 'text/plain' });
+  const dataPart = (value) => ({ content: { $case: 'data', value }, metadata: undefined, filename: '', mediaType: 'application/json' });
+  const schemaPart = (value) => ({ content: { $case: 'data', value }, metadata: undefined, filename: '', mediaType: 'application/schema+json' });
+  const agentMessage = (ctx, parts) => ({ messageId: crypto.randomUUID(), contextId: ctx.contextId, taskId: ctx.taskId, role: Role.ROLE_AGENT, parts, metadata: undefined, extensions: [], referenceTaskIds: [] });
+  const status = (state, message) => ({ state, message, timestamp: new Date().toISOString() });
+  // A step of a flow as the message of its status: the path of the step, as text and as
+  // metadata.step. The agent knows its step messages by their ids (until the task store has
+  // kept them out of the history): a message a client sends is never taken for one.
+  const stepIds = new Set();
+  const stepMessage = (ctx, path) => {
+    const message = { ...agentMessage(ctx, [textPart(path)]), metadata: { step: path } };
+    stepIds.add(message.messageId);
+    return message;
+  };
+
+  // The tasks, kept in memory.
+  // - The steps of a flow are the status of its task while it runs: the history of the task
+  //   keeps the messages of the conversation (the SDK adds each status message to it).
+  // - The SDK loads and saves the task for each event, a step too; the store copies what the SDK
+  //   changes (the status, the metadata, the lists of the history and of the artifacts, each
+  //   artifact) and shares the messages and the parts, which it does not change: a step costs
+  //   the same for a task that holds a large file as for one that holds a word.
+  const copyOf = (task) => (task ? {
+    ...task,
+    status: structuredClone(task.status),
+    metadata: structuredClone(task.metadata),
+    history: Array.isArray(task.history) ? [...task.history] : task.history,
+    artifacts: Array.isArray(task.artifacts) ? task.artifacts.map((artifact) => ({ ...artifact, parts: Array.isArray(artifact.parts) ? [...artifact.parts] : artifact.parts })) : task.artifacts
+  } : task);
+  class TaskStore extends InMemoryTaskStore {
+    async load(taskId, context) {
+      if (typeof this._scopedStore?.getBucket !== 'function') return super.load(taskId, context);
+      return copyOf(this._scopedStore.getBucket(context)?.get(taskId));
+    }
+    async save(task, context) {
+      let kept = task;
+      if (task?.history?.some((message) => stepIds.has(message?.messageId))) {
+        kept = { ...task, history: task.history.filter((message) => !stepIds.delete(message?.messageId)) };
+      }
+      if (typeof this._scopedStore?.getOrCreateBucket !== 'function') return super.save(kept, context);
+      this._scopedStore.getOrCreateBucket(context).set(kept.id, copyOf(kept));
+    }
+  }
+
+  // A message as the params of a flow: the keys of its data parts holding objects, then its
+  // texts (text), its files (files: name, mediaType, and url or the bytes in base64) and its
+  // other data (data: a list); these three are the parts of the message, and they take the
+  // place of a data key of the same name.
+  const paramsOf = (message) => {
+    const params = {};
+    const texts = [];
+    const files = [];
+    const values = [];
+    for (const part of message?.parts || []) {
+      const content = part?.content;
+      if (!content) continue;
+      if (content.$case === 'text') texts.push(content.value);
+      else if (content.$case === 'data') {
+        if (content.value !== null && typeof content.value === 'object' && !Array.isArray(content.value)) Object.assign(params, content.value);
+        else values.push(content.value);
+      }
+      else if (content.$case === 'url') files.push({ name: part.filename || undefined, mediaType: part.mediaType || undefined, url: content.value });
+      else if (content.$case === 'raw') files.push({ name: part.filename || undefined, mediaType: part.mediaType || undefined, bytes: Buffer.from(content.value).toString('base64') });
+    }
+    if (texts.length) params.text = texts.join('\n');
+    if (files.length) params.files = files;
+    if (values.length) params.data = values;
+    return params;
+  };

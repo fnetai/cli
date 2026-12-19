@@ -30,8 +30,8 @@ if(formProps.transition===undefined) formProps.transition={{ context.transition.
    This step takes its place among them. A screen the person came back to, or comes to again
    on the same way, is given the answer it had (input.value); a screen with one before it is
    given the way back (actionBack). #}
-{% set keepsScreens = workflow.definition.features and workflow.definition.features.back === true %}
-{% if keepsScreens %}
+
+{% if backEnabled %}
 const screen=flow.enterScreen({ block:_this, args{% if context.transform.back === false %}, closed:true{% endif %} });
 {# A screen is left once, whichever way the step ends: its answer, a function of the form
    that jumps, an error. After that its way back does nothing. #}
@@ -57,7 +57,7 @@ if(screen.back) formProps.actionBack=function(value){
 {% endif %}
 
 function actionClick(){
-  {% if keepsScreens %}
+  {% if backEnabled %}
   {# Done without an answer: a flow that is come back into passes such a screen the same way. #}
   screen.leave('click');
   screen.left=true;
@@ -71,7 +71,7 @@ function actionClick(){
 function actionAnswer(value){
   result=value;
   answered=true;
-  {% if keepsScreens %}
+  {% if backEnabled %}
   {# A screen that was left by going back keeps the answer it was left with: a form that
      answers after that changes nothing. #}
   if(!screen.left) screen.keep(value);
@@ -104,7 +104,7 @@ function Form(){
   return React.createElement(formLib,formProps);
 }
 
-{% if keepsScreens %}
+{% if backEnabled %}
 {# Come back into a flow that is shown inside a form: a screen before the one the flow was
    left at is not shown again. It is done the way it was done then, a moment later, as a
    form that is done at once would be. #}

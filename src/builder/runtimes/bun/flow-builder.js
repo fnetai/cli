@@ -3,7 +3,6 @@ import { isExportName } from '../../../utils/export-name.js';
 import path from 'node:path';
 import yaml from "yaml";
 import nunjucks from "nunjucks";
-import { registerJsEscapeFilters } from "../../common/js-escape.js";
 import { randomUUID } from 'node:crypto';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -50,6 +49,9 @@ import {
   checkResourceRuntime,
 } from './js-frontend-hooks.js';
 import { lowerTreeToBun } from './lower-ir.js';
+
+// Whether a flow definition enables back-navigation (`features.back === true`).
+const backEnabledOf = (definition) => definition?.features?.back === true;
 
 // Whether a file still holds that empty function. Earlier releases named its argument `args`,
 // and a file they wrote is the same thing.
@@ -109,7 +111,6 @@ class Builder {
   #ir;
   #atom;
   #njEnv;
-  #partialNjEnv;
   #packageDependencies;
   #packageDevDependencies;
   #stepTemplateCache;
@@ -275,8 +276,7 @@ class Builder {
     this.setProgress({ message: "Initializing nunjucks." });
 
     const templateDir = this.#context.templateDir;
-    this.#njEnv = registerJsEscapeFilters(nunjucks.configure(templateDir, { watch: false, dev: true }));
-    this.#partialNjEnv = createPartialEnv(templateDir, { dev: true });
+    this.#njEnv = createPartialEnv(templateDir, { dev: true });
     this.#apiContext.njEnv = this.#njEnv;
   }
 
@@ -622,10 +622,11 @@ class Builder {
 
   async createTypeWorkflow({ node }) {
     const templatePath = path.resolve(this.#context.templateDir, `src/default/workflow.js.njk`);
+    const backEnabled = backEnabledOf(node.definition);
     const flowTemplateRender = await renderPartialFile(
       templatePath,
-      this.#partialNjEnv,
-      node,
+      this.#njEnv,
+      { ...node, backEnabled },
       "src/default/workflow.js.njk"
     );
 
@@ -675,7 +676,12 @@ class Builder {
 
   async createBlockFromTemplate({ node }) {
     const template = this.getBlockTemplate({ node });
-    node.context.render = await renderTemplate(template, node, `of step ${node.indexKey} (${node.type})`);
+    const backEnabled = backEnabledOf(node.workflow?.definition);
+    node.context.render = await renderTemplate(
+      template,
+      { ...node, backEnabled },
+      `of step ${node.indexKey} (${node.type})`
+    );
     this.createStepFile({ node });
   }
 

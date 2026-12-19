@@ -1,0 +1,93 @@
+{# A2A Host/Origin guards, JSON-RPC + SSE Bun.serve endpoint, and startup logs; included unconditionally by modes/a2a/index.njk. #}
+  // Who may reach the agent: on a loopback address local hosts and pages (against DNS
+  // rebinding), and those the project file names; on any other address those it names, or
+  // every one when it names none.
+  const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+  const localNames = ['localhost', '127.0.0.1', '[::1]', '::1'];
+  const namedHosts = {{ (atom.doc.features.cli.a2a.hosts or null) | dump | safe }};
+  const namedOrigins = {{ (atom.doc.features.cli.a2a.origins or null) | dump | safe }};
+  const allowedHosts = loopback ? [...localNames, ...(namedHosts || [])] : namedHosts;
+  const allowedOrigins = namedOrigins || null;
+  const hostnameOf = (value) => { try { return new URL(`http://${value}`).hostname; } catch { return value; } };
+  const refused = (request) => {
+    const hostHeader = request.headers.get('host');
+    if (allowedHosts && hostHeader && !allowedHosts.includes(hostnameOf(hostHeader))) return Response.json({ error: `Invalid Host: ${hostHeader}` }, { status: 403 });
+    const origin = request.headers.get('origin');
+    if (origin) {
+      let originHost;
+      try { originHost = new URL(origin).hostname; } catch { originHost = origin; }
+      const allowed = allowedOrigins ? allowedOrigins.includes(origin) : (loopback ? localNames.includes(originHost) : true);
+      if (!allowed) return Response.json({ error: `Invalid Origin: ${origin}` }, { status: 403 });
+    }
+    return null;
+  };
+
+  const rpcError = (id, error) => ({ jsonrpc: '2.0', id, error: JsonRpcTransportHandler.mapToJSONRPCError(error) });
+
+  Bun.serve({
+    port,
+    hostname: host,
+    // A stream stays open while a task runs, however long it is quiet.
+    idleTimeout: 0,
+    async fetch(request) {
+      let address;
+      try { address = new URL(request.url); } catch { return new Response('Bad Request', { status: 400 }); }
+      log(request.method, address.pathname);
+      const blocked = refused(request);
+      if (blocked) return blocked;
+      if (address.pathname === '/.well-known/agent-card.json' && request.method === 'GET') {
+        return Response.json({ ...card, supportedInterfaces: card.supportedInterfaces.map((one) => ({ ...one, url: urlFor(request) })) });
+      }
+      if (address.pathname === endpoint && request.method === 'POST') {
+        let body;
+        try { body = JSON.parse(await request.text()); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+        const id = body?.id ?? null;
+        // The protocol version of the request: A2A-Version, and 0.3 when it is not said (the
+        // agent serves the versions its card says: 1.0).
+        const version = request.headers.get('a2a-version') || '0.3';
+        try { validateVersion(version, card, 'JSONRPC'); } catch (error) { return Response.json(rpcError(id, error)); }
+        // A message to a task whose flow runs: the flow takes a message only when it asks for one
+        // (input-required).
+        const sentTo = body?.params?.message?.taskId ?? body?.params?.message?.task_id;
+        if (['SendMessage', 'SendStreamingMessage'].includes(body?.method) && sentTo && running.has(sentTo)) {
+          return Response.json(rpcError(id, new UnsupportedOperationError(`The task ${sentTo} is working: its flow takes a message only when it asks for one (input-required).`)));
+        }
+        const context = new ServerCallContext({ user: new UnauthenticatedUser(), requestedVersion: version });
+        let answer;
+        try { answer = await rpc.handle(body, context); } catch (error) { return Response.json(rpcError(id, error)); }
+        if (answer && typeof answer[Symbol.asyncIterator] === 'function') {
+          // A stream (SendStreamingMessage, SubscribeToTask): each event as an event of SSE. An
+          // error before the first event is the answer (JSON-RPC), one later the last event.
+          const iterator = answer[Symbol.asyncIterator]();
+          let first;
+          try { first = await iterator.next(); } catch (error) { return Response.json(rpcError(id, error)); }
+          const encoder = new TextEncoder();
+          const send = (controller, value) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+          let heartbeat;
+          return new Response(new ReadableStream({
+            async start(controller) {
+              heartbeat = setInterval(() => { try { controller.enqueue(encoder.encode(': keep-alive\n\n')); } catch {} }, 15000);
+              try {
+                if (!first.done) send(controller, first.value);
+                for (let next = await iterator.next(); !next.done; next = await iterator.next()) send(controller, next.value);
+              } catch (error) {
+                send(controller, rpcError(id, error));
+              } finally {
+                clearInterval(heartbeat);
+                controller.close();
+              }
+            },
+            cancel() { clearInterval(heartbeat); iterator.return?.(); }
+          }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
+        }
+        return Response.json(answer);
+      }
+      return new Response('Not found', { status: 404 });
+    }
+  });
+
+  console.log(`A2A agent started`);
+  console.log(`Agent card: http://${host}:${port}/.well-known/agent-card.json`);
+  console.log(`A2A endpoint (JSON-RPC): http://${host}:${port}${endpoint}`);
+  if (!configuredHost) console.error('listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict');
+  return;

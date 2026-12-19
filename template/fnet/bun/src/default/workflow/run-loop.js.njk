@@ -42,13 +42,13 @@
       {# closure #}
       const c={};
 
-      {% if definition.features and definition.features.back === true %}
+      {% if backEnabled %}
       {# The steps of the flow are one list: the way back leads among them. #}
       const run={};
       {% endif %}
       {% if receives %}if (place) for (const load of place.defines) { const Defines = await load(); await new Defines({ parent:this, engine:this.engine, flow:this, caller:c, definesOnly:true }).run(); }
       const First = place ? await place.to() : {{context.next.codeKey}};
-      let current=new First({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });{% else %}let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c{% if definition.features and definition.features.back === true %}, run{% endif %} });{% endif %}
+      let current=new First({ parent:this, engine:this.engine, flow:this, caller:c{% if backEnabled %}, run{% endif %} });{% else %}let current=new {{context.next.codeKey}}({ parent:this, engine:this.engine, flow:this, caller:c{% if backEnabled %}, run{% endif %} });{% endif %}
       let currentArgs;
 
       do {
@@ -61,7 +61,7 @@
           : Array.isArray(currentArgs)? await current.run.apply(current,currentArgs) : await current.run(currentArgs) ;
 
 
-        {% if definition.features and definition.features.back === true %}
+        {% if backEnabled %}
         {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
         if(current.constructor.ClosesWayBack===true && !nextBlock?.back) this.closeWayBack();
         {% endif %}
@@ -72,7 +72,7 @@
         if(nextBlock.toType.ParentTypeId!==this.constructor.TypeId)
           throw new Error('Unknown situation');
 
-        current=new nextBlock.toType({ parent:this, engine:this.engine, flow:this, caller:c, error:nextBlock.error{% if definition.features and definition.features.back === true %}, run{% endif %} });
+        current=new nextBlock.toType({ parent:this, engine:this.engine, flow:this, caller:c, error:nextBlock.error{% if backEnabled %}, run{% endif %} });
         currentArgs=nextBlock.input;
 
       } while(true);

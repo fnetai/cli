@@ -1,3 +1,9 @@
+{# Step block wrapper macros; imported by src/default/blocks/*.js.njk.
+   Note (Rule 3): the 5 double blank lines directly after the includes for
+   block-body-header, block-run-header, block-assign, block-signal, and
+   block-footer are intentional — each compensates for the single trailing `\n`
+   trimmed by PartialLoader so raw pre-Prettier output stays byte-identical.
+   Do not collapse them. -#}
 {% macro header() %}
 
   {% include "src/default/macros/block-header.js.njk" %}
@@ -16,6 +22,7 @@
 
     {% include "src/default/macros/block-body-header.js.njk" %}
 
+
     this.run= function (){
         
       {% include "src/default/macros/block-entry-args.js.njk" %}
@@ -25,6 +32,7 @@
         (async () => {
           try{
               {% include "src/default/macros/block-run-header.js.njk" %}
+
 
               {% include "src/default/macros/page.js.njk" %}
 
@@ -127,10 +135,12 @@
 
               {% if assign === true %}
                 {% include "src/default/macros/block-assign.js.njk" %}
+
               {% endif %}
 
               {% if signal === true %}
                 {% include "src/default/macros/block-signal.js.njk" %}
+
               {% endif %}
 
               {% if resolve === true %}
@@ -205,6 +215,7 @@
 
 {% macro footer() %}
   {% include "src/default/macros/block-footer.js.njk" %}
+
   {{ caller() }}
 {% endmacro %}
 
