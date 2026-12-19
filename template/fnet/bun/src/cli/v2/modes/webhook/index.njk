@@ -20,7 +20,7 @@ if (cliMode === 'webhook') {
     }
     return undefined;
   };
-  const port = [args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
+  const port = [args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port | dump | safe }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
   const webhookPath = resolveWebhookFlag('webhook-path', 'webhook_path') || '/webhook';
   const webhookSecret = resolveWebhookFlag('webhook-secret', 'webhook_secret') || process.env.WEBHOOK_SECRET;
   const signatureHeader = resolveWebhookFlag('webhook-signature-header', 'webhook_signature_header') || 'x-hub-signature-256';

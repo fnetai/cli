@@ -34,7 +34,7 @@
         
         {% if atom.doc.features.app.format==='iife' %}
             <script>
-                const { createApp } = window['{{atom.doc.bundleName}}'];
+                const { createApp } = window[{{ atom.doc.bundleName | jsScriptSingleString | safe }}];
                 const run = createApp({container: document.getElementById("container")});
                 {% if atom.doc.features.app.props %}
                   const dispose=run({{ atom.doc.features.app.props | dump | safe }});

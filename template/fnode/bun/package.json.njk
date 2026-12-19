@@ -1,17 +1,17 @@
 {
-  "name": "{{atom.doc['npm::name'] or atom.doc['name'] or atom['id']}}",
-  "version": "{{atom.doc['npm::version'] or '0.1.0'}}",
+  "name": {{ (atom.doc['npm::name'] or atom.doc['name'] or atom['id']) | string | dump | safe }},
+  "version": {{ (atom.doc['npm::version'] or '0.1.0') | string | dump | safe }},
   "files": [
     "dist/*",
     "fnet/input.yaml",
     "fnet/output.yaml"
   ],
   {% if atom.doc['npm::author'] %}
-    "author": "{{atom.doc['npm::author'] | safe}}",
+    "author": {{atom.doc['npm::author'] | dump | safe}},
   {% endif %}
 
   {% if atom.doc['npm::description'] %}
-    "description": "{{atom.doc['npm::description'] | safe}}",
+    "description": {{atom.doc['npm::description'] | dump | safe}},
   {% endif %}
   {% if atom.doc.features.project.format ==='cjs' %}
     {% if atom.doc.features.rollup_output.esm.enabled === true%}
@@ -74,11 +74,11 @@
   },
   {% if atom.doc.repo.url %}
     "repository": {
-        "type": "{{atom.doc.repo.type or 'git'}}",
-        "url": "{{atom.doc.repo.url}}"
+        "type": {{ (atom.doc.repo.type or 'git') | dump | safe }},
+        "url": {{ atom.doc.repo.url | dump | safe }}
     },
   {% endif %}
-  "license": "{{atom.doc.license or 'MIT'}}",
+  "license": {{ (atom.doc.license or 'MIT') | dump | safe }},
   "scripts": {
     
     {% if atom.doc.features.runtime.type === 'bun' %}
@@ -94,32 +94,37 @@
     {% endif %}
 
     {% if atom.doc.features.cli.enabled %}
+      {% set _nodeOpts = atom.doc.features.cli.node_options or '' %}
+      {% set _cliOut = atom.doc.features.cli.output.file or '' %}
+      {% set _cliIn = atom.doc.features.cli.input.file or '' %}
+      {% set _cliBin = atom.doc.features.cli.bin or atom.doc['npm::bin'] or atom.doc['name'] or atom['id'] or '' %}
+      {% set _bunFlags = ' --protocol call/1 --runtime bun' if atom.doc.features.runtime.type === 'bun' else '' %}
       {% if atom.doc.features.project.format ==='cjs' %}
-        ,"cli": "bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.output.file}}"
-        ,"cli:dev": "NODE_PRESERVE_SYMLINKS=1 bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.input.file}}"
+        ,"cli": {{ ('bun ' + _nodeOpts + ' ' + _cliOut) | dump | safe }}
+        ,"cli:dev": {{ ('NODE_PRESERVE_SYMLINKS=1 bun ' + _nodeOpts + ' ' + _cliIn) | dump | safe }}
         {% if atom.doc.features.cli.mcp.enabled === true %}
-          ,"mcp": "bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.output.file}} --cli-mode=mcp"
-          ,"mcp-inspect": "bunx @modelcontextprotocol/inspector bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.output.file}} --cli-mode=mcp"
+          ,"mcp": {{ ('bun ' + _nodeOpts + ' ' + _cliOut + ' --cli-mode=mcp') | dump | safe }}
+          ,"mcp-inspect": {{ ('bunx @modelcontextprotocol/inspector bun ' + _nodeOpts + ' ' + _cliOut + ' --cli-mode=mcp') | dump | safe }}
         {% endif %}
       {% else %}
-        ,"cli": "bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.output.file}}"
-        ,"cli:dev": "NODE_PRESERVE_SYMLINKS=1 bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.input.file}}"
+        ,"cli": {{ ('bun ' + _nodeOpts + ' ' + _cliOut) | dump | safe }}
+        ,"cli:dev": {{ ('NODE_PRESERVE_SYMLINKS=1 bun ' + _nodeOpts + ' ' + _cliIn) | dump | safe }}
         {% if atom.doc.features.cli.mcp.enabled === true %}
-          ,"cli:mcp": "bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.output.file}} --cli-mode=mcp"
-          ,"cli:mcp:inspect": "bunx @modelcontextprotocol/inspector bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.output.file}} --cli-mode=mcp"
-          ,"cli:mcp:dev": "bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.input.file}} --cli-mode=mcp"
-          ,"cli:mcp:inspect:dev": "bunx @modelcontextprotocol/inspector bun {{atom.doc.features.cli.node_options}} {{atom.doc.features.cli.input.file}} --cli-mode=mcp"
+          ,"cli:mcp": {{ ('bun ' + _nodeOpts + ' ' + _cliOut + ' --cli-mode=mcp') | dump | safe }}
+          ,"cli:mcp:inspect": {{ ('bunx @modelcontextprotocol/inspector bun ' + _nodeOpts + ' ' + _cliOut + ' --cli-mode=mcp') | dump | safe }}
+          ,"cli:mcp:dev": {{ ('bun ' + _nodeOpts + ' ' + _cliIn + ' --cli-mode=mcp') | dump | safe }}
+          ,"cli:mcp:inspect:dev": {{ ('bunx @modelcontextprotocol/inspector bun ' + _nodeOpts + ' ' + _cliIn + ' --cli-mode=mcp') | dump | safe }}
         {% endif %}
       {% endif %}
-      ,"cli:compile": "fbin compile {{atom.doc.features.cli.output.file}} -o .bin/{{atom.doc.features.cli.bin or atom.doc['npm::bin'] or atom.doc['name'] or atom['id']}}{% if atom.doc.features.runtime.type === 'bun' %} --protocol call/1 --runtime bun{% endif %} --yes"
-      ,"cli:compile:dev": "fbin compile {{atom.doc.features.cli.input.file}} -o .bin/{{atom.doc.features.cli.bin or atom.doc['npm::bin'] or atom.doc['name'] or atom['id']}}{% if atom.doc.features.runtime.type === 'bun' %} --protocol call/1 --runtime bun{% endif %} --yes"    
-      ,"cli:install": "fbin install ./.bin/{{atom.doc.features.cli.bin or atom.doc['npm::bin'] or atom.doc['name'] or atom['id']}} --yes"
-      ,"cli:install:symlink": "fbin install ./.bin/{{atom.doc.features.cli.bin or atom.doc['npm::bin'] or atom.doc['name'] or atom['id']}} --yes --symlink"
-      ,"cli:uninstall": "fbin uninstall {{atom.doc.features.cli.bin or atom.doc['npm::bin'] or atom.doc['name'] or atom['id']}} --yes"
+      ,"cli:compile": {{ ('fbin compile ' + _cliOut + ' -o .bin/' + _cliBin + _bunFlags + ' --yes') | dump | safe }}
+      ,"cli:compile:dev": {{ ('fbin compile ' + _cliIn + ' -o .bin/' + _cliBin + _bunFlags + ' --yes') | dump | safe }}    
+      ,"cli:install": {{ ('fbin install ./.bin/' + _cliBin + ' --yes') | dump | safe }}
+      ,"cli:install:symlink": {{ ('fbin install ./.bin/' + _cliBin + ' --yes --symlink') | dump | safe }}
+      ,"cli:uninstall": {{ ('fbin uninstall ' + _cliBin + ' --yes') | dump | safe }}
     {% endif %}
 
     {% if atom.doc.features.app.enabled %}
-      ,"app": "bunx serve {{atom.doc.features.app.dir}}/"
+      ,"app": {{ ('bunx serve ' + (atom.doc.features.app.dir or '') + '/') | dump | safe }}
     {% endif %}
   },
 
@@ -146,9 +151,9 @@
   {% if atom.doc.features.cli.enabled and atom.doc['npm::bin'] %}
     ,"bin":{
       {% if atom.doc.features.project.format ==='cjs' %}
-        "{{atom.doc['npm::bin']}}":"{{atom.doc.features.cli.output.file}}"
+        {{ atom.doc['npm::bin'] | dump | safe }}:{{ atom.doc.features.cli.output.file | dump | safe }}
       {% else %}
-        "{{atom.doc['npm::bin']}}":"{{atom.doc.features.cli.output.file}}"
+        {{ atom.doc['npm::bin'] | dump | safe }}:{{ atom.doc.features.cli.output.file | dump | safe }}
       {% endif %}
     }
   {% endif %}
