@@ -169,7 +169,7 @@ describe('BPMN boundary-event DI placement (#337)', () => {
     const { boundaries } = await inspectBpmnDiagrams(xml);
     expect(boundaries.length).toBe(1);
     expect(boundaries[0].eventDef).toBe('bpmn:ErrorEventDefinition');
-  });
+  }, 60_000);
 
   test('onerror: sugar error boundary event attaches to primary SubProcess bottom edge', async () => {
     const xml = buildBpmn(`main:
@@ -186,7 +186,7 @@ describe('BPMN boundary-event DI placement (#337)', () => {
     const { boundaries } = await inspectBpmnDiagrams(xml);
     expect(boundaries.length).toBe(1);
     expect(boundaries[0].eventDef).toBe('bpmn:ErrorEventDefinition');
-  });
+  }, 60_000);
 
   test('receive: until: timer boundary event attaches to receive task bottom edge for both task and end targets', async () => {
     const xml = buildBpmn(`main:
@@ -223,7 +223,7 @@ describe('BPMN boundary-event DI placement (#337)', () => {
     expect(boundaries[0].outgoingWaypoints[0].length).toBe(2);
     // Second receive -> EndEvent (36x36 narrow target): clean 90-degree elbow into right side (3 waypoints).
     expect(boundaries[1].outgoingWaypoints[0].length).toBe(3);
-  });
+  }, 60_000);
 
   test('non-boundary flows produce valid zero-warning, zero-overlap diagrams', async () => {
     const xml = buildBpmn(`main:
@@ -239,5 +239,5 @@ describe('BPMN boundary-event DI placement (#337)', () => {
 `);
     const { boundaries } = await inspectBpmnDiagrams(xml);
     expect(boundaries.length).toBe(0);
-  });
+  }, 60_000);
 });

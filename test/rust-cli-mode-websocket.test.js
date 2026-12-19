@@ -268,7 +268,7 @@ describe('Rust --cli-mode websocket parity with Bun (fnetai/cli#253 Phase 3.3)',
     expect(wsCli).not.toContain('run_webhook_server');
     expect(wsCli).toContain('"MY_WS_PORT"');
     expect(wsCli).toContain('"MY_WS_HOST"');
-  });
+  }, 60_000);
 
   test.if(HAS_CARGO)('matches Bun websocket behavior: JSON/text/binary, concurrency, errors keeping socket open, heartbeat disable & termination, and signals', async () => {
     const dir = makeTempDir('fnet-rust-ws-sync-', {

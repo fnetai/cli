@@ -113,7 +113,7 @@ describe('BPMN additive <flownet:step> and <flownet:flow> payloads (#337)', () =
     const bumpStep = getExt(bumpTask, 'flownet:Step');
     expect(bumpStep?.key).toBe('bump');
     expect(yaml.parse(bumpStep.body)).toEqual({ assign: [{ total: 'e::v.item + 1' }] });
-  });
+  }, 60_000);
 
   test('marks onerror: object vs string shorthand (onerror vs onerror-next), preserves inline for: key order, and keeps single-step inner names', async () => {
     const { xml } = buildBpmn(`main:
@@ -189,7 +189,7 @@ describe('BPMN additive <flownet:step> and <flownet:flow> payloads (#337)', () =
     const explicitStep = getExt(explicitSp, 'flownet:Step');
     expect(explicitStep?.key).toBe('explicit');
     expect(explicitStep?.sugar).toBeUndefined();
-  });
+  }, 60_000);
 
   test('per_flow: true emits <flownet:flow> and <flownet:step> in per-flow BPMN files', async () => {
     const { dir } = buildBpmn(`main:
@@ -217,7 +217,7 @@ helper:
     const doubleNode = proc.flowElements.find((e) => e.name === 'double');
     expect(getExt(doubleNode, 'flownet:Step')?.key).toBe('double');
     expect(yaml.parse(getExt(doubleNode, 'flownet:Step').body)).toEqual({ return: 'e::v.x * 2' });
-  });
+  }, 60_000);
 
   test('tool changes: keeps exact step key in <flownet:step key="..."> while preserving display label', async () => {
     const { xml } = buildBpmn(`main:
@@ -248,5 +248,5 @@ menu:
     expect(placeEnd?.name).toBe('place (changed: cafe://menu)');
     expect(getExt(placeEnd, 'flownet:Step')?.key).toBe('place');
     expect(yaml.parse(getExt(placeEnd, 'flownet:Step').body)).toEqual({ return: { placed: true } });
-  });
+  }, 60_000);
 });

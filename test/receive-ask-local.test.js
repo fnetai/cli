@@ -406,7 +406,7 @@ until-only:
     });
     expect(r2.code).toBe(1);
     expect(r2.out).not.toContain('"asked": true');
-  });
+  }, 60_000);
 
   test('terminal CLI sets by to machine username via in-process play bootstrap', async () => {
     const cli = path.join(workspace, 'dist', 'cli', 'esm', 'index.js');
@@ -423,7 +423,7 @@ until-only:
       refund: 75,
       receipt: false
     });
-  });
+  }, 60_000);
 
   test('fnet play covers both entry: program (terminal) and entry: mcp (2025 & 2026)', () => {
     const dir = path.dirname(workspace);

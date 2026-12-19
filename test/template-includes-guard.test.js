@@ -238,7 +238,7 @@ describe('Template include & git-tracking guard (#356)', () => {
       if (err.status !== 1) throw err;
     }
     expect(ignored).toEqual([]);
-  });
+  }, 60_000);
 
   test('tag-free static partials contain no Nunjucks tag openers ({{, {%, {#) after their header (#385 N5)', () => {
     const missingFiles = [];

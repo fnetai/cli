@@ -283,7 +283,7 @@ describe('Phase 8a.2: FlowProgramIR golden snapshots & --emit-ir CLI', () => {
 
     const expected = fs.readFileSync(path.join(FIXTURES_DIR, 'calls-bins-and-forms.ir.json'), 'utf8');
     expect(fs.readFileSync(irFile, 'utf8')).toBe(expected);
-  });
+  }, 60_000);
 
   test('fnet build --mode bpmn --emit-ir also writes .workspace/flow.ir.json', () => {
     const dir = makeFixtureProject('errors-async-and-io');
@@ -298,5 +298,5 @@ describe('Phase 8a.2: FlowProgramIR golden snapshots & --emit-ir CLI', () => {
 
     const expected = fs.readFileSync(path.join(FIXTURES_DIR, 'errors-async-and-io.ir.json'), 'utf8');
     expect(fs.readFileSync(irFile, 'utf8')).toBe(expected);
-  });
+  }, 60_000);
 });

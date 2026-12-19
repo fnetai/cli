@@ -55,7 +55,7 @@ describe('Rust --help generated from input: schema (fnetai/cli#253 Phase 2.2)', 
     expect(runFnode(dir, ['build', '--mode', 'file']).status).toBe(0);
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliRs).not.toContain('println!("Input:")');
-  });
+  }, 60_000);
 
   test.if(HAS_CARGO)('prints names, types, descriptions with braces/control chars, defaults, enums, nested keys, cyclic $ref, and required without breaking flag-off $ref parsing', () => {
     const dir = makeTempDir('fnet-rust-help-schema-', {

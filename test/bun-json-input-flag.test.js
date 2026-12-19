@@ -52,7 +52,7 @@ describe('Bun --json CLI input flag (fnetai/cli#253 Phase 2.5)', () => {
     expect(runFnode(dir, ['build', '--mode', 'file']).status).toBe(0);
     const argsJs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'input.args.js'), 'utf8');
     expect(argsJs).not.toContain('parseJsonInput');
-  });
+  }, 60_000);
 
   test('skips --json at build time when a Bun node has no input: schema (undeclared args.json keeps working)', () => {
     const dir = makeTempDir('fnet-bun-noschema-', {

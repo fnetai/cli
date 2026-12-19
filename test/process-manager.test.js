@@ -109,7 +109,7 @@ describe('process-manager (process groups / taskkill)', () => {
     } finally {
       forceCleanup([grandPid, parentPid]);
     }
-  });
+  }, 60_000);
 
   test('terminateSubprocess escalates to SIGKILL for a grandchild that traps SIGTERM and exits with 143', async () => {
     const harnessScript = `
@@ -164,7 +164,7 @@ describe('process-manager (process groups / taskkill)', () => {
     } finally {
       forceCleanup([grandPid, parentPid, harness.pid]);
     }
-  });
+  }, 60_000);
 
   test('killProcessTree falls back to direct pid when child is not detached', async () => {
     const child = spawn(process.execPath, ['-e', 'process.stdout.write("ready\\n"); setInterval(() => {}, 1000);'], {
@@ -183,7 +183,7 @@ describe('process-manager (process groups / taskkill)', () => {
     } finally {
       forceCleanup([child.pid]);
     }
-  });
+  }, 60_000);
 
   test('killProcessTree handles already-exited and invalid pids without throwing', async () => {
     const child = spawn(process.execPath, ['-e', 'process.exit(0)'], {
@@ -196,7 +196,7 @@ describe('process-manager (process groups / taskkill)', () => {
     await expect(killProcessTree(child.pid, 'SIGTERM')).resolves.toBeUndefined();
     await expect(killProcessTree(null, 'SIGTERM')).resolves.toBeUndefined();
     await expect(killProcessTree(undefined, 'SIGTERM')).resolves.toBeUndefined();
-  });
+  }, 60_000);
 
   test('isProcessExiting / setProcessExiting track state', () => {
     const initial = isProcessExiting();

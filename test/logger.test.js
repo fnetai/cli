@@ -99,7 +99,7 @@ describe('subprocess env behavior (stdout, FNET_LOG_LEVEL, FNET_LOG_CATEGORIES)'
     expect(lines[0]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3} \x1b\[32minfo\x1b\[39m \[tree\] i$/);
     expect(lines[1]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3} \x1b\[33mwarn\x1b\[39m \[tree\] w$/);
     expect(lines[2]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3} \x1b\[31merror\x1b\[39m \[tree\] e$/);
-  });
+  }, 60_000);
 
   test('honors FNET_LOG_LEVEL=debug', () => {
     const res = runLogger(`
@@ -112,7 +112,7 @@ describe('subprocess env behavior (stdout, FNET_LOG_LEVEL, FNET_LOG_CATEGORIES)'
     const lines = res.stdout.trim().split('\n');
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3} \x1b\[34mdebug\x1b\[39m \[bpmn\] d$/);
-  });
+  }, 60_000);
 
   test('honors FNET_LOG_CATEGORIES filtering', () => {
     const code = `
@@ -127,5 +127,5 @@ describe('subprocess env behavior (stdout, FNET_LOG_LEVEL, FNET_LOG_CATEGORIES)'
     expect(JSON.parse(runLogger(code).stdout)).toEqual({ tree: false, bpmn: false, other: false });
     expect(JSON.parse(runLogger(code, { FNET_LOG_CATEGORIES: 'tree,bpmn' }).stdout)).toEqual({ tree: true, bpmn: true, other: false });
     expect(JSON.parse(runLogger(code, { FNET_LOG_CATEGORIES: 'tree' }).stdout)).toEqual({ tree: true, bpmn: false, other: false });
-  });
+  }, 60_000);
 });

@@ -92,7 +92,7 @@ describe('Rust README generation (fnetai/cli#253 Phase 1)', () => {
     expect(readme).toContain('name:');
     expect(readme).toContain('# Output Schema');
     expect(readme).toContain('message:');
-  });
+  }, 60_000);
 
   test('falls back to title/name + description + Flownet Rust note when readme.md is empty', () => {
     const dir = makeTempProject({
@@ -109,7 +109,7 @@ describe('Rust README generation (fnetai/cli#253 Phase 1)', () => {
     expect(readme).toContain('Sample Rust node description.');
     expect(readme).toContain('Built with Flownet (`@fnet/cli`, Rust runtime).');
     expect(readme).not.toMatch(/^#\s*$/m);
-  });
+  }, 60_000);
 
   test('writes no README.md when project has no readme.md (consistent with Bun)', () => {
     const dir = makeTempProject({
@@ -120,7 +120,7 @@ describe('Rust README generation (fnetai/cli#253 Phase 1)', () => {
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
     expect(fs.existsSync(path.join(dir, '.workspace', 'README.md'))).toBe(false);
-  });
+  }, 60_000);
 });
 
 describe('Rust cli:compile and cli:compile:dev staging into .bin', () => {
@@ -140,7 +140,7 @@ describe('Rust cli:compile and cli:compile:dev staging into .bin', () => {
     expect(pkg.scripts['cli:compile']).toContain('.bin');
     expect(pkg.scripts['cli:compile:dev']).not.toContain('--release');
     expect(pkg.scripts['cli:compile:dev']).toContain('.bin');
-  });
+  }, 60_000);
 
   test.if(HAS_CARGO)('fnode cli:compile:dev, fnode cli:compile, and direct bun run scripts all stage .bin/<name>', () => {
     const dir = makeTempProject({

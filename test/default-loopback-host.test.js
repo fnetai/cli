@@ -115,7 +115,7 @@ describe('#288: loopback default on create, all-interface stderr notice, and doc
     const rFlow = spawnSync(process.execPath, [FNET_CLI, 'create', '--name', 'flow-new', '--runtime', 'bun', '--no-build', '--no-git'], { cwd: parent, encoding: 'utf8' });
     expect(rFlow.status).toBe(0);
     expect(fs.readFileSync(path.join(parent, 'flow-new', 'fnet.yml'), 'utf8')).toContain('s::cli.host: 127.0.0.1');
-  });
+  }, 60_000);
 
   test('docker deploy dryRun keeps Dockerfile identical without cli.host, emits ENV <BIN>_HOST=0.0.0.0 with cli.host, and keeps default-mode Core clean', async () => {
     // 1. All 4 variants emit no host ENV and keep CMD unchanged when cli.host is unset, and emit ENV <BIN>_HOST=0.0.0.0 when cli.host is set

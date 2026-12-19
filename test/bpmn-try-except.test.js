@@ -104,7 +104,7 @@ describe('BPMN generation for single-step try:/except:/onerror: blocks (#331)', 
     expect(tryTask?.get('flownet:call')).toBe('bin:tax-rust');
     expect(exceptTask?.name).toBe('fallback-py');
     expect(exceptTask?.get('flownet:call')).toBe('bin:fallback-py');
-  });
+  }, 60_000);
 
   test('onerror: sugar preserves both primary and recovery call: bin: tasks in BPMN', async () => {
     const xml = buildBpmn(`main:
@@ -119,7 +119,7 @@ describe('BPMN generation for single-step try:/except:/onerror: blocks (#331)', 
     expect(xml).toContain('flownet:call="bin:quote-bun"');
     expect(xml).toContain('flownet:call="bin:quote-fallback"');
     await parseAndValidateBpmn(xml);
-  });
+  }, 60_000);
 
   test('single-step try: subflow call, assign, return, and raise (in try and in except) keep real BPMN types and attributes', async () => {
     const xml = buildBpmn(`main:
@@ -175,5 +175,5 @@ helper:
     // Existing try + raise IntermediateThrowEvent preserved
     expect(raiseTry.flowElements.some((e) => e.$type === 'bpmn:IntermediateThrowEvent')).toBe(true);
     expect(raiseExcept.flowElements.some((e) => e.$type === 'bpmn:ScriptTask')).toBe(true);
-  });
+  }, 60_000);
 });

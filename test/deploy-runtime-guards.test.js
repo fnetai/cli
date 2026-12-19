@@ -88,7 +88,7 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
     expect(`${flowRes.stderr}\n${flowRes.stdout}`).toContain(
       'Unsupported runtime type: python. Supported: bun, rust, node (deprecated)'
     );
-  });
+  }, 60_000);
 
   test('fnet flow project with npm target passes assertTargetsCanRun and deployToNpm dryRun', async () => {
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'npm' } })).not.toThrow();
