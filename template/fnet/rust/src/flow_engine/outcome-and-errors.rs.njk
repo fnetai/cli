@@ -77,7 +77,7 @@ impl FlowStepError {
         if let Some(code) = self.code {
             match code {
                 Value::String(s) => err = err.with_code(s),
-                other => err = err.with_code(other.to_string()),
+                other => err = err.with_code(crate::js_json::to_string(&other).unwrap_or_else(|_| other.to_string())),
             }
         }
         if let Some(status) = self.status {

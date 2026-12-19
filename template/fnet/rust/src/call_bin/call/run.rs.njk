@@ -30,7 +30,7 @@ pub async fn call_bin(
         args
     };
 
-    let mut input_bytes = serde_json::to_vec(&payload_obj).map_err(|e| {
+    let mut input_bytes = crate::js_json::to_vec(&payload_obj).map_err(|e| {
         crate::core::flow_engine::FlowStepError::new(format!(
             "call: bin:{name} args could not be serialized to JSON: {e}"
         ))

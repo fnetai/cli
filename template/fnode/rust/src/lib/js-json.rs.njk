@@ -1,0 +1,216 @@
+{# JS-compatible JSON serializer (ECMA-262 number formatting); included by lib.rs.njk #}
+
+pub mod js_json {
+    use serde::Serialize;
+    use serde_json::ser::{CompactFormatter, Formatter, PrettyFormatter};
+    use serde_json::{Number, Serializer, Value};
+    use std::io;
+
+    fn write_js_f64<W: ?Sized + io::Write>(writer: &mut W, value: f64) -> io::Result<()> {
+        if !value.is_finite() {
+            return writer.write_all(b"null");
+        }
+        if value == 0.0 {
+            return writer.write_all(b"0");
+        }
+        let abs = if value < 0.0 {
+            writer.write_all(b"-")?;
+            -value
+        } else {
+            value
+        };
+        // Obtain shortest round-to-even decimal digits from serde_json's CompactFormatter
+        // (matching ECMA-262 Number::toString / JS JSON.stringify on exact halfway ties).
+        let mut raw = Vec::with_capacity(32);
+        CompactFormatter.write_f64(&mut raw, abs)?;
+        let raw_str = std::str::from_utf8(&raw).expect("ASCII float");
+        let (mantissa, base_exp): (&str, i32) = match raw_str.split_once(['e', 'E']) {
+            Some((m, e)) => (m, e.parse().expect("valid decimal exponent")),
+            None => (raw_str, 0),
+        };
+        let mut digits = [0u8; 32];
+        let mut k: usize = 0;
+        let mut exp = base_exp;
+        let mut seen_dot = false;
+        let mut first_nonzero = false;
+        for b in mantissa.bytes() {
+            if b == b'.' {
+                seen_dot = true;
+            } else if !first_nonzero {
+                if b == b'0' {
+                    if seen_dot {
+                        exp -= 1;
+                    }
+                } else {
+                    first_nonzero = true;
+                    digits[0] = b;
+                    k = 1;
+                    if seen_dot {
+                        exp -= 1;
+                    }
+                }
+            } else {
+                digits[k] = b;
+                k += 1;
+                if !seen_dot {
+                    exp += 1;
+                }
+            }
+        }
+        while k > 1 && digits[k - 1] == b'0' {
+            k -= 1;
+        }
+        let n = exp + 1;
+        let k_i32 = k as i32;
+        if k_i32 <= n && n <= 21 {
+            writer.write_all(&digits[..k])?;
+            for _ in 0..(n - k_i32) {
+                writer.write_all(b"0")?;
+            }
+            Ok(())
+        } else if n > 0 && n <= 21 {
+            let split = n as usize;
+            writer.write_all(&digits[..split])?;
+            writer.write_all(b".")?;
+            writer.write_all(&digits[split..k])
+        } else if n > -6 && n <= 0 {
+            writer.write_all(b"0.")?;
+            for _ in 0..(-n) {
+                writer.write_all(b"0")?;
+            }
+            writer.write_all(&digits[..k])
+        } else {
+            writer.write_all(&digits[..1])?;
+            if k > 1 {
+                writer.write_all(b".")?;
+                writer.write_all(&digits[1..k])?;
+            }
+            if exp >= 0 {
+                write!(writer, "e+{exp}")
+            } else {
+                write!(writer, "e{exp}")
+            }
+        }
+    }
+
+    struct JsFormatter<F>(F);
+
+    impl<F: Formatter> Formatter for JsFormatter<F> {
+        #[inline]
+        fn write_f32<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: f32) -> io::Result<()> {
+            write_js_f64(writer, value as f64)
+        }
+
+        #[inline]
+        fn write_f64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
+            write_js_f64(writer, value)
+        }
+
+        #[inline]
+        fn begin_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.0.begin_array(writer)
+        }
+
+        #[inline]
+        fn end_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.0.end_array(writer)
+        }
+
+        #[inline]
+        fn begin_array_value<W: ?Sized + io::Write>(&mut self, writer: &mut W, first: bool) -> io::Result<()> {
+            self.0.begin_array_value(writer, first)
+        }
+
+        #[inline]
+        fn end_array_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.0.end_array_value(writer)
+        }
+
+        #[inline]
+        fn begin_object<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.0.begin_object(writer)
+        }
+
+        #[inline]
+        fn end_object<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.0.end_object(writer)
+        }
+
+        #[inline]
+        fn begin_object_key<W: ?Sized + io::Write>(&mut self, writer: &mut W, first: bool) -> io::Result<()> {
+            self.0.begin_object_key(writer, first)
+        }
+
+        #[inline]
+        fn end_object_key<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.0.end_object_key(writer)
+        }
+
+        #[inline]
+        fn begin_object_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.0.begin_object_value(writer)
+        }
+
+        #[inline]
+        fn end_object_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.0.end_object_value(writer)
+        }
+    }
+
+    pub fn to_vec<T: ?Sized + Serialize>(value: &T) -> serde_json::Result<Vec<u8>> {
+        let mut writer = Vec::with_capacity(128);
+        let mut ser = Serializer::with_formatter(&mut writer, JsFormatter(CompactFormatter));
+        value.serialize(&mut ser)?;
+        Ok(writer)
+    }
+
+    pub fn to_string<T: ?Sized + Serialize>(value: &T) -> serde_json::Result<String> {
+        let vec = to_vec(value)?;
+        Ok(String::from_utf8(vec).expect("JSON output is valid UTF-8"))
+    }
+
+    pub fn to_string_pretty<T: ?Sized + Serialize>(value: &T) -> serde_json::Result<String> {
+        let mut writer = Vec::with_capacity(128);
+        let mut ser = Serializer::with_formatter(&mut writer, JsFormatter(PrettyFormatter::new()));
+        value.serialize(&mut ser)?;
+        Ok(String::from_utf8(writer).expect("JSON output is valid UTF-8"))
+    }
+
+    pub fn normalize_value(val: &mut Value) {
+        match val {
+            Value::Number(n) => {
+                if n.as_i64().is_none() && n.as_u64().is_none() {
+                    if let Some(f) = n.as_f64() {
+                        if f == 0.0 {
+                            *n = Number::from(0u64);
+                        } else if f.is_finite() && f.fract() == 0.0 {
+                            let mut buf = Vec::with_capacity(32);
+                            if write_js_f64(&mut buf, f).is_ok() {
+                                if let Ok(s) = std::str::from_utf8(&buf) {
+                                    if f >= 0.0 {
+                                        if let Ok(u) = s.parse::<u64>() {
+                                            *n = Number::from(u);
+                                        }
+                                    } else if let Ok(i) = s.parse::<i64>() {
+                                        *n = Number::from(i);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    normalize_value(item);
+                }
+            }
+            Value::Object(map) => {
+                for v in map.values_mut() {
+                    normalize_value(v);
+                }
+            }
+            _ => {}
+        }
+    }
+}

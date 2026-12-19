@@ -328,7 +328,7 @@ async fn handle_mcp_http_request(
         };
         return match invoke_server_core(parsed).await {
             Ok(result) => {
-                let body = serde_json::to_string(&result).unwrap_or_else(|_| "null".to_string());
+                let body = js_json::to_string(&result).unwrap_or_else(|_| "null".to_string());
                 Ok(mcp_box_response(
                     hyper::StatusCode::OK,
                     Some("application/json"),

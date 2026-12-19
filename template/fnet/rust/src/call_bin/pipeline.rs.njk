@@ -102,7 +102,7 @@ pub async fn run_pipeline(
                 Some(b)
             }
             Some(v) => {
-                let mut b = serde_json::to_vec(&v).map_err(|e| {
+                let mut b = crate::js_json::to_vec(&v).map_err(|e| {
                     crate::core::flow_engine::FlowStepError::new(format!(
                         "pipeline '{binary}' input could not be serialized to JSON: {e}"
                     ))
