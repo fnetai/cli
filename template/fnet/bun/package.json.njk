@@ -1,6 +1,6 @@
 {
-  "name": "{{atom.doc['npm::name'] or atom.doc['name'] or atom['id']}}",
-  "version": "{{atom.doc['npm::version'] or '0.1.0'}}",
+  "name": {{ (atom.doc['npm::name'] or atom.doc['name'] or atom['id']) | dump | safe }},
+  "version": {{ (atom.doc['npm::version'] or '0.1.0') | dump | safe }},
   "files": [
     "dist/*",
     "fnet/input.yaml",
@@ -8,11 +8,11 @@
   ],
   {# "sideEffects": false, #}
   {% if atom.doc['npm::author'] %}
-    "author": "{{atom.doc['npm::author'] | safe}}",
+    "author": {{atom.doc['npm::author'] | dump | safe}},
   {% endif %}
 
   {% if atom.doc['npm::description'] %}
-    "description": "{{atom.doc['npm::description'] | safe}}",
+    "description": {{atom.doc['npm::description'] | dump | safe}},
   {% endif %}
 
   {% if atom.doc.features.project.format ==='cjs' %}

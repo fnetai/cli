@@ -7,7 +7,7 @@
 
 if (cliMode === 'websocket') {
   // WebSocket mode code
-  const port = [args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
+  const port = [args['cli-port'], args.cli_port{% if atom.doc.features.cli.serves %}, process.env[{{ atom.doc.features.cli.serves.port_env | dump | safe }}]{% if atom.doc.features.cli.port %}, {{ atom.doc.features.cli.port | dump | safe }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false);
   let rawHeartbeat;
   for (const key of ['ws-heartbeat', 'ws_heartbeat']) {
     if (!Object.prototype.hasOwnProperty.call(args, key)) continue;

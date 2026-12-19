@@ -161,6 +161,15 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
     };
   }
 
+  // new: next to call: makes an object from the class that import: names, and call: names a
+  // method of it. Validate that call: is a valid JS identifier so generated code never interpolates
+  // arbitrary text into `instance.<method>.bind(instance)` (fnetai/cli#380).
+  if (Reflect.has(node.definition, 'new') && transform.call !== undefined && transform.call !== null && transform.call !== '') {
+    if (typeof transform.call !== 'string' || !/^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u.test(transform.call)) {
+      throw new Error(`Step ${stepPath(node)} has invalid method name ${JSON.stringify(called)} next to new:. Expected a valid JavaScript identifier.`);
+    }
+  }
+
   if (transform.args)
     transform.args = await transformExpression(transform.args);
 

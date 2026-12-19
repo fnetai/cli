@@ -6,11 +6,13 @@ import nunjucks from 'nunjucks';
 import {
   jsComment,
   jsSingleString,
+  jsScriptSingleString,
   jsDoubleString,
   jsTemplatePart,
   jsTemplateString,
   registerJsEscapeFilters,
 } from '../src/builder/common/js-escape.js';
+import { normalizeCliServes } from '../src/builder/common/cli-serves.js';
 
 const CLI_ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(CLI_ROOT, 'src', 'fnet-cli', 'index.js');
@@ -338,6 +340,145 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       }
       // Also parse generated .workspace/build.js
       transpiler.transformSync(fs.readFileSync(path.join(richDir, '.workspace', 'build.js'), 'utf8'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test('#380: jsScriptSingleString blocks </script> breakout and round-trips via eval', () => {
+    const cases = [
+      'myBundle',
+      "x'</script><script>alert(1)</script>",
+      '<!-- comment -->',
+      "a\n'\"\\</SCRIPT>",
+    ];
+    for (const s of cases) {
+      const lit = jsScriptSingleString(s);
+      expect(lit).not.toContain('<');
+      expect(lit.toLowerCase()).not.toContain('</script');
+      expect(lit).not.toContain('<!--');
+      expect(eval(lit)).toBe(s);
+    }
+    expect(jsScriptSingleString('myBundle')).toBe("'myBundle'");
+  });
+
+  test('#380: index.html bundleName, package.json author/description, call: with new:, cli.port, and rollup.config.mjs', () => {
+    // 1. cli.port validation in normalizeCliServes
+    for (const badPort of ['3000; evil()', '0', '70000', 3.5, 'abc', {}]) {
+      expect(() => normalizeCliServes({ port: badPort }, 'demo')).toThrow(/cli\.port must be a port number/);
+    }
+    const okCli = { port: '8080' };
+    normalizeCliServes(okCli, 'demo');
+    expect(okCli.port).toBe(8080);
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-380-'));
+    try {
+      // 2. index.html bundleName + package.json author/description with quotes, newlines & </script>
+      const appDir = path.join(root, 'app-pkg');
+      fs.mkdirSync(path.join(appDir, 'fnet'), { recursive: true });
+      const evilBundle = "x'</script><script>alert(1)</script>";
+      const evilAuthor = 'Alice "A"\nBob \\ Corp';
+      const evilDesc = 'Line 1\n"Quoted" \\ end';
+      fs.writeFileSync(
+        path.join(appDir, 'fnet.yml'),
+        Bun.YAML.stringify({
+          name: 'demo-380',
+          bundleName: evilBundle,
+          'npm::author': evilAuthor,
+          'npm::description': evilDesc,
+          features: {
+            runtime: { type: 'bun' },
+            app: { enabled: true, export: true, format: 'iife' },
+          },
+        })
+      );
+      fs.writeFileSync(
+        path.join(appDir, 'fnet', 'flows.yaml'),
+        Bun.YAML.stringify({ main: { steps: [{ ok: { return: 1 } }] } })
+      );
+      const appBuild = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], {
+        cwd: appDir,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      if (appBuild.exitCode !== 0) {
+        throw new Error(`app-pkg build failed:\n${appBuild.stderr.toString()}`);
+      }
+      const pkg = JSON.parse(fs.readFileSync(path.join(appDir, '.workspace', 'package.json'), 'utf8'));
+      expect(pkg.author).toBe(evilAuthor);
+      expect(pkg.description).toBe(evilDesc);
+
+      const html = fs.readFileSync(path.join(appDir, '.workspace', 'src', 'app', 'index.html'), 'utf8');
+      const scriptMatch = html.match(/<script>\s*(const \{ createApp \} =\s*window\[[\s\S]*?)\s*<\/script>/);
+      expect(scriptMatch).toBeTruthy();
+      expect(scriptMatch[1]).not.toContain('</script>');
+      expect(scriptMatch[1]).toContain('\\u003c/script>');
+      new Bun.Transpiler({ loader: 'js' }).transformSync(scriptMatch[1]);
+
+      // 3. call: with new: rejects non-identifier method name at build time
+      const badCallDir = path.join(root, 'bad-call');
+      fs.mkdirSync(path.join(badCallDir, 'fnet'), { recursive: true });
+      fs.mkdirSync(path.join(badCallDir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(badCallDir, 'src', 'box.js'), 'export default class Box { add(x) { return x + 1; } }\n');
+      fs.writeFileSync(
+        path.join(badCallDir, 'fnet.yml'),
+        Bun.YAML.stringify({ name: 'bad-call-380', features: { runtime: { type: 'bun' } } })
+      );
+      fs.writeFileSync(
+        path.join(badCallDir, 'fnet', 'flows.yaml'),
+        Bun.YAML.stringify({
+          main: {
+            steps: [
+              {
+                bad: {
+                  import: 'box',
+                  new: [],
+                  call: 'add; process.exit(1)',
+                },
+              },
+            ],
+          },
+        })
+      );
+      const badCallBuild = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], {
+        cwd: badCallDir,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      expect(badCallBuild.exitCode).not.toBe(0);
+      expect(badCallBuild.stderr.toString() + badCallBuild.stdout.toString()).toContain('invalid method name');
+
+      // 4. Deprecated node rollup.config.mjs.njk renders parse-safe JS for hazardous values
+      const rollupDir = path.join(CLI_ROOT, 'template', 'fnet', 'node');
+      const rollupEnv = registerJsEscapeFilters(nunjucks.configure(rollupDir, { watch: false }));
+      const rollupSrc = fs.readFileSync(path.join(rollupDir, 'rollup.config.mjs.njk'), 'utf8');
+      const renderedRollup = nunjucks.compile(rollupSrc, rollupEnv).render({
+        atom: {
+          type: 'workflow',
+          typesDir: "types'dir\\x",
+          doc: {
+            bundleName: 'my"Bundle\nEvil',
+            features: {
+              dts_enabled: true,
+              rollup_output: {
+                "iife'key`${1+1}\nfn evil() {}": {
+                  enabled: true,
+                  format: 'iife',
+                  browser: true,
+                  banner: "/* it's\\ \n evil */",
+                  context: 'window"\n',
+                  globals: [{ key: 'a"b', value: 'c"d' }],
+                  external_enabled: true,
+                  external: ['ext"1\n'],
+                },
+              },
+            },
+          },
+        },
+        packageDependencies: [],
+      });
+      expect(renderedRollup).not.toMatch(/^fn evil\(/m);
+      new Bun.Transpiler({ loader: 'js' }).transformSync(renderedRollup);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

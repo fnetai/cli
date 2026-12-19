@@ -303,22 +303,22 @@ const createConfigs = async () => {
     {
       // {{key | upper | jsComment | safe}}
       const config = {
-        input: path.normalize(`{{value.input or 'src/${group.name}/index.js'}}`),
+        input: path.normalize({% if value.input %}{{ value.input | jsTemplateString | safe }}{% else %}`src/${group.name}/index.js`{% endif %}),
         output: {
-          dir: path.normalize(`{{value.output_dir or 'dist/${group.name}/' + key}}`),
-          format: "{{value.format}}",
+          dir: path.normalize({% if value.output_dir %}{{ value.output_dir | jsTemplateString | safe }}{% else %}`dist/${group.name}/{{ key | jsTemplatePart | safe }}`{% endif %}),
+          format: {{value.format | jsDoubleString | safe}},
           {% if atom.doc.features.sourcemap === true %}
           sourcemap: true,
           {% endif %}
           {% if value.format === 'cjs' %}
-          exports: "{{value.output_exports or 'named'}}",
+          exports: {{(value.output_exports or 'named') | jsDoubleString | safe}},
           interop: "auto",
           entryFileNames: "[name].cjs",
           chunkFileNames: "[name]-[hash].cjs",
           {% endif %}
           {# BEGIN: rollup_config_output_name #}
           {% if value.format==='iife' or value.format==='umd'%}
-          name: "{{atom.doc.bundleName}}",
+          name: {{atom.doc.bundleName | jsDoubleString | safe}},
           {% endif %}
           {# END: rollup_config_output_name #}
           {# BEGIN: rollup_config_output_globals #}
@@ -326,7 +326,7 @@ const createConfigs = async () => {
           {% if value.globals.length %}
           globals: {
               {% for global in value.globals %}
-                  "{{global.key}}":"{{global.value}}" {% if not loop.last %},{% endif %}
+                  {{global.key | jsDoubleString | safe}}:{{global.value | jsDoubleString | safe}} {% if not loop.last %},{% endif %}
               {% endfor %}
           },
           {% endif %}
@@ -334,7 +334,7 @@ const createConfigs = async () => {
           {# END: rollup_config_output_globals #}
           {# BEGIN: rollup_config_output_banner #}
           {% if value.banner %}
-          banner:'{{value.banner}}',
+          banner:{{value.banner | jsSingleString | safe}},
           {% endif %}
           {# END: rollup_config_output_banner #}
           {# BEGIN: rollup_config_output_footer #}
@@ -346,13 +346,13 @@ const createConfigs = async () => {
           {# END: rollup_config_output_footer #}
         },
         {% if value.context %}
-        context: "{{value.context}}",
+        context: {{value.context | jsDoubleString | safe}},
         {% endif %}
         {# BEGIN: rollup_config_external #}
         {% if value.external_enabled %}
         external: [
             {% for external in value.external %}
-                "{{external}}" {% if not loop.last %},{% endif %}
+                {{external | jsDoubleString | safe}} {% if not loop.last %},{% endif %}
             {% endfor %}
         ],
         {% endif %}
@@ -371,7 +371,7 @@ const createConfigs = async () => {
                resolve the import, only warn; so does an import that globals names. #}
             case 'UNRESOLVED_IMPORT':
                 if ([{% for global in (value.globals or []) %}{{ global.key | dump | safe }},{% endfor %}].includes(warning.exporter)) return warn(warning);
-                throw new Error(`{{key}}: "${warning.exporter}" (imported by ${warning.id}) could not be found. A script for a page takes every import in: check the path, and the exports of the package it names. An import the page gives itself is named under external (with external_enabled: true) and globals of this output.`);
+                throw new Error(`{{key | jsTemplatePart | safe}}: "${warning.exporter}" (imported by ${warning.id}) could not be found. A script for a page takes every import in: check the path, and the exports of the package it names. An import the page gives itself is named under external (with external_enabled: true) and globals of this output.`);
             {% endif %}
             default:
                 warn(warning);
@@ -380,9 +380,9 @@ const createConfigs = async () => {
         {# END: rollup_config_onwarn #}
         {# BEGIN: rollup_config_plugins #}
         plugins: await initPlugins({
-            delete:{ targets: [path.normalize(groupDir + '{{key}}')], runOnce: DEVELOPMENT },
+            delete:{ targets: [path.normalize(groupDir + {{key | jsSingleString | safe}})], runOnce: DEVELOPMENT },
 
-            format:"{{ value.format }}",
+            format:{{ value.format | jsDoubleString | safe }},
 
             {% if value.babel===true %}
             babel:{{value.babel_options | dump | safe}},
@@ -481,7 +481,7 @@ const createConfigs = async () => {
   {% if atom.doc.features.dts_enabled ===true %}
     const { dts } = await import("rollup-plugin-dts");
     const typesConfig = {
-      input: path.normalize('{{atom.typesDir}}/default/index.d.ts'),
+      input: path.normalize({{ (atom.typesDir + '/default/index.d.ts') | jsSingleString | safe }}),
       output: {
         file: path.normalize("./dist/default/types/index.d.ts"),
         format: "es"

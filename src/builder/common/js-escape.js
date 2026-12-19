@@ -85,6 +85,17 @@ export function jsTemplateString(value) {
 }
 
 /**
+ * Emits a single-quoted JS string literal safe inside an HTML `<script>` element by also
+ * escaping `<` as `\u003c` so user data cannot close `</script>` or open `<!--` / `<script>`.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function jsScriptSingleString(value) {
+  return jsSingleString(value).replace(/</g, '\\u003c');
+}
+
+/**
  * Registers all JS escaping filters on a Nunjucks Environment.
  * Returns `nunjucks.runtime.SafeString` so `autoescape: true` environments never HTML-escape
  * quotes, ampersands, or angle brackets inside already-escaped JS literals or comments.
@@ -95,6 +106,7 @@ export function jsTemplateString(value) {
 export function registerJsEscapeFilters(env) {
   env.addFilter('jsComment', (v) => new nunjucks.runtime.SafeString(jsComment(v)));
   env.addFilter('jsSingleString', (v) => new nunjucks.runtime.SafeString(jsSingleString(v)));
+  env.addFilter('jsScriptSingleString', (v) => new nunjucks.runtime.SafeString(jsScriptSingleString(v)));
   env.addFilter('jsDoubleString', (v) => new nunjucks.runtime.SafeString(jsDoubleString(v)));
   env.addFilter('jsTemplatePart', (v) => new nunjucks.runtime.SafeString(jsTemplatePart(v)));
   env.addFilter('jsTemplateString', (v) => new nunjucks.runtime.SafeString(jsTemplateString(v)));
