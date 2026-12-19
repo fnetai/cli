@@ -1,0 +1,38 @@
+{# Iterative JSON nesting depth guard (max 128 levels, fnetai/cli#278); included by v2/index.js.njk when cliView.jsonDepthGuard is true. #}
+const checkJsonDepth = (src, maxDepth = 127) => {
+  if (typeof src !== 'string') return null;
+  let depth = 0;
+  let inString = false;
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src.charCodeAt(i);
+    if (inString) {
+      if (ch === 92) {
+        i += 2;
+        continue;
+      }
+      if (ch === 34) inString = false;
+      i += 1;
+      continue;
+    }
+    if (ch === 34) {
+      inString = true;
+      i += 1;
+      continue;
+    }
+    if (ch === 123 || ch === 91) {
+      depth += 1;
+      if (depth > maxDepth) return 'Input JSON exceeds maximum nesting depth of 128';
+      i += 1;
+      continue;
+    }
+    if (ch === 125 || ch === 93) {
+      if (depth > 0) depth -= 1;
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return null;
+};

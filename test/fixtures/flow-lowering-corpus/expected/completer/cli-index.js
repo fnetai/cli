@@ -37,9 +37,49 @@ import {
   serveStdio,
   StdioServerTransport,
 } from "@modelcontextprotocol/server/stdio";
+import { Transform } from "node:stream";
 
 const parseArgs = () => {
   return argsParser(process.argv.slice(2));
+};
+
+const checkJsonDepth = (src, maxDepth = 127) => {
+  if (typeof src !== "string") return null;
+  let depth = 0;
+  let inString = false;
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src.charCodeAt(i);
+    if (inString) {
+      if (ch === 92) {
+        i += 2;
+        continue;
+      }
+      if (ch === 34) inString = false;
+      i += 1;
+      continue;
+    }
+    if (ch === 34) {
+      inString = true;
+      i += 1;
+      continue;
+    }
+    if (ch === 123 || ch === 91) {
+      depth += 1;
+      if (depth > maxDepth)
+        return "Input JSON exceeds maximum nesting depth of 128";
+      i += 1;
+      continue;
+    }
+    if (ch === 125 || ch === 93) {
+      if (depth > 0) depth -= 1;
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return null;
 };
 
 const run = async () => {
@@ -1303,8 +1343,109 @@ const run = async () => {
       // (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
       const protocolStdout = divertStdoutToStderr();
 
+      const createDepthGuardedStdioInput = (input) => {
+        const MAX_LINE_BYTES = 10 * 1024 * 1024;
+        let lineChunks = [];
+        let lineBytes = 0;
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        let tooDeep = false;
+        let overflowed = false;
+        const resetLine = () => {
+          lineChunks = [];
+          lineBytes = 0;
+          depth = 0;
+          inString = false;
+          escaped = false;
+          tooDeep = false;
+          overflowed = false;
+        };
+        const guarded = new Transform({
+          transform(chunk, _enc, cb) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            let segStart = 0;
+            for (let i = 0; i < buf.length; i += 1) {
+              const b = buf[i];
+              if (b === 10) {
+                const slice = buf.subarray(segStart, i + 1);
+                if (overflowed) {
+                  this.push(slice);
+                } else if (!tooDeep && (lineBytes > 0 || slice.length > 1)) {
+                  for (const prev of lineChunks) this.push(prev);
+                  this.push(slice);
+                }
+                resetLine();
+                segStart = i + 1;
+                continue;
+              }
+              if (!overflowed && !tooDeep) {
+                if (inString) {
+                  if (escaped) escaped = false;
+                  else if (b === 92) escaped = true;
+                  else if (b === 34) inString = false;
+                } else if (b === 34) {
+                  inString = true;
+                } else if (b === 123 || b === 91) {
+                  depth += 1;
+                  if (depth > 127) {
+                    tooDeep = true;
+                    lineChunks = [];
+                  }
+                } else if (b === 125 || b === 93) {
+                  if (depth > 0) depth -= 1;
+                }
+              }
+            }
+            if (segStart < buf.length) {
+              const tail = buf.subarray(segStart);
+              if (overflowed) {
+                this.push(tail);
+              } else if (tooDeep) {
+                lineBytes += tail.length;
+                if (lineBytes > MAX_LINE_BYTES) {
+                  overflowed = true;
+                  this.push(Buffer.alloc(MAX_LINE_BYTES + 1, 0x20));
+                }
+              } else {
+                lineBytes += tail.length;
+                if (lineBytes > MAX_LINE_BYTES) {
+                  overflowed = true;
+                  for (const prev of lineChunks) this.push(prev);
+                  lineChunks = [];
+                  this.push(tail);
+                } else {
+                  lineChunks.push(tail);
+                }
+              }
+            }
+            cb();
+          },
+          flush(cb) {
+            if (!overflowed && !tooDeep && lineChunks.length > 0) {
+              for (const prev of lineChunks) this.push(prev);
+            }
+            resetLine();
+            cb();
+          },
+        });
+        const origPause = guarded.pause.bind(guarded);
+        guarded.pause = () => {
+          input.unpipe(guarded);
+          input.pause();
+          return origPause();
+        };
+        guarded.on("close", () => {
+          input.unpipe(guarded);
+          input.pause();
+        });
+        input.on("error", (err) => guarded.destroy(err));
+        input.pipe(guarded);
+        return guarded;
+      };
+      const guardedStdin = createDepthGuardedStdioInput(process.stdin);
       serveStdio(createMcpServer, {
-        transport: new StdioServerTransport(process.stdin, protocolStdout),
+        transport: new StdioServerTransport(guardedStdin, protocolStdout),
       });
 
       return;
@@ -1424,6 +1565,33 @@ const run = async () => {
           if (refused) return refused;
 
           if (url.pathname === mcpEndpoint) {
+            if (
+              request.method === "POST" &&
+              ((request.headers.get("content-type") || "").split(";")[0] || "")
+                .trim()
+                .toLowerCase() === "application/json"
+            ) {
+              const rawBody = await request.text();
+              if (checkJsonDepth(rawBody)) {
+                return Response.json(
+                  {
+                    jsonrpc: "2.0",
+                    error: {
+                      code: -32700,
+                      message: "Parse error: Invalid JSON",
+                    },
+                    id: null,
+                  },
+                  { status: 400 },
+                );
+              }
+              request = new Request(request.url, {
+                method: request.method,
+                headers: request.headers,
+                body: rawBody,
+                signal: request.signal,
+              });
+            }
             return (await isLegacyRequest(request.clone()))
               ? serveLegacy(request)
               : handler.fetch(request);

@@ -259,7 +259,7 @@ features:
 - Dispatch order matches Bun: `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed. Use POST."}`; wrong request target (including query string or absolute-form URL) → `404` `{"error":"Not found. Use <path>"}`; HMAC-SHA256 verification over exact raw wire bytes **before** JSON parsing (strict lowercase `sha256=<64 hex>`, constant-time comparison via `hmac::Mac::verify_slice`) → missing `401` `{"error":"Missing signature header: <header>"}` or mismatch `401` `{"error":"Invalid signature"}`; JSON parse (no `input:` validation) → invalid/empty `400` `{"error":"Invalid JSON payload"}`; parallel Core execution (sync & async, panics caught) → `200` compact JSON or `500` `{"error":"<message>","type":"processing_error"}`.
 - Known differences vs Bun in webhook mode (in addition to HTTP mode's JSON number formatting, `[::]` `AddrInUse`, truncated body half-close, and strict `u16` `--cli-port`):
   - Rust refuses a non-ASCII `--webhook-signature-header` at startup (exits `1`).
-  - JSON payloads with 128 or more nested containers (depth limit 128; 127 nested containers + leaf accepted, 128 refused) return `400` in Rust (`serde_json`'s recursion limit) vs `200` in Bun.
+  - JSON payloads with 128 or more nested containers (depth limit 128; 127 nested containers + leaf accepted, 128 refused) return `400` in both Rust (`serde_json`) and Bun (since #278).
 
 ### WebSocket server mode (`--cli-mode websocket`)
 
@@ -283,7 +283,7 @@ features:
 - Accepts frames and messages up to 100 MiB (matching `ws`), closing with RFC 6455 close codes `1009` (message too big), `1007` (invalid UTF-8 in text), or `1002` (protocol error). Abrupt TCP disconnects without a close handshake are silent on stderr. Server modes ignore stdout write errors (`EPIPE`) so closing a downstream pipe reader (`| head -2`) does not stop the server.
 - Runs messages concurrently across clients and across multiple in-flight messages on the same connection (sync and async Cores, with panics caught): replies on a single connection are sent as each run finishes and can arrive out of order (include a correlation `id` if pairing is needed). A Core error or panic sends `{"error":"<message>","type":"processing_error"}` and keeps the connection open.
 - Known differences vs Bun in WebSocket mode:
-  - JSON number formatting and `serde_json` recursion limit (128 levels) match HTTP/webhook mode.
+  - JSON number formatting matches HTTP/webhook mode; both Rust (`serde_json`) and Bun (since #278) enforce the 128-level nesting depth limit.
   - Rust requires `HTTP/1.1` and `Sec-WebSocket-Version: 13` per RFC 6455 (`tungstenite`), returning `400` for `HTTP/1.0` or `Sec-WebSocket-Version: 8` upgrades (whereas `ws` accepts them).
   - Rust validates `--ws-heartbeat` strictly as a non-negative integer (`u64`) and exits `1` on invalid values (such as `abc` or `-5`), whereas Bun coerces non-numeric/negative values to disable heartbeat (both runtimes reject a bare `--ws-heartbeat` flag with exit `1`).
 
@@ -344,7 +344,7 @@ features:
   - Unknown method (`-32601`) error message wording comes from `rmcp` rather than `@modelcontextprotocol/server`.
   - Cancelling an in-flight sync Core (`notifications/cancelled`) and then closing stdin waits for the blocking Core thread to finish before exiting.
   - Closing stdin (`EOF`) while a tool call is still in-flight: Rust (`rmcp`) drains and answers in-flight calls (up to 5 s) before exiting, whereas Bun exits without answering.
-  - Lone UTF-16 surrogate escapes and JSON nesting deeper than 128 levels are dropped by Rust (`serde_json`), whereas Bun answers them.
+  - Lone UTF-16 surrogate escapes are dropped by Rust (`serde_json`), whereas Bun answers them. JSON nesting deeper than 128 levels is dropped in both Rust and Bun MCP stdio (and rejected with `400` `-32700` over MCP HTTP) since #278.
   - With a duplicate `"id"` key in a JSON-RPC object, Bun uses the last one.
   - A request with an unknown top-level field gets an answer from Rust, while Bun drops it.
   - Passing `"arguments": null` on `tools/call` produces different error wording.

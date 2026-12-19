@@ -6,8 +6,9 @@
    endpoint. One server answers both protocol eras: 2025 and 2026-07-28.
    ============================================================================ #}
 import { McpServer, fromJsonSchema, createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport, hostHeaderValidationResponse, originValidationResponse, localhostAllowedHostnames, localhostAllowedOrigins } from "@modelcontextprotocol/server";
-{% if atom.doc.features.runtime.type === 'bun' %}
+{% if cliView.isBun %}
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { Transform } from "node:stream";
 {% else %}
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 {% endif %}

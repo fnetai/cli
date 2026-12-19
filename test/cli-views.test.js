@@ -24,6 +24,8 @@ describe('cli-views (#386)', () => {
     expect(buildCliView(atom)).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/demo-flow',
+      isBun: false,
+      jsonDepthGuard: false,
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
@@ -50,6 +52,8 @@ describe('cli-views (#386)', () => {
     expect(buildCliView(atom)).toEqual({
       mcpBasePath: "rpc/v1'\"\\${x}",
       httpPath: "/api/run'\"\\${y}",
+      isBun: false,
+      jsonDepthGuard: false,
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
@@ -63,6 +67,7 @@ describe('cli-views (#386)', () => {
         doc: {
           name: 'a2a-app',
           features: {
+            runtime: { type: 'bun' },
             receive_ask_enabled: true,
             cli: {
               extend: true,
@@ -78,6 +83,8 @@ describe('cli-views (#386)', () => {
     ).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/a2a-app',
+      isBun: true,
+      jsonDepthGuard: true,
       receiveAsk: true,
       cliExtend: true,
       mcpSdk2: true,
@@ -109,6 +116,8 @@ describe('cli-views (#386)', () => {
     ).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/sdk2-off',
+      isBun: false,
+      jsonDepthGuard: false,
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
@@ -122,12 +131,13 @@ describe('cli-views (#386)', () => {
       },
     });
 
-    // receiveAsk + MCP SDK v1 (without A2A) keeps elicitAsk false
+    // receiveAsk + MCP SDK v1 (without A2A) keeps elicitAsk and jsonDepthGuard false
     expect(
       buildCliView({
         doc: {
           name: 'sdk1-ask',
           features: {
+            runtime: { type: 'bun' },
             receive_ask_enabled: true,
             cli: {
               mcp: { enabled: true, sdk: 1 },
@@ -139,6 +149,8 @@ describe('cli-views (#386)', () => {
     ).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/sdk1-ask',
+      isBun: true,
+      jsonDepthGuard: false,
       receiveAsk: true,
       cliExtend: false,
       mcpSdk2: false,
@@ -164,6 +176,8 @@ describe('cli-views (#386)', () => {
     expect(buildCliView(atom)).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/my-service',
+      isBun: false,
+      jsonDepthGuard: false,
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
@@ -175,6 +189,8 @@ describe('cli-views (#386)', () => {
     expect(buildCliView({ doc: { features: { cli: {} } } })).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/',
+      isBun: false,
+      jsonDepthGuard: false,
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,
@@ -185,6 +201,8 @@ describe('cli-views (#386)', () => {
     expect(buildCliView({ doc: { name: null, features: { cli: {} } } })).toEqual({
       mcpBasePath: 'mcp',
       httpPath: '/',
+      isBun: false,
+      jsonDepthGuard: false,
       receiveAsk: false,
       cliExtend: false,
       mcpSdk2: false,

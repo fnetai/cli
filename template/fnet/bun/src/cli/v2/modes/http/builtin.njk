@@ -42,6 +42,10 @@ const server = http.createServer(async (req, res) => {
 
   req.on('end', async () => {
     try {
+      {%- if cliView.isBun %}
+      const depthErr = checkJsonDepth(body);
+      if (depthErr) throw new Error(depthErr);
+      {%- endif %}
       const data = JSON.parse(body);
       {% if cliView.cliExtend %}
       const result = await runExtended(data, { Engine });

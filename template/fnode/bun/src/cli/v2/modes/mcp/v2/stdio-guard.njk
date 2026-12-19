@@ -1,0 +1,101 @@
+{# Line-buffered stdin filter dropping JSON-RPC lines deeper than 128 levels before StdioServerTransport parses them, while preserving the SDK 10 MiB line cap and clean pause/exit propagation (fnetai/cli#278); included by modes/mcp/v2/index.njk when cliView.isBun is true. #}
+const createDepthGuardedStdioInput = (input) => {
+  const MAX_LINE_BYTES = 10 * 1024 * 1024;
+  let lineChunks = [];
+  let lineBytes = 0;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let tooDeep = false;
+  let overflowed = false;
+  const resetLine = () => {
+    lineChunks = [];
+    lineBytes = 0;
+    depth = 0;
+    inString = false;
+    escaped = false;
+    tooDeep = false;
+    overflowed = false;
+  };
+  const guarded = new Transform({
+    transform(chunk, _enc, cb) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      let segStart = 0;
+      for (let i = 0; i < buf.length; i += 1) {
+        const b = buf[i];
+        if (b === 10) {
+          const slice = buf.subarray(segStart, i + 1);
+          if (overflowed) {
+            this.push(slice);
+          } else if (!tooDeep && (lineBytes > 0 || slice.length > 1)) {
+            for (const prev of lineChunks) this.push(prev);
+            this.push(slice);
+          }
+          resetLine();
+          segStart = i + 1;
+          continue;
+        }
+        if (!overflowed && !tooDeep) {
+          if (inString) {
+            if (escaped) escaped = false;
+            else if (b === 92) escaped = true;
+            else if (b === 34) inString = false;
+          } else if (b === 34) {
+            inString = true;
+          } else if (b === 123 || b === 91) {
+            depth += 1;
+            if (depth > 127) {
+              tooDeep = true;
+              lineChunks = [];
+            }
+          } else if (b === 125 || b === 93) {
+            if (depth > 0) depth -= 1;
+          }
+        }
+      }
+      if (segStart < buf.length) {
+        const tail = buf.subarray(segStart);
+        if (overflowed) {
+          this.push(tail);
+        } else if (tooDeep) {
+          lineBytes += tail.length;
+          if (lineBytes > MAX_LINE_BYTES) {
+            overflowed = true;
+            this.push(Buffer.alloc(MAX_LINE_BYTES + 1, 0x20));
+          }
+        } else {
+          lineBytes += tail.length;
+          if (lineBytes > MAX_LINE_BYTES) {
+            overflowed = true;
+            for (const prev of lineChunks) this.push(prev);
+            lineChunks = [];
+            this.push(tail);
+          } else {
+            lineChunks.push(tail);
+          }
+        }
+      }
+      cb();
+    },
+    flush(cb) {
+      if (!overflowed && !tooDeep && lineChunks.length > 0) {
+        for (const prev of lineChunks) this.push(prev);
+      }
+      resetLine();
+      cb();
+    },
+  });
+  const origPause = guarded.pause.bind(guarded);
+  guarded.pause = () => {
+    input.unpipe(guarded);
+    input.pause();
+    return origPause();
+  };
+  guarded.on('close', () => {
+    input.unpipe(guarded);
+    input.pause();
+  });
+  input.on('error', (err) => guarded.destroy(err));
+  input.pipe(guarded);
+  return guarded;
+};
