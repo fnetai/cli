@@ -6,10 +6,10 @@ const LIBRARY_CJS = './dist/default/cjs/index.cjs';
 // entry: host: the one file an Atom runs (features: host: true).
 const HOST = './dist/host/esm/index.js';
 const APP = {{ play.app | dump | safe }};
-{# The same file the cli script of package.json starts. #}
-{# Which SDK builds the MCP server: 2 answers the 2025 and 2026-07-28 revisions. #}
 const MCP_PATH = {{ play.mcpPath | dump | safe }};
 {# Where the http mode of the program answers: POST /<path>. #}
 const HTTP_PATH = {{ play.httpPath | dump | safe }};
+{# Which SDK builds the MCP server: 2 answers the 2025 and 2026-07-28 revisions. #}
 const MCP_SDK = {{ play.mcpSdk | dump | safe }};
+{# The same file the cli script of package.json starts. #}
 const PROGRAM = {{ play.program | dump | safe }};
