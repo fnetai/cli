@@ -1251,4 +1251,13 @@ commands:
   rust-01: frun base --category rust --index 01
   rust-02: frun base --category rust --index 02
   rust-03: frun base --category rust --index 03
+  rust-04: bun ./scripts/run-rust-ref.mjs rust-04
+  rust-05: frun base --category rust --index 05
+  rust-06: frun base --category rust --index 06
+  rust-07: frun base --category rust --index 07
+  rust-08: bun ./scripts/run-rust-ref.mjs rust-08
+  rust-09: frun base --category rust --index 09
+  rust-10: frun base --category rust --index 10
+  rust-11: bun ./scripts/run-rust-ref.mjs rust-11
   rust-12: frun base --category rust --index 12
+  rust-all: bun ./scripts/run-rust-ref.mjs --all

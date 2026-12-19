@@ -341,9 +341,9 @@ jobs:
       - name: "frun call-13 (cross-runtime call: bin: showcase)"
         working-directory: fnet-reference
         run: frun call-13
-      - name: "frun rust-01..03 (native Rust flow reference twins)"
+      - name: "frun rust-all (native Rust flow reference examples rust-01..12)"
         working-directory: fnet-reference
-        run: frun rust-01 && frun rust-02 && frun rust-03
+        run: frun rust-all
 
   runtime-matrix:
     # Verifies the permanent RUNTIME x FEATURE MATRIX (matrix/runtime-features.yml, #253):
