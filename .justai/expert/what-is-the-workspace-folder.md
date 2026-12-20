@@ -54,7 +54,7 @@ function and a short project file; the package around them appears here.
 ```text
 .workspace/
 |- package.json       name, exports, bin, scripts, dependencies
-|- rollup.config.mjs  the bundler configuration (build.js with the bun runtime)
+|- build.js           the Bun build script (or Cargo.toml on Rust)
 |- fnode.yml          the project file as the CLI read it, every default filled in
 |- README.md          the readme of the package, when the project has a `readme.md`
 |- src/default/       the library entry

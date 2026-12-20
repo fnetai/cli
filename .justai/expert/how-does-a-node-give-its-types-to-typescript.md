@@ -67,7 +67,7 @@ The source stays JavaScript. The build makes the declarations from it.
    (`bunx --package typescript@5.9.3 tsc`), so the declarations are the same on every machine and
    every way the CLI was installed (since 1.55.0; before, it was whichever TypeScript the CLI's
    own packages or the machine's cache held).
-2. Rollup (`rollup-plugin-dts`) joins them into one file: `dist/default/types/index.d.ts`.
+2. The Bun build copies the entry declaration as `dist/default/types/index.d.ts` along with every declaration it reaches, preserving folder structure and rewriting relative import specifiers to explicit `.js` extensions.
 3. package.json names that file twice:
 
    ```json
@@ -161,7 +161,6 @@ found.
 | --- | --- | --- |
 | `TS7016: Could not find a declaration file for module '@fnet/...'` with `There are types at '.../dist/default/types/index.d.ts', but this result could not be resolved when respecting package.json "exports"` | the package was built with the Flownet CLI 1.28.0 or earlier | build and publish it again with a later CLI; until then, `declare module '@fnet/...'` in a `.d.ts` of your own |
 | the return value of the node is `Object` or `any` | nothing says what it is | a `@typedef` and `@returns`, as above |
-| `dist/default/types` is not there, on the Bun runtime | the Bun build does not write the declarations (`fnetai/cli#48`) | build on the node runtime for now |
 
 ## Related
 

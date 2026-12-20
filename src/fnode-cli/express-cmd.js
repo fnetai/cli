@@ -33,10 +33,10 @@ export async function expressCmd(yargs) {
             default: false
           })
           .option('runtime', {
-            describe: 'Runtime to use (bun, rust, node)',
+            describe: 'Runtime to use (bun, rust)',
             type: 'string',
-            choices: ['bun', 'rust', 'node'],
-            default: 'node'
+            choices: ['bun', 'rust'],
+            default: 'bun'
           });
       },
       async (argv) => {
@@ -198,12 +198,12 @@ async function handleExpressCreate(argv) {
       }
 
       // Always ask for runtime selection in interactive mode
-      const defaultRuntime = runtime || 'node';
+      const defaultRuntime = runtime || 'bun';
       const runtimeAnswers = await fnetPrompt({
         type: 'select',
         name: 'runtime',
         message: 'Select runtime:',
-        choices: ['bun', 'rust', 'node'],
+        choices: ['bun', 'rust'],
         initial: defaultRuntime
       });
 
@@ -227,7 +227,7 @@ async function handleExpressCreate(argv) {
 
       // Use default runtime if not provided
       if (!runtime) {
-        runtime = 'node';
+        runtime = 'bun';
       }
     }
 

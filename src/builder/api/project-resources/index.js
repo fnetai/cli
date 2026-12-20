@@ -106,8 +106,8 @@ export async function fillProjectResources({ features, projectDir, texts = {} })
 }
 
 // The SDK v1 lists no resources: the build says so.
-export function warnProjectResourcesOnSdk1({ features, runtime }) {
+export function warnProjectResourcesOnSdk1({ features }) {
   if (features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk === 2) return;
   if ((features.mcp_project_resources || []).length === 0) return;
-  warn(`cli.mcp.resources asks for the resources of the project, and the MCP server is built with the SDK v1 (${runtime === 'bun' ? 'cli.mcp.sdk: 1' : 'the node runtime'}); it lists no resources. The bun runtime builds it with the SDK v2.`);
+  warn(`cli.mcp.resources asks for the resources of the project, and the MCP server is built with the SDK v1 (cli.mcp.sdk: 1); it lists no resources. The bun runtime builds it with the SDK v2 by default.`);
 }

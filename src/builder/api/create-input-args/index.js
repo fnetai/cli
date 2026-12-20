@@ -61,20 +61,18 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   }
 
   // Decide at build time whether to emit the Bun `--json '<object>'` CLI input flag:
-  // only for `bun`, only when the project declares an `input:` schema or CLI entry-flow `params:`,
+  // only when the project declares an `input:` schema or CLI entry-flow `params:`,
   // and never when `input.properties.json` or an entry-flow param named `json` exists.
-  const isBun = atom.doc.features?.runtime?.type === 'bun';
   const hasInputSchema = Boolean(input && typeof input === 'object');
   const schemaDeclaresJson = Boolean(input?.properties && Object.hasOwn(input.properties, 'json'));
   const flowParamsInfo = extractFlowParamsInfo(cliEntryFlowParams);
   const hasFlowParams = flowParamsInfo.names.length > 0;
   const flowParamDeclaresJson = flowParamsInfo.names.includes('json');
-  const enableJsonFlag = isBun && (hasInputSchema || hasFlowParams) && !schemaDeclaresJson && !flowParamDeclaresJson;
+  const enableJsonFlag = (hasInputSchema || hasFlowParams) && !schemaDeclaresJson && !flowParamDeclaresJson;
 
   const templateContext = {
     imports,
     atom: atom,
-    isBun,
     enableJsonFlag,
     flowNonBooleanParams: flowParamsInfo.nonBooleanNames,
   };

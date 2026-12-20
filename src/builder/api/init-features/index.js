@@ -1,19 +1,7 @@
-import merge from '../../../utils/deep-merge.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import fnetParseImports from '@fnet/parse-imports-js';
 
-import workboxFeatures from './workbox.js';
-import gzipFeatures from './gzip.js';
-import nunjucksFeatures from './nunjucks.js';
-import polyfillFeatures from './polyfill.js';
-import visualizerFeatures from './visualizer.js';
-import analyzerFeatures from './analyzer.js';
-import stringFeatures from './string.js';
-import imageFeatures from './image.js';
-import jsonFeatures from './json.js';
-import terserFeatures from './terser.js';
-import wasmFeatures from './wasm.js';
 import copyFeatures from './copy.js';
 import cssFeatures from './css.js';
 import hostFeatures from './host.js';
@@ -21,6 +9,42 @@ import { initSecrets } from '../../common/secrets.js';
 import { normalizeCliServes } from '../../common/cli-serves.js';
 import sourcemapFeatures from './sourcemap.js';
 import appIconFeatures from './app-icon.js';
+
+const REMOVED_NODE_FEATURES = [
+  'analyzer',
+  'babel',
+  'babel_options',
+  'browsersync',
+  'browsersync_options',
+  'electron',
+  'gzip',
+  'iife',
+  'image',
+  'ios',
+  'macos',
+  'nextjs',
+  'nunjucks',
+  'polyfill',
+  'replace',
+  'replace_options',
+  'rollup',
+  'rollup_output',
+  'string',
+  'terser',
+  'visualizer',
+  'wasm',
+  'webos',
+  'workbox',
+];
+
+function isDisablingOnlyFeatureValue(value) {
+  if (value === false || value === undefined || value === null) return true;
+  if (Array.isArray(value)) return false;
+  if (typeof value === 'object') {
+    return Object.values(value).every(isDisablingOnlyFeatureValue);
+  }
+  return false;
+}
 
 function findEntryFile({ dir, name = 'index' }) {
   let entryFile = path.resolve(dir, `./${name}.tsx`);
@@ -36,6 +60,7 @@ function findEntryFile({ dir, name = 'index' }) {
 
   return { file, ext, ts, name };
 }
+
 export default async function initFeatures(apiContext) {
 
   const { atom, context, setProgress } = apiContext;
@@ -45,15 +70,24 @@ export default async function initFeatures(apiContext) {
   atom.doc.features = atom.doc.features || {};
   const features = atom.doc.features;
 
+  const ignoredNodeFeatures = REMOVED_NODE_FEATURES.filter(
+    (key) => Object.hasOwn(features, key) && !isDisablingOnlyFeatureValue(features[key])
+  );
+  if (ignoredNodeFeatures.length > 0) {
+    console.warn(
+      `Ignored Node/Rollup-only feature(s): ${ignoredNodeFeatures.join(', ')} — removed with the Node.js runtime (fnetai/cli#470).`
+    );
+  }
+
   // project format
   features.project = features.project || {};
   features.project.format = features.project.format || features.project_format || "esm";
   features.project_format = features.project.format;
   // An ES module project under bun is built as an ES module only. features.cjs: true asks for a
   // CommonJS library too, from the same source (dist/default/cjs/index.cjs, the require entry of
-  // package.json), as the node runtime always built one: the way a package that others take
-  // with require() moves to bun unchanged (fnetai/cli#196). Said nothing, nothing changes.
-  features.library_cjs = context.project?.runtime?.type === 'bun' && features.project.format === 'esm' && features.cjs === true;
+  // package.json). Said nothing, nothing changes.
+  features.library_cjs = features.project.format === 'esm' && features.cjs === true;
+  features.esm_enabled = features.esm !== false;
 
   features.dts_enabled = features.dts === true || (typeof features.dts !== 'undefined' && features.dts !== false);
 
@@ -126,16 +160,17 @@ export default async function initFeatures(apiContext) {
   if (features.app === false) {
     features.app = {
       enabled: false,
-    }
+    };
   } else if (features.app === true) {
     features.app = {
       enabled: true,
       extend: features.app_has_entry === true,
       export: true,
       react: isAppReact
-    }
-  } else features.app = { enabled: true, extend: features.app_has_entry === true, export: true, react: isAppReact, ...(features.app || {}) };
-
+    };
+  } else {
+    features.app = { enabled: true, extend: features.app_has_entry === true, export: true, react: isAppReact, ...(features.app || {}) };
+  }
 
   features.app.enabled = features.app.enabled === true && (atom.doc.features.form_enabled === true || features.app.extend === true || features.app.enabled === true);
   // A page is built for every project that does not turn it off. It is asked for when the
@@ -151,54 +186,38 @@ export default async function initFeatures(apiContext) {
   if (features.cli === false) {
     features.cli = {
       enabled: false
-    }
+    };
   } else if (features.cli === true) {
     features.cli = {
       enabled: true,
       extend: features.cli_has_entry === true,
       export: true,
       react: isCliReact
-    }
-  } else features.cli = {
-    enabled: true,
-    extend: features.cli_has_entry === true,
-    export: true,
-    react: isCliReact, ...(features.cli || {})
-  };
+    };
+  } else {
+    features.cli = {
+      enabled: true,
+      extend: features.cli_has_entry === true,
+      export: true,
+      react: isCliReact, ...(features.cli || {})
+    };
+  }
 
   features.cli.enabled = features.cli.enabled === true && (atom.doc.features.form_enabled === false || features.cli.extend === true || features.cli.enabled === true);
-  // The program is built in the format of the project unless the project file says another:
-  // a CommonJS project gets a CommonJS program (dist/cli/esm/index.cjs, where its script
-  // always looked for it). Up to 1.32.0 it was built as an ES module of CommonJS source, and
-  // did not run (fnetai/cli#106).
   // Under the bun runtime the program is always an ES module (bun builds it so).
-  const bunRuntime = context.project?.runtime?.type === 'bun';
-  features.cli.format = bunRuntime ? 'esm' : (features.cli.format || (features.project.format === 'cjs' ? 'cjs' : 'esm'));
-  features.cli.folder = features.cli.folder || features.cli.folder || "esm";
+  features.cli.format = 'esm';
+  features.cli.folder = features.cli.folder || "esm";
   features.cli.node_options = features.cli.node?.options || features.cli.node_options || '';
 
-  // MCP: which SDK serves it. Under the bun runtime the SDK v2 (@modelcontextprotocol/server):
-  // both protocol eras (2025 and 2026-07-28) from one server, arguments and structured content
-  // checked against their schemas, and HTTP on Bun.serve. `cli.mcp.sdk: 1` keeps the SDK v1, as
-  // the node runtime always does (Node.js gets no new features).
+  // MCP: which SDK serves it. Bun defaults to SDK v2 (@modelcontextprotocol/server);
+  // `cli.mcp.sdk: 1` opts into the legacy SDK v1.
   if (features.cli.mcp?.enabled === true) {
     const asked = features.cli.mcp.sdk === undefined ? undefined : String(features.cli.mcp.sdk);
-    if (context.project?.runtime?.type === 'bun') features.cli.mcp.sdk = asked === '1' ? 1 : 2;
-    else {
-      if (asked === '2') console.warn(`Warning: cli.mcp.sdk: 2 needs the bun runtime; this project runs on ${context.project?.runtime?.type || 'node'}, so its MCP server is built with the SDK v1.`);
-      features.cli.mcp.sdk = 1;
-    }
+    features.cli.mcp.sdk = asked === '1' ? 1 : 2;
   }
 
   // The one tool of the project (a node project, or a flow project none of whose flows says
   // tool:): cli.mcp.tool says of it what a flow's tool: says of its tool.
-  //   name, description   as before
-  //   title               a name for people
-  //   annotations         hints for the client, as MCP names them (readOnlyHint, destructiveHint,
-  //                       idempotentHint, openWorldHint)
-  //   output              the JSON schema of what it returns (an object); the result is then also
-  //                       structured content. true: the project's output: (fnet/output.yaml).
-  // None of them written, the tool is what it was (fnetai/cli#186).
   if (features.cli.mcp?.enabled === true && features.cli.mcp.tool && typeof features.cli.mcp.tool === 'object' && !Array.isArray(features.cli.mcp.tool)) {
     const tool = features.cli.mcp.tool;
     if (tool.title !== undefined) tool.title = String(tool.title);
@@ -219,149 +238,15 @@ export default async function initFeatures(apiContext) {
   features.cli.bin = features.cli.bin || atom.doc.name;
   features.cli.installable = features.cli.installable === true;
 
-  // Where the program serves (http, webhook, websocket, mcp over http, a2a). --cli-port and
-  // --cli-host always win. A project that says cli.port or cli.host gets them as defaults, and
-  // the program then also reads <BIN>_PORT and <BIN>_HOST (agent-board: AGENT_BOARD_PORT), so a
-  // service or a shell sets them from outside without a flag. A project that says neither is
-  // built as before: --cli-port or 3000, --cli-host or every address.
-  // null (cli.port: ~) says nothing, as before these keys were read.
+  // Where the program serves (http, webhook, websocket, mcp over http, a2a).
   normalizeCliServes(features.cli, features.cli.bin);
 
   // Set npm::bin for package.json
   if (features.cli.enabled) {
-    // Use the bin name from CLI configuration
     atom.doc['npm::bin'] = features.cli.bin;
-    // console.log(`Setting npm::bin to ${features.cli.bin} from features.cli.bin`);
   }
 
-  features.json = features.cli.enabled || features.json;
-
-  // rollup output default
-  const rollup_output_default = {
-    cjs: {
-      format: "cjs",
-      context: features.form_enabled ? "window" : "global",
-      babel: (features.src_uses_jsx === true) || false,
-      browser: false,
-      replace: true,
-      terser: true,
-      enabled: features.cjs !== false,
-      copy: false,
-    },
-    esm: {
-      format: "esm",
-      context: features.form_enabled ? "window" : "global",
-      babel: (features.src_uses_jsx === true) || false,
-      browser: false,
-      replace: true,
-      terser: false,
-      enabled: features.esm !== false,
-      copy: true,
-    },
-    iife: {
-      format: "iife",
-      context: features.form_enabled ? "window" : "global",
-      babel: true,
-      browser: true,
-      replace: true,
-      enabled: features.iife === true,
-      terser: true,
-      copy: false,
-    }
-  };
-
-  // babel targets default
-  const babel_default = {
-    targets: {
-      browsers: "last 9 versions, not dead",
-      node: "18"
-    }
-  }
-
-  // replace default
-  const replace_default = {}
-
-  // webos default
-  if (features.webos === true) {
-    rollup_output_default.webos = {
-      format: "iife",
-      browser: true,
-      babel: true,
-      context: "window",
-      replace: true,
-      terser: true,
-      input: "./src/app/index.js",
-      output_dir: `./dist/app/webos`,
-      copy: false,
-      babel_options: {
-        targets: {
-          chrome: "79"
-        }
-      }
-    }
-  }
-
-  // electron default
-  if (features.electron === true) {
-    rollup_output_default.electron = {
-      format: "iife",
-      browser: true,
-      babel: true,
-      context: "window",
-      replace: true,
-      terser: true,
-      copy: false,
-      input: "./src/app/index.js",
-      output_dir: `./dist/app/electron`,
-    }
-  }
-
-  // nextsj default
-  if (features.nextjs === true) {
-    rollup_output_default.nextjs = {
-      format: "esm",
-      browser: true,
-      babel: true,
-      context: "window",
-      replace: true,
-      terser: true,
-      copy: false,
-      input: "./src/app/index.js",
-      output_dir: `./dist/app/nextjs`,
-    }
-  }
-
-  // ios default
-  if (features.ios === true) {
-    rollup_output_default.ios = {
-      format: "iife",
-      browser: true,
-      babel: true,
-      context: "window",
-      replace: true,
-      terser: true,
-      copy: false,
-      input: "./src/app/index.js",
-      output_dir: `./dist/app/ios`,
-    }
-  }
-
-  // macos default
-  if (features.macos === true) {
-    rollup_output_default.macos = {
-      format: "iife",
-      browser: true,
-      babel: true,
-      context: "window",
-      replace: true,
-      terser: true,
-      copy: false,
-      input: "./src/app/index.js",
-      output_dir: `./dist/app/macos`,
-    }
-  }
-
-  // app default
+  // app default paths
   if (features.app.enabled === true) {
     features.app.dir = `./dist/app/${features.app.folder}`;
     features.app.output = {
@@ -374,107 +259,24 @@ export default async function initFeatures(apiContext) {
       dir: `./src/app/`,
       ...(features.app.input || {})
     };
-
-    rollup_output_default.app = {
-      format: features.app.format,
-      browser: true,
-      babel: true,
-      context: "window",
-      replace: true,
-      input: features.app.input.file,
-      output_dir: features.app.dir,
-      terser: true,
-      output_exports: features.app.export === false ? "none" : "auto",
-      browsersync: true,
-    }
   }
 
-  // cli default
+  // cli default paths
   if (features.cli.enabled === true) {
     features.cli.dir = `./dist/cli/${features.cli.folder}`;
     features.cli.output = {
-      // Rollup names a CommonJS output .cjs.
-      file: `./dist/cli/${features.cli.folder}/index.${features.cli.format === 'cjs' ? 'cjs' : 'js'}`,
+      file: `./dist/cli/${features.cli.folder}/index.js`,
       dir: `./dist/cli/${features.cli.folder}/`,
       ...(features.cli.output || {})
     };
-    
     features.cli.input = {
       file: `./src/cli/index.js`,
       dir: `./src/cli/`,
       ...(features.cli.input || {})
     };
-
-    rollup_output_default.cli = {
-      format: features.cli.format,
-      context: "global",
-      babel: (features.src_uses_jsx === true || features.cli_uses_jsx === true) || false,
-      browser: false,
-      replace: true,
-      enabled: true,
-      input: features.cli.input.file,
-      output_dir: features.cli.dir,
-      banner: "#!/usr/bin/env bun",
-      terser: true,
-      output_exports: features.cli.export === false ? "none" : "auto",
-    }
   }
-
-  // browsersync default
-  const browsersync_default = {
-    server: '.',
-    startPath: `${path.normalize(features.app.dir || '.')}`,
-    files: [path.normalize("./dist/**/*")],
-    cors: true,
-    open: false,
-  }
-
-  features.babel_options = merge(babel_default, features.babel_options || features.babel?.options);
-  features.browsersync_options = merge(browsersync_default, features.browsersync_options || features.browsersync?.options || {});
-  features.replace_options = merge(replace_default, features.replace_options || features.replace?.options || {});
-
-  if (Reflect.has(features.browsersync_options, 'proxy')) {
-    delete features.browsersync_options.server;
-  }
-
-  features.rollup = features.rollup || {};
-  features.rollup_output = merge(rollup_output_default, features.rollup_output || features.rollup?.output || {});
 
   features.preact_enabled = features.preact === true || (features.preact && features.preact?.enabled !== false);
-
-  // rollup outputs
-  let rollup_output_keys = Object.keys(rollup_output_default);
-  for (const key of rollup_output_keys) {
-    const output = rollup_output_default[key];
-
-    if (!output) continue;
-
-    if (features.rollup[key] === false) {
-      delete features.rollup_output[key];
-      continue;
-    };
-
-    output.babel_options = output.babel_options || features.babel_options;
-    output.browsersync_options = merge(features.browsersync_options, output.browsersync_options);
-    output.replace_options = merge(features.replace_options, output.replace_options);
-
-    if (features.preact_enabled) {
-      output.alias_enabled = true;
-      output.alias = output.alias || {};
-      output.alias.entries = output.alias.entries || {};
-      output.alias.entries['react'] = 'preact/compat';
-      output.alias.entries['react-dom'] = 'preact/compat';
-    }
-
-    if (features.form_enabled || features.babel) output.babel = true;
-  }
-
-  rollup_output_keys = Object.keys(features.rollup_output);
-
-  features.babel_enabled = rollup_output_keys.some(w => features.rollup_output[w].babel === true);
-  features.browser_enabled = rollup_output_keys.some(w => features.rollup_output[w].babel === true);
-  features.browsersync_enabled = features.browsersync !== false && rollup_output_keys.some(w => features.rollup_output[w].browsersync === true);
-  features.browsersync_enabled = features.browsersync_enabled && features.app.enabled;
   features.dependency_auto_enabled = features.dependency_auto !== false && features.dependency_auto?.enabled !== false;
   features.npm_install_flags = features.npm_install_flags || '';
   features.react_version = features.react_version || features.react?.version || 18;
@@ -486,20 +288,8 @@ export default async function initFeatures(apiContext) {
   features.bpmn.per_flow = features.bpmn.per_flow === true; // Default: false
 
   cssFeatures(apiContext);
-  // Before copy: under the node runtime the icon of the page is one of the targets it copies.
   appIconFeatures(apiContext);
   copyFeatures(apiContext);
-  wasmFeatures(apiContext);
-  terserFeatures(apiContext);
-  jsonFeatures(apiContext);
-  stringFeatures(apiContext);
-  imageFeatures(apiContext);
-  analyzerFeatures(apiContext);
-  visualizerFeatures(apiContext);
-  polyfillFeatures(apiContext);
-  nunjucksFeatures(apiContext);
-  workboxFeatures(apiContext);
-  gzipFeatures(apiContext);
   hostFeatures(apiContext);
   // secrets: in the project file (fnetai/cli#215): checked, and its names on the features.
   initSecrets({ atom, runtime: context.project?.runtime?.type });

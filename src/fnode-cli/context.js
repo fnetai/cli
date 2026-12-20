@@ -21,17 +21,14 @@ export async function createContext(argv, { allowEntry = false } = {}) {
   const tags = withSystemTags(argv.ftag);
   try {
     const project = await loadProject({ tags, allowEntry, entryPath: allowEntry ? argv.entry : undefined });
-    // The templates of a runtime are in template/fnode/<runtime>. The node runtime is deprecated
-    // (#196): it borrows bun's templates (templateDir) and keeps in template/fnode/node only what
-    // bun has not, rollup.config.mjs (runtimeTemplateDir). Removing node deletes that folder.
     const runtime = project.runtime.type;
-    const templates = runtime === 'node' ? 'bun' : runtime;
+    const templateDir = resolveTemplatePath(`./template/fnode/${runtime}`);
     return {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
-      templateDir: resolveTemplatePath(`./template/fnode/${templates}`),
-      runtimeTemplateDir: resolveTemplatePath(`./template/fnode/${runtime}`),
+      templateDir,
+      runtimeTemplateDir: templateDir,
       projectDir: path.resolve(project.projectDir, './.workspace'),
       projectSrcDir: path.resolve(project.projectDir, './src'),
       projectSrcDirSymlink: path.resolve(project.projectDir, './.workspace/src-core'),
@@ -86,15 +83,11 @@ async function loadProject({ tags, allowEntry = false, entryPath }) {
   parsed.features = parsed.features || {};
   const features = parsed.features;
   features.runtime = features.runtime || {};
-  features.runtime.type = features.runtime.type || 'node';
+  features.runtime.type = features.runtime.type || 'bun';
   RuntimeFactory.assertSupportedRuntime(features.runtime.type, 'fnode');
 
   // Set up runtime template
-  if (features.runtime.type === 'rust') {
-    features.runtime.template = features.runtime.template || 'rust';
-  } else {
-    features.runtime.template = features.runtime.template || 'node';
-  }
+  features.runtime.template = features.runtime.template || features.runtime.type;
 
   // Optional entry override (build commands only): --entry takes precedence over entry: in fnode.yml
   const entrySpec = allowEntry ? (entryPath || parsed.entry) : undefined;

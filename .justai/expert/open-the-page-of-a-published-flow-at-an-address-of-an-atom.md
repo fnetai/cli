@@ -168,7 +168,7 @@ request and every line of the console recorded:
 | Project | Runtime | Archive | Seen |
 | --- | --- | --- | --- |
 | three `form:` steps of `@fnet/form-dialog` | bun | 8 files, 225,775 bytes | the three screens, one after the other |
-| the same flow | node (rollup) | 6 files, 86,456 bytes | the three screens |
+| the same flow | node (rollup, removed) | 6 files, 86,456 bytes | the three screens |
 | `fnetai/damage-report` (12 screens, nine published forms) | bun | 17 files, 343,583 bytes | nine screens up to sending; the send answered `405`, and the page said it could not send |
 | a form of the project that imports a PNG, an SVG, a JSON file and has an `import()` | bun | 23 files, 198,266 bytes | both pictures, the data and the late code, at the root of a host and below `/files/` |
 

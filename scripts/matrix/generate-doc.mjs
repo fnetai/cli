@@ -64,8 +64,8 @@ export function renderMatrixDoc(matrix) {
   lines.push('  - reference');
   lines.push('');
   lines.push('summary: |');
-  lines.push('  The permanent, CI-verified Runtime x Feature Matrix for `@fnet/cli` across Bun, Rust,');
-  lines.push('  and Node (deprecated). Generated directly from `matrix/runtime-features.yml` and');
+  lines.push('  The permanent, CI-verified Runtime x Feature Matrix for `@fnet/cli` across Bun and Rust.');
+  lines.push('  Generated directly from `matrix/runtime-features.yml` and');
   lines.push('  checked on every pull request by `scripts/matrix/run.mjs` using shared per-feature');
   lines.push('  behavioural probes parameterised by runtime so no cell can go stale. Covers the');
   lines.push('  runtime-isolation principle (Bun and Rust do not mix in-process; cross-runtime');
@@ -97,11 +97,10 @@ export function renderMatrixDoc(matrix) {
   lines.push('');
   lines.push(`Last verified baseline: **${lastVerified}** (re-verified on every push and pull request by the \`runtime x feature matrix\` CI job).`);
   lines.push('');
-  lines.push('Flownet treats each runtime (**Bun**, **Rust**, and the deprecated **Node** runtime) as an **isolated space**:');
+  lines.push('Flownet treats each runtime (**Bun** and **Rust**) as an **isolated space**:');
   lines.push('');
   lines.push('- A Bun flow cannot import a Rust node in-process; cross-runtime orchestration happens only across a process boundary (a compiled/installed binary invoked via `call: bin:<name>`, `pipeline:`, or `shell:`).');
   lines.push('- **Bun** and **Rust** target full parity inside their own spaces.');
-  lines.push('- **Node** is deprecated (`fnetai/cli#196`) and kept for backward-compatibility maintenance only (checked offline at the generated-file level).');
   lines.push('');
   lines.push('Every feature row has **one shared behavioural probe** parameterised by runtime (`scripts/matrix/run.mjs`):');
   lines.push('if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until `matrix/runtime-features.yml` and this page are updated together.');
@@ -121,8 +120,8 @@ export function renderMatrixDoc(matrix) {
   for (const group of groups) {
     lines.push(`## ${group}`);
     lines.push('');
-    lines.push('| Feature | Probe | Bun | Rust | Node (deprecated) | Notes |');
-    lines.push('| --- | --- | --- | --- | --- | --- |');
+    lines.push('| Feature | Probe | Bun | Rust | Notes |');
+    lines.push('| --- | --- | --- | --- | --- |');
     for (const feat of byGroup.get(group)) {
       const cells = runtimeIds.map((rt) => {
         const cell = feat.cells[rt];

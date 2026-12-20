@@ -1,10 +1,7 @@
 name: {{name}}
 
 flows: g::file://./src/index.yml
-{% if runtime === 'node' %}
-features:
-  s::runtime.type: node
-{% elif runtime === 'bun' %}
+{% if runtime === 'bun' %}
 features:
   s::runtime.type: bun
   s::cli.host: 127.0.0.1

@@ -18,7 +18,7 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
   const runtimeType = atom?.doc?.features?.runtime?.type;
   if (atom?.type !== 'workflow' && runtimeType === 'rust') {
     throw new Error(
-      `The target '${target.name}' (npm) cannot publish a rust node: type: npm packages a JavaScript build (bun/node runtime). ` +
+      `The target '${target.name}' (npm) cannot publish a rust node: type: npm packages a JavaScript build (bun runtime). ` +
       `Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives).`
     );
   }

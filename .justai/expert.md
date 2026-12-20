@@ -66,9 +66,9 @@ examples were run with the Flownet CLI 1.70.0, in projects made with `fnode crea
 | `why-are-some-flownet-nodes-so-small.md` | Flownet is a Lego framework: a small node is a deliberate piece with a contract, never merged away for its size; npm is one channel, Atom another |
 | `what-is-a-flow.md` | steps in YAML |
 | `node-or-flow-which-one-do-i-make.md` | choosing between the two |
-| `which-runtimes-does-flownet-support.md` | bun, rust, node (deprecated) |
-| `move-a-project-from-the-node-runtime-to-bun.md` | the node runtime is deprecated; `fnode migrate` / `fnet migrate` compare what the package publishes and move it to bun |
-| `build-a-project-as-commonjs.md` | `project.format: cjs`: a CommonJS library and program, under node and bun |
+| `which-runtimes-does-flownet-support.md` | bun and rust |
+| `move-a-project-from-the-node-runtime-to-bun.md` | `fnode migrate` / `fnet migrate` rewrite an old `runtime.type: node` project to bun and verify the bun build |
+| `build-a-project-as-commonjs.md` | `project.format: cjs` and `cjs: true`: CommonJS libraries and programs on bun |
 | `choose-the-entry-file-of-a-node.md` | `entry:` in `fnode.yml` and `--entry` on `fnode build` / `file` / `deploy` |
 | `build-a-bun-core-and-a-rust-core-from-one-project.md` | `src/index.js` and `src/index.rs` in one project behind `t::rust::`; `fnode build --ftag rust`; the shared `.workspace/` limits (#483, #484) |
 | `what-is-fnode-reference.md` | the reference `fnode` project exercising bun, rust and runtime switching |
@@ -115,8 +115,8 @@ examples were run with the Flownet CLI 1.70.0, in projects made with `fnode crea
 | `let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md` | `runs` and `address` of an atom target (1.41.0): one deploy publishes, lets the version run and writes the addresses of the gateway (a flow at a path, the page of the build); the token that names `flow.run`; what is found before anything is sent, what can fail after, the next deploy, `replace: true`, the dry run |
 | `what-is-in-the-readme-of-a-published-package.md` | the parts of the package readme, and why its file is `README.md` |
 | `ship-files-that-are-not-code-with-the-build.md` | `features.copy`: SQL files, templates and data in `dist/` and in the package, and how the code finds them |
-| `bring-a-style-sheet-with-a-node.md` | `css: true`: the styles inside the code and into the page on load, under both runtimes |
-| `say-whether-a-build-writes-source-maps.md` | `features.sourcemap` (1.42.0): the bun build's maps kept, left out (`none`) or named by each output (`linked`); sizes, stack traces, the node runtime |
+| `bring-a-style-sheet-with-a-node.md` | `css: true`: the styles inside the code and into the page on load |
+| `say-whether-a-build-writes-source-maps.md` | `features.sourcemap` (1.42.0): the bun build's maps kept, left out (`none`) or named by each output (`linked`); sizes and stack traces |
 | `give-the-page-of-a-project-an-icon.md` | the icon of a page (1.42.0): Flownet's own mark by default, written into the page (`template/icon.svg`, one file); `features.app.icon`: a file copied beside the page and named by a relative address, an address (`/favicon.ico` for the server's own), or `false` for none |
 | `why-is-react-a-peer-dependency-of-a-node.md` | React in a node is a peer: one React on a page; emotion only beside MUI; `peer:` in the project file |
 
@@ -188,7 +188,7 @@ questions the short documents do not answer yet.
 | `reference/deploy.md` | deploy: what a target is for, its keys, what the npm target does, credentials, `dryRun`, several targets, a target turned on by a tag, the target types |
 | `reference/bun.md` | Bun's built-ins (fresh as of Bun 1.5.0): why Flownet and Atom reach for them first; for each built-in or family what it does, the Node API or npm package it replaces, its sharp edge checked by a probe, and the official page; files, processes and the shell, the HTTP server, SQL and SQLite, Redis, S3, YAML/TOML/JSON5/XML, glob, hashing, bundling and binaries, tests, TypeScript, semver, values, time and the 24.8-day timer limit, cron, `.env`, Markdown, FFI, cookies, the keychain, archives (including zip), images, the headless browser, `bunx` and workspaces; what landed in 1.5.0; how to refresh it |
 | `reference/rust.md` | the Rust runtime of `fnode` and `fnet`: typed vs `Value` Core, `FlowError`, auto-detected `async`/`tokio`, Cargo `dependencies:`, CLI flags & `input:` schema & all 8 CLI modes, `fnode cargo`, `fnode install`/`fbin`, custom profiles, and native Rust flows |
-| `reference/runtime-feature-matrix.md` | the permanent, CI-verified Runtime × Feature Matrix across Bun, Rust, and Node (deprecated), generated from `matrix/runtime-features.yml` |
+| `reference/runtime-feature-matrix.md` | the permanent, CI-verified Runtime × Feature Matrix across Bun and Rust, generated from `matrix/runtime-features.yml` |
 
 ## Writing knowledge for Flownet
 

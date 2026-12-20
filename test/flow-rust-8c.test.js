@@ -310,7 +310,7 @@ order:
     expect(rsYml).not.toContain('npm-default');
     expect(fs.readFileSync(path.join(parent, 'rs-app', 'src', 'index.yml'), 'utf8')).toContain('Hello World!');
 
-    // Byte-identical checks for bun and node runtimes (matching origin/main template)
+    // Byte-identical check for bun runtime; removed node runtime is refused
     const rBun = runFnet(parent, ['create', '--name', 'bun-app', '--runtime', 'bun', '--no-build', '--no-git']);
     expect(rBun.status).toBe(0);
     expect(fs.readFileSync(path.join(parent, 'bun-app', 'fnet.yml'), 'utf8')).toBe(
@@ -318,10 +318,7 @@ order:
     );
 
     const rNode = runFnet(parent, ['create', '--name', 'node-app', '--runtime', 'node', '--no-build', '--no-git']);
-    expect(rNode.status).toBe(0);
-    expect(fs.readFileSync(path.join(parent, 'node-app', 'fnet.yml'), 'utf8')).toBe(
-      `name: node-app\n\nflows: g::file://./src/index.yml\n\nfeatures:\n  s::runtime.type: node\n\ntargets:\n  npm-default:\n    type: npm\n    enabled: false\n    version: "0.1.0"\n    params:\n      # bin: some-bin-name\n      name: "@fnet/node-app"\n`
-    );
+    expect(rNode.status).not.toBe(0);
   }, 60_000);
 
   test('install-project reports fnet build for unbuilt Rust flows and fnode build for unbuilt Rust nodes', () => {

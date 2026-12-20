@@ -114,7 +114,7 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
   individual CLI flags, with nested objects merged and arrays replaced rather than concatenated
   (for example, `--json '{"opts":{"a":1,"b":2}}' --opts.a 5` produces
   `{ opts: { a: 5, b: 2 } }`). The flag is skipped at build time — leaving `--json` untouched —
-  on the deprecated `node` runtime, when the project declares an `input:` property or an
+  when the project declares an `input:` property or an
   entry-flow `param` named `json`, or when the project declares neither an `input:` schema nor
   entry-flow `params:` (so a Core or flow reading undeclared `json` keeps working). Note that a
   project that declares `input:` without a `json` property, whose Core reads an undeclared
@@ -129,9 +129,7 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
   the one in the `package.json` beside the program, as the build wrote it
   (`npm::version`, else `0.1.0`), or a deploy, for a published package. A program compiled into
   one executable (an ES module program: every bun project) has no package.json beside it and
-  says the same, built in (since 1.45.0; it said `Unknown` before). A CommonJS program of the
-  node runtime keeps, compiled, the path it was built at, and on that machine reads the
-  package.json there.
+  says the same, built in (since 1.45.0; it said `Unknown` before).
 
 Reference: `program/01.yml`.
 
@@ -152,7 +150,7 @@ cat orders.jsonl | fnet cli --cli-mode pipeline | jq .price
 
 - In `lines`, `\n` is the only line delimiter (a lone `\r` stays part of the line; `\r\n` strips `\r` before `\n`). In JSON format, lines containing only ASCII space/tab (after stripping `\r\n`/`\n`) are skipped; every other line is parsed as-is (so BOM-only or NBSP-prefixed lines error on both Bun and Rust). A line that is not JSON, or whose run fails or panics, is said on the standard error (`Error processing line: <message>`); the other lines go on, and the program ends with `0`.
 - Passing a bare `--pipeline-mode`, `--pipeline-format`, `--pipeline-order`, or `--pipeline-concurrency` with no value exits `1` with `Error: Missing value for --<flag>` on both Bun and Rust.
-- Standard output carries only pipeline results; flow `print:` steps, `print_steps`, Core logs, and inherited child stdout are diverted to standard error on Bun and Rust (the deprecated `node` runtime does not divert Core logs in pipeline mode). Downstream `EPIPE` (`| head -1`) exits `0`.
+- Standard output carries only pipeline results; flow `print:` steps, `print_steps`, Core logs, and inherited child stdout are diverted to standard error on Bun and Rust. Downstream `EPIPE` (`| head -1`) exits `0`.
 - The program ends when the input has ended and the last run is done. Up to 1.37.0 it ended
   as soon as the input ended, and a run that was still going then printed nothing: always
   for a flow that takes time, and now and then for one that does not, when the input was a

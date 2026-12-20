@@ -32,7 +32,7 @@ const command = {
       if (argv.update) {
         const templateContext = {
           name: context.project.projectFileParsed.name,
-          runtime: 'node'
+          runtime: context.project.runtime.type
         };
 
         // The entry flow of the template (src/index.yml) is for a new project. A project

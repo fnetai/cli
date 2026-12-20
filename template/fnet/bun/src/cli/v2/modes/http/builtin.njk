@@ -43,10 +43,8 @@ const server = http.createServer(async (req, res) => {
   req.on('end', async () => {
     let data;
     try {
-      {%- if cliView.isBun %}
       const depthErr = checkJsonDepth(body);
       if (depthErr) throw new Error(depthErr);
-      {%- endif %}
       data = JSON.parse(body);
     } catch (error) {
       res.writeHead(400, { 'Content-Type': 'application/json' });

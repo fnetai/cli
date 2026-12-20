@@ -2,16 +2,15 @@
 tags:
   - flownet
   - runtime
-  - node
   - bun
   - rust
 
 summary: |
-  A node project runs on `bun` (the default), `rust`, or `node` (deprecated). A flow
-  project runs on `bun` (the default), `rust`, or `node` (deprecated). The runtime is chosen
-  when the project is created and is written in the project file. The node runtime is deprecated
-  and goes away in 2.0; `fnode migrate` / `fnet migrate` move a project to bun
-  (move-a-project-from-the-node-runtime-to-bun.md).
+  Flownet supports two runtimes for both node (`fnode`) and flow (`fnet`) projects: `bun`
+  (the default) and `rust`. The runtime is chosen when the project is created and is written
+  in the project file (`s::runtime.type`). The legacy Node.js/Rollup runtime has been removed;
+  projects without a `runtime.type` line build on `bun`, and `runtime.type: node` is refused
+  with a hint to run `fnode migrate` or `fnet migrate`.
 
 queries:
   # Questions
@@ -20,11 +19,12 @@ queries:
   - "Does Flownet support Bun?"
   - "How do I choose the runtime of a Flownet project?"
   - "Where is the runtime of a project set?"
-  - "Is the node runtime deprecated?"
+  - "Is the node runtime still supported?"
 
   # Noun/keyword phrases
   - "Flownet runtimes"
   - "--runtime bun"
+  - "--runtime rust"
   - "Does a bun build write CommonJS?"
   - "Cannot require a package built with the bun runtime"
   - "exports has no require entry"
@@ -41,18 +41,22 @@ queries:
 
 | Project | Runtimes |
 | --- | --- |
-| node (`fnode`) | `bun` (default), `rust`, `node` |
-| flow (`fnet`) | `bun` (default), `rust`, `node` |
+| node (`fnode`) | `bun` (default), `rust` |
+| flow (`fnet`) | `bun` (default), `rust` |
 
-Python is not a Flownet runtime (Flownet supports Bun and Rust, plus the deprecated Node runtime); Python programs can still use Flownet outputs via the CLI binary, MCP, `call/1`, or HTTP/WS, and Bun or Rust flows can invoke external Python scripts or tools via `pipeline:` or `shell:` (for example `uv run --script`).
+Flownet supports **Bun** and **Rust** only. The legacy Node.js/Rollup runtime and Python runtime have been removed:
+- A project file without a `runtime.type` line defaults to `bun`.
+- A project file that explicitly says `runtime.type: node` is refused at build time (`Unsupported runtime type 'node'. Supported: bun, rust.`) with a hint to run `fnode migrate` or `fnet migrate` (`move-a-project-from-the-node-runtime-to-bun.md`).
+- Node/Rollup-only `features:` keys (such as `terser`, `workbox`, `rollup`, `rollup_output`, `babel`, `polyfill`, `gzip`, `visualizer`, `analyzer`, `browsersync`) are accepted silently when they only disable (`false` or an object whose leaves are all `false`); values that ask for a removed feature emit a warning (`Ignored Node/Rollup-only feature(s): ...`) and the Bun build continues.
+- Python programs and Node.js consumers can still use Flownet outputs across process boundaries (compiled binaries, MCP, `call/1`, HTTP/WS, or `pipeline:`/`shell:`).
 
-Bun is where Flownet goes: the CLI itself runs on Bun (or as standalone compiled binaries, with no Node.js required — see `install-the-flownet-cli.md`), while the project-level `node` runtime (bundled with rollup) stays only for the projects that have it and gets no new features. Choose another when you create the project:
+Choose the runtime when creating a project:
 
 ```bash
-fnode create --name hello --runtime node
+fnode create --name hello                 # defaults to bun
+fnode create --name hello --runtime rust
+fnet create --name my-flow --runtime rust
 ```
-
-Up to 1.28.0 `create` chose `node` when `--runtime` was not given.
 
 It is written in the project file:
 
@@ -61,57 +65,23 @@ features:
   s::runtime.type: bun
 ```
 
-A project file without the line runs on `node`, as it always did: an older project keeps its
-runtime.
+## What a Bun build gives
 
-## What a node and a bun build give
-
-The same project gives the same library and program under both, types that say the same
-and a page that looks the same. What differs in the package:
-
-| | node runtime | bun runtime |
-| --- | --- | --- |
-| The library | ES module and CommonJS (`dist/default/esm`, `dist/default/cjs`) | ES module only; both with `cjs: true` (since 1.48.0) |
-| `exports` in package.json | `import` and `require` | `import` only; both with `cjs: true` |
-| Types (`dts: true`) | one file | the entry and the declarations it reaches, in their folders |
-| Styles (`css: true`) | in the code, as written; `.scss` compiled | in the code, as written; `.css` only (`bring-a-style-sheet-with-a-node.md`) |
-| Source maps | only with `sourcemap: true`: beside each output, named by it | beside each output, not named by it; since 1.42.0 `sourcemap: none` writes none and `linked` names them (`say-whether-a-build-writes-source-maps.md`) |
-
-A package built with the bun runtime is loaded with `import` (and with `require()` too when it says `cjs: true`). Its package.json names only
-what the build wrote; up to 1.28.0 it also named a CommonJS file and a types file that were
-not there (fnetai/cli#92, #48).
-
-Both build for production unless the build is asked for development (`fnode build --dev`):
-the page of an app carries the production builds of the packages in it. In the built code
-`process.env.NODE_ENV`, written with a dot, is that word and not what the environment says
-when the code runs; `process.env["NODE_ENV"]` is read when it runs.
-
-Up to 1.28.0 the bun build did not say which it was: the page of a React app carried
-React's development build, several times the size, and code of the Core read
-`process.env.NODE_ENV` from the environment. And from 1.22.0 up to 1.28.0 `--dev` ran the
-same build as without it, under both runtimes.
+- **Library:** ES module (`dist/default/esm/index.js`) by default; add `cjs: true` to emit a CommonJS library (`dist/default/cjs/index.cjs` and `exports["."].require`) alongside it (`build-a-project-as-commonjs.md`).
+- **Types (`dts: true`):** TypeScript declarations under `dist/default/types/` (`how-does-a-node-give-its-types-to-typescript.md`).
+- **Styles (`css: true`):** `.css` files bundled into the output (`bring-a-style-sheet-with-a-node.md`).
+- **Source maps:** `external` by default; configure `sourcemap: none|linked|external|inline` (`say-whether-a-build-writes-source-maps.md`).
+- **Production vs dev:** builds for production unless `--dev` is passed (`process.env.NODE_ENV` is inlined as `"production"` in production builds; `process.env["NODE_ENV"]` is read at runtime).
 
 ## The page of a project that runs in a terminal
 
-Every project that does not say `app: false` gets a page (`dist/app`). A flow that asks in
-a terminal (`prompt:`) uses a package that needs what only Node.js has (`readline`), and
-its page cannot be built.
-
-| | node runtime | bun runtime |
-| --- | --- | --- |
-| The page cannot be built, and nothing asks for one | rollup writes a page all the same, with what it could not take in left as an import | the page is left out with a warning; the library and the program are built |
-| The page cannot be built, and the project asks for one (`app: true`, an `app/index.js` of its own, a form step) | the same | the build stops |
-
-Only that reason is let pass. A page that cannot be built for another reason (an import
-that cannot be found) stops the build under the bun runtime whether a page was asked for or
-not: the page is the one output that takes the packages in, so that is where it is noticed.
-
-Up to 1.28.0 the bun build stopped in both cases, with
-`Browser build cannot require() Node.js builtin`, and a terminal flow needed `app: false`
-to build at all (fnetai/cli#50).
+Every Bun project that does not say `app: false` gets a browser page (`dist/app`). A flow that uses Node/terminal-only builtins (`readline`, etc.) cannot be bundled for the browser:
+- If nothing asked for a page (`app: true`, `app/index.js`, or a `form:` step), the page is skipped with a warning while the library and CLI still build.
+- If the project explicitly asked for a page, the build stops with an error.
 
 ## Related
 
+- `move-a-project-from-the-node-runtime-to-bun.md`
 - `how-does-a-node-give-its-types-to-typescript.md`
 - `ship-files-that-are-not-code-with-the-build.md`
 - `bring-a-style-sheet-with-a-node.md`

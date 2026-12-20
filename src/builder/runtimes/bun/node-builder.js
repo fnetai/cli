@@ -7,13 +7,11 @@ import fnetParseNodeUrl from '@fnet/parse-node-url';
 
 import BuilderBase from '../../common/lib-builder-base.js';
 import initFeatures from "../../api/init-features/index.js";
-import initDependencies from "../../api/init-dependencies/index.js";
 import initDependenciesBun from "../../api/init-dependencies/bun.js";
 import createApp from "../../api/create-app/index.js";
 import createPackageJson from "../../api/create-package-json/index.js";
 import createCli from "../../api/create-cli/index.js";
 import createHost from "../../api/create-host/index.js";
-import createRollup from "../../api/create-rollup/index.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
 import createGitIgnore from "../../common/create-git-ignore.js";
@@ -29,12 +27,11 @@ import { renderTemplate } from '../../common/render-template.js';
 import { createSecrets } from '../../common/secrets.js';
 
 /**
- * Node.js-specific builder class
- * Extends the base builder with Node.js-specific functionality
+ * Bun-specific node builder class
  */
 class NodeBuilder extends BuilderBase {
   /**
-   * Initialize the Node.js runtime
+   * Initialize the Bun runtime
    * @returns {Promise<void>}
    */
   async initRuntime() {
@@ -42,11 +39,10 @@ class NodeBuilder extends BuilderBase {
     // worked out, as they switch the MCP mode on.
     readProjectResources({ features: this.atom.doc.features || {}, name: this.atom.doc.name, kind: 'node' });
     await initFeatures(this.apiContext);
-    
-    const project=this.apiContext.context.project;
+
+    const project = this.apiContext.context.project;
     warnProjectResourcesOnSdk1({ features: this.atom.doc.features || {}, runtime: project.runtime.type });
-    if(project.runtime.type === 'bun') await initDependenciesBun(this.apiContext);
-    else await initDependencies(this.apiContext);
+    await initDependenciesBun(this.apiContext);
 
     await this.initLibraryDir();
     await this.initNunjucks();
@@ -230,14 +226,12 @@ class NodeBuilder extends BuilderBase {
   }
 
   /**
-   * Build the Node.js project
+   * Build the Bun node project
    * @returns {Promise<void>}
    */
   async build() {
     try {
       if (this.fileMode) {
-        const project=this.apiContext.context.project;
-
         await this.createAtomLibFiles({ libs: this.libs });
         await this.createEngine();
         await this.createProjectYaml();
@@ -253,8 +247,7 @@ class NodeBuilder extends BuilderBase {
         await createApp(this.apiContext);
         await createHost(this.apiContext);
 
-        if(project.runtime.type === 'bun') await createBuildJs(this.apiContext);
-        else await createRollup(this.apiContext);
+        await createBuildJs(this.apiContext);
 
         await createPackageJson(this.apiContext);
 

@@ -11,9 +11,9 @@ tags:
 summary: |
   A project is built as ES modules unless its project file says project.format: cjs. A
   CommonJS project gets a CommonJS library (dist/default/cjs/index.cjs) beside the ES module
-  one, and under the node runtime a CommonJS program (dist/cli/esm/index.cjs). Under the bun
-  runtime the program is an ES module in either format. An ES module project under bun gets a
-  CommonJS library too with features.cjs: true, as the node runtime always gave one.
+  one. Under the bun runtime (the sole JS runtime after the Node.js runtime was removed) the
+  program is an ES module in either format. An ES module project gets a CommonJS library too
+  with features.cjs: true, matching what the removed node runtime previously emitted.
 
 queries:
   # Questions
@@ -60,10 +60,10 @@ features:
 
 What comes out:
 
-| Output | node runtime (rollup) | bun runtime |
-| --- | --- | --- |
-| The library | `dist/default/cjs/index.cjs`, and `dist/default/esm/index.js` unless `rollup.output.esm` is off | the same two files |
-| The program | `dist/cli/esm/index.cjs`, CommonJS | `dist/cli/esm/index.js`, an ES module |
+| Output | Bun build |
+| --- | --- |
+| The library | `dist/default/cjs/index.cjs`, and `dist/default/esm/index.js` unless `features.esm: false` |
+| The program | `dist/cli/esm/index.js`, an ES module |
 
 `package.json` names the ES module library as `main` and `import`, and the CommonJS one as
 `require`. `fnet cli`, `fnode cli` and `fnet play` run the program from where it is built.
@@ -73,14 +73,13 @@ What a consumer gets:
 | Project | `import x from 'pkg'` | `require('pkg')` |
 | --- | --- | --- |
 | a flow (`fnet`) | the engine | `{ default: engine }` |
-| a node (`fnode`), bun runtime | `{ default: fn }` | `{ default: fn }` |
-| a node (`fnode`), node runtime | `{ default: fn }` | `{ default: { default: fn } }` |
+| a node (`fnode`) | `{ default: fn }` | `{ default: fn }` |
 
 A node written as CommonJS (`module.exports = fn`) gives its function under `default`.
 
 ## An ES module package that others require (bun)
 
-Under the node runtime an ES module project always got a CommonJS library too
+Under the removed node runtime, an ES module project always got a CommonJS library too
 (`dist/default/cjs/index.cjs`, the `require` entry). Under the bun runtime an ES module project
 is built as an ES module only. A package written as an ES module that other code takes with
 `require()` says so:
@@ -94,17 +93,16 @@ features:
 
 Then the library is built twice from the same source, `dist/default/esm/index.js` and
 `dist/default/cjs/index.cjs`, and `package.json` names the second as `require`: the same
-surface the node runtime gave, with the same named exports both ways (`require('pkg')` and
+surface the removed node runtime gave, with the same named exports both ways (`require('pkg')` and
 `import * as m from 'pkg'` give `default` and every named export). This is how such a package
-moves from the node runtime to bun unchanged (since 1.48.0, fnetai/cli#196). Proven by
+moves from the removed node runtime to bun unchanged (since 1.48.0, fnetai/cli#196). Proven by
 `fnet-reference/fnet/call/12.yml` (`frun call-12`): flows that call an npm package itself, a
 part of it and a class, played through `require()`.
 
 - `import.meta.url`, `.dirname` and `.filename` in the project's own files are read when the
   CommonJS library runs, from what Node gives it (`__filename`, `__dirname`), as rollup did;
   not the build machine's paths.
-- A source with a top-level `await` cannot be built as CommonJS, on either runtime: the
-  build stops.
+- A source with a top-level `await` cannot be built as CommonJS: the build stops.
 
 It is not `project.format: cjs`: that one is for a project whose own source is CommonJS, and
 its ES module library carries the CommonJS module under `default` only.
@@ -115,10 +113,7 @@ A project with `format: cjs`, a node or a flow, has its command line program (it
 other project: `fnode cli` and `fnet cli` run it, and it has the same modes (command line,
 HTTP, MCP). Only the format of the built file differs:
 
-- **The program.** Under the node runtime the program has the format of the project.
-  `cli.format: esm` builds it as an ES module (`index.js`), and `cli.folder` names its
-  folder: `cli: { format: cjs, folder: cjs }` gives `dist/cli/cjs/index.cjs`. Under the bun
-  runtime the program is always an ES module: bun builds it so, and runs it with `bun`.
+- **The program.** The program is always built as an ES module (`dist/cli/esm/index.js`) and run with `bun`.
 - **The source the CLI writes** (`src/cli/`, `src/default/input.args.js`) is ES module syntax
   in either format. The build turns it into the format of the output.
 - **`cli/index.js`** (with `cli.extend: true`) can be an ES module (`export default`) or

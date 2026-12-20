@@ -140,15 +140,9 @@ that a copy written by hand goes stale without a word, is the justai family's:
 
 ## What is copied, and how
 
-| Runtime | The icon file |
-| --- | --- |
-| bun | `build.js` copies it next to `index.html` when it writes the page. A page that is left out (a terminal flow whose page cannot be built) has its folder removed, the icon with it (so the code says; not tried) |
-| node (rollup) | one more target of the copy the build already does for `index.html` (`rollup-plugin-copy`) |
+`build.js` copies the icon file next to `index.html` when it writes the page (whatever `copy` says). A page that is left out (a terminal flow whose page cannot be built) has its folder removed, the icon with it.
 
-The targets a project names under `features.copy` are not changed by it: they are copied as
-before, after the page and its icon. Under the node runtime a project that says `copy: false`
-copies nothing, not the page either, so it gets no icon file; under the bun runtime the page
-and its icon are copied whatever `copy` says.
+The targets a project names under `features.copy` are copied after the page and its icon.
 
 ## What was tried
 

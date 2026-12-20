@@ -39,47 +39,6 @@ test::fnode::bun:
     - frun test::fnode::bun::cli
     - frun test::fnode::bun::cleanup
 
-#fnode-node
-test::fnode::node::create:
-  description: Test fnode project creation with node runtime
-  usage: frun test::fnode::node::create
-  steps:
-    - mkdir -p .tests && rm -rf .tests/fnode-node
-    - wdir: .tests
-      steps:
-        - fnode create --name fnode-node --runtime node --no-git
-
-test::fnode::node::build:
-  description: Test fnode project build and run with node runtime
-  usage: frun test::fnode::node::build
-  steps:
-    - wdir: .tests/fnode-node
-      steps:
-        - fnode build
-
-test::fnode::node::cli:
-  description: Test fnode project CLI with node runtime
-  usage: frun test::fnode::node::cli
-  steps:
-    - wdir: .tests/fnode-node
-      steps:
-        - fnode cli
-
-test::fnode::node::cleanup:
-  description: Test fnode project cleanup with node runtime
-  usage: frun test::fnode::node::cleanup
-  steps:
-    - rm -rf .tests/fnode-node
-
-test::fnode::node:
-  description: Test full fnode project lifecycle with node runtime
-  usage: frun test::fnode::node
-  steps:
-    - frun test::fnode::node::create
-    - frun test::fnode::node::build
-    - frun test::fnode::node::cli
-    - frun test::fnode::node::cleanup
-
 # fnode-rust
 test::fnode::rust::create:
   description: Test fnode project creation with rust runtime
@@ -162,61 +121,18 @@ test::fnet::bun:
     - frun test::fnet::bun::cli
     - frun test::fnet::bun::cleanup
 
-# fnet-node
-test::fnet::node::create:
-  description: Test fnet project creation with node runtime
-  usage: frun test::fnet::node::create
-  steps:
-    - mkdir -p .tests && rm -rf .tests/fnet-node
-    - wdir: .tests
-      steps:
-        - fnet create --name fnet-node --runtime node --no-git
-
-test::fnet::node::build:
-  description: Test fnet project build and run with node runtime
-  usage: frun test::fnet::node::build
-  steps:
-    - wdir: .tests/fnet-node
-      steps:
-        - fnet build
-
-test::fnet::node::cli:
-  description: Test fnet project CLI with node runtime
-  usage: frun test::fnet::node::cli
-  steps:
-    - wdir: .tests/fnet-node
-      steps:
-        - fnet cli
-
-test::fnet::node::cleanup:
-  description: Test fnet project cleanup with node runtime
-  usage: frun test::fnet::node::cleanup
-  steps:
-    - rm -rf .tests/fnet-node
-
-test::fnet::node:
-  description: Test full fnet project lifecycle with node runtime
-  usage: frun test::fnet::node
-  steps:
-    - frun test::fnet::node::create
-    - frun test::fnet::node::build
-    - frun test::fnet::node::cli
-    - frun test::fnet::node::cleanup
-
 # overall tests
 test::fnet:
   description: Test full fnet project lifecycle for all runtimes
   usage: frun test::fnet
   steps:
     - frun test::fnet::bun
-    - frun test::fnet::node
 
 test::fnode:
   description: Test full fnode project lifecycle for all runtimes
   usage: frun test::fnode
   steps:
     - frun test::fnode::bun
-    - frun test::fnode::node
     - frun test::fnode::rust
 
 test:

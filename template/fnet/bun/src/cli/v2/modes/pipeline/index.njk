@@ -3,7 +3,7 @@
 if (cliMode === 'pipeline') {
   await runPipelineMode({
     args,
-    protocolStdout: {% if cliView.isBun %}divertStdoutToStderr(){% else %}null{% endif %},
+    protocolStdout: divertStdoutToStderr(),
     invoke: async (input) => {
       {% if cliView.cliExtend %}
       return await runExtended(input, { Engine });

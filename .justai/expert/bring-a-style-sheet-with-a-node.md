@@ -64,30 +64,15 @@ That is all the project says. After a build the styles are inside
 element to the head; where there is no page (a server, a test without a DOM) it does
 nothing. A project that uses the package imports it and links no file.
 
-## What each runtime does
+## How the Bun build handles styles
 
-| | node runtime | bun runtime |
-| --- | --- | --- |
-| Who puts the styles into the code | `rollup-plugin-postcss` | the build itself, with a plugin of Bun's bundler |
-| The text of the styles | as written | as written; a sheet that another imports by a relative path (`@import "./base.css";`) is taken in at that place, and any other `@import` (an address on the web, a package) is moved to the top of the text, where a browser reads it |
-| A mistake in a sheet | stops the build | stops the build: Bun reads every sheet once as CSS after the outputs are built |
-| When they reach the page | when the code that imports the sheet is loaded | the same: in the order the code imports them, and a sheet of a part that is loaded later comes with that part |
-| How often | | once a page for each sheet: the element has `data-fnet-css`, and code that is loaded twice adds it once |
-| Options under `css.options` (plugins, `extract`, `modules`) | applied | not applied; the build says so for each one |
-| `.scss`, `.sass`, `.less` | compiled (`sass`) | not compiled; the build says so and the sheet does not reach the page |
-| `x.module.css` | with the `modules` option | the class names are what the code imports; their CSS is written beside the code and is not put into the page |
-
-A page built with either looks the same: the page of `@fnet/react-layout-asya` and of a
-form, built under both and photographed in a browser at one size, gave the same picture,
-byte for byte, and the tests of the frame, which read the styles in a DOM, pass on both
-builds.
-
-## Limits under the bun runtime
-
+- **Bundling:** the build includes a plugin of Bun's bundler that inlines `.css` into the output; relative `@import "./base.css";` is inlined at that point, while external `@import` rules move to the top.
+- **Validation:** Bun validates every stylesheet as CSS after building; syntax errors stop the build.
+- **Injection:** each stylesheet adds one `<style data-fnet-css>` element to `<head>` when loaded in a browser (deduplicated if imported twice).
+- **Limits:** options under `css.options` (`extract`, `modules`, plugins) are not applied (warns per option); `.scss`/`.sass`/`.less` are not compiled; CSS modules (`x.module.css`) emit `.css` beside the code rather than injecting into the page.
 - `url(...)` in a sheet stays as written. In a `<style>` element a relative address is
   read from the page, not from the package; an image or a font a sheet needs has to be
-  where the page finds it (`ship-files-that-are-not-code-with-the-build.md`). The node
-  runtime is the same.
+  where the page finds it (`ship-files-that-are-not-code-with-the-build.md`).
 - A `.css` imported `with { type: "file" }` or `with { type: "text" }` is treated as a
   sheet when `css: true`: its default is the text, and it is put into the page.
 - A relative `@import` with a condition (`@import "./print.css" print;`, `layer(...)`) is

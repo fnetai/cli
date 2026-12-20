@@ -66,8 +66,8 @@ sitting, with the original beside it as the reference.
 
 | Project | Can be written in |
 | --- | --- |
-| node (`fnode`) | JavaScript (runtime `bun`, or the deprecated `node`), Rust (runtime `rust`, since 1.47.0) |
-| flow (`fnet`) | YAML, built to JavaScript (runtime `bun`, or the deprecated `node`) or Rust (runtime `rust`) |
+| node (`fnode`) | JavaScript (runtime `bun`), Rust (runtime `rust`, since 1.47.0) |
+| flow (`fnet`) | YAML, built to JavaScript (runtime `bun`) or Rust (runtime `rust`) |
 
 A language becomes available to nodes and flows when its templates exist in the CLI; see
 `reference/rust.md` and `reference/runtime-feature-matrix.md` for what each runtime supports.

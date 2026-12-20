@@ -5,7 +5,6 @@
 .package
 .npmrc
 .vscode
-{% if runtime === 'node' %}
-{% elif runtime === 'rust' %}
+{% if runtime === 'rust' %}
 /target
 {% endif %}

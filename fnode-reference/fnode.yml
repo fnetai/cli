@@ -199,36 +199,6 @@ t::mx-rust-secrets::secrets:
   api_key:
     description: Test API key
 
-t::mx-node-core::s::features.runtime.type: node
-t::mx-node-core::entry: ./src/bun/matrix.js
-t::mx-node-core::input:
-  type: object
-  required: [name]
-  properties:
-    name: { type: string }
-    count: { type: integer, minimum: 1 }
-t::mx-node-core::output:
-  type: object
-  required: [name]
-  properties:
-    name: { type: string }
-t::mx-node-core::s::features.cli.pipeline.enabled: true
-t::mx-node-core::s::features.cli.http.enabled: true
-t::mx-node-core::s::features.cli.webhook.enabled: true
-t::mx-node-core::s::features.cli.websocket.enabled: true
-t::mx-node-core::s::features.cli.mcp.enabled: true
-t::mx-node-core::s::features.dts: true
-t::mx-node-core::s::features.cjs: true
-t::mx-node-core::s::features.json: true
-t::mx-node-core::s::features.host: true
-t::mx-node-core::s::features.app: true
-
-t::mx-node-secrets::s::features.runtime.type: node
-t::mx-node-secrets::entry: ./src/bun/secrets.js
-t::mx-node-secrets::secrets:
-  api_key:
-    description: Test API key
-
 commands:
   bun-01:
     description: Reference Core in Bun
@@ -457,9 +427,3 @@ commands:
     usage: frun matrix-rust
     steps:
       - bun ../scripts/matrix/run.mjs --runtime rust
-
-  matrix-node:
-    description: Verify RUNTIME x FEATURE MATRIX probes for Node (deprecated)
-    usage: frun matrix-node
-    steps:
-      - bun ../scripts/matrix/run.mjs --runtime node

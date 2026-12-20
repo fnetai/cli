@@ -82,7 +82,7 @@ describe('Pipeline input hygiene, output ordering & bounded concurrency parity (
     }
   });
 
-  test('zero-leak guard & deprecated node runtime pipeline compatibility', () => {
+  test('zero-leak guard, bun pipeline emission, and removed node runtime refusal', () => {
     const dir = makeTempDir('fnet-269-noleak-', {
       'fnode.yml': 'name: no-pipe-demo\nfeatures:\n  s::runtime.type: bun\n',
       'src/index.js': 'export default async (x) => x;\n',
@@ -93,19 +93,27 @@ describe('Pipeline input hygiene, output ordering & bounded concurrency parity (
     expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'cli', 'pipeline.js'))).toBe(false);
     expect(fs.readFileSync(path.join(dir, '.workspace', 'src', 'cli', 'index.js'), 'utf8')).not.toContain('./pipeline.js');
 
-    // Deprecated runtime: node with cli.pipeline.enabled emits src/cli/pipeline.js and omits divertStdoutToStderr()
+    // Bun runtime with cli.pipeline.enabled emits src/cli/pipeline.js and diverts stdout to stderr
+    const bunPipeDir = makeTempDir('fnet-269-bun-pipe-', {
+      'fnode.yml': 'name: bun-pipe-demo\nfeatures:\n  s::runtime.type: bun\n  s::cli.pipeline.enabled: true\n',
+      'src/index.js': 'export default async (x) => x;\n',
+    });
+    const rBunPipe = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], { cwd: bunPipeDir, env, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: rBunPipe.status, stderr: rBunPipe.stderr }).toMatchObject({ status: 0 });
+    expect(fs.existsSync(path.join(bunPipeDir, '.workspace', 'src', 'cli', 'pipeline.js'))).toBe(true);
+    const bunCli = fs.readFileSync(path.join(bunPipeDir, '.workspace', 'src', 'cli', 'index.js'), 'utf8');
+    expect(bunCli).toContain('runPipelineMode');
+    expect(bunCli).toContain('./pipeline.js');
+    expect(bunCli).toContain('protocolStdout: divertStdoutToStderr()');
+
+    // Removed runtime: node is refused clearly (#470)
     const nodeDir = makeTempDir('fnet-269-node-rt-', {
       'fnode.yml': 'name: node-pipe-demo\nfeatures:\n  s::runtime.type: node\n  s::cli.pipeline.enabled: true\n',
       'src/index.js': 'export default async (x) => x;\n',
     });
     const rNode = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], { cwd: nodeDir, env, encoding: 'utf8', timeout: 60_000 });
-    expect({ status: rNode.status, stderr: rNode.stderr }).toMatchObject({ status: 0 });
-    expect(fs.existsSync(path.join(nodeDir, '.workspace', 'src', 'cli', 'pipeline.js'))).toBe(true);
-    const nodeCli = fs.readFileSync(path.join(nodeDir, '.workspace', 'src', 'cli', 'index.js'), 'utf8');
-    expect(nodeCli).toContain('runPipelineMode');
-    expect(nodeCli).toContain('./pipeline.js');
-    expect(nodeCli).toContain('protocolStdout: null');
-    expect(nodeCli).not.toContain('divertStdoutToStderr');
+    expect(rNode.status).not.toBe(0);
+    expect(`${rNode.stderr}\n${rNode.stdout}`).toContain("Unsupported runtime type 'node'. Supported: bun, rust.");
   }, 60_000);
 
   test.if(HAS_CARGO)('Bun & Rust async nodes match on empty lines, lone \\r, UTF-8 chunks, input/completion order, concurrency cap, errors/panics, and flag validation', async () => {

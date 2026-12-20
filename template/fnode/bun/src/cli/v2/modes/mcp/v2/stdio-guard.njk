@@ -1,4 +1,4 @@
-{# Line-buffered stdin filter dropping JSON-RPC lines deeper than 128 levels before StdioServerTransport parses them, while preserving the SDK 10 MiB line cap and clean pause/exit propagation (fnetai/cli#278); included by modes/mcp/v2/index.njk when cliView.isBun is true. #}
+{# Line-buffered stdin filter dropping JSON-RPC lines deeper than 128 levels before StdioServerTransport parses them, while preserving the SDK 10 MiB line cap and clean pause/exit propagation (fnetai/cli#278); included by modes/mcp/v2/index.njk. #}
 const createDepthGuardedStdioInput = (input) => {
   const MAX_LINE_BYTES = 10 * 1024 * 1024;
   let lineChunks = [];

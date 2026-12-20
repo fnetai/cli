@@ -9,6 +9,7 @@ import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
 import { findProjectReadme } from '../utils/readme-file.js';
 import { loadTargets } from '../utils/project-targets.js';
+import RuntimeFactory from '../builder/runtime-factory.js';
 
 // Where the flows are when fnet.yml names no place (no flows:, no main:), in this order.
 // The first two are the older layouts and keep their rank; src/ is where a new project has
@@ -37,14 +38,14 @@ export async function createContext(argv, { build = false } = {}) {
   const tags = withSystemTags(argv.ftag);
   try {
     const project = await loadProject({ tags, flowsPath: argv.flows, report: build });
+    const runtime = project.runtime.type;
+    const templateDir = resolveTemplatePath(`./template/fnet/${runtime}`);
     return {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
-      // The templates of a runtime are in template/fnet/<runtime>. The node runtime is deprecated
-      // (#196): it borrows bun's templates and keeps in template/fnet/node only rollup.config.mjs.
-      templateDir: resolveTemplatePath(`./template/fnet/bun`),
-      runtimeTemplateDir: resolveTemplatePath(`./template/fnet/${project.runtime?.type === 'bun' ? 'bun' : 'node'}`),
+      templateDir,
+      runtimeTemplateDir: templateDir,
       coreDir: resolveTemplatePath('./template/fnet/core'),
       projectDir: path.resolve(project.projectDir, './.workspace'),
 
@@ -66,7 +67,7 @@ export async function createContext(argv, { build = false } = {}) {
   } catch (error) {
     // A build has nothing to build: the reason the project did not load is its error.
     // It used to go on, and fail later with "fetch() URL is invalid".
-    if (build) throw error;
+    if (build || error?.isRuntimeError) throw error;
 
     // If project loading fails, return a minimal context
     console.warn(`Warning: Could not load project: ${error.message}`);
@@ -123,7 +124,8 @@ async function loadProject({ tags, flowsPath, report }) {
   projectFileParsed.features = projectFileParsed.features || {};
   const features = projectFileParsed.features;
   features.runtime = features.runtime || {};
-  features.runtime.type = features.runtime.type || 'node';
+  features.runtime.type = features.runtime.type || 'bun';
+  RuntimeFactory.assertSupportedRuntime(features.runtime.type, 'fnet');
 
   // Process flows content
   let flowsContent;

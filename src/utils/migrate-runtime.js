@@ -1,20 +1,12 @@
 /**
- * fnode migrate / fnet migrate: moves a project from the node runtime to bun (fnetai/cli#196).
- *
- * The node runtime is deprecated and goes away in Flownet 2.0. A project moves by saying
- * runtime.type: bun in its project file. What it publishes may change with it: the node runtime
- * always built a CommonJS library too, bun builds one only when the project says cjs: true. So
- * this builds the project twice in copies of its folder, as it is and as it would be, and
- * compares what it publishes: package.json (main, module, types, exports, bin, files, type), the
- * files under dist/, and what require() and import give. A package that gave a CommonJS library
- * keeps one (cjs: true) unless the caller says --no-cjs. It writes the project file only when
- * the caller agrees, and edits only the lines it needs, so the file's comments and order stay.
+ * fnode migrate / fnet migrate: moves a project from the removed node runtime (or no explicit
+ * runtime line) to bun (`runtime.type: bun`), verifying that the project builds on bun before
+ * updating the project file in place. Edits only the lines it needs so comments and order stay.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { resolveProjectFile } from './project-file.js';
 
 const SKIPPED = new Set(['.workspace', 'node_modules', '.git', '.fnet', '.out', '.package', '.cache', '.dev', '.bin', 'target']);
@@ -183,12 +175,12 @@ function self() {
   return [process.execPath, []];
 }
 
-function build(dir, { quiet }) {
+function build(dir) {
   const [command, args] = self();
   return new Promise((resolve) => {
     const child = spawn(command, [...args, 'build'], {
       cwd: dir,
-      env: { ...process.env, ...(quiet ? { FNET_NODE_RUNTIME_QUIET: '1' } : {}) },
+      env: { ...process.env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let log = '';
@@ -209,116 +201,53 @@ function filesUnder(dir, base = dir) {
   return out.sort();
 }
 
-/** What a consumer gets: the names require() and import() give, read by Node when it is there. */
-function namesOf(workspace, pkg) {
-  const node = spawnSync('node', ['--version'], { encoding: 'utf8' });
-  if (node.status !== 0) return { checked: false };
-  const realWorkspace = fs.realpathSync(workspace);
-  const normalizeErr = (msg) => msg.replaceAll(realWorkspace, '<workspace>').replaceAll(workspace, '<workspace>');
-  const read = (code) => {
-    const run = spawnSync('node', ['--input-type=module', '-e', code], { cwd: workspace, encoding: 'utf8', timeout: 20000 });
-    if (run.status !== 0) {
-      const line = (run.stderr || '').trim().split('\n').find((l) => /Error/.test(l)) || 'failed';
-      return { error: normalizeErr(line) };
-    }
-    try { return { names: JSON.parse(run.stdout.trim().split('\n').pop()) }; } catch { return { error: 'unreadable' }; }
-  };
-  const entry = pkg.exports?.['.'] || {};
-  const importPath = typeof entry === 'string' ? entry : (typeof entry.import === 'string' ? entry.import : entry.import?.default) || pkg.main;
-  const requirePath = typeof entry === 'object' ? entry.require : undefined;
-  const result = { checked: true };
-  if (importPath) result.import = read(`const m = await import(${JSON.stringify(pathToFileURL(path.resolve(workspace, importPath)).href)}); console.log(JSON.stringify(Object.keys(m).sort()));`);
-  if (requirePath) result.require = read(`import { createRequire } from 'node:module'; const m = createRequire(import.meta.url)(${JSON.stringify(path.resolve(workspace, requirePath))}); const keys = m && (typeof m === 'object' || typeof m === 'function') ? Object.keys(m).sort() : []; console.log(JSON.stringify(typeof m === 'function' ? ['(function)', ...keys] : keys));`);
-  return result;
-}
-
 function surfaceOf(dir) {
   const workspace = path.join(dir, '.workspace');
   const pkgFile = path.join(workspace, 'package.json');
   if (!fs.existsSync(pkgFile)) throw new Error(`The build wrote no package.json (${pkgFile}), so there is nothing to compare.`);
-  const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
-  const fields = {};
-  for (const key of ['main', 'module', 'types', 'exports', 'bin', 'files', 'type']) fields[key] = pkg[key];
   // Source maps and how the types are laid out differ by bundler and are not the package's surface.
   const dist = filesUnder(path.join(workspace, 'dist'), workspace)
     .map((file) => file.split(path.sep).join('/'))
     .filter((file) => !file.endsWith('.map') && !file.includes('/types/'));
-  return { fields, dist, names: namesOf(workspace, pkg), hasRequire: !!(pkg.exports?.['.']?.require) };
-}
-
-function differences(before, after) {
-  const out = [];
-  for (const key of Object.keys(before.fields)) {
-    const a = JSON.stringify(before.fields[key]);
-    const b = JSON.stringify(after.fields[key]);
-    if (a !== b) out.push(`package.json ${key}: ${a ?? 'none'} -> ${b ?? 'none'}`);
-  }
-  const gone = before.dist.filter((file) => !after.dist.includes(file));
-  const added = after.dist.filter((file) => !before.dist.includes(file));
-  if (gone.length) out.push(`files no longer built: ${gone.join(', ')}`);
-  if (added.length) out.push(`files built now: ${added.join(', ')}`);
-  if (before.names.checked && after.names.checked) {
-    for (const way of ['import', 'require']) {
-      const a = before.names[way];
-      const b = after.names[way];
-      const show = (r) => (!r ? 'nothing' : r.error ? `an error (${r.error})` : `[${r.names.join(', ')}]`);
-      if (JSON.stringify(a) !== JSON.stringify(b)) out.push(`${way}() gives ${show(a)} -> ${show(b)}`);
-    }
-  }
-  return out;
+  return { dist };
 }
 
 /**
- * Moves the project in projectDir to bun. Returns { status, changed, differences, file }.
- * status: 'moved', 'shown' (dry run), 'declined', 'already', 'refused'.
+ * Moves the project in projectDir to bun. Returns { status, changed, file }.
+ * status: 'moved', 'shown' (dry run), 'already'.
  */
-export async function migrateToBun({ projectDir, kind, cjs, dryRun = false, yes = false, ask, log = console.log }) {
+export async function migrateToBun({ projectDir, kind, cjs, dryRun = false, log = console.log }) {
   const found = resolveProjectFile(projectDir, kind, { migrate: false });
   if (!found) throw new Error(`No ${kind === 'fnet' ? 'fnet.yml' : 'fnode.yml'} in ${projectDir}.`);
   const text = fs.readFileSync(found.path, 'utf8');
-  const runtime = readRuntime(text).type || 'node';
-  if (runtime === 'bun') return { status: 'already', file: found.path, changed: [], differences: [] };
-  if (runtime !== 'node') {
-    throw new Error(`This project builds with the ${runtime} runtime; migrate moves projects from the node runtime to bun.`);
+  const rt = readRuntime(text);
+  const explicit = rt.type;
+  if (explicit === 'bun') return { status: 'already', file: found.path, changed: [] };
+  if (explicit && explicit !== 'node') {
+    throw new Error(`This project builds with the ${explicit} runtime; migrate moves projects to bun.`);
   }
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-migrate-'));
   try {
-    const beforeDir = path.join(work, 'before');
     const afterDir = path.join(work, 'after');
-    copyProject(projectDir, beforeDir);
-    log('Building the project as it is (node runtime)...');
-    const built = await build(beforeDir, { quiet: true });
-    if (built.code !== 0) throw new Error(`The project does not build as it is, so there is nothing to compare with:\n${built.log.trim().split('\n').slice(-12).join('\n')}`);
-    const before = surfaceOf(beforeDir);
-
-    // A package that gave a CommonJS library keeps one unless the caller says otherwise.
-    const keepCjs = cjs === undefined ? before.hasRequire : cjs;
+    const keepCjs = cjs === false ? false : (cjs === true ? true : rt.cjsValue !== 'false');
     const rewritten = rewriteProjectFile(text, { cjs: keepCjs });
     copyProject(projectDir, afterDir);
     fs.writeFileSync(path.join(afterDir, path.basename(found.path)), rewritten.text);
-    log(`Building it on bun${keepCjs ? ' with a CommonJS library (cjs: true)' : ''}...`);
-    const builtAfter = await build(afterDir, { quiet: true });
-    if (builtAfter.code !== 0) throw new Error(`The project does not build on bun yet; the project file is not changed:\n${builtAfter.log.trim().split('\n').slice(-12).join('\n')}`);
+    log(`Building on bun${keepCjs ? ' with a CommonJS library (cjs: true)' : ''}...`);
+    const builtAfter = await build(afterDir);
+    if (builtAfter.code !== 0) {
+      throw new Error(`The project does not build on bun yet; the project file is not changed:\n${builtAfter.log.trim().split('\n').slice(-12).join('\n')}`);
+    }
     const after = surfaceOf(afterDir);
 
-    const diff = differences(before, after);
     log('');
     log(`${path.basename(found.path)} would say: ${rewritten.changed.join(', ')}`);
-    if (diff.length === 0) log('What the package publishes stays the same.');
-    else {
-      log('What the package publishes would change:');
-      for (const line of diff) log(`  - ${line}`);
-    }
-    if (!before.names.checked) log('(Node.js is not on the PATH, so what require() and import() give was not compared.)');
+    if (after.dist.length) log(`Bun build outputs: ${after.dist.join(', ')}`);
 
-    if (dryRun) return { status: 'shown', file: found.path, changed: rewritten.changed, differences: diff };
-    if (diff.length > 0 && !yes) {
-      const agreed = ask ? await ask('Write the project file anyway?') : false;
-      if (!agreed) return { status: 'declined', file: found.path, changed: rewritten.changed, differences: diff };
-    }
+    if (dryRun) return { status: 'shown', file: found.path, changed: rewritten.changed };
     fs.writeFileSync(found.path, rewritten.text);
-    return { status: 'moved', file: found.path, changed: rewritten.changed, differences: diff };
+    return { status: 'moved', file: found.path, changed: rewritten.changed };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

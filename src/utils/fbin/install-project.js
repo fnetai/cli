@@ -37,15 +37,13 @@ export const resolveProjectBinName = (context, explicitName) => {
 };
 
 /**
- * Resolve the compiled or dev CLI entry file for JS/Bun projects, honoring
- * `features.cli.input.file`, `features.cli.output.file`, `features.cli.folder`,
- * and (for non-Bun runtimes) `features.cli.format` (#330 L-i).
+ * Resolve the compiled or dev CLI entry file for Bun projects, honoring
+ * `features.cli.input.file`, `features.cli.output.file`, and `features.cli.folder` (#330 L-i).
  */
 export const resolveCliEntry = (context, { dev = false } = {}) => {
   const { projectDir } = context;
   const parsed = context.project?.projectFileParsed || {};
   const cli = parsed.features?.cli || {};
-  const runtimeType = context.project?.runtime?.type;
   if (dev) {
     return path.resolve(projectDir, cli.input?.file || 'src/cli/index.js');
   }
@@ -53,8 +51,7 @@ export const resolveCliEntry = (context, { dev = false } = {}) => {
     return path.resolve(projectDir, cli.output.file);
   }
   const folder = cli.folder || 'esm';
-  const ext = (runtimeType !== 'bun' && cli.format === 'cjs') ? 'cjs' : 'js';
-  return path.resolve(projectDir, `dist/cli/${folder}/index.${ext}`);
+  return path.resolve(projectDir, `dist/cli/${folder}/index.js`);
 };
 
 /**
@@ -99,7 +96,8 @@ export const installProject = async (context, argv) => {
       outfile: path.join(projectDir, '.bin', binaryName),
       cwd: projectDir,
       inherit: true,
-      ...(runtimeType === 'bun' ? { protocols: ['call/1'], runtime: 'bun' } : {}),
+      protocols: ['call/1'],
+      runtime: 'bun',
     });
     compiledFile = compiled.file;
   }

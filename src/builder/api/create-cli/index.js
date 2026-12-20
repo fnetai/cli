@@ -22,7 +22,7 @@ export default async function createCli({ atom, setProgress, context, packageDep
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
     const patterns = ["index.js.njk"];
-    if (templateContext.cliView.isBun && fs.existsSync(path.resolve(cliTemplateDir, "divert.js.njk"))) {
+    if (fs.existsSync(path.resolve(cliTemplateDir, "divert.js.njk"))) {
         patterns.push("divert.js.njk");
     }
 

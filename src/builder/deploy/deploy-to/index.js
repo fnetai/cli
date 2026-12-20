@@ -45,7 +45,7 @@ export function assertTargetsCanRun(targets, { runtime } = {}) {
     }
     if (target.type === 'npm' && runtime === 'rust') {
       throw new Error(
-        `The target '${name}' (npm) cannot publish a rust node: type: npm packages a JavaScript build (bun/node runtime). ` +
+        `The target '${name}' (npm) cannot publish a rust node: type: npm packages a JavaScript build (bun runtime). ` +
         `Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives).`
       );
     }

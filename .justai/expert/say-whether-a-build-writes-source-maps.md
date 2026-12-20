@@ -13,8 +13,8 @@ summary: |
   features.sourcemap says what the bun build does: nothing said or true keeps that (external),
   false or none writes no maps, linked writes them and names them at the end of each output
   (//# sourceMappingURL=index.js.map), external and inline are passed to Bun as they are. A
-  flow with three form steps went from 993,240 to 358,120 bytes in dist with none. The node
-  runtime (rollup) reads the key as it always did: only true writes maps there.
+  flow with three form steps went from 993,240 to 358,120 bytes in dist with none. (The
+  legacy node/rollup runtime has since been removed; Bun is the sole JS runtime.)
 
 queries:
   # Questions
@@ -85,17 +85,7 @@ It holds for every output the bun build writes: the library, the program, the pa
 chunks. The one file an Atom runs (`dist/host/esm/index.js`, `features: host: true`) never has
 a map, whatever the key says.
 
-`true` means "as today" so that a project written for the node runtime, which says `true` to
-get maps there, builds to the same bytes under bun as before.
-
-## The node runtime
-
-The node runtime (rollup) reads the key as it always did: `sourcemap: true` writes a map beside
-each output and names it (`//# sourceMappingURL=index.js.map`, what bun calls `linked`); without
-it no maps are written. `false` and `none` are what nothing says there. The other words are
-the bun runtime's: the node build writes no maps for them and says
-`Warning: sourcemap: "linked" is read by the bun runtime; the node runtime writes maps only for sourcemap: true`.
-A word that is none of them (`sourcemap: yes`) is said so there too: `Warning: sourcemap: "yes" is not read; the node runtime writes maps for sourcemap: true and none otherwise`.
+`true` is accepted as an alias for `external` (the default).
 
 ## What each one gives
 

@@ -171,35 +171,4 @@ input:
     },
     TEST_TIMEOUT
   );
-
-  test(
-    'deprecated node runtime input.args.js stays unchanged (zero diff)',
-    () => {
-      const dir = makeTempDir('fnet-321-node-legacy-', {
-        'fnode.yml': `name: legacy-node
-features:
-  s::runtime.type: node
-  app: false
-input:
-  type: object
-  additionalProperties: false
-  properties:
-    name: { type: string }
-`,
-        'src/index.js': 'export default async (args) => args;\n',
-      });
-      const built = spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], {
-        cwd: dir,
-        encoding: 'utf8',
-        timeout: 60_000,
-      });
-      expect(built.status).toBe(0);
-      const src = fs.readFileSync(
-        path.join(dir, '.workspace', 'src', 'default', 'input.args.js'),
-        'utf8'
-      );
-      expect(src).not.toContain('isReservedCliFlag');
-    },
-    TEST_TIMEOUT
-  );
 });

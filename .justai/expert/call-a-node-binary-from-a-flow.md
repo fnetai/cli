@@ -120,7 +120,6 @@ The flow spawns the installed binary with `--cli-mode call`, writes the JSON `ar
 
 ### Combinations refused at build time
 
-- `call: bin:<name>` on the deprecated `node` runtime (`call: bin:` requires `features.runtime.type: bun`).
 - Empty name (`call: bin:`), dynamic names (`call: bin:v::x`), or names with `/`, `\`, `..`, whitespace, or control characters.
 - Combining `call: bin:<name>` with `new:`, `from:`, `import:`, `form:`, or `context:`.
 - Using `bin:` in `from:`, `import:`, or `new:`.
@@ -146,7 +145,7 @@ Catch errors with `try:` / `except:` and inspect `error.name`, `error.code`, `er
 ### Exact runtime refusal messages
 
 - Not installed: `bin:<name> is not installed with fbin`
-- Pre-`call/1` or deprecated `node`-runtime binary (an unspecified `runtime.type` defaults to `node`, which does not compile `call/1`): `bin:<name> was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust), rebuild and reinstall`
+- Pre-`call/1` or legacy `node`-runtime binary (previously installed before `call/1` or before the Node runtime was removed): `bin:<name> was built before the call/1 protocol or with the deprecated node runtime; set runtime.type: bun (or rust), rebuild and reinstall`
 - Missing file: `bin:<name> is missing at <path>; reinstall it with fbin`
 - Modified file: `bin:<name> at <path> has changed since it was installed (sha256 mismatch); reinstall it with fbin`
 - Missing `sha256` on non-symlink record: `bin:<name> is missing sha256 in fbin registry; reinstall it with fbin`

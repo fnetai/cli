@@ -54,6 +54,8 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/src/cli/v2/core/json-depth.njk',
   'template/fnet/bun/src/cli/v2/modes/a2a/task-store.njk',
   'template/fnet/bun/src/cli/v2/modes/error-facts.njk',
+  'template/fnet/bun/src/cli/v2/modes/mcp/transport-stdio.njk',
+  'template/fnet/bun/src/cli/v2/modes/mcp/v2/imports.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
   'template/fnet/bun/src/cli/v2/modes/pipeline/imports.njk',
   'template/fnet/bun/src/cli/v2/modes/websocket/imports.njk',
@@ -88,8 +90,11 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/bun/src/cli/v2/modes/default/extend.njk',
   'template/fnode/bun/src/cli/v2/modes/default/standard.njk',
   'template/fnode/bun/src/cli/v2/modes/error-facts.njk',
+  'template/fnode/bun/src/cli/v2/modes/mcp/transport-stdio.njk',
+  'template/fnode/bun/src/cli/v2/modes/mcp/v2/imports.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
   'template/fnode/bun/src/cli/v2/modes/pipeline/imports.njk',
+  'template/fnode/bun/src/cli/v2/modes/pipeline/index.njk',
   'template/fnode/bun/src/cli/v2/modes/websocket/imports.njk',
   'template/fnode/rust/src/bin/cli/core/args/raw-opt.rs.njk',
   'template/fnode/rust/src/bin/cli/core/output.rs.njk',
@@ -179,7 +184,7 @@ function toPosixRel(absPath) {
 /**
  * Resolves a Nunjucks include/import/from target from `sourceFile`:
  * - Relative (`./`, `../`): resolved from `path.dirname(sourceFile)`.
- * - Root-relative (used by Bun/Node templates via `nunjucks.configure(templateDir)`):
+ * - Root-relative (used by Bun templates via `nunjucks.configure(templateDir)`):
  *   resolved from the runtime root (`template/<kind>/<runtime>`).
  */
 function resolveDirectiveTarget(sourceFile, target) {

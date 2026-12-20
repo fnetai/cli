@@ -92,7 +92,6 @@ if (cliMode === 'webhook') {
         // Parse JSON payload
         let payload;
         try {
-          {%- if cliView.isBun %}
           const rawText = rawBody.toString('utf8');
           if (checkJsonDepth(rawText)) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -100,9 +99,6 @@ if (cliMode === 'webhook') {
             return;
           }
           payload = JSON.parse(rawText);
-          {%- else %}
-          payload = JSON.parse(rawBody.toString('utf8'));
-          {%- endif %}
         } catch (e) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Invalid JSON payload' }));

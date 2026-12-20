@@ -259,10 +259,6 @@ The build checks the file it wrote. One that an Atom could not run is removed, t
 why in a warning that begins with `Warning: host:`, and everything else is built as before
 (the build does not fail). Each warning, why it comes, and what to do:
 
-### `the one file an Atom runs is built by the bun runtime ...; it is not built`
-
-The project is built by the node (rollup) runtime. Say `features: runtime: type: bun`.
-
 ### `dist/host/esm/index.js would import "<name>", which is no module of Bun`
 
 An import the build could not take inside the file, such as an address
