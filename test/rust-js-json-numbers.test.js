@@ -623,7 +623,7 @@ features:
       expect(bRes.status).toBe(0);
       expect(rRes.status).toBe(0);
 
-      // Note: Bun print: writes to stdout before final JSON; compare the JSON payload & Rust stderr print line
+      // Both Bun and Rust write print: to stdout before the final JSON payload in default mode (#423 P1 #9).
       const expectedPretty = JSON.stringify(
         {
           a_one: 1,
@@ -639,11 +639,11 @@ features:
         null,
         2
       );
-      expect(rRes.stdout).toBe(expectedPretty + '\n');
+      const expectedPrintLine =
+        '{"a_one":1,"b_neg_zero":0,"c_hundred":100,"d_frac":1.5,"e_neg_frac":-2.5,"f_e20":100000000000000000000,"g_e21":1e+21,"h_e_neg6":0.000001,"i_e_neg7":1e-7}';
+      expect(rRes.stdout).toBe(`${expectedPrintLine}\n${expectedPretty}\n`);
+      expect(rRes.stderr).toBe('');
       expect(bRes.stdout.endsWith(expectedPretty + '\n')).toBe(true);
-      expect(rRes.stderr.trim()).toBe(
-        '{"a_one":1,"b_neg_zero":0,"c_hundred":100,"d_frac":1.5,"e_neg_frac":-2.5,"f_e20":100000000000000000000,"g_e21":1e+21,"h_e_neg6":0.000001,"i_e_neg7":1e-7}'
-      );
     },
     TEST_TIMEOUT
   );
