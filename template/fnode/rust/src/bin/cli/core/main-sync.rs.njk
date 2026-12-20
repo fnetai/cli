@@ -37,7 +37,7 @@ fn main() {
             match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
                 Ok(result) => write_output(&result, &opts.stdout_format),
                 Err(e) => {
-                    eprintln!("Error: {e}");
+                    eprintln!("{e}");
                     std::process::exit(1);
                 }
             }
@@ -45,7 +45,7 @@ fn main() {
 {% else %}        "default" => match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
             Ok(result) => write_output(&result, &opts.stdout_format),
             Err(e) => {
-                eprintln!("Error: {e}");
+                eprintln!("{e}");
                 std::process::exit(1);
             }
         },

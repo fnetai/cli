@@ -365,14 +365,14 @@ mod tests {
     const places = [farD, path.dirname(farD), path.dirname(path.dirname(farD)), path.join(farTop, 'a'), farHome]
       .map((p) => path.join(p, '.fnet', 'secrets.fnet'));
     expect(rFar.stderr.trim()).toBe(
-      `Error: The secret payment_key is declared and was found nowhere. Looked at: the environment variable PAYMENT_KEY, then ${places.join(', ')}. In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet).`,
+      `The secret payment_key is declared and was found nowhere. Looked at: the environment variable PAYMENT_KEY, then ${places.join(', ')}. In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet).`,
     );
 
     // Undeclared secret name: exact Bun error
     const rUndec = runBin(syncBin, ['--which', 'payment_kye'], { cwd: farD, env: { HOME: farHome } });
     expect(rUndec.status).toBe(1);
     expect(rUndec.stderr.trim()).toBe(
-      'Error: The secret payment_kye is not declared in secrets: of the project file (declared: payment_key, mail_password).',
+      'The secret payment_kye is not declared in secrets: of the project file (declared: payment_key, mail_password).',
     );
   }, 60_000);
 
@@ -524,7 +524,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
       if (rBun.status === 0) {
         expect([label, JSON.parse(rRust.stdout).value]).toEqual([label, JSON.parse(rBun.stdout).value]);
       } else {
-        expect([label, rRust.stderr.trim().replace(/^Error:\s*/, '')]).toEqual([label, rBun.stderr.trim()]);
+        expect([label, rRust.stderr.trim()]).toEqual([label, rBun.stderr.trim()]);
         expect(rRust.stderr).not.toContain('TOPSECRET999');
       }
     }
@@ -594,7 +594,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
     expect(Date.now() - tBomb).toBeLessThan(1000);
     expect(rBomb.status).toBe(1);
     expect(rBomb.stderr.trim()).toBe(
-      `Error: ${bombFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
+      `${bombFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
     );
 
     // Security B: 6,000-deep block nesting MUST be refused cleanly in < 1s (both CLI and HTTP worker thread!)
@@ -614,7 +614,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
     expect(Date.now() - tDeep).toBeLessThan(1000);
     expect(rDeep.status).toBe(1);
     expect(rDeep.stderr.trim()).toBe(
-      `Error: ${deepFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
+      `${deepFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
     );
 
     // Also prove 6,000-deep block nesting on an HTTP worker thread does NOT stack-overflow / kill the server
@@ -674,7 +674,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
     const rFlow256 = runBin(syncBin, ['--stdout-format', 'json'], { cwd: nestWork, env: { HOME: nestHome, PAYMENT_KEY: '' } });
     expect(rFlow256.status).toBe(1);
     expect(rFlow256.stderr.trim()).toBe(
-      `Error: ${nestFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
+      `${nestFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
     );
 
     // Block nesting: root map (1) + 1023 nested maps = 1024 frames (accepted); +1 more = 1025 (refused)
@@ -693,7 +693,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
     const rBlk1024 = runBin(syncBin, ['--stdout-format', 'json'], { cwd: nestWork, env: { HOME: nestHome, PAYMENT_KEY: '' } });
     expect(rBlk1024.status).toBe(1);
     expect(rBlk1024.stderr.trim()).toBe(
-      `Error: ${nestFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
+      `${nestFile} cannot be read as YAML of name: value lines, so the secrets in it were not looked at.`,
     );
 
     // #314: invalid-UTF-8 env var is decoded lossily with U+FFFD (matching Bun), NOT treated as unset

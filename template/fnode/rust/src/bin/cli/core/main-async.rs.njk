@@ -85,14 +85,14 @@ async fn main() {
 {%- endif %}
                 }
                 Err(e) => {
-                    eprintln!("Error: {e}");
+                    eprintln!("{e}");
                     std::process::exit(1);
                 }
             }
 {% else %}            match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
                 Ok(result) => write_output(&result, &opts.stdout_format),
                 Err(e) => {
-                    eprintln!("Error: {e}");
+                    eprintln!("{e}");
                     std::process::exit(1);
                 }
             }
@@ -118,14 +118,14 @@ async fn main() {
 {%- endif %}
             }
             Err(e) => {
-                eprintln!("Error: {e}");
+                eprintln!("{e}");
                 std::process::exit(1);
             }
         },
 {% else %}match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
             Ok(result) => write_output(&result, &opts.stdout_format),
             Err(e) => {
-                eprintln!("Error: {e}");
+                eprintln!("{e}");
                 std::process::exit(1);
             }
         },

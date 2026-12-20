@@ -34,20 +34,6 @@ deviations:
     reason: "MCP /mcp/input 400 status, application/json content-type, and {\"error\":\"...\"} shape match identically; inner JSON parse/depth wording differs between serde_json and JSC"
     regex: "^\\[\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\},\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\},\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\}\n\\]\n$"
 
-  - target: secrets/lookup-and-redaction/undeclared-secret-error
-    runtime: rust
-    stream: stderr
-    ref: "fnetai/cli#455"
-    reason: "Rust default CLI currently prefixes uncaught Core errors with 'Error: ' while Bun prints the bare message; tracked for fix in #455"
-    regex: "^Error: The secret payment_kye is not declared in secrets: of the project file \\(declared: payment_key, mail_password\\)\\.\n$"
-
-  - target: secrets/lookup-and-redaction/redacts-overlapping-secrets-in-error
-    runtime: rust
-    stream: stderr
-    ref: "fnetai/cli#455"
-    reason: "Rust default CLI currently prefixes uncaught Core errors with 'Error: ' while Bun prints the bare message; longest-first redaction body matches and prefix fix is tracked in #455"
-    regex: "^Error: failed with \\[secret payment_key\\] and \\[secret mail_password\\]\n$"
-
   - target: streams/print-routing/mcp-stdio-diverted
     runtime: rust
     stream: stdout
