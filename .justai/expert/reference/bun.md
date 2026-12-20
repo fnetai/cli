@@ -302,9 +302,12 @@ Linux images; everything else is per the release notes:
    this (per the release notes). To stay alive on purpose, hold a handle
    (`setInterval(() => {}, 60_000)`), not a promise.
    For Flownet/Atom: a loader that waits for a child with a timeout now sees an immediate exit
-   13, not a timeout; read 13 as "its top-level await could not finish". Code that parks a run
-   on `new Promise(() => {})` (`template/common/call-bin/`, `questions.njk`) needs something
-   else to hold the event loop, such as a server or a timer.
+   13, not a timeout; read 13 as "its top-level await could not finish". Where our generated
+   code parks a run on `new Promise(() => {})` (`template/common/call-bin/` during SIGINT/SIGTERM
+   shutdown, `questions.njk` while a question waits), something else already holds the event
+   loop: the children being shut down, or the server/caller waiting for the answer. The
+   call-bin, pipeline and receive-ask tests pass on 1.5.0. New code that parks must keep such a
+   handle too.
 
 ### New APIs
 
