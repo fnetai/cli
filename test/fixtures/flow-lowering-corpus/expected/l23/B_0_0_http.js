@@ -194,10 +194,11 @@ engine?.step?.("/main/h");
       result = await response.text();
     } else {
       // Try JSON first, fallback to text
+      const rawText = await response.text();
       try {
-        result = await response.json();
+        result = JSON.parse(rawText);
       } catch (e) {
-        result = await response.text();
+        result = rawText;
       }
     }
   } catch (error) {
