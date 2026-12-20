@@ -181,7 +181,7 @@ fn format_error_chain(err: &reqwest::Error) -> (String, Option<&'static str>) {
     let full = parts.join(": ");
     if code.is_none() {
         let lower = full.to_ascii_lowercase();
-        if lower.contains("connection refused") {
+        if lower.contains("connection refused") || lower.contains("actively refused") {
             code = Some("ECONNREFUSED");
         } else if lower.contains("dns error")
             || lower.contains("failed to lookup address")

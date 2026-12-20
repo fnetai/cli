@@ -7,11 +7,24 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
+const IS_WIN = process.platform === 'win32';
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const CLI_VERSION = JSON.parse(fs.readFileSync(path.resolve(import.meta.dir, '../package.json'), 'utf8')).version;
 const CARGO_TARGET = resolveTestCargoTargetDir('fnet-http-target-');
 const SHARED_CARGO_TARGET = CARGO_TARGET.dir;
 const TMP_DIRS = CARGO_TARGET.owned ? [SHARED_CARGO_TARGET] : [];
+
+function makeChildEnv(extra = {}) {
+  const baseEnv = { ...process.env };
+  const existingPath = baseEnv.PATH || baseEnv.Path || '';
+  if (IS_WIN) delete baseEnv.Path;
+  const bunBinDir = path.dirname(process.execPath);
+  return {
+    ...baseEnv,
+    PATH: [bunBinDir, existingPath].filter(Boolean).join(path.delimiter),
+    ...extra,
+  };
+}
 
 function makeTempDir(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -29,8 +42,8 @@ function buildRustFlow(name, flowsYaml, { extraArgs = [] } = {}) {
   );
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
 
-  const env = { ...process.env, CARGO_TARGET_DIR: SHARED_CARGO_TARGET };
-  const gen = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file', ...extraArgs], {
+  const env = makeChildEnv({ CARGO_TARGET_DIR: SHARED_CARGO_TARGET });
+  const gen = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file', ...extraArgs], {
     cwd: dir,
     encoding: 'utf8',
     env,
@@ -76,9 +89,10 @@ function buildBunFlow(name, flowsYaml, { extraArgs = [] } = {}) {
   );
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
 
-  const build = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'build', ...extraArgs], {
+  const build = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'build', ...extraArgs], {
     cwd: dir,
     encoding: 'utf8',
+    env: makeChildEnv(),
     timeout: 120_000,
   });
   if (build.status !== 0) {
@@ -88,11 +102,12 @@ function buildBunFlow(name, flowsYaml, { extraArgs = [] } = {}) {
 }
 
 function runFlow(rt, built, args = [], { stdinText = null } = {}) {
-  const cmd = rt === 'rust' ? built.binPath : 'bun';
+  const cmd = rt === 'rust' ? built.binPath : process.execPath;
   const argv = rt === 'rust' ? args : [built.entry, ...args];
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, argv, {
       cwd: built.dir,
+      env: makeChildEnv(),
       stdio: [stdinText !== null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
     const out = [];
