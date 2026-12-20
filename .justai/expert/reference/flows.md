@@ -720,9 +720,10 @@ or a regular expression, gives a different value.
   variables (`assign`) and run side effects (`call`, `pipeline`, `call: bin:`, `print`), and
   their own subsequent rejections are swallowed. Do not rely on shared flow variables written
   by branches that can lose a `race`/`any` or run alongside a failing branch.
-- **Process drain:** in `--cli-mode call` (both Bun and Rust, on success and error) and in
-  Rust default CLI mode on success, still-running detached siblings drain before the process
-  exits (see `call-a-node-binary-from-a-flow.md`).
+- **Process drain:** in `--cli-mode call`, still-running detached siblings drain before the
+  process exits on both success and error (both Bun and Rust; see
+  `call-a-node-binary-from-a-flow.md`). In default CLI mode, both Bun and Rust drain detached
+  siblings on success, and both exit immediately without draining on error.
 - Opt-in sibling cancellation (`cancel: true`) is tracked separately in `fnetai/cli#439`; the
   default fire-and-forget behaviour is unchanged.
 
