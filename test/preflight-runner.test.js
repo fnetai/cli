@@ -1,6 +1,8 @@
 import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
   JSON_BEGIN,
   JSON_END,
@@ -130,4 +132,42 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(() => parsePreflightArgs(['--suites', 'unknown'])).toThrow(/Unknown suite/);
     expect(() => parsePreflightArgs(['--bogus'])).toThrow(/Unknown preflight argument/);
   });
+
+  test('run.mjs uses --frozen-lockfile on all OSes, never symlinks repo node_modules, and cleans up stage dirs unless --keep-temp', () => {
+    const runSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/run.mjs'), 'utf8');
+    expect(runSrc).not.toContain('symlinkSync');
+    const frozenMatches = runSrc.match(/--frozen-lockfile/g) || [];
+    expect(frozenMatches.length).toBeGreaterThanOrEqual(4);
+
+    const runScript = path.join(REPO_ROOT, 'scripts/preflight/run.mjs');
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-preflight-cleanup-test-'));
+    try {
+      const env = { ...process.env, HOME: tmpHome, USERPROFILE: tmpHome };
+      const cacheRoot = path.join(tmpHome, '.cache', 'fnet-preflight');
+
+      const rClean = spawnSync(
+        process.execPath,
+        [runScript, '--os', 'windows', '--suites', 'fast', '--vm', 'nonexistent-preflight-test-vm'],
+        { cwd: REPO_ROOT, env, encoding: 'utf8', timeout: 30_000 }
+      );
+      expect(rClean.status).toBe(1);
+      const afterClean = fs.existsSync(cacheRoot)
+        ? fs.readdirSync(cacheRoot).filter((d) => d.startsWith('run-'))
+        : [];
+      expect(afterClean).toEqual([]);
+
+      const rKeep = spawnSync(
+        process.execPath,
+        [runScript, '--os', 'windows', '--suites', 'fast', '--vm', 'nonexistent-preflight-test-vm', '--keep-temp'],
+        { cwd: REPO_ROOT, env, encoding: 'utf8', timeout: 30_000 }
+      );
+      expect(rKeep.status).toBe(1);
+      const afterKeep = fs.existsSync(cacheRoot)
+        ? fs.readdirSync(cacheRoot).filter((d) => d.startsWith('run-'))
+        : [];
+      expect(afterKeep).toHaveLength(1);
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

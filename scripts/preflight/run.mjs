@@ -40,6 +40,11 @@ Options:
   --keep-temp           Keep temporary staging directories for debugging
   --json                Also print raw JSON report at the end
   -h, --help            Show this help
+
+Notes:
+  Snapshots include tracked and non-ignored working-tree files (excluding node_modules and .workspace).
+  The staged git index tracks git-cached files (tracked.list from 'git ls-files --cached') so repo guards
+  match CI, and every OS installs dependencies cleanly with 'bun install --frozen-lockfile --ignore-scripts'.
 `);
 }
 
@@ -213,17 +218,10 @@ async function runMacOs(opts, stageDir) {
   fs.cpSync(path.join(stageDir, 'pr'), prDir, { recursive: true });
   runSyncChecked('git', ['init', '-q'], { cwd: prDir });
   runSyncChecked('git', ['add', '--pathspec-from-file', path.join(stageDir, 'tracked.list'), '--pathspec-file-nul'], { cwd: prDir });
-  const nodeModulesSrc = path.join(REPO_ROOT, 'node_modules');
-  if (fs.existsSync(nodeModulesSrc)) {
-    fs.symlinkSync(nodeModulesSrc, path.join(prDir, 'node_modules'));
-  } else {
-    runSyncChecked(process.execPath, ['install', '--ignore-scripts'], { cwd: prDir });
-  }
+  runSyncChecked(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: prDir });
   if (opts.suites.includes('compares')) {
     fs.cpSync(path.join(stageDir, 'base'), baseDir, { recursive: true });
-    if (fs.existsSync(nodeModulesSrc)) {
-      fs.symlinkSync(nodeModulesSrc, path.join(baseDir, 'node_modules'));
-    }
+    runSyncChecked(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: baseDir });
   }
 
   const sharedCargoTarget = path.join(os.tmpdir(), 'fnet-preflight-macos-cargo-target');
@@ -249,14 +247,6 @@ async function runMacOs(opts, stageDir) {
     env,
     streamStderrPrefix: 'macos',
   });
-
-  // Unlink symlinks before outer cleanup ever rmSyncs stageDir!
-  for (const d of [prDir, baseDir]) {
-    const nm = path.join(d, 'node_modules');
-    try {
-      if (fs.lstatSync(nm).isSymbolicLink()) fs.unlinkSync(nm);
-    } catch {}
-  }
 
   const parsed = extractPreflightJson(res.stdout);
   if (parsed) return parsed;
@@ -321,9 +311,9 @@ async function runLinuxDocker(opts, stageDir) {
     'cp -a /src/pr/. /work/pr/',
     'cd /work/pr',
     'git init -q && git add --pathspec-from-file=/src/tracked.list --pathspec-file-nul',
-    'bun install --ignore-scripts >/dev/null 2>&1',
+    'bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1',
     hasCompares
-      ? 'mkdir -p /work/base && cp -a /src/base/. /work/base/ && ln -s /work/pr/node_modules /work/base/node_modules'
+      ? 'mkdir -p /work/base && cp -a /src/base/. /work/base/ && (cd /work/base && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1)'
       : 'true',
     `bun scripts/preflight/inner.mjs --os linux --repo-dir /work/pr ${hasCompares ? '--base-dir /work/base' : ''} --suites ${suitesArg} ${strictFlag}`,
   ].join(' && ');
@@ -423,7 +413,8 @@ if (Test-Path $lockScript) {
       break
     }
     if ((Get-Date) -gt $deadline) {
-      throw "Timed out waiting for C:\\preflight\\lock.ps1 (last status: $lockOut)"
+      $lockStatus = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $lockScript status 2>&1) -join " "
+      throw "Timed out waiting for C:\\preflight\\lock.ps1 (holder: $lockStatus; last acquire: $lockOut)"
     }
     [Console]::Error.WriteLine("[preflight:windows] waiting for VM lock ($lockOut)...")
     Start-Sleep -Seconds 5
@@ -445,7 +436,7 @@ try {
     & git config core.autocrlf false
     & git add "--pathspec-from-file=$trackedList" --pathspec-file-nul
     if ($LASTEXITCODE -ne 0) { throw "git add tracked.list failed ($LASTEXITCODE)" }
-    & $bun install --ignore-scripts | Out-Null
+    & $bun install --frozen-lockfile --ignore-scripts | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "bun install failed ($LASTEXITCODE)" }
     & $bun (Join-Path $prDir "scripts\\preflight\\inner.mjs") --os windows --repo-dir $prDir
     $exitCode = $LASTEXITCODE
@@ -542,6 +533,7 @@ async function main() {
   fs.mkdirSync(stageDir, { recursive: true });
 
   const overallStart = performance.now();
+  let exitCode = 1;
   try {
     process.stderr.write(
       `[preflight] staging clean snapshot (${headSha} vs ${baseSha}) for OSes: ${opts.oses.join(', ')}...\n`
@@ -602,7 +594,7 @@ async function main() {
       console.log('\n' + JSON.stringify({ ok: results.every((r) => r.ok), totalWallMs, prLine, results, slowest }, null, 2));
     }
 
-    process.exit(results.every((r) => r.ok) ? 0 : 1);
+    exitCode = results.every((r) => r.ok) ? 0 : 1;
   } finally {
     if (!opts.keepTemp) {
       try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
@@ -610,6 +602,7 @@ async function main() {
       process.stderr.write(`[preflight] kept staging dir: ${stageDir}\n`);
     }
   }
+  process.exit(exitCode);
 }
 
 await main();
