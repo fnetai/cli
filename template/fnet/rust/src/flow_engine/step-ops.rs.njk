@@ -163,13 +163,21 @@ pub async fn sleep_ms_opt(val: Option<&Value>) {
     }
 }
 
-/// `print:` step modifier (writes compact JSON or raw strings to stderr so stdout stays clean for JSON/call-1).
+/// `print:` step modifier (writes compact JSON or raw strings to stdout; protocol modes
+/// `call`, `pipeline`, and MCP stdio divert stdout to stderr so their wire stays clean).
 pub fn print_value_opt(val: Option<&Value>) {
-    match val {
-        None => eprintln!("undefined"),
-        Some(Value::String(s)) => eprintln!("{s}"),
-        Some(other) => eprintln!("{}", crate::js_json::to_string(other).unwrap_or_else(|_| other.to_string())),
-    }
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let res = match val {
+        None => writeln!(out, "undefined"),
+        Some(Value::String(s)) => writeln!(out, "{s}"),
+        Some(other) => writeln!(
+            out,
+            "{}",
+            crate::js_json::to_string(other).unwrap_or_else(|_| other.to_string())
+        ),
+    };
+    let _ = res.and_then(|()| out.flush());
 }
 
 /// `assert:` step modifier (matching Bun's `core/assert.js`: supports `[cond, msg]` or `cond`).

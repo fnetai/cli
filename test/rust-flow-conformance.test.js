@@ -854,8 +854,8 @@ describe('Phase 8b.1: Curated Bun-vs-Rust Differential Conformance Suite (#253, 
     );
     const detRes = runTwin('rust', detachRust, ['--stdout-format', 'json']);
     expect(detRes.status).toBe(0);
-    expect(detRes.json).toBe('caught');
-    expect(detRes.stderr).toContain('sibling-finished');
+    expect(detRes.stdout).toBe('"caught"\nsibling-finished\n');
+    expect(detRes.stderr).toBe('');
   }, 120_000);
 
   test('M6 deep recursion (20,000 subflow depth, no SIGABRT), CLI --json/print_steps, and fnet-reference rust-01..03', () => {
@@ -1057,13 +1057,13 @@ sub:
     ].join('\n');
     const noRetRust = buildRustTwin('cf-r-noret-modes', noRetYaml, noRetFeatures);
 
-    // 1) default mode -> empty stdout, stderr prints "undefined" (never sentinel)
+    // 1) default mode -> print: writes "undefined" to stdout (never sentinel), empty stderr
     const defRun = runTwin('rust', noRetRust, ['--stdout-format', 'json']);
     expect(defRun.status).toBe(0);
-    expect(defRun.stdout).toBe('');
-    expect(defRun.stderr.trim()).toBe('undefined');
+    expect(defRun.stdout).toBe('undefined\n');
+    expect(defRun.stderr).toBe('');
 
-    // 2) call/1 mode -> raw JSON `null` on stdout (never sentinel)
+    // 2) call/1 mode -> raw JSON `null` on stdout (never sentinel), print: diverted to stderr
     const callRun = spawnSync(noRetRust.binPath, ['--cli-mode', 'call'], {
       cwd: noRetRust.dir,
       input: '{}\n',
@@ -1073,8 +1073,9 @@ sub:
     expect(callRun.status).toBe(0);
     expect(callRun.stdout).not.toContain('__fnet_undef');
     expect(JSON.parse(callRun.stdout.trim())).toBeNull();
+    expect(callRun.stderr.trim()).toBe('undefined');
 
-    // 3) pipeline mode -> clean JSON line `null` (never sentinel)
+    // 3) pipeline mode -> clean JSON line `null` (never sentinel), print: diverted to stderr
     const pipeRun = spawnSync(noRetRust.binPath, ['--cli-mode', 'pipeline'], {
       cwd: noRetRust.dir,
       input: '{}\n',
@@ -1084,6 +1085,7 @@ sub:
     expect(pipeRun.status).toBe(0);
     expect(pipeRun.stdout).not.toContain('__fnet_undef');
     expect(JSON.parse(pipeRun.stdout.trim())).toBeNull();
+    expect(pipeRun.stderr.trim()).toBe('undefined');
 
     // 4) MCP stdio mode -> tools/call returns clean JSON-RPC response (never sentinel)
     const mcpIn = [

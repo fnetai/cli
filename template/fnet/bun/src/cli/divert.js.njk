@@ -1,4 +1,4 @@
-// Early stdout diversion for `--cli-mode call` and `--cli-mode mcp` (stdio) (#317, #286).
+// Early stdout diversion for `--cli-mode call`, `--cli-mode pipeline`, and `--cli-mode mcp` (stdio) (#317, #286, #423).
 // Imported FIRST in src/cli/index.js so import-time prints from Core modules are diverted
 // before Core loads. On Unix uses fd-level dup/dup2 via bun:ffi; on Windows / non-FFI
 // falls back to full JS-level diversion (Console, fs.write*, Bun.write, process.stdout.*).
@@ -310,7 +310,7 @@ function shouldDivertEarly(argv) {
       continue;
     }
   }
-  return cliMode === 'call' || (cliMode === 'mcp' && mcpTransport === 'stdio' && !wantsHelpOrVersion);
+  return cliMode === 'call' || ((cliMode === 'pipeline' || (cliMode === 'mcp' && mcpTransport === 'stdio')) && !wantsHelpOrVersion);
 }
 
 if (shouldDivertEarly(process.argv.slice(2))) {

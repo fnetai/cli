@@ -158,7 +158,7 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **Panics vs runtime type errors** | Caught as `FlowStepError` (`name: "Panic"`) at any recursion depth | JS runtime faults throw `TypeError` |
 | **Integers above `2^53` (`#276`)** | Exact 64-bit integer (`i64`/`u64`, e.g. `12345678901234567`) | IEEE-754 float64 rounds above `Number.MAX_SAFE_INTEGER` |
 | **Lone surrogates in `--json`** | Refused with exit 1 | Accepted |
-| **`print:` output** | Compact JSON or raw string to `stderr` (keeps `stdout` clean) | Writes to `stdout` |
+| **`print:` non-string formatting** | Compact JS-parity JSON (stream matches Bun: `stdout` in default/server modes, `stderr` in `call`/`pipeline`/MCP stdio) | `console.log` (`util.inspect`) on the same streams |
 | **Plain-object `raise:`** | Reads `name`, `code`, and `status` on any raised plain object | Reads `name`/`code`/`status` only on map-form `raise:` |
 | **Recursion depth cap** | Capped at 50,000 frames → clean `RangeError` (`Maximum call stack size exceeded`) | Bounded by JS call stack |
 | **Missing values inside `e::`** | Absent `v::` / `for::` and missing error fields (`error["code"]`) evaluate to `Value::Null` (YAML `{ k: v::missing }` still omits `"k"`) | `undefined` (omitted by `JSON.stringify`) |
