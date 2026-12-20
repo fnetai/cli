@@ -394,7 +394,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       });
       expect(rustBig.status).toBe(0);
       expect(rustBig.stdout).toBe(
-        '{\n  "i64_min": -9223372036854775808,\n  "integral_f64": 1,\n  "neg_zero": 0,\n  "u64_exact": 12345678901234567890\n}\n'
+        '{\n  "u64_exact": 12345678901234567890,\n  "i64_min": -9223372036854775808,\n  "integral_f64": 1,\n  "neg_zero": 0\n}\n'
       );
 
       // 2. Pipeline lines & full (raw bytes identical to Bun)
