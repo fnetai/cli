@@ -34,11 +34,7 @@ function makeFlowIR(flowTriggers = {}, stepCommon = {}) {
 }
 
 describe('Rust flow build-time refusals for unsupported triggers & keys (#460 Step 0)', () => {
-  test('refuses flow-level prompt-template:, skill:, and agent:', () => {
-    expect(() =>
-      validateRustFlowIR(makeFlowIR({ promptTemplate: { flow: 'main', name: 'review' } }))
-    ).toThrow(/Flow 'main' uses 'prompt-template:' \(MCP prompt template\), which is not supported in the Rust flow runtime yet\./);
-
+  test('refuses flow-level skill: and agent:', () => {
     expect(() =>
       validateRustFlowIR(makeFlowIR({ skill: { flow: 'main', id: 'order' } }))
     ).toThrow(/Flow 'main' uses 'skill:' \(A2A skill\), which is not supported in the Rust flow runtime yet\./);
@@ -48,13 +44,17 @@ describe('Rust flow build-time refusals for unsupported triggers & keys (#460 St
     ).toThrow(/Flow 'main' uses 'agent:' \(A2A front desk\), which is not supported in the Rust flow runtime yet\./);
   });
 
-  test('accepts flow-level tool:, resource:, and tool changes:', () => {
+  test('accepts flow-level tool:, resource:, prompt-template:, and tool changes:', () => {
     expect(() =>
       validateRustFlowIR(makeFlowIR({ tool: { flow: 'main', name: 'ping' } }))
     ).not.toThrow();
 
     expect(() =>
       validateRustFlowIR(makeFlowIR({ resource: { flow: 'main', uri: 'cafe://menu', name: 'menu' } }))
+    ).not.toThrow();
+
+    expect(() =>
+      validateRustFlowIR(makeFlowIR({ promptTemplate: { flow: 'main', name: 'review' } }))
     ).not.toThrow();
 
     expect(() =>

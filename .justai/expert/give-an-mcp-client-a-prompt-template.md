@@ -72,8 +72,8 @@ with `code: "let x = 1"` gives one message of the user: `Review this javascript 
   the client asks the person, then gets the prompt again with the answer.
 - **Why not `prompt:`.** `prompt:` is the step that asks a question. `prompt-template:` is a
   key of the flow, and says what an MCP prompt is: the template of a request.
-- **Nothing else to write.** It switches the MCP mode on. It needs the bun runtime, which
-  builds the server with the SDK v2.
+- **Nothing else to write.** It switches the MCP mode on. Works on both the bun runtime
+  (SDK v2) and the rust runtime (`rmcp`).
 
 Try it: `fnet-reference/fnet/mcp/11.yml`, played with `frun mcp-11`. All the keys:
 `reference/mcp.md`, "Prompts: a flow that writes a request".

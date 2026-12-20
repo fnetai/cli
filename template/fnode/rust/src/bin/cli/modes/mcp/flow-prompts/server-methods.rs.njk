@@ -1,0 +1,17 @@
+{# Thin ServerHandler prompt methods delegating to flow-prompts handlers #}
+
+    fn list_prompts(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListPromptsResult, rmcp::ErrorData>> + Send + '_ {
+        std::future::ready(Ok(handle_mcp_list_prompts()))
+    }
+
+    fn get_prompt(
+        &self,
+        request: rmcp::model::GetPromptRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::GetPromptResponse, rmcp::ErrorData>> + Send + '_ {
+        async move { handle_mcp_get_prompt(request, &context).await }
+    }

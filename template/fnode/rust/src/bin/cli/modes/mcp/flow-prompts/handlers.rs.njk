@@ -1,0 +1,29 @@
+{# Static MCP flow-level prompt list and get handlers #}
+
+fn handle_mcp_list_prompts() -> rmcp::model::ListPromptsResult {
+    let items = MCP_FLOW_PROMPT_SPECS
+        .iter()
+        .map(mcp_build_flow_prompt)
+        .collect();
+    rmcp::model::ListPromptsResult::with_all_items(items)
+}
+
+async fn handle_mcp_get_prompt(
+    request: rmcp::model::GetPromptRequestParams,
+    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Result<rmcp::model::GetPromptResponse, rmcp::ErrorData> {
+    let Some(spec) = MCP_FLOW_PROMPT_SPECS
+        .iter()
+        .find(|s| s.name == request.name)
+    else {
+        return Err(rmcp::ErrorData::invalid_params(
+            format!("Prompt {} not found", request.name),
+            None,
+        ));
+    };
+    let args = mcp_coerce_prompt_arguments(spec, request.arguments)?;
+    let val = invoke_mcp_flow(spec.flow_name, Value::Object(args), Some(context)).await?;
+    Ok(rmcp::model::GetPromptResponse::from(
+        mcp_value_to_get_prompt_result(&val),
+    ))
+}

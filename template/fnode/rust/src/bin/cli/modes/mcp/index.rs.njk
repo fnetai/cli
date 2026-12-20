@@ -37,6 +37,9 @@ const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | 
 {%- if rust.mcpHasFlowResources %}
 {%- include "./flow-resources/index.rs.njk" %}
 {%- endif %}
+{%- if rust.mcpHasFlowPrompts %}
+{%- include "./flow-prompts/index.rs.njk" %}
+{%- endif %}
 {%- if rust.mcpSubscriptions %}
 {%- include "./subscriptions/index.rs.njk" %}
 {%- endif %}

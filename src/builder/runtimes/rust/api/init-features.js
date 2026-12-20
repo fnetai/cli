@@ -423,17 +423,54 @@ export default async function initFeaturesRust(apiContext) {
             };
           })
         : null;
+      const rawFlowPrompts = Array.isArray(features.mcp_prompts) && features.mcp_prompts.length > 0
+        ? features.mcp_prompts
+        : null;
+      const KIND_TO_VARIANT = {
+        number: 'Number',
+        boolean: 'Boolean',
+        array: 'Array',
+        object: 'Object',
+      };
+      const mcpFlowPrompts = rawFlowPrompts
+        ? rawFlowPrompts.map((p) => {
+            const props = p.arguments?.properties || {};
+            const requiredSet = new Set(Array.isArray(p.arguments?.required) ? p.arguments.required : []);
+            const kinds = p.kinds || {};
+            const args = Object.entries(props).map(([argName, prop]) => ({
+              nameLiteral: toRustStringLiteral(argName),
+              ...(prop?.description !== undefined ? { descriptionLiteral: toRustStringLiteral(prop.description) } : {}),
+              required: requiredSet.has(argName),
+              kindVariant: (Object.hasOwn(kinds, argName) && Object.hasOwn(KIND_TO_VARIANT, kinds[argName]))
+                ? KIND_TO_VARIANT[kinds[argName]]
+                : 'String',
+            }));
+            return {
+              flowNameLiteral: toRustStringLiteral(p.flow),
+              nameLiteral: toRustStringLiteral(p.name),
+              ...(p.title !== undefined ? { titleLiteral: toRustStringLiteral(p.title) } : {}),
+              ...(p.description !== undefined ? { descriptionLiteral: toRustStringLiteral(p.description) } : {}),
+              arguments: args,
+            };
+          })
+        : null;
       const rawComp = features.mcp_completions;
       const hasResourceCompletions = Array.isArray(rawComp?.resources) && rawComp.resources.length > 0;
-      const mcpCompletions = hasResourceCompletions
+      const hasPromptCompletions = Array.isArray(rawComp?.prompts) && rawComp.prompts.length > 0;
+      const mcpCompletions = (hasResourceCompletions || hasPromptCompletions)
         ? {
-            resources: rawComp.resources.map((c) => ({
+            resources: (rawComp.resources || []).map((c) => ({
               uriLiteral: toRustStringLiteral(c.uri),
               variableLiteral: toRustStringLiteral(c.variable),
               ...(Array.isArray(c.values) ? { valueLiterals: c.values.map(toRustStringLiteral) } : {}),
               ...(c.flow ? { flowNameLiteral: toRustStringLiteral(c.flow) } : {}),
             })),
-            prompts: [],
+            prompts: (rawComp.prompts || []).map((c) => ({
+              nameLiteral: toRustStringLiteral(c.name),
+              argumentLiteral: toRustStringLiteral(c.argument),
+              ...(Array.isArray(c.values) ? { valueLiterals: c.values.map(toRustStringLiteral) } : {}),
+              ...(c.flow ? { flowNameLiteral: toRustStringLiteral(c.flow) } : {}),
+            })),
             knownResourceLiterals: (rawComp.knownResources || []).map(toRustStringLiteral),
             knownPromptLiterals: (rawComp.knownPrompts || []).map(toRustStringLiteral),
           }
@@ -454,6 +491,7 @@ export default async function initFeaturesRust(apiContext) {
         ...(mcpToolConfig.annotations ? { mcpToolAnnotationsJson: JSON.stringify(mcpToolConfig.annotations) } : {}),
         ...(mcpFlowTools ? { mcpFlowTools } : {}),
         ...(mcpFlowResources ? { mcpFlowResources } : {}),
+        ...(mcpFlowPrompts ? { mcpFlowPrompts } : {}),
         ...(mcpCompletions ? { mcpCompletions } : {}),
         ...(mcpSubscriptions ? { mcpSubscriptions: true } : {}),
         ...(mcpUpdates ? { mcpUpdates: true } : {}),

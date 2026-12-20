@@ -135,7 +135,7 @@ main:
 - **Installed Flownet binaries (`call: bin:<name>`):** invoke any `fbin`-installed Rust or Bun binary over `call/1` with SHA-256 verification, `timeout:`, `maxBytes:`, `env:`, `cwd:`, and `[<step>]` stderr forwarding.
 - **External processes (`pipeline:` and `shell:`):** `pipeline:` runs executables directly without injecting extra flags; `shell:` implements the native subset (`capture::<name>::<cmd>`, `wdir:`, `env:`, `onError: stop|continue|throw`). Both preserve `/dev/tty` by default (`isolate: true` opts into a new process group) and clean up descendant trees on timeout or parent `SIGINT`/`SIGTERM`.
 - **Secrets (`secrets:`):** declare secret names in `fnet.yml`, read them via `ctx.secret("my_secret")?` in `e::` or `&crate::Context` in `src:` modules, with automatic error and panic redaction across all 8 CLI modes.
-- **Multi-tool & resource MCP flows (`tool:`, `resource:`, `changes:`):** attach `tool:` or `resource:` metadata to any flow to expose MCP tools, static & RFC 6570 URI-template resources (`list:`, `complete:`, `updates: { every, watch }`), `changes:` resource-update / `list_changed` notifications, and 2025 `resources/subscribe` + `2026-07-28` `subscriptions/listen` from one binary alongside `cli.mcp.resources: true` (0 additional Cargo crates on `rmcp =3.15.0`).
+- **Multi-tool, resource & prompt-template MCP flows (`tool:`, `resource:`, `prompt-template:`, `changes:`):** attach `tool:`, `resource:`, or `prompt-template:` metadata to any flow to expose MCP tools, static & RFC 6570 URI-template resources (`list:`, `complete:`, `updates: { every, watch }`), MCP prompt templates (argument validation & coercion, all 5 content block types, and static/flow-backed `complete:`), `changes:` resource-update / `list_changed` notifications, and 2025 `resources/subscribe` + `2026-07-28` `subscriptions/listen` from one binary alongside `cli.mcp.resources: true` (0 additional Cargo crates on `rmcp =3.15.0`).
 
 ## 5. What is refused at build time
 
@@ -143,7 +143,7 @@ Flownet enforces strict runtime isolation and fails fast at `fnet build` with ac
 
 - **JavaScript / Node imports:** `npm:` packages and `node:` built-ins are refused. Use Cargo `dependencies:`, local `src/<name>.rs` modules, or `call: bin:<name>`.
 - **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused (use Bun for browser UI / form flows).
-- **Not yet supported in Rust flows:** `wait:` / `signal:` steps and modifiers, `receive:` (Atom durable wait), `schedule:`, flow-level `prompt-template:`, `skill:` (A2A), and `prompt:` (MCP elicitation).
+- **Not yet supported in Rust flows:** `wait:` / `signal:` steps and modifiers, `receive:` (Atom durable wait), `schedule:`, flow-level `skill:` / `agent:` (A2A), and `prompt:` (MCP elicitation).
 - **Unsupported `@fnet/shell-flow` features in `shell:`:** `steps:`, `parallel:`, `retry::`, `each::`, `when:`, `fork:`, `json::`, `file::`, `http::`, `echo:`, and `{{...}}` templates.
 - **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, and name collisions between flows and `src/*.rs` modules. (A callee returning a type that does not implement `serde::Serialize` fails during Cargo compilation with a `rustc` `E0277` error rather than a pre-Cargo refusal.)
 

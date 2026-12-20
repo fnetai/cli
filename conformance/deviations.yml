@@ -95,13 +95,6 @@ deviations:
       regex: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z (/[^\\n]+)$"
       replace: "<ISO_UTC_MS> $1"
 
-  - target: flows/refuse-prompt-template/build-file
-    runtime: rust
-    stream: stdout
-    ref: "fnetai/cli#460"
-    reason: "Flow-level prompt-template: is refused fast at fnet build time on Rust until #460 step 3 implements MCP prompt templates"
-    golden_override: flows/refuse-prompt-template/golden/build-file.rust.stdout
-
   - target: flows/refuse-skill/build-file
     runtime: rust
     stream: stdout
@@ -290,3 +283,108 @@ deviations:
     ref: "fnetai/cli#423 (P3: Runtime fault & validation error wording)"
     reason: "Both runtimes return JSON-RPC error code -32602 for unknown completion ref types; Zod validation wording differs from Rust message"
     golden_override: flows/mcp-resources/golden/complete-unknown-ref.rust.stdout
+
+  - target: flows/mcp-prompts/list-prompts
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 1159-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/list-prompts.rust.stdout
+
+  - target: flows/mcp-prompts/get-no-args-string
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 339-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/get-no-args-string.rust.stdout
+
+  - target: flows/mcp-prompts/get-messages-array
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 706-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/get-messages-array.rust.stdout
+
+  - target: flows/mcp-prompts/get-object-with-desc
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 544-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/get-object-with-desc.rust.stdout
+
+  - target: flows/mcp-prompts/get-coerced-args
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 537-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/get-coerced-args.rust.stdout
+
+  - target: flows/mcp-prompts/get-coerced-float-sci
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 548-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/get-coerced-float-sci.rust.stdout
+
+  - target: flows/mcp-prompts/get-non-coercible-fallback
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 577-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/get-non-coercible-fallback.rust.stdout
+
+  - target: flows/mcp-prompts/get-content-blocks
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 808-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/get-content-blocks.rust.stdout
+
+  - target: flows/mcp-prompts/get-raw-object-fallback
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 342-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/get-raw-object-fallback.rust.stdout
+
+  - target: flows/mcp-prompts/get-missing-prompt
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 303-byte MCP JSON-RPC responses (error line byte-identical); only initialize response key order differs"
+    golden_override: flows/mcp-prompts/golden/get-missing-prompt.rust.stdout
+
+  - target: flows/mcp-prompts/get-missing-required-arg
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 363-byte MCP JSON-RPC responses (error line byte-identical); only initialize response key order differs"
+    golden_override: flows/mcp-prompts/golden/get-missing-required-arg.rust.stdout
+
+  - target: flows/mcp-prompts/complete-prompt-static
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 315-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/complete-prompt-static.rust.stdout
+
+  - target: flows/mcp-prompts/complete-prompt-unicode
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 318-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/complete-prompt-unicode.rust.stdout
+
+  - target: flows/mcp-prompts/complete-prompt-flow
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 333-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-prompts/golden/complete-prompt-flow.rust.stdout
+
+  - target: flows/mcp-prompts/complete-unknown-prompt
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 303-byte MCP JSON-RPC responses (error line byte-identical); only initialize response key order differs"
+    golden_override: flows/mcp-prompts/golden/complete-unknown-prompt.rust.stdout

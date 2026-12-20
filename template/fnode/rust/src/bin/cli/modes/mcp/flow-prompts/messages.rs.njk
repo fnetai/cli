@@ -1,0 +1,171 @@
+{# Static MCP prompt metadata builder, argument validation/coercion, and message coercion helpers #}
+
+fn mcp_build_flow_prompt(spec: &McpFlowPromptSpec) -> rmcp::model::Prompt {
+    let arguments = if spec.arguments.is_empty() {
+        None
+    } else {
+        Some(
+            spec.arguments
+                .iter()
+                .map(|arg| {
+                    let mut pa =
+                        rmcp::model::PromptArgument::new(arg.name).with_required(arg.required);
+                    if let Some(desc) = arg.description {
+                        pa = pa.with_description(desc);
+                    }
+                    pa
+                })
+                .collect(),
+        )
+    };
+    let mut prompt = rmcp::model::Prompt::new(spec.name, spec.description, arguments);
+    if let Some(title) = spec.title {
+        prompt = prompt.with_title(title);
+    }
+    prompt
+}
+
+fn mcp_coerce_prompt_arguments(
+    spec: &McpFlowPromptSpec,
+    raw_args: Option<rmcp::model::JsonObject>,
+) -> Result<Map<String, Value>, rmcp::ErrorData> {
+    if spec.arguments.is_empty() {
+        return Ok(Map::new());
+    }
+    let mut out = raw_args.unwrap_or_default();
+    for arg in spec.arguments {
+        match out.get(arg.name) {
+            None => {
+                if arg.required {
+                    return Err(rmcp::ErrorData::invalid_params(
+                        format!(
+                            "Invalid arguments for prompt {}: data must have required property '{}'",
+                            spec.name, arg.name
+                        ),
+                        None,
+                    ));
+                }
+            }
+            Some(val) => {
+                if !val.is_string() {
+                    return Err(rmcp::ErrorData::invalid_params(
+                        format!(
+                            "Invalid arguments for prompt {}: data/{} must be string",
+                            spec.name, arg.name
+                        ),
+                        None,
+                    ));
+                }
+            }
+        }
+    }
+    for arg in spec.arguments {
+        let Some(text) = out.get(arg.name).and_then(|v| v.as_str()).map(str::to_string) else {
+            continue;
+        };
+        match arg.kind {
+            McpPromptArgKind::String => {}
+            McpPromptArgKind::Number => {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    if let Ok(n) = trimmed.parse::<i64>() {
+                        out.insert(arg.name.to_string(), Value::Number(n.into()));
+                    } else if let Ok(n) = trimmed.parse::<u64>() {
+                        out.insert(arg.name.to_string(), Value::Number(n.into()));
+                    } else if let Ok(f) = trimmed.parse::<f64>() {
+                        if f.is_finite() {
+                            if f.fract() == 0.0
+                                && f >= -9_007_199_254_740_991.0
+                                && f <= 9_007_199_254_740_991.0
+                            {
+                                out.insert(arg.name.to_string(), Value::Number((f as i64).into()));
+                            } else if let Some(num) = serde_json::Number::from_f64(f) {
+                                out.insert(arg.name.to_string(), Value::Number(num));
+                            }
+                        }
+                    }
+                }
+            }
+            McpPromptArgKind::Boolean => {
+                let trimmed = text.trim();
+                if trimmed.eq_ignore_ascii_case("true") {
+                    out.insert(arg.name.to_string(), Value::Bool(true));
+                } else if trimmed.eq_ignore_ascii_case("false") {
+                    out.insert(arg.name.to_string(), Value::Bool(false));
+                }
+            }
+            McpPromptArgKind::Array => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
+                    if parsed.is_array() {
+                        out.insert(arg.name.to_string(), parsed);
+                    }
+                }
+            }
+            McpPromptArgKind::Object => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
+                    if parsed.is_object() {
+                        out.insert(arg.name.to_string(), parsed);
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn mcp_prompt_json_text(val: &Value) -> String {
+    js_json::to_string(val).unwrap_or_else(|_| "null".to_string())
+}
+
+fn mcp_value_to_prompt_message(item: &Value) -> rmcp::model::PromptMessage {
+    if let Some(s) = item.as_str() {
+        return rmcp::model::PromptMessage::new_text(rmcp::model::Role::User, s);
+    }
+    if let Some(obj) = item.as_object() {
+        let role = if obj.get("role").and_then(|v| v.as_str()) == Some("assistant") {
+            rmcp::model::Role::Assistant
+        } else {
+            rmcp::model::Role::User
+        };
+        if let Some(text) = obj.get("text").and_then(|v| v.as_str()) {
+            return rmcp::model::PromptMessage::new_text(role, text);
+        }
+        if let Some(content) = obj.get("content") {
+            if let Some(s) = content.as_str() {
+                return rmcp::model::PromptMessage::new_text(role, s);
+            }
+            if let Some(c_obj) = content.as_object() {
+                if let Some(kind) = c_obj.get("type").and_then(|v| v.as_str()) {
+                    if matches!(kind, "text" | "image" | "audio" | "resource" | "resource_link") {
+                        if let Ok(block) =
+                            serde_json::from_value::<rmcp::model::ContentBlock>(content.clone())
+                        {
+                            return rmcp::model::PromptMessage::new(role, block);
+                        }
+                    }
+                }
+            }
+            return rmcp::model::PromptMessage::new_text(role, mcp_prompt_json_text(content));
+        }
+    }
+    rmcp::model::PromptMessage::new_text(rmcp::model::Role::User, mcp_prompt_json_text(item))
+}
+
+fn mcp_value_to_get_prompt_result(value: &Value) -> rmcp::model::GetPromptResult {
+    if let Some(obj) = value.as_object() {
+        if let Some(arr) = obj.get("messages").and_then(|v| v.as_array()) {
+            let messages = arr.iter().map(mcp_value_to_prompt_message).collect();
+            let mut res = rmcp::model::GetPromptResult::new(messages);
+            if let Some(desc) = obj.get("description").and_then(|v| v.as_str()) {
+                res = res.with_description(desc);
+            }
+            return res;
+        }
+    }
+    if let Some(arr) = value.as_array() {
+        return rmcp::model::GetPromptResult::new(
+            arr.iter().map(mcp_value_to_prompt_message).collect(),
+        );
+    }
+    rmcp::model::GetPromptResult::new(vec![mcp_value_to_prompt_message(value)])
+}

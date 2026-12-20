@@ -1,0 +1,132 @@
+main:
+  steps:
+    - done:
+        return: ok
+
+hello:
+  prompt-template: Simple greeting prompt with no arguments.
+  steps:
+    - done:
+        return: "Hello from prompt!"
+
+review:
+  prompt-template:
+    name: code_review
+    title: Code Review
+    description: Reviews code with typed arguments and completions.
+    arguments:
+      code: The code to review
+      lang:
+        description: Programming language
+        complete:
+          - TypeScript
+          - Rust
+          - Éclair
+      topic:
+        description: Review topic
+        complete: complete_topic
+      limit: Max findings
+      strict: Strict mode
+      tags: Filter tags
+      meta: Extra metadata
+  params:
+    - code
+    - lang: rust
+    - topic: general
+    - limit: 5
+    - strict: true
+    - tags:
+        - a
+    - meta:
+        env: dev
+  steps:
+    - done:
+        return:
+          description: Reviewed
+          messages:
+            - role: user
+              text: "code"
+            - role: assistant
+              content:
+                code: v::code
+                lang: v::lang
+                topic: v::topic
+                limit: v::limit
+                strict: v::strict
+                tags: v::tags
+                meta: v::meta
+
+complete_topic:
+  params:
+    - value: ""
+    - arguments: {}
+  steps:
+    - done:
+        return:
+          values:
+            - security
+            - style
+            - v::value
+          total: 3
+          hasMore: false
+
+convo:
+  prompt-template: Returns an array of mixed message shapes.
+  steps:
+    - done:
+        return:
+          - "plain user string"
+          - role: assistant
+            text: "assistant text"
+          - role: user
+            content: "user content string"
+          - role: assistant
+            content: null
+          - role: assistant
+            other: 1
+          - role: system
+            text: "unknown role becomes user"
+
+blocks:
+  prompt-template: Returns all MCP content block types and a fallback block.
+  steps:
+    - done:
+        return:
+          - role: user
+            content:
+              type: text
+              text: "explicit text"
+          - role: user
+            content:
+              type: image
+              data: "iVBORw0KGgo="
+              mimeType: image/png
+          - role: assistant
+            content:
+              type: audio
+              data: "SUQzBAAAAAA="
+              mimeType: audio/mpeg
+          - role: user
+            content:
+              type: resource
+              resource:
+                uri: "cafe://menu"
+                mimeType: text/plain
+                text: "Espresso"
+          - role: user
+            content:
+              type: resource_link
+              uri: "cafe://menu"
+              name: menu
+          - role: assistant
+            content:
+              type: custom
+              v: 1
+
+raw_obj:
+  prompt-template: Returns a plain non-messages object.
+  steps:
+    - done:
+        return:
+          ok: true
+          n: 1
