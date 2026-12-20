@@ -93,27 +93,40 @@ export default function Block(context) {
           // Build URL with query parameters if provided
           let finalUrl = url;
 
-          // Prepare fetch options
+          // Prepare fetch options (skip null/undefined header values)
+          const cleanHeaders = {};
+          if (headers && typeof headers === "object") {
+            for (const [k, v] of Object.entries(headers)) {
+              if (v !== null && v !== undefined) cleanHeaders[k] = v;
+            }
+          }
           const fetchOptions = {
             method: method,
-            headers: headers,
+            headers: cleanHeaders,
           };
 
           // Add body if present (and not GET/HEAD)
 
-          if (body !== undefined && method !== "GET" && method !== "HEAD") {
+          if (
+            body !== undefined &&
+            body !== null &&
+            method !== "GET" &&
+            method !== "HEAD"
+          ) {
             // Auto JSON.stringify if body is object
-            if (typeof body === "object" && body !== null) {
+            if (typeof body === "object") {
               fetchOptions.body = JSON.stringify(body);
-              // Auto set Content-Type if not already set
+              // Auto set Content-Type if not already set (case-insensitive)
               if (
-                !fetchOptions.headers["Content-Type"] &&
-                !fetchOptions.headers["content-type"]
+                !Object.keys(fetchOptions.headers).some(
+                  (k) => k.toLowerCase() === "content-type",
+                )
               ) {
                 fetchOptions.headers["Content-Type"] = "application/json";
               }
             } else {
-              fetchOptions.body = body;
+              fetchOptions.body =
+                typeof body === "string" ? body : String(body);
             }
           }
 

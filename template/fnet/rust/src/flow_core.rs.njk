@@ -9,6 +9,8 @@ pub mod call_bin;
 {%- endif %}
 {%- if rust.flowNeedsHttp %}
 
+pub const FLOWNET_HTTP_USER_AGENT: &str = {{ rust.flowHttpUserAgentLiteral | safe }};
+
 #[path = "http_client.rs"]
 pub mod http_client;
 {%- endif %}

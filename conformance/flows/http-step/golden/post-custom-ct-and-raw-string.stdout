@@ -5,7 +5,9 @@
     "query": "",
     "headers": {
       "content-type": "application/vnd.custom+json",
-      "x-test": "custom"
+      "x-test": "custom",
+      "x-null": null,
+      "x-keep": null
     },
     "body": "{\"a\":1}"
   },
@@ -15,7 +17,9 @@
     "query": "",
     "headers": {
       "content-type": "text/plain",
-      "x-test": null
+      "x-test": null,
+      "x-null": null,
+      "x-keep": null
     },
     "body": "raw-payload"
   }

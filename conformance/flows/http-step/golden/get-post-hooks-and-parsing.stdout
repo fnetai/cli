@@ -5,7 +5,9 @@
     "query": "?q=hello+world&page=2",
     "headers": {
       "content-type": null,
-      "x-test": "direct"
+      "x-test": "direct",
+      "x-null": null,
+      "x-keep": null
     },
     "body": ""
   },
@@ -15,7 +17,9 @@
     "query": "",
     "headers": {
       "content-type": "application/json",
-      "x-test": "from-hook"
+      "x-test": "from-hook",
+      "x-null": null,
+      "x-keep": null
     },
     "body": "{\"ok\":true,\"n\":42}"
   },

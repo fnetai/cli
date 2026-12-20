@@ -3,6 +3,13 @@ main:
     - custom_mode: false
     - err404: false
     - err500: false
+    - single_get: false
+    - catch_get: false
+    - head_mode: false
+    - slow_body_mode: false
+    - bom_mode: false
+    - edge_post_mode: false
+    - target_url: ""
     - json_url: ""
     - text_url: ""
     - noct_json_url: ""
@@ -20,6 +27,94 @@ main:
           http: v::err_url
           result: r_bad5
           return: v::r_bad5
+    - check_single_get:
+        if::v::single_get:
+          http: v::target_url
+          result: r_single
+          return: v::r_single
+    - check_catch_get:
+        if::v::catch_get:
+          steps:
+            - try_fetch:
+                try:
+                  steps:
+                    - do_get:
+                        http: v::target_url
+                        result: r_caught_val
+                    - ok_ret:
+                        return:
+                          ok: true
+                          value: v::r_caught_val
+                except:
+                  return:
+                    ok: false
+                    caught: true
+    - check_head:
+        if::v::head_mode:
+          http:
+            url: v::target_url
+            method: HEAD
+          result: r_head
+          return: v::r_head
+    - check_slow_body:
+        if::v::slow_body_mode:
+          http:
+            url: v::target_url
+            timeout: 300
+          result: r_slow_body
+          return: v::r_slow_body
+    - check_bom:
+        if::v::bom_mode:
+          steps:
+            - get_bom_json:
+                http: v::json_url
+                result: r_bj
+            - get_bom_text:
+                http: v::text_url
+                result: r_bt
+            - done_bom:
+                return:
+                  json: v::r_bj
+                  text: v::r_bt
+    - check_edge_post:
+        if::v::edge_post_mode:
+          steps:
+            - post_zero:
+                http:
+                  url: v::json_url
+                  method: POST
+                  headers:
+                    x-null: null
+                    x-keep: "yes"
+                  body: 0
+                result: r_zero
+            - post_false:
+                http:
+                  url: v::json_url
+                  method: POST
+                  body: false
+                result: r_false
+            - post_empty:
+                http:
+                  url: v::json_url
+                  method: POST
+                  body: ""
+                result: r_empty
+            - post_upper_ct:
+                http:
+                  url: v::json_url
+                  method: POST
+                  headers:
+                    CONTENT-TYPE: "text/plain"
+                  body:
+                    k: 1
+                result: r_upper_ct
+            - done_edge_post:
+                return:
+                  zero: v::r_zero
+                  false_body: v::r_false
+                  empty: v::r_empty
+                  upper_ct: v::r_upper_ct
     - check_custom:
         if::v::custom_mode:
           steps:

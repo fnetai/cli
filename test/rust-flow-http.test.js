@@ -1,12 +1,14 @@
 import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
+const CLI_VERSION = JSON.parse(fs.readFileSync(path.resolve(import.meta.dir, '../package.json'), 'utf8')).version;
 const CARGO_TARGET = resolveTestCargoTargetDir('fnet-http-target-');
 const SHARED_CARGO_TARGET = CARGO_TARGET.dir;
 const TMP_DIRS = CARGO_TARGET.owned ? [SHARED_CARGO_TARGET] : [];
@@ -85,11 +87,14 @@ function buildBunFlow(name, flowsYaml, { extraArgs = [] } = {}) {
   return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
 }
 
-function runFlow(rt, built, args = []) {
+function runFlow(rt, built, args = [], { stdinText = null } = {}) {
   const cmd = rt === 'rust' ? built.binPath : 'bun';
   const argv = rt === 'rust' ? args : [built.entry, ...args];
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, argv, { cwd: built.dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, argv, {
+      cwd: built.dir,
+      stdio: [stdinText !== null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
     const out = [];
     const err = [];
     const timer = setTimeout(() => {
@@ -111,6 +116,21 @@ function runFlow(rt, built, args = []) {
         stderr: Buffer.concat(err).toString('utf8'),
       });
     });
+    if (stdinText !== null) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(stdinText);
+    }
+  });
+}
+
+function getClosedPortUrl() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      srv.close(() => resolve(`http://127.0.0.1:${addr.port}`));
+    });
+    srv.on('error', reject);
   });
 }
 
@@ -147,6 +167,19 @@ function startFixtureServer() {
         if (urlObj.pathname === '/noct-text') {
           res.writeHead(200, {});
           res.end('not-json-body');
+          return;
+        }
+        if (urlObj.pathname === '/ua') {
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            userAgent: req.headers['user-agent'] || null,
+            referer: req.headers['referer'] || null,
+          }));
+          return;
+        }
+        if (urlObj.pathname === '/hop1') {
+          res.writeHead(302, 'Found', { location: '/ua' });
+          res.end();
           return;
         }
         if (urlObj.pathname === '/err-404') {
@@ -219,6 +252,9 @@ describe('Rust flow http: step parity & gating (#460 Step 1)', () => {
   params:
     - err404: false
     - timeout_mode: false
+    - ua_mode: false
+    - custom_ua_mode: false
+    - single_url: ""
     - json_url: ""
     - text_url: ""
     - noct_json_url: ""
@@ -231,6 +267,19 @@ describe('Rust flow http: step parity & gating (#460 Step 1)', () => {
           http: v::err_url
           result: bad_res
           return: v::bad_res
+    - check_ua:
+        if::v::ua_mode:
+          http: v::single_url
+          result: ua_res
+          return: v::ua_res
+    - check_custom_ua:
+        if::v::custom_ua_mode:
+          http:
+            url: v::single_url
+            headers:
+              User-Agent: "custom-agent/1.0"
+          result: custom_ua_res
+          return: v::custom_ua_res
     - check_timeout:
         if::v::timeout_mode:
           http:
@@ -363,6 +412,36 @@ describe('Rust flow http: step parity & gating (#460 Step 1)', () => {
       expect(rTo.status).toBe(1);
       expect(rTo.stderr).toBe(bTo.stderr);
       expect(rTo.stderr).toBe(`HTTP request timeout after 120ms: ${baseUrl}/slow\n`);
+
+      // User-Agent default on Rust (`flownet/<cli version> (rust)`) and custom override parity
+      const rUa = await runFlow('rust', rb, ['--ua_mode', 'true', '--single_url', `${baseUrl}/ua`, '--stdout-format', 'json']);
+      expect(rUa.status).toBe(0);
+      expect(JSON.parse(rUa.stdout).userAgent).toBe(`flownet/${CLI_VERSION} (rust)`);
+
+      const bCustomUa = await runFlow('bun', bb, ['--custom_ua_mode', 'true', '--single_url', `${baseUrl}/ua`, '--stdout-format', 'json']);
+      const rCustomUa = await runFlow('rust', rb, ['--custom_ua_mode', 'true', '--single_url', `${baseUrl}/ua`, '--stdout-format', 'json']);
+      expect(bCustomUa.status).toBe(0);
+      expect(rCustomUa.status).toBe(0);
+      expect(rCustomUa.stdout).toBe(bCustomUa.stdout);
+      expect(JSON.parse(rCustomUa.stdout).userAgent).toBe('custom-agent/1.0');
+
+      // Redirect sends no Referer header (never leaks query secrets across redirects)
+      const rHop = await runFlow('rust', rb, ['--ua_mode', 'true', '--single_url', `${baseUrl}/hop1?token=TOPSECRET42`, '--stdout-format', 'json']);
+      expect(rHop.status).toBe(0);
+      expect(JSON.parse(rHop.stdout).referer).toBe(null);
+
+      // call/1 error facts: connection refused carries code ECONNREFUSED + full cause chain on Rust
+      const closedUrl = await getClosedPortUrl();
+      const refusedInput = JSON.stringify({ ua_mode: true, single_url: `${closedUrl}/x` });
+      const bRefused = await runFlow('bun', bb, ['--cli-mode', 'call'], { stdinText: refusedInput });
+      const rRefused = await runFlow('rust', rb, ['--cli-mode', 'call'], { stdinText: refusedInput });
+      expect(bRefused.status).toBe(1);
+      expect(rRefused.status).toBe(1);
+      const bRefObj = JSON.parse(bRefused.stdout);
+      const rRefObj = JSON.parse(rRefused.stdout);
+      expect(bRefObj.error.code).toBe('ECONNREFUSED');
+      expect(rRefObj.error.code).toBe('ECONNREFUSED');
+      expect(rRefObj.error.message).toContain('tcp connect error');
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

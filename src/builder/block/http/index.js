@@ -84,7 +84,7 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
     transform.http.headers = await transformExpression(transform.http.headers)
   }
 
-  if (transform.http.body) {
+  if (transform.http.body !== undefined) {
     transform.http.body = await transformExpression(transform.http.body);
   }
 

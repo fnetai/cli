@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import yaml from 'yaml';
@@ -350,6 +352,9 @@ class RustFlowBuilder {
     }
     if (this.#flowReqs.needsHttp) {
       this.#atom.doc.features.rust.flowNeedsHttp = true;
+      const pkgJsonPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../package.json');
+      const cliVersion = JSON.parse(readFileSync(pkgJsonPath, 'utf8')).version || '0.0.0';
+      this.#atom.doc.features.rust.flowHttpUserAgentLiteral = toRustStringLiteral(`flownet/${cliVersion} (rust)`);
     }
     if (this.#referencedSrcModules.size > 0) {
       this.#atom.doc.features.rust.flowHasUserSrc = true;

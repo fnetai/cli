@@ -421,6 +421,17 @@ function startHttpFixtureServer(routes) {
           res.end('Not Found');
           return;
         }
+        if (spec.redirect_countdown === true) {
+          const n = Number(urlObj.searchParams.get('n') || '0');
+          if (n > 0) {
+            res.writeHead(302, 'Found', { location: `${urlObj.pathname}?n=${n - 1}` });
+            res.end();
+          } else {
+            res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ hops_left: 0 }));
+          }
+          return;
+        }
         const finish = () => {
           if (res.writableEnded) return;
           const status = Number(spec.status ?? 200);
@@ -432,7 +443,9 @@ function startHttpFixtureServer(routes) {
               headers[k] = String(v);
             }
           }
-          let body = typeof spec.body === 'string' ? spec.body : '';
+          let body = typeof spec.body_base64 === 'string'
+            ? Buffer.from(spec.body_base64, 'base64')
+            : (typeof spec.body === 'string' ? spec.body : '');
           if (spec.echo === true) {
             if (!headers['content-type']) headers['content-type'] = 'application/json; charset=utf-8';
             const pickedHeaders = {};
@@ -454,6 +467,18 @@ function startHttpFixtureServer(routes) {
             res.writeHead(status, statusText, headers);
           } else {
             res.writeHead(status, headers);
+          }
+          if (req.method === 'HEAD' || status === 204 || status === 304) {
+            res.end();
+            return;
+          }
+          const bodyDelayMs = Number(spec.body_delay_ms || 0);
+          if (bodyDelayMs > 0) {
+            res.flushHeaders();
+            setTimeout(() => {
+              if (!res.writableEnded) res.end(body);
+            }, bodyDelayMs);
+            return;
           }
           res.end(body);
         };
@@ -597,6 +622,9 @@ async function main() {
       const fixtureServer = caseEntry.meta.http_fixture
         ? await startHttpFixtureServer(caseEntry.meta.http_fixture)
         : null;
+      const closedPortUrl = caseEntry.meta.http_fixture
+        ? `http://127.0.0.1:${await getFreePort()}`
+        : null;
 
       try {
       for (const runSpec of runs) {
@@ -624,8 +652,12 @@ async function main() {
           }
         }
 
-        const expandFixture = (val) =>
-          fixtureServer ? String(val).replaceAll('${FIXTURE_URL}', fixtureServer.baseUrl) : String(val);
+        const expandFixture = (val) => {
+          let s = String(val);
+          if (fixtureServer) s = s.replaceAll('${FIXTURE_URL}', fixtureServer.baseUrl);
+          if (closedPortUrl) s = s.replaceAll('${CLOSED_PORT_URL}', closedPortUrl);
+          return s;
+        };
         const expandedEnv = {};
         for (const [k, v] of Object.entries(runSpec.env || {})) {
           expandedEnv[k] = expandFixture(v);
@@ -654,7 +686,7 @@ async function main() {
           if (runSpec.stdin_file) {
             stdinBuf = fs.readFileSync(path.join(caseEntry.dir, runSpec.stdin_file));
           } else if (typeof runSpec.stdin === 'string') {
-            stdinBuf = Buffer.from(runSpec.stdin, 'utf8');
+            stdinBuf = Buffer.from(expandFixture(runSpec.stdin), 'utf8');
           }
 
           const cmdArgs = adapter.invokeArgs(built, argv);
