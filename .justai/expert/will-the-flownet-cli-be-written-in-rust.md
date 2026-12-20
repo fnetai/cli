@@ -146,4 +146,5 @@ Three steps make that safe:
 - `which-commands-does-the-flownet-cli-install.md`: the five commands.
 - `what-is-frun.md`, `what-is-fbin.md`, `what-is-fservice.md`: what each one does.
 - `reference/rust.md`: the Rust runtime of `fnode` and `fnet`.
+- `build-a-bun-core-and-a-rust-core-from-one-project.md`: how one project holds both Cores today.
 - `reference/vision.md`: the bigger picture.
