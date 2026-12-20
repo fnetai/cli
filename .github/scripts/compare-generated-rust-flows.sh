@@ -33,13 +33,15 @@ for t in $tags; do
   (cd "$WORK/a" && bun "$BASE/src/fnet-cli/index.js" build --ftag "$t" --mode file --bpmn >/dev/null 2>&1); ea=$?
   (cd "$WORK/b" && bun "$PR/src/fnet-cli/index.js" build --ftag "$t" --mode file --bpmn >/dev/null 2>&1); eb=$?
   if [ "$ea" != "$eb" ]; then
-    if [ "$eb" = "0" ] && ! printf '%s\n' "$base_tags" | grep -qx "$t"; then
+    if [ "$ea" != "0" ] && [ "$eb" = "0" ]; then
       new_pass="$new_pass $t($ea/$eb)"
+      continue
     else
       exits="$exits $t($ea/$eb)"
     fi
   elif [ "$ea" != "0" ]; then
     both_failed="$both_failed $t($ea/$eb)"
+    continue
   fi
   for part in Cargo.toml src package.json fnet.yml README.md .gitignore; do
     [ -e "$WORK/a/.workspace/$part" ] || [ -e "$WORK/b/.workspace/$part" ] || continue
@@ -71,7 +73,7 @@ if [ -s "$WORK/files" ]; then
 else
   echo; echo "No generated file differs."
 fi
-[ -z "$new_pass" ] || { echo; echo "New PR tag(s) now building (base/pr):$new_pass"; }
+[ -z "$new_pass" ] || { echo; echo "Newly buildable on this PR (base/pr):$new_pass"; }
 [ -z "$both_failed" ] || { echo; echo "Build failed on both sides (base/pr):$both_failed"; }
 [ -z "$exits" ] || { echo; echo "A build ended otherwise in the two (base/pr):$exits"; }
 if [ "$STRICT" = "1" ]; then
