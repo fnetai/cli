@@ -118,6 +118,8 @@ branches are written. A branch that returned gives the same shape:
           products: e::v::counts[1].value
 ```
 
+When a `parallel` step settles early — because a branch fails (`all`/`race`) or wins (`race`/`any`) — the remaining branches are fire-and-forget on both Bun and Rust: they keep running detached (may still mutate shared variables or perform side effects) and their own rejections are swallowed. See `reference/flows.md` ("`parallel` sibling lifecycle").
+
 ## Related
 
 - `does-return-end-the-whole-flow.md`
