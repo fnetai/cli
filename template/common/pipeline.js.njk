@@ -1,0 +1,351 @@
+{# Shared CLI pipeline runner (fnode & fnet), rendered by src/builder/api/create-cli/index.js when cli.pipeline.enabled: raw-byte \n line splitter, space/tab blank-line skip in JSON mode, bounded concurrency with backpressure, and input/completion ordering (fnetai/cli#269). #}
+
+function readFlag(args, hyphenKey, underscoreKey) {
+  for (const key of [hyphenKey, underscoreKey]) {
+    if (!Object.prototype.hasOwnProperty.call(args, key)) continue;
+    let val = args[key];
+    if (Array.isArray(val)) val = val[val.length - 1];
+    if (val === true) {
+      console.error(`Error: Missing value for --${key}`);
+      process.exit(1);
+    }
+    return { present: true, key, value: val };
+  }
+  return { present: false, key: hyphenKey, value: undefined };
+}
+
+function readRawArgvFlag(argv, hyphenKey, underscoreKey) {
+  const names = new Set([hyphenKey, underscoreKey]);
+  let found = { present: false, key: hyphenKey, missing: false, value: undefined };
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === '--') break;
+    if (!token.startsWith('--')) continue;
+    const rest = token.slice(2);
+    const eq = rest.indexOf('=');
+    if (eq !== -1) {
+      const key = rest.slice(0, eq);
+      if (names.has(key)) {
+        found = { present: true, key, missing: false, value: rest.slice(eq + 1) };
+      }
+      continue;
+    }
+    if (rest.startsWith('no-') && names.has(rest.slice(3))) {
+      found = { present: true, key: rest.slice(3), missing: false, value: 'false' };
+      continue;
+    }
+    if (names.has(rest)) {
+      if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+        found = { present: true, key: rest, missing: false, value: argv[++i] };
+      } else {
+        found = { present: true, key: rest, missing: true, value: undefined };
+      }
+    }
+  }
+  return found;
+}
+
+function isBlankJsonLine(buf) {
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    if (b !== 0x20 && b !== 0x09) return false;
+  }
+  return true;
+}
+
+function readPipelineOption(args, argv, hyphenKey, underscoreKey) {
+  const rawFlag = readRawArgvFlag(argv, hyphenKey, underscoreKey);
+  if (rawFlag.present) {
+    if (rawFlag.missing) {
+      console.error(`Error: Missing value for --${rawFlag.key}`);
+      process.exit(1);
+    }
+    return { present: true, key: rawFlag.key, value: rawFlag.value };
+  }
+  const argFlag = readFlag(args, hyphenKey, underscoreKey);
+  if (!argFlag.present) return { present: false, key: hyphenKey, value: undefined };
+  return {
+    present: true,
+    key: argFlag.key,
+    value: argFlag.value === undefined || argFlag.value === null ? '' : String(argFlag.value),
+  };
+}
+
+function parsePipelineOptions(args, argv) {
+  const modeFlag = readPipelineOption(args, argv, 'pipeline-mode', 'pipeline_mode');
+  const pipelineMode = modeFlag.present && modeFlag.value !== '' ? modeFlag.value : 'lines';
+
+  const formatFlag = readPipelineOption(args, argv, 'pipeline-format', 'pipeline_format');
+  const pipelineFormat = formatFlag.present && formatFlag.value !== '' ? formatFlag.value : 'json';
+
+  const orderFlag = readPipelineOption(args, argv, 'pipeline-order', 'pipeline_order');
+  const pipelineOrder = orderFlag.present ? orderFlag.value : 'input';
+  if (pipelineOrder !== 'input' && pipelineOrder !== 'completion') {
+    console.error(`Unknown pipeline order: ${pipelineOrder}`);
+    console.error('Supported orders: input, completion');
+    process.exit(1);
+  }
+
+  let pipelineConcurrency = 256;
+  const concFlag = readPipelineOption(args, argv, 'pipeline-concurrency', 'pipeline_concurrency');
+  if (concFlag.present) {
+    const raw = concFlag.value;
+    if (!/^[1-9][0-9]*$/.test(raw)) {
+      console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
+      process.exit(1);
+    }
+    const parsed = Number(raw);
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65536) {
+      console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
+      process.exit(1);
+    }
+    pipelineConcurrency = parsed;
+  }
+
+  return { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency };
+}
+
+async function formatPipelineText(value) {
+  if (typeof value === 'string') return value;
+  if (typeof globalThis.Bun?.inspect === 'function') return globalThis.Bun.inspect(value, { depth: 2 });
+  const { format } = await import('node:util');
+  return format(value);
+}
+
+export async function runPipelineMode({ args, argv = process.argv.slice(2), protocolStdout, invoke }) {
+  const { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency } = parsePipelineOptions(args, argv);
+
+  const writeRaw = protocolStdout
+    ? (chunk) => protocolStdout.writeProtocol(chunk)
+    : (chunk) =>
+        new Promise((resolve, reject) => {
+          process.stdout.write(chunk, (err) => (err ? reject(err) : resolve()));
+        });
+
+  let writeChain = Promise.resolve();
+  const writePipelineLine = async (text) => {
+    const next = writeChain.catch(() => {}).then(() => writeRaw(`${text}\n`));
+    writeChain = next;
+    try {
+      await next;
+    } catch (err) {
+      if (err?.code === 'EPIPE') {
+        process.exit(0);
+      }
+      throw err;
+    }
+  };
+
+  if (pipelineMode === 'lines') {
+    const pendingLines = [];
+    let pendingHead = 0;
+    let pendingChunks = [];
+    let stdinEnded = false;
+    let stdinPaused = false;
+
+    let nextSeq = 0;
+    let nextEmitSeq = 0;
+    let inFlight = 0;
+    let flushing = false;
+    let exiting = false;
+    const ready = new Map();
+
+    const windowUsed = () => (pipelineOrder === 'input' ? nextSeq - nextEmitSeq : inFlight);
+
+    const maybeExit = () => {
+      if (
+        !exiting &&
+        stdinEnded &&
+        pendingHead >= pendingLines.length &&
+        inFlight === 0 &&
+        ready.size === 0 &&
+        !flushing
+      ) {
+        exiting = true;
+        writeChain.catch(() => {}).then(() => process.exit(0));
+      }
+    };
+
+    const flushReady = async () => {
+      if (flushing) return;
+      flushing = true;
+      try {
+        while (ready.has(nextEmitSeq)) {
+          const item = ready.get(nextEmitSeq);
+          ready.delete(nextEmitSeq);
+          if (item.ok) {
+            try {
+              await writePipelineLine(item.text);
+            } catch (err) {
+              console.error(`Error writing stdout: ${err?.message ?? err}`);
+              process.exit(1);
+            }
+          }
+          nextEmitSeq += 1;
+          pump();
+        }
+      } finally {
+        flushing = false;
+      }
+      if (ready.has(nextEmitSeq)) {
+        flushReady();
+      } else {
+        maybeExit();
+      }
+    };
+
+    const runLine = async (seq, line) => {
+      let outcome = { ok: false, text: '' };
+      try {
+        let input;
+        if (pipelineFormat === 'json') {
+          input = JSON.parse(line);
+        } else {
+          input = { data: line };
+        }
+
+        const result = await invoke(input);
+
+        if (pipelineFormat === 'json') {
+          outcome = { ok: true, text: JSON.stringify(result ?? null) };
+        } else {
+          outcome = { ok: true, text: await formatPipelineText(result ?? null) };
+        }
+      } catch (error) {
+        console.error(`Error processing line: ${error.message}`);
+      }
+
+      if (pipelineOrder === 'input') {
+        inFlight -= 1;
+        ready.set(seq, outcome);
+        flushReady();
+      } else {
+        if (outcome.ok) {
+          try {
+            await writePipelineLine(outcome.text);
+          } catch (err) {
+            console.error(`Error writing stdout: ${err?.message ?? err}`);
+            process.exit(1);
+          }
+        }
+        inFlight -= 1;
+        pump();
+        maybeExit();
+      }
+    };
+
+    function pump() {
+      while (pendingHead < pendingLines.length && windowUsed() < pipelineConcurrency) {
+        const entry = pendingLines[pendingHead++];
+        if (pendingHead >= 1024 && pendingHead * 2 >= pendingLines.length) {
+          pendingLines.splice(0, pendingHead);
+          pendingHead = 0;
+        }
+        const raw = entry.buf;
+        let end = raw.length;
+        if (entry.hadNewline && end > 0 && raw[end - 1] === 0x0d) {
+          end -= 1;
+        }
+        const slice = raw.subarray(0, end);
+        if (pipelineFormat === 'json' && isBlankJsonLine(slice)) {
+          continue;
+        }
+        const line = slice.toString('utf8');
+        const seq = nextSeq++;
+        inFlight += 1;
+        runLine(seq, line);
+      }
+
+      if (pendingHead === pendingLines.length && pendingHead > 0) {
+        pendingLines.length = 0;
+        pendingHead = 0;
+      }
+
+      if (!stdinEnded) {
+        const shouldPause = pendingHead < pendingLines.length || windowUsed() >= pipelineConcurrency;
+        if (shouldPause && !stdinPaused) {
+          stdinPaused = true;
+          process.stdin.pause();
+        } else if (!shouldPause && stdinPaused) {
+          stdinPaused = false;
+          process.stdin.resume();
+        }
+      }
+
+      maybeExit();
+    }
+
+    process.stdin.on('data', (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      let start = 0;
+      let nl = buf.indexOf(0x0a, start);
+      while (nl !== -1) {
+        const piece = buf.subarray(start, nl);
+        const rawLine = pendingChunks.length > 0 ? Buffer.concat([...pendingChunks, piece]) : piece;
+        pendingChunks = [];
+        pendingLines.push({ buf: rawLine, hadNewline: true });
+        start = nl + 1;
+        nl = buf.indexOf(0x0a, start);
+      }
+      if (start < buf.length) {
+        pendingChunks.push(start === 0 ? buf : buf.subarray(start));
+      }
+      pump();
+    });
+
+    process.stdin.on('error', (error) => {
+      console.error(`Error reading stdin: ${error.message}`);
+      process.exit(1);
+    });
+
+    process.stdin.on('end', () => {
+      stdinEnded = true;
+      if (pendingChunks.length > 0) {
+        pendingLines.push({ buf: Buffer.concat(pendingChunks), hadNewline: false });
+        pendingChunks = [];
+      }
+      pump();
+    });
+  } else if (pipelineMode === 'full') {
+    const inputChunks = [];
+
+    process.stdin.on('data', (chunk) => {
+      inputChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+
+    process.stdin.on('error', (error) => {
+      console.error(`Error processing input: ${error.message}`);
+      process.exit(1);
+    });
+
+    process.stdin.on('end', async () => {
+      try {
+        const inputData = Buffer.concat(inputChunks).toString('utf8');
+        let input;
+        if (pipelineFormat === 'json') {
+          input = JSON.parse(inputData);
+        } else {
+          input = { data: inputData };
+        }
+
+        const result = await invoke(input);
+
+        if (pipelineFormat === 'json') {
+          await writePipelineLine(JSON.stringify(result ?? null, null, 2));
+        } else {
+          await writePipelineLine(await formatPipelineText(result ?? null));
+        }
+
+        await writeChain.catch(() => {});
+        process.exit(0);
+      } catch (error) {
+        console.error(`Error processing input: ${error.message}`);
+        process.exit(1);
+      }
+    });
+  } else {
+    console.error(`Unknown pipeline mode: ${pipelineMode}`);
+    console.error('Supported modes: lines, full');
+    process.exit(1);
+  }
+}

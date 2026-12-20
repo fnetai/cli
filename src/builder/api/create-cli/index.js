@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { buildCliView } from '../../common/cli-views.js';
 
@@ -21,8 +22,7 @@ export default async function createCli({ atom, setProgress, context, packageDep
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
     const patterns = ["index.js.njk"];
-    const isBunRuntime = atom.doc.features?.runtime?.type === "bun";
-    if (isBunRuntime && fs.existsSync(path.resolve(cliTemplateDir, "divert.js.njk"))) {
+    if (templateContext.cliView.isBun && fs.existsSync(path.resolve(cliTemplateDir, "divert.js.njk"))) {
         patterns.push("divert.js.njk");
     }
 
@@ -31,5 +31,12 @@ export default async function createCli({ atom, setProgress, context, packageDep
         const from = path.resolve(cliTemplateDir, file);
         const text = await renderPartialFile(from, env, templateContext, `src/cli/${file}`);
         fs.writeFileSync(path.resolve(outDir, file.replace(/\.njk$/, "")), text, "utf8");
+    }
+
+    if (atom.doc.features?.cli?.pipeline?.enabled === true) {
+        const pipelineFrom = resolveTemplatePath('./template/common/pipeline.js.njk');
+        const pipelineEnv = createPartialEnv(path.dirname(pipelineFrom), { autoescape: false });
+        const pipelineText = await renderPartialFile(pipelineFrom, pipelineEnv, {}, 'template/common/pipeline.js.njk');
+        fs.writeFileSync(path.resolve(outDir, 'pipeline.js'), pipelineText, 'utf8');
     }
 }

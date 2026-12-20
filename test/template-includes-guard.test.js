@@ -36,6 +36,7 @@ const TAG_FREE_PARTIALS = [
   'template/common/call-bin/sha-cache.js.njk',
   'template/common/call-bin/state.js.njk',
   'template/common/call-bin/test-internals.js.njk',
+  'template/common/pipeline.js.njk',
   'template/fnet/bun/build/cjs-import-meta.js.njk',
   'template/fnet/bun/build/css-plugin.js.njk',
   'template/fnet/bun/play/core/bootstrap.njk',
@@ -54,6 +55,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/src/cli/v2/modes/a2a/task-store.njk',
   'template/fnet/bun/src/cli/v2/modes/error-facts.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
+  'template/fnet/bun/src/cli/v2/modes/pipeline/imports.njk',
   'template/fnet/bun/src/cli/v2/modes/websocket/imports.njk',
   'template/fnet/rust/src/call_bin/call/resolve.rs.njk',
   'template/fnet/rust/src/call_bin/call/value-type.rs.njk',
@@ -83,7 +85,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/bun/src/cli/v2/modes/default/standard.njk',
   'template/fnode/bun/src/cli/v2/modes/error-facts.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
-  'template/fnode/bun/src/cli/v2/modes/pipeline/index.njk',
+  'template/fnode/bun/src/cli/v2/modes/pipeline/imports.njk',
   'template/fnode/bun/src/cli/v2/modes/websocket/imports.njk',
   'template/fnode/rust/src/bin/cli/core/args/raw-opt.rs.njk',
   'template/fnode/rust/src/bin/cli/core/output.rs.njk',
@@ -126,13 +128,11 @@ const TAG_FREE_PARTIALS = [
  */
 const COMMENT_ONLY_PARTIALS = [
   'template/fnet/bun/src/cli/v2/modes/http/imports.njk',
-  'template/fnet/bun/src/cli/v2/modes/pipeline/imports.njk',
   'template/fnet/bun/src/cli/v2/modes/webhook/imports.njk',
   'template/fnet/bun/src/default/workflow/receive-state.js.njk',
   'template/fnet/bun/src/default/workflow/screen-history.js.njk',
   'template/fnet/bun/src/default/workflow/wait-signals.js.njk',
   'template/fnode/bun/src/cli/v2/modes/http/imports.njk',
-  'template/fnode/bun/src/cli/v2/modes/pipeline/imports.njk',
   'template/fnode/bun/src/cli/v2/modes/webhook/imports.njk',
 ];
 

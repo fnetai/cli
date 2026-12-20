@@ -1,0 +1,8 @@
+{# Pipeline mode orchestrator; included by cli.rs.njk #}
+{%- include "./output.rs.njk" %}
+{%- include "./parse.rs.njk" %}
+{%- if rust.isAsync %}
+{%- include "./run-async.rs.njk" %}
+{%- else %}
+{%- include "./run-sync.rs.njk" %}
+{%- endif %}

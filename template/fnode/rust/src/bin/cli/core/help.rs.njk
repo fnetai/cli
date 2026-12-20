@@ -38,6 +38,8 @@ fn print_help() {
 {%- endif %}
     println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
     println!("  --pipeline-format <format>  Pipeline format: json (default) or text");
+    println!("  --pipeline-order <order>    Pipeline output order: input (default) or completion");
+    println!("  --pipeline-concurrency <n>  Pipeline max concurrent lines (default: 256)");
 {%- if not rust.disableJsonFlag %}
     println!("  --json <json>               Pass raw JSON object as input");
 {%- endif %}

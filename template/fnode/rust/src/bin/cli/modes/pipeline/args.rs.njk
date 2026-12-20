@@ -1,26 +1,64 @@
-{# Pipeline CLI option extractor (--pipeline-mode/format); included by cli/core/args/index.rs.njk #}
+{# Pipeline CLI option extractors (--pipeline-mode/format/order/concurrency, last occurrence wins across hyphen/underscore spellings); included by cli/core/args/index.rs.njk #}
 
-fn extract_pipeline_opt(
-    raw_map: &Map<String, Value>,
+fn extract_pipeline_argv_opt(
+    args: &[String],
+    hyphen_key: &str,
+    underscore_key: &str,
+) -> Result<Option<String>, String> {
+    let mut found: Option<Result<String, String>> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = arg.strip_prefix("--") {
+            if let Some((k, v)) = rest.split_once('=') {
+                if k == hyphen_key || k == underscore_key {
+                    found = Some(Ok(v.to_string()));
+                }
+            } else if let Some(neg) = rest.strip_prefix("no-") {
+                if neg == hyphen_key || neg == underscore_key {
+                    found = Some(Ok(String::from("false")));
+                }
+            } else if rest == hyphen_key || rest == underscore_key {
+                if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                    i += 1;
+                    found = Some(Ok(args[i].clone()));
+                } else {
+                    found = Some(Err(format!("Missing value for --{rest}")));
+                }
+            }
+        }
+        i += 1;
+    }
+    match found {
+        None => Ok(None),
+        Some(Ok(v)) => Ok(Some(v)),
+        Some(Err(e)) => Err(e),
+    }
+}
+
+fn extract_pipeline_opt_with_default(
+    args: &[String],
     hyphen_key: &str,
     underscore_key: &str,
     default_val: &str,
 ) -> Result<String, String> {
-    for key in [hyphen_key, underscore_key] {
-        if let Some(val) = raw_map.get(key) {
-            return match val {
-                Value::String(s) if !s.is_empty() => Ok(s.clone()),
-                Value::String(_) => Ok(default_val.to_string()),
-                Value::Array(arr) => match arr.last() {
-                    Some(Value::String(s)) if !s.is_empty() => Ok(s.clone()),
-                    Some(Value::String(_)) => Ok(default_val.to_string()),
-                    Some(other) => Ok(other.to_string()),
-                    None => Ok(default_val.to_string()),
-                },
-                Value::Bool(true) => Err(format!("Missing value for --{key}")),
-                other => Ok(other.to_string()),
-            };
-        }
+    match extract_pipeline_argv_opt(args, hyphen_key, underscore_key)? {
+        Some(s) if !s.is_empty() => Ok(s),
+        _ => Ok(default_val.to_string()),
     }
-    Ok(default_val.to_string())
+}
+
+fn extract_pipeline_opts(
+    args: &[String],
+) -> Result<(String, String, Option<String>, Option<String>), String> {
+    Ok((
+        extract_pipeline_opt_with_default(args, "pipeline-mode", "pipeline_mode", "lines")?,
+        extract_pipeline_opt_with_default(args, "pipeline-format", "pipeline_format", "json")?,
+        extract_pipeline_argv_opt(args, "pipeline-order", "pipeline_order")?,
+        extract_pipeline_argv_opt(args, "pipeline-concurrency", "pipeline_concurrency")?,
+    ))
 }
