@@ -1,0 +1,428 @@
+import { describe, test, expect, afterAll } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
+
+const ROOT = path.resolve(import.meta.dir, '..');
+const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
+const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
+const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
+const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore', timeout: 10_000 }).status === 0;
+const BUN_INSTALL_CACHE_DIR =
+  process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun', 'install', 'cache');
+
+function runPipedChunked(cmd, args, payloadBuf, { cwd, env, chunkSize = 0 }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      reject(new Error(`Timed out running ${cmd}`));
+    }, 20_000);
+    const outChunks = [];
+    const errChunks = [];
+    child.stdout.on('data', (c) => outChunks.push(c));
+    child.stderr.on('data', (c) => errChunks.push(c));
+    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      resolve({
+        code,
+        signal,
+        stdout: Buffer.concat(outChunks).toString('utf8'),
+        stderr: Buffer.concat(errChunks).toString('utf8'),
+      });
+    });
+
+    if (!chunkSize) {
+      child.stdin.end(payloadBuf);
+      return;
+    }
+
+    let offset = 0;
+    const writeNext = () => {
+      while (offset < payloadBuf.length) {
+        const end = Math.min(offset + chunkSize, payloadBuf.length);
+        const ok = child.stdin.write(payloadBuf.subarray(offset, end));
+        offset = end;
+        if (!ok) {
+          child.stdin.once('drain', writeNext);
+          return;
+        }
+        if (offset < payloadBuf.length) {
+          setImmediate(writeNext);
+          return;
+        }
+      }
+      child.stdin.end();
+    };
+    writeNext();
+  });
+}
+
+describe('Pipeline input hygiene, output ordering & bounded concurrency parity (#269 Option C)', () => {
+  const CARGO_TARGET = resolveTestCargoTargetDir('fnet-rust-269-target-');
+  const TMP_DIRS = CARGO_TARGET.owned ? [CARGO_TARGET.dir] : [];
+
+  function makeTempDir(prefix, files = {}) {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+    TMP_DIRS.push(dir);
+    for (const [rel, content] of Object.entries(files)) {
+      const full = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, 'utf8');
+    }
+    return dir;
+  }
+
+  afterAll(() => {
+    for (const d of TMP_DIRS) {
+      try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+    }
+  });
+
+  test('zero-leak guard & deprecated node runtime pipeline compatibility', () => {
+    const dir = makeTempDir('fnet-269-noleak-', {
+      'fnode.yml': 'name: no-pipe-demo\nfeatures:\n  s::runtime.type: bun\n',
+      'src/index.js': 'export default async (x) => x;\n',
+    });
+    const env = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR };
+    const r = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], { cwd: dir, env, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: r.status, stderr: r.stderr }).toMatchObject({ status: 0 });
+    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'cli', 'pipeline.js'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, '.workspace', 'src', 'cli', 'index.js'), 'utf8')).not.toContain('./pipeline.js');
+
+    // Deprecated runtime: node with cli.pipeline.enabled emits src/cli/pipeline.js and omits divertStdoutToStderr()
+    const nodeDir = makeTempDir('fnet-269-node-rt-', {
+      'fnode.yml': 'name: node-pipe-demo\nfeatures:\n  s::runtime.type: node\n  s::cli.pipeline.enabled: true\n',
+      'src/index.js': 'export default async (x) => x;\n',
+    });
+    const rNode = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], { cwd: nodeDir, env, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: rNode.status, stderr: rNode.stderr }).toMatchObject({ status: 0 });
+    expect(fs.existsSync(path.join(nodeDir, '.workspace', 'src', 'cli', 'pipeline.js'))).toBe(true);
+    const nodeCli = fs.readFileSync(path.join(nodeDir, '.workspace', 'src', 'cli', 'index.js'), 'utf8');
+    expect(nodeCli).toContain('runPipelineMode');
+    expect(nodeCli).toContain('./pipeline.js');
+    expect(nodeCli).toContain('protocolStdout: null');
+    expect(nodeCli).not.toContain('divertStdoutToStderr');
+  }, 60_000);
+
+  test.if(HAS_CARGO)('Bun & Rust async nodes match on empty lines, lone \\r, UTF-8 chunks, input/completion order, concurrency cap, errors/panics, and flag validation', async () => {
+    const env = {
+      ...process.env,
+      NO_COLOR: '1',
+      BUN_INSTALL_CACHE_DIR,
+      CARGO_TARGET_DIR: CARGO_TARGET.dir,
+      RUSTFLAGS: '-D warnings',
+    };
+
+    // 1. Bun async node
+    const bunDir = makeTempDir('fnet-269-bun-node-', {
+      'fnode.yml': `name: pipe-optc-node
+features:
+  s::runtime.type: bun
+  s::cli.pipeline.enabled: true
+`,
+      'src/index.js': `let active = 0;
+let peak = 0;
+export default async function (input) {
+  if (input?.echoRaw) return input;
+  if (input?.fail) throw new Error('line boom');
+  active += 1;
+  if (active > peak) peak = active;
+  const ms = Number(input?.delayMs || 0);
+  if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+  const observedPeak = peak;
+  active -= 1;
+  if (typeof input?.data === 'string') return { data: input.data };
+  return { id: input?.id ?? null, peak: observedPeak };
+}
+`,
+    });
+
+    // 2. Standalone async Rust node (no http/ws/mcp/flow — proves tokio/sync with zero new crates & -D warnings)
+    const rustAsyncDir = makeTempDir('fnet-269-rust-async-', {
+      'fnode.yml': `name: pipe-optc-node
+features:
+  s::runtime.type: rust
+`,
+      'src/index.rs': `use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    if input.get("echoRaw").and_then(Value::as_bool) == Some(true) {
+        return Ok(input);
+    }
+    if input.get("panic").and_then(Value::as_bool) == Some(true) {
+        panic!("async line panic");
+    }
+    if input.get("fail").and_then(Value::as_bool) == Some(true) {
+        return Err("line boom".into());
+    }
+    let cur = ACTIVE.fetch_add(1, Ordering::SeqCst) + 1;
+    PEAK.fetch_max(cur, Ordering::SeqCst);
+    let ms = input.get("delayMs").and_then(Value::as_u64).unwrap_or(0);
+    if ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+    let observed_peak = PEAK.load(Ordering::SeqCst);
+    ACTIVE.fetch_sub(1, Ordering::SeqCst);
+    if let Some(data) = input.get("data").and_then(Value::as_str) {
+        return Ok(json!({ "data": data }));
+    }
+    Ok(json!({
+        "id": input.get("id").cloned().unwrap_or(Value::Null),
+        "peak": observed_peak
+    }))
+}
+`,
+    });
+    // Wait: remove undefined entry helper check (makeTempDir only writes string entries; let's delete stray key cleanly)
+    // Actually use tokio::time::sleep? Standalone async node has tokio [rt-multi-thread, macros, sync] (no time feature unless declared);
+    // std::thread::sleep inside tokio multi-thread worker or tokio::task::yield_now — wait: to run >1 concurrently on tokio multi-thread,
+    // std::thread::sleep works on multi-thread workers (as many as CPU cores >= 2), or declare tokio time in dependencies if we want pure async sleep.
+    // Let's also check sync Rust node!
+    const rustSyncDir = makeTempDir('fnet-269-rust-sync-', {
+      'fnode.yml': `name: pipe-optc-sync
+features:
+  s::runtime.type: rust
+`,
+      'src/index.rs': `use serde_json::{json, Value};
+
+pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    if input.get("echoRaw").and_then(Value::as_bool) == Some(true) {
+        return Ok(input);
+    }
+    if let Some(data) = input.get("data").and_then(Value::as_str) {
+        return Ok(json!({ "data": data }));
+    }
+    Ok(json!({ "id": input.get("id").cloned().unwrap_or(Value::Null) }))
+}
+`,
+    });
+
+    const bBun = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: bunDir, env, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: bBun.status, stderr: bBun.stderr }).toMatchObject({ status: 0 });
+    const bRustAsync = spawnSync('bun', [FNODE_CLI, 'build', '--dev'], { cwd: rustAsyncDir, env, encoding: 'utf8', timeout: 240_000 });
+    expect({ status: bRustAsync.status, stderr: bRustAsync.stderr }).toMatchObject({ status: 0 });
+    const bRustSync = spawnSync('bun', [FNODE_CLI, 'build', '--dev'], { cwd: rustSyncDir, env, encoding: 'utf8', timeout: 240_000 });
+    expect({ status: bRustSync.status, stderr: bRustSync.stderr }).toMatchObject({ status: 0 });
+
+    const bunEntry = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const rustAsyncBin = path.join(rustAsyncDir, '.workspace', '.bin', `pipe-optc-node${EXE_EXT}`);
+    const rustSyncBin = path.join(rustSyncDir, '.workspace', '.bin', `pipe-optc-sync${EXE_EXT}`);
+
+    const targets = [
+      { label: 'bun', cmd: 'bun', prefix: [bunEntry], cwd: bunDir, concurrent: true },
+      { label: 'rust-async', cmd: rustAsyncBin, prefix: [], cwd: rustAsyncDir, concurrent: true },
+      { label: 'rust-sync', cmd: rustSyncBin, prefix: [], cwd: rustSyncDir, concurrent: false },
+    ];
+
+    for (const t of targets) {
+      const run = (args, input) =>
+        spawnSync(t.cmd, [...t.prefix, ...args], { cwd: t.cwd, env, input, encoding: 'utf8', timeout: 20_000 });
+
+      // A. Input hygiene: blank & whitespace lines skipped in JSON mode, CRLF stripped cleanly, zero stderr
+      const blankJson = run(['--cli-mode', 'pipeline'], '\n   \t  \r\n{"id":1}\r\n\n{"id":2}\n   \n');
+      expect({ label: t.label, status: blankJson.status, stderr: blankJson.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      const blankParsed = blankJson.stdout.trim().split('\n').map((l) => JSON.parse(l).id);
+      expect({ label: t.label, ids: blankParsed }).toEqual({ label: t.label, ids: [1, 2] });
+
+      // B. Input hygiene: lone \r is part of the line (NOT a line break), CRLF strips \r before \n,
+      // trailing \r at EOF without \n is preserved, and empty line in text mode yields { data: "" }
+      const crInput = 'a\rb\n\nc\r\nd\r';
+      const crRes = run(['--cli-mode', 'pipeline', '--pipeline-format', 'text'], crInput);
+      expect({ label: t.label, status: crRes.status, stderr: crRes.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      expect(crRes.stdout).toContain('a\\rb');
+      expect(crRes.stdout).toContain('d\\r');
+      // Exactly 4 output records (not 6 — lone \r did NOT split lines; empty line between \n\n produced { data: "" })
+      const dataMatches = crRes.stdout.match(/data"?:/g) || [];
+      expect({ label: t.label, records: dataMatches.length }).toEqual({ label: t.label, records: 4 });
+      expect(crRes.stdout).toContain('""');
+
+      // C. Multibyte UTF-8 split across 7-byte chunks in lines mode (no U+FFFD corruption)
+      const utf8Payload = Buffer.from('{"id":"Türkiye-🚀"}\n{"id":"日本語-🎉"}\n', 'utf8');
+      const chunked = await runPipedChunked(t.cmd, [...t.prefix, '--cli-mode', 'pipeline'], utf8Payload, {
+        cwd: t.cwd,
+        env,
+        chunkSize: 7,
+      });
+      expect({ label: t.label, code: chunked.code, stderr: chunked.stderr }).toEqual({
+        label: t.label,
+        code: 0,
+        stderr: '',
+      });
+      expect(chunked.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['Türkiye-🚀', '日本語-🎉']);
+
+      // D. Flag validation parity (exact same error messages & exit 1)
+      const badOrder = run(['--cli-mode', 'pipeline', '--pipeline-order', 'bogus'], '{}\n');
+      expect({ label: t.label, status: badOrder.status }).toEqual({ label: t.label, status: 1 });
+      expect(badOrder.stderr).toContain('Unknown pipeline order: bogus');
+      expect(badOrder.stderr).toContain('Supported orders: input, completion');
+
+      const emptyOrder = run(['--cli-mode', 'pipeline', '--pipeline-order', ''], '{}\n');
+      expect({ label: t.label, status: emptyOrder.status }).toEqual({ label: t.label, status: 1 });
+      expect(emptyOrder.stderr).toContain('Unknown pipeline order:');
+
+      for (const badN of ['0', '-1', '1.5', 'abc', '']) {
+        const badConc = run(['--cli-mode', 'pipeline', '--pipeline-concurrency', badN], '{}\n');
+        expect({ label: t.label, badN, status: badConc.status }).toEqual({ label: t.label, badN, status: 1 });
+        expect(badConc.stderr).toContain('Invalid pipeline concurrency:');
+      }
+
+      const missingConc = run(['--cli-mode', 'pipeline', '--pipeline-concurrency'], '{}\n');
+      expect({ label: t.label, status: missingConc.status }).toEqual({ label: t.label, status: 1 });
+      expect(missingConc.stderr).toContain('Missing value for --pipeline-concurrency');
+
+      // E. Default-mode flag passthrough (flags not hijacked outside pipeline mode)
+      const passthrough = run([
+        '--echoRaw',
+        '--pipeline-order', 'completion',
+        '--pipeline-concurrency', '4',
+        '--stdout-format', 'json',
+      ]);
+      expect(passthrough.status).toBe(0);
+      const passed = JSON.parse(passthrough.stdout);
+      expect(passed['pipeline-order']).toBe('completion');
+      expect(String(passed['pipeline-concurrency'])).toBe('4');
+
+      // F. Sync Rust still accepts valid --pipeline-order completion --pipeline-concurrency 4
+      const acceptFlags = run(['--cli-mode', 'pipeline', '--pipeline-order', 'completion', '--pipeline-concurrency', '4'], '{"id":9}\n');
+      expect(acceptFlags.status).toBe(0);
+      expect(JSON.parse(acceptFlags.stdout.trim()).id).toBe(9);
+    }
+
+    // G. Ordering & bounded concurrency on Bun + async Rust
+    // Slow line first (220ms), medium second (110ms), fast third (10ms)
+    const orderInput = [
+      JSON.stringify({ id: 'slow', delayMs: 220 }),
+      JSON.stringify({ id: 'med', delayMs: 110 }),
+      JSON.stringify({ id: 'fast', delayMs: 10 }),
+    ].join('\n') + '\n';
+
+    for (const t of targets.filter((x) => x.concurrent)) {
+      const run = (args, input) =>
+        spawnSync(t.cmd, [...t.prefix, ...args], { cwd: t.cwd, env, input, encoding: 'utf8', timeout: 20_000 });
+
+      // Default (--pipeline-order input) -> strict input order ['slow', 'med', 'fast']
+      const defOrder = run(['--cli-mode', 'pipeline'], orderInput);
+      expect({ label: t.label, status: defOrder.status, stderr: defOrder.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      expect(defOrder.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['slow', 'med', 'fast']);
+
+      // Explicit --pipeline-order completion -> ['fast', 'med', 'slow']
+      const compOrder = run(['--cli-mode', 'pipeline', '--pipeline-order', 'completion'], orderInput);
+      expect({ label: t.label, status: compOrder.status, stderr: compOrder.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      expect(compOrder.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['fast', 'med', 'slow']);
+
+      // Error/parse-fail (and async panic on Rust) in middle of input-order batch does NOT stall reorder buffer
+      const errLines = [
+        JSON.stringify({ id: 'first', delayMs: 80 }),
+        'not-json',
+        JSON.stringify({ id: 'boom', fail: true }),
+        ...(t.label === 'rust-async' ? [JSON.stringify({ id: 'panicked', panic: true })] : []),
+        JSON.stringify({ id: 'last', delayMs: 10 }),
+      ].join('\n') + '\n';
+      const errRes = run(['--cli-mode', 'pipeline'], errLines);
+      expect({ label: t.label, status: errRes.status }).toEqual({ label: t.label, status: 0 });
+      expect(errRes.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['first', 'last']);
+      expect(errRes.stderr).toContain('Error processing line:');
+      expect(errRes.stderr).toContain('line boom');
+      if (t.label === 'rust-async') {
+        expect(errRes.stderr).toContain('async line panic');
+      }
+
+      // Bounded concurrency (--pipeline-concurrency 3 over 12 lines of 50ms each) -> peak <= 3 and >= 2
+      const concInput = Array.from({ length: 12 }, (_, i) => JSON.stringify({ id: i, delayMs: 50 })).join('\n') + '\n';
+      const concRes = run(['--cli-mode', 'pipeline', '--pipeline-concurrency', '3'], concInput);
+      expect({ label: t.label, status: concRes.status, stderr: concRes.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      const concRows = concRes.stdout.trim().split('\n').map((l) => JSON.parse(l));
+      expect(concRows.map((r) => r.id)).toEqual(Array.from({ length: 12 }, (_, i) => i));
+      const maxPeak = Math.max(...concRows.map((r) => r.peak));
+      expect({ label: t.label, maxPeakInRange: maxPeak >= 2 && maxPeak <= 3, maxPeak }).toMatchObject({
+        label: t.label,
+        maxPeakInRange: true,
+      });
+
+      // Concurrency 1 -> strictly sequential (peak === 1)
+      const seqInput = Array.from({ length: 4 }, (_, i) => JSON.stringify({ id: i, delayMs: 25 })).join('\n') + '\n';
+      const seqRes = run(['--cli-mode', 'pipeline', '--pipeline_concurrency=1'], seqInput);
+      expect(seqRes.status).toBe(0);
+      const seqRows = seqRes.stdout.trim().split('\n').map((l) => JSON.parse(l));
+      expect(seqRows.map((r) => r.id)).toEqual([0, 1, 2, 3]);
+      expect(Math.max(...seqRows.map((r) => r.peak))).toBe(1);
+    }
+
+    // H. Native flow twin (Bun & Rust) verifies --pipeline-order input (default) vs completion byte-identically
+    const flowYaml = `main:
+  params:
+    - id: ""
+    - ms: 0
+  steps:
+    - wait:
+        sleep: v::ms
+        return:
+          id: v::id
+`;
+    const flowFeatures = `  print_steps: false
+  app: false
+  cli:
+    enabled: true
+    pipeline:
+      enabled: true
+`;
+    const bunFlowDir = makeTempDir('fnet-269-bun-flow-', {
+      'fnet.yaml': `name: pipe-optc-flow\nfeatures:\n  runtime:\n    type: bun\n${flowFeatures}`,
+      'fnet/flows.yaml': flowYaml,
+    });
+    const rustFlowDir = makeTempDir('fnet-269-rust-flow-', {
+      'fnet.yaml': `name: pipe-optc-flow\nfeatures:\n  runtime:\n    type: rust\n${flowFeatures}`,
+      'fnet/flows.yaml': flowYaml,
+    });
+    expect(spawnSync('bun', [FNET_CLI, 'build'], { cwd: bunFlowDir, env, encoding: 'utf8', timeout: 120_000 }).status).toBe(0);
+    expect(spawnSync('bun', [FNET_CLI, 'build', '--dev'], { cwd: rustFlowDir, env, encoding: 'utf8', timeout: 240_000 }).status).toBe(0);
+
+    const bunFlowEntry = path.join(bunFlowDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const rustFlowBin = path.join(rustFlowDir, '.workspace', '.bin', `pipe-optc-flow${EXE_EXT}`);
+    const flowIn = '\n{"id":"slow","ms":200}\r\n  \n{"id":"fast","ms":10}\n';
+
+    const bfIn = spawnSync('bun', [bunFlowEntry, '--cli-mode', 'pipeline'], { cwd: bunFlowDir, env, input: flowIn, encoding: 'utf8', timeout: 15_000 });
+    const rfIn = spawnSync(rustFlowBin, ['--cli-mode', 'pipeline'], { cwd: rustFlowDir, env, input: flowIn, encoding: 'utf8', timeout: 15_000 });
+    expect(bfIn.status).toBe(0);
+    expect(rfIn.status).toBe(0);
+    expect(bfIn.stdout).toBe('{"id":"slow"}\n{"id":"fast"}\n');
+    expect(rfIn.stdout).toBe(bfIn.stdout);
+    expect(bfIn.stderr).toBe('');
+    expect(rfIn.stderr).toBe('');
+
+    const bfComp = spawnSync('bun', [bunFlowEntry, '--cli-mode', 'pipeline', '--pipeline-order', 'completion'], { cwd: bunFlowDir, env, input: flowIn, encoding: 'utf8', timeout: 15_000 });
+    const rfComp = spawnSync(rustFlowBin, ['--cli-mode', 'pipeline', '--pipeline-order', 'completion'], { cwd: rustFlowDir, env, input: flowIn, encoding: 'utf8', timeout: 15_000 });
+    expect(bfComp.status).toBe(0);
+    expect(rfComp.status).toBe(0);
+    expect(bfComp.stdout).toBe('{"id":"fast"}\n{"id":"slow"}\n');
+    expect(rfComp.stdout).toBe(bfComp.stdout);
+  }, 300_000);
+});

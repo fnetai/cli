@@ -14,7 +14,7 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- include "./cli/core/help.rs.njk" %}
 {%- include "./cli/core/args/index.rs.njk" %}
 {%- include "./cli/core/output.rs.njk" %}
-{%- include "./cli/modes/pipeline/output.rs.njk" %}
+{%- include "./cli/modes/pipeline/index.rs.njk" %}
 {%- if rust.anyServerEnabled %}
 {%- include "./cli/core/server/stderr.rs.njk" %}
 {%- endif %}

@@ -130,110 +130,15 @@ async fn main() {
             }
         },
 {% endif %}{% endif %}        "call" => run_call_mode().await,
-        "pipeline" => match opts.pipeline_mode.as_str() {
-            "lines" => {
-                let mut proto_out = match take_call_stdout() {
-                    Ok(out) => out,
-                    Err(e) => {
-                        eprintln!("Error: Failed to initialize pipeline stdout: {e}");
-                        std::process::exit(1);
-                    }
-                };
-                let stdin = io::stdin();
-                let mut reader = stdin.lock();
-                let mut buf = Vec::new();
-                loop {
-                    buf.clear();
-                    match reader.read_until(b'\n', &mut buf) {
-                        Ok(0) => break,
-                        Ok(_) => {
-                            if buf.ends_with(b"\n") {
-                                buf.pop();
-                                if buf.ends_with(b"\r") {
-                                    buf.pop();
-                                }
-                            }
-                            let line = String::from_utf8_lossy(&buf);
-                            let{% if rust.validateInput %} mut{% endif %} parsed: Value = if opts.pipeline_format == "json" {
-                                let trimmed = line.trim();
-                                if trimmed.is_empty() {
-                                    continue;
-                                }
-                                match serde_json::from_str(trimmed) {
-                                    Ok(v) => v,
-                                    Err(e) => {
-                                        eprintln!("Error processing line: {e}");
-                                        continue;
-                                    }
-                                }
-                            } else {
-                                serde_json::json!({ "data": line.as_ref() })
-                            };
-{% if rust.validateInput %}                            if opts.pipeline_format == "json" {
-                                if let Err(e) = validate_input_value(&mut parsed) {
-                                    eprintln!("Error processing line: {e}");
-                                    continue;
-                                }
-                            }
-{% endif %}                            match {{ rust.libIdent }}::call(parsed).await {
-                                Ok(result) => write_pipeline_output(&mut proto_out, &result, "lines", &opts.pipeline_format),
-                                Err(e) => {
-                                    eprintln!("Error processing line: {e}");
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            eprintln!("Error reading stdin: {e}");
-                            std::process::exit(1);
-                        }
-                    }
-                }
-            }
-            "full" => {
-                let mut proto_out = match take_call_stdout() {
-                    Ok(out) => out,
-                    Err(e) => {
-                        eprintln!("Error: Failed to initialize pipeline stdout: {e}");
-                        std::process::exit(1);
-                    }
-                };
-                let mut buf = Vec::new();
-                if let Err(e) = io::stdin().read_to_end(&mut buf) {
-                    eprintln!("Error processing input: {e}");
-                    std::process::exit(1);
-                }
-                let input_data = String::from_utf8_lossy(&buf);
-                let{% if rust.validateInput %} mut{% endif %} parsed: Value = if opts.pipeline_format == "json" {
-                    match serde_json::from_str(input_data.as_ref()) {
-                        Ok(v) => v,
-                        Err(e) => {
-                            eprintln!("Error processing input: {e}");
-                            std::process::exit(1);
-                        }
-                    }
-                } else {
-                    serde_json::json!({ "data": input_data.as_ref() })
-                };
-{% if rust.validateInput %}                if opts.pipeline_format == "json" {
-                    if let Err(e) = validate_input_value(&mut parsed) {
-                        eprintln!("Error processing input: {e}");
-                        std::process::exit(1);
-                    }
-                }
-{% endif %}                match {{ rust.libIdent }}::call(parsed).await {
-                    Ok(result) => write_pipeline_output(&mut proto_out, &result, "full", &opts.pipeline_format),
-                    Err(e) => {
-                        eprintln!("Error processing input: {e}");
-                        std::process::exit(1);
-                    }
-                }
-            }
-            other => {
-                eprintln!("Unknown pipeline mode: {other}");
-                eprintln!("Supported modes: lines, full");
-                std::process::exit(1);
-            }
-        },
+        "pipeline" => {
+            run_pipeline_mode(
+                &opts.pipeline_mode,
+                &opts.pipeline_format,
+                opts.pipeline_order.as_deref(),
+                opts.pipeline_concurrency.as_deref(),
+            )
+            .await;
+        }
 {%- if rust.httpEnabled %}
         "http" => {
             run_http_server(opts.cli_host.as_deref(), opts.cli_port).await;

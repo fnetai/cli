@@ -93,7 +93,7 @@ export default async function initDependenciesRust(apiContext) {
   depMap.set('serde_json', { version: '1', features: ['preserve_order', 'float_roundtrip'] });
 
   if (rust.isAsync) {
-    depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros'] });
+    depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros', 'sync'] });
   }
 
   if (rust.isFlow) {

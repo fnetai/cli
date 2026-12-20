@@ -72,8 +72,13 @@ of JSON.
 
 - A line that is not JSON, or whose run fails, is said on the standard error
   (`Error processing line: ...`), and the other lines go on.
-- The runs go side by side, so a result is printed when its run is done: with runs that take
-  different times, results can come in another order than their lines.
+- Empty and whitespace-only lines are skipped in JSON `lines` mode; `\n` is the only line
+  delimiter (a lone `\r` stays part of the line, while `\r\n` strips `\r` before `\n`).
+- Runs go side by side up to `--pipeline-concurrency` (default `16`, with stdin backpressure),
+  and results are printed in **input order** by default (`--pipeline-order input`). Pass
+  `--pipeline-order completion` to print each result as soon as its run finishes (the previous
+  Bun default, kept and not deprecated). With concurrency > 1, the order of side effects inside
+  Cores is not deterministic; pass `--pipeline-concurrency 1` for fully deterministic side effects.
 - `--pipeline-mode full` reads the whole input as one JSON value and runs once.
 - `--pipeline-format text` takes a line as it is, as the param `data`.
 - Standard output carries only pipeline results. Flow `print:` steps, `print_steps`, Core logs (`console.log`, `process.stdout.write`, Rust `println!`), and inherited child-process stdout are diverted to standard error so downstream pipes (`jq`, etc.) never see log noise.
