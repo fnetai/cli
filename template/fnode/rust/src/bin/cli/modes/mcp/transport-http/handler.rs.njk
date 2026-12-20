@@ -320,7 +320,7 @@ async fn handle_mcp_http_request(
             Err(e) => {
                 let body = serde_json::json!({ "error": e.to_string() }).to_string();
                 return Ok(mcp_box_response(
-                    hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                    hyper::StatusCode::BAD_REQUEST,
                     Some("application/json"),
                     body,
                 ));

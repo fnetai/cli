@@ -173,7 +173,8 @@ curl -s -X POST localhost:3000/my-flow -H 'content-type: application/json' -d '{
 | The address | `POST /<name of the project>`; `cli: http: path: <path>` in the project file names another |
 | The body | JSON: the params |
 | The answer | `200` and what the run returned, as JSON |
-| A run that fails, or a body that is not JSON | `500` and `{ "error": "<message>" }` |
+| A body that is not valid JSON | `400` and `{ "error": "<message>" }` |
+| A run that fails | `500` and `{ "error": "<message>" }` |
 | Another method | `405`; `OPTIONS` is answered for a page (CORS) |
 | Another path | `404` |
 | `--cli-port` | the port (3000); pass `0` to bind an OS-assigned ephemeral port (printed in the startup line) |

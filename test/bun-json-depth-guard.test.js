@@ -216,11 +216,11 @@ features:
         expect(r127.status).toBe(200);
 
         const r128 = await fetch(url, { method: 'POST', body: deep128 });
-        expect(r128.status).toBe(500);
+        expect(r128.status).toBe(400);
         expect((await r128.json()).error).toContain('maximum nesting depth of 128');
 
         const r10k = await fetch(url, { method: 'POST', body: deep10k });
-        expect(r10k.status).toBe(500);
+        expect(r10k.status).toBe(400);
         expect((await r10k.json()).error).toContain('maximum nesting depth of 128');
 
         // Server stays up and answers the next request cleanly
@@ -470,10 +470,10 @@ features:
         });
         expect(rMcpInit.status).toBe(200);
 
-        // Companion /mcp/input (matches Rust & Bun invalid-JSON 500 path)
+        // Companion /mcp/input (matches Rust & Bun invalid-JSON 400 path, #426)
         const inputUrl = `http://127.0.0.1:${mcpHttp.port}/mcp/input`;
         const rInDeep = await fetch(inputUrl, { method: 'POST', body: deepArr10k });
-        expect(rInDeep.status).toBe(500);
+        expect(rInDeep.status).toBe(400);
         expect((await rInDeep.json()).error).toContain('maximum nesting depth of 128');
 
         const rInOk = await fetch(inputUrl, { method: 'POST', body: JSON.stringify({ ping: 4 }) });
@@ -495,7 +495,7 @@ features:
   );
 
   test(
-    'Bun fnet flow HTTP (500) and A2A (200 -32700) reject 10k-deep JSON and keep serving',
+    'Bun fnet flow HTTP (400) and A2A (200 -32700) reject 10k-deep JSON and keep serving',
     async () => {
       const dir = makeTempDir('fnet-278-bun-flow-', {
         'fnet.yml': `name: depth-flow
@@ -537,7 +537,7 @@ features:
       try {
         const url = `http://127.0.0.1:${httpSrv.port}/depth-flow`;
         const rDeep = await fetch(url, { method: 'POST', body: deep10k });
-        expect(rDeep.status).toBe(500);
+        expect(rDeep.status).toBe(400);
         expect((await rDeep.json()).error).toContain('maximum nesting depth of 128');
 
         const rOk = await fetch(url, { method: 'POST', body: JSON.stringify({ ping: 42 }) });

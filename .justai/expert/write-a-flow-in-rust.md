@@ -153,7 +153,7 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 
 | Area | Rust flow | Bun flow |
 | --- | --- | --- |
-| **HTTP 500 JSON parse errors** | `serde_json` parse error message in 500 JSON body | JS `SyntaxError` message in 500 JSON body |
+| **HTTP 400 JSON parse errors** | `serde_json` parse error message in 400 JSON body | JS `SyntaxError` message in 400 JSON body |
 | **MCP `resources/list` when `resources: false`** | `rmcp` `-32601` method-not-found message | MCP SDK `-32601` method-not-found message |
 | **Panics vs runtime type errors** | Caught as `FlowStepError` (`name: "Panic"`) at any recursion depth | JS runtime faults throw `TypeError` |
 | **Integers above `2^53` (`#276`)** | Exact 64-bit integer (`i64`/`u64`, e.g. `12345678901234567`) | IEEE-754 float64 rounds above `Number.MAX_SAFE_INTEGER` |

@@ -41,12 +41,19 @@ const server = http.createServer(async (req, res) => {
   });
 
   req.on('end', async () => {
+    let data;
     try {
       {%- if cliView.isBun %}
       const depthErr = checkJsonDepth(body);
       if (depthErr) throw new Error(depthErr);
       {%- endif %}
-      const data = JSON.parse(body);
+      data = JSON.parse(body);
+    } catch (error) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: error.message }));
+      return;
+    }
+    try {
       {% if cliView.cliExtend %}
       const result = await runExtended(data, { Engine });
       {% else %}
