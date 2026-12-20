@@ -1,6 +1,7 @@
 import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -445,7 +446,7 @@ describe('Rust flow http: step parity & gating (#460 Step 1)', () => {
       expect(rHop.status).toBe(0);
       expect(JSON.parse(rHop.stdout).referer).toBe(null);
 
-      // call/1 error facts: connection refused carries code ECONNREFUSED + full cause chain on Rust
+      // call/1 error facts: connection refused carries name TypeError + code ECONNREFUSED + full cause chain
       const closedUrl = await getClosedPortUrl();
       const refusedInput = JSON.stringify({ ua_mode: true, single_url: `${closedUrl}/x` });
       const bRefused = await runFlow('bun', bb, ['--cli-mode', 'call'], { stdinText: refusedInput });
@@ -454,9 +455,60 @@ describe('Rust flow http: step parity & gating (#460 Step 1)', () => {
       expect(rRefused.status).toBe(1);
       const bRefObj = JSON.parse(bRefused.stdout);
       const rRefObj = JSON.parse(rRefused.stdout);
+      expect(bRefObj.error.name).toBe('TypeError');
+      expect(rRefObj.error.name).toBe('TypeError');
       expect(bRefObj.error.code).toBe('ECONNREFUSED');
       expect(rRefObj.error.code).toBe('ECONNREFUSED');
       expect(rRefObj.error.message).toContain('tcp connect error');
+
+      // call/1 error facts: invalid URL carries name TypeError + code ERR_INVALID_URL (#463)
+      const badUrlInput = JSON.stringify({ ua_mode: true, single_url: 'not-a-url' });
+      const bBadUrl = await runFlow('bun', bb, ['--cli-mode', 'call'], { stdinText: badUrlInput });
+      const rBadUrl = await runFlow('rust', rb, ['--cli-mode', 'call'], { stdinText: badUrlInput });
+      expect(bBadUrl.status).toBe(1);
+      expect(rBadUrl.status).toBe(1);
+      const bBadObj = JSON.parse(bBadUrl.stdout);
+      const rBadObj = JSON.parse(rBadUrl.stdout);
+      expect(bBadObj.error.name).toBe('TypeError');
+      expect(rBadObj.error.name).toBe('TypeError');
+      expect(bBadObj.error.code).toBe('ERR_INVALID_URL');
+      expect(rBadObj.error.code).toBe('ERR_INVALID_URL');
+
+      // call/1 error facts: self-signed TLS (openssl req -x509) carries name TypeError + code DEPTH_ZERO_SELF_SIGNED_CERT (#463)
+      const certDir = makeTempDir('fnet-http-tls-');
+      const keyPath = path.join(certDir, 'key.pem');
+      const certPath = path.join(certDir, 'cert.pem');
+      const sslGen = spawnSync(
+        'openssl',
+        ['req', '-x509', '-newkey', 'rsa:2048', '-keyout', keyPath, '-out', certPath, '-days', '1', '-nodes', '-subj', '/CN=127.0.0.1'],
+        { encoding: 'utf8', timeout: 15_000 }
+      );
+      if (sslGen.status === 0 && fs.existsSync(keyPath) && fs.existsSync(certPath)) {
+        const tlsSrv = https.createServer(
+          { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) },
+          (_req, res) => { res.writeHead(200); res.end('ok'); }
+        );
+        await new Promise((resolve, reject) => {
+          tlsSrv.on('error', reject);
+          tlsSrv.listen(0, '127.0.0.1', resolve);
+        });
+        try {
+          const tlsUrl = `https://127.0.0.1:${tlsSrv.address().port}/`;
+          const tlsInput = JSON.stringify({ ua_mode: true, single_url: tlsUrl });
+          const bTls = await runFlow('bun', bb, ['--cli-mode', 'call'], { stdinText: tlsInput });
+          const rTls = await runFlow('rust', rb, ['--cli-mode', 'call'], { stdinText: tlsInput });
+          expect(bTls.status).toBe(1);
+          expect(rTls.status).toBe(1);
+          const bTlsObj = JSON.parse(bTls.stdout);
+          const rTlsObj = JSON.parse(rTls.stdout);
+          expect(bTlsObj.error.name).toBe('TypeError');
+          expect(rTlsObj.error.name).toBe('TypeError');
+          expect(bTlsObj.error.code).toBe('DEPTH_ZERO_SELF_SIGNED_CERT');
+          expect(rTlsObj.error.code).toBe('DEPTH_ZERO_SELF_SIGNED_CERT');
+        } finally {
+          await new Promise((resolve) => tlsSrv.close(resolve));
+        }
+      }
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

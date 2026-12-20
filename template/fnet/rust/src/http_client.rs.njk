@@ -181,7 +181,16 @@ fn format_error_chain(err: &reqwest::Error) -> (String, Option<&'static str>) {
     let full = parts.join(": ");
     if code.is_none() {
         let lower = full.to_ascii_lowercase();
-        if lower.contains("connection refused") || lower.contains("actively refused") {
+        if err.is_builder()
+            && (lower.contains("url")
+                || lower.contains("scheme")
+                || lower.contains("empty host")
+                || lower.contains("invalid port")
+                || lower.contains("invalid domain")
+                || lower.contains("invalid ipv"))
+        {
+            code = Some("ERR_INVALID_URL");
+        } else if lower.contains("connection refused") || lower.contains("actively refused") {
             code = Some("ECONNREFUSED");
         } else if lower.contains("dns error")
             || lower.contains("failed to lookup address")
@@ -192,7 +201,9 @@ fn format_error_chain(err: &reqwest::Error) -> (String, Option<&'static str>) {
             code = Some("ENOTFOUND");
         } else if lower.contains("timed out") || lower.contains("timeout") {
             code = Some("ETIMEDOUT");
-        } else if lower.contains("unknown issuer")
+        } else if lower.contains("causedasendentity")
+            || lower.contains("unknownissuer")
+            || lower.contains("unknown issuer")
             || lower.contains("self signed")
             || lower.contains("self-signed")
         {
@@ -200,6 +211,7 @@ fn format_error_chain(err: &reqwest::Error) -> (String, Option<&'static str>) {
         } else if lower.contains("expired") && lower.contains("cert") {
             code = Some("CERT_HAS_EXPIRED");
         } else if lower.contains("not valid for name")
+            || lower.contains("notvalidforname")
             || (lower.contains("hostname") && lower.contains("cert"))
         {
             code = Some("ERR_TLS_CERT_ALTNAME_INVALID");
@@ -252,10 +264,15 @@ pub async fn run_http(opts: HttpOpts) -> Result<Value, FlowStepError> {
         .map_err(|e| FlowStepError::new(format!("Invalid HTTP method '{method_str}': {e}")))?;
 
     let final_url = append_query_params(raw_url, &opts.params);
+    let parsed_url = reqwest::Url::parse(&final_url).map_err(|e| {
+        FlowStepError::new(format!("Invalid URL '{final_url}': {e}"))
+            .with_name("TypeError")
+            .with_code(Value::String("ERR_INVALID_URL".to_string()))
+    })?;
     let timeout_ms = parse_timeout_ms(&opts.timeout);
 
     let client = shared_client()?;
-    let mut req = client.request(method.clone(), &final_url);
+    let mut req = client.request(method.clone(), parsed_url);
 
     let mut has_content_type = false;
     let mut has_user_agent = false;
@@ -312,7 +329,7 @@ pub async fn run_http(opts: HttpOpts) -> Result<Value, FlowStepError> {
                 )));
             }
             let (msg, code) = format_error_chain(&err);
-            let mut step_err = FlowStepError::new(msg);
+            let mut step_err = FlowStepError::new(msg).with_name("TypeError");
             if let Some(c) = code {
                 step_err = step_err.with_code(Value::String(c.to_string()));
             }
@@ -328,12 +345,7 @@ pub async fn run_http(opts: HttpOpts) -> Result<Value, FlowStepError> {
     let status = response.status();
     if !status.is_success() {
         let reason = extract_status_reason(&response);
-        let msg = if reason.is_empty() {
-            format!("HTTP {}", status.as_u16())
-        } else {
-            format!("HTTP {}: {reason}", status.as_u16())
-        };
-        return Err(FlowStepError::new(msg));
+        return Err(FlowStepError::new(format!("HTTP {}: {reason}", status.as_u16())));
     }
 
     let content_type = response
@@ -344,7 +356,7 @@ pub async fn run_http(opts: HttpOpts) -> Result<Value, FlowStepError> {
 
     let raw_text = response.text().await.map_err(|e| {
         let (msg, code) = format_error_chain(&e);
-        let mut step_err = FlowStepError::new(msg);
+        let mut step_err = FlowStepError::new(msg).with_name("TypeError");
         if let Some(c) = code {
             step_err = step_err.with_code(Value::String(c.to_string()));
         }
