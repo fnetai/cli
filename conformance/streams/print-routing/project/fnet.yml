@@ -1,0 +1,12 @@
+name: conf-print-routing
+features:
+  print_steps: false
+  cli:
+    enabled: true
+    pipeline:
+      enabled: true
+    mcp:
+      enabled: true
+      tool:
+        name: probe
+        description: print stream routing conformance probe

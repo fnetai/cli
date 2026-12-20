@@ -1,0 +1,7 @@
+name: conf-print-steps
+features:
+  print_steps: true
+  cli:
+    enabled: true
+    pipeline:
+      enabled: true

@@ -1,0 +1,17 @@
+[
+  {
+    "status": 400,
+    "contentType": "application/json",
+    "body": "{\"error\":\"JSON Parse error: Expected '}'\"}"
+  },
+  {
+    "status": 400,
+    "contentType": "application/json",
+    "body": "{\"error\":\"JSON Parse error: Unexpected EOF\"}"
+  },
+  {
+    "status": 400,
+    "contentType": "application/json",
+    "body": "{\"error\":\"Input JSON exceeds maximum nesting depth of 128\"}"
+  }
+]

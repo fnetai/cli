@@ -4,7 +4,21 @@ description: "JSON object flag deep-merge over --json and single/multi array-typ
 runs:
   - id: json-object-deep-merge
     argv: ["--stdout-format", "json", "--json", "{\"opts\":{\"a\":1,\"b\":2},\"label\":\"base\"}", "--opts", "{\"b\":9,\"c\":3}"]
+  - id: standalone-object
+    argv: ["--stdout-format", "json", "--opts", "{\"a\":5}"]
   - id: array-single-value
     argv: ["--stdout-format", "json", "--tags", "alpha"]
   - id: array-multi-value
     argv: ["--stdout-format", "json", "--tags", "alpha", "--tags", "beta"]
+  - id: array-repeated-json-and-digits
+    argv: ["--stdout-format", "json", "--tags", "a", "--tags", "[\"b\",\"c\"]", "--tags", "007"]
+  - id: array-leading-space-literal
+    argv: ["--stdout-format", "json", "--tags", " [\"a\",\"b\"]"]
+  - id: number-array-repeated
+    argv: ["--stdout-format", "json", "--ns", "1", "--ns", "2"]
+  - id: number-array-float
+    argv: ["--stdout-format", "json", "--ns", "1.5"]
+  - id: invalid-object-json-standalone
+    argv: ["--stdout-format", "json", "--opts", "{not-json"]
+  - id: invalid-object-json-over-json
+    argv: ["--stdout-format", "json", "--json", "{\"opts\":{\"a\":1}}", "--opts", "{not-json"]

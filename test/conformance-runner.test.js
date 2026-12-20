@@ -112,7 +112,7 @@ describe('Conformance runner & deviations.yml strictness (#451)', () => {
       runtime: 'bun',
       stream: 'stdout',
       ref: '#452',
-      normalize: { regex: '^\\d{1,2}/\\d{1,2}/\\d{4}, .*? (/main/)', replace: '<TS> $1' },
+      normalize: { regex: '^\\d{1,2}/\\d{1,2}/\\d{4}, [^\\n]+ (/main/[^\\n]+)$', replace: '$1' },
     };
     const normRes = evaluateStream({
       target: normDev.target,
@@ -123,6 +123,19 @@ describe('Conformance runner & deviations.yml strictness (#451)', () => {
       deviation: normDev,
     });
     expect(normRes).toEqual({ ok: true, deviated: true });
+
+    // Stale normalize guard: once timestamp is gone from both canonical and actual, fail as stale
+    const staleNorm = evaluateStream({
+      target: normDev.target,
+      runtime: 'bun',
+      stream: 'stdout',
+      canonicalBuf: Buffer.from('/main/s1\n1\n', 'utf8'),
+      actualBuf: Buffer.from('/main/s1\n1\n', 'utf8'),
+      deviation: normDev,
+    });
+    expect(staleNorm.ok).toBe(false);
+    expect(staleNorm.stale).toBe(true);
+    expect(staleNorm.message).toContain('Stale normalize deviation');
   });
 
   test('formatBufferDiff shows escaped bytes for CR/BOM/NBSP and line diffs for clean UTF-8', () => {

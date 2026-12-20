@@ -1,0 +1,40 @@
+kind: fnet
+runs:
+  - id: default-stdout
+    argv:
+      - --stdout-format
+      - json
+
+  - id: call-diverted
+    argv:
+      - --cli-mode
+      - call
+    stdin: "{\"n\":2}\n"
+
+  - id: pipeline-lines-json
+    argv:
+      - --cli-mode
+      - pipeline
+      - --pipeline-mode
+      - lines
+      - --pipeline-format
+      - json
+    stdin: "{\"n\":3}\n"
+
+  - id: pipeline-full-json
+    argv:
+      - --cli-mode
+      - pipeline
+      - --pipeline-mode
+      - full
+      - --pipeline-format
+      - json
+    stdin: "{\"n\":4}"
+
+  - id: mcp-stdio-diverted
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"conf\",\"version\":\"1.0\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"probe\",\"arguments\":{\"n\":5}}}\n"

@@ -8,5 +8,9 @@ runs:
     argv: ["--cli-mode", "default", "--stdout-format", "json", "--name", "Ada", "--count", "2"]
   - id: missing-required
     argv: ["--stdout-format", "json", "--count", "2"]
+  - id: minimum-violation
+    argv: ["--stdout-format", "json", "--name", "Ada", "--count", "0"]
   - id: wrong-type
     argv: ["--stdout-format", "json", "--name", "Ada", "--count", "abc"]
+  - id: unknown-extra-flag
+    argv: ["--stdout-format", "json", "--name", "Ada", "--extra", "nope"]

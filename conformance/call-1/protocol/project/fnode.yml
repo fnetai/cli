@@ -1,0 +1,16 @@
+name: conf-call1-protocol
+input:
+  type: object
+  properties:
+    mode:
+      type: string
+    name:
+      type: string
+    count:
+      type: integer
+secrets:
+  api_key:
+    description: API key for call/1 conformance tests
+features:
+  cli:
+    enabled: true

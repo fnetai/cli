@@ -1,0 +1,7 @@
+Validation Errors:
+- instancePath: 
+  schemaPath: #/additionalProperties
+  keyword: additionalProperties
+  params:
+    additionalProperty: extra
+  message: must NOT have additional properties
