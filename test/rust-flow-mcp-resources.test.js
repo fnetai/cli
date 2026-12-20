@@ -5,10 +5,23 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
+const IS_WIN = process.platform === 'win32';
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const CARGO_TARGET = resolveTestCargoTargetDir('fnet-mcp-res-target-');
 const SHARED_CARGO_TARGET = CARGO_TARGET.dir;
 const TMP_DIRS = CARGO_TARGET.owned ? [SHARED_CARGO_TARGET] : [];
+
+function makeChildEnv(extra = {}) {
+  const baseEnv = { ...process.env };
+  const existingPath = baseEnv.PATH || baseEnv.Path || '';
+  if (IS_WIN) delete baseEnv.Path;
+  const bunBinDir = path.dirname(process.execPath);
+  return {
+    ...baseEnv,
+    PATH: [bunBinDir, existingPath].filter(Boolean).join(path.delimiter),
+    ...extra,
+  };
+}
 
 function makeTempDir(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -26,8 +39,8 @@ function buildRustFlow(name, flowsYaml, { extraFeatures = '', extraArgs = [] } =
   );
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
 
-  const env = { ...process.env, CARGO_TARGET_DIR: SHARED_CARGO_TARGET };
-  const gen = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file', ...extraArgs], {
+  const env = makeChildEnv({ CARGO_TARGET_DIR: SHARED_CARGO_TARGET });
+  const gen = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file', ...extraArgs], {
     cwd: dir,
     encoding: 'utf8',
     env,
@@ -73,9 +86,10 @@ function buildBunFlow(name, flowsYaml, { extraFeatures = '', extraArgs = [] } = 
   );
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
 
-  const build = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'build', ...extraArgs], {
+  const build = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'build', ...extraArgs], {
     cwd: dir,
     encoding: 'utf8',
+    env: makeChildEnv(),
     timeout: 120_000,
   });
   if (build.status !== 0) {
@@ -85,11 +99,11 @@ function buildBunFlow(name, flowsYaml, { extraFeatures = '', extraArgs = [] } = 
 }
 
 function startMcpStdio(rt, built, { cwd = built.dir } = {}) {
-  const cmd = rt === 'rust' ? built.binPath : 'bun';
+  const cmd = rt === 'rust' ? built.binPath : process.execPath;
   const argv = rt === 'rust'
     ? ['--cli-mode', 'mcp', '--mcp-transport', 'stdio']
     : [built.entry, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'];
-  const proc = spawn(cmd, argv, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const proc = spawn(cmd, argv, { cwd, env: makeChildEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '';
   const queue = [];
   const waiters = [];
@@ -424,6 +438,31 @@ order_ids:
       { method: 'notifications/resources/list_changed', uri: null },
     ]);
     expect(r2026).toEqual(b2026);
+
+    // Oversized URI (>1,000,000 chars): -32603 with exact message and NO echo of oversized URI
+    const runOversizedUri = async (rt, built) => {
+      const client = startMcpStdio(rt, built);
+      try {
+        await client.request(1, 'initialize', {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'big-uri', version: '1.0' },
+        });
+        client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        const hugeUri = `cafe://orders/${'a'.repeat(1_000_050)}`;
+        const res = await client.request(2, 'resources/read', { uri: hugeUri });
+        return res.response.error;
+      } finally {
+        await client.close();
+      }
+    };
+    const bHuge = await runOversizedUri('bun', bb);
+    const rHuge = await runOversizedUri('rust', rb);
+    expect(rHuge.code).toBe(-32603);
+    expect(rHuge.code).toBe(bHuge.code);
+    expect(rHuge.message).toBe('URI exceeds maximum length of 1000000 characters (got 1000064)');
+    expect(rHuge.message).toBe(bHuge.message);
+    expect(JSON.stringify(rHuge).length).toBeLessThan(256);
   }, 240_000);
 
   test('Rust updates: { watch } emits notifications/resources/updated via notify without following symlink loops', async () => {

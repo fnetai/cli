@@ -84,6 +84,13 @@ async fn handle_mcp_read_resource(
             }
         }
     }
+    let normalized_len = normalized_uri.encode_utf16().count();
+    if normalized_len > 1_000_000 {
+        return Err(rmcp::ErrorData::internal_error(
+            format!("URI exceeds maximum length of 1000000 characters (got {normalized_len})"),
+            None,
+        ));
+    }
 {%- if rust.mcpHasResourceTemplates %}
     for spec in MCP_FLOW_RESOURCE_SPECS {
         if spec.is_template {
