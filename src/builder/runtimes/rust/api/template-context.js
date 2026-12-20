@@ -1,3 +1,5 @@
+import { resolvePrintSteps } from '../../../common/print-steps.js';
+
 /**
  * Pure derived template-view flags and render-context builder for the Rust runtime (#356 Step 2).
  *
@@ -91,9 +93,15 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
 export function buildRustTemplateContext(atom, extra = {}) {
   const base = atom?.doc?.features?.rust || {};
   const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources);
+  const ps = resolvePrintSteps(atom?.doc?.features?.print_steps);
   return {
     atom,
-    rust: { ...base, ...flags },
+    rust: {
+      ...base,
+      ...flags,
+      printSteps: ps.enabled,
+      printStepsTimestamp: ps.timestamp,
+    },
     ...extra,
   };
 }

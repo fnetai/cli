@@ -1,0 +1,22 @@
+kind: fnet
+runs:
+  - id: default-stdout
+    argv:
+      - --stdout-format
+      - json
+
+  - id: call-diverted
+    argv:
+      - --cli-mode
+      - call
+    stdin: "{\"n\":2}\n"
+
+  - id: pipeline-diverted
+    argv:
+      - --cli-mode
+      - pipeline
+      - --pipeline-mode
+      - lines
+      - --pipeline-format
+      - json
+    stdin: "{\"n\":3}\n"

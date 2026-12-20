@@ -556,7 +556,7 @@ const BLOCK_BUILDERS = {
 };
 
 function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) {
-  const { printSteps = false, parentOf } = codegenCtx;
+  const { printSteps = false, printStepsTimestamp = false, parentOf } = codegenCtx;
   const resolveModule = buildModuleResolver(ir, flowNodes, node, parentOf);
   const opts = { resolveModule };
   const common = node.common || {};
@@ -570,6 +570,7 @@ function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) 
     indexKey: node.indexKey,
     indexKeyLit: toRustStringLiteral(node.indexKey),
     printStepLit: printSteps ? toRustStringLiteral(node.indexKey) : null,
+    printStepFn: printStepsTimestamp ? 'print_step_timestamp' : 'print_step',
     sleepExpr: hasOwn(common, 'sleep') ? helpers.expr(common.sleep, opts) : null,
     hasCommonReturn,
     after: null,

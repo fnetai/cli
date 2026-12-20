@@ -1,0 +1,8 @@
+name: conf-print-steps-ts
+features:
+  print_steps:
+    timestamp: true
+  cli:
+    enabled: true
+    pipeline:
+      enabled: true
