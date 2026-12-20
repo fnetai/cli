@@ -163,6 +163,14 @@ pub async fn sleep_ms_opt(val: Option<&Value>) {
     }
 }
 
+/// `print_steps: true` step logger (writes step index key to stdout; protocol modes
+/// `call`, `pipeline`, and MCP stdio divert stdout to stderr so their wire stays clean).
+pub fn print_step(step: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{step}").and_then(|()| out.flush());
+}
+
 /// `print:` step modifier (writes compact JSON or raw strings to stdout; protocol modes
 /// `call`, `pipeline`, and MCP stdio divert stdout to stderr so their wire stays clean).
 pub fn print_value_opt(val: Option<&Value>) {

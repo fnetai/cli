@@ -3,7 +3,7 @@
 {%- macro unwrap_obj(expr) %}{% if expr %}({{ expr }}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())){% else %}serde_json::Value::Object(serde_json::Map::new()){% endif %}{% endmacro %}
 {%- macro modifiers_before(step) %}
 {%- if step.printStepLit %}
-    eprintln!("{}", {{ step.printStepLit }});
+    crate::core::flow_engine::print_step({{ step.printStepLit }});
 {%- endif %}
 {%- if step.sleepExpr %}
     crate::core::flow_engine::sleep_ms_opt(({{ step.sleepExpr }}).as_ref()).await;
