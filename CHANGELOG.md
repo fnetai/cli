@@ -26,6 +26,23 @@
 
 * **cli:** remove all VS Code templates, flags, and editor launch behavior ([#420](https://github.com/fnetai/cli/issues/420)) ([6ab0928](https://github.com/fnetai/cli/commit/6ab0928b05c1b7f1979ef8ae953b1ef5624ee43e))
 
+### Removed
+
+* **cli:** All VS Code–specific behaviour is gone, with no compatibility layer: the `.vscode` project templates, `--vscode-files`, `--vscode` (open the editor after `create`), the VS Code / Insiders detection in `express`, and `express open`. Generated `.gitignore` files still ignore `.vscode`. ([#420](https://github.com/fnetai/cli/issues/420))
+
+### Changed (visible behaviour)
+
+* **rust:** `--stdout-format json` in default mode prints 2-space indented JSON, the same as Bun; a `null` result prints `null`. Before, Rust nodes printed compact single-line JSON and nothing for `null`. ([#431](https://github.com/fnetai/cli/issues/431))
+* **rust:** JSON numbers are written as JavaScript writes them (`1` not `1.0`, `0` not `-0.0`, `1e+21`, `0.000001234`), and input floats parse exactly (`float_roundtrip`). Integers beyond 2^53 stay exact on purpose. Rust children reached through `call: bin:` / `pipeline:` now receive `1` rather than `1.0`. ([#428](https://github.com/fnetai/cli/issues/428))
+* **rust:** Rust nodes keep object keys in insertion order (`preserve_order`), as Bun does. ([#433](https://github.com/fnetai/cli/issues/433))
+* **cli:** `print:` goes to stdout in default and server modes and to stderr in protocol modes (`call`, `pipeline`, MCP stdio) on both runtimes. In pipeline mode stdout now carries only results: `print:`, Core logs (`console.log`, `println!`), `print_steps` lines and child-process stdout go to stderr. ([#435](https://github.com/fnetai/cli/issues/435))
+* **cli:** Invalid JSON, an empty body and JSON nested deeper than 128 levels answer HTTP 400 (was 500) on HTTP, webhook and MCP `/input`, on both runtimes. Core errors stay 500. ([#436](https://github.com/fnetai/cli/issues/436))
+* **bun:** Validation errors are written to stderr, not stdout (`@fnet/args` 0.1.36); exit code unchanged. ([#427](https://github.com/fnetai/cli/issues/427))
+
+### Build
+
+* **ci:** Bun 1.5.0 in every workflow and in the release binaries. ([#421](https://github.com/fnetai/cli/issues/421))
+
 ## [1.68.1](https://github.com/fnetai/cli/compare/v1.68.0...v1.68.1) (2026-12-19)
 
 
