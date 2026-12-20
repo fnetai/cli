@@ -4,6 +4,8 @@ node_modules
 secrets
 !template/**/secrets
 !template/**/secrets/**
+!conformance/secrets
+!conformance/secrets/**
 .DS_Store
 keycloak.json
 dist

@@ -12,6 +12,7 @@
  * - Each case builds once into an isolated temp directory (sharing one temp CARGO_TARGET_DIR for Rust).
  */
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -166,6 +167,10 @@ function prepareProjectDir({ caseEntry, runtime, destDir }) {
       throw new Error(`${caseEntry.slug}: missing per-runtime Core source project/src/${runtime}/`);
     }
     fs.cpSync(rtSrcDir, path.join(destDir, 'src'), { recursive: true });
+    const fnetSrcDir = path.join(projectSrc, 'fnet');
+    if (fs.existsSync(fnetSrcDir)) {
+      fs.cpSync(fnetSrcDir, path.join(destDir, 'fnet'), { recursive: true });
+    }
   } else {
     const fnetSrcDir = path.join(projectSrc, 'fnet');
     if (!fs.existsSync(fnetSrcDir)) {
@@ -237,6 +242,145 @@ function runCommandAsync(cmd, args, { cwd, env, stdinBuf = null, chunkSize = 0, 
     };
     writeNext();
   });
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+}
+
+async function stopServerProcess(proc) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  const closed = new Promise((r) => proc.once('close', r));
+  try { proc.kill('SIGTERM'); } catch {}
+  await Promise.race([closed, new Promise((r) => setTimeout(r, 3000))]);
+  if (proc.exitCode === null && proc.signalCode === null) {
+    try { proc.kill('SIGKILL'); } catch {}
+    await closed;
+  }
+}
+
+async function waitForHttpServerReady({ port, readyPath = '/', readyMethod = 'OPTIONS', proc, timeoutMs = 15_000 }) {
+  const url = `http://127.0.0.1:${port}${readyPath}`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      throw new Error(`HTTP server exited early (code=${proc.exitCode}, signal=${proc.signalCode}) before becoming ready`);
+    }
+    try {
+      const resp = await fetch(url, { method: readyMethod, signal: AbortSignal.timeout(1000) });
+      if (resp.status >= 200 && resp.status < 500) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for HTTP server at ${url}`);
+}
+
+async function runHttpTranscript({ built, adapter, runSpec, caseDir, cwd, env }) {
+  const port = await getFreePort();
+  const rawArgv = Array.isArray(runSpec.argv) ? runSpec.argv.map(String) : [];
+  let hasPortPlaceholder = false;
+  const expandedArgv = rawArgv.map((a) => {
+    if (a.includes('${PORT}')) {
+      hasPortPlaceholder = true;
+      return a.replaceAll('${PORT}', String(port));
+    }
+    return a;
+  });
+  if (!hasPortPlaceholder) {
+    expandedArgv.push('--cli-host', '127.0.0.1', '--cli-port', String(port));
+  }
+
+  const cmdArgs = adapter.invokeArgs(built, expandedArgv);
+  const proc = spawn(built.cmd, cmdArgs, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const srvOutChunks = [];
+  const srvErrChunks = [];
+  proc.stdout.on('data', (c) => srvOutChunks.push(c));
+  proc.stderr.on('data', (c) => srvErrChunks.push(c));
+
+  try {
+    await waitForHttpServerReady({
+      port,
+      readyPath: runSpec.ready_path || '/',
+      readyMethod: runSpec.ready_method || 'OPTIONS',
+      proc,
+      timeoutMs: Number(runSpec.ready_timeout_ms || 15_000),
+    });
+
+    const reqList = Array.isArray(runSpec.requests)
+      ? runSpec.requests
+      : runSpec.request
+        ? [runSpec.request]
+        : [];
+    const includeHeaders = Array.isArray(runSpec.include_headers)
+      ? runSpec.include_headers.map((h) => String(h).toLowerCase())
+      : [];
+
+    const transcripts = [];
+    for (const req of reqList) {
+      const method = String(req.method || 'POST').toUpperCase();
+      const reqPath = String(req.path || '/');
+      const headers = req.headers && typeof req.headers === 'object' ? { ...req.headers } : {};
+      let body;
+      if (req.body_file) {
+        body = fs.readFileSync(path.join(caseDir, req.body_file));
+      } else if (typeof req.body === 'string') {
+        body = req.body;
+      }
+      const fetchOpts = {
+        method,
+        headers,
+        signal: AbortSignal.timeout(Number(req.timeout_ms || 10_000)),
+      };
+      if (body !== undefined && method !== 'GET' && method !== 'HEAD') {
+        fetchOpts.body = body;
+      }
+      const resp = await fetch(`http://127.0.0.1:${port}${reqPath}`, fetchOpts);
+      const rawBody = await resp.text();
+      const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const entry = { status: resp.status, contentType, body: rawBody };
+      if (includeHeaders.length > 0) {
+        entry.headers = {};
+        for (const h of includeHeaders) {
+          entry.headers[h] = resp.headers.get(h) ?? null;
+        }
+      }
+      transcripts.push(entry);
+    }
+
+    const payload = Array.isArray(runSpec.requests) ? transcripts : transcripts[0] ?? null;
+    return {
+      exitCode: 0,
+      signal: null,
+      stdout: Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, 'utf8'),
+      stderr: Buffer.alloc(0),
+    };
+  } catch (err) {
+    const srvOut = Buffer.concat(srvOutChunks).toString('utf8');
+    const srvErr = Buffer.concat(srvErrChunks).toString('utf8');
+    throw new Error(`${err.message}\n--- server stdout ---\n${srvOut}\n--- server stderr ---\n${srvErr}`);
+  } finally {
+    await stopServerProcess(proc);
+  }
+}
+
+function writeStagedFiles(baseDir, filesMap) {
+  if (!filesMap || typeof filesMap !== 'object') return;
+  for (const [rel, content] of Object.entries(filesMap)) {
+    const full = path.resolve(baseDir, rel);
+    if (!full.startsWith(path.resolve(baseDir) + path.sep)) {
+      throw new Error(`Staged file path escapes root: ${rel}`);
+    }
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, String(content), 'utf8');
+  }
 }
 
 const RUNTIMES = {
@@ -356,27 +500,57 @@ async function main() {
       for (const runSpec of caseEntry.meta.runs || []) {
         const target = `${caseEntry.slug}/${runSpec.id}`;
         const mode = runSpec.mode || 'cli';
-        if (mode !== 'cli') {
-          throw new Error(`${target}: mode "${mode}" is not implemented yet (planned for Phase 1b)`);
+        if (mode !== 'cli' && mode !== 'http') {
+          throw new Error(`${target}: unsupported mode "${mode}" (expected "cli" or "http")`);
         }
 
-        const argv = Array.isArray(runSpec.argv) ? runSpec.argv.map(String) : [];
-        let stdinBuf = null;
-        if (runSpec.stdin_file) {
-          stdinBuf = fs.readFileSync(path.join(caseEntry.dir, runSpec.stdin_file));
-        } else if (typeof runSpec.stdin === 'string') {
-          stdinBuf = Buffer.from(runSpec.stdin, 'utf8');
+        let runHome = fakeHome;
+        let runCwd = buildDir;
+        if (runSpec.home_files || runSpec.cwd_files || runSpec.cwd_subdir) {
+          const runIsolationDir = path.join(tmpRoot, 'runs', caseEntry.area, caseEntry.name, runSpec.id);
+          if (runSpec.home_files) {
+            runHome = path.join(runIsolationDir, 'home');
+            fs.mkdirSync(runHome, { recursive: true });
+            writeStagedFiles(runHome, runSpec.home_files);
+          }
+          if (runSpec.cwd_files || runSpec.cwd_subdir) {
+            const cwdBase = path.join(runIsolationDir, 'cwd');
+            fs.mkdirSync(cwdBase, { recursive: true });
+            writeStagedFiles(cwdBase, runSpec.cwd_files);
+            runCwd = runSpec.cwd_subdir ? path.join(cwdBase, String(runSpec.cwd_subdir)) : cwdBase;
+            fs.mkdirSync(runCwd, { recursive: true });
+          }
         }
 
-        const runEnv = makeScrubbedEnv(fakeHome, cargoTargetDir, runSpec.env || {});
-        const cmdArgs = adapter.invokeArgs(built, argv);
-        const result = await runCommandAsync(built.cmd, cmdArgs, {
-          cwd: buildDir,
-          env: runEnv,
-          stdinBuf,
-          chunkSize: Number(runSpec.chunk_size || 0),
-          timeoutMs: Number(runSpec.timeout_ms || 30_000),
-        });
+        const runEnv = makeScrubbedEnv(runHome, cargoTargetDir, runSpec.env || {});
+        let result;
+        if (mode === 'http') {
+          result = await runHttpTranscript({
+            built,
+            adapter,
+            runSpec,
+            caseDir: caseEntry.dir,
+            cwd: runCwd,
+            env: runEnv,
+          });
+        } else {
+          const argv = Array.isArray(runSpec.argv) ? runSpec.argv.map(String) : [];
+          let stdinBuf = null;
+          if (runSpec.stdin_file) {
+            stdinBuf = fs.readFileSync(path.join(caseEntry.dir, runSpec.stdin_file));
+          } else if (typeof runSpec.stdin === 'string') {
+            stdinBuf = Buffer.from(runSpec.stdin, 'utf8');
+          }
+
+          const cmdArgs = adapter.invokeArgs(built, argv);
+          result = await runCommandAsync(built.cmd, cmdArgs, {
+            cwd: runCwd,
+            env: runEnv,
+            stdinBuf,
+            chunkSize: Number(runSpec.chunk_size || 0),
+            timeoutMs: Number(runSpec.timeout_ms || 30_000),
+          });
+        }
 
         const stdoutPath = path.join(goldenDir, `${runSpec.id}.stdout`);
         const stderrPath = path.join(goldenDir, `${runSpec.id}.stderr`);

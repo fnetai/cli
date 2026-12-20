@@ -4,7 +4,7 @@
 # - Every entry is scoped to one `<area>/<case>/<run-id>`, one `runtime`, and one `stream`.
 # - Only `golden_override`, anchored `regex` (^...$), or anchored `normalize` are allowed — no blanket ignore.
 # - Every entry must cite `#423` P3 or an open tracking issue in `ref`.
-# - CI fails if a listed deviation becomes stale (runtime matches canonical golden byte-for-byte).
+# - CI fails if a listed deviation becomes stale (runtime matches canonical golden byte-for-byte, or normalize matches nothing).
 deviations:
   - target: pipeline/hygiene-and-order/bom-and-nbsp-errors
     runtime: rust
@@ -12,3 +12,93 @@ deviations:
     ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
     reason: "serde_json parse error text differs from JavaScriptCore; exit code 0, stdout bytes, and exact 2-line Error processing line: prefix remain strictly enforced"
     regex: "^Error processing line: [^\n]+\nError processing line: [^\n]+\n$"
+
+  - target: call-1/protocol/invalid-json-refused
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
+    reason: "serde_json parse error text differs from JavaScriptCore; exit code 1, InputError name, and Invalid JSON input: prefix remain strictly enforced"
+    regex: "^\\{\"error\":\\{\"message\":\"Invalid JSON input: [^\"]+\",\"name\":\"InputError\"\\}\\}\n$"
+
+  - target: http/json-and-errors/http-invalid-json-400
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
+    reason: "HTTP 400 status, application/json content-type, and {\"error\":\"...\"} shape match identically; inner JSON parse/depth wording differs between serde_json and JSC"
+    regex: "^\\[\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\},\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\},\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\}\n\\]\n$"
+
+  - target: http/json-and-errors/mcp-input-invalid-json-400
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
+    reason: "MCP /mcp/input 400 status, application/json content-type, and {\"error\":\"...\"} shape match identically; inner JSON parse/depth wording differs between serde_json and JSC"
+    regex: "^\\[\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\},\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\},\n  \\{\n    \"status\": 400,\n    \"contentType\": \"application/json\",\n    \"body\": \"\\{\\\\\"error\\\\\":\\\\\"[^\"]+\\\\\"\\}\"\n  \\}\n\\]\n$"
+
+  - target: secrets/lookup-and-redaction/undeclared-secret-error
+    runtime: rust
+    stream: stderr
+    ref: "fnetai/cli#423 (P3: Default CLI uncaught error prefix wording)"
+    reason: "Rust default CLI prefixes uncaught errors with 'Error: '; the undeclared-secret message body is byte-identical"
+    regex: "^Error: The secret payment_kye is not declared in secrets: of the project file \\(declared: payment_key, mail_password\\)\\.\n$"
+
+  - target: secrets/lookup-and-redaction/redacts-overlapping-secrets-in-error
+    runtime: rust
+    stream: stderr
+    ref: "fnetai/cli#423 (P3: Default CLI uncaught error prefix wording)"
+    reason: "Rust default CLI prefixes uncaught errors with 'Error: '; longest-first secret redaction body is byte-identical"
+    regex: "^Error: failed with \\[secret payment_key\\] and \\[secret mail_password\\]\n$"
+
+  - target: streams/print-routing/mcp-stdio-diverted
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P3: MCP SDK top-level JSON-RPC key order)"
+    reason: "Identical 257-byte JSON-RPC responses and identical diverted stderr; @modelcontextprotocol/sdk serializes result before jsonrpc/id while Rust serializes jsonrpc/id/result"
+    golden_override: streams/print-routing/golden/mcp-stdio-diverted.rust.stdout
+
+  - target: streams/print-steps/default-stdout
+    runtime: bun
+    stream: stdout
+    ref: "fnetai/cli#452"
+    reason: "Bun print_steps: true currently prepends wall-clock new Date().toLocaleString() timestamp before step trace lines until #452 lands"
+    normalize:
+      regex: "^\\d{1,2}/\\d{1,2}/\\d{4}, \\d{1,2}:\\d{2}:\\d{2} [AP]M ([^\\n]+)$"
+      replace: "<TS> $1"
+
+  - target: streams/print-steps/default-stdout
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#452"
+    reason: "Rust print_steps: true emits /main/<step> without wall-clock timestamp or project/flow entry headers until #452 aligns both runtimes"
+    golden_override: streams/print-steps/golden/default-stdout.rust.stdout
+
+  - target: streams/print-steps/call-diverted
+    runtime: bun
+    stream: stderr
+    ref: "fnetai/cli#452"
+    reason: "Bun print_steps: true currently prepends wall-clock new Date().toLocaleString() timestamp before step trace lines until #452 lands"
+    normalize:
+      regex: "^\\d{1,2}/\\d{1,2}/\\d{4}, \\d{1,2}:\\d{2}:\\d{2} [AP]M ([^\\n]+)$"
+      replace: "<TS> $1"
+
+  - target: streams/print-steps/call-diverted
+    runtime: rust
+    stream: stderr
+    ref: "fnetai/cli#452"
+    reason: "Rust print_steps: true emits /main/<step> without wall-clock timestamp or project/flow entry headers until #452 aligns both runtimes"
+    golden_override: streams/print-steps/golden/call-diverted.rust.stderr
+
+  - target: streams/print-steps/pipeline-diverted
+    runtime: bun
+    stream: stderr
+    ref: "fnetai/cli#452"
+    reason: "Bun print_steps: true currently prepends wall-clock new Date().toLocaleString() timestamp before step trace lines until #452 lands"
+    normalize:
+      regex: "^\\d{1,2}/\\d{1,2}/\\d{4}, \\d{1,2}:\\d{2}:\\d{2} [AP]M ([^\\n]+)$"
+      replace: "<TS> $1"
+
+  - target: streams/print-steps/pipeline-diverted
+    runtime: rust
+    stream: stderr
+    ref: "fnetai/cli#452"
+    reason: "Rust print_steps: true emits /main/<step> without wall-clock timestamp or project/flow entry headers until #452 aligns both runtimes"
+    golden_override: streams/print-steps/golden/pipeline-diverted.rust.stderr

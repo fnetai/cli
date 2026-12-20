@@ -145,9 +145,19 @@ export function evaluateStream({ target, runtime, stream, canonicalBuf, actualBu
   }
 
   if (deviation.normalize) {
+    const actualText = actualBuf.toString('utf8');
+    const canonicalText = canonicalBuf.toString('utf8');
+    const reCheck = new RegExp(deviation.normalize.regex, 'm');
+    if (!reCheck.test(actualText) && !reCheck.test(canonicalText)) {
+      return {
+        ok: false,
+        stale: true,
+        message: `Stale normalize deviation for ${target} (${runtime} ${stream}): pattern matched neither actual nor canonical golden — remove this entry from conformance/deviations.yml`,
+      };
+    }
     const re = new RegExp(deviation.normalize.regex, 'gm');
-    const normActual = Buffer.from(actualBuf.toString('utf8').replace(re, deviation.normalize.replace), 'utf8');
-    const normCanonical = Buffer.from(canonicalBuf.toString('utf8').replace(re, deviation.normalize.replace), 'utf8');
+    const normActual = Buffer.from(actualText.replace(re, deviation.normalize.replace), 'utf8');
+    const normCanonical = Buffer.from(canonicalText.replace(re, deviation.normalize.replace), 'utf8');
     if (normActual.equals(normCanonical)) {
       return { ok: true, deviated: true };
     }

@@ -1,0 +1,7 @@
+Validation Errors:
+- instancePath: /opts
+  schemaPath: #/properties/opts/type
+  keyword: type
+  params:
+    type: object
+  message: must be object

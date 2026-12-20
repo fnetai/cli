@@ -13,3 +13,7 @@ input:
       type: array
       items:
         type: string
+    ns:
+      type: array
+      items:
+        type: number

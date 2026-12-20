@@ -1,0 +1,8 @@
+main:
+  params:
+    - n: 1
+  steps:
+    - say:
+        print: MARKER_PRINT
+        return:
+          n: v::n

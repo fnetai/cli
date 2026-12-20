@@ -1,0 +1,11 @@
+main:
+  params:
+    - fail: false
+    - ok: 0
+  steps:
+    - check:
+        if::v::fail:
+          raise: core boom
+    - done:
+        return:
+          ok: v::ok

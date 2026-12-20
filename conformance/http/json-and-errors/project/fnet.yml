@@ -1,0 +1,17 @@
+name: conf-http-json
+features:
+  print_steps: false
+  cli:
+    enabled: true
+    host: 127.0.0.1
+    http:
+      enabled: true
+      path: /
+    webhook:
+      enabled: true
+    mcp:
+      enabled: true
+      http: true
+      tool:
+        name: probe
+        description: http json conformance probe

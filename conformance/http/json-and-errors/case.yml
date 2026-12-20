@@ -1,0 +1,111 @@
+kind: fnet
+runs:
+  - id: http-ok-and-core-error
+    mode: http
+    argv: ["--cli-mode", "http"]
+    ready_path: /
+    ready_method: OPTIONS
+    requests:
+      - method: POST
+        path: /
+        headers:
+          Content-Type: application/json
+        body: "{\"ok\":1}"
+      - method: POST
+        path: /
+        headers:
+          Content-Type: application/json
+        body: "{\"fail\":true}"
+
+  - id: http-invalid-json-400
+    mode: http
+    argv: ["--cli-mode", "http"]
+    ready_path: /
+    ready_method: OPTIONS
+    requests:
+      - method: POST
+        path: /
+        headers:
+          Content-Type: application/json
+        body: "{bad"
+      - method: POST
+        path: /
+        headers:
+          Content-Type: application/json
+        body: ""
+      - method: POST
+        path: /
+        headers:
+          Content-Type: application/json
+        body_file: inputs/deep-130.bin
+
+  - id: webhook-json-400-and-ok
+    mode: http
+    argv: ["--cli-mode", "webhook"]
+    ready_path: /webhook
+    ready_method: OPTIONS
+    requests:
+      - method: POST
+        path: /webhook
+        headers:
+          Content-Type: application/json
+        body: "{bad"
+      - method: POST
+        path: /webhook
+        headers:
+          Content-Type: application/json
+        body: ""
+      - method: POST
+        path: /webhook
+        headers:
+          Content-Type: application/json
+        body_file: inputs/deep-130.bin
+      - method: POST
+        path: /webhook
+        headers:
+          Content-Type: application/json
+        body: "{\"ok\":2}"
+      - method: POST
+        path: /webhook
+        headers:
+          Content-Type: application/json
+        body: "{\"fail\":true}"
+
+  - id: mcp-input-ok-and-core-error
+    mode: http
+    argv: ["--cli-mode", "mcp", "--mcp-transport", "http"]
+    ready_path: /mcp/input
+    ready_method: GET
+    requests:
+      - method: POST
+        path: /mcp/input
+        headers:
+          Content-Type: application/json
+        body: "{\"ok\":3}"
+      - method: POST
+        path: /mcp/input
+        headers:
+          Content-Type: application/json
+        body: "{\"fail\":true}"
+
+  - id: mcp-input-invalid-json-400
+    mode: http
+    argv: ["--cli-mode", "mcp", "--mcp-transport", "http"]
+    ready_path: /mcp/input
+    ready_method: GET
+    requests:
+      - method: POST
+        path: /mcp/input
+        headers:
+          Content-Type: application/json
+        body: "{bad"
+      - method: POST
+        path: /mcp/input
+        headers:
+          Content-Type: application/json
+        body: ""
+      - method: POST
+        path: /mcp/input
+        headers:
+          Content-Type: application/json
+        body_file: inputs/deep-130.bin

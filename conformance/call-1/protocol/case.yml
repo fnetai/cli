@@ -1,0 +1,82 @@
+kind: fnode
+validate_input: true
+runs:
+  - id: basic-object
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"echo\",\"name\":\"Ada\",\"count\":3}"
+
+  - id: empty-object
+    argv: ["--cli-mode", "call"]
+    stdin: "{}"
+
+  - id: multibyte-utf8
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"echo\",\"name\":\"🚀 Türkiye 日本語 café\",\"count\":1}"
+
+  - id: null-result
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"null_result\"}"
+
+  - id: non-finite
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"non_finite\"}"
+
+  - id: stdout-diverted
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"noisy\",\"name\":\"Ada\"}"
+
+  - id: surrogate-pair-ok
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"echo\",\"name\":\"\\ud83d\\ude80\"}"
+
+  - id: depth-127-ok
+    argv: ["--cli-mode", "call"]
+    stdin_file: inputs/depth-127.bin
+
+  - id: depth-128-refused
+    argv: ["--cli-mode", "call"]
+    stdin_file: inputs/depth-128.bin
+
+  - id: invalid-utf8
+    argv: ["--cli-mode", "call"]
+    stdin_file: inputs/invalid-utf8.bin
+
+  - id: utf8-bom-refused
+    argv: ["--cli-mode", "call"]
+    stdin_file: inputs/utf8-bom.bin
+
+  - id: empty-stdin
+    argv: ["--cli-mode", "call"]
+    stdin: ""
+
+  - id: non-object-array
+    argv: ["--cli-mode", "call"]
+    stdin: "[1, 2, 3]"
+
+  - id: lone-surrogate-refused
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"s\":\"\\ud800\"}"
+
+  - id: invalid-json-refused
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"broken\":"
+
+  - id: plain-error
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"plain_err\"}"
+
+  - id: flow-error
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"flow_err\"}"
+
+  - id: secret-ok
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"secret_ok\"}"
+    env:
+      API_KEY: "sk-call1-secret-98765"
+
+  - id: secret-redacted-error
+    argv: ["--cli-mode", "call"]
+    stdin: "{\"mode\":\"secret_err\"}"
+    env:
+      API_KEY: "sk-call1-secret-98765"
