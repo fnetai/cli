@@ -15,8 +15,9 @@ summary: |
   Partly, and over time. All five commands are Bun programs today. They are five separate
   binaries on purpose, so that each one can move to Rust on its own when its time comes.
   frun, fbin and fservice come first (fnetai/cli#479). fnet and fnode, the compilers, stay
-  on Bun for a long time, and moving them is a much later step. A command keeps its name, its
-  options, its output and its exit codes when it moves.
+  on Bun for a long time. The Rust code of @fnet/yaml, @fnet/shell-flow and @fnet/service lives in
+  their own repos, next to their Bun Cores. A command keeps its name, its options, its output
+  and its exit codes when it moves.
 
 queries:
   # Questions
@@ -29,6 +30,9 @@ queries:
   - "Will fnet and fnode be written in Rust?"
   - "What language is the Flownet CLI written in?"
   - "Will anything change for me when a command moves to Rust?"
+  - "Will @fnet/yaml, @fnet/shell-flow and @fnet/service have Rust versions?"
+  - "Where will the Rust version of a Flownet node live?"
+  - "Can one node project have a Bun Core and a Rust Core?"
 
   # Noun/keyword phrases
   - "Flownet CLI in Rust"
@@ -36,6 +40,8 @@ queries:
   - "five separate binaries"
   - "CLI conformance corpus"
   - "Rust rewrite of the CLI"
+  - "fnet-yaml fnet-shell-flow fnet-service crates"
+  - "t::rust::s::runtime.type"
 
   # Imperative/task forms
   - "Understand where the Flownet CLI is going"
@@ -48,7 +54,16 @@ queries:
 
 # Will the Flownet CLI be written in Rust?
 
-Partly, and over time.
+Partly, and over time. It is a plan: no command has moved yet, and all five are still Bun
+programs.
+
+- **Five binaries on purpose.** `fnode`, `fnet`, `frun`, `fbin` and `fservice` are separate
+  binaries so that each one can move to Rust on its own, when its time comes. Do not merge
+  them into one executable.
+- **frun, fbin and fservice first.** They started as Bun prototypes of an idea, and their
+  code is small. Their behaviour lives in `@fnet/yaml`, `@fnet/shell-flow` and
+  `@fnet/service`. Those get Rust Cores in their own repos, next to their Bun Cores.
+- **fnet and fnode much later.** They are the compilers, and moving them is a large job.
 
 ## Today
 
@@ -76,6 +91,32 @@ To make the Bun binaries smaller in the meantime, use `bun --trim` on each binar
 
 The plan is fnetai/cli#479.
 
+## Where the Rust code lives
+
+The Rust code lives in the node repos, not in the CLI. `fnetai/yaml`, `fnetai/shell-flow` and
+`fnetai/service` each get a Rust Core (`src/index.rs`) next to the Bun one (`src/index.js`),
+in the same project. Python Cores once sat next to them in the same way (`src/index.py`,
+now retired). The Rust CLIs then depend on those crates:
+
+| CLI | Rust crates it needs |
+| --- | --- |
+| `fservice` | `fnet-service` |
+| `frun` | `fnet-yaml`, `fnet-shell-flow` |
+| `fbin` | none (its own code) |
+
+One `fnode.yml` builds both Cores with a tag, and the CLI needs nothing new for it:
+
+```yaml
+t::rust::entry: src/index.rs
+features:
+  s::runtime.type: bun
+  t::rust::s::runtime.type: rust
+```
+
+`fnode build` builds the Bun package. `fnode build --ftag rust` builds the Rust Core with
+Cargo. Both read the same `fnet/input.yaml`. A repo's own test suite (for example
+`frun test-all` in `fnetai/yaml`) is the corpus that both Cores must pass.
+
 ## Why Rust for these
 
 - **Size.** A Rust binary is a few MB. A Bun binary carries the whole runtime.
@@ -99,10 +140,6 @@ Three steps make that safe:
    an opt-in.
 3. **The switch.** Once the corpus passes on all three systems and real projects have run
    on the Rust binary, the release ships it under the same name.
-
-## Status
-
-This is a plan. No command has moved yet. All five are still Bun programs.
 
 ## Related
 
