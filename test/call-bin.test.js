@@ -6,6 +6,7 @@ import path from 'node:path';
 import BpmnModdle from 'bpmn-moddle';
 import atomJson from '../src/builder/bpmn/atom.json' with { type: 'json' };
 import flownetJson from '../src/builder/bpmn/flownet.json' with { type: 'json' };
+import { bunNoInstallArgs, linkRepoNodeModules, unlinkRepoNodeModules } from './helpers/bun-workspace.js';
 
 const REPO = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(REPO, 'src', 'fnet-cli', 'index.js');
@@ -13,8 +14,12 @@ const FNODE_CLI = path.join(REPO, 'src', 'fnode-cli', 'index.js');
 const IS_WIN = process.platform === 'win32';
 
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-call-bin-')));
+linkRepoNodeModules(ROOT);
 const CACHE = process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun', 'install', 'cache');
-afterAll(() => fs.rmSync(ROOT, { recursive: true, force: true }));
+afterAll(() => {
+  unlinkRepoNodeModules(ROOT);
+  fs.rmSync(ROOT, { recursive: true, force: true });
+});
 
 function makeEnv(homeDir, extraEnv = {}) {
   const baseEnv = { ...process.env };
@@ -419,7 +424,7 @@ process.stdout.write(JSON.stringify({ ok: true, got: JSON.parse(txt) }) + '\\n')
       out.badEnvNul = await cap(() => callBin({ name: 'sym-ok', step: 's', env: { SECRET_KEY: 'topsecret-value\\0tail' } }));
       console.log(JSON.stringify(out));
     `;
-    const run = Bun.spawnSync([process.execPath, '-e', probeCode], {
+    const run = Bun.spawnSync([process.execPath, ...bunNoInstallArgs(['-e', probeCode])], {
       env: makeEnv(homeDir, { PATH: `${decoyDir}${path.delimiter}${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH || process.env.Path || ''}` }),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -530,7 +535,7 @@ process.stdout.write(JSON.stringify({ received: JSON.parse(txt), argv: process.a
       const okObj = await engine.run({ mode: 'computed', payload: { msg: 'héllo 🚀' } });
       console.log(JSON.stringify({ badNull, badArr, badStr, markerBefore, omitted, okObj }));
     `;
-    const run = Bun.spawnSync([process.execPath, '-e', runner], {
+    const run = Bun.spawnSync([process.execPath, ...bunNoInstallArgs(['-e', runner])], {
       env: makeEnv(homeDir),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -668,7 +673,7 @@ process.exit(0);
       console.log(JSON.stringify(res));
     `;
 
-    const run = Bun.spawnSync([process.execPath, '-e', probeCode], {
+    const run = Bun.spawnSync([process.execPath, ...bunNoInstallArgs(['-e', probeCode])], {
       env: makeEnv(homeDir),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -970,7 +975,7 @@ process.stdout.write(JSON.stringify({ ok: true, tag }) + '\\n');`
 
     const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
     const run = Bun.spawnSync(
-      [process.execPath, '-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run()));`],
+      [process.execPath, ...bunNoInstallArgs(['-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run()));`])],
       { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' }
     );
     expect(run.exitCode).toBe(0);
@@ -1016,7 +1021,7 @@ process.exit(0);`
 
     const t0 = Date.now();
     const run = Bun.spawnSync(
-      [process.execPath, '-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run()));`],
+      [process.execPath, ...bunNoInstallArgs(['-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run()));`])],
       { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' }
     );
     const elapsed = Date.now() - t0;
@@ -1143,7 +1148,7 @@ await new Promise((r) => setTimeout(r, 30000));
       globalThis.__recordSecond = (x) => { log.second = x; fs.writeFileSync(${JSON.stringify(logA)}, JSON.stringify(log)); };
       await new Engine().run({ mode: 'try-except', readyFile: ${JSON.stringify(readyA)} });
     `;
-    const childA = Bun.spawn([process.execPath, '-e', runnerA], { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' });
+    const childA = Bun.spawn([process.execPath, ...bunNoInstallArgs(['-e', runnerA])], { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' });
     const waitA = Date.now() + 5000;
     while (Date.now() < waitA && !fs.existsSync(readyA)) await new Promise((r) => setTimeout(r, 25));
     expect(fs.existsSync(readyA)).toBe(true);
@@ -1212,7 +1217,7 @@ await new Promise((r) => setTimeout(r, 30000));
     const readyD = path.join(ROOT, 'h2.ready');
     const gpidFileD = path.join(ROOT, 'h2.gpid');
     const runD = Bun.spawnSync(
-      [process.execPath, '-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run({ mode: 'timeout-trapping', readyFile: ${JSON.stringify(readyD)}, grandchildPidFile: ${JSON.stringify(gpidFileD)} })));`],
+      [process.execPath, ...bunNoInstallArgs(['-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run({ mode: 'timeout-trapping', readyFile: ${JSON.stringify(readyD)}, grandchildPidFile: ${JSON.stringify(gpidFileD)} })));`])],
       { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' }
     );
     expect(runD.exitCode).toBe(0);
@@ -1306,7 +1311,7 @@ await new Promise((r) => setTimeout(r, 30000));`
       out.timeout = await cap(() => callBin({ name: 'win-slow-tree', step: 'w', timeout: '2500ms' }));
       console.log(JSON.stringify(out));
     `;
-    const run = Bun.spawnSync([process.execPath, '-e', probeCode], {
+    const run = Bun.spawnSync([process.execPath, ...bunNoInstallArgs(['-e', probeCode])], {
       env: makeEnv(homeDir),
       stdout: 'pipe',
       stderr: 'pipe',

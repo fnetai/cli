@@ -2,6 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { linkRepoNodeModules, unlinkRepoNodeModules } from './helpers/bun-workspace.js';
 import nunjucks from 'nunjucks';
 import {
   jsComment,
@@ -465,11 +466,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       if (memberBuild.exitCode !== 0) {
         throw new Error(`member-call build failed:\n${memberBuild.stderr.toString()}`);
       }
-      fs.symlinkSync(
-        path.join(CLI_ROOT, 'node_modules'),
-        path.join(memberDir, '.workspace', 'node_modules'),
-        'junction'
-      );
+      linkRepoNodeModules(path.join(memberDir, '.workspace'));
       const { default: MemberEngine } = await import(
         path.join(memberDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}`
       );
@@ -542,6 +539,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       });
       expect(legacyBuild.exitCode).toBe(0);
     } finally {
+      unlinkRepoNodeModules(path.join(root, 'member-call', '.workspace'));
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
@@ -623,7 +621,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       const cb = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: cleanDir, stdout: 'pipe', stderr: 'pipe' });
       expect(cb.exitCode).toBe(0);
       expect(cb.stderr.toString() + cb.stdout.toString()).not.toContain('for a literal backslash');
-      fs.symlinkSync(path.join(CLI_ROOT, 'node_modules'), path.join(cleanDir, '.workspace', 'node_modules'), 'junction');
+      linkRepoNodeModules(path.join(cleanDir, '.workspace'));
       const { default: Engine } = await import(path.join(cleanDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}`);
       const res = await new Engine().run({ 'x.y': 10, 'u\\v': 20 });
       expect(res).toEqual({
@@ -636,6 +634,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
         o5: { 'a[0]': 5 },
       });
     } finally {
+      unlinkRepoNodeModules(path.join(root, 'clean-escaped', '.workspace'));
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
