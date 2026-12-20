@@ -1,82 +1,4 @@
-{# Static MCP flow-level prompt list/get handlers and raw-JSON passthrough support for stdio and HTTP #}
-
-static MCP_RAW_PROMPT_COUNTER: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(1);
-static MCP_RAW_PROMPT_PENDING: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-static MCP_RAW_PROMPT_STORE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, String>>,
-> = std::sync::OnceLock::new();
-
-fn mcp_raw_prompt_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
-    MCP_RAW_PROMPT_STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-fn mcp_register_raw_prompt_messages(messages_json: String) -> String {
-    let seq = MCP_RAW_PROMPT_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let token = format!("__fnet_raw_prompt_{}_{}__", std::process::id(), seq);
-    let mut store = mcp_raw_prompt_store().lock().unwrap_or_else(|e| e.into_inner());
-    if store.len() >= 256 {
-        store.clear();
-    }
-    store.insert(token.clone(), messages_json);
-    MCP_RAW_PROMPT_PENDING.store(store.len(), std::sync::atomic::Ordering::Release);
-    token
-}
-
-fn mcp_patch_raw_prompt_bytes(bytes: hyper::body::Bytes) -> hyper::body::Bytes {
-    if MCP_RAW_PROMPT_PENDING.load(std::sync::atomic::Ordering::Acquire) == 0 {
-        return bytes;
-    }
-    const PREFIX: &str = "[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":\"__fnet_raw_prompt_";
-    const SUFFIX: &str = "\"}}]";
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        return bytes;
-    };
-    if !text.contains(PREFIX) {
-        return bytes;
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    let mut changed = false;
-    while let Some(pos) = rest.find(PREFIX) {
-        out.push_str(&rest[..pos]);
-        let after_marker = &rest[pos + PREFIX.len() - "__fnet_raw_prompt_".len()..];
-        if let Some(end_idx) = after_marker.find(SUFFIX) {
-            let token = &after_marker[..end_idx];
-            let replacement = {
-                let mut store = mcp_raw_prompt_store().lock().unwrap_or_else(|e| e.into_inner());
-                let val = store.remove(token);
-                MCP_RAW_PROMPT_PENDING.store(store.len(), std::sync::atomic::Ordering::Release);
-                val
-            };
-            if let Some(raw_messages) = replacement {
-                out.push_str(&raw_messages);
-                rest = &after_marker[end_idx + SUFFIX.len()..];
-                changed = true;
-                continue;
-            }
-        }
-        out.push_str(PREFIX);
-        rest = &rest[pos + PREFIX.len()..];
-    }
-    if !changed {
-        return bytes;
-    }
-    out.push_str(rest);
-    hyper::body::Bytes::from(out)
-}
-
-async fn mcp_patch_raw_prompt_http_response(
-    resp: hyper::Response<McpBoxBody>,
-) -> hyper::Response<McpBoxBody> {
-    use http_body_util::BodyExt;
-    let (mut parts, body) = resp.into_parts();
-    let Ok(collected) = body.collect().await;
-    let patched = mcp_patch_raw_prompt_bytes(collected.to_bytes());
-    parts.headers.remove(hyper::header::CONTENT_LENGTH);
-    hyper::Response::from_parts(parts, http_body_util::Full::new(patched).boxed())
-}
+{# Static MCP flow-level prompt list/get handlers and raw-JSON passthrough for stdio and HTTP #}
 
 fn handle_mcp_list_prompts() -> rmcp::model::ListPromptsResult {
     let items = MCP_FLOW_PROMPT_SPECS
@@ -88,7 +10,7 @@ fn handle_mcp_list_prompts() -> rmcp::model::ListPromptsResult {
 
 async fn handle_mcp_get_prompt_raw(
     request: rmcp::model::GetPromptRequestParams,
-    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+    context: Option<&rmcp::service::RequestContext<rmcp::RoleServer>>,
 ) -> Result<Map<String, Value>, rmcp::ErrorData> {
     mcp_validate_prompt_arg_types(request.arguments.as_ref())?;
     let Some(spec) = MCP_FLOW_PROMPT_SPECS
@@ -101,33 +23,81 @@ async fn handle_mcp_get_prompt_raw(
         ));
     };
     let args = mcp_coerce_prompt_arguments(spec, request.arguments)?;
-    let val = invoke_mcp_flow(spec.flow_name, Value::Object(args), Some(context)).await?;
+    let val = invoke_mcp_flow(spec.flow_name, Value::Object(args), context).await?;
     Ok(mcp_value_to_get_prompt_json(&val))
 }
 
-async fn handle_mcp_get_prompt_for_handler(
-    request: rmcp::model::GetPromptRequestParams,
-    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
-) -> Result<rmcp::model::GetPromptResponse, rmcp::ErrorData> {
-    let raw_obj = handle_mcp_get_prompt_raw(request, context).await?;
-    let raw_val = Value::Object(raw_obj.clone());
-    if let Ok(typed) = serde_json::from_value::<rmcp::model::GetPromptResult>(raw_val.clone()) {
-        if serde_json::to_value(&typed).ok().as_ref() == Some(&raw_val) {
-            return Ok(rmcp::model::GetPromptResponse::from(typed));
+fn mcp_prompt_http_2026_headers_valid(
+    headers: &hyper::HeaderMap,
+    params_val: &Value,
+) -> bool {
+    if let Some(m) = headers
+        .get("mcp-method")
+        .and_then(|v| v.to_str().ok())
+    {
+        if m != "prompts/get" {
+            return false;
         }
     }
-    let messages_json = raw_obj
-        .get("messages")
-        .and_then(|v| js_json::to_string(v).ok())
-        .unwrap_or_else(|| String::from("[]"));
-    let token = mcp_register_raw_prompt_messages(messages_json);
-    let mut placeholder = rmcp::model::GetPromptResult::new(vec![
-        rmcp::model::PromptMessage::new_text(rmcp::model::Role::User, token),
-    ]);
-    if let Some(desc) = raw_obj.get("description").and_then(|v| v.as_str()) {
-        placeholder = placeholder.with_description(desc);
+    if let Some(name_hdr) = headers.get("mcp-name").and_then(|v| v.to_str().ok()) {
+        if params_val.get("name").and_then(Value::as_str) != Some(name_hdr) {
+            return false;
+        }
     }
-    Ok(rmcp::model::GetPromptResponse::from(placeholder))
+    let Some(meta) = params_val.get("_meta").and_then(Value::as_object) else {
+        return false;
+    };
+    let Some(pv) = meta
+        .get("io.modelcontextprotocol/protocolVersion")
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    let supported = rmcp::model::ProtocolVersion::KNOWN_VERSIONS
+        .iter()
+        .any(|v| v.as_str() == pv);
+    if !supported {
+        return false;
+    }
+    meta.get("io.modelcontextprotocol/clientCapabilities")
+        .is_some_and(Value::is_object)
+}
+
+async fn handle_mcp_http_prompt_get_item(
+    item: &Value,
+    is_2026: bool,
+) -> Option<String> {
+    let id = item.get("id")?.clone();
+    let params_val = item.get("params")?;
+    let params: rmcp::model::GetPromptRequestParams =
+        serde_json::from_value(params_val.clone()).ok()?;
+    let mut envelope = Map::new();
+    envelope.insert(String::from("jsonrpc"), Value::String(String::from("2.0")));
+    envelope.insert(String::from("id"), id);
+    match handle_mcp_get_prompt_raw(params, None).await {
+        Ok(mut result_obj) => {
+            if is_2026 {
+                result_obj.insert(
+                    String::from("resultType"),
+                    Value::String(String::from("complete")),
+                );
+            }
+            envelope.insert(String::from("result"), Value::Object(result_obj));
+        }
+        Err(err) => {
+            let mut err_obj = Map::new();
+            err_obj.insert(String::from("code"), Value::Number(err.code.0.into()));
+            err_obj.insert(String::from("message"), Value::String(err.message.into_owned()));
+            if let Some(data) = err.data {
+                err_obj.insert(String::from("data"), data);
+            }
+            envelope.insert(String::from("error"), Value::Object(err_obj));
+        }
+    }
+    Some(
+        js_json::to_string(&Value::Object(envelope))
+            .unwrap_or_else(|_| String::from("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32603,\"message\":\"Failed to serialize prompt response\"}}")),
+    )
 }
 
 #[derive(Clone)]
@@ -172,7 +142,7 @@ impl rmcp::service::Service<rmcp::RoleServer> for FlownetMcpPromptService {
             let is_2026 = protocol_version.as_ref().is_some_and(|v| {
                 v.as_str() >= rmcp::model::ProtocolVersion::V_2026_07_28.as_str()
             });
-            let mut result_obj = handle_mcp_get_prompt_raw(req.params, &context).await?;
+            let mut result_obj = handle_mcp_get_prompt_raw(req.params, Some(&context)).await?;
             if is_2026 {
                 result_obj.insert(
                     String::from("resultType"),

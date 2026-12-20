@@ -394,6 +394,28 @@ weird_blocks:
               type: text
               text: hi
               extra: 2
+
+echo_text:
+  prompt-template: Echoes user text directly into a single prompt message.
+  params:
+    - text
+  steps:
+    - done:
+        return: v::text
+
+weird_slow:
+  prompt-template: Returns a malformed block after a brief sleep for concurrency testing.
+  steps:
+    - pause:
+        assign:
+          - ok: true
+        sleep: 150
+    - done:
+        return:
+          - role: user
+            content:
+              type: image
+              secret_tag: session_a_only
 `;
 
 describe('Rust flow-level MCP prompt-template: parity (#460 Step 3)', () => {
@@ -541,7 +563,13 @@ describe('Rust flow-level MCP prompt-template: parity (#460 Step 3)', () => {
       await new Promise((r) => setTimeout(r, 150));
       stdio.notify('notifications/cancelled', { requestId: 99, reason: 'user aborted' });
       const listAfterCancel = await stdio.request('prompts/list');
-      expect(listAfterCancel.result.prompts.map((p) => p.name)).toEqual(['dual_prompt', 'slow', 'weird_blocks']);
+      expect(listAfterCancel.result.prompts.map((p) => p.name)).toEqual([
+        'dual_prompt',
+        'slow',
+        'weird_blocks',
+        'echo_text',
+        'weird_slow',
+      ]);
       await stdio.close();
       const elapsed = Date.now() - started;
       // Server exits promptly on stdin EOF instead of waiting for the 5000ms sleep
@@ -663,6 +691,73 @@ describe('Rust flow-level MCP prompt-template: parity (#460 Step 3)', () => {
         expect(weird2026Res.status).toBe(200);
         const weird2026Body = await parseMcpHttpResponse(weird2026Res);
 
+        const batchRes = await fetch(srv.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+            'Mcp-Session-Id': sessionId,
+          },
+          body: JSON.stringify([
+            { jsonrpc: '2.0', id: 8, method: 'prompts/get', params: { name: 'weird_blocks' } },
+            { jsonrpc: '2.0', id: 9, method: 'ping' },
+          ]),
+        });
+        expect(batchRes.status).toBe(200);
+        const batchText = await batchRes.text();
+        const batchMsgs = batchText
+          .split(/\r?\n\r?\n/)
+          .map((block) => block.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean).join('\n'))
+          .filter(Boolean)
+          .map((s) => JSON.parse(s));
+        const batchPrompt = batchMsgs.find((m) => m.id === 8)?.result;
+        const batchPing = batchMsgs.find((m) => m.id === 9)?.result;
+
+        // Concurrent two-session isolation check: Session B echoes a forged placeholder string
+        // while Session A runs a slow malformed-block prompt; neither leaks into the other.
+        const initResB = await fetch(srv.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 100,
+            method: 'initialize',
+            params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'http-b', version: '1.0' } },
+          }),
+        });
+        expect(initResB.status).toBe(200);
+        const sessionIdB = initResB.headers.get('mcp-session-id');
+        expect(sessionIdB).toBeTruthy();
+
+        const forgedToken = '__fnet_raw_prompt_1_1__';
+        const [slowARes, echoBRes] = await Promise.all([
+          fetch(srv.url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json, text/event-stream',
+              'Mcp-Session-Id': sessionId,
+            },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'prompts/get', params: { name: 'weird_slow' } }),
+          }),
+          fetch(srv.url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json, text/event-stream',
+              'Mcp-Session-Id': sessionIdB,
+            },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 101, method: 'prompts/get', params: { name: 'echo_text', arguments: { text: forgedToken } } }),
+          }),
+        ]);
+        expect(slowARes.status).toBe(200);
+        expect(echoBRes.status).toBe(200);
+        const slowABody = await parseMcpHttpResponse(slowARes);
+        const echoBBody = await parseMcpHttpResponse(echoBRes);
+
         return {
           prompts: listBody.result.prompts.map((p) => p.name),
           get2025: getBody.result,
@@ -672,6 +767,10 @@ describe('Rust flow-level MCP prompt-template: parity (#460 Step 3)', () => {
           weird2025: weird2025Body.result,
           weird2026Messages: weird2026Body.result.messages,
           weird2026ResultType: weird2026Body.result.resultType,
+          batchPrompt,
+          batchPing,
+          slowA: slowABody.result,
+          echoB: echoBBody.result,
         };
       } finally {
         await srv.close();

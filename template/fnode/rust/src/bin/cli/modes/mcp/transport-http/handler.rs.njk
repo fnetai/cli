@@ -207,7 +207,21 @@ async fn handle_mcp_http_request(
 
                 let session_id = req_session_id.as_deref().unwrap();
                 let mut combined_sse: Vec<u8> = Vec::new();
+{%- if rust.mcpHasFlowPrompts %}
+                for (idx, item_bytes) in serialized_items.into_iter().enumerate() {
+                    if items[idx].get("method").and_then(Value::as_str) == Some("prompts/get") {
+                        if let Some(json_line) =
+                            handle_mcp_http_prompt_get_item(&items[idx], false).await
+                        {
+                            combined_sse.extend_from_slice(b"event: message\ndata: ");
+                            combined_sse.extend_from_slice(json_line.as_bytes());
+                            combined_sse.extend_from_slice(b"\n\n");
+                            continue;
+                        }
+                    }
+{%- else %}
                 for item_bytes in serialized_items {
+{%- endif %}
                     let mut item_req = hyper::Request::builder()
                         .method(parts.method.clone())
                         .uri(parts.uri.clone())
@@ -227,12 +241,7 @@ async fn handle_mcp_http_request(
                         continue;
                     }
                     let Ok(collected) = resp.into_body().collect().await;
-{%- if rust.mcpHasFlowPrompts %}
-                    let chunk = mcp_patch_raw_prompt_bytes(collected.to_bytes());
-                    combined_sse.extend_from_slice(&chunk);
-{%- else %}
                     combined_sse.extend_from_slice(&collected.to_bytes());
-{%- endif %}
                 }
                 if combined_sse.is_empty() {
                     return Ok(mcp_box_response(hyper::StatusCode::ACCEPTED, None, ""));
@@ -263,18 +272,67 @@ async fn handle_mcp_http_request(
 
             let is_init = parsed_json.get("method").and_then(Value::as_str) == Some("initialize");
 {%- if rust.mcpHasFlowPrompts %}
-            let is_prompt_get = parsed_json.get("method").and_then(Value::as_str) == Some("prompts/get");
+            if parsed_json.get("method").and_then(Value::as_str) == Some("prompts/get") {
+                let header_ver = parts
+                    .headers
+                    .get("mcp-protocol-version")
+                    .and_then(|v| v.to_str().ok());
+                let header_ver_ok = header_ver.is_none_or(|v| {
+                    rmcp::model::ProtocolVersion::KNOWN_VERSIONS
+                        .iter()
+                        .any(|k| k.as_str() == v)
+                });
+                if header_ver_ok {
+                    if let Some(ref sid) = req_session_id {
+                        let sid_arc: std::sync::Arc<str> = sid.as_str().into();
+                        if state.session_manager.has_session(&sid_arc).await.unwrap_or(false) {
+                            let is_2026 = header_ver.is_some_and(|v| v >= "2026-07-28")
+                                || parsed_json
+                                    .get("params")
+                                    .and_then(|p| p.get("_meta"))
+                                    .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|v| v >= "2026-07-28");
+                            if let Some(body_json) =
+                                handle_mcp_http_prompt_get_item(&parsed_json, is_2026).await
+                            {
+                                let resp = hyper::Response::builder()
+                                    .status(hyper::StatusCode::OK)
+                                    .header(hyper::header::CONTENT_TYPE, "application/json")
+                                    .header("mcp-session-id", sid.as_str())
+                                    .body(
+                                        http_body_util::Full::new(hyper::body::Bytes::from(body_json))
+                                            .boxed(),
+                                    )
+                                    .expect("valid HTTP response");
+                                return Ok(resp);
+                            }
+                        }
+                    } else if let Some(params_val) = parsed_json.get("params") {
+                        let wants_2026 = header_ver.is_some_and(|v| v >= "2026-07-28")
+                            || params_val
+                                .get("_meta")
+                                .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| v >= "2026-07-28");
+                        if wants_2026 && mcp_prompt_http_2026_headers_valid(&parts.headers, params_val) {
+                            if let Some(body_json) =
+                                handle_mcp_http_prompt_get_item(&parsed_json, true).await
+                            {
+                                return Ok(mcp_box_response(
+                                    hyper::StatusCode::OK,
+                                    Some("application/json"),
+                                    body_json,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
 {%- endif %}
             let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
             let resp = state.mcp_service.handle(rebuilt).await;
             let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
-{%- if rust.mcpHasFlowPrompts %}
-            let mapped = if is_prompt_get && mapped.status() == hyper::StatusCode::OK {
-                mcp_patch_raw_prompt_http_response(mapped).await
-            } else {
-                mapped
-            };
-{%- endif %}
             if is_init && req_session_id.is_none() && mapped.status().is_success() && state.verbose {
                 if let Some(new_sid) = mapped
                     .headers()
