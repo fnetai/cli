@@ -1,6 +1,6 @@
 {
   "name": "@fnet/cli",
-  "version": "1.69.0",
+  "version": "1.70.0",
   "files": [
     "bin",
     "dist",
