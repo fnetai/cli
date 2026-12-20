@@ -362,7 +362,7 @@ The action is the key that says what the step is. A step has one action.
 | `switch` | the same, as a list of `condition:` branches with an optional `default` | `switch/` |
 | `for` | runs its steps once for each item of `in`. `as` names the item, which the steps read as `for::<name>`; it is required, and the build stops with `requires 'as'` without it | `for/` |
 | `steps` | a group of steps | `steps/` |
-| `parallel` | runs its branches at the same time | `parallel/` |
+| `parallel` | runs its branches at the same time (`all`, `race`, `any`, `allSettled`); on early error or win, remaining siblings run detached (fire-and-forget — see "`parallel` sibling lifecycle" below) | `parallel/` |
 | `next` | jumps to another step | `next/` |
 | `try`, `except` | runs `except` when a step in `try` fails | `try/` |
 | `raise` | throws an error: a text is its message; an object gives `message` and what the error is called and carries (`name`, `code`, `status`) | `try/`, `try/11.yml` |
@@ -709,6 +709,23 @@ or a regular expression, gives a different value.
 - A step that contains steps runs them, then its own modifiers, then the flow goes on with
   the step after it. This holds for a `steps` group, the branches of `if` and `switch`, a
   `for` body, `try`/`except` and `parallel`.
+
+**`parallel` sibling lifecycle.**
+
+- When a `parallel` step settles early — because a branch fails under `strategy: all` (the
+  default) or `race`, or because a branch wins under `strategy: race` or `any` — the step
+  settles at once with that first error or winner.
+- **Fire-and-forget siblings (contract on both Bun and Rust):** the remaining branches are
+  neither awaited nor cancelled. They keep running detached, may still mutate shared flow
+  variables (`assign`) and run side effects (`call`, `pipeline`, `call: bin:`, `print`), and
+  their own subsequent rejections are swallowed. Do not rely on shared flow variables written
+  by branches that can lose a `race`/`any` or run alongside a failing branch.
+- **Process drain:** in `--cli-mode call`, still-running detached siblings drain before the
+  process exits on both success and error (both Bun and Rust; see
+  `call-a-node-binary-from-a-flow.md`). In default CLI mode, both Bun and Rust drain detached
+  siblings on success, and both exit immediately without draining on error.
+- Opt-in sibling cancellation (`cancel: true`) is tracked separately in `fnetai/cli#439`; the
+  default fire-and-forget behaviour is unchanged.
 
 **`next`.**
 
