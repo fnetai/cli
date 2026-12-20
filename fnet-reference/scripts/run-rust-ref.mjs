@@ -10,7 +10,7 @@
  * - Supplies a default `API_SECRET` when unset for `rust-08` and `rust-11`.
  * - Compiles each flow with `cargo build --message-format=json` and asserts 0 compiler warnings.
  * - Executes each compiled binary and verifies its exact expected JSON output (plus `print_steps`
- *   stderr output on `rust-10`).
+ *   stdout output on `rust-10`).
  * - Always cleans up temporary HOME, shared target dir, and `.workspace` directories in `finally`.
  *
  * Usage:
@@ -254,9 +254,25 @@ if (isMain) {
         capture: true,
       });
 
+      let jsonText = run.stdout;
+      if (tag === 'rust-10') {
+        const stdout = run.stdout || '';
+        if (!stdout.includes('/main/setup') || !stdout.includes('/main/done')) {
+          fail(`${tag}: expected print_steps markers on stdout, got:\n${stdout}`);
+        }
+        if ((run.stderr || '') !== '') {
+          fail(`${tag}: expected empty stderr when print_steps logs to stdout, got:\n${run.stderr}`);
+        }
+        const jsonStart = stdout.indexOf('\n{');
+        if (jsonStart === -1) {
+          fail(`${tag}: expected trailing JSON object after print_steps markers on stdout:\n${stdout}`);
+        }
+        jsonText = stdout.slice(jsonStart + 1);
+      }
+
       let actual;
       try {
-        actual = JSON.parse(run.stdout);
+        actual = JSON.parse(jsonText);
       } catch (err) {
         fail(`${tag}: stdout is not valid JSON:\n${run.stdout}`);
       }
@@ -267,13 +283,6 @@ if (isMain) {
         fail(
           `${tag}: output mismatch.\n  expected: ${JSON.stringify(expected)}\n  actual:   ${JSON.stringify(actual)}`,
         );
-      }
-
-      if (tag === 'rust-10') {
-        const stderr = run.stderr || '';
-        if (!stderr.includes('/main/setup') || !stderr.includes('/main/done')) {
-          fail(`${tag}: expected print_steps markers on stderr, got:\n${stderr}`);
-        }
       }
 
       console.log(`✓ ${tag}: ${JSON.stringify(actual)}`);

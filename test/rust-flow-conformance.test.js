@@ -89,10 +89,15 @@ function buildBunTwin(name, flowsYaml, extraFeatures = '') {
   return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
 }
 
-function runTwin(rt, built, args = []) {
+function runTwin(rt, built, args = [], input = undefined) {
   const cmd = rt === 'rust' ? built.binPath : 'bun';
   const argv = rt === 'rust' ? args : [built.entry, ...args];
-  const p = spawnSync(cmd, argv, { cwd: built.dir, encoding: 'utf8', timeout: 30_000 });
+  const p = spawnSync(cmd, argv, {
+    cwd: built.dir,
+    encoding: 'utf8',
+    timeout: 30_000,
+    ...(input !== undefined ? { input } : {}),
+  });
   let json;
   try {
     json = p.stdout.trim() ? JSON.parse(p.stdout) : undefined;
@@ -904,17 +909,32 @@ fact:
     expect(badJson.status).toBe(1);
     expect(badJson.stderr).toContain('expected a JSON object');
 
-    // print_steps: true logs step indexKeys
-    const psRust = buildRustTwin(
-      'cf-r-psteps',
-      `main:\n  steps:\n    - first:\n        assign:\n          - x: 1\n    - second:\n        return: v::x\n`,
-      '  print_steps: true\n'
-    );
+    // print_steps: true logs step indexKeys to stdout in default mode (matching Bun)
+    // and diverts them to stderr in protocol modes like --cli-mode call (#437)
+    const psFlow = `main:\n  steps:\n    - first:\n        assign:\n          - x: 1\n    - second:\n        return: v::x\n`;
+    const psBun = buildBunTwin('cf-b-psteps', psFlow, '  print_steps: true\n');
+    const psRust = buildRustTwin('cf-r-psteps', psFlow, '  print_steps: true\n');
+    const psBunRes = runTwin('bun', psBun, ['--stdout-format', 'json']);
     const psRes = runTwin('rust', psRust, ['--stdout-format', 'json']);
+    expect(psBunRes.status).toBe(0);
     expect(psRes.status).toBe(0);
-    expect(psRes.json).toBe(1);
-    expect(psRes.stderr).toContain('/main/first');
-    expect(psRes.stderr).toContain('/main/second');
+    expect(psBunRes.stderr).toBe('');
+    expect(psRes.stderr).toBe('');
+    expect(psBunRes.stdout).toContain('/main/first');
+    expect(psBunRes.stdout).toContain('/main/second');
+    expect(psRes.stdout).toBe('/main/first\n/main/second\n1\n');
+    expect(psBunRes.stdout.trimEnd().endsWith('\n1')).toBe(true);
+
+    // In --cli-mode call, stdout stays clean JSON while print_steps diverts to stderr on both runtimes
+    const psBunCall = runTwin('bun', psBun, ['--cli-mode', 'call'], '{}\n');
+    const psRustCall = runTwin('rust', psRust, ['--cli-mode', 'call'], '{}\n');
+    expect(psBunCall.status).toBe(0);
+    expect(psRustCall.status).toBe(0);
+    expect(psBunCall.stdout).toBe('1\n');
+    expect(psRustCall.stdout).toBe('1\n');
+    expect(psBunCall.stderr).toContain('/main/first');
+    expect(psBunCall.stderr).toContain('/main/second');
+    expect(psRustCall.stderr).toBe('/main/first\n/main/second\n');
 
     // Verify all 3 fnet-reference Rust twin tags (`rust-01`, `rust-02`, `rust-03`) build with 0 warnings and run cleanly
     const refWork = makeTempDir('fnet-ref-rust-twins-');

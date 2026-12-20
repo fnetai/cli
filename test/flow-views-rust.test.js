@@ -99,7 +99,7 @@ describe('Rust flow views & Nunjucks flow templates (#356 Step 8)', () => {
     expect(rs).not.toContain('&amp;');
     expect(rs).not.toContain('&quot;');
     expect(rs).toContain('WrapValueFallback');
-    expect(rs).toContain('eprintln!("{}", "/main/s1");');
+    expect(rs).toContain('crate::core::flow_engine::print_step("/main/s1");');
     expect(rs).toContain('sleep_ms_opt(');
     expect(rs).toContain('print_value_opt(');
     expect(rs).toContain('assert_value_opt(');
