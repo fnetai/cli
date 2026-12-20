@@ -9,13 +9,32 @@ if (cliMode === 'pipeline') {
   // Pipeline mode code
   const pipelineMode = args['pipeline-mode'] || args.pipeline_mode || 'lines';
   const pipelineFormat = args['pipeline-format'] || args.pipeline_format || 'json';
+  const protocolStdout = divertStdoutToStderr();
+  let writeChain = Promise.resolve();
+  const writePipelineLine = async (text) => {
+    const next = writeChain.catch(() => {}).then(() => protocolStdout.writeProtocol(`${text}\n`));
+    writeChain = next;
+    try {
+      await next;
+    } catch (err) {
+      if (err?.code === 'EPIPE') {
+        process.exit(0);
+      }
+      throw err;
+    }
+  };
+  const formatPipelineText = async (value) => {
+    if (typeof value === 'string') return value;
+    if (typeof globalThis.Bun?.inspect === 'function') return globalThis.Bun.inspect(value, { depth: 2 });
+    const { format } = await import('node:util');
+    return format(value);
+  };
   
   if (pipelineMode === 'lines') {
     // Line-by-line processing (default)
     const readline = await import('readline');
     const rl = readline.createInterface({
       input: process.stdin,
-      output: process.stdout,
       terminal: false
     });
 
@@ -38,11 +57,11 @@ if (cliMode === 'pipeline') {
         // Process with Core
         const result = await Node(input);
 
-        // Output result
+        // Output result on the saved protocol stdout stream
         if (pipelineFormat === 'json') {
-          console.log(JSON.stringify(result ?? null));
+          await writePipelineLine(JSON.stringify(result ?? null));
         } else {
-          console.log(result ?? null);
+          await writePipelineLine(await formatPipelineText(result ?? null));
         }
       } catch (error) {
         console.error(`Error processing line: ${error.message}`);
@@ -56,8 +75,9 @@ if (cliMode === 'pipeline') {
 
     rl.on('close', async () => {
       while (running.size > 0) await Promise.allSettled([...running]);
-      // Ends when what was printed is written: a slow reader of a pipe gets every line.
-      process.stdout.write('', () => process.exit(0));
+      // Ends when all protocol writes have completed so a slow pipe reader gets every line.
+      await writeChain.catch(() => {});
+      process.exit(0);
     });
 
   } else if (pipelineMode === 'full') {
@@ -91,15 +111,16 @@ if (cliMode === 'pipeline') {
         // Process with Core
         const result = await Node(input);
 
-        // Output result
+        // Output result on the saved protocol stdout stream
         if (pipelineFormat === 'json') {
-          console.log(JSON.stringify(result ?? null, null, 2));
+          await writePipelineLine(JSON.stringify(result ?? null, null, 2));
         } else {
-          console.log(result ?? null);
+          await writePipelineLine(await formatPipelineText(result ?? null));
         }
 
-        // Ends when what was printed is written: a slow reader of a pipe gets the whole output.
-        process.stdout.write('', () => process.exit(0));
+        // Ends when all protocol writes have completed so a slow pipe reader gets the whole output.
+        await writeChain.catch(() => {});
+        process.exit(0);
       } catch (error) {
         console.error(`Error processing input: ${error.message}`);
         process.exit(1);

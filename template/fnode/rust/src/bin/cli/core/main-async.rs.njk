@@ -132,6 +132,13 @@ async fn main() {
 {% endif %}{% endif %}        "call" => run_call_mode().await,
         "pipeline" => match opts.pipeline_mode.as_str() {
             "lines" => {
+                let mut proto_out = match take_call_stdout() {
+                    Ok(out) => out,
+                    Err(e) => {
+                        eprintln!("Error: Failed to initialize pipeline stdout: {e}");
+                        std::process::exit(1);
+                    }
+                };
                 let stdin = io::stdin();
                 let mut reader = stdin.lock();
                 let mut buf = Vec::new();
@@ -169,7 +176,7 @@ async fn main() {
                                 }
                             }
 {% endif %}                            match {{ rust.libIdent }}::call(parsed).await {
-                                Ok(result) => write_pipeline_output(&result, "lines", &opts.pipeline_format),
+                                Ok(result) => write_pipeline_output(&mut proto_out, &result, "lines", &opts.pipeline_format),
                                 Err(e) => {
                                     eprintln!("Error processing line: {e}");
                                 }
@@ -183,6 +190,13 @@ async fn main() {
                 }
             }
             "full" => {
+                let mut proto_out = match take_call_stdout() {
+                    Ok(out) => out,
+                    Err(e) => {
+                        eprintln!("Error: Failed to initialize pipeline stdout: {e}");
+                        std::process::exit(1);
+                    }
+                };
                 let mut buf = Vec::new();
                 if let Err(e) = io::stdin().read_to_end(&mut buf) {
                     eprintln!("Error processing input: {e}");
@@ -207,7 +221,7 @@ async fn main() {
                     }
                 }
 {% endif %}                match {{ rust.libIdent }}::call(parsed).await {
-                    Ok(result) => write_pipeline_output(&result, "full", &opts.pipeline_format),
+                    Ok(result) => write_pipeline_output(&mut proto_out, &result, "full", &opts.pipeline_format),
                     Err(e) => {
                         eprintln!("Error processing input: {e}");
                         std::process::exit(1);

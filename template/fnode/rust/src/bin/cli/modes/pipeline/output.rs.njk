@@ -1,6 +1,16 @@
 {# Pipeline mode output formatter; included by cli.rs.njk #}
 
-fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &str) {
+fn write_pipeline_line(out: &mut CallStdout, s: &str) {
+    if let Err(e) = write_call_line(out, s) {
+        if e.kind() == io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+        eprintln!("Error writing stdout: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn write_pipeline_output(out: &mut CallStdout, value: &Value, pipeline_mode: &str, pipeline_format: &str) {
     if pipeline_format == "json" {
         let serialized = if pipeline_mode == "full" {
             js_json::to_string_pretty(value)
@@ -8,7 +18,7 @@ fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &s
             js_json::to_string(value)
         };
         match serialized {
-            Ok(s) => write_stdout_line(&s),
+            Ok(s) => write_pipeline_line(out, &s),
             Err(e) => {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
@@ -18,9 +28,9 @@ fn write_pipeline_output(value: &Value, pipeline_mode: &str, pipeline_format: &s
     }
 
     match value {
-        Value::String(s) => write_stdout_line(s),
+        Value::String(s) => write_pipeline_line(out, s),
         other => match js_json::to_string_pretty(other) {
-            Ok(s) => write_stdout_line(&s),
+            Ok(s) => write_pipeline_line(out, &s),
             Err(e) => {
                 eprintln!("Error: {e}");
                 std::process::exit(1);

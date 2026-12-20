@@ -31,9 +31,12 @@ $meta:
       is, as the param data.
     - |
       The runs of the lines go side by side, and the program ends when the
-      last of them is done. Up to the Flownet CLI 1.37.0 it ended as soon
-      as the input ended, and a run that was still going then (here every
-      one: the flow waits) printed nothing for a file or a short pipe.
+      last of them is done. Standard output carries only results; flow
+      print: steps, print_steps, Core logs, and child stdout are diverted to
+      standard error so downstream pipes stay clean. Up to the Flownet CLI
+      1.37.0 it ended as soon as the input ended, and a run that was still
+      going then (here every one: the flow waits) printed nothing for a file
+      or a short pipe.
 
 $play:
   entry: program
@@ -45,6 +48,9 @@ $play:
     - lines:
         - { drink: latte, price: 9 }
         - { drink: tea, price: 2.5 }
+    - complains: |-
+        priced latte
+        priced tea
     - exit: 0
     - run: [--cli-mode, pipeline]
       input: |
@@ -58,6 +64,7 @@ $play:
           "drink": "latte"
         }
     - prints: { drink: latte, price: 4.5 }
+    - complains: "priced latte"
 
 main:
   params:
@@ -72,6 +79,7 @@ main:
         assign:
           - prices: { latte: 4.5, tea: 2.5 }
     - done:
+        print: e::`priced ${v.drink}`
         return:
           drink: v::drink
           price: e::v.prices[v.drink] * v.count

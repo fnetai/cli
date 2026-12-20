@@ -76,8 +76,7 @@ of JSON.
   different times, results can come in another order than their lines.
 - `--pipeline-mode full` reads the whole input as one JSON value and runs once.
 - `--pipeline-format text` takes a line as it is, as the param `data`.
-- Leave `print_steps` off in such a project: the steps are printed on the standard output,
-  among the results.
+- Standard output carries only pipeline results. Flow `print:` steps, `print_steps`, Core logs (`console.log`, `process.stdout.write`, Rust `println!`), and inherited child-process stdout are diverted to standard error so downstream pipes (`jq`, etc.) never see log noise.
 
 Up to the Flownet CLI 1.37.0 the program ended as soon as its input ended, and a run that
 was still going then printed nothing: always for a flow that takes time, now and then for one
