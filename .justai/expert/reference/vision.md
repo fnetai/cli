@@ -250,6 +250,7 @@ Four questions, before something is added or changed:
 | Flownet publishing into an Atom CMS | exists: `type: atom`, a deploy target (since 1.37.0; `reference/deploy.md`), and `@fnet/atom-registry`, the client it uses |
 | Flownet reading and writing its projects in an Atom CMS | the CLI is shaped for it (`atom.doc`); not connected |
 | A public library of nodes and flows | planned; it will keep its records in an Atom CMS |
+| The CLI commands in Rust | planned: `frun`, `fbin` and `fservice` first, one at a time; `fnet` and `fnode` much later (`will-the-flownet-cli-be-written-in-rust.md`) |
 
 ## Related
 
