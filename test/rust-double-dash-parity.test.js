@@ -7,6 +7,7 @@ import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
+const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
 const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore', timeout: 10_000 }).status === 0;
 const BUN_INSTALL_CACHE_DIR =
@@ -132,6 +133,43 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
       expect({ leadingArgs, bun: bunRes.stderr, rust: rustRes.stderr }).toEqual({ leadingArgs, bun: '', rust: '' });
       expect(rustRes.stdout.trim()).toBe('{}');
       expect(bunRes.stdout.trim()).toBe('{}');
+    }
+
+    // 4. Wrapper `fnode cli -- --stdout-format json` and `fnet cli -- --stdout-format json` drop the
+    // outer `--` separator in bindSimpleContextCommand so `--stdout-format json` reaches the program
+    // identically on BOTH Bun and Rust (while a second `--` still ends option parsing in the program).
+    for (const [label, dir] of [['bun', bunDir], ['rust', rustDir]]) {
+      const r = spawnSync('bun', [FNODE_CLI, 'cli', '--', '--stdout-format', 'json', '--name', 'Ada'], {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      expect({ kind: 'fnode', label, status: r.status }).toEqual({ kind: 'fnode', label, status: 0 });
+      expect(JSON.parse(r.stdout)).toEqual({ name: 'Ada' });
+    }
+
+    const flowYaml = `main:\n  steps:\n    - hi:\n        return: "Hello World!"\n`;
+    const bunFlowDir = makeTempDir('fnet-445-bun-flow-', {
+      'fnet.yaml': 'name: dd-flow\nfeatures:\n  print_steps: false\n  app: false\n  runtime:\n    type: bun\n',
+      'fnet/flows.yaml': flowYaml,
+    });
+    const rustFlowDir = makeTempDir('fnet-445-rust-flow-', {
+      'fnet.yaml': 'name: dd-flow\nfeatures:\n  print_steps: false\n  app: false\n  runtime:\n    type: rust\n',
+      'fnet/flows.yaml': flowYaml,
+    });
+    expect(spawnSync('bun', [FNET_CLI, 'build'], { cwd: bunFlowDir, env, encoding: 'utf8', timeout: 120_000 }).status).toBe(0);
+    expect(spawnSync('bun', [FNET_CLI, 'build', '--dev'], { cwd: rustFlowDir, env, encoding: 'utf8', timeout: 240_000 }).status).toBe(0);
+
+    for (const [label, dir] of [['bun', bunFlowDir], ['rust', rustFlowDir]]) {
+      const r = spawnSync('bun', [FNET_CLI, 'cli', '--', '--stdout-format', 'json'], {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      expect({ kind: 'fnet', label, status: r.status }).toEqual({ kind: 'fnet', label, status: 0 });
+      expect(r.stdout).toBe('"Hello World!"\n');
     }
   }, 300_000);
 });
