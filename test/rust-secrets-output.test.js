@@ -761,8 +761,9 @@ print("UTF8_ENV_OK")
       env: { HOME: iso, PAYMENT_KEY: 'sk-print-visible-1' },
     });
     expect(rPrint.status).toBe(0);
-    expect(rPrint.stdout).toContain('core-printed:sk-print-visible-1');
-    expect(rPrint.stdout).toContain('"echo":"sk-print-visible-1"');
+    const [printedLine, ...jsonLines] = rPrint.stdout.split('\n');
+    expect(printedLine).toBe('core-printed:sk-print-visible-1');
+    expect(JSON.parse(jsonLines.join('\n'))).toMatchObject({ echo: 'sk-print-visible-1' });
 
     // Panic in default mode is redacted on stderr via panic hook AND preserves RUST_BACKTRACE
     const rPanic = runBin(syncBin, ['--mode', 'panic_secret'], {

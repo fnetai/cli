@@ -325,7 +325,7 @@ commands:
     usage: frun rust-secrets
     steps:
       - fnode build --ftag rust-secrets --dev
-      - sh -c 'API_KEY=frun-secret-4242 fnode cli --name Ada --stdout-format json | grep -q "\"tail\":\"4242\""'
+      - sh -c 'API_KEY=frun-secret-4242 fnode cli --name Ada --stdout-format json | grep -q "\"tail\": \"4242\""'
 
   rust-output:
     description: "Rust node carrying output: JSON Schema metadata in lib.rs"
