@@ -86,11 +86,12 @@ jobs:
     if: needs.plan.outputs.run_fast == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
-    env:
-      # Bun 1.5.0 warns on stderr when its default user-profile cache lives on a slow Windows
-      # filesystem, tripping tests that assert empty stderr. Point it at runner.temp instead.
-      BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
     steps:
+      # Bun 1.5.0 warns on stderr when its default user-profile cache lives on a slow Windows
+      # filesystem, tripping tests that assert empty stderr. Point it at RUNNER_TEMP instead.
+      - name: Use local Bun cache on Windows
+        shell: bash
+        run: printf 'BUN_INSTALL_CACHE_DIR=%s/bun-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
