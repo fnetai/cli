@@ -10,6 +10,10 @@ pub struct FlowContext {
 {%- if rust.flowNeedsProcess %}
     pub cancel: CancelToken,
 {%- endif %}
+{%- if rust.flowNeedsSignals %}
+    pub signals: Arc<SignalHub>,
+    pub flow_id: Option<u64>,
+{%- endif %}
 }
 
 impl Default for FlowContext {
@@ -21,6 +25,10 @@ impl Default for FlowContext {
 {%- endif %}
 {%- if rust.flowNeedsProcess %}
             cancel: CancelToken::new(),
+{%- endif %}
+{%- if rust.flowNeedsSignals %}
+            signals: Arc::new(SignalHub::new()),
+            flow_id: None,
 {%- endif %}
         }
     }
@@ -41,6 +49,10 @@ impl FlowContext {
             secrets: None,
 {%- endif %}
             cancel,
+{%- if rust.flowNeedsSignals %}
+            signals: Arc::new(SignalHub::new()),
+            flow_id: None,
+{%- endif %}
         }
     }
 {%- endif %}
@@ -59,8 +71,41 @@ impl FlowContext {
 {%- if rust.flowNeedsProcess %}
             cancel: self.cancel.clone(),
 {%- endif %}
+{%- if rust.flowNeedsSignals %}
+            signals: self.signals.clone(),
+            flow_id: self.flow_id,
+{%- endif %}
         })
     }
+{%- if rust.flowNeedsSignals %}
+
+    pub fn enter_flow_instance(&self) -> (Self, FlowInstanceGuard) {
+        let guard = self.signals.enter_flow(self.flow_id);
+        let next = Self {
+            depth: self.depth,
+{%- if rust.secretsEnabled %}
+            secrets: self.secrets.clone(),
+{%- endif %}
+{%- if rust.flowNeedsProcess %}
+            cancel: self.cancel.clone(),
+{%- endif %}
+            signals: self.signals.clone(),
+            flow_id: Some(guard.id()),
+        };
+        (next, guard)
+    }
+
+    pub fn register_wait(&self, step_key: &'static str, name: &'static str) -> WaitGuard {
+        self.signals
+            .register_wait(self.flow_id.unwrap_or(0), step_key, name)
+    }
+
+    pub fn emit_signal(&self, step_key: &'static str, name: &'static str) {
+        if let Some(fid) = self.flow_id {
+            self.signals.emit_signal(fid, step_key, name);
+        }
+    }
+{%- endif %}
 {%- if rust.secretsEnabled %}
 
     pub fn with_secrets(ctx: &crate::Context) -> Self {
@@ -69,6 +114,10 @@ impl FlowContext {
             secrets: Some(Arc::new(ctx.clone())),
 {%- if rust.flowNeedsProcess %}
             cancel: CancelToken::new(),
+{%- endif %}
+{%- if rust.flowNeedsSignals %}
+            signals: Arc::new(SignalHub::new()),
+            flow_id: None,
 {%- endif %}
         }
     }
@@ -79,6 +128,10 @@ impl FlowContext {
             depth: 0,
             secrets: Some(Arc::new(ctx.clone())),
             cancel,
+{%- if rust.flowNeedsSignals %}
+            signals: Arc::new(SignalHub::new()),
+            flow_id: None,
+{%- endif %}
         }
     }
 {%- endif %}

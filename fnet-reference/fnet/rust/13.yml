@@ -1,0 +1,43 @@
+# Rust wait: / signal: synchronization (#460 Step 4):
+# deterministic zero-sleep parallel sync, named signals, broadcast release,
+# and caller/callee line propagation with zero JS e:: expressions.
+main:
+  steps:
+    - init:
+        assign:
+          - stage: start
+    - sync_named:
+        parallel:
+          - waiter_a:
+              steps:
+                - hold_a:
+                    wait: ready
+                - rec_a:
+                    assign:
+                      - saw_a: v::stage
+          - waiter_b:
+              steps:
+                - hold_b:
+                    wait: ready
+                - rec_b:
+                    assign:
+                      - saw_b: v::stage
+          - producer:
+              steps:
+                - produce:
+                    call: sub_producer
+                    result: sub
+    - done:
+        return:
+          saw_a: v::saw_a
+          saw_b: v::saw_b
+          from_sub: v::sub.value
+
+sub_producer:
+  steps:
+    - fire:
+        assign:
+          - local: ok
+        signal: ready
+    - finish:
+        return: produced

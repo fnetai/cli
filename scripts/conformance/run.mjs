@@ -189,12 +189,24 @@ function prepareProjectDir({ caseEntry, runtime, destDir }) {
   return { kind, projectName: parsedManifest.name };
 }
 
-function runCommandAsync(cmd, args, { cwd, env, stdinBuf = null, chunkSize = 0, timeoutMs = 30_000 }) {
+function runCommandAsync(cmd, args, { cwd, env, stdinBuf = null, chunkSize = 0, timeoutMs = 30_000, expectTimeout = false }) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let settled = false;
     const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
       try { child.kill('SIGKILL'); } catch {}
-      reject(new Error(`Timed out after ${timeoutMs}ms running ${cmd} ${args.join(' ')}`));
+      if (expectTimeout) {
+        resolve({
+          exitCode: 124,
+          signal: null,
+          stdout: Buffer.from('TIMEOUT\n', 'utf8'),
+          stderr: Buffer.alloc(0),
+        });
+      } else {
+        reject(new Error(`Timed out after ${timeoutMs}ms running ${cmd} ${args.join(' ')}`));
+      }
     }, timeoutMs);
 
     const outChunks = [];
@@ -204,10 +216,14 @@ function runCommandAsync(cmd, args, { cwd, env, stdinBuf = null, chunkSize = 0, 
     child.stdout.on('data', (c) => outChunks.push(c));
     child.stderr.on('data', (c) => errChunks.push(c));
     child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       reject(err);
     });
     child.on('close', (code, signal) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       resolve({
         exitCode: code ?? (signal ? 128 : 1),
@@ -700,6 +716,7 @@ async function main() {
             stdinBuf,
             chunkSize: Number(runSpec.chunk_size || 0),
             timeoutMs: Number(runSpec.timeout_ms || 30_000),
+            expectTimeout: Boolean(runSpec.expect_timeout),
           });
         }
 

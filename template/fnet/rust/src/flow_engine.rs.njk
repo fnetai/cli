@@ -16,6 +16,10 @@ static NULL_VALUE: Value = Value::Null;
 {%- if rust.flowNeedsProcess %}
 {%- include "./flow_engine/cancel-token.rs.njk" %}
 {%- endif %}
+{%- if rust.flowNeedsSignals %}
+{%- include "./flow_engine/signals.rs.njk" %}
+{%- include "./flow_engine/signals-parallel.rs.njk" %}
+{%- endif %}
 {%- include "./flow_engine/context.rs.njk" %}
 {%- include "./flow_engine/state.rs.njk" %}
 {%- include "./flow_engine/path.rs.njk" %}

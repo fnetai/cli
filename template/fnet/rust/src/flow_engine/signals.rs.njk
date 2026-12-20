@@ -1,0 +1,249 @@
+{# Cooperative wait:/signal: line-of-flows signal hub (BPMN broadcast semantics); included by flow_engine.rs.njk when rust.flowNeedsSignals #}
+
+struct WaitSlot {
+    signalled: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+struct WaitEntry {
+    id: u64,
+    step_key: &'static str,
+    name: &'static str,
+    slot: Arc<WaitSlot>,
+}
+
+struct FlowSignalNode {
+    parent: Option<u64>,
+    children: Vec<u64>,
+    waits: Vec<WaitEntry>,
+    exited: bool,
+}
+
+struct SignalHubInner {
+    next_flow_id: u64,
+    next_wait_id: u64,
+    nodes: std::collections::HashMap<u64, FlowSignalNode>,
+}
+
+/// Shared signal coordination hub for one top-level flow invocation.
+/// Tracks the live caller/callee tree (`#lineOf` + `#calledOf`) and registered waits.
+pub struct SignalHub {
+    inner: Mutex<SignalHubInner>,
+}
+
+impl SignalHub {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(SignalHubInner {
+                next_flow_id: 1,
+                next_wait_id: 1,
+                nodes: std::collections::HashMap::new(),
+            }),
+        }
+    }
+
+    pub fn enter_flow(self: &Arc<Self>, parent: Option<u64>) -> FlowInstanceGuard {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let id = guard.next_flow_id;
+        guard.next_flow_id += 1;
+        guard.nodes.insert(
+            id,
+            FlowSignalNode {
+                parent,
+                children: Vec::new(),
+                waits: Vec::new(),
+                exited: false,
+            },
+        );
+        if let Some(pid) = parent {
+            if let Some(pnode) = guard.nodes.get_mut(&pid) {
+                if !pnode.exited {
+                    pnode.children.push(id);
+                }
+            }
+        }
+        FlowInstanceGuard {
+            hub: Arc::clone(self),
+            flow_id: id,
+        }
+    }
+
+    fn prune_if_empty(inner: &mut SignalHubInner, mut flow_id: u64) {
+        loop {
+            let can_remove = inner.nodes.get(&flow_id).is_some_and(|n| {
+                n.exited && n.waits.is_empty() && n.children.is_empty()
+            });
+            if !can_remove {
+                break;
+            }
+            let parent = inner.nodes.remove(&flow_id).and_then(|n| n.parent);
+            let Some(pid) = parent else {
+                break;
+            };
+            if let Some(pnode) = inner.nodes.get_mut(&pid) {
+                pnode.children.retain(|&cid| cid != flow_id);
+            }
+            flow_id = pid;
+        }
+    }
+
+    fn exit_flow(&self, flow_id: u64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let parent = if let Some(node) = guard.nodes.get_mut(&flow_id) {
+            node.exited = true;
+            node.parent
+        } else {
+            return;
+        };
+        if let Some(pid) = parent {
+            if let Some(pnode) = guard.nodes.get_mut(&pid) {
+                pnode.children.retain(|&cid| cid != flow_id);
+            }
+        }
+        Self::prune_if_empty(&mut guard, flow_id);
+    }
+
+    pub fn register_wait(
+        self: &Arc<Self>,
+        flow_id: u64,
+        step_key: &'static str,
+        name: &'static str,
+    ) -> WaitGuard {
+        let slot = Arc::new(WaitSlot {
+            signalled: std::sync::atomic::AtomicBool::new(false),
+            notify: tokio::sync::Notify::new(),
+        });
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let wait_id = guard.next_wait_id;
+        guard.next_wait_id += 1;
+        if let Some(node) = guard.nodes.get_mut(&flow_id) {
+            node.waits.push(WaitEntry {
+                id: wait_id,
+                step_key,
+                name,
+                slot: Arc::clone(&slot),
+            });
+        }
+        WaitGuard {
+            hub: Arc::clone(self),
+            flow_id,
+            wait_id,
+            slot,
+        }
+    }
+
+    fn unregister_wait(&self, flow_id: u64, wait_id: u64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(node) = guard.nodes.get_mut(&flow_id) {
+            node.waits.retain(|w| w.id != wait_id);
+        }
+        Self::prune_if_empty(&mut guard, flow_id);
+    }
+
+    pub fn emit_signal(&self, emitter_flow_id: u64, emitter_step_key: &'static str, name: &'static str) {
+        let to_wake: Vec<Arc<WaitSlot>> = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut reachable: Vec<u64> = Vec::new();
+            let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+
+            // #lineOf(this): emitter and its ancestor caller chain
+            let mut cur = Some(emitter_flow_id);
+            while let Some(fid) = cur {
+                if !seen.insert(fid) {
+                    break;
+                }
+                reachable.push(fid);
+                cur = guard.nodes.get(&fid).and_then(|n| n.parent);
+            }
+
+            // #calledOf(this): currently running descendants called by emitter
+            let mut queue: std::collections::VecDeque<u64> = std::collections::VecDeque::new();
+            if let Some(node) = guard.nodes.get(&emitter_flow_id) {
+                for &cid in &node.children {
+                    if seen.insert(cid) {
+                        queue.push_back(cid);
+                    }
+                }
+            }
+            while let Some(fid) = queue.pop_front() {
+                reachable.push(fid);
+                if let Some(node) = guard.nodes.get(&fid) {
+                    for &cid in &node.children {
+                        if seen.insert(cid) {
+                            queue.push_back(cid);
+                        }
+                    }
+                }
+            }
+
+            // Remove all matched waiters BEFORE waking so newly registered waits wait for the next signal
+            let mut woke: Vec<Arc<WaitSlot>> = Vec::new();
+            for &fid in &reachable {
+                if let Some(node) = guard.nodes.get_mut(&fid) {
+                    let mut i = 0;
+                    while i < node.waits.len() {
+                        let is_self = fid == emitter_flow_id && node.waits[i].step_key == emitter_step_key;
+                        if !is_self && node.waits[i].name == name {
+                            let entry = node.waits.remove(i);
+                            woke.push(entry.slot);
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                Self::prune_if_empty(&mut guard, fid);
+            }
+            woke
+        };
+
+        for slot in to_wake {
+            slot.signalled.store(true, std::sync::atomic::Ordering::Release);
+            slot.notify.notify_one();
+        }
+    }
+}
+
+/// RAII guard unregistering a flow instance from its parent's running children on exit/error/panic.
+pub struct FlowInstanceGuard {
+    hub: Arc<SignalHub>,
+    flow_id: u64,
+}
+
+impl FlowInstanceGuard {
+    pub fn id(&self) -> u64 {
+        self.flow_id
+    }
+}
+
+impl Drop for FlowInstanceGuard {
+    fn drop(&mut self) {
+        self.hub.exit_flow(self.flow_id);
+    }
+}
+
+/// RAII guard unregistering a step's wait if the step exits early (error, panic, jump, dead end).
+pub struct WaitGuard {
+    hub: Arc<SignalHub>,
+    flow_id: u64,
+    wait_id: u64,
+    slot: Arc<WaitSlot>,
+}
+
+impl WaitGuard {
+    pub async fn wait(self) {
+        loop {
+            if self.slot.signalled.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            self.slot.notify.notified().await;
+        }
+    }
+}
+
+impl Drop for WaitGuard {
+    fn drop(&mut self) {
+        if !self.slot.signalled.load(std::sync::atomic::Ordering::Acquire) {
+            self.hub.unregister_wait(self.flow_id, self.wait_id);
+        }
+    }
+}

@@ -2,6 +2,34 @@
 {%- import "../macros/step.rs.njk" as stepMacros %}
 {%- if step.parallelBlock.count == 0 %}
     let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(Vec::new()));
+{%- elif flow.flowNeedsSignals %}
+    let mut __branches: Vec<std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<serde_json::Value>, FlowStepError>> + Send>>> = Vec::with_capacity({{ step.parallelBlock.count }});
+{%- for br in step.parallelBlock.branches %}
+    {
+        let mut __bflow = flow.clone();
+        let __bctx = ctx.clone();
+        let __bin = input.clone();
+        let __bargs = args.clone();
+        __branches.push(Box::pin(async move {
+            match crate::core::flow_engine::CatchUnwindFuture(dispatch({{ br.keyLit }}, &mut __bflow, &__bctx, __bin, __bargs)).await {
+                Ok(__res) => __res.map(crate::core::flow_engine::branch_outcome_to_value),
+                Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),
+            }
+        }));
+    }
+{%- endfor %}
+    let __step_result: Option<serde_json::Value> = crate::core::flow_engine::drive_parallel_branches(
+        __branches,
+{%- if step.parallelBlock.strategy == 'race' %}
+        crate::core::flow_engine::ParallelStrategy::Race,
+{%- elif step.parallelBlock.strategy == 'any' %}
+        crate::core::flow_engine::ParallelStrategy::Any,
+{%- elif step.parallelBlock.strategy == 'allsettled' %}
+        crate::core::flow_engine::ParallelStrategy::AllSettled,
+{%- else %}
+        crate::core::flow_engine::ParallelStrategy::All,
+{%- endif %}
+    ).await?;
 {%- else %}
     let (__tx, mut __rx) = tokio::sync::mpsc::unbounded_channel::<(usize, Result<Option<serde_json::Value>, FlowStepError>)>();
     let mut __monitors: Vec<tokio::task::JoinHandle<()>> = Vec::with_capacity({{ step.parallelBlock.count }});

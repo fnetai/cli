@@ -2,6 +2,7 @@
 {%- import "../macros/step.rs.njk" as stepMacros %}
     let error = flow.current_error();
 {{- stepMacros.modifiers_before(step) }}
+{{- stepMacros.wait_register(step) }}
 {%- if step.block == 'simple' %}
 {%- include "./simple.rs.njk" %}
 {%- elif step.block == 'raise' %}

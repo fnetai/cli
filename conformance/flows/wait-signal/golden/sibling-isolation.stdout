@@ -1,0 +1,10 @@
+{
+  "a": {
+    "label": "A",
+    "observed": "after_own_signal"
+  },
+  "b": {
+    "label": "B",
+    "observed": "after_own_signal"
+  }
+}

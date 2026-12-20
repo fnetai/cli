@@ -65,6 +65,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-ir-compare-'));
 const diffs = [];
 const exitMismatches = [];
 const bothFailed = [];
+const newlyBuildable = [];
 
 try {
   // 1. All fnet-reference rust-* tags
@@ -79,7 +80,11 @@ try {
     const ra = spawnSync(process.execPath, [path.join(baseRoot, 'src/fnet-cli/index.js'), 'build', '--ftag', tag, '--mode', 'file'], { cwd: workA, encoding: 'utf8' });
     const rb = spawnSync(process.execPath, [path.join(prRoot, 'src/fnet-cli/index.js'), 'build', '--ftag', tag, '--mode', 'file'], { cwd: workB, encoding: 'utf8' });
     if (ra.status !== rb.status) {
-      exitMismatches.push(`${tag}(${ra.status}/${rb.status})`);
+      if (ra.status !== 0 && rb.status === 0) {
+        newlyBuildable.push(`${tag}(${ra.status}/${rb.status})`);
+      } else {
+        exitMismatches.push(`${tag}(${ra.status}/${rb.status})`);
+      }
       continue;
     }
     if (ra.status !== 0) {
@@ -109,7 +114,11 @@ try {
     const ra = spawnSync(process.execPath, [path.join(baseRoot, 'src/fnet-cli/index.js'), 'build', '--mode', 'file'], { cwd: dirA, encoding: 'utf8' });
     const rb = spawnSync(process.execPath, [path.join(prRoot, 'src/fnet-cli/index.js'), 'build', '--mode', 'file'], { cwd: dirB, encoding: 'utf8' });
     if (ra.status !== rb.status) {
-      exitMismatches.push(`${label}(${ra.status}/${rb.status})`);
+      if (ra.status !== 0 && rb.status === 0) {
+        newlyBuildable.push(`${label}(${ra.status}/${rb.status})`);
+      } else {
+        exitMismatches.push(`${label}(${ra.status}/${rb.status})`);
+      }
       continue;
     }
     if (ra.status !== 0) {
@@ -136,6 +145,9 @@ if (diffs.length > 0) {
   console.log('```');
 } else {
   console.log('No generated src/flows/*.rs file differs.');
+}
+if (newlyBuildable.length > 0) {
+  console.log(`\nNewly buildable on this PR (base/pr): ${newlyBuildable.join(' ')}`);
 }
 if (bothFailed.length > 0) {
   console.log(`\nBuild failed on both sides (base/pr): ${bothFailed.join(' ')}`);

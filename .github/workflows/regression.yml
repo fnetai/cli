@@ -101,7 +101,7 @@ jobs:
       - name: Run call-bin, pipeline, Rust http, and Rust MCP resource/watch tests on Windows
         env:
           FNET_TEST_CARGO_TARGET_DIR: ${{ runner.temp }}/fnet-win-cargo-target
-        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js test/rust-flow-http.test.js test/rust-flow-mcp-resources.test.js test/rust-flow-mcp-prompts.test.js test/bun-no-install-guard.test.js
+        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js test/rust-flow-http.test.js test/rust-flow-mcp-resources.test.js test/rust-flow-mcp-prompts.test.js test/rust-flow-wait-signal.test.js test/bun-no-install-guard.test.js
 
   matrix-doc:
     name: matrix doc check
@@ -349,7 +349,7 @@ jobs:
       - name: "frun call-13 (cross-runtime call: bin: showcase)"
         working-directory: fnet-reference
         run: frun call-13
-      - name: "frun rust-all (native Rust flow reference examples rust-01..12)"
+      - name: "frun rust-all (native Rust flow reference examples rust-01..13)"
         working-directory: fnet-reference
         run: frun rust-all
 

@@ -42,6 +42,9 @@
 {%- if step.switchBlock.hasEndMods %}
     match __ended {
         Some(Some(StepOutcome::Block { target, ends, input: __next_in })) => {
+{%- if step.wait and step.wait.atEnd %}
+            __wait.wait().await;
+{%- endif %}
 {%- if step.switchBlock.endOutputExpr %}
             let __out_in = {{ step.switchBlock.endOutputExpr }};
             return Ok(StepOutcome::Block { target, ends, input: __out_in });
