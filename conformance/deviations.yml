@@ -37,21 +37,21 @@ deviations:
   - target: secrets/lookup-and-redaction/undeclared-secret-error
     runtime: rust
     stream: stderr
-    ref: "fnetai/cli#423 (P3: Default CLI uncaught error prefix wording)"
-    reason: "Rust default CLI prefixes uncaught errors with 'Error: '; the undeclared-secret message body is byte-identical"
+    ref: "fnetai/cli#455"
+    reason: "Rust default CLI currently prefixes uncaught Core errors with 'Error: ' while Bun prints the bare message; tracked for fix in #455"
     regex: "^Error: The secret payment_kye is not declared in secrets: of the project file \\(declared: payment_key, mail_password\\)\\.\n$"
 
   - target: secrets/lookup-and-redaction/redacts-overlapping-secrets-in-error
     runtime: rust
     stream: stderr
-    ref: "fnetai/cli#423 (P3: Default CLI uncaught error prefix wording)"
-    reason: "Rust default CLI prefixes uncaught errors with 'Error: '; longest-first secret redaction body is byte-identical"
+    ref: "fnetai/cli#455"
+    reason: "Rust default CLI currently prefixes uncaught Core errors with 'Error: ' while Bun prints the bare message; longest-first redaction body matches and prefix fix is tracked in #455"
     regex: "^Error: failed with \\[secret payment_key\\] and \\[secret mail_password\\]\n$"
 
   - target: streams/print-routing/mcp-stdio-diverted
     runtime: rust
     stream: stdout
-    ref: "fnetai/cli#423 (P3: MCP SDK top-level JSON-RPC key order)"
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK top-level JSON-RPC key order)"
     reason: "Identical 257-byte JSON-RPC responses and identical diverted stderr; @modelcontextprotocol/sdk serializes result before jsonrpc/id while Rust serializes jsonrpc/id/result"
     golden_override: streams/print-routing/golden/mcp-stdio-diverted.rust.stdout
 
