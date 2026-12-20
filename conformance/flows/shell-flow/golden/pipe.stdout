@@ -1,0 +1,4 @@
+{
+  "in_dollar": "hello-pipe",
+  "echoed": "got:hello-pipe"
+}

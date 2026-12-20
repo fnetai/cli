@@ -1,0 +1,79 @@
+{# Concurrent shell execution helpers: parallel: (JoinSet) and nested fork: (detached tasks). #}
+
+fn is_fatal_shell_err(err: &ShellRunErr) -> bool {
+    err.is_cancelled() || err.err.name.as_deref() == Some("InputError")
+}
+
+async fn handle_shell_parallel(
+    state: Arc<ShellSharedState>,
+    parallel_cmds: Vec<Value>,
+    scope: ShellExecScope,
+) -> Result<(), ShellRunErr> {
+    let mut set: tokio::task::JoinSet<Result<(), ShellRunErr>> = tokio::task::JoinSet::new();
+    for cmd in parallel_cmds {
+        let st = Arc::clone(&state);
+        let mut child_scope = scope.clone();
+        child_scope.capture_name = None;
+        child_scope.mirror_capture_to_runtime = false;
+        set.spawn(async move { process_shell_commands(st, vec![cmd], child_scope).await });
+    }
+    let stop_fast = scope.on_error == "stop";
+    let mut first_err: Option<ShellRunErr> = None;
+    let mut fatal_err: Option<ShellRunErr> = None;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                if is_fatal_shell_err(&e) {
+                    fatal_err = Some(e);
+                    break;
+                }
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                if stop_fast {
+                    break;
+                }
+            }
+            Err(je) => {
+                if first_err.is_none() {
+                    first_err = Some(ShellRunErr::from(
+                        crate::core::flow_engine::FlowStepError::new(format!(
+                            "Parallel shell task panicked: {je}"
+                        ))
+                        .with_name("Panic"),
+                    ));
+                }
+                if stop_fast {
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(err) = fatal_err {
+        return Err(err);
+    }
+    if stop_fast {
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+fn handle_shell_fork(
+    state: Arc<ShellSharedState>,
+    fork_cmds: Vec<Value>,
+    scope: ShellExecScope,
+) {
+    for cmd in fork_cmds {
+        let st = Arc::clone(&state);
+        let mut child_scope = scope.clone();
+        child_scope.capture_name = None;
+        child_scope.mirror_capture_to_runtime = false;
+        let handle = tokio::spawn(async move {
+            let _ = process_shell_commands(st, vec![cmd], child_scope).await;
+        });
+        crate::core::flow_engine::register_detached(handle);
+    }
+}

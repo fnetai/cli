@@ -1,0 +1,29 @@
+description: "shell: and npm:@fnet/shell-flow core orchestration, {{...}} templates, steps, parallel, fork, when, each, pipe, retry, timeout, sleep, echo (#460 Step 5a)"
+kind: fnet
+runs:
+  - id: templates-basic
+    argv: ["--stdout-format", "json", "--m_templates_basic", "true"]
+  - id: templates-strict
+    argv: ["--stdout-format", "json", "--m_templates_strict", "true"]
+  - id: steps-capture
+    argv: ["--stdout-format", "json", "--m_steps_capture", "true"]
+  - id: steps-script
+    argv: ["--stdout-format", "json", "--m_steps_script", "true"]
+  - id: parallel
+    argv: ["--stdout-format", "json", "--m_parallel", "true"]
+  - id: fork
+    argv: ["--stdout-format", "json", "--m_fork", "true"]
+  - id: when
+    argv: ["--stdout-format", "json", "--m_when", "true"]
+  - id: each
+    argv: ["--stdout-format", "json", "--m_each", "true"]
+  - id: pipe
+    argv: ["--stdout-format", "json", "--m_pipe", "true"]
+  - id: retry
+    argv: ["--stdout-format", "json", "--m_retry", "true"]
+  - id: timeout
+    argv: ["--stdout-format", "json", "--m_timeout", "true"]
+  - id: sleep-echo
+    argv: ["--stdout-format", "json", "--m_sleep_echo", "true"]
+  - id: npm-alias
+    argv: ["--stdout-format", "json", "--m_npm_alias", "true"]

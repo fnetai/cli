@@ -1,0 +1,4 @@
+name: shell-flow-conformance
+features:
+  runtime:
+    type: bun

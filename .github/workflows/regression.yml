@@ -101,7 +101,7 @@ jobs:
       - name: Run call-bin, pipeline, Rust http, and Rust MCP resource/watch tests on Windows
         env:
           FNET_TEST_CARGO_TARGET_DIR: ${{ runner.temp }}/fnet-win-cargo-target
-        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js test/rust-flow-http.test.js test/rust-flow-mcp-resources.test.js test/rust-flow-mcp-prompts.test.js test/rust-flow-wait-signal.test.js test/bun-no-install-guard.test.js
+        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js test/rust-flow-http.test.js test/rust-flow-mcp-resources.test.js test/rust-flow-mcp-prompts.test.js test/rust-flow-wait-signal.test.js test/rust-flow-shell-orchestration.test.js test/bun-no-install-guard.test.js
 
   matrix-doc:
     name: matrix doc check

@@ -1,0 +1,186 @@
+{# Script-mode execution (`useScript: true`) with RAII temp-file cleanup matching @fnet/shell-flow. #}
+
+static SHELL_SCRIPT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempScriptGuard(PathBuf);
+
+impl Drop for TempScriptGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn execute_steps_with_script(
+    state: &ShellSharedState,
+    steps: &[Value],
+    env: &HashMap<String, String>,
+    wdir: Option<&Path>,
+    capture_name: Option<&str>,
+    mirror_to_runtime: bool,
+) -> Result<(), ShellRunErr> {
+    let is_win = cfg!(windows);
+    let mut script_content = String::new();
+    if !is_win {
+        script_content.push_str("#!/bin/sh\n\n");
+    }
+
+    for step in steps {
+        if let Some(s) = step.as_str() {
+            if is_win {
+                script_content.push_str(s);
+                script_content.push_str(" && ");
+            } else {
+                script_content.push_str(s);
+                script_content.push('\n');
+            }
+        } else if let Some(obj) = step.as_object() {
+            if let Some(par_val) = obj.get("parallel") {
+                let Some(arr) = par_val.as_array() else {
+                    return Err(ShellRunErr::from(
+                        crate::core::flow_engine::FlowStepError::new("Invalid command structure in steps."),
+                    ));
+                };
+                let mut parts = Vec::with_capacity(arr.len());
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        parts.push(format!("{s} &"));
+                    } else {
+                        return Err(ShellRunErr::from(
+                            crate::core::flow_engine::FlowStepError::new(
+                                "Nested groups are not supported inside parallel in script mode.",
+                            ),
+                        ));
+                    }
+                }
+                script_content.push_str(&parts.join(" "));
+                if !is_win {
+                    script_content.push_str("\nwait\n");
+                }
+            } else if let Some(fork_val) = obj.get("fork") {
+                let Some(arr) = fork_val.as_array() else {
+                    return Err(ShellRunErr::from(
+                        crate::core::flow_engine::FlowStepError::new("Invalid command structure in steps."),
+                    ));
+                };
+                let mut parts = Vec::with_capacity(arr.len());
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        parts.push(format!("{s} &"));
+                    } else {
+                        return Err(ShellRunErr::from(
+                            crate::core::flow_engine::FlowStepError::new(
+                                "Nested groups are not supported inside fork in script mode.",
+                            ),
+                        ));
+                    }
+                }
+                script_content.push_str(&parts.join(" "));
+                if !is_win {
+                    script_content.push('\n');
+                }
+            } else if obj.contains_key("steps") {
+                return Err(ShellRunErr::from(
+                    crate::core::flow_engine::FlowStepError::new(
+                        "Nested steps are not supported in script mode. Use useScript: false for nested steps.",
+                    ),
+                ));
+            } else {
+                return Err(ShellRunErr::from(
+                    crate::core::flow_engine::FlowStepError::new("Invalid command structure in steps."),
+                ));
+            }
+        } else {
+            return Err(ShellRunErr::from(
+                crate::core::flow_engine::FlowStepError::new("Invalid command structure in steps."),
+            ));
+        }
+    }
+
+    if is_win {
+        let trimmed = script_content.trim_end();
+        script_content = trimmed
+            .strip_suffix("&&")
+            .unwrap_or(trimmed)
+            .to_string();
+    }
+
+    let seq = SHELL_SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let ext = if is_win { "bat" } else { "sh" };
+    let script_path = std::env::temp_dir().join(format!(
+        "fnet-shell-{}-{}-{}.{}",
+        std::process::id(),
+        seq,
+        nanos,
+        ext
+    ));
+    let script_path_str = script_path.to_string_lossy().to_string();
+
+    std::fs::write(&script_path, &script_content).map_err(|e| {
+        ShellRunErr::from_flow(
+            crate::core::flow_engine::FlowStepError::new(format!(
+                "Failed to write temporary shell script: {e}"
+            ))
+            .with_name("ShellError"),
+            Some(script_path_str.clone()),
+        )
+    })?;
+    let _guard = TempScriptGuard(script_path.clone());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755));
+    }
+
+    #[cfg(windows)]
+    let cmd = {
+        let cmd_exe = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
+        let mut c = Command::new(cmd_exe);
+        c.args(["/d", "/s", "/c"]);
+        c.raw_arg(format!("\"{script_path_str}\""));
+        c
+    };
+    #[cfg(not(windows))]
+    let cmd = {
+        let mut c = Command::new("sh");
+        c.arg(&script_path);
+        c
+    };
+
+    let (code, stdout, stderr) = run_prepared_shell_command(
+        cmd,
+        env,
+        wdir,
+        capture_name.is_some(),
+        None,
+        &state.cancel,
+    )
+    .await
+    .map_err(|e| ShellRunErr::from_flow(e, Some(script_path_str.clone())))?;
+
+    if let Some(c_name) = capture_name {
+        let mut cap = Map::new();
+        cap.insert("stdout".to_string(), Value::String(stdout));
+        cap.insert("stderr".to_string(), Value::String(stderr));
+        cap.insert("code".to_string(), serde_json::json!(code));
+        if mirror_to_runtime {
+            state.insert_capture_and_runtime(c_name.to_string(), Value::Object(cap));
+        } else {
+            state.insert_capture(c_name.to_string(), Value::Object(cap));
+        }
+    }
+
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(ShellRunErr::shell(
+            "Script process finished with error.",
+            script_path_str,
+            code,
+        ))
+    }
+}

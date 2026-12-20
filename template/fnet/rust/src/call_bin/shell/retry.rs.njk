@@ -1,0 +1,179 @@
+{# Retry configuration, cancellable exponential backoff, and second-based shell timeouts. #}
+
+#[derive(Debug, Clone)]
+struct ShellRetryConfig {
+    attempts: usize,
+    delay_ms: u64,
+    factor: f64,
+    max_delay_ms: u64,
+    codes: Vec<i32>,
+}
+
+impl ShellRetryConfig {
+    fn default_with_attempts(attempts: usize) -> Self {
+        Self {
+            attempts: attempts.max(1),
+            delay_ms: 1000,
+            factor: 2.0,
+            max_delay_ms: 30_000,
+            codes: vec![1],
+        }
+    }
+}
+
+fn normalize_shell_retry_config(val: &Value) -> Option<ShellRetryConfig> {
+    match val {
+        Value::Bool(false) | Value::Null => None,
+        Value::Bool(true) => Some(ShellRetryConfig::default_with_attempts(3)),
+        Value::Number(n) => {
+            let a = n.as_u64().filter(|&v| v > 0).unwrap_or(3) as usize;
+            Some(ShellRetryConfig::default_with_attempts(a))
+        }
+        Value::Object(map) => {
+            let attempts = map
+                .get("attempts")
+                .and_then(|v| v.as_u64())
+                .filter(|&v| v > 0)
+                .unwrap_or(3) as usize;
+            let delay_ms = map
+                .get("delay")
+                .and_then(|v| v.as_u64())
+                .filter(|&v| v > 0)
+                .unwrap_or(1000);
+            let factor = map
+                .get("factor")
+                .and_then(|v| v.as_f64())
+                .filter(|&v| v.is_finite() && v > 0.0)
+                .unwrap_or(2.0);
+            let max_delay_ms = map
+                .get("maxDelay")
+                .and_then(|v| v.as_u64())
+                .filter(|&v| v > 0)
+                .unwrap_or(30_000);
+            let codes = map
+                .get("codes")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_i64().and_then(|c| i32::try_from(c).ok()))
+                        .collect::<Vec<_>>()
+                })
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| vec![1]);
+            Some(ShellRetryConfig {
+                attempts,
+                delay_ms,
+                factor,
+                max_delay_ms,
+                codes,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Parses `@fnet/shell-flow` timeout value (seconds as number or numeric string; also supports
+/// explicit `ms`/`s`/`m` suffix strings for convenience). Returns `(seconds_label, duration_ms)`.
+fn parse_shell_timeout_secs(val: &Value) -> Option<(String, u64)> {
+    match val {
+        Value::Number(n) => {
+            let secs = n.as_f64()?;
+            if !secs.is_finite() || secs <= 0.0 {
+                return None;
+            }
+            let ms = ((secs * 1000.0).round() as u64).min(MAX_TIMEOUT_MS);
+            let label = if secs.fract() == 0.0 {
+                format!("{}", secs as i64)
+            } else {
+                format!("{secs}")
+            };
+            Some((label, ms))
+        }
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                return None;
+            }
+            if let Ok(secs) = t.parse::<f64>() {
+                if !secs.is_finite() || secs <= 0.0 {
+                    return None;
+                }
+                let ms = ((secs * 1000.0).round() as u64).min(MAX_TIMEOUT_MS);
+                return Some((t.to_string(), ms));
+            }
+            let ms = parse_duration_ms(val)?;
+            if ms == 0 {
+                return None;
+            }
+            Some((t.to_string(), ms))
+        }
+        _ => None,
+    }
+}
+
+async fn with_shell_retry<F, Fut>(
+    cfg: &ShellRetryConfig,
+    cancel: &Option<crate::core::flow_engine::CancelToken>,
+    mut op: F,
+) -> Result<(), ShellRunErr>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), ShellRunErr>>,
+{
+    let mut current_delay = cfg.delay_ms as f64;
+    let max_delay = cfg.max_delay_ms as f64;
+    let mut last_err: Option<ShellRunErr> = None;
+
+    for attempt in 1..=cfg.attempts {
+        match op().await {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                if err.is_cancelled() || coordinator().is_shutting_down() {
+                    return Err(err);
+                }
+                let retryable = err.code_i32().is_some_and(|c| cfg.codes.contains(&c));
+                if !retryable || attempt >= cfg.attempts {
+                    return Err(err);
+                }
+                last_err = Some(err);
+                let sleep_ms = current_delay.round().max(0.0) as u64;
+                if sleep_ms > 0 {
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {}
+                        _ = wait_cancelled(cancel) => {
+                            return Err(ShellRunErr::from_flow(
+                                crate::core::flow_engine::FlowStepError::new("Shell command cancelled")
+                                    .with_name("ShellError")
+                                    .with_code(Value::String("CANCELLED".to_string())),
+                                None,
+                            ));
+                        }
+                    }
+                }
+                current_delay = (current_delay * cfg.factor).min(max_delay);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| ShellRunErr::shell("Process finished with error.", "", 1)))
+}
+
+async fn with_shell_timeout<Fut>(
+    timeout: Option<(String, u64)>,
+    fut: Fut,
+) -> Result<(), ShellRunErr>
+where
+    Fut: std::future::Future<Output = Result<(), ShellRunErr>>,
+{
+    let Some((secs_label, ms)) = timeout else {
+        return fut.await;
+    };
+    match tokio::time::timeout(Duration::from_millis(ms), fut).await {
+        Ok(res) => res,
+        Err(_) => Err(ShellRunErr::shell(
+            format!("Command timed out after {secs_label}s"),
+            "timeout",
+            124,
+        )),
+    }
+}

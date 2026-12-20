@@ -1,0 +1,171 @@
+{# Shell exit code tracking, Arc-shared mutable runtime/capture state, and per-scope execution options. #}
+
+static SHELL_EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+
+pub fn get_shell_exit_code() -> i32 {
+    SHELL_EXIT_CODE.load(Ordering::SeqCst)
+}
+
+fn set_shell_exit_code_if_unset(code: i32) {
+    let normalized = if code == 0 { 1 } else { code };
+    let _ = SHELL_EXIT_CODE.compare_exchange(0, normalized, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+#[derive(Debug, Clone)]
+struct ShellRunErr {
+    err: crate::core::flow_engine::FlowStepError,
+    command: Option<String>,
+}
+
+impl ShellRunErr {
+    fn from_flow(err: crate::core::flow_engine::FlowStepError, command: Option<String>) -> Self {
+        Self { err, command }
+    }
+
+    fn shell(message: impl Into<String>, command: impl Into<String>, code: i32) -> Self {
+        Self {
+            err: crate::core::flow_engine::FlowStepError::new(message)
+                .with_name("ShellError")
+                .with_code(serde_json::json!(code)),
+            command: Some(command.into()),
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        matches!(&self.err.code, Some(Value::String(s)) if s == "CANCELLED")
+    }
+
+    fn code_i32(&self) -> Option<i32> {
+        self.err
+            .code
+            .as_ref()
+            .and_then(|v| v.as_i64())
+            .and_then(|n| i32::try_from(n).ok())
+    }
+
+    fn to_error_entry(&self, on_error: &str) -> Value {
+        let mut m = Map::new();
+        m.insert("message".to_string(), Value::String(self.err.message.clone()));
+        if let Some(ref cmd) = self.command {
+            m.insert("command".to_string(), Value::String(cmd.clone()));
+        }
+        if let Some(ref code) = self.err.code {
+            m.insert("code".to_string(), code.clone());
+        }
+        m.insert("onError".to_string(), Value::String(on_error.to_string()));
+        Value::Object(m)
+    }
+}
+
+impl From<crate::core::flow_engine::FlowStepError> for ShellRunErr {
+    fn from(err: crate::core::flow_engine::FlowStepError) -> Self {
+        Self { err, command: None }
+    }
+}
+
+#[derive(Clone)]
+struct ShellExecScope {
+    on_error: String,
+    env: HashMap<String, String>,
+    wdir: Option<PathBuf>,
+    capture_name: Option<String>,
+    mirror_capture_to_runtime: bool,
+    retry: Option<ShellRetryConfig>,
+    loop_ctx: Map<String, Value>,
+    timeout_ms: Option<u64>,
+}
+
+struct ShellSharedState {
+    step_label: String,
+    cancel: Option<crate::core::flow_engine::CancelToken>,
+    graceful_timeout_ms: u64,
+    base_context: Map<String, Value>,
+    runtime_ctx: Mutex<Map<String, Value>>,
+    capture_root: Mutex<Map<String, Value>>,
+    errors: Mutex<Vec<Value>>,
+}
+
+impl ShellSharedState {
+    fn new(
+        step_label: String,
+        cancel: Option<crate::core::flow_engine::CancelToken>,
+        graceful_timeout_ms: u64,
+        base_context: Map<String, Value>,
+    ) -> Self {
+        Self {
+            step_label,
+            cancel,
+            graceful_timeout_ms,
+            base_context,
+            runtime_ctx: Mutex::new(Map::new()),
+            capture_root: Mutex::new(Map::new()),
+            errors: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn effective_context(&self, loop_ctx: &Map<String, Value>) -> Value {
+        let mut ctx = self.base_context.clone();
+        let rt_snapshot = {
+            let guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
+            guard.clone()
+        };
+        ctx.insert("$".to_string(), Value::Object(rt_snapshot));
+        for (k, v) in loop_ctx {
+            ctx.insert(k.clone(), v.clone());
+        }
+        Value::Object(ctx)
+    }
+
+    fn insert_capture(&self, name: String, value: Value) {
+        let mut guard = self.capture_root.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(name, value);
+    }
+
+    fn insert_runtime(&self, name: String, value: Value) {
+        let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(name, value);
+    }
+
+    fn insert_capture_and_runtime(&self, name: String, value: Value) {
+        self.insert_capture(name.clone(), value.clone());
+        self.insert_runtime(name, value);
+    }
+
+    fn record_error(&self, err_entry: Value) {
+        {
+            let mut guard = self.capture_root.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert("error".to_string(), err_entry.clone());
+        }
+        {
+            let mut guard = self.errors.lock().unwrap_or_else(|e| e.into_inner());
+            guard.push(err_entry);
+        }
+    }
+
+    fn take_results(&self) -> Value {
+        let mut capture_map = {
+            let mut guard = self.capture_root.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        let errs = {
+            let mut guard = self.errors.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        if !errs.is_empty() {
+            capture_map.insert("errors".to_string(), Value::Array(errs));
+        }
+        let runtime_map = {
+            let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        let mut result_map = Map::new();
+        result_map.insert("exitCode".to_string(), serde_json::json!(get_shell_exit_code()));
+        for (k, v) in capture_map {
+            result_map.insert(k, v);
+        }
+        if !runtime_map.is_empty() {
+            result_map.insert("$".to_string(), Value::Object(runtime_map));
+        }
+        Value::Object(result_map)
+    }
+}

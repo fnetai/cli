@@ -1,0 +1,246 @@
+{# Hand-written zero-crate double-brace template interpolation and path lookup matching @fnet/shell-flow. #}
+
+fn shell_value_to_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
+        Value::Null => "null".to_string(),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                i.to_string()
+            } else if let Some(u) = n.as_u64() {
+                u.to_string()
+            } else {
+                let f = n.as_f64().unwrap_or(0.0);
+                if f.is_nan() {
+                    "NaN".to_string()
+                } else if f.is_infinite() {
+                    if f.is_sign_positive() {
+                        "Infinity".to_string()
+                    } else {
+                        "-Infinity".to_string()
+                    }
+                } else if f.fract() == 0.0 && f.abs() < 1e15 {
+                    format!("{}", f as i64)
+                } else {
+                    n.to_string()
+                }
+            }
+        }
+        Value::Array(arr) => arr
+            .iter()
+            .map(|el| {
+                if el.is_null() {
+                    String::new()
+                } else {
+                    shell_value_to_string(el)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_string(),
+    }
+}
+
+/// Normalizes bracket segments like `items[0].stdout` or `map['key']` into dot segments
+/// and resolves them against a JSON context value. Returns `None` only when a key/index
+/// is absent (distinct from `Some(&Value::Null)`).
+fn lookup_shell_path<'a>(context: &'a Value, raw_path: &str) -> Option<&'a Value> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Rewrite `[...]` segments matching `/\[(['"]?\w+['"]?)\]/g` -> `.$1`.
+    let mut normalized = String::with_capacity(trimmed.len());
+    let bytes = trimmed.as_bytes();
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        if bytes[idx] == b'[' {
+            if let Some(rel_close) = trimmed[idx + 1..].find(']') {
+                let inside = &trimmed[idx + 1..idx + 1 + rel_close];
+                let stripped = inside
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+                    .or_else(|| inside.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+                    .unwrap_or(inside);
+                if !stripped.is_empty()
+                    && stripped
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    normalized.push('.');
+                    normalized.push_str(inside);
+                    idx = idx + 1 + rel_close + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = trimmed[idx..].chars().next()?;
+        normalized.push(ch);
+        idx += ch.len_utf8();
+    }
+
+    let mut cur = context;
+    for key in normalized.split('.') {
+        match cur {
+            Value::Array(arr) => {
+                if !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) {
+                    let i: usize = key.parse().ok()?;
+                    cur = arr.get(i)?;
+                } else {
+                    return None;
+                }
+            }
+            Value::Object(map) => {
+                if let Some(v) = map.get(key) {
+                    cur = v;
+                } else {
+                    // Fallback: allow unquoted lookup when user wrote `['key']` or `["key"]`.
+                    let unquoted = key
+                        .strip_prefix('\'')
+                        .and_then(|s| s.strip_suffix('\''))
+                        .or_else(|| key.strip_prefix('"').and_then(|s| s.strip_suffix('"')));
+                    if let Some(uq) = unquoted {
+                        cur = map.get(uq)?;
+                    } else {
+                        return None;
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(cur)
+}
+
+/// Parses the body inside double-brace delimiters matching @fnet/shell-flow:
+/// path, optional strict `!`, optional `? conditionalValue`, optional `|| defaultValue`.
+fn parse_shell_template_body(body: &str) -> Option<(&str, bool, Option<&str>, Option<&str>)> {
+    if body.contains('}') {
+        return None;
+    }
+    let (left, default_val) = if let Some(or_pos) = body.find("||") {
+        let l = &body[..or_pos];
+        let r = &body[or_pos + 2..];
+        if l.contains('|') || r.contains('|') {
+            return None;
+        }
+        (l, Some(r))
+    } else {
+        if body.contains('|') {
+            return None;
+        }
+        (body, None)
+    };
+
+    let (path_with_mod, cond_val) = if let Some(q_pos) = left.find('?') {
+        let p = left[..q_pos].trim_end();
+        let c = left[q_pos + 1..].trim();
+        if p.is_empty() || c.is_empty() {
+            return None;
+        }
+        (p, Some(c))
+    } else {
+        let p = left.trim_end();
+        if p.is_empty() {
+            return None;
+        }
+        (p, None)
+    };
+
+    let (path, strict) = if let Some(stripped) = path_with_mod.strip_suffix('!') {
+        if stripped.trim().is_empty() {
+            return None;
+        }
+        (stripped, true)
+    } else {
+        (path_with_mod, false)
+    };
+
+    Some((path, strict, cond_val, default_val))
+}
+
+fn resolve_shell_templates(
+    input: &str,
+    context: &Value,
+) -> Result<String, crate::core::flow_engine::FlowStepError> {
+    if !context.is_object() {
+        return Ok(input.to_string());
+    }
+    let open = "\x7b\x7b";
+    let close = "\x7d\x7d";
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+
+    while let Some(rel_start) = input[pos..].find(open) {
+        let start = pos + rel_start;
+        out.push_str(&input[pos..start]);
+        let body_start = start + 2;
+        let Some(rel_end) = input[body_start..].find(close) else {
+            out.push_str(&input[start..]);
+            return Ok(out);
+        };
+        let end = body_start + rel_end;
+        let body = &input[body_start..end];
+
+        if let Some((raw_path, strict, cond_val, default_val)) = parse_shell_template_body(body) {
+            let trimmed_path = raw_path.trim();
+            if strict && default_val.is_some() {
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "Cannot use strict mode (!) with default value for template variable: {trimmed_path}"
+                )));
+            }
+            let resolved = lookup_shell_path(context, trimmed_path);
+            if let Some(cv) = cond_val {
+                if resolved.is_some() {
+                    out.push_str(cv.trim());
+                }
+            } else if let Some(val) = resolved {
+                out.push_str(&shell_value_to_string(val));
+            } else if let Some(def) = default_val {
+                out.push_str(def.trim());
+            } else if strict {
+                return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                    "Required template variable not found: {trimmed_path}"
+                )));
+            }
+            pos = end + 2;
+        } else {
+            // Not a valid template token; preserve opener literally and continue scanning.
+            out.push_str(open);
+            pos = body_start;
+        }
+    }
+
+    out.push_str(&input[pos..]);
+    Ok(out)
+}
+
+fn process_shell_templates(
+    input: &Value,
+    context: &Value,
+) -> Result<Value, crate::core::flow_engine::FlowStepError> {
+    match input {
+        Value::String(s) => Ok(Value::String(resolve_shell_templates(s, context)?)),
+        Value::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                out.push(process_shell_templates(item, context)?);
+            }
+            Ok(Value::Array(out))
+        }
+        Value::Object(map) => {
+            let nested_ctx = map
+                .get("context")
+                .filter(|v| v.is_object())
+                .unwrap_or(context);
+            let mut out = Map::with_capacity(map.len());
+            for (k, v) in map {
+                out.insert(k.clone(), process_shell_templates(v, nested_ctx)?);
+            }
+            Ok(Value::Object(out))
+        }
+        other => Ok(other.clone()),
+    }
+}

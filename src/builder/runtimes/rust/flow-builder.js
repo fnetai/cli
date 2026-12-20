@@ -350,6 +350,9 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsCallBin) {
       this.#atom.doc.features.rust.flowNeedsCallBin = true;
     }
+    if (this.#flowReqs.needsShell) {
+      this.#atom.doc.features.rust.flowNeedsShell = true;
+    }
     if (this.#flowReqs.needsHttp) {
       this.#atom.doc.features.rust.flowNeedsHttp = true;
       const pkgJsonPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../package.json');

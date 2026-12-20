@@ -1,0 +1,79 @@
+{# Cross-platform special control commands: sleep, echo, and exit. #}
+
+async fn execute_shell_sleep(
+    val: &Value,
+    context: &Value,
+    cancel: &Option<crate::core::flow_engine::CancelToken>,
+) -> Result<(), ShellRunErr> {
+    let processed = process_shell_templates(val, context)
+        .map_err(|e| ShellRunErr::shell(format!("Sleep operation failed: {}", e.message), "sleep", 1))?;
+    let secs = shell_when_to_number(&processed);
+    if !secs.is_finite() || secs < 0.0 {
+        return Err(ShellRunErr::shell(
+            format!(
+                "Sleep operation failed: Invalid sleep duration: {}. Must be a non-negative number.",
+                shell_value_to_string(&processed)
+            ),
+            "sleep",
+            1,
+        ));
+    }
+    if secs > 0.0 {
+        let dur = Duration::try_from_secs_f64(secs).map_err(|_| {
+            ShellRunErr::shell(
+                format!(
+                    "Sleep operation failed: Invalid sleep duration: {}. Out of range.",
+                    shell_value_to_string(&processed)
+                ),
+                "sleep",
+                1,
+            )
+        })?;
+        tokio::select! {
+            _ = tokio::time::sleep(dur) => {}
+            _ = wait_cancelled(cancel) => {
+                return Err(ShellRunErr::from_flow(
+                    crate::core::flow_engine::FlowStepError::new("Shell command cancelled")
+                        .with_name("ShellError")
+                        .with_code(Value::String("CANCELLED".to_string())),
+                    Some("sleep".to_string()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn execute_shell_echo(val: &Value, context: &Value) -> Result<(), ShellRunErr> {
+    use std::io::Write;
+    let processed = process_shell_templates(val, context)
+        .map_err(|e| ShellRunErr::shell(format!("Echo operation failed: {}", e.message), "echo", 1))?;
+    let msg = shell_value_to_string(&processed);
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{msg}")
+        .and_then(|_| stdout.flush())
+        .map_err(|e| ShellRunErr::shell(format!("Echo operation failed: {e}"), "echo", 1))?;
+    Ok(())
+}
+
+async fn execute_shell_exit(val: &Value, graceful_timeout_ms: u64) -> Result<(), ShellRunErr> {
+    let num = shell_when_to_number(val);
+    if !num.is_finite() || num.fract() != 0.0 || !(0.0..=127.0).contains(&num) {
+        return Err(ShellRunErr::from(
+            crate::core::flow_engine::FlowStepError::new(format!(
+                "Invalid exit code: {}. Must be integer between 0 and 127.",
+                shell_value_to_string(val)
+            )),
+        ));
+    }
+    let code = num as i32;
+    if code != 0 {
+        set_shell_exit_code_if_unset(code);
+    }
+    coordinator().kill_all_tracked_groups_now();
+    let settle_ms = graceful_timeout_ms.min(200);
+    if settle_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(settle_ms)).await;
+    }
+    std::process::exit(code);
+}

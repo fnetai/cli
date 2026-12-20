@@ -1,0 +1,171 @@
+{# Expression-keyed shell command object dispatcher: capture::, retry::, each::, pipe::, and Step 5b refusals. #}
+
+async fn dispatch_shell_expr_object(
+    state: Arc<ShellSharedState>,
+    expr_key: &str,
+    processed_val: Value,
+    original_val: Value,
+    obj_len: usize,
+    scope: &ShellExecScope,
+    effective_ctx: &Value,
+    scope_items: Option<&Mutex<Vec<Value>>>,
+) -> Result<(), ShellRunErr> {
+    let Some((proc_name, stmt)) = parse_shell_expr_head(expr_key) else {
+        let idx = expr_key.find("::").unwrap_or(expr_key.len());
+        return Err(ShellRunErr::from(unsupported_shell_error(
+            &state.step_label,
+            &format!("{}::", &expr_key[..idx]),
+        )));
+    };
+
+    if STEP5B_SHELL_PROCESSORS.contains(&proc_name) {
+        return Err(ShellRunErr::from(unsupported_shell_error(
+            &state.step_label,
+            &format!("{proc_name}::"),
+        )));
+    }
+
+    if obj_len > 1 {
+        return Err(ShellRunErr::from(unsupported_shell_error(
+            &state.step_label,
+            &format!("{proc_name}:: with extra keys"),
+        )));
+    }
+
+    match proc_name {
+        "capture" => {
+            let c_name = stmt.trim().to_string();
+            if c_name.is_empty() {
+                return Err(ShellRunErr::from(
+                    crate::core::flow_engine::FlowStepError::new(
+                        "Invalid capture expression format. Expected: capture::<name>",
+                    )
+                    .with_name("InputError"),
+                ));
+            }
+            match processed_val {
+                Value::String(raw_cmd) => {
+                    let (inline_cap, inline_retry, actual) =
+                        parse_shell_command_str(&state.step_label, &raw_cmd)?;
+                    let rcfg = inline_retry.map(ShellRetryConfig::default_with_attempts);
+                    execute_shell_string_with_options(
+                        &state,
+                        &actual,
+                        scope,
+                        inline_cap.or(Some(c_name)),
+                        rcfg,
+                        scope_items,
+                    )
+                    .await
+                }
+                Value::Object(_) => {
+                    let mut child_scope = scope.clone();
+                    child_scope.capture_name = Some(c_name);
+                    child_scope.mirror_capture_to_runtime = true;
+                    process_shell_commands(Arc::clone(&state), vec![processed_val], child_scope).await
+                }
+                _ => Err(ShellRunErr::from(unsupported_shell_error(
+                    &state.step_label,
+                    "capture:: non-string/object",
+                ))),
+            }
+        }
+        "retry" => {
+            let attempts_str = stmt.trim();
+            let attempts: usize = attempts_str.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
+                ShellRunErr::from(
+                    crate::core::flow_engine::FlowStepError::new(format!(
+                        "Invalid retry attempts: {attempts_str}. Must be a positive integer."
+                    ))
+                    .with_name("InputError"),
+                )
+            })?;
+            let rcfg = ShellRetryConfig::default_with_attempts(attempts);
+            match processed_val {
+                Value::String(raw_cmd) => {
+                    let (inline_cap, _, actual) =
+                        parse_shell_command_str(&state.step_label, &raw_cmd)?;
+                    execute_shell_string_with_options(
+                        &state,
+                        &actual,
+                        scope,
+                        inline_cap,
+                        Some(rcfg),
+                        scope_items,
+                    )
+                    .await
+                }
+                Value::Object(_) => {
+                    let mut child_scope = scope.clone();
+                    child_scope.retry = Some(rcfg);
+                    process_shell_commands(Arc::clone(&state), vec![processed_val], child_scope).await
+                }
+                _ => Err(ShellRunErr::from(unsupported_shell_error(
+                    &state.step_label,
+                    "retry:: non-string/object",
+                ))),
+            }
+        }
+        "each" => {
+            let Some(sep) = stmt.find("::") else {
+                return Err(ShellRunErr::from(
+                    crate::core::flow_engine::FlowStepError::new(
+                        "Invalid each expression format. Expected: each::<itemName>::<arrayPath>",
+                    )
+                    .with_name("InputError"),
+                ));
+            };
+            let item_name = stmt[..sep].trim().to_string();
+            let array_path = stmt[sep + 2..].trim();
+            let resolved = lookup_shell_path(effective_ctx, array_path);
+            let Some(Value::Array(items)) = resolved else {
+                let got = resolved.map(value_type_name).unwrap_or("undefined");
+                return Err(ShellRunErr::from(
+                    crate::core::flow_engine::FlowStepError::new(format!(
+                        "each:: path \"{array_path}\" did not resolve to an array. Got: {got}"
+                    )),
+                ));
+            };
+            let body_cmds = value_to_cmd_vec(&original_val);
+            for item in items.clone() {
+                let mut child_scope = scope.clone();
+                child_scope.loop_ctx.insert(item_name.clone(), item);
+                process_shell_commands(Arc::clone(&state), body_cmds.clone(), child_scope).await?;
+            }
+            Ok(())
+        }
+        "pipe" => {
+            let pipe_name = stmt.trim().to_string();
+            let pipe_steps = value_to_cmd_vec(&original_val);
+            let mut pipe_val: Value = Value::Null;
+            for step in pipe_steps {
+                let step_ctx = state.effective_context(&scope.loop_ctx);
+                let processed_step = process_shell_templates(&step, &step_ctx)?;
+                if let Some(s) = processed_step.as_str() {
+                    if let Some((p, _)) = parse_shell_expr_head(s) {
+                        if STEP5B_SHELL_PROCESSORS.contains(&p) {
+                            return Err(ShellRunErr::from(unsupported_shell_error(
+                                &state.step_label,
+                                &format!("{p}::"),
+                            )));
+                        }
+                    }
+                    let cap_vec = Mutex::new(Vec::new());
+                    let _ = run_single_shell_cmd_captured(&state, s, scope, true, Some(&cap_vec)).await?;
+                    let items = cap_vec.into_inner().unwrap_or_else(|e| e.into_inner());
+                    if let Some(last) = items.last() {
+                        if let Some(stdout) = last.get("stdout").and_then(|v| v.as_str()) {
+                            pipe_val = Value::String(stdout.trim_end().to_string());
+                        }
+                    }
+                }
+            }
+            state.insert_runtime(pipe_name, pipe_val);
+            Ok(())
+        }
+        other => Err(ShellRunErr::from(unsupported_shell_error(
+            &state.step_label,
+            &format!("{other}::"),
+        ))),
+    }
+}

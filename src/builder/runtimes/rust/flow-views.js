@@ -9,7 +9,7 @@
 import { isExprIR } from '../../flow-frontend/expr-ir.js';
 import { emitRustExpr, emitRustKeyExpr, substituteRustMarkers } from './lower-ir.js';
 import { toRustStringLiteral } from './api/init-features.js';
-import { toRustIdent, inspectRustFn, parseSrcModuleRef, parseCrateCallRef } from './flow-codegen.js';
+import { toRustIdent, inspectRustFn, parseSrcModuleRef, parseCrateCallRef, isShellFlowCall } from './flow-codegen.js';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
@@ -545,7 +545,7 @@ function buildCallView(ctx) {
   if (p.callKind === 'bin') {
     view.callKind = 'bin';
     view.callBin = buildCallBinView(p, ctx);
-  } else if (p.shorthand === 'shell') {
+  } else if (isShellFlowCall(p)) {
     view.callKind = 'shell';
     view.callShell = buildCallShellView(p, ctx);
   } else if (p.callKind === 'subworkflow') {

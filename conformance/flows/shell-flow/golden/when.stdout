@@ -1,0 +1,11 @@
+{
+  "w_str_t": "yes",
+  "w_eq": "yes",
+  "w_not": "yes",
+  "w_cont_s": "yes",
+  "w_gt": "yes",
+  "w_gte": "yes",
+  "w_lt": "yes",
+  "w_lte": "yes",
+  "w_ex_t": "yes"
+}

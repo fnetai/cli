@@ -1,0 +1,5 @@
+{
+  "code": 124,
+  "command": "timeout",
+  "message": "Command timed out after 0.1s"
+}
