@@ -110,6 +110,13 @@ export default async function initDependenciesRust(apiContext) {
         sha2Crate === 'sha2' ? '0.11' : { package: 'sha2', version: '0.11' }
       );
     }
+    if (rust.flowNeedsHttp) {
+      depMap.set('reqwest', {
+        version: '0.12',
+        defaultFeatures: false,
+        features: ['rustls-tls-webpki-roots', 'json'],
+      });
+    }
   }
 
   if (rust.httpServerEnabled || rust.websocketEnabled) {

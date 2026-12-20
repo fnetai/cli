@@ -1,0 +1,22 @@
+{
+  "custom_ct": {
+    "method": "POST",
+    "path": "/json",
+    "query": "",
+    "headers": {
+      "content-type": "application/vnd.custom+json",
+      "x-test": "custom"
+    },
+    "body": "{\"a\":1}"
+  },
+  "raw_str": {
+    "method": "POST",
+    "path": "/json",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "x-test": null
+    },
+    "body": "raw-payload"
+  }
+}

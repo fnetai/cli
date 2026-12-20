@@ -348,6 +348,9 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsCallBin) {
       this.#atom.doc.features.rust.flowNeedsCallBin = true;
     }
+    if (this.#flowReqs.needsHttp) {
+      this.#atom.doc.features.rust.flowNeedsHttp = true;
+    }
     if (this.#referencedSrcModules.size > 0) {
       this.#atom.doc.features.rust.flowHasUserSrc = true;
     }
@@ -485,6 +488,9 @@ class RustFlowBuilder {
       await this.#renderFlowTemplate(path.join('src', 'flow_engine.rs.njk'), path.join('src', 'flow_engine.rs'));
       if (this.#flowReqs?.needsProcess) {
         await this.#renderFlowTemplate(path.join('src', 'call_bin.rs.njk'), path.join('src', 'call_bin.rs'));
+      }
+      if (this.#flowReqs?.needsHttp) {
+        await this.#renderFlowTemplate(path.join('src', 'http_client.rs.njk'), path.join('src', 'http_client.rs'));
       }
       if (this.#referencedSrcModules?.size > 0) {
         writeRustUserSrc(this.#context.projectSrcDir, this.#context.projectDir, this.#referencedSrcModules);

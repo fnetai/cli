@@ -1,0 +1,71 @@
+description: "Flow http: step parity (GET/POST, query params, headers, m:: hooks, Content-Type parsing, non-2xx, timeout)"
+kind: fnet
+http_fixture:
+  /json:
+    status: 200
+    echo: true
+    echo_headers:
+      - content-type
+      - x-test
+  /text:
+    status: 200
+    content_type: text/plain
+    body: "plain-hello"
+  /noct-json:
+    status: 200
+    body: '{"sniffed":true}'
+  /noct-text:
+    status: 200
+    body: "not-json-body"
+  /err-404:
+    status: 404
+    status_text: "Not Found"
+    content_type: text/plain
+    body: "missing"
+  /err-500:
+    status: 500
+    status_text: "Internal Server Error"
+    content_type: text/plain
+    body: "boom"
+  /slow:
+    status: 200
+    delay_ms: 800
+    content_type: text/plain
+    body: "too-late"
+runs:
+  - id: get-post-hooks-and-parsing
+    argv:
+      - "--json_url"
+      - "${FIXTURE_URL}/json"
+      - "--text_url"
+      - "${FIXTURE_URL}/text"
+      - "--noct_json_url"
+      - "${FIXTURE_URL}/noct-json"
+      - "--noct_text_url"
+      - "${FIXTURE_URL}/noct-text"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-404"
+      - "--slow_url"
+      - "${FIXTURE_URL}/slow"
+      - "--stdout-format"
+      - "json"
+  - id: post-custom-ct-and-raw-string
+    argv:
+      - "--custom_mode"
+      - "true"
+      - "--json_url"
+      - "${FIXTURE_URL}/json"
+      - "--stdout-format"
+      - "json"
+  - id: uncaught-404
+    argv:
+      - "--err404"
+      - "true"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-404"
+  - id: uncaught-500
+    argv:
+      - "--err500"
+      - "true"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-500"

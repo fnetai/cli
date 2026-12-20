@@ -20,6 +20,8 @@
 {%- include "./parallel.rs.njk" %}
 {%- elif step.block == 'pipeline' %}
 {%- include "./pipeline.rs.njk" %}
+{%- elif step.block == 'http' %}
+{%- include "./http.rs.njk" %}
 {%- elif step.block == 'call' %}
 {%- include "./call/index.rs.njk" %}
 {%- endif %}

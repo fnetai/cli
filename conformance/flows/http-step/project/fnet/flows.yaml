@@ -1,0 +1,113 @@
+main:
+  params:
+    - custom_mode: false
+    - err404: false
+    - err500: false
+    - json_url: ""
+    - text_url: ""
+    - noct_json_url: ""
+    - noct_text_url: ""
+    - err_url: ""
+    - slow_url: ""
+  steps:
+    - check_err404:
+        if::v::err404:
+          http: v::err_url
+          result: r_bad
+          return: v::r_bad
+    - check_err500:
+        if::v::err500:
+          http: v::err_url
+          result: r_bad5
+          return: v::r_bad5
+    - check_custom:
+        if::v::custom_mode:
+          steps:
+            - post_custom_ct:
+                http:
+                  url: v::json_url
+                  method: POST
+                  headers:
+                    content-type: "application/vnd.custom+json"
+                    x-test: "custom"
+                  body:
+                    a: 1
+                result: r_custom_ct
+            - post_raw_str:
+                http:
+                  url: v::json_url
+                  method: POST
+                  headers:
+                    content-type: "text/plain"
+                  body: "raw-payload"
+                result: r_raw_str
+            - done_custom:
+                return:
+                  custom_ct: v::r_custom_ct
+                  raw_str: v::r_raw_str
+    - prep:
+        modules:
+          make_headers:
+            export: true
+            return:
+              x-test: "from-hook"
+          make_body:
+            export: true
+            return:
+              ok: true
+              n: 42
+        assign:
+          - ready: true
+    - get_json:
+        http:
+          url: v::json_url
+          method: GET
+          params:
+            q: "hello world"
+            page: 2
+          headers:
+            x-test: "direct"
+        result: r_get
+    - post_hook:
+        http:
+          url: v::json_url
+          method: POST
+          headers: m::make_headers
+          body: m::make_body
+        result: r_post
+    - get_text:
+        http: v::text_url
+        result: r_text
+    - get_noct_json:
+        http: v::noct_json_url
+        result: r_noct_json
+    - get_noct_text:
+        http: v::noct_text_url
+        result: r_noct_text
+    - catch_404:
+        try:
+          steps:
+            - bad:
+                http: v::err_url
+        except:
+          assign:
+            - caught_404: true
+    - catch_timeout:
+        try:
+          steps:
+            - slow:
+                http:
+                  url: v::slow_url
+                  timeout: 120
+        except:
+          assign:
+            - caught_timeout: true
+    - done:
+        return:
+          get: v::r_get
+          post: v::r_post
+          text: v::r_text
+          noct_json: v::r_noct_json
+          noct_text: v::r_noct_text
+          caught_404: v::caught_404
+          caught_timeout: v::caught_timeout

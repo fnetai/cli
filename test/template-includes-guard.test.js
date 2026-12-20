@@ -78,6 +78,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/rust/src/flow_engine/state.rs.njk',
   'template/fnet/rust/src/flow_engine/step-ops.rs.njk',
   'template/fnet/rust/src/flow_engine/unwind.rs.njk',
+  'template/fnet/rust/src/http_client.rs.njk',
   'template/fnode/bun/build/cjs-import-meta.js.njk',
   'template/fnode/bun/build/css-plugin.js.njk',
   'template/fnode/bun/src/cli/v2/core/args-parser.njk',

@@ -7,6 +7,11 @@ pub mod flow_engine;
 #[path = "call_bin.rs"]
 pub mod call_bin;
 {%- endif %}
+{%- if rust.flowNeedsHttp %}
+
+#[path = "http_client.rs"]
+pub mod http_client;
+{%- endif %}
 {%- if rust.flowHasUserSrc %}
 
 #[path = "user_src/mod.rs"]
