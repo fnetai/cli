@@ -1,0 +1,133 @@
+import { describe, test, expect } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  JSON_BEGIN,
+  JSON_END,
+  encodePowerShellCommand,
+  extractWindowsCiTestFiles,
+  formatDuration,
+  parseBunTestCounts,
+  parseConformanceCounts,
+  extractPreflightJson,
+  formatOsSummaryLine,
+  computeSlowestFiles,
+  formatPrPreflightLine,
+  parsePreflightArgs,
+} from '../scripts/preflight/lib.mjs';
+
+const REPO_ROOT = path.resolve(import.meta.dir, '..');
+
+describe('preflight harness helpers & repo wiring', () => {
+  test('Dockerfile (with pinned Node 24 + Rust) and package.json preflight script exist', () => {
+    const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/Dockerfile'), 'utf8');
+    expect(dockerfile).toContain('FROM oven/bun:1.5.0');
+    expect(dockerfile).toContain('NODE_VERSION=24.');
+    expect(dockerfile).toContain('sha256sum -c -');
+    expect(dockerfile).toContain('sh.rustup.rs');
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    expect(pkg.scripts.preflight).toBe('bun scripts/preflight/run.mjs');
+
+    const regYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/regression.yml'), 'utf8');
+    const winFiles = extractWindowsCiTestFiles(regYml);
+    expect(winFiles).toContain('test/call-bin.test.js');
+    expect(winFiles).toContain('test/pipeline-block.test.js');
+    expect(winFiles).toContain('test/rust-windows-call-bin.test.js');
+    expect(winFiles).toContain('test/bun-no-install-guard.test.js');
+  });
+
+  test('encodePowerShellCommand encodes UTF-16LE base64 round-trip cleanly', () => {
+    const script = `$x = "hello 'world' \\"quoted\\""\nWrite-Output $x`;
+    const b64 = encodePowerShellCommand(script);
+    expect(Buffer.from(b64, 'base64').toString('utf16le')).toBe(script);
+  });
+
+  test('parseBunTestCounts and parseConformanceCounts extract totals cleanly', () => {
+    expect(parseBunTestCounts(' 16 pass\n 2 fail\n 1 skip\nRan 19 tests')).toEqual({
+      pass: 16,
+      fail: 2,
+      skip: 1,
+    });
+    expect(
+      parseConformanceCounts('Conformance (rust): 139 passed, 0 failed, 47 via deviations.yml (12 cases, 52.1s)')
+    ).toEqual({
+      pass: 139,
+      fail: 0,
+      deviations: 47,
+    });
+  });
+
+  test('extractPreflightJson parses delimited summary payload', () => {
+    const payload = { os: 'linux', ok: true, wallMs: 1234 };
+    const stdout = `some noisy logs\n${JSON_BEGIN}\n${JSON.stringify(payload)}\n${JSON_END}\ntrailing`;
+    expect(extractPreflightJson(stdout)).toEqual(payload);
+    expect(extractPreflightJson('no markers here')).toBeNull();
+  });
+
+  test('formatOsSummaryLine, computeSlowestFiles, and formatPrPreflightLine produce concise summaries', () => {
+    const results = [
+      {
+        os: 'macos',
+        ok: true,
+        wallMs: 192_000,
+        suites: {
+          fast: { pass: 100, fail: 0 },
+          'rust-e2e': { pass: 50, fail: 0 },
+          conformance: { bun: { pass: 70, fail: 0 }, rust: { pass: 70, fail: 0 } },
+          compares: { pass: 3, fail: 0 },
+        },
+        fileTimes: [
+          { suite: 'rust-e2e', file: 'test/rust-flow-calls.test.js', ms: 88_000, ok: true },
+          { suite: 'fast', file: 'test/flow-frontend.test.js', ms: 12_000, ok: true },
+        ],
+      },
+      {
+        os: 'linux',
+        ok: false,
+        wallMs: 45_200,
+        suites: {
+          fast: { pass: 99, fail: 1 },
+        },
+        fileTimes: [
+          { suite: 'fast', file: 'test/bad.test.js', ms: 5_000, ok: false },
+        ],
+      },
+    ];
+
+    expect(formatOsSummaryLine(results[0])).toBe(
+      'macos:    PASS  fast=100/100  rust-e2e=50/50  conformance=bun:70/70,rust:70/70  compares=3/3  (3m12s)'
+    );
+    expect(formatOsSummaryLine(results[1])).toBe('linux:    FAIL  fast=99/100  (45.2s)');
+
+    const slowest = computeSlowestFiles(results, 2);
+    expect(slowest).toHaveLength(2);
+    expect(slowest[0].file).toBe('test/rust-flow-calls.test.js');
+    expect(slowest[0].pct).toBeCloseTo(88.0, 1);
+
+    const prLine = formatPrPreflightLine(results, { headSha: 'abc1234', baseSha: 'def5678' });
+    expect(prLine).toContain('Preflight: FAIL');
+    expect(prLine).toContain('macOS ✓ (3m12s');
+    expect(prLine).toContain('Linux ✗ (45.2s');
+    expect(prLine).toContain('[abc1234 vs def5678]');
+    expect(formatDuration(59_999)).toBe('60.0s');
+    expect(formatDuration(125_000)).toBe('2m05s');
+  });
+
+  test('parsePreflightArgs handles flags and validates OS/suite names', () => {
+    const parsed = parsePreflightArgs([
+      '--os', 'macos,linux',
+      '--suites=fast,compares',
+      '--base', 'main',
+      '--strict-compares',
+    ]);
+    expect(parsed.oses).toEqual(['macos', 'linux']);
+    expect(parsed.suites).toEqual(['fast', 'compares']);
+    expect(parsed.baseRef).toBe('main');
+    expect(parsed.strictCompares).toBe(true);
+
+    expect(() => parsePreflightArgs(['--os', 'freebsd'])).toThrow(/Unknown OS/);
+    expect(() => parsePreflightArgs(['--suites', 'unknown'])).toThrow(/Unknown suite/);
+    expect(() => parsePreflightArgs(['--bogus'])).toThrow(/Unknown preflight argument/);
+  });
+});

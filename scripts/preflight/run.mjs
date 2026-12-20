@@ -1,0 +1,615 @@
+#!/usr/bin/env bun
+/**
+ * `bun run preflight`: local 3-OS preflight harness (macOS host + Linux Docker + Windows 11 Parallels VM).
+ *
+ * Runs the full verification suite (`test:fast`, `rust-e2e`, `conformance` Bun+Rust, and the three
+ * codegen/IR compares against `origin/main`) in parallel across macOS and Linux Docker (plus Windows 11
+ * ARM64 VM when available), prints one summary line per OS, reports the slowest 10 test files, and
+ * prints a single pasteable line for PR bodies. Exits non-zero on any failure.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  ALL_OSES,
+  ALL_SUITES,
+  encodePowerShellCommand,
+  extractPreflightJson,
+  formatDuration,
+  formatOsSummaryLine,
+  formatPrPreflightLine,
+  computeSlowestFiles,
+  parsePreflightArgs,
+} from './lib.mjs';
+
+const REPO_ROOT = path.resolve(import.meta.dir, '..', '..');
+
+function printHelp() {
+  console.log(`Usage: bun run preflight [options]
+
+Options:
+  --os <list>           Comma-separated OSes to run (default: ${ALL_OSES.join(',')})
+  --suites <list>       Comma-separated suites (default: ${ALL_SUITES.join(',')})
+  --base <ref>          Git ref for compares against main (default: origin/main)
+  --image <name>        Docker image (default: fnet-preflight:bun1.5.0)
+  --vm <name>           Parallels Windows VM name (default: Windows 11)
+  --build-image         Build Docker image from scripts/preflight/Dockerfile before running
+  --strict-compares     Pass --strict to the 3 compare scripts
+  --skip-windows        Convenience alias to omit windows from --os
+  --keep-temp           Keep temporary staging directories for debugging
+  --json                Also print raw JSON report at the end
+  -h, --help            Show this help
+`);
+}
+
+function runSyncChecked(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...opts });
+  if (r.status !== 0 || r.error) {
+    throw new Error(
+      `${cmd} ${args.join(' ')} failed (${r.status}): ${r.stderr || r.stdout || r.error?.message || ''}`
+    );
+  }
+  return r.stdout;
+}
+
+function spawnAsync(cmd, args, { cwd, env = process.env, streamStderrPrefix = null, stdinFile = null, timeoutMs = 45 * 60 * 1000 } = {}) {
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const child = spawn(cmd, args, { cwd, env, stdio: [stdinFile ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    if (stdinFile && child.stdin) {
+      child.stdin.on('error', () => {});
+      const rs = fs.createReadStream(stdinFile);
+      rs.on('error', () => { try { child.stdin.end(); } catch {} });
+      rs.pipe(child.stdin);
+    }
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill('SIGKILL'); } catch {}
+    }, timeoutMs);
+
+    child.stdout.on('data', (c) => {
+      stdout += c.toString('utf8');
+    });
+    child.stderr.on('data', (c) => {
+      const s = c.toString('utf8');
+      stderr += s;
+      if (streamStderrPrefix) {
+        for (const line of s.split('\n')) {
+          if (line.trim()) process.stderr.write(`${line}\n`);
+        }
+      }
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ status: 1, stdout, stderr: `${stderr}\n${err.message}`, ms: Math.round(performance.now() - t0), timedOut });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({
+        status: timedOut ? 124 : (code ?? 1),
+        stdout,
+        stderr,
+        ms: Math.round(performance.now() - t0),
+        timedOut,
+      });
+    });
+  });
+}
+
+function resolveGitSha(ref) {
+  const r = spawnSync('git', ['rev-parse', '--short', ref], { cwd: REPO_ROOT, encoding: 'utf8' });
+  if (r.status === 0) return r.stdout.trim();
+  return null;
+}
+
+function resolveBaseRef(requested) {
+  if (resolveGitSha(requested)) return requested;
+  if (requested === 'origin/main' && resolveGitSha('main')) return 'main';
+  throw new Error(`Cannot resolve git base ref '${requested}'. Run 'git fetch origin main' or pass --base <ref>.`);
+}
+
+/**
+ * Exports a clean snapshot of the current repo working tree (tracked + non-ignored untracked files,
+ * excluding node_modules/.workspace/target/.git) into `destDir` AND a `.tar` archive at `tarPath`.
+ */
+function exportWorkingTreeSnapshot(destDir, tarPath, trackedListPath) {
+  fs.mkdirSync(destDir, { recursive: true });
+  const listOut = runSyncChecked(
+    'git',
+    ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+    { cwd: REPO_ROOT }
+  );
+  const files = listOut
+    .split('\0')
+    .filter(Boolean)
+    .filter((rel) => {
+      if (rel === 'node_modules' || rel.startsWith('node_modules/')) return false;
+      if (rel.includes('/.workspace/') || rel.startsWith('.workspace/')) return false;
+      return fs.existsSync(path.join(REPO_ROOT, rel));
+    });
+
+  const trackedOut = runSyncChecked('git', ['ls-files', '--cached', '-z'], { cwd: REPO_ROOT });
+  const trackedFiles = trackedOut
+    .split('\0')
+    .filter(Boolean)
+    .filter((rel) => fs.existsSync(path.join(REPO_ROOT, rel)));
+  fs.writeFileSync(trackedListPath, trackedFiles.join('\0'), 'utf8');
+
+  const fileListPath = `${tarPath}.files`;
+  fs.writeFileSync(fileListPath, files.join('\0'), 'utf8');
+  const tarEnv = { ...process.env, COPYFILE_DISABLE: '1' };
+  const darwinTarFlags = process.platform === 'darwin' ? ['--no-mac-metadata', '--no-xattrs'] : [];
+  try {
+    runSyncChecked('tar', [...darwinTarFlags, '-cf', tarPath, '--null', '-T', fileListPath], {
+      cwd: REPO_ROOT,
+      env: tarEnv,
+    });
+    runSyncChecked('tar', ['-xf', tarPath, '-C', destDir], { env: tarEnv });
+  } finally {
+    try { fs.unlinkSync(fileListPath); } catch {}
+  }
+}
+
+function exportGitRefSnapshot(ref, destDir, tarPath) {
+  fs.mkdirSync(destDir, { recursive: true });
+  runSyncChecked('git', ['archive', '--format=tar', '-o', tarPath, ref], { cwd: REPO_ROOT });
+  runSyncChecked('tar', ['-xf', tarPath, '-C', destDir]);
+}
+
+function ensureDockerImage(image, buildImage) {
+  if (!buildImage) {
+    const chk = spawnSync('docker', ['image', 'inspect', image], { encoding: 'utf8', timeout: 15_000 });
+    if (chk.status === 0) return;
+  }
+  const dockerfileDir = path.join(REPO_ROOT, 'scripts', 'preflight');
+  process.stderr.write(`[preflight:linux] building Docker image ${image} from scripts/preflight/Dockerfile...\n`);
+  runSyncChecked('docker', ['build', '-t', image, dockerfileDir], {
+    cwd: REPO_ROOT,
+    stdio: 'inherit',
+  });
+}
+
+const MIN_DOCKER_FREE_MB = 2048;
+
+function checkDockerFreeSpaceMb(image) {
+  const r = spawnSync(
+    'docker',
+    ['run', '--rm', '--entrypoint', 'sh', image, '-c', "df -Pm / | awk 'NR==2{print $4}'"],
+    { encoding: 'utf8', timeout: 20_000 }
+  );
+  if (r.status !== 0) return null;
+  const mb = Number(String(r.stdout || '').trim());
+  return Number.isFinite(mb) ? mb : null;
+}
+
+function checkParallelsVmRunning(vmName) {
+  const r = spawnSync('prlctl', ['list', '-a', '-o', 'status,name'], { encoding: 'utf8', timeout: 15_000 });
+  if (r.status !== 0) {
+    return { available: false, reason: `prlctl failed: ${r.stderr || r.stdout || r.error?.message}` };
+  }
+  const lines = r.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    const m = line.match(/^(\S+)\s+(.+)$/);
+    if (m && m[2].trim() === vmName) {
+      const status = m[1].toLowerCase();
+      return {
+        available: status === 'running',
+        status,
+        reason: status === 'running' ? null : `VM '${vmName}' status is '${status}' (start it with: prlctl start "${vmName}")`,
+      };
+    }
+  }
+  return { available: false, reason: `Parallels VM '${vmName}' not found` };
+}
+
+async function runMacOs(opts, stageDir) {
+  const t0 = performance.now();
+  const prDir = path.join(stageDir, 'macos-pr');
+  const baseDir = path.join(stageDir, 'macos-base');
+  fs.cpSync(path.join(stageDir, 'pr'), prDir, { recursive: true });
+  runSyncChecked('git', ['init', '-q'], { cwd: prDir });
+  runSyncChecked('git', ['add', '--pathspec-from-file', path.join(stageDir, 'tracked.list'), '--pathspec-file-nul'], { cwd: prDir });
+  const nodeModulesSrc = path.join(REPO_ROOT, 'node_modules');
+  if (fs.existsSync(nodeModulesSrc)) {
+    fs.symlinkSync(nodeModulesSrc, path.join(prDir, 'node_modules'));
+  } else {
+    runSyncChecked(process.execPath, ['install', '--ignore-scripts'], { cwd: prDir });
+  }
+  if (opts.suites.includes('compares')) {
+    fs.cpSync(path.join(stageDir, 'base'), baseDir, { recursive: true });
+    if (fs.existsSync(nodeModulesSrc)) {
+      fs.symlinkSync(nodeModulesSrc, path.join(baseDir, 'node_modules'));
+    }
+  }
+
+  const sharedCargoTarget = path.join(os.tmpdir(), 'fnet-preflight-macos-cargo-target');
+  try { fs.rmSync(path.join(sharedCargoTarget, 'debug', 'incremental'), { recursive: true, force: true }); } catch {}
+  const args = [
+    path.join(prDir, 'scripts', 'preflight', 'inner.mjs'),
+    '--os', 'macos',
+    '--repo-dir', prDir,
+    '--suites', opts.suites.join(','),
+  ];
+  if (opts.suites.includes('compares')) args.push('--base-dir', baseDir);
+  if (opts.strictCompares) args.push('--strict-compares');
+
+  const env = {
+    ...process.env,
+    CARGO_TARGET_DIR: sharedCargoTarget,
+    FNET_TEST_CARGO_TARGET_DIR: sharedCargoTarget,
+    CARGO_INCREMENTAL: '0',
+    CARGO_PROFILE_DEV_DEBUG: '0',
+  };
+  const res = await spawnAsync(process.execPath, args, {
+    cwd: prDir,
+    env,
+    streamStderrPrefix: 'macos',
+  });
+
+  // Unlink symlinks before outer cleanup ever rmSyncs stageDir!
+  for (const d of [prDir, baseDir]) {
+    const nm = path.join(d, 'node_modules');
+    try {
+      if (fs.lstatSync(nm).isSymbolicLink()) fs.unlinkSync(nm);
+    } catch {}
+  }
+
+  const parsed = extractPreflightJson(res.stdout);
+  if (parsed) return parsed;
+  return {
+    os: 'macos',
+    ok: false,
+    wallMs: Math.round(performance.now() - t0),
+    suites: {},
+    fileTimes: [],
+    error: `inner runner exited ${res.status} without JSON report`,
+    failures: [{ suite: 'runner', target: 'macos', tail: `${res.stdout}\n${res.stderr}`.slice(-2000) }],
+  };
+}
+
+async function runLinuxDocker(opts, stageDir) {
+  const t0 = performance.now();
+  try {
+    ensureDockerImage(opts.image, opts.buildImage);
+  } catch (err) {
+    return {
+      os: 'linux',
+      ok: false,
+      wallMs: Math.round(performance.now() - t0),
+      suites: {},
+      fileTimes: [],
+      error: err.message,
+      failures: [{ suite: 'docker', target: opts.image, tail: err.message }],
+    };
+  }
+
+  const freeMb = checkDockerFreeSpaceMb(opts.image);
+  if (freeMb !== null && freeMb < MIN_DOCKER_FREE_MB) {
+    const msg = `Docker VM disk full (${freeMb} MB free, need >= ${MIN_DOCKER_FREE_MB} MB; check 'docker system df')`;
+    return {
+      os: 'linux',
+      ok: false,
+      wallMs: Math.round(performance.now() - t0),
+      suites: {},
+      fileTimes: [],
+      error: msg,
+      failures: [{ suite: 'docker', target: 'disk-space', tail: msg }],
+    };
+  }
+
+  const prSrc = path.join(stageDir, 'pr');
+  const baseSrc = path.join(stageDir, 'base');
+  const suitesArg = opts.suites.join(',');
+  const strictFlag = opts.strictCompares ? '--strict-compares' : '';
+  const hasCompares = opts.suites.includes('compares');
+
+  const innerSh = [
+    'set -e',
+    'export BUN_INSTALL_CACHE_DIR=/bun-cache',
+    'export CARGO_TARGET_DIR=/cargo-target',
+    'export FNET_TEST_CARGO_TARGET_DIR=/cargo-target',
+    'export CARGO_INCREMENTAL=0',
+    'export CARGO_PROFILE_DEV_DEBUG=0',
+    'mkdir -p /work/pr /bun-cache /cargo-target',
+    'rm -rf /cargo-target/debug/incremental',
+    'find /cargo-target/debug -maxdepth 1 -type f -perm -111 -delete 2>/dev/null || true',
+    'if [ "$(du -sm /cargo-target 2>/dev/null | cut -f1)" -gt 6144 ] 2>/dev/null; then rm -rf /cargo-target/*; fi',
+    'cp -a /src/pr/. /work/pr/',
+    'cd /work/pr',
+    'git init -q && git add --pathspec-from-file=/src/tracked.list --pathspec-file-nul',
+    'bun install --ignore-scripts >/dev/null 2>&1',
+    hasCompares
+      ? 'mkdir -p /work/base && cp -a /src/base/. /work/base/ && ln -s /work/pr/node_modules /work/base/node_modules'
+      : 'true',
+    `bun scripts/preflight/inner.mjs --os linux --repo-dir /work/pr ${hasCompares ? '--base-dir /work/base' : ''} --suites ${suitesArg} ${strictFlag}`,
+  ].join(' && ');
+
+  const dockerArgs = [
+    'run', '--rm', '--init',
+    '-v', `${prSrc}:/src/pr:ro`,
+    '-v', `${path.join(stageDir, 'tracked.list')}:/src/tracked.list:ro`,
+    ...(hasCompares ? ['-v', `${baseSrc}:/src/base:ro`] : []),
+    '-v', 'fnet-preflight-linux-cargo-target:/cargo-target',
+    '-v', 'fnet-preflight-linux-bun-cache:/bun-cache',
+    opts.image,
+    'bash', '-lc', innerSh,
+  ];
+
+  const res = await spawnAsync('docker', dockerArgs, {
+    cwd: REPO_ROOT,
+    streamStderrPrefix: 'linux',
+  });
+
+  const parsed = extractPreflightJson(res.stdout);
+  if (parsed) return parsed;
+  return {
+    os: 'linux',
+    ok: false,
+    wallMs: Math.round(performance.now() - t0),
+    suites: {},
+    fileTimes: [],
+    error: `docker exited ${res.status} without JSON report`,
+    failures: [{ suite: 'docker', target: 'linux', tail: `${res.stdout}\n${res.stderr}`.slice(-2000) }],
+  };
+}
+
+function isTransientPrlctlError(stderr) {
+  const s = String(stderr || '');
+  return (
+    s.includes('Unable to open new session') ||
+    s.includes('PrlJob_GetResult') ||
+    s.includes('GetRetCode: Invalid argument')
+  );
+}
+
+async function runPrlctlWithRetry(vmName, psCmdArgs, opts = {}) {
+  let res = null;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    res = await spawnAsync('prlctl', ['exec', vmName, ...psCmdArgs], opts);
+    if (res.status === 0 || !isTransientPrlctlError(res.stderr) || attempt === 4) {
+      return res;
+    }
+    process.stderr.write(`[preflight:windows] transient prlctl error (attempt ${attempt}/4), retrying...\n`);
+    await Bun.sleep(attempt * 2000);
+  }
+  return res;
+}
+
+async function runWindowsVm(opts, stageDir, runId) {
+  const t0 = performance.now();
+  const vmCheck = checkParallelsVmRunning(opts.vm);
+  if (!vmCheck.available) {
+    return {
+      os: 'windows',
+      ok: false,
+      wallMs: Math.round(performance.now() - t0),
+      suites: {},
+      fileTimes: [],
+      error: vmCheck.reason,
+      failures: [{ suite: 'vm', target: opts.vm, tail: vmCheck.reason }],
+    };
+  }
+
+  const winWork = `C:\\preflight\\fnet\\run-${runId}`;
+
+  // Write the full PowerShell script into a small tar bundle (pr.tar + tracked.list + run-win.ps1)
+  // streamed over `prlctl exec` stdin so we do not depend on Parallels Shared Folders or long argv.
+  const psScript = `
+$ProgressPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
+$env:PATH = "C:\\WINDOWS\\system32\\config\\systemprofile\\.bun\\bin;C:\\WINDOWS\\system32\\config\\systemprofile\\.cargo\\bin;C:\\Program Files\\Git\\cmd;C:\\Program Files\\Git\\bin;C:\\Program Files\\LLVM\\bin;C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\ARM64\\bin;$env:PATH"
+$root = "C:\\preflight\\fnet"
+$env:BUN_INSTALL_CACHE_DIR = "$root\\bun-cache"
+$env:CARGO_TARGET_DIR = "$root\\cargo-target"
+$env:FNET_TEST_CARGO_TARGET_DIR = "$root\\cargo-target"
+$env:CARGO_INCREMENTAL = "0"
+$env:CARGO_PROFILE_DEV_DEBUG = "0"
+$bun = "C:\\WINDOWS\\system32\\config\\systemprofile\\.bun\\bin\\bun.exe"
+if (-not (Test-Path $bun)) { throw "bun.exe not found at $bun" }
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "cargo not found in PATH" }
+
+$lockScript = "C:\\preflight\\lock.ps1"
+$lockAcquired = $false
+if (Test-Path $lockScript) {
+  $deadline = (Get-Date).AddMinutes(15)
+  while ($true) {
+    $lockOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $lockScript acquire -Owner fnet 2>&1) -join " "
+    if ($LASTEXITCODE -eq 0 -and $lockOut -match "acquired") {
+      $lockAcquired = $true
+      break
+    }
+    if ((Get-Date) -gt $deadline) {
+      throw "Timed out waiting for C:\\preflight\\lock.ps1 (last status: $lockOut)"
+    }
+    [Console]::Error.WriteLine("[preflight:windows] waiting for VM lock ($lockOut)...")
+    Start-Sleep -Seconds 5
+  }
+}
+
+$work = "${winWork}"
+$prDir = Join-Path $work "pr"
+New-Item -ItemType Directory -Force -Path $prDir | Out-Null
+New-Item -ItemType Directory -Force -Path $env:BUN_INSTALL_CACHE_DIR | Out-Null
+New-Item -ItemType Directory -Force -Path $env:CARGO_TARGET_DIR | Out-Null
+try {
+  & tar.exe -xf (Join-Path $work "pr.tar") -C $prDir
+  if ($LASTEXITCODE -ne 0) { throw "tar extract pr.tar failed ($LASTEXITCODE)" }
+  Push-Location $prDir
+  try {
+    $trackedList = Join-Path $work "tracked.list"
+    & git init -q
+    & git config core.autocrlf false
+    & git add "--pathspec-from-file=$trackedList" --pathspec-file-nul
+    if ($LASTEXITCODE -ne 0) { throw "git add tracked.list failed ($LASTEXITCODE)" }
+    & $bun install --ignore-scripts | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "bun install failed ($LASTEXITCODE)" }
+    & $bun (Join-Path $prDir "scripts\\preflight\\inner.mjs") --os windows --repo-dir $prDir
+    $exitCode = $LASTEXITCODE
+  } finally {
+    Pop-Location
+  }
+  exit $exitCode
+} finally {
+  if (${opts.keepTemp ? '$false' : '$true'}) {
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
+  }
+  if ($lockAcquired) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $lockScript release -Owner fnet 2>$null | Out-Null
+  }
+}
+`;
+  fs.writeFileSync(path.join(stageDir, 'run-win.ps1'), psScript, 'utf8');
+  const winBundleTar = path.join(stageDir, 'win-bundle.tar');
+  const tarEnv = { ...process.env, COPYFILE_DISABLE: '1' };
+  const darwinTarFlags = process.platform === 'darwin' ? ['--no-mac-metadata', '--no-xattrs'] : [];
+  runSyncChecked('tar', [...darwinTarFlags, '-cf', winBundleTar, '-C', stageDir, 'pr.tar', 'tracked.list', 'run-win.ps1'], {
+    env: tarEnv,
+  });
+
+  // Stage 1: upload and unpack win-bundle.tar into C:\preflight\fnet\run-<id> via binary-clean stdin.
+  const uploadCmd = encodePowerShellCommand(
+    `$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; ` +
+    `$d='${winWork}'; New-Item -ItemType Directory -Force -Path $d | Out-Null; ` +
+    `$p=Join-Path $d 'bundle.tar'; $s=[Console]::OpenStandardInput(); ` +
+    `$f=[IO.File]::Create($p); $s.CopyTo($f); $f.Close(); ` +
+    `& tar.exe -xf $p -C $d; $rc=$LASTEXITCODE; Remove-Item -Force -ErrorAction SilentlyContinue $p; exit $rc`
+  );
+  const upRes = await runPrlctlWithRetry(
+    opts.vm,
+    ['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', uploadCmd],
+    { cwd: REPO_ROOT, stdinFile: winBundleTar, timeoutMs: 5 * 60 * 1000 }
+  );
+  if (upRes.status !== 0) {
+    return {
+      os: 'windows',
+      ok: false,
+      wallMs: Math.round(performance.now() - t0),
+      suites: {},
+      fileTimes: [],
+      error: `windows VM upload failed (${upRes.status})`,
+      failures: [{ suite: 'vm', target: 'upload', tail: `${upRes.stdout}\n${upRes.stderr}`.slice(-2000) }],
+    };
+  }
+
+  // Stage 2: run the staged script via a tiny launcher.
+  const launcher = encodePowerShellCommand(
+    `$ProgressPreference='SilentlyContinue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '${winWork}\\run-win.ps1'; exit $LASTEXITCODE`
+  );
+  const res = await runPrlctlWithRetry(
+    opts.vm,
+    ['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', launcher],
+    { cwd: REPO_ROOT, streamStderrPrefix: 'windows' }
+  );
+  const parsed = extractPreflightJson(res.stdout);
+  if (parsed) return parsed;
+
+  return {
+    os: 'windows',
+    ok: false,
+    wallMs: Math.round(performance.now() - t0),
+    suites: {},
+    fileTimes: [],
+    error: `windows VM exited ${res?.status ?? 1} without JSON report`,
+    failures: [{ suite: 'vm', target: 'windows', tail: `${res?.stdout || ''}\n${res?.stderr || ''}`.slice(-2000) }],
+  };
+}
+
+async function main() {
+  let opts;
+  try {
+    opts = parsePreflightArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+  if (opts.help) {
+    printHelp();
+    process.exit(0);
+  }
+
+  const headSha = resolveGitSha('HEAD') || 'HEAD';
+  const baseRef = opts.suites.includes('compares') ? resolveBaseRef(opts.baseRef) : opts.baseRef;
+  const baseSha = resolveGitSha(baseRef) || baseRef;
+
+  const runId = `${Date.now()}-${process.pid}`;
+  // Stage under ~/.cache/fnet-preflight/ so both macOS/Docker AND Parallels \\Mac\Home share the same snapshot.
+  const homeRelStage = `.cache/fnet-preflight/run-${runId}`;
+  const stageDir = path.join(os.homedir(), homeRelStage);
+  fs.mkdirSync(stageDir, { recursive: true });
+
+  const overallStart = performance.now();
+  try {
+    process.stderr.write(
+      `[preflight] staging clean snapshot (${headSha} vs ${baseSha}) for OSes: ${opts.oses.join(', ')}...\n`
+    );
+    exportWorkingTreeSnapshot(
+      path.join(stageDir, 'pr'),
+      path.join(stageDir, 'pr.tar'),
+      path.join(stageDir, 'tracked.list')
+    );
+    if (opts.suites.includes('compares')) {
+      exportGitRefSnapshot(baseRef, path.join(stageDir, 'base'), path.join(stageDir, 'base.tar'));
+    }
+
+    // Launch all selected OSes in parallel (macOS + Linux Docker + Windows VM).
+    const tasks = opts.oses.map((osName) => {
+      if (osName === 'macos') return runMacOs(opts, stageDir);
+      if (osName === 'linux') return runLinuxDocker(opts, stageDir);
+      if (osName === 'windows') return runWindowsVm(opts, stageDir, runId);
+      throw new Error(`Unsupported OS: ${osName}`);
+    });
+
+    const results = await Promise.all(tasks);
+    const totalWallMs = Math.round(performance.now() - overallStart);
+
+    console.log('\n=== Preflight Summary ===');
+    for (const res of results) {
+      console.log(formatOsSummaryLine(res));
+    }
+
+    const slowest = computeSlowestFiles(results, 10);
+    if (slowest.length > 0) {
+      console.log('\n=== Slowest 10 Test Files ===');
+      for (let i = 0; i < slowest.length; i++) {
+        const s = slowest[i];
+        const rank = String(i + 1).padStart(2);
+        const mark = s.ok ? '✓' : '✗';
+        console.log(
+          `  ${rank}. ${mark} [${s.os.padEnd(7)}] ${formatDuration(s.ms).padStart(7)} (${s.pct.toFixed(1).padStart(4)}%)  ${s.file}`
+        );
+      }
+    }
+
+    const allFailures = results.flatMap((r) => (r.failures || []).map((f) => ({ os: r.os, ...f })));
+    if (allFailures.length > 0) {
+      console.log('\n=== Failures ===');
+      for (const f of allFailures) {
+        console.log(`\n--- [${f.os}] ${f.suite}: ${f.target} ---`);
+        console.log(f.tail);
+      }
+    }
+
+    const prLine = formatPrPreflightLine(results, { headSha, baseSha });
+    console.log(`\nTotal wall time: ${formatDuration(totalWallMs)}`);
+    console.log('\nPaste into PR body:');
+    console.log(prLine);
+
+    if (opts.json) {
+      console.log('\n' + JSON.stringify({ ok: results.every((r) => r.ok), totalWallMs, prLine, results, slowest }, null, 2));
+    }
+
+    process.exit(results.every((r) => r.ok) ? 0 : 1);
+  } finally {
+    if (!opts.keepTemp) {
+      try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
+    } else {
+      process.stderr.write(`[preflight] kept staging dir: ${stageDir}\n`);
+    }
+  }
+}
+
+await main();
