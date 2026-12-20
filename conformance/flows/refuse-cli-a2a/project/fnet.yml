@@ -1,0 +1,6 @@
+name: conf-refuse-cli-a2a
+features:
+  runtime:
+    type: bun
+  cli:
+    a2a: true

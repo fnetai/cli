@@ -1,0 +1,10 @@
+main:
+  steps:
+    - done:
+        return: "ok"
+
+menu:
+  resource: cafe://menu
+  steps:
+    - serve:
+        return: "espresso"

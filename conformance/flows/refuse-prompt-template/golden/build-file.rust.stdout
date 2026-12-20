@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "status": 1,
+  "stderr": "Building workflow failed! Flow 'review' uses 'prompt-template:' (MCP prompt template), which is not supported in the Rust flow runtime yet.\n"
+}

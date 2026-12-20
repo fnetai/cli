@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "status": 1,
+  "stderr": "Building workflow failed! Step /main/show uses 'page:', which requires a browser UI and is not supported in the Rust runtime. Use the Bun runtime for browser page flows.\n"
+}

@@ -266,6 +266,12 @@ export default async function initFeaturesRust(apiContext) {
   const websocketEnabled = features.cli?.websocket?.enabled === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
 
+  if (features.cli?.a2a === true || features.cli?.a2a?.enabled === true) {
+    throw new Error(
+      `Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet.`
+    );
+  }
+
   // Project resources (cli.mcp.resources): for workflows, FlowFrontend.compile() already ran
   // readProjectResources(..., kind: 'flow') preserving readme/input/flows/bpmn. Only invoke
   // kind: 'node' here for fnode projects so non-MCP Rust projects keep byte-identical `.workspace/fnode.yml`.

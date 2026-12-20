@@ -599,7 +599,35 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
   }
 
   for (const [key, node] of Object.entries(ir.nodes || {})) {
-    if (node.kind === 'workflow' || node.kind === 'subworkflow') continue;
+    if (node.kind === 'workflow' || node.kind === 'subworkflow') {
+      const triggers = node.triggers || {};
+      if (triggers.resource) {
+        throw new Error(
+          `Flow '${node.name}' uses 'resource:' (MCP resource), which is not supported in the Rust flow runtime yet.`
+        );
+      }
+      if (triggers.promptTemplate) {
+        throw new Error(
+          `Flow '${node.name}' uses 'prompt-template:' (MCP prompt template), which is not supported in the Rust flow runtime yet.`
+        );
+      }
+      if (triggers.skill) {
+        throw new Error(
+          `Flow '${node.name}' uses 'skill:' (A2A skill), which is not supported in the Rust flow runtime yet.`
+        );
+      }
+      if (triggers.agentDesk) {
+        throw new Error(
+          `Flow '${node.name}' uses 'agent:' (A2A front desk), which is not supported in the Rust flow runtime yet.`
+        );
+      }
+      if (Array.isArray(triggers.tool?.changes) && triggers.tool.changes.length > 0) {
+        throw new Error(
+          `Flow '${node.name}' uses 'changes:' (MCP resource change notifications), which is not supported in the Rust flow runtime yet.`
+        );
+      }
+      continue;
+    }
 
     switch (node.kind) {
       case 'form':
@@ -711,6 +739,13 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       const modKey = node.common.wait ? 'wait' : 'signal';
       throw new Error(
         `Step ${key} uses '${modKey}:' modifier, which is not supported in the Rust flow runtime yet.`
+      );
+    }
+
+    if (node.common && Object.hasOwn(node.common, 'page')) {
+      throw new Error(
+        `Step ${key} uses 'page:', which requires a browser UI and is not supported in the Rust runtime. ` +
+        `Use the Bun runtime for browser page flows.`
       );
     }
   }

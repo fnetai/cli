@@ -1,0 +1,6 @@
+main:
+  steps:
+    - show:
+        page:
+          title: "Demo Page"
+        return: "ok"

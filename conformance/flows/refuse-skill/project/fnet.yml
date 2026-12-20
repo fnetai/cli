@@ -1,0 +1,4 @@
+name: conf-refuse-skill
+features:
+  runtime:
+    type: bun

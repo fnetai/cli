@@ -1,0 +1,5 @@
+description: "Step-level page: modifier (browser UI only; Bun builds cleanly, Rust fails fast)"
+kind: fnet
+runs:
+  - id: build-file
+    mode: build
