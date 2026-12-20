@@ -836,7 +836,12 @@ sys.exit(os.waitstatus_to_exitcode(status))
       '  2000  1000  555 S    Thu Dec 17 23:00:02 2026',
       '  3000  2000  555 S    Thu Dec 17 23:00:03 2026',
     ].join('\n'));
-    const r1 = reconcileTrackedTree(tracked, snap1, { rootPid: 1000, rootExited: false, rootStartId: null });
+    const r1 = reconcileTrackedTree(tracked, snap1, {
+      rootPid: 1000,
+      rootExited: false,
+      rootStartId: null,
+      selfPidOverride: 500,
+    });
     expect(r1.rootStartId).toBe('ps:Thu Dec 17 23:00:01 2026');
     // Deepest-descendant-first: 3000, 2000, 1000
     expect(r1.verifiedPids).toEqual([3000, 2000, 1000]);
@@ -856,6 +861,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
       rootPid: 1000,
       rootExited: true,
       rootStartId: r1.rootStartId,
+      selfPidOverride: 500,
     });
     // Reused 1000, reused 2000, and unrelated 2999 MUST NOT be signaled!
     // Reparented 3000 and its post-snapshot fork 4000 MUST be verified deepest-first!
