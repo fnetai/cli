@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.70.0](https://github.com/fnetai/cli/compare/v1.69.0...v1.70.0) (2026-12-20)
+
+
+### Features
+
+* **cli:** emit pipeline output in input order by default (`--pipeline-order completion` restores the previous Bun completion order) and bound concurrency to 256 (`--pipeline-concurrency N`, 1..=65536) across Bun and Rust ([1692c87](https://github.com/fnetai/cli/commit/1692c874f4a395d62907b96b10705731747c9717))
+* **conformance:** add runtime-agnostic conformance runner, CI leg, and Phase 1a corpus ([#451](https://github.com/fnetai/cli/issues/451)) ([#453](https://github.com/fnetai/cli/issues/453)) ([146292c](https://github.com/fnetai/cli/commit/146292c1545974b62a8dedc36e270873452a0369))
+* **conformance:** Phase 1b corpus (streams, call-1, http, secrets), HTTP mode, and twin-test pruning ([#451](https://github.com/fnetai/cli/issues/451)) ([#454](https://github.com/fnetai/cli/issues/454)) ([91cd687](https://github.com/fnetai/cli/commit/91cd687ccbca4d7a60234b0997453e19bc4d397b))
+* **flows:** deterministic `print_steps: true` format (`/main/<step>`) and opt-in ISO-8601 UTC ms `print_steps: { timestamp: true }` across Bun and Rust ([#452](https://github.com/fnetai/cli/issues/452)) ([6c881f9](https://github.com/fnetai/cli/commit/6c881f9d162f115c25929a5d7783aac02c21b1fe))
+* **preflight:** add 3-OS local preflight harness and test-hygiene guard ([#472](https://github.com/fnetai/cli/issues/472)) ([4564e0e](https://github.com/fnetai/cli/commit/4564e0ef7da4bd3c284f6e7572f72186141a671a))
+* **rust:** enable `tokio` `time` feature on standalone async Rust nodes (`Cargo.toml`) so `tokio::time::sleep` and `tokio::time::timeout` work out of the box without extra dependencies ([846ed28](https://github.com/fnetai/cli/commit/846ed281e95c6730dd873fa43833b83177c77db1))
+* **rust:** implement flow-level MCP resource:, list:, complete:, changes:, and subscriptions ([#460](https://github.com/fnetai/cli/issues/460) Step 2) ([#464](https://github.com/fnetai/cli/issues/464)) ([5d1f275](https://github.com/fnetai/cli/commit/5d1f2758639aaafb3bba6dc90bdb23cbb73394da))
+* **rust:** implement http: flow step with reqwest gating and conformance parity ([#460](https://github.com/fnetai/cli/issues/460) Step 1) ([#462](https://github.com/fnetai/cli/issues/462)) ([3fd8de4](https://github.com/fnetai/cli/commit/3fd8de41895004c2fd2672054888d121d5d3bf59))
+* **rust:** support flow wait: and signal: steps and modifiers ([#460](https://github.com/fnetai/cli/issues/460) Step 4) ([#467](https://github.com/fnetai/cli/issues/467)) ([5e4a40a](https://github.com/fnetai/cli/commit/5e4a40af8f931aa2cb38e9865a5a10a31d6d1793))
+* **rust:** support flow-level MCP prompt-template: ([#460](https://github.com/fnetai/cli/issues/460) Step 3) ([#466](https://github.com/fnetai/cli/issues/466)) ([b40d520](https://github.com/fnetai/cli/commit/b40d520e935d33f8899b4e113ff0736b9bda6706))
+* **rust:** write `print_steps: true` step markers to stdout in default/server CLI modes to match Bun (protocol modes `call`, `pipeline`, and MCP stdio remain diverted to stderr) ([ce2a2cf](https://github.com/fnetai/cli/commit/ce2a2cff01e814df1c3ebc3309922a786332cd4b))
+
+
+### Bug Fixes
+
+* **cli:** drop a single leading `--` separator in `fnode`/`fnet` wrapper commands (`cli`, `cli:dev`, `serve`, `watch`, `app`, `compile`) so flags like `fnet cli -- --stdout-format json` reach the program cleanly on both Bun and Rust ([15992a6](https://github.com/fnetai/cli/commit/15992a655b25c146ab3bb231058672fb706ef82e))
+* **cli:** reject bare `--pipeline-mode`, `--pipeline-format`, `--pipeline-order`, and `--pipeline-concurrency` flags with exit 1 on Bun (matching Rust) and make the last occurrence win across mixed hyphen/underscore spellings on both runtimes ([1692c87](https://github.com/fnetai/cli/commit/1692c874f4a395d62907b96b10705731747c9717))
+* **cli:** skip only empty or ASCII space/tab blank lines in JSON pipeline `lines` mode and keep lone `\r` intact across Bun and Rust (on Rust, `\r`-only, U+2028, VT, FF, NBSP-only, and NBSP-prefixed JSON lines now error instead of being trimmed) ([1692c87](https://github.com/fnetai/cli/commit/1692c874f4a395d62907b96b10705731747c9717))
+* **rust:** complete http: error-fact parity (TLS self-signed, ERR_INVALID_URL, TypeError name, empty reason phrase) ([#465](https://github.com/fnetai/cli/issues/465)) ([926ec43](https://github.com/fnetai/cli/commit/926ec43403f0e850e0df1fe1acaa71574dab38cb))
+* **rust:** drop Error: prefix on default CLI uncaught Core/flow errors to match Bun ([#455](https://github.com/fnetai/cli/issues/455)) ([#458](https://github.com/fnetai/cli/issues/458)) ([b0ee89f](https://github.com/fnetai/cli/commit/b0ee89f9febcc349e0fb7cb7b8bde45473684581))
+* **rust:** fail fast on unsupported flow triggers, page:, and cli.a2a ([#460](https://github.com/fnetai/cli/issues/460)) ([#461](https://github.com/fnetai/cli/issues/461)) ([8eb2cd3](https://github.com/fnetai/cli/commit/8eb2cd3b46659a1bbb49779bd733289e60466b36))
+* **rust:** report panicking sync and async Rust Cores (including `Drop`-panicking errors) as per-line errors (`Error processing line: ...`) without stopping the pipeline ([1692c87](https://github.com/fnetai/cli/commit/1692c874f4a395d62907b96b10705731747c9717))
+* **rust:** stop CLI option parsing at `--` in Rust binaries (matching Bun; flags after `--` are no longer parsed as `--pipeline-*`, `--cli-mode`, `--stdout-format`, `--json`, `--help`, `--version`, or Core options) ([15992a6](https://github.com/fnetai/cli/commit/15992a655b25c146ab3bb231058672fb706ef82e))
+
+
+### Performance Improvements
+
+* **rust:** poll only woken futures in async pipeline via std::task::Wake ([#444](https://github.com/fnetai/cli/issues/444)) ([#447](https://github.com/fnetai/cli/issues/447)) ([4e5d48d](https://github.com/fnetai/cli/commit/4e5d48de50fe06973fe38e0af3bf4f1c609364a8))
+
+
+### Documentation
+
+* **changelog:** add Removed, visible-behaviour and Bun 1.5.0 notes to 1.69.0 ([#441](https://github.com/fnetai/cli/issues/441)) ([e391835](https://github.com/fnetai/cli/commit/e391835243b4ecda7e8c76f55d02967023b0eddd))
+* **expert:** cover Bun 1.5.x release in bun.md ([#471](https://github.com/fnetai/cli/issues/471)) ([1e8143f](https://github.com/fnetai/cli/commit/1e8143f8f25511983a38152b2eea2a3dff81104f))
+* **flows:** document fire-and-forget parallel: sibling contract ([#347](https://github.com/fnetai/cli/issues/347)) ([#440](https://github.com/fnetai/cli/issues/440)) ([8cda5c3](https://github.com/fnetai/cli/commit/8cda5c30a6a9737355bca03908e352fe051e2a23))
+
 ## [1.69.0](https://github.com/fnetai/cli/compare/v1.68.1...v1.69.0) (2026-12-20)
 
 
