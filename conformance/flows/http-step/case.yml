@@ -39,6 +39,8 @@ http_fixture:
     status_text: "unknown"
     content_type: text/plain
     body: "unknown-status"
+  /err-599-empty:
+    raw_response: "HTTP/1.1 599 \r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nempty"
   /slow:
     status: 200
     delay_ms: 800
@@ -129,6 +131,12 @@ runs:
       - "true"
       - "--err_url"
       - "${FIXTURE_URL}/err-599"
+  - id: empty-reason-599
+    argv:
+      - "--err404"
+      - "true"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-599-empty"
   - id: redirect-no-referer
     argv:
       - "--single_get"
@@ -182,6 +190,11 @@ runs:
       - "--cli-mode"
       - "call"
     stdin: '{"single_get":true,"target_url":"${CLOSED_PORT_URL}/x"}'
+  - id: invalid-url-call1
+    argv:
+      - "--cli-mode"
+      - "call"
+    stdin: '{"single_get":true,"target_url":"not-a-url"}'
   - id: invalid-json-ct
     argv:
       - "--single_get"

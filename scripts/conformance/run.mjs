@@ -421,6 +421,10 @@ function startHttpFixtureServer(routes) {
           res.end('Not Found');
           return;
         }
+        if (typeof spec.raw_response === 'string') {
+          req.socket.end(spec.raw_response);
+          return;
+        }
         if (spec.redirect_countdown === true) {
           const n = Number(urlObj.searchParams.get('n') || '0');
           if (n > 0) {
