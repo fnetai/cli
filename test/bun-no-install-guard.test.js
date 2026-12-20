@@ -1,7 +1,9 @@
 import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parse } from '@babel/parser';
+import { linkRepoNodeModules, unlinkRepoNodeModules } from './helpers/bun-workspace.js';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const TEST_DIR = path.join(REPO_ROOT, 'test');
@@ -216,6 +218,35 @@ export function findRawWorkspaceSpawnsWithoutNoInstall(source, relPath) {
   return offenders;
 }
 
+/**
+ * Finds test files that call `linkRepoNodeModules(...)` without a matching
+ * `unlinkRepoNodeModules(...)` call in the same file (preventing recursive rmSync
+ * over a linked/junctioned repo `node_modules`).
+ */
+export function findUnpairedNodeModulesLinks(source, relPath) {
+  const ast = parse(source, { sourceType: 'module', plugins: ['importAttributes'] });
+  const linkLines = [];
+  let hasUnlink = false;
+  walkAst(ast, (n) => {
+    if (n.type !== 'CallExpression') return;
+    const name =
+      n.callee?.type === 'Identifier'
+        ? n.callee.name
+        : n.callee?.type === 'MemberExpression' && !n.callee.computed
+          ? n.callee.property?.name
+          : null;
+    if (name === 'linkRepoNodeModules') {
+      linkLines.push(n.loc?.start?.line ?? 0);
+    } else if (name === 'unlinkRepoNodeModules') {
+      hasUnlink = true;
+    }
+  });
+  if (linkLines.length > 0 && !hasUnlink) {
+    return linkLines.map((line) => ({ file: relPath, line }));
+  }
+  return [];
+}
+
 function listTestFiles(dir) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -273,5 +304,57 @@ describe('Raw .workspace/src --no-install guard (#442)', () => {
     const offenders = findRawWorkspaceSpawnsWithoutNoInstall(sample, 'sample.test.js');
     expect(offenders.length).toBe(2);
     expect(offenders.map((o) => o.line)).toEqual([8, 14]);
+  });
+
+  test('every test calling linkRepoNodeModules pairs it with unlinkRepoNodeModules before cleanup', () => {
+    const offenders = [];
+    for (const file of listTestFiles(TEST_DIR)) {
+      const rel = path.relative(REPO_ROOT, file);
+      const src = fs.readFileSync(file, 'utf8');
+      offenders.push(...findUnpairedNodeModulesLinks(src, rel));
+    }
+    expect(offenders).toEqual([]);
+
+    const bad = `
+      import { linkRepoNodeModules } from './helpers/bun-workspace.js';
+      linkRepoNodeModules('/tmp/x');
+    `;
+    expect(findUnpairedNodeModulesLinks(bad, 'bad.test.js')).toEqual([{ file: 'bad.test.js', line: 3 }]);
+
+    const good = `
+      import { linkRepoNodeModules, unlinkRepoNodeModules } from './helpers/bun-workspace.js';
+      linkRepoNodeModules('/tmp/x');
+      unlinkRepoNodeModules('/tmp/x');
+    `;
+    expect(findUnpairedNodeModulesLinks(good, 'good.test.js')).toEqual([]);
+  });
+
+  test('linkRepoNodeModules + unlinkRepoNodeModules + recursive rmSync leaves repo node_modules intact', () => {
+    const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-link-safety-')));
+    let removed = false;
+    try {
+      const linkPath = linkRepoNodeModules(tmpRoot);
+      expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
+      expect(fs.existsSync(path.join(linkPath, 'dot-prop'))).toBe(true);
+
+      // Exact cleanup path used by tests: unlink ONLY the link, then recursively remove tmpRoot.
+      expect(unlinkRepoNodeModules(tmpRoot)).toBe(true);
+      expect(fs.existsSync(linkPath)).toBe(false);
+      // Idempotent second call
+      expect(unlinkRepoNodeModules(tmpRoot)).toBe(false);
+
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      removed = true;
+
+      // Repo's node_modules and its packages MUST still be intact!
+      const repoNm = path.join(REPO_ROOT, 'node_modules');
+      expect(fs.existsSync(repoNm)).toBe(true);
+      expect(fs.existsSync(path.join(repoNm, 'dot-prop'))).toBe(true);
+    } finally {
+      if (!removed) {
+        try { unlinkRepoNodeModules(tmpRoot); } catch {}
+        try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+      }
+    }
   });
 });

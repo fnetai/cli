@@ -6,7 +6,7 @@ import path from 'node:path';
 import BpmnModdle from 'bpmn-moddle';
 import atomJson from '../src/builder/bpmn/atom.json' with { type: 'json' };
 import flownetJson from '../src/builder/bpmn/flownet.json' with { type: 'json' };
-import { bunNoInstallArgs, linkRepoNodeModules } from './helpers/bun-workspace.js';
+import { bunNoInstallArgs, linkRepoNodeModules, unlinkRepoNodeModules } from './helpers/bun-workspace.js';
 
 const REPO = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(REPO, 'src', 'fnet-cli', 'index.js');
@@ -16,7 +16,10 @@ const IS_WIN = process.platform === 'win32';
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-call-bin-')));
 linkRepoNodeModules(ROOT);
 const CACHE = process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun', 'install', 'cache');
-afterAll(() => fs.rmSync(ROOT, { recursive: true, force: true }));
+afterAll(() => {
+  unlinkRepoNodeModules(ROOT);
+  fs.rmSync(ROOT, { recursive: true, force: true });
+});
 
 function makeEnv(homeDir, extraEnv = {}) {
   const baseEnv = { ...process.env };

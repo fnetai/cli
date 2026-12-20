@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runCall1Conformance } from './fixtures/call-1-conformance.js';
-import { bunNoInstallArgs, linkRepoNodeModules } from './helpers/bun-workspace.js';
+import { bunNoInstallArgs, linkRepoNodeModules, unlinkRepoNodeModules } from './helpers/bun-workspace.js';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
@@ -30,6 +30,7 @@ function makeTempDir(prefix, files = {}) {
 
 afterAll(() => {
   for (const d of TMP_DIRS) {
+    try { unlinkRepoNodeModules(d); } catch {}
     try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
   }
 });

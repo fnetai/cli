@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { linkRepoNodeModules } from './helpers/bun-workspace.js';
+import { linkRepoNodeModules, unlinkRepoNodeModules } from './helpers/bun-workspace.js';
 import nunjucks from 'nunjucks';
 import {
   jsComment,
@@ -539,6 +539,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       });
       expect(legacyBuild.exitCode).toBe(0);
     } finally {
+      unlinkRepoNodeModules(path.join(root, 'member-call', '.workspace'));
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
@@ -633,6 +634,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
         o5: { 'a[0]': 5 },
       });
     } finally {
+      unlinkRepoNodeModules(path.join(root, 'clean-escaped', '.workspace'));
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
