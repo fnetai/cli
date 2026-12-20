@@ -40,9 +40,9 @@ if (cliMode === 'pipeline') {
 
         // Output result
         if (pipelineFormat === 'json') {
-          console.log(JSON.stringify(result));
+          console.log(JSON.stringify(result ?? null));
         } else {
-          console.log(result);
+          console.log(result ?? null);
         }
       } catch (error) {
         console.error(`Error processing line: ${error.message}`);
@@ -93,9 +93,9 @@ if (cliMode === 'pipeline') {
 
         // Output result
         if (pipelineFormat === 'json') {
-          console.log(JSON.stringify(result, null, 2));
+          console.log(JSON.stringify(result ?? null, null, 2));
         } else {
-          console.log(result);
+          console.log(result ?? null);
         }
 
         // Ends when what was printed is written: a slow reader of a pipe gets the whole output.

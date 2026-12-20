@@ -72,7 +72,7 @@ if (cliMode === 'websocket') {
         {% endif %}
 
         // Send response back to client
-        ws.send(JSON.stringify(result));
+        ws.send(JSON.stringify(result ?? null));
         
       } catch (error) {
         // Send error to client
