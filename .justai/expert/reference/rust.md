@@ -141,7 +141,7 @@ When the CLI receives an `Err`, it writes `Error: <message>` to stderr and exits
 
 ## Async Cores (`tokio`)
 
-If your Core declares a top-level `pub async fn default`, Flownet automatically detects it (ignoring comments, string/char literals, and nested `impl` blocks), adds `tokio = { version = "1", features = ["rt-multi-thread", "macros"] }` to `Cargo.toml`, and generates an async `call` and `#[tokio::main]` CLI entry. Sync Cores pull no async runtime.
+If your Core declares a top-level `pub async fn default`, Flownet automatically detects it (ignoring comments, string/char literals, and nested `impl` blocks), adds `tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }` to `Cargo.toml` (so `tokio::time::sleep` and `tokio::time::timeout` work out of the box without extra `dependencies:`, matching Bun's `setTimeout`), and generates an async `call` and `#[tokio::main]` CLI entry. Sync Cores pull no async runtime.
 
 You can override detection explicitly with `features.runtime.async: true` or `false`.
 
