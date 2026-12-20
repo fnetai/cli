@@ -211,9 +211,6 @@ export default class Engine extends Object {
         return {
             async run(params) {
                 const Flow = await load();
-                {% if flow.parent.context.atom.doc.features.print_steps %}
-                console.log(new Date().toLocaleString(),{{ (flow.parent.context.atom.doc.title or flow.parent.context.atom.doc.name) | jsSingleString | safe }});
-                {% endif %}
                 await engine.#init({ params });{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
                 // An error that leaves the engine says no secret that was read.
                 try {
@@ -231,10 +228,6 @@ export default class Engine extends Object {
 
     // Main entry function to run workflow
     async run(params) {
-
-        {% if flow.parent.context.atom.doc.features.print_steps %}
-        console.log(new Date().toLocaleString(),{{ (flow.parent.context.atom.doc.title or flow.parent.context.atom.doc.name) | jsSingleString | safe }});
-        {% endif %}
 
         await this.#init({ params });
 {% if flow.parent.context.atom.doc.features.secrets_enabled === true %}

@@ -21,3 +21,6 @@ static NULL_VALUE: Value = Value::Null;
 {%- include "./flow_engine/path.rs.njk" %}
 {%- include "./flow_engine/rust-adapters.rs.njk" %}
 {%- include "./flow_engine/step-ops.rs.njk" %}
+{%- if rust.printStepsTimestamp %}
+{%- include "./flow_engine/print-step-timestamp.rs.njk" %}
+{%- endif %}

@@ -13,6 +13,7 @@ import createProjectReadme from '../../common/create-project-readme.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
 import FlowFrontend from '../../flow-frontend/index.js';
 
+import { resolvePrintSteps } from '../../common/print-steps.js';
 import initFeaturesRust, { toRustStringLiteral } from './api/init-features.js';
 import { buildRustTemplateContext } from './api/template-context.js';
 import initDependenciesRust from './api/init-dependencies.js';
@@ -490,8 +491,10 @@ class RustFlowBuilder {
       }
       await this.#renderFlowTemplate(path.join('src', 'flow_core.rs.njk'), path.join('src', 'flow_core.rs'));
 
+      const ps = resolvePrintSteps(this.#atom.doc.features?.print_steps);
       const { modRs, flowFiles } = await generateRustFlowsFromIR(this.#ir, {
-        printSteps: Boolean(this.#atom.doc.features?.print_steps),
+        printSteps: ps.enabled,
+        printStepsTimestamp: ps.timestamp,
         srcModules: this.#referencedSrcModules,
         pathCrates: this.#pathCrates,
         secretsEnabled: Boolean(this.#atom.doc.features.rust.secretsEnabled),

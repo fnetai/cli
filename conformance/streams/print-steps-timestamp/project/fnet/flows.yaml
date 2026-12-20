@@ -1,0 +1,11 @@
+main:
+  params:
+    - n: 1
+  steps:
+    - step_a:
+        assign:
+          - val: v::n
+    - step_b:
+        return:
+          ok: true
+          n: v::val

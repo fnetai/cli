@@ -12,10 +12,6 @@
 
   async #run(context) {
 
-    {% if workflow.parent.context.atom.doc.features.print_steps %}
-      console.log(new Date().toLocaleString(),{{indexKey | dump | safe}});
-    {% endif %}
-
     {% if context.transform.debugger %}
       debugger;
     {% endif %}

@@ -920,10 +920,8 @@ fact:
     expect(psRes.status).toBe(0);
     expect(psBunRes.stderr).toBe('');
     expect(psRes.stderr).toBe('');
-    expect(psBunRes.stdout).toContain('/main/first');
-    expect(psBunRes.stdout).toContain('/main/second');
     expect(psRes.stdout).toBe('/main/first\n/main/second\n1\n');
-    expect(psBunRes.stdout.trimEnd().endsWith('\n1')).toBe(true);
+    expect(psBunRes.stdout).toBe(psRes.stdout);
 
     // In --cli-mode call, stdout stays clean JSON while print_steps diverts to stderr on both runtimes
     const psBunCall = runTwin('bun', psBun, ['--cli-mode', 'call'], '{}\n');
@@ -932,9 +930,29 @@ fact:
     expect(psRustCall.status).toBe(0);
     expect(psBunCall.stdout).toBe('1\n');
     expect(psRustCall.stdout).toBe('1\n');
-    expect(psBunCall.stderr).toContain('/main/first');
-    expect(psBunCall.stderr).toContain('/main/second');
     expect(psRustCall.stderr).toBe('/main/first\n/main/second\n');
+    expect(psBunCall.stderr).toBe(psRustCall.stderr);
+
+    // print_steps: { timestamp: true } emits ISO-8601 UTC ms matching Date.parse() wall clock on both runtimes (#452)
+    const psTsBun = buildBunTwin('cf-b-psteps-ts', psFlow, '  print_steps:\n    timestamp: true\n');
+    const psTsRust = buildRustTwin('cf-r-psteps-ts', psFlow, '  print_steps:\n    timestamp: true\n');
+    const isoRe = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (\/main\/(?:first|second))$/;
+    for (const [rt, target] of [['bun', psTsBun], ['rust', psTsRust]]) {
+      const nowBefore = Date.now();
+      const res = runTwin(rt, target, ['--stdout-format', 'json']);
+      const nowAfter = Date.now();
+      expect({ rt, status: res.status, stderr: res.stderr }).toEqual({ rt, status: 0, stderr: '' });
+      const lines = res.stdout.trimEnd().split('\n');
+      expect({ rt, len: lines.length, last: lines[2] }).toEqual({ rt, len: 3, last: '1' });
+      const m0 = lines[0].match(isoRe);
+      const m1 = lines[1].match(isoRe);
+      expect({ rt, m0: m0?.[2], m1: m1?.[2] }).toEqual({ rt, m0: '/main/first', m1: '/main/second' });
+      const t0 = Date.parse(m0[1]);
+      const t1 = Date.parse(m1[1]);
+      expect(t0).toBeGreaterThanOrEqual(nowBefore - 5_000);
+      expect(t1).toBeLessThanOrEqual(nowAfter + 5_000);
+      expect(t1).toBeGreaterThanOrEqual(t0);
+    }
 
     // Verify all 3 fnet-reference Rust twin tags (`rust-01`, `rust-02`, `rust-03`) build with 0 warnings and run cleanly
     const refWork = makeTempDir('fnet-ref-rust-twins-');
