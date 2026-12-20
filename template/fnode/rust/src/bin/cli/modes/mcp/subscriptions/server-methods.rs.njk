@@ -1,5 +1,13 @@
 {# Thin ServerHandler subscription methods for both 2025 resources/subscribe and 2026 subscriptions/listen #}
 
+    fn on_initialized(
+        &self,
+        context: rmcp::service::NotificationContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = ()> + Send + '_ {
+        self.subscriptions.register_legacy_peer(context.peer);
+        std::future::ready(())
+    }
+
     fn accepted_subscription_filter(
         &self,
         requested: &rmcp::model::SubscriptionFilter,

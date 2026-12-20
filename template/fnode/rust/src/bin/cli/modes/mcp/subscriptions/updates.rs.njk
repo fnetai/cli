@@ -1,35 +1,157 @@
-{# Background MCP resource updates: (every: interval polling & watch: file/folder polling); included by cli/modes/mcp/subscriptions/index.rs.njk when rust.mcpUpdates #}
+{# Background MCP resource updates: (every: interval polling & watch: event-driven notify watcher); included by cli/modes/mcp/subscriptions/index.rs.njk when rust.mcpHasUpdates #}
 
 {%- if rust.mcpUpdatesHasWatch %}
-fn mcp_watch_fingerprint(path: &std::path::Path) -> String {
-    fn visit(p: &std::path::Path, out: &mut Vec<String>) {
-        let Ok(meta) = std::fs::metadata(p) else {
-            return;
-        };
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        if meta.is_dir() {
-            out.push(format!("d:{}:{mtime}", p.display()));
-            if let Ok(entries) = std::fs::read_dir(p) {
-                let mut children: Vec<std::path::PathBuf> = entries
-                    .filter_map(|e| e.ok().map(|entry| entry.path()))
-                    .collect();
-                children.sort();
-                for child in children {
-                    visit(&child, out);
+enum McpWatchTarget {
+    Dir,
+    FileName(std::ffi::OsString),
+    PendingPath(std::path::PathBuf),
+}
+
+fn mcp_canonical_or_self(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn mcp_watch_event_matches(event: &notify::Event, target: &McpWatchTarget) -> bool {
+    if matches!(event.kind, notify::EventKind::Access(_)) {
+        return false;
+    }
+    match target {
+        McpWatchTarget::Dir => true,
+        McpWatchTarget::FileName(expected_name) => event
+            .paths
+            .iter()
+            .any(|p| p.file_name() == Some(expected_name.as_os_str())),
+        McpWatchTarget::PendingPath(expected) => event
+            .paths
+            .iter()
+            .any(|p| p == expected || p.starts_with(expected)),
+    }
+}
+
+fn spawn_mcp_watch_task(
+    hub: std::sync::Arc<McpSubscriptionHub>,
+    uri: String,
+    watch_path: &'static str,
+) -> Option<tokio::task::JoinHandle<()>> {
+    use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
+
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let raw_target = {
+        let p = std::path::Path::new(watch_path);
+        if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
+    };
+
+    let (watch_dir, mode, match_target) = match std::fs::symlink_metadata(&raw_target) {
+        Ok(meta) if meta.is_dir() => (
+            raw_target,
+            RecursiveMode::Recursive,
+            McpWatchTarget::Dir,
+        ),
+        Ok(_) => {
+            let Some(parent) = raw_target.parent() else {
+                write_server_stderr_line(&format!(
+                    "{uri} cannot watch {watch_path}: parent directory does not exist."
+                ));
+                return None;
+            };
+            let Some(file_name) = raw_target.file_name() else {
+                write_server_stderr_line(&format!(
+                    "{uri} cannot watch {watch_path}: invalid file name."
+                ));
+                return None;
+            };
+            (
+                parent.to_path_buf(),
+                RecursiveMode::NonRecursive,
+                McpWatchTarget::FileName(file_name.to_os_string()),
+            )
+        }
+        Err(_) => {
+            let mut rel_tail: Vec<std::ffi::OsString> = Vec::new();
+            if let Some(name) = raw_target.file_name() {
+                rel_tail.push(name.to_os_string());
+            }
+            let mut folder = raw_target.parent().map(|p| p.to_path_buf());
+            while let Some(ref cur) = folder {
+                if std::fs::symlink_metadata(cur).is_ok() {
+                    break;
+                }
+                if let Some(name) = cur.file_name() {
+                    rel_tail.push(name.to_os_string());
+                }
+                let next = cur.parent().map(|p| p.to_path_buf());
+                if next.as_ref() == Some(cur) {
+                    folder = None;
+                    break;
+                }
+                folder = next;
+            }
+            let Some(existing_folder) = folder else {
+                write_server_stderr_line(&format!(
+                    "{uri} cannot watch {watch_path}: none of its folders is there."
+                ));
+                return None;
+            };
+            if existing_folder.parent().is_none() {
+                write_server_stderr_line(&format!(
+                    "{uri} cannot watch {watch_path}: none of its folders is there."
+                ));
+                return None;
+            }
+            let mut expected = mcp_canonical_or_self(&existing_folder);
+            for comp in rel_tail.into_iter().rev() {
+                expected.push(comp);
+            }
+            (
+                existing_folder,
+                RecursiveMode::Recursive,
+                McpWatchTarget::PendingPath(expected),
+            )
+        }
+    };
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<notify::Result<notify::Event>>();
+    let config = Config::default().with_follow_symlinks(false);
+    let mut watcher = match RecommendedWatcher::new(
+        move |res| {
+            let _ = tx.send(res);
+        },
+        config,
+    ) {
+        Ok(w) => w,
+        Err(err) => {
+            write_server_stderr_line(&format!("{uri} cannot watch {watch_path}: {err}"));
+            return None;
+        }
+    };
+    if let Err(err) = watcher.watch(&watch_dir, mode) {
+        write_server_stderr_line(&format!("{uri} cannot watch {watch_path}: {err}"));
+        return None;
+    }
+
+    Some(tokio::spawn(async move {
+        let _watcher = watcher;
+        let mut pending = false;
+        let debounce = std::time::Duration::from_millis(100);
+        let sleep = tokio::time::sleep(debounce);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                maybe_evt = rx.recv() => {
+                    let Some(evt_res) = maybe_evt else { break; };
+                    let Ok(evt) = evt_res else { continue; };
+                    if mcp_watch_event_matches(&evt, &match_target) {
+                        pending = true;
+                        sleep.as_mut().reset(tokio::time::Instant::now() + debounce);
+                    }
+                }
+                _ = &mut sleep, if pending => {
+                    pending = false;
+                    hub.notify_resource_updated(uri.clone()).await;
                 }
             }
-        } else {
-            out.push(format!("f:{}:{}:{mtime}", p.display(), meta.len()));
         }
-    }
-    let mut parts = Vec::new();
-    visit(path, &mut parts);
-    parts.join("\n")
+    }))
 }
 {%- endif %}
 
@@ -127,23 +249,13 @@ fn start_mcp_updates(
 {%- endif %}
 {%- if rust.mcpUpdatesHasWatch %}
         for &watch_path in spec.updates_watch {
-            let hub = std::sync::Arc::clone(&hub);
-            let uri = spec.uri.to_string();
-            let path_buf = std::path::PathBuf::from(watch_path);
-            handles.push(tokio::spawn(async move {
-                let mut prev = mcp_watch_fingerprint(&path_buf);
-                let mut interval =
-                    tokio::time::interval(std::time::Duration::from_millis(200));
-                interval.tick().await;
-                loop {
-                    interval.tick().await;
-                    let cur = mcp_watch_fingerprint(&path_buf);
-                    if cur != prev {
-                        prev = cur;
-                        hub.notify_resource_updated(uri.clone()).await;
-                    }
-                }
-            }));
+            if let Some(handle) = spawn_mcp_watch_task(
+                std::sync::Arc::clone(&hub),
+                spec.uri.to_string(),
+                watch_path,
+            ) {
+                handles.push(handle);
+            }
         }
 {%- endif %}
     }

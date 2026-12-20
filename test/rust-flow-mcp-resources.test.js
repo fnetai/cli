@@ -351,9 +351,82 @@ order_ids:
     expect(rOut.call2Notifs).toEqual([
       { method: 'notifications/resources/list_changed', uri: null },
     ]);
+
+    // Item 1 (#859): unsubscribed 2025 client STILL receives notifications/resources/list_changed
+    const runUnsubscribed2025 = async (rt, built) => {
+      const client = startMcpStdio(rt, built);
+      try {
+        await client.request(1, 'initialize', {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'unsub-2025', version: '1.0' },
+        });
+        client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        // Never calls resources/subscribe
+        const call = await client.request(2, 'tools/call', {
+          name: 'place_order',
+          arguments: { id: '99', drink: 'tea' },
+        });
+        return call.notifications.map((n) => n.method);
+      } finally {
+        await client.close();
+      }
+    };
+    const bUnsub = await runUnsubscribed2025('bun', bb);
+    const rUnsub = await runUnsubscribed2025('rust', rb);
+    expect(rUnsub).toEqual(['notifications/resources/list_changed']);
+    expect(rUnsub).toEqual(bUnsub);
+
+    // Items 8 & 10 (#859): 2026-07-28 subscriptions/listen receives updated + list_changed BEFORE tool response
+    const runModern2026 = async (rt, built) => {
+      const client = startMcpStdio(rt, built);
+      const meta26 = {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientCapabilities': {},
+      };
+      try {
+        // Open subscriptions/listen stream (id: 10); wait for notifications/subscriptions/acknowledged
+        client.send({
+          jsonrpc: '2.0',
+          id: 10,
+          method: 'subscriptions/listen',
+          params: {
+            notifications: {
+              resourceSubscriptions: ['cafe://orders/42', 'cafe://menu'],
+              resourcesListChanged: true,
+            },
+            _meta: meta26,
+          },
+        });
+        const ack = await client.nextMsg(5000);
+        expect(ack.method).toBe('notifications/subscriptions/acknowledged');
+
+        // Call place_order; capture exact wire arrival order up through id: 11 response
+        const call = await client.request(11, 'tools/call', {
+          name: 'place_order',
+          arguments: { id: '42', drink: 'latte' },
+          _meta: meta26,
+        });
+        expect(call.response.error).toBeUndefined();
+        return call.notifications.map((n) => ({
+          method: n.method,
+          uri: n.params?.uri ?? null,
+        }));
+      } finally {
+        await client.close();
+      }
+    };
+    const b2026 = await runModern2026('bun', bb);
+    const r2026 = await runModern2026('rust', rb);
+    expect(r2026).toEqual([
+      { method: 'notifications/resources/updated', uri: 'cafe://orders/42' },
+      { method: 'notifications/resources/updated', uri: 'cafe://menu' },
+      { method: 'notifications/resources/list_changed', uri: null },
+    ]);
+    expect(r2026).toEqual(b2026);
   }, 240_000);
 
-  test('Rust updates: { watch } emits notifications/resources/updated when watched file changes', async () => {
+  test('Rust updates: { watch } emits notifications/resources/updated via notify without following symlink loops', async () => {
     const flowsYaml = `main:
   steps:
     - hello:
@@ -364,13 +437,18 @@ notes:
     uri: notes://today
     description: Today's notes.
     updates:
-      watch: watched-note.txt
+      watch: watched-dir
   steps:
     - read:
         return: "notes"
 `;
     const rb = buildRustFlow('mcpres-watch', flowsYaml);
-    const noteFile = path.join(rb.dir, 'watched-note.txt');
+    const watchDir = path.join(rb.dir, 'watched-dir');
+    fs.mkdirSync(watchDir, { recursive: true });
+    if (process.platform !== 'win32') {
+      fs.symlinkSync('.', path.join(watchDir, 'self-loop'));
+    }
+    const noteFile = path.join(watchDir, 'note.txt');
     const client = startMcpStdio('rust', rb, { cwd: rb.dir });
     try {
       const init = await client.request(1, 'initialize', {
@@ -382,8 +460,8 @@ notes:
       client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
       await client.request(2, 'resources/subscribe', { uri: 'notes://today' });
 
-      // Give the watch poller one baseline tick, then create the file
-      await new Promise((r) => setTimeout(r, 260));
+      // Give the OS watcher a moment to arm, then write a file inside the watched dir containing self-loop -> .
+      await new Promise((r) => setTimeout(r, 200));
       fs.writeFileSync(noteFile, 'Buy beans.\n', 'utf8');
 
       const notif = await client.nextMsg(5000);
@@ -405,13 +483,15 @@ status:
     uri: app://status
     description: Live status snapshot.
     updates:
-      every: 5s
+      every: 5
   steps:
     - read:
         return:
           ready: true
 `;
     const rb = buildRustFlow('mcpres-static-every', flowsYaml);
+    const cliRs = fs.readFileSync(path.join(rb.dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    expect(cliRs).toContain('updates_every_ms: Some(5000)');
     expect(fs.existsSync(rb.binPath)).toBe(true);
   }, 180_000);
 });

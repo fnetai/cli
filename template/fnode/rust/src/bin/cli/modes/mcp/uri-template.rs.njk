@@ -164,121 +164,76 @@ fn expand_uri_template(
 
 #[allow(dead_code)]
 fn match_uri_template(template: &str, uri: &str) -> Option<Map<String, Value>> {
+    const MAX_LEN: usize = 1_000_000;
+    if template.len() > MAX_LEN || uri.len() > MAX_LEN {
+        return None;
+    }
     let parts = parse_uri_template(template);
-    let mut result = Map::new();
-    let mut pos = 0usize;
+    let mut pattern = String::from("^");
+    let mut names: Vec<(String, bool)> = Vec::new();
 
-    for (idx, part) in parts.iter().enumerate() {
+    for part in &parts {
         match part {
             UriTplPart::Literal(lit) => {
-                if !uri[pos..].starts_with(lit.as_str()) {
-                    return None;
-                }
-                pos += lit.len();
+                pattern.push_str(&regex::escape(lit));
             }
             UriTplPart::Expr { op, vars } => {
-                let next_lit = parts.get(idx + 1).and_then(|p| match p {
-                    UriTplPart::Literal(s) => Some(s.as_str()),
-                    _ => None,
-                });
-                let rest = &uri[pos..];
-
                 if *op == '?' || *op == '&' {
-                    let prefix = if *op == '?' { '?' } else { '&' };
-                    if !rest.starts_with(prefix) {
-                        continue;
-                    }
-                    let end = next_lit
-                        .and_then(|lit| rest[1..].find(lit).map(|o| o + 1))
-                        .unwrap_or(rest.len());
-                    let seg = &rest[1..end];
-                    pos += end;
-                    let mut pairs: std::collections::HashMap<String, Vec<String>> =
-                        std::collections::HashMap::new();
-                    for kv in seg.split('&') {
-                        if let Some(eq) = kv.find('=') {
-                            let k = &kv[..eq];
-                            let v = mcp_uri_decode(&kv[eq + 1..]);
-                            pairs.entry(k.to_string()).or_default().push(v);
-                        }
-                    }
-                    for (name, explode) in vars {
-                        if let Some(vals) = pairs.get(name) {
-                            if *explode {
-                                result.insert(
-                                    name.clone(),
-                                    Value::Array(vals.iter().cloned().map(Value::String).collect()),
-                                );
-                            } else if let Some(first) = vals.first() {
-                                result.insert(name.clone(), Value::String(first.clone()));
-                            }
-                        }
+                    for (i, (name, exploded)) in vars.iter().enumerate() {
+                        let prefix = if i == 0 && *op == '?' { r"\?" } else { "&" };
+                        pattern.push_str(prefix);
+                        pattern.push_str(&regex::escape(name));
+                        pattern.push_str("=([^&]+)");
+                        names.push((name.clone(), *exploded));
                     }
                     continue;
                 }
-
-                let prefix_char = match *op {
-                    '#' => Some('#'),
-                    '.' => Some('.'),
-                    '/' => Some('/'),
-                    ';' => Some(';'),
-                    _ => None,
+                let Some((name, exploded)) = vars.first() else {
+                    continue;
                 };
-                if let Some(p) = prefix_char {
-                    if !rest.starts_with(p) {
-                        return None;
-                    }
-                    pos += p.len_utf8();
-                }
-
-                let rem = &uri[pos..];
-                let end = match next_lit {
-                    Some(lit) => rem.find(lit)?,
-                    None => {
-                        if *op == '+' || *op == '#' {
-                            rem.len()
+                let part_pat = match *op {
+                    '\0' => {
+                        if *exploded {
+                            "([^/,]+(?:,[^/,]+)*)"
                         } else {
-                            rem.find(|c| c == '?' || c == '#').unwrap_or(rem.len())
+                            "([^/,]+)"
                         }
                     }
+                    '+' | '#' => "(.+)",
+                    '.' => r"\.([^/,]+)",
+                    '/' => {
+                        if *exploded {
+                            "/([^/,]+(?:,[^/,]+)*)"
+                        } else {
+                            "/([^/,]+)"
+                        }
+                    }
+                    _ => "([^/]+)",
                 };
-                let captured = &rem[..end];
-                if captured.is_empty() {
-                    return None;
-                }
-                if *op == '\0' && captured.contains('/') {
-                    return None;
-                }
-                pos += end;
-
-                if vars.len() == 1 {
-                    let (name, explode) = &vars[0];
-                    if *explode {
-                        let sep = if *op == '/' { '/' } else if *op == '.' { '.' } else { ',' };
-                        let vals: Vec<Value> = captured
-                            .split(sep)
-                            .map(|s| Value::String(mcp_uri_decode(s)))
-                            .collect();
-                        result.insert(name.clone(), Value::Array(vals));
-                    } else {
-                        result.insert(name.clone(), Value::String(mcp_uri_decode(captured)));
-                    }
-                } else {
-                    let sep = if *op == '/' { '/' } else if *op == '.' { '.' } else { ',' };
-                    let pieces: Vec<&str> = captured.split(sep).collect();
-                    if pieces.len() != vars.len() {
-                        return None;
-                    }
-                    for ((name, _), piece) in vars.iter().zip(pieces.iter()) {
-                        result.insert(name.clone(), Value::String(mcp_uri_decode(piece)));
-                    }
-                }
+                pattern.push_str(part_pat);
+                names.push((name.clone(), *exploded));
             }
         }
     }
-
-    if pos != uri.len() {
+    pattern.push('$');
+    if pattern.len() > MAX_LEN {
         return None;
+    }
+
+    let re = regex::Regex::new(&pattern).ok()?;
+    let caps = re.captures(uri)?;
+    let mut result = Map::new();
+    for (i, (name, exploded)) in names.iter().enumerate() {
+        let raw = caps.get(i + 1)?.as_str();
+        if *exploded && raw.contains(',') {
+            let vals: Vec<Value> = raw
+                .split(',')
+                .map(|s| Value::String(mcp_uri_decode(s)))
+                .collect();
+            result.insert(name.clone(), Value::Array(vals));
+        } else {
+            result.insert(name.clone(), Value::String(mcp_uri_decode(raw)));
+        }
     }
     Some(result)
 }

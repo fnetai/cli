@@ -143,6 +143,11 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
 
             let flow_name = entry.flow_name;
+{%- if rust.mcpSubscriptions %}
+            if context.meta.protocol_version().is_none() {
+                self.subscriptions.register_legacy_peer(context.peer.clone());
+            }
+{%- endif %}
 {%- if rust.mcpHasToolChanges %}
             let changes_args = input.clone();
 {%- endif %}

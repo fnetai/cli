@@ -62,6 +62,19 @@ fn mcp_value_to_resource_contents(
 }
 
 #[allow(dead_code)]
+fn mcp_list_item_scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => {
+            let mut normalized = Value::Number(n.clone());
+            js_json::normalize_value(&mut normalized);
+            js_json::to_string(&normalized).ok()
+        }
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
 fn mcp_scalar_to_string(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
@@ -95,7 +108,7 @@ fn mcp_expand_list_items(
             std::collections::HashMap::new();
         let mut label_parts: Vec<String> = Vec::new();
 
-        if let Some(s) = mcp_scalar_to_string(item) {
+        if let Some(s) = mcp_list_item_scalar(item) {
             if spec.variables.len() != 1 {
                 continue;
             }

@@ -1,27 +1,21 @@
 {# Static MCP subscription hub supporting both 2025 resources/subscribe and 2026 subscriptions/listen #}
 
 #[allow(dead_code)]
-#[derive(Clone, Debug)]
-enum McpSubscriptionEvent {
-    Updated(String),
-    ListChanged,
-}
-
-#[allow(dead_code)]
 struct McpSubscriptionHub {
     legacy_peers: std::sync::Mutex<
         std::collections::HashMap<usize, (rmcp::service::Peer<rmcp::RoleServer>, std::collections::HashSet<String>)>,
     >,
-    broadcast_tx: tokio::sync::broadcast::Sender<McpSubscriptionEvent>,
+    modern_sinks: std::sync::Mutex<Vec<(usize, rmcp::service::SubscriptionSink)>>,
+    next_sink_id: std::sync::atomic::AtomicUsize,
 }
 
 #[allow(dead_code)]
 impl McpSubscriptionHub {
     fn new() -> Self {
-        let (broadcast_tx, _) = tokio::sync::broadcast::channel(256);
         Self {
             legacy_peers: std::sync::Mutex::new(std::collections::HashMap::new()),
-            broadcast_tx,
+            modern_sinks: std::sync::Mutex::new(Vec::new()),
+            next_sink_id: std::sync::atomic::AtomicUsize::new(1),
         }
     }
 
@@ -29,6 +23,19 @@ impl McpSubscriptionHub {
         peer.peer_info()
             .map(|arc| std::sync::Arc::as_ptr(&arc) as usize)
             .unwrap_or(0)
+    }
+
+    fn register_legacy_peer(&self, peer: rmcp::service::Peer<rmcp::RoleServer>) {
+        if peer.is_transport_closed() {
+            return;
+        }
+        let key = Self::peer_key(&peer);
+        if let Ok(mut guard) = self.legacy_peers.lock() {
+            guard.retain(|_, (p, _)| !p.is_transport_closed());
+            guard
+                .entry(key)
+                .or_insert_with(|| (peer, std::collections::HashSet::new()));
+        }
     }
 
     fn subscribe_legacy(&self, peer: rmcp::service::Peer<rmcp::RoleServer>, uri: String) {
@@ -63,8 +70,17 @@ impl McpSubscriptionHub {
         all
     }
 
+    fn snapshot_modern_sinks(&self) -> Vec<rmcp::service::SubscriptionSink> {
+        match self.modern_sinks.lock() {
+            Ok(guard) => guard.iter().map(|(_, s)| s.clone()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     async fn notify_resource_updated(&self, uri: String) {
-        let _ = self.broadcast_tx.send(McpSubscriptionEvent::Updated(uri.clone()));
+        for sink in self.snapshot_modern_sinks() {
+            let _ = sink.notify_resource_updated(uri.clone()).await;
+        }
         let peers: Vec<rmcp::service::Peer<rmcp::RoleServer>> = {
             match self.legacy_peers.lock() {
                 Ok(mut guard) => {
@@ -86,7 +102,9 @@ impl McpSubscriptionHub {
     }
 
     async fn notify_resource_list_changed(&self) {
-        let _ = self.broadcast_tx.send(McpSubscriptionEvent::ListChanged);
+        for sink in self.snapshot_modern_sinks() {
+            let _ = sink.notify_resource_list_changed().await;
+        }
         let peers: Vec<rmcp::service::Peer<rmcp::RoleServer>> = {
             match self.legacy_peers.lock() {
                 Ok(mut guard) => {
@@ -102,22 +120,16 @@ impl McpSubscriptionHub {
     }
 
     async fn listen_stream(&self, context: rmcp::service::SubscriptionContext) -> Result<(), rmcp::ErrorData> {
-        let mut rx = self.broadcast_tx.subscribe();
-        loop {
-            tokio::select! {
-                biased;
-                _ = context.cancelled() => return Ok(()),
-                evt = rx.recv() => match evt {
-                    Ok(McpSubscriptionEvent::Updated(uri)) => {
-                        let _ = context.sink().notify_resource_updated(uri).await;
-                    }
-                    Ok(McpSubscriptionEvent::ListChanged) => {
-                        let _ = context.sink().notify_resource_list_changed().await;
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
-                }
-            }
+        let id = self
+            .next_sink_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut guard) = self.modern_sinks.lock() {
+            guard.push((id, context.sink().clone()));
         }
+        context.cancelled().await;
+        if let Ok(mut guard) = self.modern_sinks.lock() {
+            guard.retain(|(entry_id, _)| *entry_id != id);
+        }
+        Ok(())
     }
 }

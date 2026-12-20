@@ -61,9 +61,9 @@ async fn handle_mcp_complete(
 
     match spec.source {
         McpCompletionSource::Values(list) => {
-            let typed = request.argument.value.to_ascii_lowercase();
+            let typed = request.argument.value.to_lowercase();
             for &candidate in list {
-                if candidate.to_ascii_lowercase().starts_with(&typed) {
+                if candidate.to_lowercase().starts_with(&typed) {
                     values.push(candidate.to_string());
                 }
             }

@@ -18,6 +18,20 @@ place_order:
           drink: v::drink
           state: placed
 
+order:
+  resource:
+    uri: "cafe://orders/{id}"
+    title: An order
+    description: The state of an order.
+    list: open_orders
+  params:
+    - id: ""
+  steps:
+    - find:
+        return:
+          id: v::id
+          state: ready
+
 menu:
   resource:
     uri: cafe://menu
@@ -38,25 +52,33 @@ about:
     - write:
         return: "# Cafe Counter"
 
-order:
+files:
   resource:
-    uri: "cafe://orders/{id}"
-    title: An order
-    description: The state of an order.
-    list: open_orders
+    uri: "cafe://files/{+path}"
   params:
-    - id: ""
+    - path: ""
   steps:
-    - find:
+    - read:
         return:
-          id: v::id
-          state: ready
+          path: v::path
+
+pair:
+  resource:
+    uri: "cafe://pair/{a}-{b}"
+  params:
+    - a: ""
+    - b: ""
+  steps:
+    - read:
+        return:
+          a: v::a
+          b: v::b
 
 tag_view:
   resource:
     uri: "cafe://tags/{tag}"
     complete:
-      tag: [espresso, earl-grey, latte]
+      tag: [espresso, earl-grey, latte, "Éclair"]
   params:
     - tag: ""
   steps:
@@ -70,4 +92,5 @@ open_orders:
         return:
           - id: "42"
             title: A latte
+          - true
           - "7"

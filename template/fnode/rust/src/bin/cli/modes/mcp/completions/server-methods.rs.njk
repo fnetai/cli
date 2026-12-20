@@ -1,4 +1,4 @@
-{# Thin ServerHandler complete() method; included by server.rs.njk and tools.rs.njk when rust.mcpHasCompletions #}
+{# Thin ServerHandler complete() and custom-request fallback for unknown completion ref types; included by server.rs.njk and tools.rs.njk when rust.mcpHasCompletions #}
 
     fn complete(
         &self,
@@ -6,4 +6,23 @@
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> impl std::future::Future<Output = Result<rmcp::model::CompleteResult, rmcp::ErrorData>> + Send + '_ {
         async move { handle_mcp_complete(request, &context).await }
+    }
+
+    fn on_custom_request(
+        &self,
+        request: rmcp::model::CustomRequest,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::CustomResult, rmcp::ErrorData>> + Send + '_ {
+        if request.method == "completion/complete" {
+            std::future::ready(Err(rmcp::ErrorData::invalid_params(
+                "Unsupported completion reference",
+                None,
+            )))
+        } else {
+            std::future::ready(Err(rmcp::ErrorData::new(
+                rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+                request.method,
+                None,
+            )))
+        }
     }

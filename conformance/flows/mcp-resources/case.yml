@@ -1,4 +1,4 @@
-description: "Flow-level MCP resource:, URI templates, list:, and complete: over stdio (#460 Step 2)"
+description: "Flow-level MCP resource:, URI normalization, template capture semantics, list: order, and complete: over stdio (#460 Step 2)"
 kind: fnet
 runs:
   - id: list-resources
@@ -51,6 +51,96 @@ runs:
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
       {"jsonrpc":"2.0","method":"notifications/initialized"}
       {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://orders/a%20b"}}
+  - id: url-dot-segments
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://files/../../etc/passwd"}}
+  - id: url-encoded-dot-segments
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://files/%2E%2E/%2E%2E/etc/passwd"}}
+  - id: url-parent-not-found
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://orders/.."}}
+  - id: url-scheme-case
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"CAFE://menu"}}
+  - id: url-space-encoding
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://orders/a b"}}
+  - id: url-invalid
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"not a uri"}}
+  - id: tpl-greedy-split
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://pair/1-2-3"}}
+  - id: tpl-empty-not-found
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://orders/"}}
+  - id: tpl-query-hash
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://orders/x?k=1#f"}}
   - id: complete-static
     argv:
       - --cli-mode
@@ -61,3 +151,23 @@ runs:
       {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
       {"jsonrpc":"2.0","method":"notifications/initialized"}
       {"jsonrpc":"2.0","id":2,"method":"completion/complete","params":{"ref":{"type":"ref/resource","uri":"cafe://tags/{tag}"},"argument":{"name":"tag","value":"e"}}}
+  - id: complete-unicode
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"completion/complete","params":{"ref":{"type":"ref/resource","uri":"cafe://tags/{tag}"},"argument":{"name":"tag","value":"é"}}}
+  - id: complete-unknown-ref
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"completion/complete","params":{"ref":{"type":"ref/unknown","uri":"cafe://menu"},"argument":{"name":"tag","value":"e"}}}

@@ -159,9 +159,21 @@ export default async function initDependenciesRust(apiContext) {
     }
   }
 
-  if (rustViewFlags(rust).needsSchemaValidator) {
+  const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources);
+
+  if (views.needsSchemaValidator) {
     depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
     depMap.set('regex', '1');
+  } else if (views.mcpNeedsUriTemplate) {
+    depMap.set('regex', '1');
+  }
+
+  if (views.mcpHasFlowResources) {
+    depMap.set('url', '2');
+  }
+
+  if (views.mcpUpdatesHasWatch) {
+    depMap.set('notify', '8');
   }
 
   if (rust.secretsEnabled) {
