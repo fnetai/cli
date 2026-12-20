@@ -1,0 +1,75 @@
+{# Shared MCP named-flow invocation helper with cancellation, panic containment, and secret redaction; included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsFlowInvoke #}
+
+fn extract_mcp_join_error(join_err: tokio::task::JoinError) -> String {
+    let msg = if join_err.is_panic() {
+        let payload = join_err.into_panic();
+        if let Some(s) = payload.downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = payload.downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "task panicked".to_string()
+        }
+    } else {
+        join_err.to_string()
+    };
+{%- if rust.secretsEnabled %}
+    {{ rust.libIdent }}::redact(&msg)
+{%- else %}
+    msg
+{%- endif %}
+}
+
+async fn invoke_mcp_flow(
+    flow_name: &'static str,
+    input: Value,
+    ct: Option<&rmcp::service::RequestContext<rmcp::RoleServer>>,
+) -> Result<Value, rmcp::ErrorData> {
+{%- if rust.flowNeedsProcess %}
+    let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
+    let cancel_for_task = cancel.clone();
+    let mut handle = tokio::spawn(async move {
+        match {{ rust.libIdent }}::call_flow_checked_with_cancel(flow_name, input, cancel_for_task).await {
+            Ok(val) => Ok(val),
+            Err(err) => Err(extract_mcp_call_error(&err)),
+        }
+    });
+{%- else %}
+    let mut handle = tokio::spawn(async move {
+        match {{ rust.libIdent }}::call_flow_checked(flow_name, input).await {
+            Ok(val) => Ok(val),
+            Err(err) => Err(extract_mcp_call_error(&err)),
+        }
+    });
+{%- endif %}
+    let core_result = if let Some(ctx) = ct {
+        tokio::select! {
+            biased;
+            _ = ctx.ct.cancelled() => {
+{%- if rust.flowNeedsProcess %}
+                cancel.cancel();
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle).await;
+{%- endif %}
+                handle.abort();
+                return Err(rmcp::ErrorData::new(
+                    rmcp::model::ErrorCode(-32800),
+                    "Request cancelled",
+                    None,
+                ));
+            }
+            join_res = &mut handle => match join_res {
+                Ok(r) => r,
+                Err(join_err) => Err((extract_mcp_join_error(join_err), None)),
+            },
+        }
+    } else {
+        match handle.await {
+            Ok(r) => r,
+            Err(join_err) => Err((extract_mcp_join_error(join_err), None)),
+        }
+    };
+    match core_result {
+        Ok(val) => Ok(val),
+        Err((msg, _facts)) => Err(rmcp::ErrorData::internal_error(msg, None)),
+    }
+}

@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"completions":{},"resources":{"subscribe":true,"listChanged":true},"tools":{"listChanged":true}},"serverInfo":{"name":"conf-mcp-resources","version":"0.0.1"}}}
+{"jsonrpc":"2.0","id":2,"result":{"contents":[{"uri":"cafe://orders/a%20b","mimeType":"application/json","text":"{\"id\":\"a b\",\"state\":\"ready\"}"}]}}

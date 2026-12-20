@@ -8,6 +8,9 @@ struct McpFlowToolSpec {
     input_schema_json: &'static str,
     output_schema_json: Option<&'static str>,
     annotations_json: Option<&'static str>,
+{%- if rust.mcpHasToolChanges %}
+    changes: &'static [McpToolChangeSpec],
+{%- endif %}
 }
 
 const MCP_FLOW_TOOL_SPECS: &[McpFlowToolSpec] = &[
@@ -19,6 +22,9 @@ const MCP_FLOW_TOOL_SPECS: &[McpFlowToolSpec] = &[
         input_schema_json: {{ t.inputSchemaJson | dump | safe }},
         output_schema_json: {% if t.outputSchemaJson %}Some({{ t.outputSchemaJson | dump | safe }}){% else %}None{% endif %},
         annotations_json: {% if t.annotationsJson %}Some({{ t.annotationsJson | dump | safe }}){% else %}None{% endif %},
+{%- if rust.mcpHasToolChanges %}
+        changes: &[{% for c in t.changes or [] %}McpToolChangeSpec { uri: {{ c.uriLiteral | safe }}, variables: &[{% for v in c.variableLiterals %}{{ v | safe }}{% if not loop.last %}, {% endif %}{% endfor %}], lists: {{ 'true' if c.lists else 'false' }} }{% if not loop.last %}, {% endif %}{% endfor %}],
+{%- endif %}
     },
 {% endfor %}];
 
@@ -28,10 +34,16 @@ struct McpFlowToolEntry {
     tool: rmcp::model::Tool,
     input_validator: jsonschema::Validator,
     output_validator: Option<jsonschema::Validator>,
+{%- if rust.mcpHasToolChanges %}
+    changes: &'static [McpToolChangeSpec],
+{%- endif %}
 }
 
 struct FlownetMcpServer {
     tools: Vec<McpFlowToolEntry>,
+{%- if rust.mcpSubscriptions %}
+    subscriptions: std::sync::Arc<McpSubscriptionHub>,
+{%- endif %}
 }
 
 impl FlownetMcpServer {
@@ -71,26 +83,24 @@ impl FlownetMcpServer {
                 tool,
                 input_validator,
                 output_validator,
+{%- if rust.mcpHasToolChanges %}
+                changes: spec.changes,
+{%- endif %}
             });
         }
+{%- if rust.mcpSubscriptions %}
+        Ok(Self {
+            tools,
+            subscriptions: std::sync::Arc::new(McpSubscriptionHub::new()),
+        })
+{%- else %}
         Ok(Self { tools })
+{%- endif %}
     }
 }
 
 impl rmcp::ServerHandler for FlownetMcpServer {
-    fn get_info(&self) -> rmcp::model::ServerConfig {
-        let caps = rmcp::model::ServerCapabilities::builder()
-            .enable_tools()
-            .enable_tool_list_changed()
-{%- if rust.mcpHasProjectResources %}
-            .enable_resources()
-            .enable_resources_list_changed()
-{%- endif %}
-            .build();
-        rmcp::model::ServerConfig::new(caps).with_server_info(
-            rmcp::model::Implementation::new(MCP_SERVER_NAME, MCP_SERVER_VERSION),
-        )
-    }
+    {% include "./server-info.rs.njk" %}
 
     fn list_tools(
         &self,
@@ -133,6 +143,9 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
 
             let flow_name = entry.flow_name;
+{%- if rust.mcpHasToolChanges %}
+            let changes_args = input.clone();
+{%- endif %}
 {%- if rust.flowNeedsProcess %}
             let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
             let cancel_for_task = cancel.clone();
@@ -197,6 +210,11 @@ impl rmcp::ServerHandler for FlownetMcpServer {
 
             match core_result {
                 Ok(val) => {
+{%- if rust.mcpHasToolChanges %}
+                    if !entry.changes.is_empty() {
+                        announce_mcp_tool_changes(&self.subscriptions, entry.changes, &changes_args).await;
+                    }
+{%- endif %}
                     let serialized = js_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
                     if let Some(ref output_validator) = entry.output_validator {
                         if !val.is_object() {
@@ -252,43 +270,5 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
         }
     }
-{%- if rust.mcpHasProjectResources %}
-
-    fn list_resources(
-        &self,
-        _request: Option<rmcp::model::PaginatedRequestParams>,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> impl std::future::Future<Output = Result<rmcp::model::ListResourcesResult, rmcp::ErrorData>> + Send + '_ {
-        let items = MCP_PROJECT_RESOURCES
-            .iter()
-            .map(|r| {
-                rmcp::model::Resource::new(r.uri, r.name)
-                    .with_title(r.title)
-                    .with_description(r.description)
-                    .with_mime_type(r.mime_type)
-            })
-            .collect();
-        std::future::ready(Ok(rmcp::model::ListResourcesResult::with_all_items(items)))
-    }
-
-    fn read_resource(
-        &self,
-        request: rmcp::model::ReadResourceRequestParams,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> impl std::future::Future<Output = Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData>> + Send + '_ {
-        let found = MCP_PROJECT_RESOURCES.iter().find(|r| r.uri == request.uri);
-        let result = match found {
-            Some(r) => Ok(rmcp::model::ReadResourceResponse::from(
-                rmcp::model::ReadResourceResult::new(vec![
-                    rmcp::model::ResourceContents::text(r.text, r.uri).with_mime_type(r.mime_type),
-                ]),
-            )),
-            None => Err(rmcp::ErrorData::invalid_params(
-                format!("Resource not found: {}", request.uri),
-                Some(serde_json::json!({ "uri": request.uri })),
-            )),
-        };
-        std::future::ready(result)
-    }
-{%- endif %}
+{%- include "./server-extensions.rs.njk" %}
 }

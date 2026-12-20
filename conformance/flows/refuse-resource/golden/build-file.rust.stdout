@@ -1,5 +1,0 @@
-{
-  "ok": false,
-  "status": 1,
-  "stderr": "Building workflow failed! Flow 'menu' uses 'resource:' (MCP resource), which is not supported in the Rust flow runtime yet.\n"
-}

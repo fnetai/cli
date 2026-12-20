@@ -8,6 +8,9 @@ struct FlownetMcpServer {
 {%- if rust.mcpToolOutputSchemaJson %}
     output_validator: jsonschema::Validator,
 {%- endif %}
+{%- if rust.mcpSubscriptions %}
+    subscriptions: std::sync::Arc<McpSubscriptionHub>,
+{%- endif %}
 }
 
 impl FlownetMcpServer {
@@ -51,24 +54,15 @@ impl FlownetMcpServer {
 {%- if rust.mcpToolOutputSchemaJson %}
             output_validator,
 {%- endif %}
+{%- if rust.mcpSubscriptions %}
+            subscriptions: std::sync::Arc::new(McpSubscriptionHub::new()),
+{%- endif %}
         })
     }
 }
 
 impl rmcp::ServerHandler for FlownetMcpServer {
-    fn get_info(&self) -> rmcp::model::ServerConfig {
-        let caps = rmcp::model::ServerCapabilities::builder()
-            .enable_tools()
-            .enable_tool_list_changed()
-{%- if rust.mcpHasProjectResources %}
-            .enable_resources()
-            .enable_resources_list_changed()
-{%- endif %}
-            .build();
-        rmcp::model::ServerConfig::new(caps).with_server_info(
-            rmcp::model::Implementation::new(MCP_SERVER_NAME, MCP_SERVER_VERSION),
-        )
-    }
+    {% include "./server-info.rs.njk" %}
 
     fn list_tools(
         &self,
@@ -263,43 +257,5 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
         }
     }
-{%- if rust.mcpHasProjectResources %}
-
-    fn list_resources(
-        &self,
-        _request: Option<rmcp::model::PaginatedRequestParams>,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> impl std::future::Future<Output = Result<rmcp::model::ListResourcesResult, rmcp::ErrorData>> + Send + '_ {
-        let items = MCP_PROJECT_RESOURCES
-            .iter()
-            .map(|r| {
-                rmcp::model::Resource::new(r.uri, r.name)
-                    .with_title(r.title)
-                    .with_description(r.description)
-                    .with_mime_type(r.mime_type)
-            })
-            .collect();
-        std::future::ready(Ok(rmcp::model::ListResourcesResult::with_all_items(items)))
-    }
-
-    fn read_resource(
-        &self,
-        request: rmcp::model::ReadResourceRequestParams,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> impl std::future::Future<Output = Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData>> + Send + '_ {
-        let found = MCP_PROJECT_RESOURCES.iter().find(|r| r.uri == request.uri);
-        let result = match found {
-            Some(r) => Ok(rmcp::model::ReadResourceResponse::from(
-                rmcp::model::ReadResourceResult::new(vec![
-                    rmcp::model::ResourceContents::text(r.text, r.uri).with_mime_type(r.mime_type),
-                ]),
-            )),
-            None => Err(rmcp::ErrorData::invalid_params(
-                format!("Resource not found: {}", request.uri),
-                Some(serde_json::json!({ "uri": request.uri })),
-            )),
-        };
-        std::future::ready(result)
-    }
-{%- endif %}
+{%- include "./server-extensions.rs.njk" %}
 }

@@ -1,4 +1,4 @@
-name: conf-refuse-resource
+name: conf-mcp-resources
 features:
   runtime:
     type: bun

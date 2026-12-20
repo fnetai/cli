@@ -1,0 +1,126 @@
+{# Static completion/complete handler supporting ref/resource and ref/prompt #}
+
+#[allow(dead_code)]
+fn mcp_completion_scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => {
+            let mut normalized = Value::Number(n.clone());
+            js_json::normalize_value(&mut normalized);
+            js_json::to_string(&normalized).ok()
+        }
+        Value::Bool(b) => Some(if *b { "true" } else { "false" }.to_string()),
+        _ => None,
+    }
+}
+
+async fn handle_mcp_complete(
+    request: rmcp::model::CompleteRequestParams,
+    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Result<rmcp::model::CompleteResult, rmcp::ErrorData> {
+    let spec = match &request.r#ref {
+        rmcp::model::Reference::Prompt(p) => {
+            if !MCP_KNOWN_PROMPT_NAMES.contains(&p.name.as_str()) {
+                return Err(rmcp::ErrorData::invalid_params(
+                    format!("Prompt {} not found", p.name),
+                    None,
+                ));
+            }
+            MCP_PROMPT_COMPLETIONS
+                .iter()
+                .find(|s| s.ref_key == p.name && s.arg_name == request.argument.name)
+        }
+        rmcp::model::Reference::Resource(r) => {
+            if !MCP_KNOWN_RESOURCE_URIS.contains(&r.uri.as_str()) {
+                return Err(rmcp::ErrorData::invalid_params(
+                    format!("Resource template {} not found", r.uri),
+                    None,
+                ));
+            }
+            MCP_RESOURCE_COMPLETIONS
+                .iter()
+                .find(|s| s.ref_key == r.uri && s.arg_name == request.argument.name)
+        }
+        _ => {
+            return Err(rmcp::ErrorData::invalid_params(
+                "Unsupported completion reference",
+                None,
+            ));
+        }
+    };
+
+    let Some(spec) = spec else {
+        let info = rmcp::model::CompletionInfo::with_pagination(Vec::new(), Some(0), false)
+            .map_err(|e| rmcp::ErrorData::internal_error(e, None))?;
+        return Ok(rmcp::model::CompleteResult::new(info));
+    };
+
+    let mut values: Vec<String> = Vec::new();
+    let mut explicit_total: Option<u32> = None;
+    let mut explicit_has_more = false;
+
+    match spec.source {
+        McpCompletionSource::Values(list) => {
+            let typed = request.argument.value.to_ascii_lowercase();
+            for &candidate in list {
+                if candidate.to_ascii_lowercase().starts_with(&typed) {
+                    values.push(candidate.to_string());
+                }
+            }
+        }
+        McpCompletionSource::Flow(flow_name) => {
+            let mut arg_map = Map::new();
+            if let Some(ctx_args) = request.context.as_ref().and_then(|c| c.arguments.as_ref()) {
+                for (k, v) in ctx_args {
+                    arg_map.insert(k.clone(), Value::String(v.clone()));
+                }
+            }
+            let mut input = Map::new();
+            input.insert(
+                String::from("value"),
+                Value::String(request.argument.value.clone()),
+            );
+            input.insert(String::from("arguments"), Value::Object(arg_map));
+
+            let out = invoke_mcp_flow(flow_name, Value::Object(input), Some(context)).await?;
+            match &out {
+                Value::String(s) => values.push(s.clone()),
+                Value::Array(arr) => {
+                    for item in arr {
+                        if let Some(s) = mcp_completion_scalar(item) {
+                            values.push(s);
+                        }
+                    }
+                }
+                Value::Object(obj) => {
+                    if let Some(arr) = obj.get("values").and_then(|v| v.as_array()) {
+                        for item in arr {
+                            if let Some(s) = mcp_completion_scalar(item) {
+                                values.push(s);
+                            }
+                        }
+                    }
+                    if let Some(t) = obj.get("total").and_then(|v| v.as_u64()) {
+                        explicit_total = u32::try_from(t).ok();
+                    }
+                    if let Some(hm) = obj.get("hasMore").and_then(|v| v.as_bool()) {
+                        explicit_has_more = hm;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let more = values.len() > rmcp::model::CompletionInfo::MAX_VALUES;
+    let total = explicit_total.unwrap_or_else(|| values.len() as u32);
+    values.truncate(rmcp::model::CompletionInfo::MAX_VALUES);
+
+    let info = rmcp::model::CompletionInfo::with_pagination(
+        values,
+        Some(total),
+        more || explicit_has_more,
+    )
+    .map_err(|e| rmcp::ErrorData::internal_error(e, None))?;
+    Ok(rmcp::model::CompleteResult::new(info))
+}

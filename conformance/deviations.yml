@@ -95,13 +95,6 @@ deviations:
       regex: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z (/[^\\n]+)$"
       replace: "<ISO_UTC_MS> $1"
 
-  - target: flows/refuse-resource/build-file
-    runtime: rust
-    stream: stdout
-    ref: "fnetai/cli#460"
-    reason: "Flow-level resource: is refused fast at fnet build time on Rust until #460 step 2 implements MCP resources"
-    golden_override: flows/refuse-resource/golden/build-file.rust.stdout
-
   - target: flows/refuse-prompt-template/build-file
     runtime: rust
     stream: stdout
@@ -122,13 +115,6 @@ deviations:
     ref: "fnetai/cli#460"
     reason: "Flow-level agent: is refused fast at fnet build time on Rust until #460 step 9 implements Rust A2A mode"
     golden_override: flows/refuse-agent/golden/build-file.rust.stdout
-
-  - target: flows/refuse-changes/build-file
-    runtime: rust
-    stream: stdout
-    ref: "fnetai/cli#460"
-    reason: "Flow-level changes: on a tool: flow is refused fast at fnet build time on Rust until #460 step 2 implements MCP subscriptions"
-    golden_override: flows/refuse-changes/golden/build-file.rust.stdout
 
   - target: flows/refuse-page/build-file
     runtime: rust
@@ -178,3 +164,45 @@ deviations:
     ref: "fnetai/cli#423 (P3: Big-number / float-overflow JSON parsing)"
     reason: "Bun JSON.parse overflows 1e400 to Infinity then serializes as null, whereas serde_json refuses out-of-range float literals"
     regex: "^\\{\n  \"ok\": false,\n  \"caught\": true\n\\}\n$"
+
+  - target: flows/mcp-resources/list-resources
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 692-byte MCP JSON-RPC responses and resource metadata; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/struct fields in different order"
+    golden_override: flows/mcp-resources/golden/list-resources.rust.stdout
+
+  - target: flows/mcp-resources/list-templates
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 463-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/ResourceTemplate fields in different order"
+    golden_override: flows/mcp-resources/golden/list-templates.rust.stdout
+
+  - target: flows/mcp-resources/read-static-json
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 377-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-resources/golden/read-static-json.rust.stdout
+
+  - target: flows/mcp-resources/read-static-markdown
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 364-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-resources/golden/read-static-markdown.rust.stdout
+
+  - target: flows/mcp-resources/read-template-encoded
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 396-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-resources/golden/read-template-encoded.rust.stdout
+
+  - target: flows/mcp-resources/complete-static
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 352-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-resources/golden/complete-static.rust.stdout

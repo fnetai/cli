@@ -1,0 +1,8 @@
+{# MCP resource subscriptions orchestrator; included by cli/modes/mcp/index.rs.njk when rust.mcpSubscriptions #}
+{%- include "./hub.rs.njk" %}
+{%- if rust.mcpHasToolChanges %}
+{%- include "./changes.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpHasUpdates %}
+{%- include "./updates.rs.njk" %}
+{%- endif %}

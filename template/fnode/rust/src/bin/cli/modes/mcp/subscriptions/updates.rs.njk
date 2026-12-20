@@ -1,0 +1,152 @@
+{# Background MCP resource updates: (every: interval polling & watch: file/folder polling); included by cli/modes/mcp/subscriptions/index.rs.njk when rust.mcpUpdates #}
+
+{%- if rust.mcpUpdatesHasWatch %}
+fn mcp_watch_fingerprint(path: &std::path::Path) -> String {
+    fn visit(p: &std::path::Path, out: &mut Vec<String>) {
+        let Ok(meta) = std::fs::metadata(p) else {
+            return;
+        };
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        if meta.is_dir() {
+            out.push(format!("d:{}:{mtime}", p.display()));
+            if let Ok(entries) = std::fs::read_dir(p) {
+                let mut children: Vec<std::path::PathBuf> = entries
+                    .filter_map(|e| e.ok().map(|entry| entry.path()))
+                    .collect();
+                children.sort();
+                for child in children {
+                    visit(&child, out);
+                }
+            }
+        } else {
+            out.push(format!("f:{}:{}:{mtime}", p.display(), meta.len()));
+        }
+    }
+    let mut parts = Vec::new();
+    visit(path, &mut parts);
+    parts.join("\n")
+}
+{%- endif %}
+
+fn start_mcp_updates(
+    hub: std::sync::Arc<McpSubscriptionHub>,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    let mut handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    for spec in MCP_FLOW_RESOURCE_SPECS {
+{%- if rust.mcpUpdatesHasEvery %}
+        if let Some(every_ms) = spec.updates_every_ms {
+            let hub = std::sync::Arc::clone(&hub);
+            let spec_ref: &'static McpFlowResourceSpec = spec;
+            handles.push(tokio::spawn(async move {
+                let mut last: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
+{%- if rust.mcpHasResourceLists %}
+                let mut last_list: Option<String> = None;
+{%- endif %}
+                let mut interval =
+                    tokio::time::interval(std::time::Duration::from_millis(every_ms));
+                let read_timeout =
+                    std::time::Duration::from_millis(every_ms.max(10_000));
+                loop {
+                    interval.tick().await;
+                    let mut targets: Vec<(String, Map<String, Value>)> = Vec::new();
+                    if !spec_ref.is_template {
+                        targets.push((spec_ref.uri.to_string(), Map::new()));
+{%- if rust.mcpHasResourceTemplates or rust.mcpHasResourceLists %}
+                    } else {
+                        let mut seen: std::collections::HashSet<String> =
+                            std::collections::HashSet::new();
+{%- if rust.mcpHasResourceLists %}
+                        if let Some(list_flow) = spec_ref.list_flow_name {
+                            if let Ok(out) = invoke_mcp_flow(list_flow, Value::Object(Map::new()), None).await {
+                                let listed_res = mcp_expand_list_items(spec_ref, &out, expand_uri_template);
+                                let listed_uris: Vec<String> = listed_res.into_iter().map(|r| r.uri).collect();
+                                let list_key = serde_json::to_string(&listed_uris).unwrap_or_default();
+                                if let Some(ref prev) = last_list {
+                                    if *prev != list_key {
+                                        hub.notify_resource_list_changed().await;
+                                    }
+                                }
+                                last_list = Some(list_key);
+                                for uri in listed_uris {
+                                    if seen.insert(uri.clone()) {
+                                        if let Some(vars) = match_uri_template(spec_ref.uri, &uri) {
+                                            targets.push((uri, vars));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+{%- endif %}
+{%- if rust.mcpHasResourceTemplates %}
+                        for uri in hub.subscribed_uris() {
+                            if seen.insert(uri.clone()) {
+                                if let Some(vars) = match_uri_template(spec_ref.uri, &uri) {
+                                    targets.push((uri, vars));
+                                }
+                            }
+                        }
+{%- endif %}
+{%- endif %}
+                    }
+                    let active_uris: std::collections::HashSet<&str> =
+                        targets.iter().map(|(u, _)| u.as_str()).collect();
+                    last.retain(|k, _| active_uris.contains(k.as_str()));
+                    for (uri, vars) in targets {
+                        let res = tokio::time::timeout(
+                            read_timeout,
+                            invoke_mcp_flow(spec_ref.flow_name, Value::Object(vars), None),
+                        )
+                        .await;
+                        let key = match res {
+                            Ok(Ok(val)) => js_json::to_string(&val).unwrap_or_else(|_| "null".to_string()),
+                            Ok(Err(err)) => {
+                                write_server_stderr_line(&format!("{uri} cannot be read again: {}", err.message));
+                                continue;
+                            }
+                            Err(_) => {
+                                write_server_stderr_line(&format!("{uri} cannot be read again: timed out"));
+                                continue;
+                            }
+                        };
+                        if let Some(prev) = last.get(&uri) {
+                            if *prev != key {
+                                hub.notify_resource_updated(uri.clone()).await;
+                            }
+                        }
+                        last.insert(uri, key);
+                    }
+                }
+            }));
+        }
+{%- endif %}
+{%- if rust.mcpUpdatesHasWatch %}
+        for &watch_path in spec.updates_watch {
+            let hub = std::sync::Arc::clone(&hub);
+            let uri = spec.uri.to_string();
+            let path_buf = std::path::PathBuf::from(watch_path);
+            handles.push(tokio::spawn(async move {
+                let mut prev = mcp_watch_fingerprint(&path_buf);
+                let mut interval =
+                    tokio::time::interval(std::time::Duration::from_millis(200));
+                interval.tick().await;
+                loop {
+                    interval.tick().await;
+                    let cur = mcp_watch_fingerprint(&path_buf);
+                    if cur != prev {
+                        prev = cur;
+                        hub.notify_resource_updated(uri.clone()).await;
+                    }
+                }
+            }));
+        }
+{%- endif %}
+    }
+    let _ = &hub;
+    handles
+}

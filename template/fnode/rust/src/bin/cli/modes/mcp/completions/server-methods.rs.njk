@@ -1,0 +1,9 @@
+{# Thin ServerHandler complete() method; included by server.rs.njk and tools.rs.njk when rust.mcpHasCompletions #}
+
+    fn complete(
+        &self,
+        request: rmcp::model::CompleteRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::CompleteResult, rmcp::ErrorData>> + Send + '_ {
+        async move { handle_mcp_complete(request, &context).await }
+    }

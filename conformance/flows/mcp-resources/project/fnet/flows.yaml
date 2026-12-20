@@ -1,0 +1,73 @@
+main:
+  steps:
+    - hello:
+        return: "counter"
+
+place_order:
+  tool: Places an order.
+  changes:
+    - "cafe://orders/{id}"
+    - cafe://menu
+  params:
+    - id: ""
+    - drink: ""
+  steps:
+    - place:
+        return:
+          id: v::id
+          drink: v::drink
+          state: placed
+
+menu:
+  resource:
+    uri: cafe://menu
+    title: The menu
+    description: The drinks of the counter.
+  steps:
+    - list:
+        return:
+          latte: 4.5
+          tea: 3
+
+about:
+  resource:
+    uri: cafe://about
+    description: About the counter.
+    mimeType: text/markdown
+  steps:
+    - write:
+        return: "# Cafe Counter"
+
+order:
+  resource:
+    uri: "cafe://orders/{id}"
+    title: An order
+    description: The state of an order.
+    list: open_orders
+  params:
+    - id: ""
+  steps:
+    - find:
+        return:
+          id: v::id
+          state: ready
+
+tag_view:
+  resource:
+    uri: "cafe://tags/{tag}"
+    complete:
+      tag: [espresso, earl-grey, latte]
+  params:
+    - tag: ""
+  steps:
+    - show:
+        return:
+          tag: v::tag
+
+open_orders:
+  steps:
+    - find:
+        return:
+          - id: "42"
+            title: A latte
+          - "7"

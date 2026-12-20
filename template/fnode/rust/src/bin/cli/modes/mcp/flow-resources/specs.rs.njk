@@ -1,0 +1,34 @@
+{# MCP flow-level resource specifications; included by cli/modes/mcp/flow-resources/index.rs.njk #}
+
+#[allow(dead_code)]
+struct McpFlowResourceSpec {
+    flow_name: &'static str,
+    name: &'static str,
+    uri: &'static str,
+    is_template: bool,
+    variables: &'static [&'static str],
+    title: Option<&'static str>,
+    description: Option<&'static str>,
+    mime_type: Option<&'static str>,
+    annotations_json: Option<&'static str>,
+    list_flow_name: Option<&'static str>,
+    updates_every_ms: Option<u64>,
+    updates_watch: &'static [&'static str],
+}
+
+const MCP_FLOW_RESOURCE_SPECS: &[McpFlowResourceSpec] = &[
+{% for r in rust.mcpFlowResources %}    McpFlowResourceSpec {
+        flow_name: {{ r.flowNameLiteral | safe }},
+        name: {{ r.nameLiteral | safe }},
+        uri: {{ r.uriLiteral | safe }},
+        is_template: {{ 'true' if r.isTemplate else 'false' }},
+        variables: &[{% for v in r.variableLiterals %}{{ v | safe }}{% if not loop.last %}, {% endif %}{% endfor %}],
+        title: {% if r.titleLiteral %}Some({{ r.titleLiteral | safe }}){% else %}None{% endif %},
+        description: {% if r.descriptionLiteral %}Some({{ r.descriptionLiteral | safe }}){% else %}None{% endif %},
+        mime_type: {% if r.mimeTypeLiteral %}Some({{ r.mimeTypeLiteral | safe }}){% else %}None{% endif %},
+        annotations_json: {% if r.annotationsJson %}Some({{ r.annotationsJson | dump | safe }}){% else %}None{% endif %},
+        list_flow_name: {% if r.listFlowNameLiteral %}Some({{ r.listFlowNameLiteral | safe }}){% else %}None{% endif %},
+        updates_every_ms: {% if r.updatesEveryMs %}Some({{ r.updatesEveryMs }}){% else %}None{% endif %},
+        updates_watch: &[{% for w in r.updatesWatchLiterals or [] %}{{ w | safe }}{% if not loop.last %}, {% endif %}{% endfor %}],
+    },
+{% endfor %}];

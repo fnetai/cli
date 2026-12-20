@@ -1,0 +1,20 @@
+{# Shared ServerHandler::get_info() for FlownetMcpServer; included by server.rs.njk and tools.rs.njk -#}
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        let caps = rmcp::model::ServerCapabilities::builder()
+            .enable_tools()
+            .enable_tool_list_changed()
+{%- if rust.mcpEnableResourcesCap %}
+            .enable_resources()
+            .enable_resources_list_changed()
+{%- if rust.mcpSubscriptions %}
+            .enable_resources_subscribe()
+{%- endif %}
+{%- endif %}
+{%- if rust.mcpHasCompletions %}
+            .enable_completions()
+{%- endif %}
+            .build();
+        rmcp::model::ServerConfig::new(caps).with_server_info(
+            rmcp::model::Implementation::new(MCP_SERVER_NAME, MCP_SERVER_VERSION),
+        )
+    }

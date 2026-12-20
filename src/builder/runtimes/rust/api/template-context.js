@@ -40,12 +40,36 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   if (base.websocketEnabled) serverModes.push('websocket');
   if (base.mcpEnabled) serverModes.push('mcp');
 
+  const mcpHasFlowTools = Array.isArray(base.mcpFlowTools) && base.mcpFlowTools.length > 0;
+  const mcpHasFlowResources = Array.isArray(base.mcpFlowResources) && base.mcpFlowResources.length > 0;
+  const mcpHasFlowPrompts = Array.isArray(base.mcpFlowPrompts) && base.mcpFlowPrompts.length > 0;
+  const mcpHasResourceTemplates = Boolean(mcpHasFlowResources && base.mcpFlowResources.some((r) => r.isTemplate));
+  const mcpHasResourceLists = Boolean(mcpHasFlowResources && base.mcpFlowResources.some((r) => Boolean(r.listFlowNameLiteral)));
+  const mcpHasToolChanges = Boolean(
+    mcpHasFlowTools && base.mcpFlowTools.some((t) => Array.isArray(t.changes) && t.changes.length > 0)
+  );
+  const mcpHasCompletions = Boolean(
+    base.mcpCompletions &&
+    ((base.mcpCompletions.resources?.length || 0) > 0 || (base.mcpCompletions.prompts?.length || 0) > 0)
+  );
   const mcpNeedsValidation = Boolean(
     base.mcpEnabled &&
     (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools)
   );
   const needsSchemaValidator = Boolean(base.validateInput || mcpNeedsValidation);
   const mcpHasProjectResources = resources.length > 0;
+  const mcpHasResources = Boolean(mcpHasProjectResources || mcpHasFlowResources);
+  const mcpEnableResourcesCap = Boolean(mcpHasResources || base.mcpSubscriptions);
+  const mcpNeedsUriTemplate = Boolean(mcpHasResourceTemplates || mcpHasToolChanges);
+  const needsCallFlow = Boolean(mcpHasFlowTools || mcpHasFlowResources || mcpHasFlowPrompts || mcpHasCompletions);
+  const mcpNeedsFlowInvoke = Boolean(mcpHasFlowResources || mcpHasFlowPrompts || mcpHasCompletions);
+  const mcpUpdatesHasEvery = Boolean(
+    base.mcpUpdates && mcpHasFlowResources && base.mcpFlowResources.some((r) => r.updatesEveryMs !== undefined)
+  );
+  const mcpUpdatesHasWatch = Boolean(
+    base.mcpUpdates && mcpHasFlowResources && base.mcpFlowResources.some((r) => Array.isArray(r.updatesWatchLiterals) && r.updatesWatchLiterals.length > 0)
+  );
+  const mcpHasUpdates = Boolean(mcpUpdatesHasEvery || mcpUpdatesHasWatch);
   const mcpHasInputResource = mcpHasProjectResources && resources.some((r) => r.kind === 'input');
   const mcpToolHasMeta = Boolean(
     base.mcpToolTitleLiteral || base.mcpToolOutputSchemaJson || base.mcpToolAnnotationsJson
@@ -78,6 +102,20 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     needsSchemaValidator,
     mcpProjectResources: resources,
     mcpHasProjectResources,
+    mcpHasFlowResources,
+    mcpHasFlowPrompts,
+    mcpHasResourceTemplates,
+    mcpHasResourceLists,
+    mcpHasToolChanges,
+    mcpHasCompletions,
+    mcpHasResources,
+    mcpEnableResourcesCap,
+    mcpNeedsUriTemplate,
+    needsCallFlow,
+    mcpNeedsFlowInvoke,
+    mcpUpdatesHasEvery,
+    mcpUpdatesHasWatch,
+    mcpHasUpdates,
     mcpHasInputResource,
     mcpToolHasMeta,
     serverHelpersSite,

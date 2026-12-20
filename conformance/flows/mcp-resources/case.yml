@@ -1,0 +1,63 @@
+description: "Flow-level MCP resource:, URI templates, list:, and complete: over stdio (#460 Step 2)"
+kind: fnet
+runs:
+  - id: list-resources
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/list"}
+  - id: list-templates
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/templates/list"}
+  - id: read-static-json
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://menu"}}
+  - id: read-static-markdown
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://about"}}
+  - id: read-template-encoded
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cafe://orders/a%20b"}}
+  - id: complete-static
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"completion/complete","params":{"ref":{"type":"ref/resource","uri":"cafe://tags/{tag}"},"argument":{"name":"tag","value":"e"}}}

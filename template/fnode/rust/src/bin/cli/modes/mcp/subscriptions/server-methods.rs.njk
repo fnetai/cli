@@ -1,0 +1,35 @@
+{# Thin ServerHandler subscription methods for both 2025 resources/subscribe and 2026 subscriptions/listen #}
+
+    fn accepted_subscription_filter(
+        &self,
+        requested: &rmcp::model::SubscriptionFilter,
+    ) -> Option<rmcp::model::SubscriptionFilter> {
+        Some(requested.clone())
+    }
+
+    fn listen(
+        &self,
+        context: rmcp::service::SubscriptionContext,
+    ) -> impl std::future::Future<Output = Result<(), rmcp::ErrorData>> + Send + '_ {
+        async move { self.subscriptions.listen_stream(context).await }
+    }
+
+    #[allow(deprecated)]
+    fn subscribe(
+        &self,
+        request: rmcp::model::SubscribeRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<(), rmcp::ErrorData>> + Send + '_ {
+        self.subscriptions.subscribe_legacy(context.peer, request.uri);
+        std::future::ready(Ok(()))
+    }
+
+    #[allow(deprecated)]
+    fn unsubscribe(
+        &self,
+        request: rmcp::model::UnsubscribeRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<(), rmcp::ErrorData>> + Send + '_ {
+        self.subscriptions.unsubscribe_legacy(&context.peer, &request.uri);
+        std::future::ready(Ok(()))
+    }

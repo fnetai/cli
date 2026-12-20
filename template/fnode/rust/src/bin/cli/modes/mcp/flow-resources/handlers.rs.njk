@@ -1,0 +1,92 @@
+{# MCP flow-level resource list, template-list, and read handlers; included by cli/modes/mcp/flow-resources/index.rs.njk #}
+
+async fn handle_mcp_list_resources(
+    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Result<rmcp::model::ListResourcesResult, rmcp::ErrorData> {
+    let mut items: Vec<rmcp::model::Resource> = Vec::new();
+    for spec in MCP_FLOW_RESOURCE_SPECS {
+        if !spec.is_template {
+            items.push(mcp_build_flow_resource(spec));
+        }
+{%- if rust.mcpHasResourceLists %}
+        else if let Some(list_flow) = spec.list_flow_name {
+            match invoke_mcp_flow(list_flow, Value::Object(Map::new()), Some(context)).await {
+                Ok(out) => {
+                    items.extend(mcp_expand_list_items(spec, &out, expand_uri_template));
+                }
+                Err(err) => {
+                    if err.code == rmcp::model::ErrorCode(-32800) {
+                        return Err(err);
+                    }
+                    write_server_stderr_line(&format!(
+                        "The resources of {} cannot be listed: {}",
+                        spec.uri, err.message
+                    ));
+                }
+            }
+        }
+{%- endif %}
+    }
+{%- if rust.mcpHasProjectResources %}
+    for r in MCP_PROJECT_RESOURCES {
+        items.push(
+            rmcp::model::Resource::new(r.uri, r.name)
+                .with_title(r.title)
+                .with_description(r.description)
+                .with_mime_type(r.mime_type),
+        );
+    }
+{%- endif %}
+    let _ = context;
+    Ok(rmcp::model::ListResourcesResult::with_all_items(items))
+}
+
+fn handle_mcp_list_resource_templates() -> rmcp::model::ListResourceTemplatesResult {
+    let items = MCP_FLOW_RESOURCE_SPECS
+        .iter()
+        .filter(|s| s.is_template)
+        .map(mcp_build_flow_resource_template)
+        .collect();
+    rmcp::model::ListResourceTemplatesResult::with_all_items(items)
+}
+
+async fn handle_mcp_read_resource(
+    request: rmcp::model::ReadResourceRequestParams,
+    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData> {
+    for spec in MCP_FLOW_RESOURCE_SPECS {
+        if !spec.is_template && spec.uri == request.uri {
+            let val = invoke_mcp_flow(spec.flow_name, Value::Object(Map::new()), Some(context)).await?;
+            let contents = mcp_value_to_resource_contents(&request.uri, &val, spec.mime_type);
+            return Ok(rmcp::model::ReadResourceResponse::from(
+                rmcp::model::ReadResourceResult::new(contents),
+            ));
+        }
+    }
+{%- if rust.mcpHasResourceTemplates %}
+    for spec in MCP_FLOW_RESOURCE_SPECS {
+        if spec.is_template {
+            if let Some(vars) = match_uri_template(spec.uri, &request.uri) {
+                let val = invoke_mcp_flow(spec.flow_name, Value::Object(vars), Some(context)).await?;
+                let contents = mcp_value_to_resource_contents(&request.uri, &val, spec.mime_type);
+                return Ok(rmcp::model::ReadResourceResponse::from(
+                    rmcp::model::ReadResourceResult::new(contents),
+                ));
+            }
+        }
+    }
+{%- endif %}
+{%- if rust.mcpHasProjectResources %}
+    if let Some(r) = MCP_PROJECT_RESOURCES.iter().find(|r| r.uri == request.uri) {
+        return Ok(rmcp::model::ReadResourceResponse::from(
+            rmcp::model::ReadResourceResult::new(vec![
+                rmcp::model::ResourceContents::text(r.text, r.uri).with_mime_type(r.mime_type),
+            ]),
+        ));
+    }
+{%- endif %}
+    Err(rmcp::ErrorData::invalid_params(
+        format!("Resource not found: {}", request.uri),
+        Some(serde_json::json!({ "uri": request.uri })),
+    ))
+}
