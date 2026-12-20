@@ -356,6 +356,9 @@ class RustFlowBuilder {
       const cliVersion = JSON.parse(readFileSync(pkgJsonPath, 'utf8')).version || '0.0.0';
       this.#atom.doc.features.rust.flowHttpUserAgentLiteral = toRustStringLiteral(`flownet/${cliVersion} (rust)`);
     }
+    if (this.#flowReqs.needsSignals) {
+      this.#atom.doc.features.rust.flowNeedsSignals = true;
+    }
     if (this.#referencedSrcModules.size > 0) {
       this.#atom.doc.features.rust.flowHasUserSrc = true;
     }
@@ -509,6 +512,7 @@ class RustFlowBuilder {
         srcModules: this.#referencedSrcModules,
         pathCrates: this.#pathCrates,
         secretsEnabled: Boolean(this.#atom.doc.features.rust.secretsEnabled),
+        flowNeedsSignals: Boolean(this.#flowReqs?.needsSignals),
       });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');
       fs.writeFileSync(path.join(flowsDir, 'mod.rs'), modRs, 'utf8');

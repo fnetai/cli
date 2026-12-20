@@ -1,0 +1,6 @@
+name: conf-wait-signal
+description: "Conformance fixture for wait and signal steps and modifiers"
+version: 1.0.0
+features:
+  runtime:
+    type: bun

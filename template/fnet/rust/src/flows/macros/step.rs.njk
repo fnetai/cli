@@ -9,6 +9,11 @@
     crate::core::flow_engine::sleep_ms_opt(({{ step.sleepExpr }}).as_ref()).await;
 {%- endif %}
 {%- endmacro %}
+{%- macro wait_register(step) %}
+{%- if step.wait %}
+    let __wait = ctx.register_wait({{ step.indexKeyLit }}, {{ step.wait.nameLit }});
+{%- endif %}
+{%- endmacro %}
 {%- macro modifiers_after(step) %}
 {%- for keyExpr in step.after.resultTargets %}
     flow.set_var(&({{ keyExpr }}), __step_result.clone())?;
@@ -16,11 +21,17 @@
 {%- for a in step.after.assigns %}
     flow.set_var(&({{ a.keyExpr }}), {% if a.isResult %}__step_result.clone(){% else %}{{ a.valExpr }}{% endif %})?;
 {%- endfor %}
+{%- if step.after.signalNameLit %}
+    ctx.emit_signal({{ step.indexKeyLit }}, {{ step.after.signalNameLit }});
+{%- endif %}
 {%- if step.after.printExpr %}
     crate::core::flow_engine::print_value_opt(({{ step.after.printExpr }}).as_ref());
 {%- endif %}
 {%- if step.after.assertExpr %}
     crate::core::flow_engine::assert_value_opt(({{ step.after.assertExpr }}).as_ref())?;
+{%- endif %}
+{%- if step.wait and (not step.wait.atEnd or step.after.returnExpr) %}
+    __wait.wait().await;
 {%- endif %}
 {%- if step.after.returnExpr %}
     return Ok(StepOutcome::Return({{ step.after.returnExpr }}));
@@ -28,13 +39,19 @@
 {%- endmacro %}
 {%- macro next_outcome(step) %}
 {%- if step.nextBlock %}
+{%- if step.wait and step.wait.atEnd %}
+    __wait.wait().await;
+{%- endif %}
     Ok(StepOutcome::Block { target: {{ step.nextBlock.targetLit }}.to_string(), ends: vec![{% for k in step.nextBlock.endsLits %}{% if not loop.first %}, {% endif %}{{ k }}.to_string(){% endfor %}], input: {{ step.nextBlock.outputExpr }} })
 {%- else %}
     Ok(StepOutcome::End)
 {%- endif %}
 {%- endmacro %}
-{%- macro end_block_handoff(endOutputExpr) %}
+{%- macro end_block_handoff(endOutputExpr, wait=null) %}
     if let Some(StepOutcome::Block { target, ends, input: __next_in }) = __ended {
+{%- if wait and wait.atEnd %}
+        __wait.wait().await;
+{%- endif %}
 {%- if endOutputExpr %}
         let __out_in = {{ endOutputExpr }};
         return Ok(StepOutcome::Block { target, ends, input: __out_in });

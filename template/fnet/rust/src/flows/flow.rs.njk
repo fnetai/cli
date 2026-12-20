@@ -110,6 +110,9 @@ pub fn run_subflow_with_undef<'a>(input: Value, explicit_undef: Vec<String>, ctx
 }
 
 async fn run_subflow_inner(input: Value, explicit_undef: Vec<String>, sub_ctx: FlowContext) -> Result<Option<Value>, FlowStepError> {
+{%- if flow.flowNeedsSignals %}
+    let (sub_ctx, _flow_signal_guard) = sub_ctx.enter_flow_instance();
+{%- endif %}
     let mut flow = FlowState::new();
     let params_map = input.as_object();
 {%- for param in flow.params %}

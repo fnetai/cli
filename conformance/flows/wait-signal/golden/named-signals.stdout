@@ -1,0 +1,5 @@
+{
+  "drinks": "drinks_ready",
+  "food": "food_ready",
+  "next": "all_done"
+}

@@ -261,10 +261,14 @@ export function detectRustFlowRequirements(ir) {
   let needsProcess = false;
   let needsCallBin = false;
   let needsHttp = false;
+  let needsSignals = false;
   const srcCalls = [];
   const crateCalls = [];
 
   for (const [key, node] of Object.entries(ir.nodes || {})) {
+    if (node.kind === 'wait' || node.kind === 'signal' || node.common?.wait || node.common?.signal) {
+      needsSignals = true;
+    }
     if (node.kind === 'pipeline') {
       needsProcess = true;
       continue;
@@ -300,7 +304,7 @@ export function detectRustFlowRequirements(ir) {
     }
   }
 
-  return { needsProcess, needsCallBin, needsHttp, srcCalls, crateCalls };
+  return { needsProcess, needsCallBin, needsHttp, needsSignals, srcCalls, crateCalls };
 }
 
 const UNSUPPORTED_SHELL_PROCESSORS = new Set([
@@ -638,12 +642,9 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
           `Step ${key} uses 'schedule:', which is not supported in the Rust flow runtime yet.`
         );
       case 'http':
-        break;
       case 'signal':
       case 'wait':
-        throw new Error(
-          `Step ${key} uses '${node.kind}:', which is not supported in the Rust flow runtime yet.`
-        );
+        break;
       case 'pipeline':
         break;
       case 'call': {
@@ -720,13 +721,6 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       }
       default:
         break;
-    }
-
-    if (node.common?.wait || node.common?.signal) {
-      const modKey = node.common.wait ? 'wait' : 'signal';
-      throw new Error(
-        `Step ${key} uses '${modKey}:' modifier, which is not supported in the Rust flow runtime yet.`
-      );
     }
 
     if (node.common && Object.hasOwn(node.common, 'page')) {

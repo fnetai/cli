@@ -13,7 +13,7 @@ import { toRustIdent, inspectRustFn, parseSrcModuleRef, parseCrateCallRef } from
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
-const SIMPLE_BLOCK_KINDS = new Set(['assign', 'return', 'output', 'modules', 'next']);
+const SIMPLE_BLOCK_KINDS = new Set(['assign', 'return', 'output', 'modules', 'next', 'wait', 'signal']);
 
 export function buildParentMap(ir) {
   const parentOf = new Map();
@@ -100,7 +100,22 @@ function buildAssignEntries(entries, opts, helpers) {
   return out;
 }
 
-function buildAfterView(node, opts, helpers, { hasResult = false, emitReturn = true } = {}) {
+function buildStepWaitView(node, hasCommonReturn) {
+  const waitName = node.common?.wait;
+  if (typeof waitName !== 'string' || !waitName) return null;
+  if (node.kind === 'raise') return null;
+  if (node.hasEndModifiers) {
+    const waitsAtEnd = Boolean(
+      hasCommonReturn || node.endIsPassed || (Boolean(node.next) && !node.endsWithChildren)
+    );
+    return waitsAtEnd ? { nameLit: toRustStringLiteral(waitName), atEnd: true } : null;
+  }
+  return (node.next || hasCommonReturn)
+    ? { nameLit: toRustStringLiteral(waitName), atEnd: false }
+    : null;
+}
+
+function buildAfterView(node, opts, helpers, { hasResult = false, emitReturn = true, emitSignal = true } = {}) {
   const common = node.common || {};
   const resultTargets = [];
   if (hasResult && Array.isArray(common.result) && common.result.length > 0) {
@@ -112,6 +127,10 @@ function buildAfterView(node, opts, helpers, { hasResult = false, emitReturn = t
     Array.isArray(common.assign) && common.assign.length > 0
       ? buildAssignEntries(common.assign, opts, helpers)
       : [];
+  const signalNameLit =
+    emitSignal && typeof common.signal === 'string' && common.signal
+      ? toRustStringLiteral(common.signal)
+      : null;
   const printExpr = hasOwn(common, 'print') ? helpers.expr(common.print, opts) : null;
   const assertExpr = hasOwn(common, 'assert') ? helpers.expr(common.assert, opts) : null;
   const returnExpr = emitReturn && hasOwn(common, 'return') ? helpers.expr(common.return, opts) : null;
@@ -119,6 +138,7 @@ function buildAfterView(node, opts, helpers, { hasResult = false, emitReturn = t
   return {
     resultTargets,
     assigns,
+    signalNameLit,
     printExpr,
     assertExpr,
     returnExpr,
@@ -145,7 +165,7 @@ function buildSimpleView(ctx) {
 
 function buildRaiseView(ctx) {
   ctx.view.raiseValueExpr = ctx.helpers.expr(ctx.node.payload?.value, ctx.opts);
-  ctx.populateTail({ emitReturn: false, emitNext: false });
+  ctx.populateTail({ emitReturn: false, emitNext: false, emitSignal: false });
 }
 
 function buildStepsView(ctx) {
@@ -267,6 +287,7 @@ function buildPipelineView(ctx) {
   const { node, opts, helpers, view } = ctx;
   const p = node.payload || {};
   if (p.dynamicError) {
+    view.wait = null;
     view.pipelineBlock = {
       dynamicErrorLit: toRustStringLiteral(p.dynamicError),
     };
@@ -623,13 +644,14 @@ function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) 
     printStepLit: printSteps ? toRustStringLiteral(node.indexKey) : null,
     printStepFn: printStepsTimestamp ? 'print_step_timestamp' : 'print_step',
     sleepExpr: hasOwn(common, 'sleep') ? helpers.expr(common.sleep, opts) : null,
+    wait: buildStepWaitView(node, hasCommonReturn),
     hasCommonReturn,
     after: null,
     nextBlock: null,
   };
 
-  const populateTail = ({ hasResult = false, emitReturn = true, emitNext = true } = {}) => {
-    view.after = buildAfterView(node, opts, helpers, { hasResult, emitReturn });
+  const populateTail = ({ hasResult = false, emitReturn = true, emitNext = true, emitSignal = true } = {}) => {
+    view.after = buildAfterView(node, opts, helpers, { hasResult, emitReturn, emitSignal });
     if (emitNext && !hasCommonReturn) {
       view.nextBlock = buildNextBlockView(node, opts, helpers);
     }
@@ -713,6 +735,7 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     indexKey: flowNode.indexKey,
     codeKey: flowNode.codeKey,
     usesWrapValue,
+    flowNeedsSignals: Boolean(codegenCtx.flowNeedsSignals),
     modules,
     steps,
     params,

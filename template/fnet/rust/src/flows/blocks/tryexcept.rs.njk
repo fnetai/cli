@@ -37,7 +37,7 @@
 {{- stepMacros.modifiers_after(step) }}
 {%- if not step.hasCommonReturn %}
 {%- if step.tryExceptBlock.hasEndMods %}
-{{- stepMacros.end_block_handoff(step.tryExceptBlock.endOutputExpr) }}
+{{- stepMacros.end_block_handoff(step.tryExceptBlock.endOutputExpr, step.wait) }}
 {%- endif %}
 {{- stepMacros.next_outcome(step) }}
 {%- endif %}

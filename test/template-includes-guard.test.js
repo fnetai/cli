@@ -75,6 +75,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/rust/src/flow_engine/path.rs.njk',
   'template/fnet/rust/src/flow_engine/print-step-timestamp.rs.njk',
   'template/fnet/rust/src/flow_engine/rust-adapters.rs.njk',
+  'template/fnet/rust/src/flow_engine/signals.rs.njk',
   'template/fnet/rust/src/flow_engine/state.rs.njk',
   'template/fnet/rust/src/flow_engine/step-ops.rs.njk',
   'template/fnet/rust/src/flow_engine/unwind.rs.njk',

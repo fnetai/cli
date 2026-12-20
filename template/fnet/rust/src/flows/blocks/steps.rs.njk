@@ -31,7 +31,7 @@
 {{- stepMacros.modifiers_after(step) }}
 {%- if not step.hasCommonReturn %}
 {%- if step.stepsBlock.hasEndMods %}
-{{- stepMacros.end_block_handoff(step.stepsBlock.endOutputExpr) }}
+{{- stepMacros.end_block_handoff(step.stepsBlock.endOutputExpr, step.wait) }}
 {%- endif %}
     Ok(StepOutcome::End)
 {%- endif %}

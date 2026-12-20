@@ -1,0 +1,37 @@
+description: "Flow wait: and signal: steps and modifiers — parallel sync, containers, early signal, dead-end vs return, broadcast, line-of-flows isolation, named signals, post-wait return/output, self-signal, and try/except (#460 Step 4)"
+kind: fnet
+runs:
+  - id: basic
+    argv: ["--stdout-format", "json", "--m_basic", "true"]
+  - id: steps-group
+    argv: ["--stdout-format", "json", "--m_steps_group", "true"]
+  - id: switch-branch
+    argv: ["--stdout-format", "json", "--m_switch_branch", "true"]
+  - id: switch-no-branch
+    argv: ["--stdout-format", "json", "--m_switch_no_branch", "true"]
+  - id: early-signal-group
+    argv: ["--stdout-format", "json", "--m_early_signal_group", "true"]
+  - id: dead-end-vs-return
+    argv: ["--stdout-format", "json", "--m_dead_end_vs_return", "true"]
+  - id: broadcast
+    argv: ["--stdout-format", "json", "--m_broadcast", "true"]
+  - id: caller-to-callee
+    argv: ["--stdout-format", "json", "--m_caller_to_callee", "true"]
+  - id: callee-to-caller
+    argv: ["--stdout-format", "json", "--m_callee_to_caller", "true"]
+  - id: sibling-isolation
+    argv: ["--stdout-format", "json", "--m_sibling_isolation", "true"]
+  - id: named-signals
+    argv: ["--stdout-format", "json", "--m_named_signals", "true"]
+  - id: post-wait-return-and-output
+    argv: ["--stdout-format", "json", "--m_post_wait_return_and_output", "true"]
+  - id: self-signal-ignored
+    argv: ["--stdout-format", "json", "--m_self_signal_ignored", "true"]
+  - id: try-except-wait
+    argv: ["--stdout-format", "json", "--m_try_except_wait", "true"]
+  - id: slow-call-early-signal
+    argv: ["--stdout-format", "json", "--m_slow_call_early_signal", "true"]
+  - id: for-loop-early-signal
+    argv: ["--stdout-format", "json", "--m_for_loop_early_signal", "true"]
+  - id: retry-with-wait
+    argv: ["--stdout-format", "json", "--m_retry_with_wait", "true"]
