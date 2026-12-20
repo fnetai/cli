@@ -1,5 +1,8 @@
 kind: fnet
 runs:
+  - id: default-cli-raise
+    argv: ["--fail", "true"]
+
   - id: http-ok-and-core-error
     mode: http
     argv: ["--cli-mode", "http"]
