@@ -7,6 +7,13 @@ pub mod flow_engine;
 #[path = "call_bin.rs"]
 pub mod call_bin;
 {%- endif %}
+{%- if rust.flowNeedsHttp %}
+
+pub const FLOWNET_HTTP_USER_AGENT: &str = {{ rust.flowHttpUserAgentLiteral | safe }};
+
+#[path = "http_client.rs"]
+pub mod http_client;
+{%- endif %}
 {%- if rust.flowHasUserSrc %}
 
 #[path = "user_src/mod.rs"]

@@ -260,12 +260,17 @@ export function parseCrateCallRef(p) {
 export function detectRustFlowRequirements(ir) {
   let needsProcess = false;
   let needsCallBin = false;
+  let needsHttp = false;
   const srcCalls = [];
   const crateCalls = [];
 
   for (const [key, node] of Object.entries(ir.nodes || {})) {
     if (node.kind === 'pipeline') {
       needsProcess = true;
+      continue;
+    }
+    if (node.kind === 'http') {
+      needsHttp = true;
       continue;
     }
     if (node.kind === 'call') {
@@ -295,7 +300,7 @@ export function detectRustFlowRequirements(ir) {
     }
   }
 
-  return { needsProcess, needsCallBin, srcCalls, crateCalls };
+  return { needsProcess, needsCallBin, needsHttp, srcCalls, crateCalls };
 }
 
 const UNSUPPORTED_SHELL_PROCESSORS = new Set([
@@ -648,10 +653,7 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
           `Step ${key} uses 'schedule:', which is not supported in the Rust flow runtime yet.`
         );
       case 'http':
-        throw new Error(
-          `Step ${key} uses 'http:', which is deferred past Phase 8b/8c in the Rust flow runtime. ` +
-          `Use a Rust crate in 'dependencies:' or 'call: bin:<name>' for HTTP calls.`
-        );
+        break;
       case 'signal':
       case 'wait':
         throw new Error(

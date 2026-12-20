@@ -542,6 +542,56 @@ function buildCallView(ctx) {
   ctx.populateTail({ hasResult: true });
 }
 
+function buildHttpField(val, fallback, { node, opts, helpers, resolveModule }) {
+  const effective = val === undefined ? fallback : val;
+  if (isExprIR(effective) && effective.$expr === 'm') {
+    const raw = String(effective.path || '').trim();
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(raw)) {
+      const fnIdent = resolveModule(raw);
+      if (!fnIdent) {
+        throw new Error(
+          `Step ${node.indexKey} references 'm::${raw}', which is not in scope (either undefined or not marked with 'export:').`
+        );
+      }
+      return { isModuleHook: true, fnIdent, expr: 'None' };
+    }
+  }
+  return {
+    isModuleHook: false,
+    fnIdent: null,
+    expr: effective === undefined ? 'None' : helpers.expr(effective, opts),
+  };
+}
+
+function buildHttpView(ctx) {
+  const { node, view } = ctx;
+  const p = node.payload || {};
+  const url = buildHttpField(p.url, undefined, ctx);
+  const method = buildHttpField(p.method, 'GET', ctx);
+  const headers = buildHttpField(p.headers, { $expr: 'object', entries: [] }, ctx);
+  const timeout = buildHttpField(p.timeout, 30000, ctx);
+  const params = buildHttpField(p.params, undefined, ctx);
+  const body = buildHttpField(p.body, undefined, ctx);
+  const fields = [
+    { name: 'url', ...url },
+    { name: 'method', ...method },
+    { name: 'headers', ...headers },
+    { name: 'timeout', ...timeout },
+    { name: 'params', ...params },
+    { name: 'body', ...body },
+  ];
+  const hooks = fields
+    .filter((f) => f.isModuleHook)
+    .map((f) => ({ field: f.name, fnIdent: f.fnIdent }));
+  view.httpBlock = {
+    stepLit: toRustStringLiteral(node.name || node.indexKey),
+    hasHooks: hooks.length > 0,
+    fields,
+    hooks,
+  };
+  ctx.populateTail({ hasResult: true });
+}
+
 const BLOCK_BUILDERS = {
   simple: buildSimpleView,
   raise: buildRaiseView,
@@ -552,6 +602,7 @@ const BLOCK_BUILDERS = {
   retry: buildRetryView,
   parallel: buildParallelView,
   pipeline: buildPipelineView,
+  http: buildHttpView,
   call: buildCallView,
 };
 

@@ -153,8 +153,8 @@
     ]
   },
   "l23": {
-    "status": 1,
-    "intentionalFix": false,
+    "status": 0,
+    "intentionalFix": true,
     "files": [
       "B_0_0_http.js"
     ]

@@ -129,7 +129,7 @@ main:
 
 ## 4. What is supported
 
-- **All core flow steps:** `assign:`, `return:`, `output:` / `input`, `if::` / `elseif::` / `else:`, `switch:`, `for:` (arrays), `steps:`, `next:`, `enabled:`, `parallel:` (`all`, `race`, `any`, `allSettled` — matching Bun's fire-and-forget detached sibling contract on early error or win; see `reference/flows.md`), `retry:` (`fixed`, `linear`, `exponential`, `maxDelay`), `sleep:`, `try:` / `except:` / `onerror:` / `raise:`, `modules:` (`use:m::`), `print:`, and subflow `call:`. (Both Bun and Rust refuse iterating objects with `for:`, and Flownet has no `for:` range or `break`/`continue`.)
+- **All core flow steps:** `assign:`, `return:`, `output:` / `input`, `if::` / `elseif::` / `else:`, `switch:`, `for:` (arrays), `steps:`, `next:`, `enabled:`, `parallel:` (`all`, `race`, `any`, `allSettled` — matching Bun's fire-and-forget detached sibling contract on early error or win; see `reference/flows.md`), `retry:` (`fixed`, `linear`, `exponential`, `maxDelay`), `sleep:`, `try:` / `except:` / `onerror:` / `raise:`, `modules:` (`use:m::`), `print:`, `http:` (native `reqwest 0.12` with `rustls` + webpki roots, gated on flows that use `http:`), and subflow `call:`. (Both Bun and Rust refuse iterating objects with `for:`, and Flownet has no `for:` range or `break`/`continue`.)
 - **Local Rust modules (`call: src:<module>`):** call top-level `pub [async] fn` functions in `src/<name>.rs` or `src/<dir>/mod.rs` (default function `default`, or named functions via `import: src:<module>` + `call: <fn>`). Supports typed `serde` parameters or `serde_json::Value`, list `args` spread across parameters, optional `&crate::Context` when `secrets:` is declared, structured `FlowError`, and panic catching. Only referenced `src/` modules are compiled.
 - **Cargo crates (`call: crate:<name>::<fn>`):** declare crates under `dependencies:` in `fnet.yml` and call them with `call: crate:<name>::<fn>` or `import: crate:<name>` + `call: <fn>`.
 - **Installed Flownet binaries (`call: bin:<name>`):** invoke any `fbin`-installed Rust or Bun binary over `call/1` with SHA-256 verification, `timeout:`, `maxBytes:`, `env:`, `cwd:`, and `[<step>]` stderr forwarding.
@@ -143,7 +143,7 @@ Flownet enforces strict runtime isolation and fails fast at `fnet build` with ac
 
 - **JavaScript / Node imports:** `npm:` packages and `node:` built-ins are refused. Use Cargo `dependencies:`, local `src/<name>.rs` modules, or `call: bin:<name>`.
 - **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused (use Bun for browser UI / form flows).
-- **Not yet supported in Rust flows:** `http:` steps (use a Cargo crate or `call: bin:`), `wait:` / `signal:` steps and modifiers, `receive:` (Atom durable wait), `schedule:`, flow-level `resource:`, `prompt-template:`, `skill:` (A2A), and `prompt:` (MCP elicitation).
+- **Not yet supported in Rust flows:** `wait:` / `signal:` steps and modifiers, `receive:` (Atom durable wait), `schedule:`, flow-level `resource:`, `prompt-template:`, `skill:` (A2A), and `prompt:` (MCP elicitation).
 - **Unsupported `@fnet/shell-flow` features in `shell:`:** `steps:`, `parallel:`, `retry::`, `each::`, `when:`, `fork:`, `json::`, `file::`, `http::`, `echo:`, and `{{...}}` templates.
 - **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, and name collisions between flows and `src/*.rs` modules. (A callee returning a type that does not implement `serde::Serialize` fails during Cargo compilation with a `rustc` `E0277` error rather than a pre-Cargo refusal.)
 
@@ -164,6 +164,7 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **Missing values inside `e::`** | Absent `v::` / `for::` and missing error fields (`error["code"]`) evaluate to `Value::Null` (YAML `{ k: v::missing }` still omits `"k"`) | `undefined` (omitted by `JSON.stringify`) |
 | **`from:` without `import:`** | Refused at build time with a hint to use `import:` | Ignores `call: <fn>` and calls `default` / returns `null` |
 | **Default stdout (without `--stdout-format json`)** | Top-level `null` prints nothing; other non-strings print as 2-space pretty JSON | Top-level `null` prints `null`; other non-strings print via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
+| **`http:` TLS trust store & `User-Agent`** | Uses bundled `webpki-roots` only (private CAs via `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` are not trusted); default `User-Agent: flownet/<cli version> (rust)` unless overridden; requires Rust `1.88+` | Uses system / Bun trust store (honors `NODE_EXTRA_CA_CERTS`); default `User-Agent: Bun/<version>` |
 
 ## Related
 

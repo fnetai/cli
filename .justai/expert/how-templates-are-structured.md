@@ -86,8 +86,8 @@ owns one job and the builder computes decisions before rendering.
 
 - **Rust CLI (`template/fnode/rust/src/bin/`):** root `cli.rs.njk` + partials under `cli/core/*` (`args/`, `help`, `main-async`, `main-sync`, `net/strict-http1`, `output`, `secrets`, `server/`, `validate/`) and `cli/modes/*` (`call/`, `http/`, `mcp/`, `mcp/transport-http/`, `pipeline/`, `webhook/`, `websocket/`).
 - **Rust library (`template/fnode/rust/src/`):** root `lib.rs.njk` + partials under `lib/` (`errors`, `output-schema`, `secrets/`, `call/`).
-- **Rust flow runtime (`template/fnet/rust/src/`):** `flow_engine.rs.njk` + `flow_engine/*`; `call_bin.rs.njk` + `call_bin/{sha-cache,env-and-stdio,process/**,call/**,pipeline,shell/**}`; `flow_core.rs.njk`.
-- **Rust flow blocks (`template/fnet/rust/src/flows/`):** `mod.rs.njk`, `flow.rs.njk`, `macros/step.rs.njk`, `blocks/{index,simple,raise,steps,switch,for,tryexcept,retry,parallel,pipeline}.rs.njk` and `blocks/call/{index,bin,shell,subworkflow,function,atom}.rs.njk`, fed by pure view-model objects from `src/builder/runtimes/rust/flow-views.js`.
+- **Rust flow runtime (`template/fnet/rust/src/`):** `flow_engine.rs.njk` + `flow_engine/*`; `call_bin.rs.njk` + `call_bin/{sha-cache,env-and-stdio,process/**,call/**,pipeline,shell/**}`; `http_client.rs.njk`; `flow_core.rs.njk`.
+- **Rust flow blocks (`template/fnet/rust/src/flows/`):** `mod.rs.njk`, `flow.rs.njk`, `macros/step.rs.njk`, `blocks/{index,simple,raise,steps,switch,for,tryexcept,retry,parallel,pipeline,http}.rs.njk` and `blocks/call/{index,bin,shell,subworkflow,function,atom}.rs.njk`, fed by pure view-model objects from `src/builder/runtimes/rust/flow-views.js`.
 - **Bun CLI (`template/fnode/bun/src/cli/`):** `core/*` and `modes/<mode>/*` include tree (the reference layout that Rust mirrors). Shared/Bun monoliths under `template/common/` and `template/fnet/bun/` follow the same rules as they are split.
 
 ## Proof and review for template PRs

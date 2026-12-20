@@ -143,3 +143,38 @@ deviations:
     ref: "fnetai/cli#460"
     reason: "Project-level cli.a2a is refused fast at fnet build time on Rust until #460 step 9 implements Rust A2A mode"
     golden_override: flows/refuse-cli-a2a/golden/build-file.rust.stdout
+
+  - target: flows/http-step/conn-refused-call1
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
+    reason: "Exit code 1, call/1 JSON envelope, and error code ECONNREFUSED match Bun; inner transport cause-chain wording comes from reqwest/OS rather than Bun fetch"
+    regex: "^\\{\"error\":\\{\"message\":\"error sending request for url \\(http://127\\.0\\.0\\.1:\\d+/x\\): [^\"]+\",\"code\":\"ECONNREFUSED\"\\}\\}\n$"
+
+  - target: flows/http-step/invalid-json-ct
+    runtime: rust
+    stream: stderr
+    ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
+    reason: "Exit code 1 matches Bun; JSON parse error wording comes from serde_json rather than JavaScriptCore"
+    regex: "^Invalid JSON response: [^\n]+\n$"
+
+  - target: flows/http-step/empty-204-json-ct
+    runtime: rust
+    stream: stderr
+    ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
+    reason: "Exit code 1 matches Bun on 204 No Content with application/json Content-Type; EOF parse error wording comes from serde_json rather than JavaScriptCore"
+    regex: "^Invalid JSON response: EOF while parsing a value[^\n]*\n$"
+
+  - target: flows/http-step/head-json-ct
+    runtime: rust
+    stream: stderr
+    ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
+    reason: "Exit code 1 matches Bun on HEAD with application/json Content-Type; EOF parse error wording comes from serde_json rather than JavaScriptCore"
+    regex: "^Invalid JSON response: EOF while parsing a value[^\n]*\n$"
+
+  - target: flows/http-step/big-number-1e400
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P3: Big-number / float-overflow JSON parsing)"
+    reason: "Bun JSON.parse overflows 1e400 to Infinity then serializes as null, whereas serde_json refuses out-of-range float literals"
+    regex: "^\\{\n  \"ok\": false,\n  \"caught\": true\n\\}\n$"

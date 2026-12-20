@@ -145,7 +145,7 @@ function lowerNodeToBun(node) {
       if (t.http) {
         if (t.http.url) t.http.url = emitJsExpr(t.http.url);
         if (t.http.headers) t.http.headers = emitJsExpr(t.http.headers);
-        if (t.http.body) t.http.body = emitJsExpr(t.http.body);
+        if (t.http.body !== undefined) t.http.body = emitJsExpr(t.http.body);
         if (t.http.params) t.http.params = emitJsExpr(t.http.params);
         if (t.http.timeout) t.http.timeout = emitJsExpr(t.http.timeout);
       }

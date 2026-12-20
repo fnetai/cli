@@ -1,0 +1,33 @@
+{
+  "get": {
+    "method": "GET",
+    "path": "/json",
+    "query": "?q=hello+world&page=2",
+    "headers": {
+      "content-type": null,
+      "x-test": "direct",
+      "x-null": null,
+      "x-keep": null
+    },
+    "body": ""
+  },
+  "post": {
+    "method": "POST",
+    "path": "/json",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-test": "from-hook",
+      "x-null": null,
+      "x-keep": null
+    },
+    "body": "{\"ok\":true,\"n\":42}"
+  },
+  "text": "plain-hello",
+  "noct_json": {
+    "sniffed": true
+  },
+  "noct_text": "not-json-body",
+  "caught_404": true,
+  "caught_timeout": true
+}

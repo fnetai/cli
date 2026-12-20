@@ -1,0 +1,50 @@
+{
+  "zero": {
+    "method": "POST",
+    "path": "/json",
+    "query": "",
+    "headers": {
+      "content-type": null,
+      "x-test": null,
+      "x-null": null,
+      "x-keep": "yes"
+    },
+    "body": "0"
+  },
+  "false_body": {
+    "method": "POST",
+    "path": "/json",
+    "query": "",
+    "headers": {
+      "content-type": null,
+      "x-test": null,
+      "x-null": null,
+      "x-keep": null
+    },
+    "body": "false"
+  },
+  "empty": {
+    "method": "POST",
+    "path": "/json",
+    "query": "",
+    "headers": {
+      "content-type": null,
+      "x-test": null,
+      "x-null": null,
+      "x-keep": null
+    },
+    "body": ""
+  },
+  "upper_ct": {
+    "method": "POST",
+    "path": "/json",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "x-test": null,
+      "x-null": null,
+      "x-keep": null
+    },
+    "body": "{\"k\":1}"
+  }
+}

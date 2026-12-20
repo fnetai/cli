@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import yaml from 'yaml';
@@ -348,6 +350,12 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsCallBin) {
       this.#atom.doc.features.rust.flowNeedsCallBin = true;
     }
+    if (this.#flowReqs.needsHttp) {
+      this.#atom.doc.features.rust.flowNeedsHttp = true;
+      const pkgJsonPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../package.json');
+      const cliVersion = JSON.parse(readFileSync(pkgJsonPath, 'utf8')).version || '0.0.0';
+      this.#atom.doc.features.rust.flowHttpUserAgentLiteral = toRustStringLiteral(`flownet/${cliVersion} (rust)`);
+    }
     if (this.#referencedSrcModules.size > 0) {
       this.#atom.doc.features.rust.flowHasUserSrc = true;
     }
@@ -485,6 +493,9 @@ class RustFlowBuilder {
       await this.#renderFlowTemplate(path.join('src', 'flow_engine.rs.njk'), path.join('src', 'flow_engine.rs'));
       if (this.#flowReqs?.needsProcess) {
         await this.#renderFlowTemplate(path.join('src', 'call_bin.rs.njk'), path.join('src', 'call_bin.rs'));
+      }
+      if (this.#flowReqs?.needsHttp) {
+        await this.#renderFlowTemplate(path.join('src', 'http_client.rs.njk'), path.join('src', 'http_client.rs'));
       }
       if (this.#referencedSrcModules?.size > 0) {
         writeRustUserSrc(this.#context.projectSrcDir, this.#context.projectDir, this.#referencedSrcModules);

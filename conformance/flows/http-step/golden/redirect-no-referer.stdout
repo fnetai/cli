@@ -1,0 +1,9 @@
+{
+  "method": "GET",
+  "path": "/hop2",
+  "query": "",
+  "headers": {
+    "referer": null
+  },
+  "body": ""
+}

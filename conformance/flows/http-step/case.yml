@@ -1,0 +1,210 @@
+description: "Flow http: step parity (GET/POST, query params, headers, m:: hooks, Content-Type parsing, redirects, BOM, non-2xx custom reason, slow-body timeout, falsy bodies, null headers, errors)"
+kind: fnet
+http_fixture:
+  /json:
+    status: 200
+    echo: true
+    echo_headers:
+      - content-type
+      - x-test
+      - x-null
+      - x-keep
+  /text:
+    status: 200
+    content_type: text/plain
+    body: "plain-hello"
+  /noct-json:
+    status: 200
+    body: '{"sniffed":true}'
+  /noct-text:
+    status: 200
+    body: "not-json-body"
+  /err-404:
+    status: 404
+    status_text: "Not Found"
+    content_type: text/plain
+    body: "missing"
+  /err-500:
+    status: 500
+    status_text: "Internal Server Error"
+    content_type: text/plain
+    body: "boom"
+  /err-418:
+    status: 418
+    status_text: "Custom Teapot"
+    content_type: text/plain
+    body: "short-and-stout"
+  /err-599:
+    status: 599
+    status_text: "unknown"
+    content_type: text/plain
+    body: "unknown-status"
+  /slow:
+    status: 200
+    delay_ms: 800
+    content_type: text/plain
+    body: "too-late"
+  /slow-body:
+    status: 200
+    body_delay_ms: 550
+    content_type: text/plain
+    body: "slow-body-ok"
+  /hop1:
+    status: 302
+    status_text: "Found"
+    headers:
+      location: "/hop2"
+  /hop2:
+    status: 200
+    echo: true
+    echo_headers:
+      - referer
+  /redir-count:
+    redirect_countdown: true
+  /bom-json:
+    status: 200
+    content_type: application/json
+    body_base64: "77u/eyJib20iOnRydWV9"
+  /bom-text:
+    status: 200
+    content_type: text/plain
+    body_base64: "77u/Ym9tLWhlbGxv"
+  /invalid-json:
+    status: 200
+    content_type: application/json
+    body: "{broken"
+  /empty-204-json:
+    status: 204
+    content_type: application/json
+  /big-1e400:
+    status: 200
+    content_type: application/json
+    body: '{"n":1e400}'
+runs:
+  - id: get-post-hooks-and-parsing
+    argv:
+      - "--json_url"
+      - "${FIXTURE_URL}/json"
+      - "--text_url"
+      - "${FIXTURE_URL}/text"
+      - "--noct_json_url"
+      - "${FIXTURE_URL}/noct-json"
+      - "--noct_text_url"
+      - "${FIXTURE_URL}/noct-text"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-404"
+      - "--slow_url"
+      - "${FIXTURE_URL}/slow"
+      - "--stdout-format"
+      - "json"
+  - id: post-custom-ct-and-raw-string
+    argv:
+      - "--custom_mode"
+      - "true"
+      - "--json_url"
+      - "${FIXTURE_URL}/json"
+      - "--stdout-format"
+      - "json"
+  - id: uncaught-404
+    argv:
+      - "--err404"
+      - "true"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-404"
+  - id: uncaught-500
+    argv:
+      - "--err500"
+      - "true"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-500"
+  - id: custom-status-reason-418
+    argv:
+      - "--err404"
+      - "true"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-418"
+  - id: unknown-status-599
+    argv:
+      - "--err404"
+      - "true"
+      - "--err_url"
+      - "${FIXTURE_URL}/err-599"
+  - id: redirect-no-referer
+    argv:
+      - "--single_get"
+      - "true"
+      - "--target_url"
+      - "${FIXTURE_URL}/hop1?token=TOPSECRET42"
+      - "--stdout-format"
+      - "json"
+  - id: redirect-cap-ok
+    argv:
+      - "--single_get"
+      - "true"
+      - "--target_url"
+      - "${FIXTURE_URL}/redir-count?n=126"
+      - "--stdout-format"
+      - "json"
+  - id: redirect-over-cap
+    argv:
+      - "--single_get"
+      - "true"
+      - "--target_url"
+      - "${FIXTURE_URL}/redir-count?n=127"
+  - id: slow-body-headers-timeout
+    argv:
+      - "--slow_body_mode"
+      - "true"
+      - "--target_url"
+      - "${FIXTURE_URL}/slow-body"
+      - "--stdout-format"
+      - "json"
+  - id: bom-json-and-text
+    argv:
+      - "--bom_mode"
+      - "true"
+      - "--json_url"
+      - "${FIXTURE_URL}/bom-json"
+      - "--text_url"
+      - "${FIXTURE_URL}/bom-text"
+      - "--stdout-format"
+      - "json"
+  - id: falsy-body-null-header-and-upper-ct
+    argv:
+      - "--edge_post_mode"
+      - "true"
+      - "--json_url"
+      - "${FIXTURE_URL}/json"
+      - "--stdout-format"
+      - "json"
+  - id: conn-refused-call1
+    argv:
+      - "--cli-mode"
+      - "call"
+    stdin: '{"single_get":true,"target_url":"${CLOSED_PORT_URL}/x"}'
+  - id: invalid-json-ct
+    argv:
+      - "--single_get"
+      - "true"
+      - "--target_url"
+      - "${FIXTURE_URL}/invalid-json"
+  - id: empty-204-json-ct
+    argv:
+      - "--single_get"
+      - "true"
+      - "--target_url"
+      - "${FIXTURE_URL}/empty-204-json"
+  - id: head-json-ct
+    argv:
+      - "--head_mode"
+      - "true"
+      - "--target_url"
+      - "${FIXTURE_URL}/json"
+  - id: big-number-1e400
+    argv:
+      - "--catch_get"
+      - "true"
+      - "--target_url"
+      - "${FIXTURE_URL}/big-1e400"
+      - "--stdout-format"
+      - "json"

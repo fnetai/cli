@@ -1,0 +1,18 @@
+{# Included by `blocks/index.rs.njk` when `step.block == 'http'`. #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
+{%- if step.httpBlock.hasHooks %}
+{%- for f in step.httpBlock.fields %}
+    let {% if f.isModuleHook %}mut {% endif %}__http_{{ f.name }}: Option<serde_json::Value> = {{ f.expr }};
+{%- endfor %}
+    let __http_ctx = crate::core::http_client::build_http_context(&__http_url, &__http_method, &__http_headers, &__http_timeout, &__http_params, &__http_body);
+{%- for hook in step.httpBlock.hooks %}
+    __http_{{ hook.field }} = {{ hook.fnIdent }}(flow, ctx, vec![__http_ctx.clone()]).await?;
+{%- endfor %}
+{%- endif %}
+    let __step_result: Option<serde_json::Value> = Some(crate::core::http_client::run_http(crate::core::http_client::HttpOpts {
+        step: {{ step.httpBlock.stepLit }}.to_string(),
+{%- for f in step.httpBlock.fields %}
+        {{ f.name }}: {% if step.httpBlock.hasHooks %}__http_{{ f.name }}{% else %}{{ f.expr }}{% endif %},
+{%- endfor %}
+    }).await?);
+{{- stepMacros.result_tail(step) }}

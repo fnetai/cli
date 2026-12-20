@@ -12,6 +12,7 @@
  * - Each case builds once into an isolated temp directory (sharing one temp CARGO_TARGET_DIR for Rust).
  */
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -406,6 +407,100 @@ async function runBuildCheck({ kind, buildDir, env, runSpec }) {
   };
 }
 
+function startHttpFixtureServer(routes) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const rawBody = Buffer.concat(chunks).toString('utf8');
+        const urlObj = new URL(req.url, 'http://127.0.0.1');
+        const spec = routes[urlObj.pathname];
+        if (!spec) {
+          res.writeHead(404, 'Not Found', { 'content-type': 'text/plain' });
+          res.end('Not Found');
+          return;
+        }
+        if (spec.redirect_countdown === true) {
+          const n = Number(urlObj.searchParams.get('n') || '0');
+          if (n > 0) {
+            res.writeHead(302, 'Found', { location: `${urlObj.pathname}?n=${n - 1}` });
+            res.end();
+          } else {
+            res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ hops_left: 0 }));
+          }
+          return;
+        }
+        const finish = () => {
+          if (res.writableEnded) return;
+          const status = Number(spec.status ?? 200);
+          const statusText = typeof spec.status_text === 'string' ? spec.status_text : undefined;
+          const headers = {};
+          if (spec.content_type) headers['content-type'] = String(spec.content_type);
+          if (spec.headers && typeof spec.headers === 'object') {
+            for (const [k, v] of Object.entries(spec.headers)) {
+              headers[k] = String(v);
+            }
+          }
+          let body = typeof spec.body_base64 === 'string'
+            ? Buffer.from(spec.body_base64, 'base64')
+            : (typeof spec.body === 'string' ? spec.body : '');
+          if (spec.echo === true) {
+            if (!headers['content-type']) headers['content-type'] = 'application/json; charset=utf-8';
+            const pickedHeaders = {};
+            const echoHeaders = Array.isArray(spec.echo_headers)
+              ? spec.echo_headers.map((h) => String(h).toLowerCase())
+              : ['content-type', 'x-test'];
+            for (const h of echoHeaders) {
+              pickedHeaders[h] = req.headers[h] ?? null;
+            }
+            body = JSON.stringify({
+              method: req.method,
+              path: urlObj.pathname,
+              query: urlObj.search,
+              headers: pickedHeaders,
+              body: rawBody,
+            });
+          }
+          if (statusText !== undefined) {
+            res.writeHead(status, statusText, headers);
+          } else {
+            res.writeHead(status, headers);
+          }
+          if (req.method === 'HEAD' || status === 204 || status === 304) {
+            res.end();
+            return;
+          }
+          const bodyDelayMs = Number(spec.body_delay_ms || 0);
+          if (bodyDelayMs > 0) {
+            res.flushHeaders();
+            setTimeout(() => {
+              if (!res.writableEnded) res.end(body);
+            }, bodyDelayMs);
+            return;
+          }
+          res.end(body);
+        };
+        const delayMs = Number(spec.delay_ms || 0);
+        if (delayMs > 0) {
+          setTimeout(finish, delayMs);
+        } else {
+          finish();
+        }
+      });
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        close: () => new Promise((r) => server.close(() => r())),
+      });
+    });
+  });
+}
+
 const RUNTIMES = {
   bun: {
     build({ kind, buildDir, env }) {
@@ -524,6 +619,14 @@ async function main() {
         fs.mkdirSync(goldenDir, { recursive: true });
       }
 
+      const fixtureServer = caseEntry.meta.http_fixture
+        ? await startHttpFixtureServer(caseEntry.meta.http_fixture)
+        : null;
+      const closedPortUrl = caseEntry.meta.http_fixture
+        ? `http://127.0.0.1:${await getFreePort()}`
+        : null;
+
+      try {
       for (const runSpec of runs) {
         const target = `${caseEntry.slug}/${runSpec.id}`;
         const mode = runSpec.mode || 'cli';
@@ -549,7 +652,17 @@ async function main() {
           }
         }
 
-        const runEnv = makeScrubbedEnv(runHome, cargoTargetDir, runSpec.env || {});
+        const expandFixture = (val) => {
+          let s = String(val);
+          if (fixtureServer) s = s.replaceAll('${FIXTURE_URL}', fixtureServer.baseUrl);
+          if (closedPortUrl) s = s.replaceAll('${CLOSED_PORT_URL}', closedPortUrl);
+          return s;
+        };
+        const expandedEnv = {};
+        for (const [k, v] of Object.entries(runSpec.env || {})) {
+          expandedEnv[k] = expandFixture(v);
+        }
+        const runEnv = makeScrubbedEnv(runHome, cargoTargetDir, expandedEnv);
         let result;
         if (mode === 'build') {
           result = await runBuildCheck({
@@ -568,12 +681,12 @@ async function main() {
             env: runEnv,
           });
         } else {
-          const argv = Array.isArray(runSpec.argv) ? runSpec.argv.map(String) : [];
+          const argv = Array.isArray(runSpec.argv) ? runSpec.argv.map(expandFixture) : [];
           let stdinBuf = null;
           if (runSpec.stdin_file) {
             stdinBuf = fs.readFileSync(path.join(caseEntry.dir, runSpec.stdin_file));
           } else if (typeof runSpec.stdin === 'string') {
-            stdinBuf = Buffer.from(runSpec.stdin, 'utf8');
+            stdinBuf = Buffer.from(expandFixture(runSpec.stdin), 'utf8');
           }
 
           const cmdArgs = adapter.invokeArgs(built, argv);
@@ -661,6 +774,9 @@ async function main() {
       }
 
       console.log(`  [${caseEntry.slug}] build=${buildMs}ms`);
+      } finally {
+        if (fixtureServer) await fixtureServer.close();
+      }
     }
   } finally {
     if (opts.keepTemp) {
