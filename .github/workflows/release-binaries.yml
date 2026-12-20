@@ -256,6 +256,11 @@ jobs:
       # rather than the postinstall-extracted .exe, so npm i -g on Windows requires Bun
       # (Windows users without Bun use the standalone release zip). macOS/Linux legs and
       # install-verify-npm-no-bun stay without Bun.
+      - name: Use local Bun cache on Windows
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: printf 'BUN_INSTALL_CACHE_DIR=%s/bun-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       - name: Setup Bun (Windows npm cmd-shim)
         if: matrix.os == 'windows-latest'
         uses: oven-sh/setup-bun@v2
@@ -351,6 +356,11 @@ jobs:
           fi
           if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version: $V"; exit 1; fi
           echo "version=$V" >> $GITHUB_OUTPUT
+
+      - name: Use local Bun cache on Windows
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: printf 'BUN_INSTALL_CACHE_DIR=%s/bun-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
