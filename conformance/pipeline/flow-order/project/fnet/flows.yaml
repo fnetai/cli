@@ -1,0 +1,9 @@
+main:
+  params:
+    - id: ""
+    - ms: 0
+  steps:
+    - wait:
+        sleep: v::ms
+        return:
+          id: v::id

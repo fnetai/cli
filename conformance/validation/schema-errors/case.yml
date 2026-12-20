@@ -1,0 +1,12 @@
+kind: fnode
+validate_input: true
+description: "CLI input schema validation: defaults, stripping --cli-mode/--stdout-format under additionalProperties: false, and validation errors on stderr"
+runs:
+  - id: valid-with-defaults
+    argv: ["--stdout-format", "json", "--name", "Ada", "--count", "3"]
+  - id: strip-reserved-flags
+    argv: ["--cli-mode", "default", "--stdout-format", "json", "--name", "Ada", "--count", "2"]
+  - id: missing-required
+    argv: ["--stdout-format", "json", "--count", "2"]
+  - id: wrong-type
+    argv: ["--stdout-format", "json", "--name", "Ada", "--count", "abc"]

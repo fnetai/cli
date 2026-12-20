@@ -1,0 +1,6 @@
+name: conf-flags-dd
+features:
+  cli:
+    enabled: true
+    pipeline:
+      enabled: true

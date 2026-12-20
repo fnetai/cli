@@ -1,0 +1,6 @@
+name: conf-pipeline-hygiene
+features:
+  cli:
+    enabled: true
+    pipeline:
+      enabled: true

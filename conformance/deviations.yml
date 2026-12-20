@@ -1,0 +1,14 @@
+# Explicit, reviewed per-runtime deviations from Bun's canonical conformance goldens (fnetai/cli#451).
+#
+# Rules:
+# - Every entry is scoped to one `<area>/<case>/<run-id>`, one `runtime`, and one `stream`.
+# - Only `golden_override`, anchored `regex` (^...$), or anchored `normalize` are allowed — no blanket ignore.
+# - Every entry must cite `#423` P3 or an open tracking issue in `ref`.
+# - CI fails if a listed deviation becomes stale (runtime matches canonical golden byte-for-byte).
+deviations:
+  - target: pipeline/hygiene-and-order/bom-and-nbsp-errors
+    runtime: rust
+    stream: stderr
+    ref: "fnetai/cli#423 (P3: Runtime fault & parse error wording)"
+    reason: "serde_json parse error text differs from JavaScriptCore; exit code 0, stdout bytes, and exact 2-line Error processing line: prefix remain strictly enforced"
+    regex: "^Error processing line: [^\n]+\nError processing line: [^\n]+\n$"

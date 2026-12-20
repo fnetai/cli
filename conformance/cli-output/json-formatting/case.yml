@@ -1,0 +1,11 @@
+kind: fnode
+description: "Default CLI mode --stdout-format json formatting: JS-style numbers, key insertion order, top-level null, and pretty string output"
+runs:
+  - id: numbers-and-keys
+    argv: ["--stdout-format", "json", "--kind", "numbers"]
+  - id: top-level-null
+    argv: ["--stdout-format", "json", "--kind", "nil"]
+  - id: primitives-order
+    argv: ["--stdout-format", "json", "--kind", "primitives"]
+  - id: default-pretty-string
+    argv: ["--kind", "hello"]

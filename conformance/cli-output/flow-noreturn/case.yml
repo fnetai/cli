@@ -1,0 +1,7 @@
+kind: fnet
+description: "Portable flow default CLI output: no-return produces empty stdout, return preserves key order"
+runs:
+  - id: default-noreturn
+    argv: ["--stdout-format", "json"]
+  - id: default-return-object
+    argv: ["--stdout-format", "json", "--emit", "true"]

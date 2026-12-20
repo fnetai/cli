@@ -1,0 +1,10 @@
+kind: fnode
+description: "Option parsing terminates at `--` across pipeline flags, CLI-reserved flags, and Core flags"
+runs:
+  - id: pipeline-flags-after-dd
+    argv: ["--cli-mode", "pipeline", "--", "--pipeline-order", "foo", "--pipeline-mode", "bar", "--pipeline-concurrency", "0"]
+    stdin: "{\"ok\":1}\n"
+  - id: cli-reserved-after-dd
+    argv: ["--stdout-format", "json", "--foo", "1", "--", "--bar", "2", "--cli-mode", "pipeline", "--stdout-format", "pretty", "--json", "{\"x\":9}", "--help", "--version"]
+  - id: leading-dd
+    argv: ["--", "--cli-mode", "pipeline", "--stdout-format", "json", "--help", "--version"]

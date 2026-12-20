@@ -1,0 +1,36 @@
+kind: fnode
+description: "Pipeline CLI flag validation parity: concurrency bounds/syntax, bare flags, unknown order, and mixed hyphen/underscore precedence"
+runs:
+  - id: bad-order
+    argv: ["--cli-mode", "pipeline", "--pipeline-order", "bogus"]
+    stdin: "{}\n"
+  - id: bad-concurrency-sci
+    argv: ["--cli-mode", "pipeline", "--pipeline-concurrency", "1e3"]
+    stdin: "{}\n"
+  - id: bad-concurrency-hex
+    argv: ["--cli-mode", "pipeline", "--pipeline-concurrency", "0x10"]
+    stdin: "{}\n"
+  - id: bad-concurrency-overflow
+    argv: ["--cli-mode", "pipeline", "--pipeline-concurrency", "9007199254740993"]
+    stdin: "{}\n"
+  - id: bad-concurrency-over-max
+    argv: ["--cli-mode", "pipeline", "--pipeline-concurrency", "65537"]
+    stdin: "{}\n"
+  - id: bad-concurrency-leading-zero
+    argv: ["--cli-mode", "pipeline", "--pipeline-concurrency", "01"]
+    stdin: "{}\n"
+  - id: bare-pipeline-mode
+    argv: ["--cli-mode", "pipeline", "--pipeline-mode"]
+    stdin: "{}\n"
+  - id: bare-pipeline-format
+    argv: ["--cli-mode", "pipeline", "--pipeline-format"]
+    stdin: "{}\n"
+  - id: bare-pipeline-concurrency
+    argv: ["--cli-mode", "pipeline", "--pipeline-concurrency"]
+    stdin: "{}\n"
+  - id: mixed-spelling-fail
+    argv: ["--cli-mode", "pipeline", "--pipeline-concurrency", "4", "--pipeline_concurrency", "0"]
+    stdin: "{\"id\":1}\n"
+  - id: mixed-spelling-ok
+    argv: ["--cli-mode", "pipeline", "--pipeline_concurrency", "0", "--pipeline-concurrency", "4"]
+    stdin: "{\"id\":7}\n"
