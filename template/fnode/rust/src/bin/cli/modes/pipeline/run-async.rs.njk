@@ -1,4 +1,4 @@
-{# Async Rust CLI pipeline mode runner (single-task poll set on the multi-thread runtime: no Send bound, block_in_place safe, Drop-panic safe, backpressure, and input/completion ordering); included by cli/modes/pipeline/index.rs.njk #}
+{# Async Rust CLI pipeline mode runner (single-task per-slot Wake poll set on the multi-thread runtime: O(woken) polls, no Send bound, block_in_place safe, Drop-panic safe, backpressure, and input/completion ordering); included by cli/modes/pipeline/index.rs.njk #}
 
 async fn invoke_pipeline_line_safe(parsed: Value) -> Result<Value, String> {
     match CatchUnwindFuture(async move {
@@ -63,18 +63,59 @@ async fn run_pipeline_lines_async(
         return;
     }
 
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, VecDeque};
     use std::future::Future;
     use std::pin::Pin;
-    use std::task::Poll;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll, Wake, Waker};
     use tokio::io::AsyncBufReadExt;
 
     type LineFuture = Pin<Box<dyn Future<Output = Result<Value, String>>>>;
 
+    struct ReadyState {
+        queued: Vec<bool>,
+        ready: VecDeque<usize>,
+        parent: Option<Waker>,
+    }
+
+    struct SlotWaker {
+        slot: usize,
+        state: Arc<Mutex<ReadyState>>,
+    }
+
+    impl Wake for SlotWaker {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            let parent_to_wake = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if self.slot < st.queued.len() && !st.queued[self.slot] {
+                    st.queued[self.slot] = true;
+                    st.ready.push_back(self.slot);
+                }
+                st.parent.take()
+            };
+            if let Some(w) = parent_to_wake {
+                w.wake();
+            }
+        }
+    }
+
+    let init_cap = concurrency.min(256);
     let mut reader = tokio::io::BufReader::with_capacity(64 * 1024, tokio::io::stdin());
     let mut buf = Vec::with_capacity(256);
-    let mut active: Vec<(u64, LineFuture)> = Vec::with_capacity(concurrency.min(256));
-    let mut completed: Vec<(u64, Result<Value, String>)> = Vec::with_capacity(concurrency.min(256));
+    let wake_state = Arc::new(Mutex::new(ReadyState {
+        queued: Vec::with_capacity(init_cap),
+        ready: VecDeque::with_capacity(init_cap),
+        parent: None,
+    }));
+    let mut slots: Vec<Option<(u64, LineFuture)>> = Vec::with_capacity(init_cap);
+    let mut slot_wakers: Vec<Waker> = Vec::with_capacity(init_cap);
+    let mut free_slots: Vec<usize> = Vec::with_capacity(init_cap);
+    let mut active_count: usize = 0;
+    let mut ready_batch: Vec<usize> = Vec::with_capacity(init_cap);
+    let mut completed: Vec<(u64, Result<Value, String>)> = Vec::with_capacity(init_cap);
     let mut ready: BTreeMap<u64, Option<Value>> = BTreeMap::new();
     let mut next_seq: u64 = 0;
     let mut next_emit_seq: u64 = 0;
@@ -113,6 +154,43 @@ async fn run_pipeline_lines_async(
         }
     };
 
+    let poll_woken = |cx: &mut Context<'_>,
+                      slots: &mut [Option<(u64, LineFuture)>],
+                      slot_wakers: &[Waker],
+                      free_slots: &mut Vec<usize>,
+                      active_count: &mut usize,
+                      ready_batch: &mut Vec<usize>,
+                      completed: &mut Vec<(u64, Result<Value, String>)>,
+                      wake_state: &Arc<Mutex<ReadyState>>| {
+        {
+            let mut st = wake_state.lock().unwrap_or_else(|e| e.into_inner());
+            // Refresh parent waker before draining so any wake arriving during
+            // polling below immediately wakes the outer task.
+            st.parent = Some(cx.waker().clone());
+            while let Some(idx) = st.ready.pop_front() {
+                if idx < st.queued.len() {
+                    st.queued[idx] = false;
+                }
+                ready_batch.push(idx);
+            }
+        }
+        for idx in ready_batch.drain(..) {
+            if let Some((_, fut)) = slots[idx].as_mut() {
+                let mut slot_cx = Context::from_waker(&slot_wakers[idx]);
+                if let Poll::Ready(res) = fut.as_mut().poll(&mut slot_cx) {
+                    if let Some((seq, finished_fut)) = slots[idx].take() {
+                        *active_count -= 1;
+                        free_slots.push(idx);
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                            drop(finished_fut)
+                        }));
+                        completed.push((seq, res));
+                    }
+                }
+            }
+        }
+    };
+
     enum StepEvent {
         Completed,
         ReadLine(io::Result<usize>),
@@ -122,51 +200,54 @@ async fn run_pipeline_lines_async(
         let window_used = if pipeline_order == "input" {
             (next_seq - next_emit_seq) as usize
         } else {
-            active.len()
+            active_count
         };
         let can_read = !stdin_eof && window_used < concurrency;
 
-        if !can_read && active.is_empty() {
+        if !can_read && active_count == 0 {
             break;
         }
 
         let event = if can_read {
-            let read_fut = reader.read_until(b'\n', &mut buf);
-            tokio::pin!(read_fut);
-            std::future::poll_fn(|cx| {
-                // Fill the window eagerly when stdin already has buffered lines, avoiding
-                // O(N^2) re-polling of pending futures while filling a batch.
-                if let Poll::Ready(res) = read_fut.as_mut().poll(cx) {
-                    return Poll::Ready(StepEvent::ReadLine(res));
-                }
-                let mut i = 0;
-                while i < active.len() {
-                    if let Poll::Ready(res) = active[i].1.as_mut().poll(cx) {
-                        let (seq, fut) = active.swap_remove(i);
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(fut)));
-                        completed.push((seq, res));
-                    } else {
-                        i += 1;
+            if active_count == 0 {
+                StepEvent::ReadLine(reader.read_until(b'\n', &mut buf).await)
+            } else {
+                let read_fut = reader.read_until(b'\n', &mut buf);
+                tokio::pin!(read_fut);
+                std::future::poll_fn(|cx| {
+                    // Fill the window eagerly when stdin already has buffered lines.
+                    if let Poll::Ready(res) = read_fut.as_mut().poll(cx) {
+                        return Poll::Ready(StepEvent::ReadLine(res));
                     }
-                }
-                if !completed.is_empty() {
-                    return Poll::Ready(StepEvent::Completed);
-                }
-                Poll::Pending
-            })
-            .await
+                    poll_woken(
+                        cx,
+                        &mut slots,
+                        &slot_wakers,
+                        &mut free_slots,
+                        &mut active_count,
+                        &mut ready_batch,
+                        &mut completed,
+                        &wake_state,
+                    );
+                    if !completed.is_empty() {
+                        return Poll::Ready(StepEvent::Completed);
+                    }
+                    Poll::Pending
+                })
+                .await
+            }
         } else {
             std::future::poll_fn(|cx| {
-                let mut i = 0;
-                while i < active.len() {
-                    if let Poll::Ready(res) = active[i].1.as_mut().poll(cx) {
-                        let (seq, fut) = active.swap_remove(i);
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(fut)));
-                        completed.push((seq, res));
-                    } else {
-                        i += 1;
-                    }
-                }
+                poll_woken(
+                    cx,
+                    &mut slots,
+                    &slot_wakers,
+                    &mut free_slots,
+                    &mut active_count,
+                    &mut ready_batch,
+                    &mut completed,
+                    &wake_state,
+                );
                 if !completed.is_empty() {
                     return Poll::Ready(StepEvent::Completed);
                 }
@@ -207,20 +288,37 @@ async fn run_pipeline_lines_async(
                     if let Some(parsed) = parsed {
                         let seq = next_seq;
                         next_seq += 1;
+                        let slot_idx = if let Some(idx) = free_slots.pop() {
+                            idx
+                        } else {
+                            let idx = slots.len();
+                            slots.push(None);
+                            slot_wakers.push(Waker::from(Arc::new(SlotWaker {
+                                slot: idx,
+                                state: Arc::clone(&wake_state),
+                            })));
+                            {
+                                let mut st = wake_state.lock().unwrap_or_else(|e| e.into_inner());
+                                st.queued.push(false);
+                            }
+                            idx
+                        };
                         let mut fut: LineFuture = Box::pin(invoke_pipeline_line_safe(parsed));
-                        // Poll once immediately in this task so zero-delay Cores resolve inline
-                        // without entering `active` (and async Cores start their I/O right away).
-                        let immediate = std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
-                            Poll::Ready(r) => Poll::Ready(Some(r)),
-                            Poll::Pending => Poll::Ready(None),
-                        })
-                        .await;
-                        match immediate {
-                            Some(res) => {
-                                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(fut)));
+                        // Poll once with the slot's own waker so zero-delay Cores resolve inline
+                        // without entering the slab, while pending Cores register their slot waker.
+                        let mut slot_cx = Context::from_waker(&slot_wakers[slot_idx]);
+                        match fut.as_mut().poll(&mut slot_cx) {
+                            Poll::Ready(res) => {
+                                free_slots.push(slot_idx);
+                                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                                    move || drop(fut),
+                                ));
                                 handle_completed(seq, res, &mut ready, &mut next_emit_seq, proto_out);
                             }
-                            None => active.push((seq, fut)),
+                            Poll::Pending => {
+                                slots[slot_idx] = Some((seq, fut));
+                                active_count += 1;
+                            }
                         }
                     }
                 }

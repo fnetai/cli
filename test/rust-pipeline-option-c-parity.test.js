@@ -176,6 +176,13 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
     if input.get("echoRaw").and_then(Value::as_bool) == Some(true) {
         return Ok(input);
     }
+    if input.get("yieldTimes").and_then(Value::as_u64).unwrap_or(0) > 0 {
+        let times = input.get("yieldTimes").and_then(Value::as_u64).unwrap_or(0);
+        for _ in 0..times {
+            tokio::task::yield_now().await;
+        }
+        return Ok(json!({ "id": input.get("id").cloned().unwrap_or(Value::Null), "yielded": times }));
+    }
     if input.get("bip").and_then(Value::as_bool) == Some(true) {
         if input.get("afterAwait").and_then(Value::as_bool) == Some(true) {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -554,6 +561,17 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
             { id: 2, bip: 42 },
           ]);
         }
+
+        // #444: self-waking futures (yield_now) and large window (--pipeline-concurrency 4096) with per-slot Wake
+        const yieldInput = Array.from({ length: 32 }, (_, i) => JSON.stringify({ id: i, yieldTimes: (i % 4) + 1 })).join('\n') + '\n';
+        const yr = run(['--cli-mode', 'pipeline', '--pipeline-concurrency', '16'], yieldInput);
+        expect({ status: yr.status, stderr: yr.stderr }).toEqual({ status: 0, stderr: '' });
+        expect(yr.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(Array.from({ length: 32 }, (_, i) => i));
+
+        const largeNInput = Array.from({ length: 1000 }, (_, i) => JSON.stringify({ id: i, delayMs: 5 + ((i * 37) % 45) })).join('\n') + '\n';
+        const lr = run(['--cli-mode', 'pipeline', '--pipeline-concurrency', '4096'], largeNInput);
+        expect({ status: lr.status, stderr: lr.stderr }).toEqual({ status: 0, stderr: '' });
+        expect(lr.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(Array.from({ length: 1000 }, (_, i) => i));
       }
 
       // Bounded concurrency (--pipeline-concurrency 3 over 12 lines of 50ms each) -> peak <= 3 and >= 2
