@@ -95,13 +95,6 @@ deviations:
       regex: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z (/[^\\n]+)$"
       replace: "<ISO_UTC_MS> $1"
 
-  - target: flows/refuse-resource/build-file
-    runtime: rust
-    stream: stdout
-    ref: "fnetai/cli#460"
-    reason: "Flow-level resource: is refused fast at fnet build time on Rust until #460 step 2 implements MCP resources"
-    golden_override: flows/refuse-resource/golden/build-file.rust.stdout
-
   - target: flows/refuse-prompt-template/build-file
     runtime: rust
     stream: stdout
@@ -122,13 +115,6 @@ deviations:
     ref: "fnetai/cli#460"
     reason: "Flow-level agent: is refused fast at fnet build time on Rust until #460 step 9 implements Rust A2A mode"
     golden_override: flows/refuse-agent/golden/build-file.rust.stdout
-
-  - target: flows/refuse-changes/build-file
-    runtime: rust
-    stream: stdout
-    ref: "fnetai/cli#460"
-    reason: "Flow-level changes: on a tool: flow is refused fast at fnet build time on Rust until #460 step 2 implements MCP subscriptions"
-    golden_override: flows/refuse-changes/golden/build-file.rust.stdout
 
   - target: flows/refuse-page/build-file
     runtime: rust
@@ -185,3 +171,122 @@ deviations:
     ref: "fnetai/cli#463 (documented big-number outcome difference in reference/rust.md)"
     reason: "Documented outcome difference (not wording): Bun JSON.parse overflows 1e400 to Infinity then serializes as null (ok: true), whereas Rust serde_json refuses out-of-range float literals and raises (caught -> ok: false)"
     regex: "^\\{\n  \"ok\": false,\n  \"caught\": true\n\\}\n$"
+
+  - target: flows/mcp-resources/list-resources
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 692-byte MCP JSON-RPC responses and resource metadata; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/struct fields in different order"
+    golden_override: flows/mcp-resources/golden/list-resources.rust.stdout
+
+  - target: flows/mcp-resources/list-templates
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 569-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/ResourceTemplate fields in different order"
+    golden_override: flows/mcp-resources/golden/list-templates.rust.stdout
+
+  - target: flows/mcp-resources/read-static-json
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 377-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-resources/golden/read-static-json.rust.stdout
+
+  - target: flows/mcp-resources/read-static-markdown
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 364-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-resources/golden/read-static-markdown.rust.stdout
+
+  - target: flows/mcp-resources/read-template-encoded
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 396-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-resources/golden/read-template-encoded.rust.stdout
+
+  - target: flows/mcp-resources/url-dot-segments
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 389-byte MCP JSON-RPC responses with WHATWG URL dot-segment normalization; only top-level JSON-RPC/capabilities key order differs"
+    golden_override: flows/mcp-resources/golden/url-dot-segments.rust.stdout
+
+  - target: flows/mcp-resources/url-encoded-dot-segments
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 389-byte MCP JSON-RPC responses with percent-encoded dot-segment normalization; only top-level JSON-RPC/capabilities key order differs"
+    golden_override: flows/mcp-resources/golden/url-encoded-dot-segments.rust.stdout
+
+  - target: flows/mcp-resources/url-parent-not-found
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 373-byte MCP JSON-RPC responses (error line byte-identical); only initialize response key order differs"
+    golden_override: flows/mcp-resources/golden/url-parent-not-found.rust.stdout
+
+  - target: flows/mcp-resources/url-scheme-case
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 377-byte MCP JSON-RPC responses with scheme lowercasing; only top-level JSON-RPC/capabilities key order differs"
+    golden_override: flows/mcp-resources/golden/url-scheme-case.rust.stdout
+
+  - target: flows/mcp-resources/url-space-encoding
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 396-byte MCP JSON-RPC responses with space percent-encoding; only top-level JSON-RPC/capabilities key order differs"
+    golden_override: flows/mcp-resources/golden/url-space-encoding.rust.stdout
+
+  - target: flows/mcp-resources/url-invalid
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 386-byte MCP JSON-RPC responses (invalid_uri error line byte-identical); only initialize response key order differs"
+    golden_override: flows/mcp-resources/golden/url-invalid.rust.stdout
+
+  - target: flows/mcp-resources/tpl-greedy-split
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 385-byte MCP JSON-RPC responses matching SDK greedy regex capture; only top-level JSON-RPC/capabilities key order differs"
+    golden_override: flows/mcp-resources/golden/tpl-greedy-split.rust.stdout
+
+  - target: flows/mcp-resources/tpl-empty-not-found
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 369-byte MCP JSON-RPC responses (error line byte-identical); only initialize response key order differs"
+    golden_override: flows/mcp-resources/golden/tpl-empty-not-found.rust.stdout
+
+  - target: flows/mcp-resources/tpl-query-hash
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 402-byte MCP JSON-RPC responses capturing query/hash inside {id}; only top-level JSON-RPC/capabilities key order differs"
+    golden_override: flows/mcp-resources/golden/tpl-query-hash.rust.stdout
+
+  - target: flows/mcp-resources/complete-static
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 352-byte MCP JSON-RPC responses; @modelcontextprotocol/sdk and rmcp serialize JSON-RPC/capabilities fields in different order"
+    golden_override: flows/mcp-resources/golden/complete-static.rust.stdout
+
+  - target: flows/mcp-resources/complete-unicode
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P2: Upstream MCP SDK JSON-RPC/struct key order)"
+    reason: "Identical 339-byte MCP JSON-RPC responses with Unicode case-folding; only top-level JSON-RPC/capabilities key order differs"
+    golden_override: flows/mcp-resources/golden/complete-unicode.rust.stdout
+
+  - target: flows/mcp-resources/complete-unknown-ref
+    runtime: rust
+    stream: stdout
+    ref: "fnetai/cli#423 (P3: Runtime fault & validation error wording)"
+    reason: "Both runtimes return JSON-RPC error code -32602 for unknown completion ref types; Zod validation wording differs from Rust message"
+    golden_override: flows/mcp-resources/golden/complete-unknown-ref.rust.stdout

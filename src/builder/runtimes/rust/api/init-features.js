@@ -376,6 +376,13 @@ export default async function initFeaturesRust(apiContext) {
             const toolInput = (t.input && typeof t.input === 'object' && !Array.isArray(t.input))
               ? t.input
               : { type: 'object', properties: {} };
+            const changes = Array.isArray(t.changes) && t.changes.length > 0
+              ? t.changes.map((c) => ({
+                  uriLiteral: toRustStringLiteral(c.uri),
+                  variableLiterals: (c.variables || []).map(toRustStringLiteral),
+                  lists: Boolean(c.lists),
+                }))
+              : null;
             return {
               flowNameLiteral: toRustStringLiteral(t.flow),
               nameLiteral: toRustStringLiteral(t.name),
@@ -384,9 +391,55 @@ export default async function initFeaturesRust(apiContext) {
               inputSchemaJson: JSON.stringify(toolInput),
               ...(t.output ? { outputSchemaJson: JSON.stringify(t.output) } : {}),
               ...(t.annotations ? { annotationsJson: JSON.stringify(t.annotations) } : {}),
+              ...(changes ? { changes } : {}),
             };
           })
         : null;
+      const rawFlowResources = Array.isArray(features.mcp_resources) && features.mcp_resources.length > 0
+        ? features.mcp_resources
+        : null;
+      const mcpFlowResources = rawFlowResources
+        ? rawFlowResources.map((r) => {
+            const meta = r.metadata || {};
+            const updatesEveryMs = typeof r.updates?.every === 'number' && Number.isFinite(r.updates.every)
+              ? Math.max(100, Math.round(r.updates.every * 1000))
+              : undefined;
+            const updatesWatchLiterals = Array.isArray(r.updates?.watch) && r.updates.watch.length > 0
+              ? r.updates.watch.map(toRustStringLiteral)
+              : undefined;
+            return {
+              flowNameLiteral: toRustStringLiteral(r.flow),
+              nameLiteral: toRustStringLiteral(r.name),
+              uriLiteral: toRustStringLiteral(r.uri),
+              isTemplate: Boolean(r.template),
+              variableLiterals: (r.variables || []).map(toRustStringLiteral),
+              ...(meta.title !== undefined ? { titleLiteral: toRustStringLiteral(meta.title) } : {}),
+              ...(meta.description !== undefined ? { descriptionLiteral: toRustStringLiteral(meta.description) } : {}),
+              ...(meta.mimeType !== undefined ? { mimeTypeLiteral: toRustStringLiteral(meta.mimeType) } : {}),
+              ...(meta.annotations !== undefined ? { annotationsJson: JSON.stringify(meta.annotations) } : {}),
+              ...(r.list ? { listFlowNameLiteral: toRustStringLiteral(r.list) } : {}),
+              ...(updatesEveryMs !== undefined ? { updatesEveryMs } : {}),
+              ...(updatesWatchLiterals ? { updatesWatchLiterals } : {}),
+            };
+          })
+        : null;
+      const rawComp = features.mcp_completions;
+      const hasResourceCompletions = Array.isArray(rawComp?.resources) && rawComp.resources.length > 0;
+      const mcpCompletions = hasResourceCompletions
+        ? {
+            resources: rawComp.resources.map((c) => ({
+              uriLiteral: toRustStringLiteral(c.uri),
+              variableLiteral: toRustStringLiteral(c.variable),
+              ...(Array.isArray(c.values) ? { valueLiterals: c.values.map(toRustStringLiteral) } : {}),
+              ...(c.flow ? { flowNameLiteral: toRustStringLiteral(c.flow) } : {}),
+            })),
+            prompts: [],
+            knownResourceLiterals: (rawComp.knownResources || []).map(toRustStringLiteral),
+            knownPromptLiterals: (rawComp.knownPrompts || []).map(toRustStringLiteral),
+          }
+        : null;
+      const mcpSubscriptions = features.mcp_subscriptions === true;
+      const mcpUpdates = features.mcp_updates === true;
       return {
         mcpEnabled: true,
         mcpServerNameLiteral: toRustStringLiteral(features.cli.mcp.name || atom.doc.name || crateName),
@@ -400,6 +453,10 @@ export default async function initFeaturesRust(apiContext) {
         ...(mcpToolConfig.output ? { mcpToolOutputSchemaJson: JSON.stringify(mcpToolConfig.output) } : {}),
         ...(mcpToolConfig.annotations ? { mcpToolAnnotationsJson: JSON.stringify(mcpToolConfig.annotations) } : {}),
         ...(mcpFlowTools ? { mcpFlowTools } : {}),
+        ...(mcpFlowResources ? { mcpFlowResources } : {}),
+        ...(mcpCompletions ? { mcpCompletions } : {}),
+        ...(mcpSubscriptions ? { mcpSubscriptions: true } : {}),
+        ...(mcpUpdates ? { mcpUpdates: true } : {}),
         mcpPathLiteral: toRustStringLiteral(mcpPath),
         mcpSessionIdleMs,
         ...(mcpHosts ? { mcpHostLiterals: mcpHosts.map(toRustStringLiteral) } : {}),

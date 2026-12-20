@@ -1,0 +1,264 @@
+{# Background MCP resource updates: (every: interval polling & watch: event-driven notify watcher); included by cli/modes/mcp/subscriptions/index.rs.njk when rust.mcpHasUpdates #}
+
+{%- if rust.mcpUpdatesHasWatch %}
+enum McpWatchTarget {
+    Dir,
+    FileName(std::ffi::OsString),
+    PendingPath(std::path::PathBuf),
+}
+
+fn mcp_canonical_or_self(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn mcp_watch_event_matches(event: &notify::Event, target: &McpWatchTarget) -> bool {
+    if matches!(event.kind, notify::EventKind::Access(_)) {
+        return false;
+    }
+    match target {
+        McpWatchTarget::Dir => true,
+        McpWatchTarget::FileName(expected_name) => event
+            .paths
+            .iter()
+            .any(|p| p.file_name() == Some(expected_name.as_os_str())),
+        McpWatchTarget::PendingPath(expected) => event
+            .paths
+            .iter()
+            .any(|p| p == expected || p.starts_with(expected)),
+    }
+}
+
+fn spawn_mcp_watch_task(
+    hub: std::sync::Arc<McpSubscriptionHub>,
+    uri: String,
+    watch_path: &'static str,
+) -> Option<tokio::task::JoinHandle<()>> {
+    use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
+
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let raw_target = {
+        let p = std::path::Path::new(watch_path);
+        if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
+    };
+
+    let (watch_dir, mode, match_target) = match std::fs::symlink_metadata(&raw_target) {
+        Ok(meta) if meta.is_dir() => (
+            raw_target,
+            RecursiveMode::Recursive,
+            McpWatchTarget::Dir,
+        ),
+        Ok(_) => {
+            let Some(parent) = raw_target.parent() else {
+                write_server_stderr_line(&format!(
+                    "{uri} cannot watch {watch_path}: parent directory does not exist."
+                ));
+                return None;
+            };
+            let Some(file_name) = raw_target.file_name() else {
+                write_server_stderr_line(&format!(
+                    "{uri} cannot watch {watch_path}: invalid file name."
+                ));
+                return None;
+            };
+            (
+                parent.to_path_buf(),
+                RecursiveMode::NonRecursive,
+                McpWatchTarget::FileName(file_name.to_os_string()),
+            )
+        }
+        Err(_) => {
+            let mut rel_tail: Vec<std::ffi::OsString> = Vec::new();
+            if let Some(name) = raw_target.file_name() {
+                rel_tail.push(name.to_os_string());
+            }
+            let mut folder = raw_target.parent().map(|p| p.to_path_buf());
+            while let Some(ref cur) = folder {
+                if std::fs::symlink_metadata(cur).is_ok() {
+                    break;
+                }
+                if let Some(name) = cur.file_name() {
+                    rel_tail.push(name.to_os_string());
+                }
+                let next = cur.parent().map(|p| p.to_path_buf());
+                if next.as_ref() == Some(cur) {
+                    folder = None;
+                    break;
+                }
+                folder = next;
+            }
+            let Some(existing_folder) = folder else {
+                write_server_stderr_line(&format!(
+                    "{uri} cannot watch {watch_path}: none of its folders is there."
+                ));
+                return None;
+            };
+            if existing_folder.parent().is_none() {
+                write_server_stderr_line(&format!(
+                    "{uri} cannot watch {watch_path}: none of its folders is there."
+                ));
+                return None;
+            }
+            let mut expected = mcp_canonical_or_self(&existing_folder);
+            for comp in rel_tail.into_iter().rev() {
+                expected.push(comp);
+            }
+            (
+                existing_folder,
+                RecursiveMode::Recursive,
+                McpWatchTarget::PendingPath(expected),
+            )
+        }
+    };
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<notify::Result<notify::Event>>();
+    let config = Config::default().with_follow_symlinks(false);
+    let mut watcher = match RecommendedWatcher::new(
+        move |res| {
+            let _ = tx.send(res);
+        },
+        config,
+    ) {
+        Ok(w) => w,
+        Err(err) => {
+            write_server_stderr_line(&format!("{uri} cannot watch {watch_path}: {err}"));
+            return None;
+        }
+    };
+    if let Err(err) = watcher.watch(&watch_dir, mode) {
+        write_server_stderr_line(&format!("{uri} cannot watch {watch_path}: {err}"));
+        return None;
+    }
+
+    Some(tokio::spawn(async move {
+        let _watcher = watcher;
+        let mut pending = false;
+        let debounce = std::time::Duration::from_millis(100);
+        let sleep = tokio::time::sleep(debounce);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                maybe_evt = rx.recv() => {
+                    let Some(evt_res) = maybe_evt else { break; };
+                    let Ok(evt) = evt_res else { continue; };
+                    if mcp_watch_event_matches(&evt, &match_target) {
+                        pending = true;
+                        sleep.as_mut().reset(tokio::time::Instant::now() + debounce);
+                    }
+                }
+                _ = &mut sleep, if pending => {
+                    pending = false;
+                    hub.notify_resource_updated(uri.clone()).await;
+                }
+            }
+        }
+    }))
+}
+{%- endif %}
+
+fn start_mcp_updates(
+    hub: std::sync::Arc<McpSubscriptionHub>,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    let mut handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    for spec in MCP_FLOW_RESOURCE_SPECS {
+{%- if rust.mcpUpdatesHasEvery %}
+        if let Some(every_ms) = spec.updates_every_ms {
+            let hub = std::sync::Arc::clone(&hub);
+            let spec_ref: &'static McpFlowResourceSpec = spec;
+            handles.push(tokio::spawn(async move {
+                let mut last: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
+{%- if rust.mcpHasResourceLists %}
+                let mut last_list: Option<String> = None;
+{%- endif %}
+                let mut interval =
+                    tokio::time::interval(std::time::Duration::from_millis(every_ms));
+                let read_timeout =
+                    std::time::Duration::from_millis(every_ms.max(10_000));
+                loop {
+                    interval.tick().await;
+                    let mut targets: Vec<(String, Map<String, Value>)> = Vec::new();
+                    if !spec_ref.is_template {
+                        targets.push((spec_ref.uri.to_string(), Map::new()));
+{%- if rust.mcpHasResourceTemplates or rust.mcpHasResourceLists %}
+                    } else {
+                        let mut seen: std::collections::HashSet<String> =
+                            std::collections::HashSet::new();
+{%- if rust.mcpHasResourceLists %}
+                        if let Some(list_flow) = spec_ref.list_flow_name {
+                            if let Ok(out) = invoke_mcp_flow(list_flow, Value::Object(Map::new()), None).await {
+                                let listed_res = mcp_expand_list_items(spec_ref, &out, expand_uri_template);
+                                let listed_uris: Vec<String> = listed_res.into_iter().map(|r| r.uri).collect();
+                                let list_key = serde_json::to_string(&listed_uris).unwrap_or_default();
+                                if let Some(ref prev) = last_list {
+                                    if *prev != list_key {
+                                        hub.notify_resource_list_changed().await;
+                                    }
+                                }
+                                last_list = Some(list_key);
+                                for uri in listed_uris {
+                                    if seen.insert(uri.clone()) {
+                                        if let Some(vars) = match_uri_template(spec_ref.uri, &uri) {
+                                            targets.push((uri, vars));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+{%- endif %}
+{%- if rust.mcpHasResourceTemplates %}
+                        for uri in hub.subscribed_uris() {
+                            if seen.insert(uri.clone()) {
+                                if let Some(vars) = match_uri_template(spec_ref.uri, &uri) {
+                                    targets.push((uri, vars));
+                                }
+                            }
+                        }
+{%- endif %}
+{%- endif %}
+                    }
+                    let active_uris: std::collections::HashSet<&str> =
+                        targets.iter().map(|(u, _)| u.as_str()).collect();
+                    last.retain(|k, _| active_uris.contains(k.as_str()));
+                    for (uri, vars) in targets {
+                        let res = tokio::time::timeout(
+                            read_timeout,
+                            invoke_mcp_flow(spec_ref.flow_name, Value::Object(vars), None),
+                        )
+                        .await;
+                        let key = match res {
+                            Ok(Ok(val)) => js_json::to_string(&val).unwrap_or_else(|_| "null".to_string()),
+                            Ok(Err(err)) => {
+                                write_server_stderr_line(&format!("{uri} cannot be read again: {}", err.message));
+                                continue;
+                            }
+                            Err(_) => {
+                                write_server_stderr_line(&format!("{uri} cannot be read again: timed out"));
+                                continue;
+                            }
+                        };
+                        if let Some(prev) = last.get(&uri) {
+                            if *prev != key {
+                                hub.notify_resource_updated(uri.clone()).await;
+                            }
+                        }
+                        last.insert(uri, key);
+                    }
+                }
+            }));
+        }
+{%- endif %}
+{%- if rust.mcpUpdatesHasWatch %}
+        for &watch_path in spec.updates_watch {
+            if let Some(handle) = spawn_mcp_watch_task(
+                std::sync::Arc::clone(&hub),
+                spec.uri.to_string(),
+                watch_path,
+            ) {
+                handles.push(handle);
+            }
+        }
+{%- endif %}
+    }
+    let _ = &hub;
+    handles
+}

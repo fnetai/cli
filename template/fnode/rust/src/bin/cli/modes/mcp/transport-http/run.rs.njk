@@ -8,6 +8,9 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
             std::process::exit(1);
         }
     };
+{%- if rust.mcpHasUpdates %}
+    let _update_handles = start_mcp_updates(std::sync::Arc::clone(&server.subscriptions));
+{%- endif %}
 
     let is_loopback = matches!(
         host.map(str::trim),

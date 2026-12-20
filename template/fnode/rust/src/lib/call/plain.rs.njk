@@ -41,7 +41,7 @@ pub async fn call_checked_with_cancel(
         .map_err(|e| CallError::Core(e.into()))
 }
 {%- endif %}
-{%- if rust.mcpFlowTools %}
+{%- if rust.needsCallFlow %}
 
 /// Checked JSON entry point invoking a named flow (used by MCP `tool:` flows).
 pub async fn call_flow_checked(

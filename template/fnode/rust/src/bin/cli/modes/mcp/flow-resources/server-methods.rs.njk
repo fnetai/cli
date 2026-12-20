@@ -1,0 +1,25 @@
+{# Thin ServerHandler resource methods delegating to flow-resources handlers; included by server.rs.njk and tools.rs.njk when rust.mcpHasFlowResources #}
+
+    fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListResourcesResult, rmcp::ErrorData>> + Send + '_ {
+        async move { handle_mcp_list_resources(&context).await }
+    }
+
+    fn list_resource_templates(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListResourceTemplatesResult, rmcp::ErrorData>> + Send + '_ {
+        std::future::ready(Ok(handle_mcp_list_resource_templates()))
+    }
+
+    fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData>> + Send + '_ {
+        async move { handle_mcp_read_resource(request, &context).await }
+    }

@@ -1,0 +1,12 @@
+{# Shared ServerHandler extension methods (resources, subscriptions, completions); included by cli/modes/mcp/server.rs.njk and cli/modes/mcp/tools.rs.njk #}
+{%- if rust.mcpHasFlowResources %}
+{%- include "./flow-resources/server-methods.rs.njk" %}
+{%- elif rust.mcpHasProjectResources %}
+{%- include "./project-resources-methods.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpSubscriptions %}
+{%- include "./subscriptions/server-methods.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpHasCompletions %}
+{%- include "./completions/server-methods.rs.njk" %}
+{%- endif %}

@@ -1,0 +1,239 @@
+{# RFC 6570 URI template match, expand, and percent-encoding helpers; included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsUriTemplate #}
+
+#[allow(dead_code)]
+fn mcp_uri_encode(input: &str, allow_reserved: bool) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        let is_unreserved = matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~');
+        let is_reserved = allow_reserved
+            && matches!(
+                b,
+                b':' | b'/' | b'?' | b'#' | b'[' | b']' | b'@' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';' | b'='
+            );
+        if is_unreserved || is_reserved {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+#[allow(dead_code)]
+fn mcp_uri_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let h1 = (bytes[i + 1] as char).to_digit(16);
+            let h2 = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(a), Some(b)) = (h1, h2) {
+                out.push(((a << 4) | b) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
+#[allow(dead_code)]
+enum UriTplPart {
+    Literal(String),
+    Expr {
+        op: char,
+        vars: Vec<(String, bool)>,
+    },
+}
+
+#[allow(dead_code)]
+fn parse_uri_template(template: &str) -> Vec<UriTplPart> {
+    let mut parts = Vec::new();
+    let mut lit = String::new();
+    let mut chars = template.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '{' {
+            if !lit.is_empty() {
+                parts.push(UriTplPart::Literal(std::mem::take(&mut lit)));
+            }
+            let mut inner = String::new();
+            for c in chars.by_ref() {
+                if c == '}' {
+                    break;
+                }
+                inner.push(c);
+            }
+            let (op, rest) = match inner.chars().next() {
+                Some(c @ ('+' | '#' | '.' | '/' | ';' | '?' | '&')) => (c, &inner[1..]),
+                _ => ('\0', inner.as_str()),
+            };
+            let vars = rest
+                .split(',')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    if let Some(stripped) = s.strip_suffix('*') {
+                        (stripped.trim().to_string(), true)
+                    } else {
+                        (s.to_string(), false)
+                    }
+                })
+                .collect();
+            parts.push(UriTplPart::Expr { op, vars });
+        } else {
+            lit.push(ch);
+        }
+    }
+    if !lit.is_empty() {
+        parts.push(UriTplPart::Literal(lit));
+    }
+    parts
+}
+
+#[allow(dead_code)]
+fn expand_uri_template(
+    template: &str,
+    values: &std::collections::HashMap<String, Vec<String>>,
+) -> String {
+    let parts = parse_uri_template(template);
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            UriTplPart::Literal(s) => out.push_str(&s),
+            UriTplPart::Expr { op, vars } => {
+                let allow_reserved = op == '+' || op == '#';
+                let (first, sep, named) = match op {
+                    '+' => ("", ",", false),
+                    '#' => ("#", ",", false),
+                    '.' => (".", ".", false),
+                    '/' => ("/", "/", false),
+                    ';' => (";", ";", true),
+                    '?' => ("?", "&", true),
+                    '&' => ("&", "&", true),
+                    _ => ("", ",", false),
+                };
+                let mut pieces: Vec<String> = Vec::new();
+                for (name, explode) in vars {
+                    let Some(vals) = values.get(&name) else {
+                        continue;
+                    };
+                    if vals.is_empty() {
+                        continue;
+                    }
+                    if named {
+                        if explode {
+                            for v in vals {
+                                pieces.push(format!("{name}={}", mcp_uri_encode(v, allow_reserved)));
+                            }
+                        } else {
+                            let joined = vals
+                                .iter()
+                                .map(|v| mcp_uri_encode(v, allow_reserved))
+                                .collect::<Vec<_>>()
+                                .join(",");
+                            pieces.push(format!("{name}={joined}"));
+                        }
+                    } else if explode {
+                        for v in vals {
+                            pieces.push(mcp_uri_encode(v, allow_reserved));
+                        }
+                    } else {
+                        let joined = vals
+                            .iter()
+                            .map(|v| mcp_uri_encode(v, allow_reserved))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        pieces.push(joined);
+                    }
+                }
+                if !pieces.is_empty() {
+                    out.push_str(first);
+                    out.push_str(&pieces.join(sep));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[allow(dead_code)]
+fn match_uri_template(template: &str, uri: &str) -> Option<Map<String, Value>> {
+    const MAX_LEN: usize = 1_000_000;
+    if template.len() > MAX_LEN || uri.len() > MAX_LEN {
+        return None;
+    }
+    let parts = parse_uri_template(template);
+    let mut pattern = String::from("^");
+    let mut names: Vec<(String, bool)> = Vec::new();
+
+    for part in &parts {
+        match part {
+            UriTplPart::Literal(lit) => {
+                pattern.push_str(&regex::escape(lit));
+            }
+            UriTplPart::Expr { op, vars } => {
+                if *op == '?' || *op == '&' {
+                    for (i, (name, exploded)) in vars.iter().enumerate() {
+                        let prefix = if i == 0 && *op == '?' { r"\?" } else { "&" };
+                        pattern.push_str(prefix);
+                        pattern.push_str(&regex::escape(name));
+                        pattern.push_str("=([^&]+)");
+                        names.push((name.clone(), *exploded));
+                    }
+                    continue;
+                }
+                let Some((name, exploded)) = vars.first() else {
+                    continue;
+                };
+                let part_pat = match *op {
+                    '\0' => {
+                        if *exploded {
+                            "([^/,]+(?:,[^/,]+)*)"
+                        } else {
+                            "([^/,]+)"
+                        }
+                    }
+                    '+' | '#' => "(.+)",
+                    '.' => r"\.([^/,]+)",
+                    '/' => {
+                        if *exploded {
+                            "/([^/,]+(?:,[^/,]+)*)"
+                        } else {
+                            "/([^/,]+)"
+                        }
+                    }
+                    _ => "([^/]+)",
+                };
+                pattern.push_str(part_pat);
+                names.push((name.clone(), *exploded));
+            }
+        }
+    }
+    pattern.push('$');
+    if pattern.len() > MAX_LEN {
+        return None;
+    }
+
+    let re = regex::Regex::new(&pattern).ok()?;
+    let caps = re.captures(uri)?;
+    let mut result = Map::new();
+    for (i, (name, exploded)) in names.iter().enumerate() {
+        let raw = caps.get(i + 1)?.as_str();
+        if *exploded && raw.contains(',') {
+            let vals: Vec<Value> = raw
+                .split(',')
+                .map(|s| Value::String(mcp_uri_decode(s)))
+                .collect();
+            result.insert(name.clone(), Value::Array(vals));
+        } else {
+            result.insert(name.clone(), Value::String(mcp_uri_decode(raw)));
+        }
+    }
+    Some(result)
+}

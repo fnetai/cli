@@ -1,5 +1,0 @@
-{
-  "ok": false,
-  "status": 1,
-  "stderr": "Warning: the tool of flow 'main' changes cafe://menu, which no flow serves as a resource (resource:); subscribers of it are told all the same.\nBuilding workflow failed! Flow 'main' uses 'changes:' (MCP resource change notifications), which is not supported in the Rust flow runtime yet.\n"
-}

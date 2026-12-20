@@ -1,0 +1,4 @@
+name: conf-mcp-resources
+features:
+  runtime:
+    type: bun

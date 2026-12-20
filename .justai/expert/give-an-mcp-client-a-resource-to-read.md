@@ -76,8 +76,7 @@ The client lists `cafe://menu`, and `cafe://orders/{id}` as a template. When it 
   `updates: { every: 30 }` reads it again at a pace, `updates: { watch: ../notes.md }` watches
   a file.
 - **One flow, both.** A flow can say `tool:` and `resource:`.
-- **Nothing else to write.** A resource switches the MCP mode on. It needs the bun runtime,
-  which builds the server with the SDK v2.
+- **Nothing else to write.** A resource switches the MCP mode on. Supported on both the Bun runtime (SDK v2) and the Rust runtime (`rmcp`).
 
 Try it: `fnet-reference/fnet/mcp/10.yml`, played with `frun mcp-10`. All the keys:
 `reference/mcp.md`, "Resources: a flow to read".

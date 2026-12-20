@@ -1,0 +1,135 @@
+{# Static MCP subscription hub supporting both 2025 resources/subscribe and 2026 subscriptions/listen #}
+
+#[allow(dead_code)]
+struct McpSubscriptionHub {
+    legacy_peers: std::sync::Mutex<
+        std::collections::HashMap<usize, (rmcp::service::Peer<rmcp::RoleServer>, std::collections::HashSet<String>)>,
+    >,
+    modern_sinks: std::sync::Mutex<Vec<(usize, rmcp::service::SubscriptionSink)>>,
+    next_sink_id: std::sync::atomic::AtomicUsize,
+}
+
+#[allow(dead_code)]
+impl McpSubscriptionHub {
+    fn new() -> Self {
+        Self {
+            legacy_peers: std::sync::Mutex::new(std::collections::HashMap::new()),
+            modern_sinks: std::sync::Mutex::new(Vec::new()),
+            next_sink_id: std::sync::atomic::AtomicUsize::new(1),
+        }
+    }
+
+    fn peer_key(peer: &rmcp::service::Peer<rmcp::RoleServer>) -> usize {
+        peer.peer_info()
+            .map(|arc| std::sync::Arc::as_ptr(&arc) as usize)
+            .unwrap_or(0)
+    }
+
+    fn register_legacy_peer(&self, peer: rmcp::service::Peer<rmcp::RoleServer>) {
+        if peer.is_transport_closed() {
+            return;
+        }
+        let key = Self::peer_key(&peer);
+        if let Ok(mut guard) = self.legacy_peers.lock() {
+            guard.retain(|_, (p, _)| !p.is_transport_closed());
+            guard
+                .entry(key)
+                .or_insert_with(|| (peer, std::collections::HashSet::new()));
+        }
+    }
+
+    fn subscribe_legacy(&self, peer: rmcp::service::Peer<rmcp::RoleServer>, uri: String) {
+        let key = Self::peer_key(&peer);
+        if let Ok(mut guard) = self.legacy_peers.lock() {
+            guard.retain(|_, (p, _)| !p.is_transport_closed());
+            let entry = guard
+                .entry(key)
+                .or_insert_with(|| (peer, std::collections::HashSet::new()));
+            entry.1.insert(uri);
+        }
+    }
+
+    fn unsubscribe_legacy(&self, peer: &rmcp::service::Peer<rmcp::RoleServer>, uri: &str) {
+        let key = Self::peer_key(peer);
+        if let Ok(mut guard) = self.legacy_peers.lock() {
+            guard.retain(|_, (p, _)| !p.is_transport_closed());
+            if let Some((_, uris)) = guard.get_mut(&key) {
+                uris.remove(uri);
+            }
+        }
+    }
+
+    fn subscribed_uris(&self) -> std::collections::HashSet<String> {
+        let mut all = std::collections::HashSet::new();
+        if let Ok(mut guard) = self.legacy_peers.lock() {
+            guard.retain(|_, (p, _)| !p.is_transport_closed());
+            for (_, uris) in guard.values() {
+                all.extend(uris.iter().cloned());
+            }
+        }
+        all
+    }
+
+    fn snapshot_modern_sinks(&self) -> Vec<rmcp::service::SubscriptionSink> {
+        match self.modern_sinks.lock() {
+            Ok(guard) => guard.iter().map(|(_, s)| s.clone()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    async fn notify_resource_updated(&self, uri: String) {
+        for sink in self.snapshot_modern_sinks() {
+            let _ = sink.notify_resource_updated(uri.clone()).await;
+        }
+        let peers: Vec<rmcp::service::Peer<rmcp::RoleServer>> = {
+            match self.legacy_peers.lock() {
+                Ok(mut guard) => {
+                    guard.retain(|_, (p, _)| !p.is_transport_closed());
+                    guard
+                        .values()
+                        .filter(|(_, uris)| uris.contains(&uri))
+                        .map(|(p, _)| p.clone())
+                        .collect()
+                }
+                Err(_) => Vec::new(),
+            }
+        };
+        for peer in peers {
+            let _ = peer
+                .notify_resource_updated(rmcp::model::ResourceUpdatedNotificationParam::new(uri.clone()))
+                .await;
+        }
+    }
+
+    async fn notify_resource_list_changed(&self) {
+        for sink in self.snapshot_modern_sinks() {
+            let _ = sink.notify_resource_list_changed().await;
+        }
+        let peers: Vec<rmcp::service::Peer<rmcp::RoleServer>> = {
+            match self.legacy_peers.lock() {
+                Ok(mut guard) => {
+                    guard.retain(|_, (p, _)| !p.is_transport_closed());
+                    guard.values().map(|(p, _)| p.clone()).collect()
+                }
+                Err(_) => Vec::new(),
+            }
+        };
+        for peer in peers {
+            let _ = peer.notify_resource_list_changed().await;
+        }
+    }
+
+    async fn listen_stream(&self, context: rmcp::service::SubscriptionContext) -> Result<(), rmcp::ErrorData> {
+        let id = self
+            .next_sink_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut guard) = self.modern_sinks.lock() {
+            guard.push((id, context.sink().clone()));
+        }
+        context.cancelled().await;
+        if let Ok(mut guard) = self.modern_sinks.lock() {
+            guard.retain(|(entry_id, _)| *entry_id != id);
+        }
+        Ok(())
+    }
+}

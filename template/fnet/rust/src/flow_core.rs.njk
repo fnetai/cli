@@ -54,7 +54,7 @@ pub async fn default_with_cancel(
         .unwrap_or(serde_json::Value::Null))
 }
 {%- endif %}
-{%- if rust.mcpFlowTools %}
+{%- if rust.needsCallFlow %}
 
 pub async fn call_flow(
     flow_name: &str,
@@ -111,7 +111,7 @@ pub async fn default_with_cancel(
         .unwrap_or(serde_json::Value::Null))
 }
 {%- endif %}
-{%- if rust.mcpFlowTools %}
+{%- if rust.needsCallFlow %}
 
 pub async fn call_flow(
     flow_name: &str,

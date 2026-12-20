@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-03-26","capabilities":{"resources":{"subscribe":true,"listChanged":true},"tools":{"listChanged":true},"completions":{}},"serverInfo":{"name":"conf-mcp-resources","version":"0.0.1"}},"jsonrpc":"2.0","id":1}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Resource not found: cafe://orders/","data":{"uri":"cafe://orders/"}}}

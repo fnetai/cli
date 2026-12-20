@@ -130,6 +130,9 @@ async fn run_mcp_stdio_server() {
             std::process::exit(1);
         }
     };
+{%- if rust.mcpHasUpdates %}
+    let update_handles = start_mcp_updates(std::sync::Arc::clone(&server.subscriptions));
+{%- endif %}
 
     let (oversized_err_tx, oversized_err_rx) = tokio::sync::mpsc::unbounded_channel();
     let (filtered_stdin, stdin_handle) = spawn_filtered_mcp_stdin(oversized_err_tx);
@@ -167,6 +170,11 @@ async fn run_mcp_stdio_server() {
         }
     }
     stdin_handle.abort();
+{%- if rust.mcpHasUpdates %}
+    for h in update_handles {
+        h.abort();
+    }
+{%- endif %}
     let _ = stdout_mux_handle.await;
 {%- if rust.flowNeedsProcess %}
     {{ rust.libIdent }}::core::flow_engine::drain_detached().await;

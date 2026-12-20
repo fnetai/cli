@@ -14,7 +14,7 @@ summary: |
   when that is, in two ways: changes: on a tool lists the resources a call of it changes, and
   updates: on a resource says it changes by itself (every: reads it again at a pace, watch:
   follows a file or folder). The server then sends notifications/resources/updated to the clients
-  that subscribed. With the SDK v2 (the bun runtime), since 1.35.0.
+  that subscribed. Supported on both the Bun runtime (SDK v2, since 1.35.0) and the Rust runtime (`rmcp`).
 
 queries:
   # Questions
@@ -135,8 +135,8 @@ revision opens a `subscriptions/listen` stream. Each is told only of the resourc
 subscribed to, over stdio and over HTTP. The server declares that it takes subscriptions
 (`resources.subscribe`) only when a tool says `changes:` or a resource says `updates:`.
 
-It needs the SDK v2, which is the bun runtime (`cli.mcp.sdk: 1` and the node runtime take no
-subscriptions; the build warns).
+Supported on the Bun runtime (SDK v2) and the Rust runtime (`rmcp`); legacy `cli.mcp.sdk: 1` and the Node runtime take no
+subscriptions (the build warns).
 
 ## Try it
 

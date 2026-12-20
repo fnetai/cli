@@ -1,0 +1,182 @@
+{# Static helpers converting flow values into rmcp Resource, ResourceTemplate, and ResourceContents #}
+
+#[allow(dead_code)]
+fn mcp_build_flow_resource(spec: &McpFlowResourceSpec) -> rmcp::model::Resource {
+    let mut r = rmcp::model::Resource::new(spec.uri, spec.name);
+    if let Some(title) = spec.title {
+        r = r.with_title(title);
+    }
+    if let Some(description) = spec.description {
+        r = r.with_description(description);
+    }
+    if let Some(mime_type) = spec.mime_type {
+        r = r.with_mime_type(mime_type);
+    }
+    if let Some(ann_json) = spec.annotations_json {
+        if let Ok(ann) = serde_json::from_str::<rmcp::model::Annotations>(ann_json) {
+            r = r.with_annotations(ann);
+        }
+    }
+    r
+}
+
+#[allow(dead_code)]
+fn mcp_build_flow_resource_template(spec: &McpFlowResourceSpec) -> rmcp::model::ResourceTemplate {
+    let mut t = rmcp::model::ResourceTemplate::new(spec.uri, spec.name);
+    if let Some(title) = spec.title {
+        t = t.with_title(title);
+    }
+    if let Some(description) = spec.description {
+        t = t.with_description(description);
+    }
+    if let Some(mime_type) = spec.mime_type {
+        t = t.with_mime_type(mime_type);
+    }
+    if let Some(ann_json) = spec.annotations_json {
+        if let Ok(ann) = serde_json::from_str::<rmcp::model::Annotations>(ann_json) {
+            t = t.with_annotations(ann);
+        }
+    }
+    t
+}
+
+#[allow(dead_code)]
+fn mcp_value_to_resource_contents(
+    uri: &str,
+    value: &Value,
+    mime_type: Option<&str>,
+) -> Vec<rmcp::model::ResourceContents> {
+    match value {
+        Value::String(s) => vec![
+            rmcp::model::ResourceContents::text(s.clone(), uri)
+                .with_mime_type(mime_type.unwrap_or("text/plain")),
+        ],
+        other => {
+            let text = js_json::to_string(other).unwrap_or_else(|_| "null".to_string());
+            vec![
+                rmcp::model::ResourceContents::text(text, uri)
+                    .with_mime_type(mime_type.unwrap_or("application/json")),
+            ]
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn mcp_list_item_scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => {
+            let mut normalized = Value::Number(n.clone());
+            js_json::normalize_value(&mut normalized);
+            js_json::to_string(&normalized).ok()
+        }
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
+fn mcp_scalar_to_string(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => {
+            let mut normalized = Value::Number(n.clone());
+            js_json::normalize_value(&mut normalized);
+            js_json::to_string(&normalized).ok()
+        }
+        Value::Bool(b) => Some(if *b { "true" } else { "false" }.to_string()),
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
+fn mcp_expand_list_items(
+    spec: &McpFlowResourceSpec,
+    out: &Value,
+    expand_fn: fn(&str, &std::collections::HashMap<String, Vec<String>>) -> String,
+) -> Vec<rmcp::model::Resource> {
+    let items: &[Value] = if let Some(arr) = out.as_array() {
+        arr.as_slice()
+    } else if let Some(arr) = out.get("resources").and_then(|v| v.as_array()) {
+        arr.as_slice()
+    } else {
+        return Vec::new();
+    };
+
+    let mut listed = Vec::new();
+    for item in items {
+        let mut values: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        let mut label_parts: Vec<String> = Vec::new();
+
+        if let Some(s) = mcp_list_item_scalar(item) {
+            if spec.variables.len() != 1 {
+                continue;
+            }
+            label_parts.push(s.clone());
+            values.insert(spec.variables[0].to_string(), vec![s]);
+        } else if let Some(obj) = item.as_object() {
+            let mut complete = true;
+            for &var in spec.variables {
+                let Some(val) = obj.get(var) else {
+                    complete = false;
+                    break;
+                };
+                if val.is_null() {
+                    complete = false;
+                    break;
+                }
+                if let Some(arr) = val.as_array() {
+                    let strs: Vec<String> = arr.iter().filter_map(mcp_scalar_to_string).collect();
+                    label_parts.extend(strs.iter().cloned());
+                    values.insert(var.to_string(), strs);
+                } else if let Some(s) = mcp_scalar_to_string(val) {
+                    label_parts.push(s.clone());
+                    values.insert(var.to_string(), vec![s]);
+                } else {
+                    complete = false;
+                    break;
+                }
+            }
+            if !complete {
+                continue;
+            }
+        } else {
+            continue;
+        }
+
+        let uri = expand_fn(spec.uri, &values);
+        let name = item
+            .get("name")
+            .and_then(mcp_scalar_to_string)
+            .unwrap_or_else(|| format!("{} {}", spec.name, label_parts.join(", ")));
+        let mut r = rmcp::model::Resource::new(uri, name);
+        if let Some(title) = item
+            .get("title")
+            .and_then(mcp_scalar_to_string)
+            .or_else(|| spec.title.map(|s| s.to_string()))
+        {
+            r = r.with_title(title);
+        }
+        if let Some(desc) = item
+            .get("description")
+            .and_then(mcp_scalar_to_string)
+            .or_else(|| spec.description.map(|s| s.to_string()))
+        {
+            r = r.with_description(desc);
+        }
+        if let Some(mt) = item
+            .get("mimeType")
+            .and_then(mcp_scalar_to_string)
+            .or_else(|| spec.mime_type.map(|s| s.to_string()))
+        {
+            r = r.with_mime_type(mt);
+        }
+        if let Some(ann_json) = spec.annotations_json {
+            if let Ok(ann) = serde_json::from_str::<rmcp::model::Annotations>(ann_json) {
+                r = r.with_annotations(ann);
+            }
+        }
+        listed.push(r);
+    }
+    listed
+}

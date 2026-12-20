@@ -1,0 +1,38 @@
+{# MCP completion tables for resource templates and prompt templates; included by cli/modes/mcp/completions/index.rs.njk #}
+
+#[allow(dead_code)]
+enum McpCompletionSource {
+    Values(&'static [&'static str]),
+    Flow(&'static str),
+}
+
+#[allow(dead_code)]
+struct McpCompletionSpec {
+    ref_key: &'static str,
+    arg_name: &'static str,
+    source: McpCompletionSource,
+}
+
+const MCP_RESOURCE_COMPLETIONS: &[McpCompletionSpec] = &[
+{% for c in rust.mcpCompletions.resources %}    McpCompletionSpec {
+        ref_key: {{ c.uriLiteral | safe }},
+        arg_name: {{ c.variableLiteral | safe }},
+        source: {% if c.flowNameLiteral %}McpCompletionSource::Flow({{ c.flowNameLiteral | safe }}){% else %}McpCompletionSource::Values(&[{% for v in c.valueLiterals or [] %}{{ v | safe }}{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %},
+    },
+{% endfor %}];
+
+const MCP_PROMPT_COMPLETIONS: &[McpCompletionSpec] = &[
+{% for c in rust.mcpCompletions.prompts %}    McpCompletionSpec {
+        ref_key: {{ c.nameLiteral | safe }},
+        arg_name: {{ c.argumentLiteral | safe }},
+        source: {% if c.flowNameLiteral %}McpCompletionSource::Flow({{ c.flowNameLiteral | safe }}){% else %}McpCompletionSource::Values(&[{% for v in c.valueLiterals or [] %}{{ v | safe }}{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %},
+    },
+{% endfor %}];
+
+const MCP_KNOWN_RESOURCE_URIS: &[&str] = &[
+{% for u in rust.mcpCompletions.knownResourceLiterals %}    {{ u | safe }},
+{% endfor %}];
+
+const MCP_KNOWN_PROMPT_NAMES: &[&str] = &[
+{% for n in rust.mcpCompletions.knownPromptLiterals %}    {{ n | safe }},
+{% endfor %}];

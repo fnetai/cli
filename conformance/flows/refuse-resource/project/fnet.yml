@@ -1,4 +1,0 @@
-name: conf-refuse-resource
-features:
-  runtime:
-    type: bun

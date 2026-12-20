@@ -28,6 +28,21 @@ const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | 
 {%- if rust.mcpHasProjectResources %}
 {%- include "./resources.rs.njk" %}
 {%- endif %}
+{%- if rust.mcpNeedsUriTemplate %}
+{%- include "./uri-template.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpNeedsFlowInvoke %}
+{%- include "./flow-invoke.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpHasFlowResources %}
+{%- include "./flow-resources/index.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpSubscriptions %}
+{%- include "./subscriptions/index.rs.njk" %}
+{%- endif %}
+{%- if rust.mcpHasCompletions %}
+{%- include "./completions/index.rs.njk" %}
+{%- endif %}
 {%- if rust.mcpFlowTools %}
 {%- include "./tools.rs.njk" %}
 {%- else %}

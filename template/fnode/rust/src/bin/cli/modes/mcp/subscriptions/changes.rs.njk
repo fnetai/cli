@@ -1,0 +1,71 @@
+{# Static MCP tool changes: announcement helper; included by cli/modes/mcp/subscriptions/index.rs.njk when rust.mcpHasToolChanges #}
+
+struct McpToolChangeSpec {
+    uri: &'static str,
+    variables: &'static [&'static str],
+    lists: bool,
+}
+
+fn mcp_change_scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => {
+            let mut normalized = Value::Number(n.clone());
+            js_json::normalize_value(&mut normalized);
+            js_json::to_string(&normalized).ok()
+        }
+        Value::Bool(b) => Some(if *b { "true" } else { "false" }.to_string()),
+        _ => None,
+    }
+}
+
+async fn announce_mcp_tool_changes(
+    hub: &McpSubscriptionHub,
+    changes: &[McpToolChangeSpec],
+    args: &Value,
+) {
+    let mut lists = false;
+    for change in changes {
+        if change.lists {
+            lists = true;
+        }
+        if change.variables.is_empty() {
+            hub.notify_resource_updated(change.uri.to_string()).await;
+            continue;
+        }
+        let Some(obj) = args.as_object() else {
+            continue;
+        };
+        let mut values: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        let mut complete = true;
+        for &var in change.variables {
+            let Some(val) = obj.get(var) else {
+                complete = false;
+                break;
+            };
+            if val.is_null() {
+                complete = false;
+                break;
+            }
+            if let Some(arr) = val.as_array() {
+                values.insert(
+                    var.to_string(),
+                    arr.iter().filter_map(mcp_change_scalar).collect(),
+                );
+            } else if let Some(s) = mcp_change_scalar(val) {
+                values.insert(var.to_string(), vec![s]);
+            } else {
+                complete = false;
+                break;
+            }
+        }
+        if complete {
+            let expanded = expand_uri_template(change.uri, &values);
+            hub.notify_resource_updated(expanded).await;
+        }
+    }
+    if lists {
+        hub.notify_resource_list_changed().await;
+    }
+}

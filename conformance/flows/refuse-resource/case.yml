@@ -1,5 +1,0 @@
-description: "Flow-level resource: trigger (Bun builds cleanly; Rust fails fast until #460 step 2)"
-kind: fnet
-runs:
-  - id: build-file
-    mode: build
