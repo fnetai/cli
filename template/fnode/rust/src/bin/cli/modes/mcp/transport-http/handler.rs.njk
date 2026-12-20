@@ -227,7 +227,12 @@ async fn handle_mcp_http_request(
                         continue;
                     }
                     let Ok(collected) = resp.into_body().collect().await;
+{%- if rust.mcpHasFlowPrompts %}
+                    let chunk = mcp_patch_raw_prompt_bytes(collected.to_bytes());
+                    combined_sse.extend_from_slice(&chunk);
+{%- else %}
                     combined_sse.extend_from_slice(&collected.to_bytes());
+{%- endif %}
                 }
                 if combined_sse.is_empty() {
                     return Ok(mcp_box_response(hyper::StatusCode::ACCEPTED, None, ""));
@@ -257,9 +262,19 @@ async fn handle_mcp_http_request(
             }
 
             let is_init = parsed_json.get("method").and_then(Value::as_str) == Some("initialize");
+{%- if rust.mcpHasFlowPrompts %}
+            let is_prompt_get = parsed_json.get("method").and_then(Value::as_str) == Some("prompts/get");
+{%- endif %}
             let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
             let resp = state.mcp_service.handle(rebuilt).await;
             let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
+{%- if rust.mcpHasFlowPrompts %}
+            let mapped = if is_prompt_get && mapped.status() == hyper::StatusCode::OK {
+                mcp_patch_raw_prompt_http_response(mapped).await
+            } else {
+                mapped
+            };
+{%- endif %}
             if is_init && req_session_id.is_none() && mapped.status().is_success() && state.verbose {
                 if let Some(new_sid) = mapped
                     .headers()

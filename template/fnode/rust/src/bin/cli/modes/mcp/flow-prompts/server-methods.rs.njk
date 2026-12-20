@@ -13,5 +13,5 @@
         request: rmcp::model::GetPromptRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> impl std::future::Future<Output = Result<rmcp::model::GetPromptResponse, rmcp::ErrorData>> + Send + '_ {
-        async move { handle_mcp_get_prompt(request, &context).await }
+        async move { handle_mcp_get_prompt_for_handler(request, &context).await }
     }

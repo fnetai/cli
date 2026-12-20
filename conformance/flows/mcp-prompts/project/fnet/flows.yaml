@@ -130,3 +130,51 @@ raw_obj:
         return:
           ok: true
           n: 1
+
+two_req:
+  prompt-template: Requires two arguments.
+  params:
+    - a
+    - b
+  steps:
+    - done:
+        return:
+          a: v::a
+          b: v::b
+
+num_kinds:
+  prompt-template: Tests JS Number() coercion forms.
+  params:
+    - hex: 0
+    - bin: 0
+    - oct: 0
+    - big: 0
+    - neg_hex: 0
+  steps:
+    - done:
+        return:
+          hex: v::hex
+          bin: v::bin
+          oct: v::oct
+          big: v::big
+          neg_hex: v::neg_hex
+
+passthrough_blocks:
+  prompt-template: Returns content blocks with extra keys and malformed MCP blocks.
+  steps:
+    - done:
+        return:
+          - role: user
+            content:
+              type: image
+              extra: 1
+          - role: user
+            content:
+              type: text
+              foo: bar
+          - role: assistant
+            content:
+              type: text
+              text: hi
+              extra: 2
+

@@ -375,6 +375,25 @@ slow:
         sleep: 5000
     - done:
         return: "too late"
+
+weird_blocks:
+  prompt-template: Returns content blocks with extra keys and malformed blocks.
+  steps:
+    - done:
+        return:
+          - role: user
+            content:
+              type: image
+              extra: 1
+          - role: user
+            content:
+              type: text
+              foo: bar
+          - role: assistant
+            content:
+              type: text
+              text: hi
+              extra: 2
 `;
 
 describe('Rust flow-level MCP prompt-template: parity (#460 Step 3)', () => {
@@ -491,7 +510,7 @@ describe('Rust flow-level MCP prompt-template: parity (#460 Step 3)', () => {
     expect(rs.missingReq.message).toContain('Invalid arguments for prompt code_review');
     expect(rs.badType.code).toBe(-32602);
     expect(bn.badType.code).toBe(-32602);
-    expect(rs.badType.message).toContain('Invalid arguments for prompt code_review');
+    expect(rs.badType.message).toBe(bn.badType.message);
     expect(rs.boom.code).toBe(-32603);
     expect(bn.boom.code).toBe(-32603);
     expect(rs.boom.message).toContain('prompt failed intentionally');
@@ -522,7 +541,7 @@ describe('Rust flow-level MCP prompt-template: parity (#460 Step 3)', () => {
       await new Promise((r) => setTimeout(r, 150));
       stdio.notify('notifications/cancelled', { requestId: 99, reason: 'user aborted' });
       const listAfterCancel = await stdio.request('prompts/list');
-      expect(listAfterCancel.result.prompts.map((p) => p.name)).toEqual(['dual_prompt', 'slow']);
+      expect(listAfterCancel.result.prompts.map((p) => p.name)).toEqual(['dual_prompt', 'slow', 'weird_blocks']);
       await stdio.close();
       const elapsed = Date.now() - started;
       // Server exits promptly on stdin EOF instead of waiting for the 5000ms sleep
@@ -613,12 +632,46 @@ describe('Rust flow-level MCP prompt-template: parity (#460 Step 3)', () => {
         expect(v2026Res.status).toBe(200);
         const v2026Body = await parseMcpHttpResponse(v2026Res);
 
+        const weird2025Res = await fetch(srv.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+            'Mcp-Session-Id': sessionId,
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'prompts/get', params: { name: 'weird_blocks' } }),
+        });
+        expect(weird2025Res.status).toBe(200);
+        const weird2025Body = await parseMcpHttpResponse(weird2025Res);
+
+        const weird2026Res = await fetch(srv.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+            'MCP-Protocol-Version': '2026-07-28',
+            'Mcp-Method': 'prompts/get',
+            'Mcp-Name': 'weird_blocks',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 7,
+            method: 'prompts/get',
+            params: { name: 'weird_blocks', _meta: meta26 },
+          }),
+        });
+        expect(weird2026Res.status).toBe(200);
+        const weird2026Body = await parseMcpHttpResponse(weird2026Res);
+
         return {
           prompts: listBody.result.prompts.map((p) => p.name),
           get2025: getBody.result,
           toolText: toolBody.result.content[0].text,
           get2026Messages: v2026Body.result.messages,
           get2026ResultType: v2026Body.result.resultType,
+          weird2025: weird2025Body.result,
+          weird2026Messages: weird2026Body.result.messages,
+          weird2026ResultType: weird2026Body.result.resultType,
         };
       } finally {
         await srv.close();

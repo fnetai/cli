@@ -1,4 +1,4 @@
-{# Static MCP prompt metadata builder, argument validation/coercion, and message coercion helpers #}
+{# Static MCP prompt metadata builder, argument validation/coercion, and raw JSON message coercion helpers #}
 
 fn mcp_build_flow_prompt(spec: &McpFlowPromptSpec) -> rmcp::model::Prompt {
     let arguments = if spec.arguments.is_empty() {
@@ -25,6 +25,114 @@ fn mcp_build_flow_prompt(spec: &McpFlowPromptSpec) -> rmcp::model::Prompt {
     prompt
 }
 
+fn mcp_validate_prompt_arg_types(
+    raw_args: Option<&rmcp::model::JsonObject>,
+) -> Result<(), rmcp::ErrorData> {
+    let Some(args) = raw_args else {
+        return Ok(());
+    };
+    let mut issues: Vec<Value> = Vec::new();
+    for (key, val) in args {
+        let received = match val {
+            Value::String(_) => continue,
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        let mut issue = Map::new();
+        issue.insert(String::from("expected"), Value::String(String::from("string")));
+        issue.insert(String::from("code"), Value::String(String::from("invalid_type")));
+        issue.insert(
+            String::from("path"),
+            Value::Array(vec![
+                Value::String(String::from("params")),
+                Value::String(String::from("arguments")),
+                Value::String(key.clone()),
+            ]),
+        );
+        issue.insert(
+            String::from("message"),
+            Value::String(format!("Invalid input: expected string, received {received}")),
+        );
+        issues.push(Value::Object(issue));
+    }
+    if !issues.is_empty() {
+        let pretty = serde_json::to_string_pretty(&issues).unwrap_or_else(|_| String::from("[]"));
+        return Err(rmcp::ErrorData::invalid_params(
+            format!("Invalid params for prompts/get: {pretty}"),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+fn mcp_parse_js_radix_f64(digits: &str, radix: u32) -> Option<f64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let valid = match radix {
+        2 => digits.bytes().all(|b| b == b'0' || b == b'1'),
+        8 => digits.bytes().all(|b| (b'0'..=b'7').contains(&b)),
+        16 => digits.bytes().all(|b| b.is_ascii_hexdigit()),
+        _ => false,
+    };
+    if !valid {
+        return None;
+    }
+    if let Ok(n) = u128::from_str_radix(digits, radix) {
+        return Some(n as f64);
+    }
+    let base = radix as f64;
+    let mut acc = 0.0f64;
+    for b in digits.bytes() {
+        let d = match b {
+            b'0'..=b'9' => (b - b'0') as f64,
+            b'a'..=b'f' => (b - b'a' + 10) as f64,
+            b'A'..=b'F' => (b - b'A' + 10) as f64,
+            _ => return None,
+        };
+        acc = acc * base + d;
+    }
+    Some(acc)
+}
+
+fn mcp_parse_js_number(text: &str) -> Option<Value> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let f = if let Some(rest) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        mcp_parse_js_radix_f64(rest, 16)?
+    } else if let Some(rest) = trimmed
+        .strip_prefix("0b")
+        .or_else(|| trimmed.strip_prefix("0B"))
+    {
+        mcp_parse_js_radix_f64(rest, 2)?
+    } else if let Some(rest) = trimmed
+        .strip_prefix("0o")
+        .or_else(|| trimmed.strip_prefix("0O"))
+    {
+        mcp_parse_js_radix_f64(rest, 8)?
+    } else {
+        trimmed.parse::<f64>().ok()?
+    };
+    if !f.is_finite() {
+        return None;
+    }
+    if f == 0.0 {
+        return Some(Value::Number(0i64.into()));
+    }
+    if f.fract() == 0.0 && f >= (i64::MIN as f64) && f < 9_223_372_036_854_775_808.0 {
+        return Some(Value::Number((f as i64).into()));
+    }
+    serde_json::Number::from_f64(f).map(Value::Number)
+}
+
 fn mcp_coerce_prompt_arguments(
     spec: &McpFlowPromptSpec,
     raw_args: Option<rmcp::model::JsonObject>,
@@ -33,31 +141,21 @@ fn mcp_coerce_prompt_arguments(
         return Ok(Map::new());
     }
     let mut out = raw_args.unwrap_or_default();
-    for arg in spec.arguments {
-        match out.get(arg.name) {
-            None => {
-                if arg.required {
-                    return Err(rmcp::ErrorData::invalid_params(
-                        format!(
-                            "Invalid arguments for prompt {}: data must have required property '{}'",
-                            spec.name, arg.name
-                        ),
-                        None,
-                    ));
-                }
-            }
-            Some(val) => {
-                if !val.is_string() {
-                    return Err(rmcp::ErrorData::invalid_params(
-                        format!(
-                            "Invalid arguments for prompt {}: data/{} must be string",
-                            spec.name, arg.name
-                        ),
-                        None,
-                    ));
-                }
-            }
-        }
+    let missing: Vec<String> = spec
+        .arguments
+        .iter()
+        .filter(|arg| arg.required && !out.contains_key(arg.name))
+        .map(|arg| format!("data must have required property '{}'", arg.name))
+        .collect();
+    if !missing.is_empty() {
+        return Err(rmcp::ErrorData::invalid_params(
+            format!(
+                "Invalid arguments for prompt {}: {}",
+                spec.name,
+                missing.join(", ")
+            ),
+            None,
+        ));
     }
     for arg in spec.arguments {
         let Some(text) = out.get(arg.name).and_then(|v| v.as_str()).map(str::to_string) else {
@@ -66,24 +164,8 @@ fn mcp_coerce_prompt_arguments(
         match arg.kind {
             McpPromptArgKind::String => {}
             McpPromptArgKind::Number => {
-                let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    if let Ok(n) = trimmed.parse::<i64>() {
-                        out.insert(arg.name.to_string(), Value::Number(n.into()));
-                    } else if let Ok(n) = trimmed.parse::<u64>() {
-                        out.insert(arg.name.to_string(), Value::Number(n.into()));
-                    } else if let Ok(f) = trimmed.parse::<f64>() {
-                        if f.is_finite() {
-                            if f.fract() == 0.0
-                                && f >= -9_007_199_254_740_991.0
-                                && f <= 9_007_199_254_740_991.0
-                            {
-                                out.insert(arg.name.to_string(), Value::Number((f as i64).into()));
-                            } else if let Some(num) = serde_json::Number::from_f64(f) {
-                                out.insert(arg.name.to_string(), Value::Number(num));
-                            }
-                        }
-                    }
+                if let Some(num_val) = mcp_parse_js_number(&text) {
+                    out.insert(arg.name.to_string(), num_val);
                 }
             }
             McpPromptArgKind::Boolean => {
@@ -114,58 +196,85 @@ fn mcp_coerce_prompt_arguments(
 }
 
 fn mcp_prompt_json_text(val: &Value) -> String {
-    js_json::to_string(val).unwrap_or_else(|_| "null".to_string())
+    js_json::to_string(val).unwrap_or_else(|_| String::from("null"))
 }
 
-fn mcp_value_to_prompt_message(item: &Value) -> rmcp::model::PromptMessage {
+fn mcp_text_content_json(text: &str) -> Value {
+    let mut obj = Map::new();
+    obj.insert(String::from("type"), Value::String(String::from("text")));
+    obj.insert(String::from("text"), Value::String(text.to_string()));
+    Value::Object(obj)
+}
+
+fn mcp_value_to_prompt_message_json(item: &Value) -> Value {
+    let mut msg = Map::new();
     if let Some(s) = item.as_str() {
-        return rmcp::model::PromptMessage::new_text(rmcp::model::Role::User, s);
+        msg.insert(String::from("role"), Value::String(String::from("user")));
+        msg.insert(String::from("content"), mcp_text_content_json(s));
+        return Value::Object(msg);
     }
     if let Some(obj) = item.as_object() {
         let role = if obj.get("role").and_then(|v| v.as_str()) == Some("assistant") {
-            rmcp::model::Role::Assistant
+            "assistant"
         } else {
-            rmcp::model::Role::User
+            "user"
         };
         if let Some(text) = obj.get("text").and_then(|v| v.as_str()) {
-            return rmcp::model::PromptMessage::new_text(role, text);
+            msg.insert(String::from("role"), Value::String(role.to_string()));
+            msg.insert(String::from("content"), mcp_text_content_json(text));
+            return Value::Object(msg);
         }
         if let Some(content) = obj.get("content") {
+            msg.insert(String::from("role"), Value::String(role.to_string()));
             if let Some(s) = content.as_str() {
-                return rmcp::model::PromptMessage::new_text(role, s);
+                msg.insert(String::from("content"), mcp_text_content_json(s));
+            } else if content.as_object().is_some_and(|c_obj| {
+                c_obj
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|k| {
+                        matches!(k, "text" | "image" | "audio" | "resource" | "resource_link")
+                    })
+            }) {
+                let mut cloned = content.clone();
+                js_json::normalize_value(&mut cloned);
+                msg.insert(String::from("content"), cloned);
+            } else {
+                msg.insert(
+                    String::from("content"),
+                    mcp_text_content_json(&mcp_prompt_json_text(content)),
+                );
             }
-            if let Some(c_obj) = content.as_object() {
-                if let Some(kind) = c_obj.get("type").and_then(|v| v.as_str()) {
-                    if matches!(kind, "text" | "image" | "audio" | "resource" | "resource_link") {
-                        if let Ok(block) =
-                            serde_json::from_value::<rmcp::model::ContentBlock>(content.clone())
-                        {
-                            return rmcp::model::PromptMessage::new(role, block);
-                        }
-                    }
-                }
-            }
-            return rmcp::model::PromptMessage::new_text(role, mcp_prompt_json_text(content));
+            return Value::Object(msg);
         }
     }
-    rmcp::model::PromptMessage::new_text(rmcp::model::Role::User, mcp_prompt_json_text(item))
+    msg.insert(String::from("role"), Value::String(String::from("user")));
+    msg.insert(
+        String::from("content"),
+        mcp_text_content_json(&mcp_prompt_json_text(item)),
+    );
+    Value::Object(msg)
 }
 
-fn mcp_value_to_get_prompt_result(value: &Value) -> rmcp::model::GetPromptResult {
+fn mcp_value_to_get_prompt_json(value: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
     if let Some(obj) = value.as_object() {
         if let Some(arr) = obj.get("messages").and_then(|v| v.as_array()) {
-            let messages = arr.iter().map(mcp_value_to_prompt_message).collect();
-            let mut res = rmcp::model::GetPromptResult::new(messages);
             if let Some(desc) = obj.get("description").and_then(|v| v.as_str()) {
-                res = res.with_description(desc);
+                out.insert(String::from("description"), Value::String(desc.to_string()));
             }
-            return res;
+            out.insert(
+                String::from("messages"),
+                Value::Array(arr.iter().map(mcp_value_to_prompt_message_json).collect()),
+            );
+            return out;
         }
     }
-    if let Some(arr) = value.as_array() {
-        return rmcp::model::GetPromptResult::new(
-            arr.iter().map(mcp_value_to_prompt_message).collect(),
-        );
-    }
-    rmcp::model::GetPromptResult::new(vec![mcp_value_to_prompt_message(value)])
+    let messages = if let Some(arr) = value.as_array() {
+        arr.iter().map(mcp_value_to_prompt_message_json).collect()
+    } else {
+        vec![mcp_value_to_prompt_message_json(value)]
+    };
+    out.insert(String::from("messages"), Value::Array(messages));
+    out
 }

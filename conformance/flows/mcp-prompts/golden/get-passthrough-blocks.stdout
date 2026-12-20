@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":true},"prompts":{"listChanged":true},"completions":{}},"serverInfo":{"name":"conf-mcp-prompts","version":"1.0.0"}},"jsonrpc":"2.0","id":1}
+{"result":{"messages":[{"role":"user","content":{"type":"image","extra":1}},{"role":"user","content":{"type":"text","foo":"bar"}},{"role":"assistant","content":{"type":"text","text":"hi","extra":2}}]},"jsonrpc":"2.0","id":2}
