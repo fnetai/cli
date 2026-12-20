@@ -13,8 +13,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     while i < args.len() {
         let arg = &args[i];
         if arg == "--" {
-            i += 1;
-            continue;
+            break;
         }
         if arg == "-h" || arg == "--help" {
             print_help();

@@ -50,6 +50,10 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
         // shell, so an argument with a space needs no quoting: quotes added here would reach
         // the program as part of the value.
         const rawArgs = process.argv.slice(3);
+        const forwardedArgs =
+          preArgs[preArgs.length - 1] === '--' && rawArgs[0] === '--'
+            ? rawArgs.slice(1)
+            : rawArgs;
 
         // Prepare environment variables to isolate node_modules to projectDir
         const env = { ...process.env };
@@ -62,7 +66,7 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
         
 
 
-        const subprocess = spawn(bin, [...preArgs, ...rawArgs], {
+        const subprocess = spawn(bin, [...preArgs, ...forwardedArgs], {
           cwd: projectDir,
           stdio: 'inherit',
           shell: false,

@@ -10,8 +10,7 @@ fn extract_pipeline_argv_opt(
     while i < args.len() {
         let arg = &args[i];
         if arg == "--" {
-            i += 1;
-            continue;
+            break;
         }
         if let Some(rest) = arg.strip_prefix("--") {
             if let Some((k, v)) = rest.split_once('=') {
