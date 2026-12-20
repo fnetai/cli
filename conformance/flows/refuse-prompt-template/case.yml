@@ -1,5 +1,0 @@
-description: "Flow-level prompt-template: trigger (Bun builds cleanly; Rust fails fast until #460 step 3)"
-kind: fnet
-runs:
-  - id: build-file
-    mode: build

@@ -467,8 +467,8 @@ order:
   entry for both.
 - **Switching it on.** A resource switches the MCP mode on, as a tool does. A project without
   `tool:` on a flow keeps its one tool, the project, beside its resources.
-- **SDK v2.** Resources are served by a server built with the SDK v2 (the bun runtime); the
-  build warns that a server built with the SDK v1 lists none.
+- **Runtimes.** Resources are served by both the bun runtime (SDK v2) and the rust runtime
+  (`rmcp`); on the legacy SDK v1 build, the build warns that it lists none.
 
 Reference: `mcp/10.yml` (two resources, a template and what it holds, one that asks, one that is also a tool),
 played with `frun mcp-10`.
@@ -517,7 +517,7 @@ order-ids:
   are JSON schemas).
 - **Checks.** A `complete:` for a name that is not an argument or variable is warned about; a
   flow name that is not a flow stops the build.
-- **What it needs:** the SDK v2 (the bun runtime).
+- **Runtimes:** both the bun runtime (SDK v2) and the rust runtime (`rmcp`).
 
 Reference: `mcp/13.yml`, played with `frun mcp-13`.
 
@@ -681,8 +681,8 @@ review:
   one entry for all.
 - **Switching it on.** A prompt-template switches the MCP mode on, as a tool does; a project
   without `tool:` on a flow keeps its one tool, the project.
-- **SDK v2.** Prompts are served by a server built with the SDK v2 (the bun runtime); the build
-  warns that a server built with the SDK v1 lists none.
+- **Runtimes.** Prompts are served by both the bun runtime (SDK v2) and the rust runtime
+  (`rmcp`); on the legacy SDK v1 build, the build warns that it lists none.
 
 Reference: `mcp/11.yml` (a prompt with arguments, one that gives a conversation, one that
 asks), played with `frun mcp-11`.

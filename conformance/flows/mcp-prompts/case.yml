@@ -1,0 +1,203 @@
+description: "Flow-level MCP prompt-template:, argument validation & coercion, message shapes, content blocks, and prompt completions over stdio (#460 Step 3)"
+kind: fnet
+runs:
+  - id: list-prompts
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/list"}
+  - id: get-no-args-string
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"hello","arguments":{"ignored":"yes"}}}
+  - id: get-messages-array
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"convo"}}
+  - id: get-object-with-desc
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"code_review","arguments":{"code":"let x = 1;"}}}
+  - id: get-coerced-args
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"code_review","arguments":{"code":"fn main(){}","limit":" 42 ","strict":"FALSE","tags":"[1,2]","meta":"{\"a\":1}"}}}
+  - id: get-coerced-float-sci
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"code_review","arguments":{"code":"fn main(){}","limit":"1e3","strict":"True"}}}
+  - id: get-non-coercible-fallback
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"code_review","arguments":{"code":"fn main(){}","limit":"Infinity","strict":"maybe","tags":"{\"not\":\"array\"}","meta":"[1,2]"}}}
+  - id: get-content-blocks
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"blocks"}}
+  - id: get-raw-object-fallback
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"raw_obj"}}
+  - id: get-missing-prompt
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"nope"}}
+  - id: get-missing-required-arg
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"code_review","arguments":{}}}
+  - id: get-missing-multiple-required
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"two_req","arguments":{}}}
+  - id: get-wrong-type-args
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"code_review","arguments":{"code":5,"lang":true,"extra":null}}}
+  - id: get-wrong-type-noarg
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"hello","arguments":{"x":[1],"y":{"k":1}}}}
+  - id: get-coerced-js-number
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"num_kinds","arguments":{"hex":"0x10","bin":"0b101","oct":"0o77","big":"9007199254740993","neg_hex":"-0x10"}}}
+  - id: get-passthrough-blocks
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"passthrough_blocks"}}
+  - id: complete-prompt-static
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"completion/complete","params":{"ref":{"type":"ref/prompt","name":"code_review"},"argument":{"name":"lang","value":"r"}}}
+  - id: complete-prompt-unicode
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"completion/complete","params":{"ref":{"type":"ref/prompt","name":"code_review"},"argument":{"name":"lang","value":"é"}}}
+  - id: complete-prompt-flow
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"completion/complete","params":{"ref":{"type":"ref/prompt","name":"code_review"},"argument":{"name":"topic","value":"sec"},"context":{"arguments":{"lang":"rust"}}}}
+  - id: complete-unknown-prompt
+    argv:
+      - --cli-mode
+      - mcp
+      - --mcp-transport
+      - stdio
+    stdin: |
+      {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"conf","version":"1.0"}}}
+      {"jsonrpc":"2.0","method":"notifications/initialized"}
+      {"jsonrpc":"2.0","id":2,"method":"completion/complete","params":{"ref":{"type":"ref/prompt","name":"nope"},"argument":{"name":"lang","value":"r"}}}

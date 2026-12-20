@@ -606,11 +606,6 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
   for (const [key, node] of Object.entries(ir.nodes || {})) {
     if (node.kind === 'workflow' || node.kind === 'subworkflow') {
       const triggers = node.triggers || {};
-      if (triggers.promptTemplate) {
-        throw new Error(
-          `Flow '${node.name}' uses 'prompt-template:' (MCP prompt template), which is not supported in the Rust flow runtime yet.`
-        );
-      }
       if (triggers.skill) {
         throw new Error(
           `Flow '${node.name}' uses 'skill:' (A2A skill), which is not supported in the Rust flow runtime yet.`

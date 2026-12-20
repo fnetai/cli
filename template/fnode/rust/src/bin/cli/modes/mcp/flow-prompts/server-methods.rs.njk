@@ -1,0 +1,9 @@
+{# Thin ServerHandler prompt list method delegating to flow-prompts handler (prompts/get is served via FlownetMcpPromptService on stdio and directly in transport-http/handler.rs.njk on HTTP) #}
+
+    fn list_prompts(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListPromptsResult, rmcp::ErrorData>> + Send + '_ {
+        std::future::ready(Ok(handle_mcp_list_prompts()))
+    }

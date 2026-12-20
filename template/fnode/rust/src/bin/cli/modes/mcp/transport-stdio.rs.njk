@@ -153,7 +153,9 @@ async fn run_mcp_stdio_server() {
     let (mcp_out_writer, stdout_mux_handle) =
         spawn_mcp_stdout_mux(tokio::io::stdout(), oversized_err_rx);
 
-    let serve_result = server.serve((filtered_stdin, mcp_out_writer)).await;
+    {% if rust.mcpHasFlowPrompts %}let serve_result = FlownetMcpPromptService(std::sync::Arc::new(server))
+        .serve((filtered_stdin, mcp_out_writer))
+        .await;{% else %}let serve_result = server.serve((filtered_stdin, mcp_out_writer)).await;{% endif %}
 
     let mut exit_code = 0;
     match serve_result {

@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"completions":{},"prompts":{"listChanged":true},"tools":{"listChanged":true}},"serverInfo":{"name":"conf-mcp-prompts","version":"1.0.0"}}}
+{"jsonrpc":"2.0","id":2,"result":{"completion":{"values":["security","style","sec"],"total":3,"hasMore":false}}}

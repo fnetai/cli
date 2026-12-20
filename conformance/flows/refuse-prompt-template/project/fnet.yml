@@ -1,4 +1,0 @@
-name: conf-refuse-prompt-template
-features:
-  runtime:
-    type: bun

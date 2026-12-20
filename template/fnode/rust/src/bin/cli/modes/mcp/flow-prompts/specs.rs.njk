@@ -1,0 +1,45 @@
+{# MCP flow-level prompt specifications; included by cli/modes/mcp/flow-prompts/index.rs.njk #}
+
+#[allow(dead_code)]
+#[derive(Copy, Clone)]
+enum McpPromptArgKind {
+    String,
+    Number,
+    Boolean,
+    Array,
+    Object,
+}
+
+#[allow(dead_code)]
+struct McpPromptArgSpec {
+    name: &'static str,
+    description: Option<&'static str>,
+    required: bool,
+    kind: McpPromptArgKind,
+}
+
+#[allow(dead_code)]
+struct McpFlowPromptSpec {
+    flow_name: &'static str,
+    name: &'static str,
+    title: Option<&'static str>,
+    description: Option<&'static str>,
+    arguments: &'static [McpPromptArgSpec],
+}
+
+const MCP_FLOW_PROMPT_SPECS: &[McpFlowPromptSpec] = &[
+{% for p in rust.mcpFlowPrompts %}    McpFlowPromptSpec {
+        flow_name: {{ p.flowNameLiteral | safe }},
+        name: {{ p.nameLiteral | safe }},
+        title: {% if p.titleLiteral %}Some({{ p.titleLiteral | safe }}){% else %}None{% endif %},
+        description: {% if p.descriptionLiteral %}Some({{ p.descriptionLiteral | safe }}){% else %}None{% endif %},
+        arguments: {% if p.arguments.length %}&[
+{% for a in p.arguments %}            McpPromptArgSpec {
+                name: {{ a.nameLiteral | safe }},
+                description: {% if a.descriptionLiteral %}Some({{ a.descriptionLiteral | safe }}){% else %}None{% endif %},
+                required: {{ 'true' if a.required else 'false' }},
+                kind: McpPromptArgKind::{{ a.kindVariant }},
+            },
+{% endfor %}        ]{% else %}&[]{% endif %},
+    },
+{% endfor %}];

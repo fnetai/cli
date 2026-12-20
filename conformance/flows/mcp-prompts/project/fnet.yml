@@ -1,0 +1,9 @@
+name: conf-mcp-prompts
+description: Conformance fixture for MCP prompt templates
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    mcp:
+      enabled: true
