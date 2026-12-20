@@ -198,6 +198,8 @@ function runCommandAsync(cmd, args, { cwd, env, stdinBuf = null, chunkSize = 0, 
 
     const outChunks = [];
     const errChunks = [];
+    // Fast-exiting binaries (e.g. invalid-flag rejection) may close stdin before we finish writing.
+    child.stdin.on('error', () => {});
     child.stdout.on('data', (c) => outChunks.push(c));
     child.stderr.on('data', (c) => errChunks.push(c));
     child.on('error', (err) => {
