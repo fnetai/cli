@@ -1,0 +1,4 @@
+name: conf-refuse-changes
+features:
+  runtime:
+    type: bun

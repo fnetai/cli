@@ -1,0 +1,10 @@
+main:
+  steps:
+    - done:
+        return: "ok"
+
+order:
+  skill: Takes an order.
+  steps:
+    - take:
+        return: "taken"

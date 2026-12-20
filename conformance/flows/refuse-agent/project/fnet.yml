@@ -1,0 +1,4 @@
+name: conf-refuse-agent
+features:
+  runtime:
+    type: bun

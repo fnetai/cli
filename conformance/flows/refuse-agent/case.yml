@@ -1,0 +1,5 @@
+description: "Flow-level agent: front desk trigger (Bun builds cleanly; Rust fails fast until #460 step 9)"
+kind: fnet
+runs:
+  - id: build-file
+    mode: build

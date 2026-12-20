@@ -1,0 +1,7 @@
+main:
+  tool: Updates the menu.
+  changes:
+    - cafe://menu
+  steps:
+    - done:
+        return: "updated"

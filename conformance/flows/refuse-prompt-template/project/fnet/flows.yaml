@@ -1,0 +1,10 @@
+main:
+  steps:
+    - done:
+        return: "ok"
+
+review:
+  prompt-template: Reviews a piece of code.
+  steps:
+    - say:
+        return: "Please review this code."

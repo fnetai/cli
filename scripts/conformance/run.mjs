@@ -385,6 +385,27 @@ function writeStagedFiles(baseDir, filesMap) {
   }
 }
 
+async function runBuildCheck({ kind, buildDir, env, runSpec }) {
+  const cli = kind === 'fnode' ? FNODE_CLI : FNET_CLI;
+  const buildMode = String(runSpec.build_mode || 'file');
+  const res = await runCommandAsync('bun', [cli, 'build', '--mode', buildMode], {
+    cwd: buildDir,
+    env,
+    timeoutMs: Number(runSpec.timeout_ms || 60_000),
+  });
+  const payload = {
+    ok: res.exitCode === 0,
+    status: res.exitCode,
+    stderr: res.stderr.toString('utf8'),
+  };
+  return {
+    exitCode: 0,
+    signal: null,
+    stdout: Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, 'utf8'),
+    stderr: Buffer.alloc(0),
+  };
+}
+
 const RUNTIMES = {
   bun: {
     build({ kind, buildDir, env }) {
@@ -491,7 +512,11 @@ async function main() {
       });
 
       const baseEnv = makeScrubbedEnv(fakeHome, cargoTargetDir);
-      const built = adapter.build({ kind, projectName, buildDir, env: baseEnv });
+      const runs = caseEntry.meta.runs || [];
+      const needsFullBuild = runs.some((r) => (r.mode || 'cli') !== 'build');
+      const built = needsFullBuild
+        ? adapter.build({ kind, projectName, buildDir, env: baseEnv })
+        : null;
       const buildMs = Math.round(performance.now() - caseStart);
 
       const goldenDir = path.join(caseEntry.dir, 'golden');
@@ -499,11 +524,11 @@ async function main() {
         fs.mkdirSync(goldenDir, { recursive: true });
       }
 
-      for (const runSpec of caseEntry.meta.runs || []) {
+      for (const runSpec of runs) {
         const target = `${caseEntry.slug}/${runSpec.id}`;
         const mode = runSpec.mode || 'cli';
-        if (mode !== 'cli' && mode !== 'http') {
-          throw new Error(`${target}: unsupported mode "${mode}" (expected "cli" or "http")`);
+        if (mode !== 'cli' && mode !== 'http' && mode !== 'build') {
+          throw new Error(`${target}: unsupported mode "${mode}" (expected "cli", "http", or "build")`);
         }
 
         let runHome = fakeHome;
@@ -526,7 +551,14 @@ async function main() {
 
         const runEnv = makeScrubbedEnv(runHome, cargoTargetDir, runSpec.env || {});
         let result;
-        if (mode === 'http') {
+        if (mode === 'build') {
+          result = await runBuildCheck({
+            kind,
+            buildDir,
+            env: runEnv,
+            runSpec,
+          });
+        } else if (mode === 'http') {
           result = await runHttpTranscript({
             built,
             adapter,

@@ -1,0 +1,5 @@
+{
+  "ok": true,
+  "status": 0,
+  "stderr": "Warning: the tool of flow 'main' changes cafe://menu, which no flow serves as a resource (resource:); subscribers of it are told all the same.\n"
+}

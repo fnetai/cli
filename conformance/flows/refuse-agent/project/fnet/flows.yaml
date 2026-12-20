@@ -1,0 +1,5 @@
+main:
+  agent: Front desk for requests.
+  steps:
+    - answer:
+        return: "hello"

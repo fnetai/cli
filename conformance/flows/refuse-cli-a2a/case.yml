@@ -1,0 +1,5 @@
+description: "Project-level features.cli.a2a: true (Bun builds cleanly; Rust fails fast until #460 step 9)"
+kind: fnet
+runs:
+  - id: build-file
+    mode: build
