@@ -15,6 +15,9 @@
                 if matches!(target.as_str(), {{ step.stepsBlock.childLits | join(' | ') }}) {
                     __cur = Some(target);
                     __cur_input = __next_in.unwrap_or(serde_json::Value::Null);
+{%- if flow.flowNeedsSignals %}
+                    crate::core::flow_engine::signal_step_yield().await;
+{%- endif %}
                 } else {
 {%- if step.stepsBlock.hasEndMods %}
                     if ends.iter().any(|k| k == {{ step.indexKeyLit }}) {

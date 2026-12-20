@@ -44,6 +44,7 @@ const ALL_TAGS = [
   'rust-10',
   'rust-11',
   'rust-12',
+  'rust-13',
 ];
 
 const NEEDS_TAX_BIN = new Set(['rust-04', 'rust-11']);
@@ -96,6 +97,11 @@ export function expectedOutputFor(tag, apiSecretLen = DEFAULT_API_SECRET.length)
       measured: { length: 3 },
       missing_nested: {},
       invalid_error: "Invalid character 'x' in an index at position 5",
+    },
+    'rust-13': {
+      saw_a: 'start',
+      saw_b: 'start',
+      from_sub: 'produced',
     },
   };
   return table[tag];

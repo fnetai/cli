@@ -18,6 +18,7 @@ static NULL_VALUE: Value = Value::Null;
 {%- endif %}
 {%- if rust.flowNeedsSignals %}
 {%- include "./flow_engine/signals.rs.njk" %}
+{%- include "./flow_engine/signals-parallel.rs.njk" %}
 {%- endif %}
 {%- include "./flow_engine/context.rs.njk" %}
 {%- include "./flow_engine/state.rs.njk" %}

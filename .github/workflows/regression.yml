@@ -349,7 +349,7 @@ jobs:
       - name: "frun call-13 (cross-runtime call: bin: showcase)"
         working-directory: fnet-reference
         run: frun call-13
-      - name: "frun rust-all (native Rust flow reference examples rust-01..12)"
+      - name: "frun rust-all (native Rust flow reference examples rust-01..13)"
         working-directory: fnet-reference
         run: frun rust-all
 

@@ -17,6 +17,9 @@ main:
     - m_slow_call_early_signal: false
     - m_for_loop_early_signal: false
     - m_retry_with_wait: false
+    - m_zero_sleep_signaller_first: false
+    - m_zero_sleep_two_vs_one: false
+    - m_zero_sleep_for_500: false
   steps:
     - c1:
         if::v::m_basic:
@@ -151,6 +154,30 @@ main:
           steps:
             - r:
                 call: test_retry_with_wait
+                result: out
+            - d:
+                return: v::out.value
+    - c18:
+        if::v::m_zero_sleep_signaller_first:
+          steps:
+            - r:
+                call: test_zero_sleep_signaller_first
+                result: out
+            - d:
+                return: v::out.value
+    - c19:
+        if::v::m_zero_sleep_two_vs_one:
+          steps:
+            - r:
+                call: test_zero_sleep_two_vs_one
+                result: out
+            - d:
+                return: v::out.value
+    - c20:
+        if::v::m_zero_sleep_for_500:
+          steps:
+            - r:
+                call: test_zero_sleep_for_500
                 result: out
             - d:
                 return: v::out.value
@@ -775,4 +802,77 @@ test_retry_with_wait:
         return:
           tried: v::tried
           saw_gate: v::saw_gate
+
+# 18. Zero-sleep signaller first, waiter second: signal fires before wait is reached (lost -> hangs)
+test_zero_sleep_signaller_first:
+  steps:
+    - par:
+        parallel:
+          - signaller:
+              signal: next
+          - waiter:
+              steps:
+                - hold:
+                    wait: next
+                - after:
+                    assign:
+                      - ok: true
+    - done:
+        return: released
+
+# 19. Zero-sleep waiter with 2 assigns before wait: vs signaller with 1 assign before signal: (lost -> hangs)
+test_zero_sleep_two_vs_one:
+  steps:
+    - par:
+        parallel:
+          - waiter:
+              steps:
+                - w1:
+                    assign:
+                      - a: 1
+                - w2:
+                    assign:
+                      - b: 2
+                - hold:
+                    wait: next
+                - after:
+                    assign:
+                      - ok: true
+          - signaller:
+              steps:
+                - s1:
+                    assign:
+                      - c: 3
+                - fire:
+                    signal: next
+    - done:
+        return: released
+
+# 20. Zero-sleep for loop over 500 x parallel (waiter first, signaller second): deterministically completes
+test_zero_sleep_for_500:
+  steps:
+    - outer:
+        for:
+          in: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+          as: o
+          steps:
+            - inner:
+                for:
+                  in: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+                  as: i
+                  steps:
+                    - sync:
+                        parallel:
+                          - waiter:
+                              steps:
+                                - hold:
+                                    wait: next
+                                - after:
+                                    assign:
+                                      - ok: true
+                          - signaller:
+                              signal: next
+    - done:
+        return: loop-ok
+
 

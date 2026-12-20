@@ -148,6 +148,9 @@ async fn run_subflow_inner(input: Value, explicit_undef: Vec<String>, sub_ctx: F
             StepOutcome::Block { target, input: next_in, .. } => {
                 cursor = Some(target);
                 cur_input = next_in.unwrap_or(serde_json::Value::Null);
+{%- if flow.flowNeedsSignals %}
+                crate::core::flow_engine::signal_step_yield().await;
+{%- endif %}
             }
             StepOutcome::Return(val_opt) => {
                 let mut envelope = serde_json::Map::new();

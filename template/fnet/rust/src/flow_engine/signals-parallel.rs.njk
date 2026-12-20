@@ -1,0 +1,245 @@
+{# Cooperative written-order parallel branch driver and step yield for wait:/signal: flows; included when rust.flowNeedsSignals #}
+
+/// Yields once to the enclosing cooperative scheduler (mirrors JS `await step.run()` microtask turn).
+pub struct SignalStepYield {
+    yielded: bool,
+}
+
+impl Future for SignalStepYield {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        if self.yielded {
+            Poll::Ready(())
+        } else {
+            self.yielded = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+}
+
+pub fn signal_step_yield() -> SignalStepYield {
+    SignalStepYield { yielded: false }
+}
+
+#[derive(Clone, Copy)]
+pub enum ParallelStrategy {
+    All,
+    Race,
+    Any,
+    AllSettled,
+}
+
+type ParallelBranchFut = Pin<Box<dyn Future<Output = Result<Option<Value>, FlowStepError>> + Send>>;
+
+struct ParallelWakeState {
+    ready: Vec<bool>,
+    parent_waker: Option<std::task::Waker>,
+    polling: bool,
+}
+
+struct BranchWakeEntry {
+    idx: usize,
+    state: Arc<Mutex<ParallelWakeState>>,
+}
+
+impl std::task::Wake for BranchWakeEntry {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        let waker = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(slot) = guard.ready.get_mut(self.idx) {
+                *slot = true;
+            }
+            if !guard.polling {
+                guard.parent_waker.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+}
+
+struct ParallelDrive {
+    branches: Vec<Option<ParallelBranchFut>>,
+    wake_state: Arc<Mutex<ParallelWakeState>>,
+    wakers: Vec<std::task::Waker>,
+    strategy: ParallelStrategy,
+    slots: Vec<Value>,
+    done: usize,
+    failed: usize,
+}
+
+impl ParallelDrive {
+    fn detach_remaining(&mut self) {
+        for slot in self.branches.iter_mut() {
+            if let Some(fut) = slot.take() {
+                register_detached(tokio::spawn(async move {
+                    let _ = fut.await;
+                }));
+            }
+        }
+    }
+}
+
+impl Drop for ParallelDrive {
+    fn drop(&mut self) {
+        let mut guard = self.wake_state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.parent_waker = None;
+        guard.polling = false;
+    }
+}
+
+impl Future for ParallelDrive {
+    type Output = Result<Option<Value>, FlowStepError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let this = self.as_mut().get_mut();
+        let total = this.branches.len();
+        if total == 0 {
+            return Poll::Ready(Ok(Some(Value::Array(Vec::new()))));
+        }
+
+        const MAX_COOP_ROUNDS: usize = 64;
+        for _ in 0..MAX_COOP_ROUNDS {
+            let batch: Vec<usize> = {
+                let mut guard = this.wake_state.lock().unwrap_or_else(|e| e.into_inner());
+                let mut b = Vec::new();
+                for i in 0..total {
+                    if this.branches[i].is_some() && guard.ready[i] {
+                        guard.ready[i] = false;
+                        b.push(i);
+                    }
+                }
+                if b.is_empty() {
+                    guard.polling = false;
+                    guard.parent_waker = Some(cx.waker().clone());
+                    return Poll::Pending;
+                }
+                guard.polling = true;
+                b
+            };
+
+            for i in batch {
+                let polled = {
+                    let Some(fut) = this.branches[i].as_mut() else {
+                        continue;
+                    };
+                    let mut bctx = TaskContext::from_waker(&this.wakers[i]);
+                    fut.as_mut().poll(&mut bctx)
+                };
+
+                if let Poll::Ready(res) = polled {
+                    this.branches[i] = None;
+                    let settled: Option<Result<Option<Value>, FlowStepError>> = match this.strategy {
+                        ParallelStrategy::Race => {
+                            this.detach_remaining();
+                            Some(match res {
+                                Ok(v) => Ok(Some(Value::Array(vec![v.unwrap_or(Value::Null)]))),
+                                Err(e) => Err(e),
+                            })
+                        }
+                        ParallelStrategy::Any => match res {
+                            Ok(v) => {
+                                this.detach_remaining();
+                                Some(Ok(Some(Value::Array(vec![v.unwrap_or(Value::Null)]))))
+                            }
+                            Err(_) => {
+                                this.failed += 1;
+                                if this.failed >= total {
+                                    Some(Err(FlowStepError::new("").with_name("AggregateError")))
+                                } else {
+                                    None
+                                }
+                            }
+                        },
+                        ParallelStrategy::AllSettled => {
+                            this.slots[i] = match res {
+                                Ok(Some(v)) => v,
+                                _ => Value::Null,
+                            };
+                            this.done += 1;
+                            if this.done >= total {
+                                let out = std::mem::take(&mut this.slots);
+                                Some(Ok(Some(Value::Array(out))))
+                            } else {
+                                None
+                            }
+                        }
+                        ParallelStrategy::All => match res {
+                            Ok(v) => {
+                                this.slots[i] = v.unwrap_or(Value::Null);
+                                this.done += 1;
+                                if this.done >= total {
+                                    let out = std::mem::take(&mut this.slots);
+                                    Some(Ok(Some(Value::Array(out))))
+                                } else {
+                                    None
+                                }
+                            }
+                            Err(e) => {
+                                this.detach_remaining();
+                                Some(Err(e))
+                            }
+                        },
+                    };
+                    if let Some(final_res) = settled {
+                        let mut guard = this.wake_state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.polling = false;
+                        guard.parent_waker = None;
+                        return Poll::Ready(final_res);
+                    }
+                }
+            }
+        }
+
+        // Yield back to Tokio after MAX_COOP_ROUNDS so timers and external I/O stay responsive.
+        {
+            let mut guard = this.wake_state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.polling = false;
+            guard.parent_waker = Some(cx.waker().clone());
+        }
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
+/// Drives `parallel:` branch futures cooperatively in exact written order (matching JS microtask
+/// startup/turn order for `wait:`/`signal:`), detaching remaining branches on early settle.
+pub async fn drive_parallel_branches(
+    branches: Vec<ParallelBranchFut>,
+    strategy: ParallelStrategy,
+) -> Result<Option<Value>, FlowStepError> {
+    let count = branches.len();
+    let wake_state = Arc::new(Mutex::new(ParallelWakeState {
+        ready: vec![true; count],
+        parent_waker: None,
+        polling: false,
+    }));
+    let mut wakers = Vec::with_capacity(count);
+    for idx in 0..count {
+        let entry = Arc::new(BranchWakeEntry {
+            idx,
+            state: Arc::clone(&wake_state),
+        });
+        wakers.push(std::task::Waker::from(entry));
+    }
+    let wrapped = branches.into_iter().map(Some).collect();
+    ParallelDrive {
+        branches: wrapped,
+        wake_state,
+        wakers,
+        strategy,
+        slots: vec![Value::Null; count],
+        done: 0,
+        failed: 0,
+    }
+    .await
+}

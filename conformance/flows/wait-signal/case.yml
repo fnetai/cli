@@ -35,3 +35,13 @@ runs:
     argv: ["--stdout-format", "json", "--m_for_loop_early_signal", "true"]
   - id: retry-with-wait
     argv: ["--stdout-format", "json", "--m_retry_with_wait", "true"]
+  - id: zero-sleep-signaller-first
+    argv: ["--stdout-format", "json", "--m_zero_sleep_signaller_first", "true"]
+    expect_timeout: true
+    timeout_ms: 800
+  - id: zero-sleep-two-vs-one-assign
+    argv: ["--stdout-format", "json", "--m_zero_sleep_two_vs_one", "true"]
+    expect_timeout: true
+    timeout_ms: 800
+  - id: zero-sleep-for-500
+    argv: ["--stdout-format", "json", "--m_zero_sleep_for_500", "true"]
