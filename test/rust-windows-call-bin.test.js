@@ -314,5 +314,55 @@ pub fn default(_input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       .map((l) => JSON.parse(l));
     expect(replies.map((r) => r.id)).toEqual([1, 2]);
     expect(JSON.parse(replies[1].result.content[0].text)).toEqual({ ok: true });
-  }, 180_000);
+
+    // Also prove a Rust flow using `print:` under Windows MCP stdio diverts `print:` to stderr
+    // without corrupting the JSON-RPC stream on stdout (#423 P1 #9 + #432).
+    const { binPath: flowMcpBin } = buildRustProject(
+      FNET_CLI,
+      'win-mcp-flow-print',
+      {
+        'fnet.yml': `name: win-mcp-flow-print
+features:
+  app: false
+  print_steps: false
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+      tool:
+        name: win-mcp-flow-print
+        description: Windows MCP stdio flow print diversion probe
+`,
+        'fnet/flows.yaml': `main:
+  steps:
+    - say:
+        print: LEAKED_FLOW_PRINT
+        return:
+          flowOk: true
+`,
+      },
+      'fnet'
+    );
+    const flowCallReq = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'win-mcp-flow-print', arguments: {} },
+    });
+    const flowRun = spawnSync(flowMcpBin, ['--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
+      input: `${initReq}\n${initedNotif}\n${flowCallReq}\n`,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(flowRun.status, flowRun.stderr).toBe(0);
+    expect(flowRun.stdout).not.toContain('LEAKED_FLOW_PRINT');
+    expect(flowRun.stderr).toContain('LEAKED_FLOW_PRINT');
+    const flowReplies = flowRun.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+    expect(flowReplies.map((r) => r.id)).toEqual([1, 2]);
+    expect(JSON.parse(flowReplies[1].result.content[0].text)).toEqual({ flowOk: true });
+  }, 240_000);
 });

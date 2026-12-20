@@ -112,6 +112,9 @@ features:
 `,
       'src/index.js': `export default async function (input) {
   console.log('CORE_STDOUT_NOISE');
+  if (input?.data === 'nested') {
+    return { a: { b: { c: { d: 1 } } } };
+  }
   return { got: input?.n ?? input?.data ?? null };
 }
 `,
@@ -143,6 +146,19 @@ features:
     expect(full.status).toBe(0);
     expect(JSON.parse(full.stdout)).toEqual({ got: 7 });
     expect(full.stderr).toContain('CORE_STDOUT_NOISE');
+
+    // Nested object in --pipeline-format text matches console.log depth-2 truncation (Bun.inspect(..., { depth: 2 }))
+    const nestedText = spawnSync('bun', [entry, '--cli-mode', 'pipeline', '--pipeline-format', 'text'], {
+      cwd: dir,
+      env,
+      input: 'nested\n',
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(nestedText.status).toBe(0);
+    expect(nestedText.stdout).toBe(`${Bun.inspect({ a: { b: { c: { d: 1 } } } }, { depth: 2 })}\n`);
+    expect(nestedText.stdout).toContain('[Object ...]');
+    expect(nestedText.stderr).toContain('CORE_STDOUT_NOISE');
 
     const epipe = await runPipeEpipeProducer('bun', [entry, '--cli-mode', 'pipeline'], { cwd: dir, env });
     expect(epipe.code).toBe(0);

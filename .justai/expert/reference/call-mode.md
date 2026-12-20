@@ -40,7 +40,7 @@ No input, flags, or secrets are passed in `argv` (keeping process listings clean
 
 ## Stdout diversion & per-runtime limits
 
-Core log output must never corrupt the result line on stdout. Both runtimes divert Core stdout to stderr before Core runs and write only the `call/1` line to the saved real stdout handle:
+In all protocol modes where stdout is the wire — `--cli-mode call`, `--cli-mode pipeline`, and `--cli-mode mcp --mcp-transport stdio` — stdout carries only protocol frames/results. Both runtimes divert stdout to stderr before Core runs so flow `print:` steps, Core logs (`console.log`, `process.stdout.write`, Rust `println!`), `print_steps`, and inherited child-process stdout go to stderr while protocol output writes directly to the saved real stdout handle (in `pipeline` mode, downstream `EPIPE` / `BrokenPipe` exits `0`; in `call` mode it exits `2`):
 
 | Runtime | Mechanism | Import-time prints | Inherited child stdout | Known limits / notes |
 | --- | --- | --- | --- | --- |
