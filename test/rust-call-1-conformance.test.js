@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runCall1Conformance } from './fixtures/call-1-conformance.js';
+import { bunNoInstallArgs, linkRepoNodeModules } from './helpers/bun-workspace.js';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
@@ -205,17 +206,18 @@ flows: g::file://./flows.yml
     });
     expect(rFlowBuild.status).toBe(0);
 
+    linkRepoNodeModules(flowDir);
     const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
     const rFlowRun = spawnSync(
       process.execPath,
-      [
+      bunNoInstallArgs([
         '-e',
         `import Engine from ${JSON.stringify(enginePath)};
          const eng = new Engine();
          const okRes = await eng.run({ mode: 'noisy' });
          const errRes = await eng.run({ mode: 'flow_err' });
          console.log(JSON.stringify({ okRes, errRes }));`,
-      ],
+      ]),
       { env: flowEnv, encoding: 'utf8' }
     );
     expect(rFlowRun.status).toBe(0);

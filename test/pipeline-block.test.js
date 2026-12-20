@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
+import { bunNoInstallArgs } from './helpers/bun-workspace.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
@@ -1365,7 +1366,7 @@ fi
       }
       const noTtyCheck = spawnSync(
         process.execPath,
-        [
+        bunNoInstallArgs([
           '-e',
           `import { pathToFileURL } from 'node:url';
 const mod = await import(pathToFileURL(process.argv[1]).href);
@@ -1377,7 +1378,7 @@ console.log(JSON.stringify({
   baselines: mod.__processTreeInternals.getPreSpawnBaselineCount(),
 }));`,
           callBinSrc,
-        ],
+        ]),
         {
           cwd: dir,
           env: process.platform !== 'linux' ? { ...env, PATH: `${noTtyBin}:${env.PATH || ''}` } : env,
