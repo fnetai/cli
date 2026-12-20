@@ -46,7 +46,7 @@ async fn handle_http_request(
         Ok(v) => v,
         Err(e) => {
             return Ok(cors_response(
-                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                hyper::StatusCode::BAD_REQUEST,
                 "Content-Type",
                 Some("application/json"),
                 serde_json::json!({ "error": e.to_string() }).to_string(),

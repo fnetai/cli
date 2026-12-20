@@ -209,7 +209,7 @@ describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () =
     expect(`${rHost.stderr}\n${rHost.stdout}`).toContain('cli.host must be an address');
   }, 60_000);
 
-  test.if(HAS_CARGO)('matches Bun HTTP behavior: CORS, 405/404/500/200, return types, non-object/large bodies, parallel requests, keep-alive, port 0, and SIGTERM/SIGINT codes', async () => {
+  test.if(HAS_CARGO)('matches Bun HTTP behavior: CORS, 405/404/400/500/200, return types, non-object/large bodies, parallel requests, keep-alive, port 0, and SIGTERM/SIGINT codes', async () => {
     const dir = makeTempDir('fnet-rust-http-sync-', {
       'fnode.yml': `name: http-demo
 features:
@@ -353,7 +353,7 @@ input:
       expect(rQuery.status).toBe(404);
       expect(await rQuery.json()).toEqual({ error: 'Not found' });
 
-      // 11. Core Err, sync panic, invalid JSON, empty body -> 500
+      // 11. Core Err & sync panic -> 500; invalid JSON & empty body -> 400 (#426)
       const rErr = await fetch(`${base}/http-demo`, { method: 'POST', body: JSON.stringify({ fail: true }) });
       expect(rErr.status).toBe(500);
       expect(await rErr.json()).toEqual({ error: 'http boom' });
@@ -363,11 +363,11 @@ input:
       expect((await rPanic.json()).error).toContain('sync boom');
 
       const rBad = await fetch(`${base}/http-demo`, { method: 'POST', body: '{bad' });
-      expect(rBad.status).toBe(500);
+      expect(rBad.status).toBe(400);
       expect(typeof (await rBad.json()).error).toBe('string');
 
       const rEmpty = await fetch(`${base}/http-demo`, { method: 'POST', body: '' });
-      expect(rEmpty.status).toBe(500);
+      expect(rEmpty.status).toBe(400);
       expect(typeof (await rEmpty.json()).error).toBe('string');
 
       // 12. Protocol edges: missing Host (400), CL+TE in either order & after keep-alive chunked (400), absolute-form (404)

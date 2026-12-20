@@ -41,12 +41,19 @@ const server = http.createServer(async (req, res) => {
   });
 
   req.on('end', async () => {
+    let data;
     try {
       {%- if cliView.isBun %}
       const depthErr = checkJsonDepth(body);
       if (depthErr) throw new Error(depthErr);
       {%- endif %}
-      const data = JSON.parse(body);
+      data = JSON.parse(body);
+    } catch (error) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: error.message }));
+      return;
+    }
+    try {
       const result = await Node(data);
       
       res.writeHead(200, { 'Content-Type': 'application/json' });

@@ -134,12 +134,17 @@ if (cliMode === 'mcp') {
         {% if atom.doc.features.cli.mcp.http === true %}
         // The flow for a plain POST of JSON (cli.mcp.http: true).
         if (url.pathname === httpEndpoint && request.method === 'POST') {
+          let input;
           try {
             const rawBody = await request.text();
             const depthErr = checkJsonDepth(rawBody);
             if (depthErr) throw new Error(depthErr);
-            const input = JSON.parse(rawBody);
-                        const result = await Node(input);
+            input = JSON.parse(rawBody);
+          } catch (error) {
+            return Response.json({ error: error.message }, { status: 400 });
+          }
+          try {
+            const result = await Node(input);
             return Response.json(result ?? null);
           } catch (error) {
             return Response.json({ error: error.message, stack: verbose ? error.stack : undefined }, { status: 500 });

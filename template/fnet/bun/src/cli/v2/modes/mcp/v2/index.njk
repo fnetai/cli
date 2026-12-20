@@ -295,11 +295,16 @@ if (cliMode === 'mcp') {
         {% if atom.doc.features.cli.mcp.http === true %}
         // The flow for a plain POST of JSON (cli.mcp.http: true).
         if (url.pathname === httpEndpoint && request.method === 'POST') {
+          let input;
           try {
             const rawBody = await request.text();
             const depthErr = checkJsonDepth(rawBody);
             if (depthErr) throw new Error(depthErr);
-            const input = JSON.parse(rawBody);
+            input = JSON.parse(rawBody);
+          } catch (error) {
+            return Response.json({ error: error.message }, { status: 400 });
+          }
+          try {
             {% if cliView.cliExtend %}
             const result = await runExtended(input, { Engine });
             {% else %}
