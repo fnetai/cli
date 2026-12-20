@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.69.0](https://github.com/fnetai/cli/compare/v1.68.1...v1.69.0) (2026-12-20)
+
+
+### Features
+
+* **rust:** add shared JS-parity JSON number serializer across all Rust output modes ([#276](https://github.com/fnetai/cli/issues/276), [#358](https://github.com/fnetai/cli/issues/358)) ([#428](https://github.com/fnetai/cli/issues/428)) ([b5f0be3](https://github.com/fnetai/cli/commit/b5f0be3fb213b9555c25ad9e3c4cb5bbf870d947))
+* **rust:** enable serde_json preserve_order on Rust nodes to match Bun key insertion order ([#430](https://github.com/fnetai/cli/issues/430)) ([#433](https://github.com/fnetai/cli/issues/433)) ([ef276dd](https://github.com/fnetai/cli/commit/ef276dd3373f4d68b90f053f84fb26420d0ed4b0))
+
+
+### Bug Fixes
+
+* **bun:** emit null instead of undefined/empty body for no-return Core in server & pipeline modes ([#434](https://github.com/fnetai/cli/issues/434)) ([15429e0](https://github.com/fnetai/cli/commit/15429e068665beea166d3a9aa8519a4fbc9cdb02))
+* **bun:** guard HTTP, webhook, WebSocket, MCP, and A2A against deeply nested JSON ([#278](https://github.com/fnetai/cli/issues/278)) ([#424](https://github.com/fnetai/cli/issues/424)) ([4cc4fff](https://github.com/fnetai/cli/commit/4cc4fffeb464d8d1c4d26bf116e68d561ef7c1cb))
+* **bun:** require @fnet/args@^0.1.36 so validation errors write to stderr ([#265](https://github.com/fnetai/cli/issues/265)) ([#427](https://github.com/fnetai/cli/issues/427)) ([918df51](https://github.com/fnetai/cli/commit/918df51033abaad0a8c18a27b5066671c5166b77))
+* **bun:** require @fnet/args@^0.1.38 for JSON object flag deep-merge and array flag parity ([#272](https://github.com/fnetai/cli/issues/272)) ([#429](https://github.com/fnetai/cli/issues/429)) ([d1a27f0](https://github.com/fnetai/cli/commit/d1a27f0ec01ca509736d7a7829661441e63292b4))
+* **bun:** strip CLI-reserved --stdout-format and --cli-mode flags before validation ([#321](https://github.com/fnetai/cli/issues/321)) ([#425](https://github.com/fnetai/cli/issues/425)) ([380c17f](https://github.com/fnetai/cli/commit/380c17ff1fb12e5c05629d3fc3e4334e37215af9))
+* **cli:** align print: stream rule across Bun and Rust and divert pipeline stdout ([#435](https://github.com/fnetai/cli/issues/435)) ([057537d](https://github.com/fnetai/cli/commit/057537dfaac0e0376430fc71f4c1cf970de9c944))
+* **cli:** return HTTP 400 for invalid JSON on HTTP and MCP /input across Bun and Rust ([#426](https://github.com/fnetai/cli/issues/426)) ([#436](https://github.com/fnetai/cli/issues/436)) ([556a6e9](https://github.com/fnetai/cli/commit/556a6e9250c212f1d416f37782fbd1d506d71efe))
+* **rust:** divert MCP stdio stdout to stderr on Windows reusing call/1 SetStdHandle helper ([#432](https://github.com/fnetai/cli/issues/432)) ([4e7e28b](https://github.com/fnetai/cli/commit/4e7e28b56e5b1dff26c8b4faba868004dd022200))
+* **rust:** format default-mode --stdout-format json as 2-space pretty JSON matching Bun ([#322](https://github.com/fnetai/cli/issues/322)) ([#431](https://github.com/fnetai/cli/issues/431)) ([eb81f40](https://github.com/fnetai/cli/commit/eb81f40bd8391fd3d2e7d2422eb9db6e6204479c))
+
+
+### Code Refactoring
+
+* **cli:** remove all VS Code templates, flags, and editor launch behavior ([#420](https://github.com/fnetai/cli/issues/420)) ([6ab0928](https://github.com/fnetai/cli/commit/6ab0928b05c1b7f1979ef8ae953b1ef5624ee43e))
+
 ## [1.68.1](https://github.com/fnetai/cli/compare/v1.68.0...v1.68.1) (2026-12-19)
 
 
