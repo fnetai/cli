@@ -1,4 +1,42 @@
-{# Async Rust CLI pipeline mode runner (bounded concurrency with backpressure and input/completion ordering); included by cli/modes/pipeline/index.rs.njk #}
+{# Async Rust CLI pipeline mode runner (LocalSet bounded concurrency without Send bound, backpressure, and input/completion ordering); included by cli/modes/pipeline/index.rs.njk #}
+
+async fn run_pipeline_lines_sequential(
+    proto_out: &mut CallStdout,
+    pipeline_format: &str,
+) {
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let mut buf = Vec::with_capacity(256);
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                strip_pipeline_line_ending(&mut buf);
+                let parsed = match parse_pipeline_line(&buf, pipeline_format) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        eprintln!("Error processing line: {e}");
+                        continue;
+                    }
+                };
+                match CatchUnwindFuture({{ rust.libIdent }}::call(parsed)).await {
+                    Ok(Ok(val)) => write_pipeline_output(proto_out, &val, "lines", pipeline_format),
+                    Ok(Err(e)) => eprintln!("Error processing line: {e}"),
+                    Err(payload) => {
+                        let msg = extract_call_panic_message(payload);
+                        eprintln!("Error processing line: {msg}");
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("Error reading stdin: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+}
 
 async fn run_pipeline_lines_async(
     proto_out: &mut CallStdout,
@@ -6,141 +44,156 @@ async fn run_pipeline_lines_async(
     pipeline_order: &str,
     concurrency: usize,
 ) {
-    use std::collections::{BTreeMap, HashMap};
+    if concurrency == 1 {
+        run_pipeline_lines_sequential(proto_out, pipeline_format).await;
+        return;
+    }
 
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<io::Result<Vec<u8>>>(1);
-    std::thread::spawn(move || {
-        let stdin = io::stdin();
-        let mut reader = stdin.lock();
-        loop {
-            let mut buf = Vec::new();
-            match reader.read_until(b'\n', &mut buf) {
-                Ok(0) => break,
-                Ok(_) => {
-                    if tx.blocking_send(Ok(buf)).is_err() {
-                        break;
+    use std::collections::BTreeMap;
+    use tokio::io::AsyncBufReadExt;
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let mut reader = tokio::io::BufReader::with_capacity(64 * 1024, tokio::io::stdin());
+            let mut buf = Vec::with_capacity(256);
+            let mut join_set: tokio::task::JoinSet<(u64, Result<Value, String>)> =
+                tokio::task::JoinSet::new();
+            let mut ready: BTreeMap<u64, Option<Value>> = BTreeMap::new();
+            let mut next_seq: u64 = 0;
+            let mut next_emit_seq: u64 = 0;
+            let mut stdin_eof = false;
+
+            let handle_completed = |joined: Result<(u64, Result<Value, String>), tokio::task::JoinError>,
+                                    ready: &mut BTreeMap<u64, Option<Value>>,
+                                    next_emit_seq: &mut u64,
+                                    proto_out: &mut CallStdout| {
+                let (seq, maybe_val) = match joined {
+                    Ok((seq, Ok(val))) => (seq, Some(val)),
+                    Ok((seq, Err(e))) => {
+                        eprintln!("Error processing line: {e}");
+                        (seq, None)
                     }
-                }
-                Err(e) => {
-                    let _ = tx.blocking_send(Err(e));
-                    break;
-                }
-            }
-        }
-    });
-
-    let mut join_set: tokio::task::JoinSet<(u64, Result<Value, String>)> = tokio::task::JoinSet::new();
-    let mut task_seqs: HashMap<tokio::task::Id, u64> = HashMap::new();
-    let mut ready: BTreeMap<u64, Option<Value>> = BTreeMap::new();
-    let mut next_seq: u64 = 0;
-    let mut next_emit_seq: u64 = 0;
-    let mut stdin_eof = false;
-
-    let handle_completed = |joined: Result<(u64, Result<Value, String>), tokio::task::JoinError>,
-                            task_seqs: &mut HashMap<tokio::task::Id, u64>,
-                            ready: &mut BTreeMap<u64, Option<Value>>,
-                            next_emit_seq: &mut u64,
-                            proto_out: &mut CallStdout| {
-        let (seq, maybe_val) = match joined {
-            Ok((seq, Ok(val))) => {
-                task_seqs.retain(|_, s| *s != seq);
-                (seq, Some(val))
-            }
-            Ok((seq, Err(e))) => {
-                task_seqs.retain(|_, s| *s != seq);
-                eprintln!("Error processing line: {e}");
-                (seq, None)
-            }
-            Err(join_err) => {
-                let seq = task_seqs.remove(&join_err.id());
-                let msg = if join_err.is_panic() {
-                    extract_call_panic_message(join_err.into_panic())
-                } else {
-                    {% if rust.secretsEnabled %}{{ rust.libIdent }}::redact(&join_err.to_string()){% else %}join_err.to_string(){% endif %}
+                    Err(join_err) => {
+                        let msg = if join_err.is_panic() {
+                            extract_call_panic_message(join_err.into_panic())
+                        } else {
+                            {% if rust.secretsEnabled %}{{ rust.libIdent }}::redact(&join_err.to_string()){% else %}join_err.to_string(){% endif %}
+                        };
+                        eprintln!("Error processing line: {msg}");
+                        return;
+                    }
                 };
-                eprintln!("Error processing line: {msg}");
-                match seq {
-                    Some(s) => (s, None),
-                    None => return,
-                }
-            }
-        };
 
-        if pipeline_order == "input" {
-            ready.insert(seq, maybe_val);
-            while let Some(entry) = ready.remove(next_emit_seq) {
-                if let Some(val) = entry {
+                if pipeline_order == "input" {
+                    if seq == *next_emit_seq {
+                        if let Some(val) = maybe_val {
+                            write_pipeline_output(proto_out, &val, "lines", pipeline_format);
+                        }
+                        *next_emit_seq += 1;
+                        while let Some(entry) = ready.remove(next_emit_seq) {
+                            if let Some(val) = entry {
+                                write_pipeline_output(proto_out, &val, "lines", pipeline_format);
+                            }
+                            *next_emit_seq += 1;
+                        }
+                    } else {
+                        ready.insert(seq, maybe_val);
+                    }
+                } else if let Some(val) = maybe_val {
                     write_pipeline_output(proto_out, &val, "lines", pipeline_format);
                 }
-                *next_emit_seq += 1;
-            }
-        } else if let Some(val) = maybe_val {
-            write_pipeline_output(proto_out, &val, "lines", pipeline_format);
-        }
-    };
+            };
 
-    let spawn_line = |mut buf: Vec<u8>,
-                      join_set: &mut tokio::task::JoinSet<(u64, Result<Value, String>)>,
-                      task_seqs: &mut HashMap<tokio::task::Id, u64>,
-                      next_seq: &mut u64| {
-        strip_pipeline_line_ending(&mut buf);
-        let parsed = match parse_pipeline_line(&buf, pipeline_format) {
-            Ok(Some(v)) => v,
-            Ok(None) => return,
-            Err(e) => {
-                eprintln!("Error processing line: {e}");
-                return;
-            }
-        };
-        let seq = *next_seq;
-        *next_seq += 1;
-        let handle = join_set.spawn(async move {
-            (seq, {{ rust.libIdent }}::call(parsed).await.map_err(|e| e.to_string()))
-        });
-        task_seqs.insert(handle.id(), seq);
-    };
-
-    loop {
-        let window_used = if pipeline_order == "input" {
-            (next_seq - next_emit_seq) as usize
-        } else {
-            join_set.len()
-        };
-
-        if !stdin_eof && window_used < concurrency {
-            if join_set.is_empty() {
-                match rx.recv().await {
-                    None => stdin_eof = true,
-                    Some(Err(e)) => {
-                        eprintln!("Error reading stdin: {e}");
-                        std::process::exit(1);
+            let spawn_line = |buf: &mut Vec<u8>,
+                              join_set: &mut tokio::task::JoinSet<(u64, Result<Value, String>)>,
+                              next_seq: &mut u64| {
+                strip_pipeline_line_ending(buf);
+                let parsed = match parse_pipeline_line(buf, pipeline_format) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => return,
+                    Err(e) => {
+                        eprintln!("Error processing line: {e}");
+                        return;
                     }
-                    Some(Ok(buf)) => spawn_line(buf, &mut join_set, &mut task_seqs, &mut next_seq),
+                };
+                let seq = *next_seq;
+                *next_seq += 1;
+                join_set.spawn_local(async move {
+                    let res = match CatchUnwindFuture({{ rust.libIdent }}::call(parsed)).await {
+                        Ok(Ok(val)) => Ok(val),
+                        Ok(Err(e)) => Err(e.to_string()),
+                        Err(payload) => Err(extract_call_panic_message(payload)),
+                    };
+                    (seq, res)
+                });
+            };
+
+            loop {
+                while let Some(joined) = join_set.try_join_next() {
+                    handle_completed(joined, &mut ready, &mut next_emit_seq, proto_out);
                 }
-            } else {
-                tokio::select! {
-                    biased;
-                    Some(joined) = join_set.join_next() => {
-                        handle_completed(joined, &mut task_seqs, &mut ready, &mut next_emit_seq, proto_out);
-                    }
-                    maybe_msg = rx.recv() => {
-                        match maybe_msg {
-                            None => stdin_eof = true,
-                            Some(Err(e)) => {
+
+                let window_used = if pipeline_order == "input" {
+                    (next_seq - next_emit_seq) as usize
+                } else {
+                    join_set.len()
+                };
+
+                if !stdin_eof && window_used < concurrency {
+                    if join_set.is_empty() {
+                        match reader.read_until(b'\n', &mut buf).await {
+                            Ok(0) => {
+                                if !buf.is_empty() {
+                                    spawn_line(&mut buf, &mut join_set, &mut next_seq);
+                                    buf.clear();
+                                }
+                                stdin_eof = true;
+                            }
+                            Ok(_) => {
+                                spawn_line(&mut buf, &mut join_set, &mut next_seq);
+                                buf.clear();
+                            }
+                            Err(e) => {
                                 eprintln!("Error reading stdin: {e}");
                                 std::process::exit(1);
                             }
-                            Some(Ok(buf)) => spawn_line(buf, &mut join_set, &mut task_seqs, &mut next_seq),
+                        }
+                    } else {
+                        tokio::select! {
+                            biased;
+                            Some(joined) = join_set.join_next() => {
+                                handle_completed(joined, &mut ready, &mut next_emit_seq, proto_out);
+                            }
+                            res = reader.read_until(b'\n', &mut buf) => {
+                                match res {
+                                    Ok(0) => {
+                                        if !buf.is_empty() {
+                                            spawn_line(&mut buf, &mut join_set, &mut next_seq);
+                                            buf.clear();
+                                        }
+                                        stdin_eof = true;
+                                    }
+                                    Ok(_) => {
+                                        spawn_line(&mut buf, &mut join_set, &mut next_seq);
+                                        buf.clear();
+                                    }
+                                    Err(e) => {
+                                        eprintln!("Error reading stdin: {e}");
+                                        std::process::exit(1);
+                                    }
+                                }
+                            }
                         }
                     }
+                } else if let Some(joined) = join_set.join_next().await {
+                    handle_completed(joined, &mut ready, &mut next_emit_seq, proto_out);
+                } else {
+                    break;
                 }
             }
-        } else if let Some(joined) = join_set.join_next().await {
-            handle_completed(joined, &mut task_seqs, &mut ready, &mut next_emit_seq, proto_out);
-        } else {
-            break;
-        }
-    }
+        })
+        .await;
 }
 
 async fn run_pipeline_mode(
@@ -152,6 +205,7 @@ async fn run_pipeline_mode(
     let (order, concurrency) = resolve_pipeline_order_and_concurrency(pipeline_order, pipeline_concurrency);
     match pipeline_mode {
         "lines" => {
+            std::panic::set_hook(Box::new(|_| {}));
             let mut proto_out = match take_call_stdout() {
                 Ok(out) => out,
                 Err(e) => {
@@ -162,6 +216,7 @@ async fn run_pipeline_mode(
             run_pipeline_lines_async(&mut proto_out, pipeline_format, order, concurrency).await;
         }
         "full" => {
+            std::panic::set_hook(Box::new(|_| {}));
             let mut proto_out = match take_call_stdout() {
                 Ok(out) => out,
                 Err(e) => {
@@ -181,10 +236,15 @@ async fn run_pipeline_mode(
                     std::process::exit(1);
                 }
             };
-            match {{ rust.libIdent }}::call(parsed).await {
-                Ok(result) => write_pipeline_output(&mut proto_out, &result, "full", pipeline_format),
-                Err(e) => {
+            match CatchUnwindFuture({{ rust.libIdent }}::call(parsed)).await {
+                Ok(Ok(result)) => write_pipeline_output(&mut proto_out, &result, "full", pipeline_format),
+                Ok(Err(e)) => {
                     eprintln!("Error processing input: {e}");
+                    std::process::exit(1);
+                }
+                Err(payload) => {
+                    let msg = extract_call_panic_message(payload);
+                    eprintln!("Error processing input: {msg}");
                     std::process::exit(1);
                 }
             }

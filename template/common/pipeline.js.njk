@@ -1,4 +1,4 @@
-{# Shared Bun CLI pipeline runner (fnode & fnet): raw-byte \n line splitter, empty-line skip in JSON mode, bounded concurrency with backpressure, and input/completion ordering (fnetai/cli#269). #}
+{# Shared CLI pipeline runner (fnode & fnet), rendered by src/builder/api/create-cli/index.js when cli.pipeline.enabled: raw-byte \n line splitter, space/tab blank-line skip in JSON mode, bounded concurrency with backpressure, and input/completion ordering (fnetai/cli#269). #}
 
 function readFlag(args, hyphenKey, underscoreKey) {
   for (const key of [hyphenKey, underscoreKey]) {
@@ -14,7 +14,46 @@ function readFlag(args, hyphenKey, underscoreKey) {
   return { present: false, key: hyphenKey, value: undefined };
 }
 
-function parsePipelineOptions(args) {
+function readRawArgvFlag(argv, hyphenKey, underscoreKey) {
+  const names = new Set([hyphenKey, underscoreKey]);
+  let found = { present: false, key: hyphenKey, missing: false, value: undefined };
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === '--') break;
+    if (!token.startsWith('--')) continue;
+    const rest = token.slice(2);
+    const eq = rest.indexOf('=');
+    if (eq !== -1) {
+      const key = rest.slice(0, eq);
+      if (names.has(key)) {
+        found = { present: true, key, missing: false, value: rest.slice(eq + 1) };
+      }
+      continue;
+    }
+    if (rest.startsWith('no-') && names.has(rest.slice(3))) {
+      found = { present: true, key: rest.slice(3), missing: false, value: 'false' };
+      continue;
+    }
+    if (names.has(rest)) {
+      if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+        found = { present: true, key: rest, missing: false, value: argv[++i] };
+      } else {
+        found = { present: true, key: rest, missing: true, value: undefined };
+      }
+    }
+  }
+  return found;
+}
+
+function isBlankJsonLine(buf) {
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    if (b !== 0x20 && b !== 0x09) return false;
+  }
+  return true;
+}
+
+function parsePipelineOptions(args, argv) {
   const modeFlag = readFlag(args, 'pipeline-mode', 'pipeline_mode');
   const pipelineMode =
     modeFlag.present && modeFlag.value !== undefined && modeFlag.value !== null && modeFlag.value !== ''
@@ -35,20 +74,39 @@ function parsePipelineOptions(args) {
     process.exit(1);
   }
 
-  const concFlag = readFlag(args, 'pipeline-concurrency', 'pipeline_concurrency');
-  let pipelineConcurrency = 16;
-  if (concFlag.present) {
-    const raw = String(concFlag.value ?? '').trim();
-    if (!/^[0-9]+$/.test(raw)) {
-      console.error(`Invalid pipeline concurrency: ${concFlag.value} (expected positive integer >= 1)`);
+  let pipelineConcurrency = 256;
+  const rawConcFlag = readRawArgvFlag(argv, 'pipeline-concurrency', 'pipeline_concurrency');
+  if (rawConcFlag.present) {
+    if (rawConcFlag.missing) {
+      console.error(`Error: Missing value for --${rawConcFlag.key}`);
+      process.exit(1);
+    }
+    const raw = rawConcFlag.value;
+    if (!/^[1-9][0-9]*$/.test(raw)) {
+      console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
       process.exit(1);
     }
     const parsed = Number(raw);
-    if (!Number.isSafeInteger(parsed) || parsed < 1) {
-      console.error(`Invalid pipeline concurrency: ${concFlag.value} (expected positive integer >= 1)`);
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65536) {
+      console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
       process.exit(1);
     }
     pipelineConcurrency = parsed;
+  } else {
+    const concFlag = readFlag(args, 'pipeline-concurrency', 'pipeline_concurrency');
+    if (concFlag.present) {
+      const raw = String(concFlag.value ?? '');
+      if (!/^[1-9][0-9]*$/.test(raw)) {
+        console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
+        process.exit(1);
+      }
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65536) {
+        console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
+        process.exit(1);
+      }
+      pipelineConcurrency = parsed;
+    }
   }
 
   return { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency };
@@ -61,8 +119,8 @@ async function formatPipelineText(value) {
   return format(value);
 }
 
-export async function runPipelineMode({ args, protocolStdout, invoke }) {
-  const { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency } = parsePipelineOptions(args);
+export async function runPipelineMode({ args, argv = process.argv.slice(2), protocolStdout, invoke }) {
+  const { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency } = parsePipelineOptions(args, argv);
 
   const writeRaw = protocolStdout
     ? (chunk) => protocolStdout.writeProtocol(chunk)
@@ -195,10 +253,11 @@ export async function runPipelineMode({ args, protocolStdout, invoke }) {
         if (entry.hadNewline && end > 0 && raw[end - 1] === 0x0d) {
           end -= 1;
         }
-        const line = raw.subarray(0, end).toString('utf8');
-        if (pipelineFormat === 'json' && line.trim() === '') {
+        const slice = raw.subarray(0, end);
+        if (pipelineFormat === 'json' && isBlankJsonLine(slice)) {
           continue;
         }
+        const line = slice.toString('utf8');
         const seq = nextSeq++;
         inFlight += 1;
         runLine(seq, line);

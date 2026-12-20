@@ -141,11 +141,15 @@ export default async function (input) {
 `,
     });
 
-    // 2. Standalone async Rust node (no http/ws/mcp/flow — proves tokio/sync with zero new crates & -D warnings)
+    // 2. Async Rust node with tokio::time::sleep (real async concurrency on LocalSet)
     const rustAsyncDir = makeTempDir('fnet-269-rust-async-', {
       'fnode.yml': `name: pipe-optc-node
 features:
   s::runtime.type: rust
+dependencies:
+  tokio:
+    version: "1"
+    features: ["time"]
 `,
       'src/index.rs': `use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -167,7 +171,7 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
     PEAK.fetch_max(cur, Ordering::SeqCst);
     let ms = input.get("delayMs").and_then(Value::as_u64).unwrap_or(0);
     if ms > 0 {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
     }
     let observed_peak = PEAK.load(Ordering::SeqCst);
     ACTIVE.fetch_sub(1, Ordering::SeqCst);
@@ -181,11 +185,25 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
 }
 `,
     });
-    // Wait: remove undefined entry helper check (makeTempDir only writes string entries; let's delete stray key cleanly)
-    // Actually use tokio::time::sleep? Standalone async node has tokio [rt-multi-thread, macros, sync] (no time feature unless declared);
-    // std::thread::sleep inside tokio multi-thread worker or tokio::task::yield_now — wait: to run >1 concurrently on tokio multi-thread,
-    // std::thread::sleep works on multi-thread workers (as many as CPU cores >= 2), or declare tokio time in dependencies if we want pure async sleep.
-    // Let's also check sync Rust node!
+
+    // 3. Non-Send async Rust Core (holds Rc<Value> across .await, zero extra deps — proves LocalSet::spawn_local + -D warnings)
+    const rustNonSendDir = makeTempDir('fnet-269-rust-nonsend-', {
+      'fnode.yml': `name: pipe-optc-nonsend
+features:
+  s::runtime.type: rust
+`,
+      'src/index.rs': `use serde_json::{json, Value};
+use std::rc::Rc;
+
+pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    let shared = Rc::new(input);
+    async {}.await;
+    Ok(json!({ "echo": (*shared).clone() }))
+}
+`,
+    });
+
+    // 4. Sync Rust node (sequential execution + catches panics without default panic banner)
     const rustSyncDir = makeTempDir('fnet-269-rust-sync-', {
       'fnode.yml': `name: pipe-optc-sync
 features:
@@ -196,6 +214,12 @@ features:
 pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     if input.get("echoRaw").and_then(Value::as_bool) == Some(true) {
         return Ok(input);
+    }
+    if input.get("panic").and_then(Value::as_bool) == Some(true) {
+        panic!("sync line panic");
+    }
+    if input.get("fail").and_then(Value::as_bool) == Some(true) {
+        return Err("line boom".into());
     }
     if let Some(data) = input.get("data").and_then(Value::as_str) {
         return Ok(json!({ "data": data }));
@@ -209,12 +233,29 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     expect({ status: bBun.status, stderr: bBun.stderr }).toMatchObject({ status: 0 });
     const bRustAsync = spawnSync('bun', [FNODE_CLI, 'build', '--dev'], { cwd: rustAsyncDir, env, encoding: 'utf8', timeout: 240_000 });
     expect({ status: bRustAsync.status, stderr: bRustAsync.stderr }).toMatchObject({ status: 0 });
+    const bRustNonSend = spawnSync('bun', [FNODE_CLI, 'build', '--dev'], { cwd: rustNonSendDir, env, encoding: 'utf8', timeout: 240_000 });
+    expect({ status: bRustNonSend.status, stderr: bRustNonSend.stderr }).toMatchObject({ status: 0 });
     const bRustSync = spawnSync('bun', [FNODE_CLI, 'build', '--dev'], { cwd: rustSyncDir, env, encoding: 'utf8', timeout: 240_000 });
     expect({ status: bRustSync.status, stderr: bRustSync.stderr }).toMatchObject({ status: 0 });
 
     const bunEntry = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
     const rustAsyncBin = path.join(rustAsyncDir, '.workspace', '.bin', `pipe-optc-node${EXE_EXT}`);
+    const rustNonSendBin = path.join(rustNonSendDir, '.workspace', '.bin', `pipe-optc-nonsend${EXE_EXT}`);
     const rustSyncBin = path.join(rustSyncDir, '.workspace', '.bin', `pipe-optc-sync${EXE_EXT}`);
+
+    // Verify !Send async Rust Core executes cleanly in pipeline mode
+    const nonSendRes = spawnSync(rustNonSendBin, ['--cli-mode', 'pipeline'], {
+      cwd: rustNonSendDir,
+      env,
+      input: '{"k":1}\n{"k":2}\n',
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect({ status: nonSendRes.status, stderr: nonSendRes.stderr, stdout: nonSendRes.stdout }).toEqual({
+      status: 0,
+      stderr: '',
+      stdout: '{"echo":{"k":1}}\n{"echo":{"k":2}}\n',
+    });
 
     const targets = [
       { label: 'bun', cmd: 'bun', prefix: [bunEntry], cwd: bunDir, concurrent: true },
@@ -226,7 +267,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       const run = (args, input) =>
         spawnSync(t.cmd, [...t.prefix, ...args], { cwd: t.cwd, env, input, encoding: 'utf8', timeout: 20_000 });
 
-      // A. Input hygiene: blank & whitespace lines skipped in JSON mode, CRLF stripped cleanly, zero stderr
+      // A. Input hygiene: blank lines (empty or space/tab only) skipped in JSON mode, CRLF stripped cleanly, zero stderr
       const blankJson = run(['--cli-mode', 'pipeline'], '\n   \t  \r\n{"id":1}\r\n\n{"id":2}\n   \n');
       expect({ label: t.label, status: blankJson.status, stderr: blankJson.stderr }).toEqual({
         label: t.label,
@@ -235,6 +276,17 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       });
       const blankParsed = blankJson.stdout.trim().split('\n').map((l) => JSON.parse(l).id);
       expect({ label: t.label, ids: blankParsed }).toEqual({ label: t.label, ids: [1, 2] });
+
+      // A2. Blank-line rule = space/tab only: BOM-only line and NBSP-prefixed line are errors on BOTH Bun and Rust
+      const bomNbspInput = '{"id":1}\n\uFEFF\n\u00A0{"id":2}\n{"id":3}\n';
+      const bomNbspRes = run(['--cli-mode', 'pipeline'], bomNbspInput);
+      expect({ label: t.label, status: bomNbspRes.status }).toEqual({ label: t.label, status: 0 });
+      expect(bomNbspRes.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual([1, 3]);
+      const bomNbspErrLines = bomNbspRes.stderr.trim().split('\n').filter((l) => l.startsWith('Error processing line:'));
+      expect({ label: t.label, errCount: bomNbspErrLines.length, stderr: bomNbspRes.stderr }).toMatchObject({
+        label: t.label,
+        errCount: 2,
+      });
 
       // B. Input hygiene: lone \r is part of the line (NOT a line break), CRLF strips \r before \n,
       // trailing \r at EOF without \n is preserved, and empty line in text mode yields { data: "" }
@@ -276,15 +328,34 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect({ label: t.label, status: emptyOrder.status }).toEqual({ label: t.label, status: 1 });
       expect(emptyOrder.stderr).toContain('Unknown pipeline order:');
 
-      for (const badN of ['0', '-1', '1.5', 'abc', '']) {
+      for (const badN of ['0', '01', '-1', '1.5', 'abc', '', '1e3', '0x10', '9007199254740993', '65537', ' 4 ']) {
         const badConc = run(['--cli-mode', 'pipeline', '--pipeline-concurrency', badN], '{}\n');
-        expect({ label: t.label, badN, status: badConc.status }).toEqual({ label: t.label, badN, status: 1 });
-        expect(badConc.stderr).toContain('Invalid pipeline concurrency:');
+        expect({ label: t.label, badN, status: badConc.status, stderr: badConc.stderr }).toEqual({
+          label: t.label,
+          badN,
+          status: 1,
+          stderr: `Invalid pipeline concurrency: ${badN} (expected integer between 1 and 65536)\n`,
+        });
       }
 
-      const missingConc = run(['--cli-mode', 'pipeline', '--pipeline-concurrency'], '{}\n');
-      expect({ label: t.label, status: missingConc.status }).toEqual({ label: t.label, status: 1 });
-      expect(missingConc.stderr).toContain('Missing value for --pipeline-concurrency');
+      // Upper bound 65536 is accepted
+      const maxConc = run(['--cli-mode', 'pipeline', '--pipeline-concurrency', '65536'], '{"id":42}\n');
+      expect({ label: t.label, status: maxConc.status, stderr: maxConc.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      expect(JSON.parse(maxConc.stdout.trim()).id).toBe(42);
+
+      for (const bareFlag of ['pipeline-concurrency', 'pipeline-format', 'pipeline-mode', 'pipeline-order']) {
+        const missingVal = run(['--cli-mode', 'pipeline', `--${bareFlag}`], '{}\n');
+        expect({ label: t.label, bareFlag, status: missingVal.status, stderr: missingVal.stderr }).toEqual({
+          label: t.label,
+          bareFlag,
+          status: 1,
+          stderr: `Error: Missing value for --${bareFlag}\n`,
+        });
+      }
 
       // E. Default-mode flag passthrough (flags not hijacked outside pipeline mode)
       const passthrough = run([
@@ -299,9 +370,24 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(String(passed['pipeline-concurrency'])).toBe('4');
 
       // F. Sync Rust still accepts valid --pipeline-order completion --pipeline-concurrency 4
+      // and catches panicking Core as a per-line error without default panic banner
       const acceptFlags = run(['--cli-mode', 'pipeline', '--pipeline-order', 'completion', '--pipeline-concurrency', '4'], '{"id":9}\n');
       expect(acceptFlags.status).toBe(0);
       expect(JSON.parse(acceptFlags.stdout.trim()).id).toBe(9);
+
+      if (t.label === 'rust-sync') {
+        const syncPanicInput = [
+          JSON.stringify({ id: 'before' }),
+          JSON.stringify({ id: 'panicked', panic: true }),
+          JSON.stringify({ id: 'boom', fail: true }),
+          JSON.stringify({ id: 'after' }),
+        ].join('\n') + '\n';
+        const syncPanicRes = run(['--cli-mode', 'pipeline'], syncPanicInput);
+        expect({ status: syncPanicRes.status }).toEqual({ status: 0 });
+        expect(syncPanicRes.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['before', 'after']);
+        expect(syncPanicRes.stderr).toBe('Error processing line: sync line panic\nError processing line: line boom\n');
+        expect(syncPanicRes.stderr).not.toContain('panicked at');
+      }
     }
 
     // G. Ordering & bounded concurrency on Bun + async Rust
@@ -348,7 +434,8 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(errRes.stderr).toContain('Error processing line:');
       expect(errRes.stderr).toContain('line boom');
       if (t.label === 'rust-async') {
-        expect(errRes.stderr).toContain('async line panic');
+        expect(errRes.stderr).toContain('Error processing line: async line panic');
+        expect(errRes.stderr).not.toContain('panicked at');
       }
 
       // Bounded concurrency (--pipeline-concurrency 3 over 12 lines of 50ms each) -> peak <= 3 and >= 2

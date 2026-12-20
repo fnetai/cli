@@ -145,13 +145,14 @@ cat orders.jsonl | fnet cli --cli-mode pipeline | jq .price
 | --- | --- |
 | `--pipeline-mode lines` (when nothing is said) | every line is one run; its result is printed as one line of JSON |
 | `--pipeline-mode full` | the whole input is one JSON value and one run; the result is printed as JSON over several lines; a failure ends with `1` |
-| `--pipeline-format json` (when nothing is said) | a line (or the input) is JSON: the params; blank lines are skipped |
+| `--pipeline-format json` (when nothing is said) | a line (or the input) is JSON: the params; blank lines (empty or space/tab only) are skipped |
 | `--pipeline-format text` | a line is taken as it is, as the param `data`; the result is printed as the default mode prints it |
 | `--pipeline-order input` (default) / `completion` | `input` runs lines concurrently and prints results in input order (default on both Bun and Rust); `completion` prints each result as soon as it finishes (the previous Bun default, kept and not deprecated) |
-| `--pipeline-concurrency <n>` (default `16`) | bounds concurrent in-flight lines (and the reorder window) with stdin backpressure (`>= 1`). With `n > 1`, side-effect order across lines is not deterministic; use `--pipeline-concurrency 1` for deterministic side effects. Sync Rust nodes accept and validate the flag and run sequentially (`1`) |
+| `--pipeline-concurrency <n>` (default `256`) | bounds concurrent in-flight lines (and the reorder window) with stdin backpressure (strict positive decimal integer `1..=65536`). With `n > 1`, side-effect order across lines is not deterministic; use `--pipeline-concurrency 1` for deterministic side effects. Sync Rust nodes accept and validate the flag and run sequentially (`1`) |
 
-- In `lines`, `\n` is the only line delimiter (a lone `\r` stays part of the line; `\r\n` strips `\r` before `\n`), and empty/whitespace-only lines are skipped in JSON format. A line that is not JSON, or whose run fails, is said on the standard error (`Error processing line: <message>`); the other lines go on, and the program ends with `0`.
-- Standard output carries only pipeline results; flow `print:` steps, `print_steps`, Core logs, and inherited child stdout are diverted to standard error. Downstream `EPIPE` (`| head -1`) exits `0`.
+- In `lines`, `\n` is the only line delimiter (a lone `\r` stays part of the line; `\r\n` strips `\r` before `\n`). In JSON format, lines containing only ASCII space/tab (after stripping `\r\n`/`\n`) are skipped; every other line is parsed as-is (so BOM-only or NBSP-prefixed lines error on both Bun and Rust). A line that is not JSON, or whose run fails or panics, is said on the standard error (`Error processing line: <message>`); the other lines go on, and the program ends with `0`.
+- Passing a bare `--pipeline-mode`, `--pipeline-format`, `--pipeline-order`, or `--pipeline-concurrency` with no value exits `1` with `Error: Missing value for --<flag>` on both Bun and Rust.
+- Standard output carries only pipeline results; flow `print:` steps, `print_steps`, Core logs, and inherited child stdout are diverted to standard error on Bun and Rust (the deprecated `node` runtime does not divert Core logs in pipeline mode). Downstream `EPIPE` (`| head -1`) exits `0`.
 - The program ends when the input has ended and the last run is done. Up to 1.37.0 it ended
   as soon as the input ended, and a run that was still going then printed nothing: always
   for a flow that takes time, and now and then for one that does not, when the input was a

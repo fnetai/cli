@@ -31,23 +31,35 @@ $meta:
       is, as the param data.
     - |
       The runs of the lines go side by side up to --pipeline-concurrency
-      (default 16, with backpressure), and results are printed in input
-      order by default (--pipeline-order input; pass --pipeline-order
-      completion to print each result as soon as it finishes). Blank lines
-      are skipped in JSON mode, and lone \r stays part of the line. Standard
-      output carries only results; flow print: steps, print_steps, Core
-      logs, and child stdout are diverted to standard error so downstream
-      pipes stay clean. Up to the Flownet CLI 1.37.0 it ended as soon as
-      the input ended, and a run that was still going then (here every one:
-      the flow waits) printed nothing for a file or a short pipe.
+      (default 256, integer 1..=65536, with backpressure), and results are
+      printed in input order by default (--pipeline-order input; pass
+      --pipeline-order completion to print each result as soon as it
+      finishes). Blank lines (empty or space/tab only) are skipped in JSON
+      mode, and lone \r stays part of the line. Standard output carries only
+      results; flow print: steps, print_steps, Core logs, and child stdout
+      are diverted to standard error so downstream pipes stay clean. Up to
+      the Flownet CLI 1.37.0 it ended as soon as the input ended, and a run
+      that was still going then (here every one: the flow waits) printed
+      nothing for a file or a short pipe.
 
 $play:
   entry: program
   steps:
     - run: [--cli-mode, pipeline]
       input: |
-        {"drink":"latte","count":2}
         {"drink":"tea"}
+        {"drink":"latte","count":2}
+    - lines:
+        - { drink: tea, price: 2.5 }
+        - { drink: latte, price: 9 }
+    - complains: |-
+        priced latte
+        priced tea
+    - exit: 0
+    - run: [--cli-mode, pipeline, --pipeline-order, completion]
+      input: |
+        {"drink":"tea"}
+        {"drink":"latte","count":2}
     - lines:
         - { drink: latte, price: 9 }
         - { drink: tea, price: 2.5 }
@@ -77,7 +89,7 @@ main:
     - look-up:
         call: use:e::(ms => new Promise(done => setTimeout(done, ms)))
         args:
-          - e::v.drink === 'latte' ? 50 : 300   # the second line takes longer than the first
+          - "e::v.drink === 'latte' ? 50 : 300"   # the first line takes longer than the second
     - price:
         assign:
           - prices: { latte: 4.5, tea: 2.5 }

@@ -1,4 +1,4 @@
-{# Sync Rust CLI pipeline mode runner (sequential execution, validates order/concurrency flags); included by cli/modes/pipeline/index.rs.njk #}
+{# Sync Rust CLI pipeline mode runner (sequential execution, catches Core panics, validates order/concurrency flags); included by cli/modes/pipeline/index.rs.njk #}
 
 fn run_pipeline_mode(
     pipeline_mode: &str,
@@ -9,6 +9,7 @@ fn run_pipeline_mode(
     let (_order, _concurrency) = resolve_pipeline_order_and_concurrency(pipeline_order, pipeline_concurrency);
     match pipeline_mode {
         "lines" => {
+            std::panic::set_hook(Box::new(|_| {}));
             let mut proto_out = match take_call_stdout() {
                 Ok(out) => out,
                 Err(e) => {
@@ -33,10 +34,16 @@ fn run_pipeline_mode(
                                 continue;
                             }
                         };
-                        match {{ rust.libIdent }}::call(parsed) {
-                            Ok(result) => write_pipeline_output(&mut proto_out, &result, "lines", pipeline_format),
-                            Err(e) => {
+                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            {{ rust.libIdent }}::call(parsed)
+                        })) {
+                            Ok(Ok(result)) => write_pipeline_output(&mut proto_out, &result, "lines", pipeline_format),
+                            Ok(Err(e)) => {
                                 eprintln!("Error processing line: {e}");
+                            }
+                            Err(payload) => {
+                                let msg = extract_call_panic_message(payload);
+                                eprintln!("Error processing line: {msg}");
                             }
                         }
                     }
@@ -48,6 +55,7 @@ fn run_pipeline_mode(
             }
         }
         "full" => {
+            std::panic::set_hook(Box::new(|_| {}));
             let mut proto_out = match take_call_stdout() {
                 Ok(out) => out,
                 Err(e) => {
@@ -67,10 +75,17 @@ fn run_pipeline_mode(
                     std::process::exit(1);
                 }
             };
-            match {{ rust.libIdent }}::call(parsed) {
-                Ok(result) => write_pipeline_output(&mut proto_out, &result, "full", pipeline_format),
-                Err(e) => {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                {{ rust.libIdent }}::call(parsed)
+            })) {
+                Ok(Ok(result)) => write_pipeline_output(&mut proto_out, &result, "full", pipeline_format),
+                Ok(Err(e)) => {
                     eprintln!("Error processing input: {e}");
+                    std::process::exit(1);
+                }
+                Err(payload) => {
+                    let msg = extract_call_panic_message(payload);
+                    eprintln!("Error processing input: {msg}");
                     std::process::exit(1);
                 }
             }
