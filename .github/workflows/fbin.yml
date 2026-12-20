@@ -41,6 +41,10 @@ jobs:
         os: [macos-latest, ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
+      - name: Use local Bun cache on Windows
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: printf 'BUN_INSTALL_CACHE_DIR=%s/bun-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
