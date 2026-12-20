@@ -1,0 +1,4 @@
+name: conf-cli-output-json
+features:
+  cli:
+    enabled: true

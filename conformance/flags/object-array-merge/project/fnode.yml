@@ -1,0 +1,15 @@
+name: conf-flags-merge
+features:
+  cli:
+    enabled: true
+input:
+  type: object
+  properties:
+    label:
+      type: string
+    opts:
+      type: object
+    tags:
+      type: array
+      items:
+        type: string

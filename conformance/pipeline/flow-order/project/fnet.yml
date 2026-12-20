@@ -1,0 +1,8 @@
+name: conf-pipeline-flow
+features:
+  print_steps: false
+  app: false
+  cli:
+    enabled: true
+    pipeline:
+      enabled: true

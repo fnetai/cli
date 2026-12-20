@@ -1,0 +1,6 @@
+name: conf-pipeline-flags
+features:
+  cli:
+    enabled: true
+    pipeline:
+      enabled: true

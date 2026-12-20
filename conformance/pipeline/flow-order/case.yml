@@ -1,0 +1,6 @@
+kind: fnet
+description: "Portable flow pipeline input-order emission with slow-first lines and blank-line skipping"
+runs:
+  - id: flow-input-order
+    argv: ["--cli-mode", "pipeline"]
+    stdin_file: inputs/flow-order.bin

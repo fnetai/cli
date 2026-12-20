@@ -1,0 +1,10 @@
+kind: fnode
+validate_input: true
+description: "JSON object flag deep-merge over --json and single/multi array-typed CLI flags"
+runs:
+  - id: json-object-deep-merge
+    argv: ["--stdout-format", "json", "--json", "{\"opts\":{\"a\":1,\"b\":2},\"label\":\"base\"}", "--opts", "{\"b\":9,\"c\":3}"]
+  - id: array-single-value
+    argv: ["--stdout-format", "json", "--tags", "alpha"]
+  - id: array-multi-value
+    argv: ["--stdout-format", "json", "--tags", "alpha", "--tags", "beta"]

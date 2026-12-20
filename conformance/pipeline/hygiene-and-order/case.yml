@@ -1,0 +1,25 @@
+kind: fnode
+description: "Pipeline input hygiene (blank space/tab lines, BOM/NBSP errors, lone \\r, UTF-8 chunk boundaries), input-order emission, Core error continuation, and full mode"
+runs:
+  - id: input-order
+    argv: ["--cli-mode", "pipeline"]
+    stdin: "{\"id\":\"slow\",\"delayMs\":150}\n{\"id\":\"med\",\"delayMs\":75}\n{\"id\":\"fast\",\"delayMs\":5}\n"
+  - id: blank-and-crlf
+    argv: ["--cli-mode", "pipeline"]
+    stdin_file: inputs/blank-and-crlf.bin
+  - id: bom-and-nbsp-errors
+    argv: ["--cli-mode", "pipeline"]
+    stdin_file: inputs/bom-and-nbsp.bin
+  - id: core-error-continues
+    argv: ["--cli-mode", "pipeline"]
+    stdin: "{\"id\":\"first\",\"delayMs\":80}\n{\"id\":\"boom\",\"fail\":true}\n{\"id\":\"last\",\"delayMs\":5}\n"
+  - id: lone-cr-text
+    argv: ["--cli-mode", "pipeline", "--pipeline-format", "text"]
+    stdin_file: inputs/lone-cr.bin
+  - id: utf8-chunked
+    argv: ["--cli-mode", "pipeline"]
+    stdin: "{\"id\":\"Türkiye-🚀\"}\n{\"id\":\"日本語-🎉\"}\n"
+    chunk_size: 7
+  - id: full-mode-json
+    argv: ["--cli-mode", "pipeline", "--pipeline-mode", "full"]
+    stdin: "{\n  \"id\": \"whole\",\n  \"count\": 2\n}\n"

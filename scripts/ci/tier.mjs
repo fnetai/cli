@@ -23,12 +23,14 @@ export const FULL_LEGS = [
   'install-no-node',
 ];
 export const FULL_COMPARE_LEGS = ['generated', 'generated-node'];
+export const CONFORMANCE_LEGS = ['conformance'];
 
 export const ALL_CI_LEGS = [
   ...FAST_LEGS,
   ...FAST_COMPARE_LEGS,
   ...FULL_LEGS,
   ...FULL_COMPARE_LEGS,
+  ...CONFORMANCE_LEGS,
 ];
 
 const VALID_TIERS = new Set(['docs', 'fast', 'full']);
@@ -79,11 +81,16 @@ export function resolveBaseSha({
   return '';
 }
 
+export function isConformancePath(filePath) {
+  const normalized = String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '').trim();
+  return normalized.startsWith('conformance/') || normalized.startsWith('scripts/conformance/');
+}
+
 /**
  * Compute the CI execution plan for a workflow run.
- * - pull_request + docs-only => tier='docs', run_fast=false, run_full=false
- * - pull_request + code      => tier='fast', run_fast=true,  run_full=false
- * - merge_group / push / schedule / workflow_dispatch => tier='full', run_fast=true, run_full=true
+ * - pull_request + docs-only => tier='docs', run_fast=false, run_full=false, run_conformance=false
+ * - pull_request + code      => tier='fast', run_fast=true,  run_full=false, run_conformance=(touches conformance/** or scripts/conformance/**)
+ * - merge_group / push / schedule / workflow_dispatch => tier='full', run_fast=true, run_full=true, run_conformance=true
  */
 export function computePlan({
   eventName,
@@ -103,15 +110,18 @@ export function computePlan({
         docs_only: 'true',
         run_fast: 'false',
         run_full: 'false',
+        run_conformance: 'false',
         base_sha: baseSha,
         has_base_sha: hasBaseSha ? 'true' : 'false',
       };
     }
+    const runConformance = Array.isArray(changedPaths) && changedPaths.some(isConformancePath);
     return {
       tier: 'fast',
       docs_only: 'false',
       run_fast: 'true',
       run_full: 'false',
+      run_conformance: runConformance ? 'true' : 'false',
       base_sha: baseSha,
       has_base_sha: hasBaseSha ? 'true' : 'false',
     };
@@ -122,6 +132,7 @@ export function computePlan({
     docs_only: 'false',
     run_fast: 'true',
     run_full: 'true',
+    run_conformance: 'true',
     base_sha: baseSha,
     has_base_sha: hasBaseSha ? 'true' : 'false',
   };
@@ -155,15 +166,16 @@ export function evaluateCiNeeds(needs = {}, { eventName = '' } = {}) {
   const docsOnly = out.docs_only === 'true';
   const runFast = out.run_fast === 'true';
   const runFull = out.run_full === 'true';
+  const runConformance = out.run_conformance === 'true';
   const hasBaseSha = out.has_base_sha === 'true';
 
   // Verify tier flags are internally consistent
-  if (tier === 'docs' && (!docsOnly || runFast || runFull)) {
-    failures.push(`inconsistent plan outputs for tier=docs (docs_only=${out.docs_only}, run_fast=${out.run_fast}, run_full=${out.run_full})`);
+  if (tier === 'docs' && (!docsOnly || runFast || runFull || runConformance)) {
+    failures.push(`inconsistent plan outputs for tier=docs (docs_only=${out.docs_only}, run_fast=${out.run_fast}, run_full=${out.run_full}, run_conformance=${out.run_conformance})`);
   } else if (tier === 'fast' && (docsOnly || !runFast || runFull)) {
     failures.push(`inconsistent plan outputs for tier=fast (docs_only=${out.docs_only}, run_fast=${out.run_fast}, run_full=${out.run_full})`);
-  } else if (tier === 'full' && (docsOnly || !runFast || !runFull)) {
-    failures.push(`inconsistent plan outputs for tier=full (docs_only=${out.docs_only}, run_fast=${out.run_fast}, run_full=${out.run_full})`);
+  } else if (tier === 'full' && (docsOnly || !runFast || !runFull || !runConformance)) {
+    failures.push(`inconsistent plan outputs for tier=full (docs_only=${out.docs_only}, run_fast=${out.run_fast}, run_full=${out.run_full}, run_conformance=${out.run_conformance})`);
   }
 
   // Verify tier is consistent with the triggering GitHub event
@@ -178,6 +190,7 @@ export function evaluateCiNeeds(needs = {}, { eventName = '' } = {}) {
   for (const leg of FAST_COMPARE_LEGS) expected.set(leg, runFast && hasBaseSha ? 'success' : 'skipped');
   for (const leg of FULL_LEGS) expected.set(leg, runFull ? 'success' : 'skipped');
   for (const leg of FULL_COMPARE_LEGS) expected.set(leg, runFull && hasBaseSha ? 'success' : 'skipped');
+  for (const leg of CONFORMANCE_LEGS) expected.set(leg, runConformance ? 'success' : 'skipped');
 
   for (const leg of ALL_CI_LEGS) {
     const actual = needs[leg]?.result ?? 'missing';

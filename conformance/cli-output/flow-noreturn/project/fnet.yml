@@ -1,0 +1,6 @@
+name: conf-cli-output-flow
+features:
+  print_steps: false
+  app: false
+  cli:
+    enabled: true

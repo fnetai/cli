@@ -36,6 +36,7 @@ jobs:
       docs_only: ${{ steps.plan.outputs.docs_only }}
       run_fast: ${{ steps.plan.outputs.run_fast }}
       run_full: ${{ steps.plan.outputs.run_full }}
+      run_conformance: ${{ steps.plan.outputs.run_conformance }}
       base_sha: ${{ steps.plan.outputs.base_sha }}
       has_base_sha: ${{ steps.plan.outputs.has_base_sha }}
     steps:
@@ -562,6 +563,26 @@ jobs:
               echo "✓ scripts/postinstall.js valid under Node 22 without Bun"
             '
 
+  conformance:
+    # Runtime-agnostic conformance corpus (#451): runs on merge_group, push to main, schedule,
+    # workflow_dispatch, and PRs touching conformance/** or scripts/conformance/**.
+    name: conformance (bun, rust)
+    needs: plan
+    if: needs.plan.outputs.run_conformance == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --ignore-scripts
+      - name: Run conformance corpus (Bun)
+        run: bun scripts/conformance/run.mjs --runtime bun
+      - name: Run conformance corpus (Rust)
+        run: bun scripts/conformance/run.mjs --runtime rust
+
   fbin:
     # Runs on main push and nightly only — never gates `ci` or `merge_group` so a self-hosted
     # macOS lane outage cannot stall the merge queue. Failures on main still trigger `main-red`.
@@ -595,6 +616,7 @@ jobs:
       - runtime-matrix
       - unit-rust
       - install-no-node
+      - conformance
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

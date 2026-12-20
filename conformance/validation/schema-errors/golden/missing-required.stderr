@@ -1,0 +1,7 @@
+Validation Errors:
+- instancePath: 
+  schemaPath: #/required
+  keyword: required
+  params:
+    missingProperty: name
+  message: must have required property 'name'

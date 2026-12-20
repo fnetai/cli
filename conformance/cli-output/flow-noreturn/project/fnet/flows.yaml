@@ -1,0 +1,14 @@
+main:
+  params:
+    - emit: false
+  steps:
+    - check:
+        switch:
+          - condition: v::emit
+            return:
+              z: 1
+              a: "ok"
+              m: false
+    - done:
+        assign:
+          - quiet: true

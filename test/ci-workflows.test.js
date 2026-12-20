@@ -10,8 +10,10 @@ import {
   FAST_COMPARE_LEGS,
   FULL_LEGS,
   FULL_COMPARE_LEGS,
+  CONFORMANCE_LEGS,
   isDocOnlyPath,
   isDocsOnlyChange,
+  isConformancePath,
   computePlan,
   evaluateCiNeeds,
   readChangedPathsForPr,
@@ -109,6 +111,9 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     // Full-tier legs gate strictly on run_full (never run on pull_request)
     for (const leg of [...FULL_LEGS, ...FULL_COMPARE_LEGS]) {
       expect(String(jobs[leg].if || '')).toContain("needs.plan.outputs.run_full == 'true'");
+    }
+    for (const leg of CONFORMANCE_LEGS) {
+      expect(String(jobs[leg].if || '')).toContain("needs.plan.outputs.run_conformance == 'true'");
     }
     expect(jobs.play.strategy.matrix.group).toEqual(['all', 'probes', 'a2a', 'mcp', 'form']);
 
@@ -359,9 +364,22 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
       docs_only: 'true',
       run_fast: 'false',
       run_full: 'false',
+      run_conformance: 'false',
       base_sha: 'abc1234',
       has_base_sha: 'true',
     });
+
+    const confPrPlan = computePlan({
+      eventName: 'pull_request',
+      changedPaths: ['conformance/deviations.yml'],
+      prBaseSha: 'abc1234',
+    });
+    expect(confPrPlan.tier).toBe('fast');
+    expect(confPrPlan.run_fast).toBe('true');
+    expect(confPrPlan.run_full).toBe('false');
+    expect(confPrPlan.run_conformance).toBe('true');
+    expect(isConformancePath('scripts/conformance/run.mjs')).toBe(true);
+    expect(isConformancePath('src/fnode-cli/index.js')).toBe(false);
 
     const matrixDocPlan = computePlan({
       eventName: 'pull_request',
@@ -379,6 +397,7 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
     expect(fastPlan.tier).toBe('fast');
     expect(fastPlan.run_fast).toBe('true');
     expect(fastPlan.run_full).toBe('false');
+    expect(fastPlan.run_conformance).toBe('false');
     expect(fastPlan.has_base_sha).toBe('true');
 
     const mqPlan = computePlan({
@@ -389,6 +408,7 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
     expect(mqPlan.tier).toBe('full');
     expect(mqPlan.run_fast).toBe('true');
     expect(mqPlan.run_full).toBe('true');
+    expect(mqPlan.run_conformance).toBe('true');
     expect(mqPlan.base_sha).toBe('def5678');
 
     const schedPlan = computePlan({ eventName: 'schedule' });
@@ -403,6 +423,7 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
       const needs = { plan: { result: 'success', outputs: planOutputs } };
       const runFast = planOutputs.run_fast === 'true';
       const runFull = planOutputs.run_full === 'true';
+      const runConformance = planOutputs.run_conformance === 'true';
       const hasBase = planOutputs.has_base_sha === 'true';
       for (const leg of FAST_LEGS) needs[leg] = { result: runFast ? 'success' : 'skipped' };
       for (const leg of FAST_COMPARE_LEGS) {
@@ -413,6 +434,7 @@ describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {
       }
       for (const leg of FULL_LEGS) needs[leg] = { result: runFull ? 'success' : 'skipped' };
       for (const leg of FULL_COMPARE_LEGS) needs[leg] = { result: runFull && hasBase ? 'success' : 'skipped' };
+      for (const leg of CONFORMANCE_LEGS) needs[leg] = { result: runConformance ? 'success' : 'skipped' };
       for (const [k, v] of Object.entries(overrides)) needs[k] = v;
       return needs;
     }
