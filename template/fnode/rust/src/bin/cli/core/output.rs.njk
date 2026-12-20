@@ -13,7 +13,7 @@ fn write_stdout_line(s: &str) {
 
 fn write_output(value: &Value, format: &str) {
     if format == "json" {
-        match js_json::{% if rust.isFlow %}to_string_pretty{% else %}to_string{% endif %}(value) {
+        match js_json::to_string_pretty(value) {
             Ok(s) => write_stdout_line(&s),
             Err(e) => {
                 eprintln!("Error: {e}");

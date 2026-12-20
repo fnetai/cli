@@ -171,7 +171,7 @@ The generated binary supports:
 - Dot-nested keys (`--user.name Ada` → `{"user":{"name":"Ada"}}`) and whole-object JSON flags (`--opts '{"a":5}'`) deep-merge into nested objects from `--json` (with arrays replaced rather than concatenated, matching Bun).
 - Repeated keys (`--items latte --items tea` → `{"items":["latte","tea"]}`)
 - `--json '<json-object>'` (deep-merged with any additional flags; a lone non-object JSON value is still passed through for compatibility, while combining a non-object `--json` with CLI flags logs a stderr warning and uses the flags)
-- `--stdout-format json` (compact single-line JSON, unlike Bun which indents it) or `pretty` (default)
+- `--stdout-format json` (2-space indented JSON matching Bun byte-for-byte for both nodes and flows, including `null\n` for top-level `null`, since #322) or `pretty` (default: top-level `null` prints nothing, strings print raw, and other non-string values print as 2-space pretty JSON; without `--stdout-format json`, Bun's `util.inspect` formatting remains an intentional difference)
 - `-V` / `--version` and `-h` / `--help` (when `input:` is defined, `--help` prints a curated `Input:` section listing `--<flag>`, types, `(required)`, descriptions, defaults, enums, nested dotted keys, and resolved local `$ref` metadata; note this differs intentionally from Bun's `--help`, which prints the raw `input:` JSON Schema as YAML with unresolved `$ref`)
 
 ### Typing and JSON Schema validation from `input:` schema
