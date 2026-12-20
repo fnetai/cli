@@ -35,7 +35,14 @@ fn run_pipeline_mode(
                             }
                         };
                         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            {{ rust.libIdent }}::call(parsed)
+                            match {{ rust.libIdent }}::call(parsed) {
+                                Ok(val) => Ok(val),
+                                Err(e) => {
+                                    let msg = e.to_string();
+                                    drop(e);
+                                    Err(msg)
+                                }
+                            }
                         })) {
                             Ok(Ok(result)) => write_pipeline_output(&mut proto_out, &result, "lines", pipeline_format),
                             Ok(Err(e)) => {
@@ -76,7 +83,14 @@ fn run_pipeline_mode(
                 }
             };
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                {{ rust.libIdent }}::call(parsed)
+                match {{ rust.libIdent }}::call(parsed) {
+                    Ok(val) => Ok(val),
+                    Err(e) => {
+                        let msg = e.to_string();
+                        drop(e);
+                        Err(msg)
+                    }
+                }
             })) {
                 Ok(Ok(result)) => write_pipeline_output(&mut proto_out, &result, "full", pipeline_format),
                 Ok(Err(e)) => {

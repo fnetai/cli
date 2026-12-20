@@ -159,7 +159,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
 
     let (pipeline_mode, pipeline_format, pipeline_order, pipeline_concurrency) =
         if cli_mode == "pipeline" {
-            extract_pipeline_opts(&raw_flag_map)?
+            extract_pipeline_opts(&args)?
         } else {
             (String::from("lines"), String::from("json"), None, None)
         };

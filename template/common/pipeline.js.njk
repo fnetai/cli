@@ -53,21 +53,33 @@ function isBlankJsonLine(buf) {
   return true;
 }
 
+function readPipelineOption(args, argv, hyphenKey, underscoreKey) {
+  const rawFlag = readRawArgvFlag(argv, hyphenKey, underscoreKey);
+  if (rawFlag.present) {
+    if (rawFlag.missing) {
+      console.error(`Error: Missing value for --${rawFlag.key}`);
+      process.exit(1);
+    }
+    return { present: true, key: rawFlag.key, value: rawFlag.value };
+  }
+  const argFlag = readFlag(args, hyphenKey, underscoreKey);
+  if (!argFlag.present) return { present: false, key: hyphenKey, value: undefined };
+  return {
+    present: true,
+    key: argFlag.key,
+    value: argFlag.value === undefined || argFlag.value === null ? '' : String(argFlag.value),
+  };
+}
+
 function parsePipelineOptions(args, argv) {
-  const modeFlag = readFlag(args, 'pipeline-mode', 'pipeline_mode');
-  const pipelineMode =
-    modeFlag.present && modeFlag.value !== undefined && modeFlag.value !== null && modeFlag.value !== ''
-      ? String(modeFlag.value)
-      : 'lines';
+  const modeFlag = readPipelineOption(args, argv, 'pipeline-mode', 'pipeline_mode');
+  const pipelineMode = modeFlag.present && modeFlag.value !== '' ? modeFlag.value : 'lines';
 
-  const formatFlag = readFlag(args, 'pipeline-format', 'pipeline_format');
-  const pipelineFormat =
-    formatFlag.present && formatFlag.value !== undefined && formatFlag.value !== null && formatFlag.value !== ''
-      ? String(formatFlag.value)
-      : 'json';
+  const formatFlag = readPipelineOption(args, argv, 'pipeline-format', 'pipeline_format');
+  const pipelineFormat = formatFlag.present && formatFlag.value !== '' ? formatFlag.value : 'json';
 
-  const orderFlag = readFlag(args, 'pipeline-order', 'pipeline_order');
-  const pipelineOrder = orderFlag.present ? String(orderFlag.value ?? '') : 'input';
+  const orderFlag = readPipelineOption(args, argv, 'pipeline-order', 'pipeline_order');
+  const pipelineOrder = orderFlag.present ? orderFlag.value : 'input';
   if (pipelineOrder !== 'input' && pipelineOrder !== 'completion') {
     console.error(`Unknown pipeline order: ${pipelineOrder}`);
     console.error('Supported orders: input, completion');
@@ -75,13 +87,9 @@ function parsePipelineOptions(args, argv) {
   }
 
   let pipelineConcurrency = 256;
-  const rawConcFlag = readRawArgvFlag(argv, 'pipeline-concurrency', 'pipeline_concurrency');
-  if (rawConcFlag.present) {
-    if (rawConcFlag.missing) {
-      console.error(`Error: Missing value for --${rawConcFlag.key}`);
-      process.exit(1);
-    }
-    const raw = rawConcFlag.value;
+  const concFlag = readPipelineOption(args, argv, 'pipeline-concurrency', 'pipeline_concurrency');
+  if (concFlag.present) {
+    const raw = concFlag.value;
     if (!/^[1-9][0-9]*$/.test(raw)) {
       console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
       process.exit(1);
@@ -92,21 +100,6 @@ function parsePipelineOptions(args, argv) {
       process.exit(1);
     }
     pipelineConcurrency = parsed;
-  } else {
-    const concFlag = readFlag(args, 'pipeline-concurrency', 'pipeline_concurrency');
-    if (concFlag.present) {
-      const raw = String(concFlag.value ?? '');
-      if (!/^[1-9][0-9]*$/.test(raw)) {
-        console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
-        process.exit(1);
-      }
-      const parsed = Number(raw);
-      if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65536) {
-        console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
-        process.exit(1);
-      }
-      pipelineConcurrency = parsed;
-    }
   }
 
   return { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency };

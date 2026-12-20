@@ -141,7 +141,8 @@ export default async function (input) {
 `,
     });
 
-    // 2. Async Rust node with tokio::time::sleep (real async concurrency on LocalSet)
+    // 2. Async Rust node with tokio::time::sleep (real async concurrency on single-task poll set),
+    // plus tokio::task::block_in_place and Drop-panicking Err(Box::new(BadErr)) coverage
     const rustAsyncDir = makeTempDir('fnet-269-rust-async-', {
       'fnode.yml': `name: pipe-optc-node
 features:
@@ -157,9 +158,36 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 
+#[derive(Debug)]
+struct BadErr;
+impl std::fmt::Display for BadErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "bad err display")
+    }
+}
+impl std::error::Error for BadErr {}
+impl Drop for BadErr {
+    fn drop(&mut self) {
+        panic!("drop boom");
+    }
+}
+
 pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     if input.get("echoRaw").and_then(Value::as_bool) == Some(true) {
         return Ok(input);
+    }
+    if input.get("bip").and_then(Value::as_bool) == Some(true) {
+        if input.get("afterAwait").and_then(Value::as_bool) == Some(true) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let n = tokio::task::block_in_place(|| 41 + 1);
+        return Ok(json!({ "id": input.get("id").cloned().unwrap_or(Value::Null), "bip": n }));
+    }
+    if input.get("bad").and_then(Value::as_bool) == Some(true) {
+        if input.get("delayMs").and_then(Value::as_u64).unwrap_or(0) > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        return Err(Box::new(BadErr));
     }
     if input.get("panic").and_then(Value::as_bool) == Some(true) {
         panic!("async line panic");
@@ -211,9 +239,26 @@ features:
 `,
       'src/index.rs': `use serde_json::{json, Value};
 
+#[derive(Debug)]
+struct BadErr;
+impl std::fmt::Display for BadErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "bad err display")
+    }
+}
+impl std::error::Error for BadErr {}
+impl Drop for BadErr {
+    fn drop(&mut self) {
+        panic!("drop boom");
+    }
+}
+
 pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     if input.get("echoRaw").and_then(Value::as_bool) == Some(true) {
         return Ok(input);
+    }
+    if input.get("bad").and_then(Value::as_bool) == Some(true) {
+        return Err(Box::new(BadErr));
     }
     if input.get("panic").and_then(Value::as_bool) == Some(true) {
         panic!("sync line panic");
@@ -357,6 +402,29 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         });
       }
 
+      // D2. Mixed hyphen/underscore spellings: last occurrence wins across both spellings on BOTH runtimes
+      const mixConcFail = run(['--cli-mode', 'pipeline', '--pipeline-concurrency', '4', '--pipeline_concurrency', '0'], '{"id":1}\n');
+      expect({ label: t.label, status: mixConcFail.status, stderr: mixConcFail.stderr }).toEqual({
+        label: t.label,
+        status: 1,
+        stderr: 'Invalid pipeline concurrency: 0 (expected integer between 1 and 65536)\n',
+      });
+      const mixConcOk = run(['--cli-mode', 'pipeline', '--pipeline_concurrency', '0', '--pipeline-concurrency', '4'], '{"id":1}\n');
+      expect({ label: t.label, status: mixConcOk.status, stderr: mixConcOk.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      const mixOrderFail = run(['--cli-mode', 'pipeline', '--pipeline-order', 'input', '--pipeline_order', 'bogus'], '{"id":1}\n');
+      expect({ label: t.label, status: mixOrderFail.status }).toEqual({ label: t.label, status: 1 });
+      expect(mixOrderFail.stderr).toContain('Unknown pipeline order: bogus');
+      const mixOrderOk = run(['--cli-mode', 'pipeline', '--pipeline_order', 'bogus', '--pipeline-order', 'input'], '{"id":1}\n');
+      expect({ label: t.label, status: mixOrderOk.status, stderr: mixOrderOk.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+
       // E. Default-mode flag passthrough (flags not hijacked outside pipeline mode)
       const passthrough = run([
         '--echoRaw',
@@ -379,13 +447,16 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         const syncPanicInput = [
           JSON.stringify({ id: 'before' }),
           JSON.stringify({ id: 'panicked', panic: true }),
+          JSON.stringify({ id: 'bad', bad: true }),
           JSON.stringify({ id: 'boom', fail: true }),
           JSON.stringify({ id: 'after' }),
         ].join('\n') + '\n';
         const syncPanicRes = run(['--cli-mode', 'pipeline'], syncPanicInput);
         expect({ status: syncPanicRes.status }).toEqual({ status: 0 });
         expect(syncPanicRes.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['before', 'after']);
-        expect(syncPanicRes.stderr).toBe('Error processing line: sync line panic\nError processing line: line boom\n');
+        expect(syncPanicRes.stderr).toBe(
+          'Error processing line: sync line panic\nError processing line: drop boom\nError processing line: line boom\n',
+        );
         expect(syncPanicRes.stderr).not.toContain('panicked at');
       }
     }
@@ -420,12 +491,37 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       });
       expect(compOrder.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['fast', 'med', 'slow']);
 
-      // Error/parse-fail (and async panic on Rust) in middle of input-order batch does NOT stall reorder buffer
+      // Mixed --pipeline-order spellings (last occurrence wins: completion then input, and input then completion)
+      const mixOrderComp = run(
+        ['--cli-mode', 'pipeline', '--pipeline-order', 'input', '--pipeline_order', 'completion'],
+        orderInput,
+      );
+      expect({ label: t.label, status: mixOrderComp.status, stderr: mixOrderComp.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      expect(mixOrderComp.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['fast', 'med', 'slow']);
+
+      const mixOrderIn = run(
+        ['--cli-mode', 'pipeline', '--pipeline_order', 'completion', '--pipeline-order', 'input'],
+        orderInput,
+      );
+      expect({ label: t.label, status: mixOrderIn.status, stderr: mixOrderIn.stderr }).toEqual({
+        label: t.label,
+        status: 0,
+        stderr: '',
+      });
+      expect(mixOrderIn.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual(['slow', 'med', 'fast']);
+
+      // Error/parse-fail (and async panic + Drop-panic on Rust) in middle of input-order batch does NOT stall reorder buffer
       const errLines = [
         JSON.stringify({ id: 'first', delayMs: 80 }),
         'not-json',
         JSON.stringify({ id: 'boom', fail: true }),
-        ...(t.label === 'rust-async' ? [JSON.stringify({ id: 'panicked', panic: true })] : []),
+        ...(t.label === 'rust-async'
+          ? [JSON.stringify({ id: 'panicked', panic: true }), JSON.stringify({ id: 'bad', bad: true, delayMs: 20 })]
+          : []),
         JSON.stringify({ id: 'last', delayMs: 10 }),
       ].join('\n') + '\n';
       const errRes = run(['--cli-mode', 'pipeline'], errLines);
@@ -435,7 +531,29 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(errRes.stderr).toContain('line boom');
       if (t.label === 'rust-async') {
         expect(errRes.stderr).toContain('Error processing line: async line panic');
+        expect(errRes.stderr).toContain('Error processing line: drop boom');
         expect(errRes.stderr).not.toContain('panicked at');
+
+        // Exact #810 repro: Drop-panicking Err + subsequent lines (1, bad, 3, 4 -> 1, 3, 4 + error, exit 0)
+        // at BOTH default concurrency (256) and N=1
+        const dropRepro = '{"id":1}\n{"bad":true}\n{"id":3}\n{"id":4}\n';
+        for (const extraArgs of [[], ['--pipeline-concurrency', '1']]) {
+          const dr = run(['--cli-mode', 'pipeline', ...extraArgs], dropRepro);
+          expect({ extraArgs, status: dr.status }).toEqual({ extraArgs, status: 0 });
+          expect(dr.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual([1, 3, 4]);
+          expect(dr.stderr).toBe('Error processing line: drop boom\n');
+        }
+
+        // Exact #810 repro: tokio::task::block_in_place works at default concurrency (inline & post-await) and N=1
+        const bipInput = '{"id":1,"bip":true}\n{"id":2,"bip":true,"afterAwait":true}\n';
+        for (const extraArgs of [[], ['--pipeline-concurrency', '1']]) {
+          const br = run(['--cli-mode', 'pipeline', ...extraArgs], bipInput);
+          expect({ extraArgs, status: br.status, stderr: br.stderr }).toEqual({ extraArgs, status: 0, stderr: '' });
+          expect(br.stdout.trim().split('\n').map((l) => JSON.parse(l))).toEqual([
+            { id: 1, bip: 42 },
+            { id: 2, bip: 42 },
+          ]);
+        }
       }
 
       // Bounded concurrency (--pipeline-concurrency 3 over 12 lines of 50ms each) -> peak <= 3 and >= 2
