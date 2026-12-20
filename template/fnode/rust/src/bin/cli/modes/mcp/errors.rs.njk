@@ -63,3 +63,11 @@ fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
     let std_file = unsafe { std::fs::File::from_raw_fd(saved_fd) };
     Ok(tokio::fs::File::from_std(std_file))
 }
+
+#[cfg(windows)]
+fn take_mcp_stdio_writer() -> io::Result<tokio::fs::File> {
+    use std::os::windows::io::FromRawHandle;
+    let CallStdout::WinHandle(h) = take_call_stdout()?;
+    let std_file = unsafe { std::fs::File::from_raw_handle(h) };
+    Ok(tokio::fs::File::from_std(std_file))
+}

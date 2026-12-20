@@ -232,4 +232,87 @@ setTimeout(() => {}, 30000);
     }
     expect(dead).toBe(true);
   }, 180_000);
+
+  test('MCP stdio generates Windows SetStdHandle diversion reusing take_call_stdout', () => {
+    const dir = makeTempDir('fnet-win-mcp-gen-');
+    fs.writeFileSync(
+      path.join(dir, 'fnode.yml'),
+      `name: win-mcp-gen\nfeatures:\n  app: false\n  s::runtime.type: rust\n  cli:\n    mcp:\n      enabled: true\n`,
+      'utf8'
+    );
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'src', 'index.rs'),
+      `use serde_json::{json, Value};\npub fn default(_v: Value) -> Result<Value, Box<dyn std::error::Error>> { Ok(json!({ "ok": true })) }\n`,
+      'utf8'
+    );
+    const gen = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(gen.status, gen.stderr).toBe(0);
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8').replace(/\r\n/g, '\n');
+    expect(cliRs).toContain('#[cfg(windows)]\nfn take_mcp_stdio_writer() -> io::Result<tokio::fs::File>');
+    expect(cliRs).toContain('let CallStdout::WinHandle(h) = take_call_stdout()?;');
+    expect(cliRs).toContain('std::fs::File::from_raw_handle(h)');
+    expect(cliRs).toContain('Ok(tokio::fs::File::from_std(std_file))');
+    expect(cliRs).toContain('#[cfg(any(unix, windows))]\n    let (mcp_out_writer, stdout_mux_handle)');
+  }, 60_000);
+
+  test.if(IS_WIN)('Windows Rust MCP stdio diverts Core println! to stderr without corrupting JSON-RPC stdout', () => {
+    const { binPath: mcpBin } = buildRustProject(
+      FNODE_CLI,
+      'win-mcp-divert',
+      {
+        'fnode.yml': `name: win-mcp-divert\nfeatures:\n  app: false\n  s::runtime.type: rust\n  cli:\n    mcp:\n      enabled: true\n`,
+        'src/index.rs': `use serde_json::{json, Value};
+
+pub fn default(_input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    println!("LEAKED_FROM_CORE_STDOUT");
+    Ok(json!({ "ok": true }))
+}
+`,
+      },
+      'fnode'
+    );
+
+    const initReq = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'win-test', version: '1.0.0' },
+      },
+    });
+    const initedNotif = JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'notifications/initialized',
+    });
+    const callReq = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'win-mcp-divert', arguments: {} },
+    });
+
+    const run = spawnSync(mcpBin, ['--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
+      input: `${initReq}\n${initedNotif}\n${callReq}\n`,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).not.toContain('LEAKED_FROM_CORE_STDOUT');
+    expect(run.stderr).toContain('LEAKED_FROM_CORE_STDOUT');
+
+    const replies = run.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+    expect(replies.map((r) => r.id)).toEqual([1, 2]);
+    expect(JSON.parse(replies[1].result.content[0].text)).toEqual({ ok: true });
+  }, 180_000);
 });
