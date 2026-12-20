@@ -3,6 +3,19 @@
 ## [1.70.0](https://github.com/fnetai/cli/compare/v1.69.0...v1.70.0) (2026-12-20)
 
 
+### Changed (visible behaviour)
+
+* **Pipeline output order:** `--cli-mode pipeline` now emits results in **input order** by default on both Bun and Rust. Before, Bun emitted them in completion order. `--pipeline-order completion` restores the old Bun order. In-flight work is bounded to 256 lines; change it with `--pipeline-concurrency N` (1–65536).
+* **`--` ends option parsing in Rust programs**, as it already did in Bun. Flags after `--` are passed to the program rather than read as `--pipeline-*`, `--cli-mode`, `--stdout-format`, `--json`, `--help`, `--version` or Core options. The `fnode`/`fnet` wrapper commands (`cli`, `cli:dev`, `serve`, `watch`, `app`, `compile`) drop one leading `--`, so `fnet cli -- --stdout-format json` reaches the program as written.
+* **JSON pipeline `lines` mode** skips only empty lines and lines made of ASCII spaces or tabs, on both runtimes. A lone `\r` is kept. In Rust programs, a line that is only `\r`, U+2028, VT, FF or NBSP, or that starts with NBSP, is now an error instead of being trimmed.
+* **Bare `--pipeline-mode`, `--pipeline-format`, `--pipeline-order` and `--pipeline-concurrency`** (given without a value) exit 1 on Bun, as they already did on Rust. When a flag is given more than once, the last one wins on both runtimes, whether it is spelled with hyphens or underscores.
+* **Rust programs:**
+  * Uncaught Core and flow errors no longer start with `Error:`, matching Bun.
+  * `print_steps: true` writes its step markers to stdout in the default and server CLI modes, matching Bun. The `call`, `pipeline` and MCP stdio modes still write them to stderr.
+  * The marker format is now deterministic (`/main/<step>`). Add `print_steps: { timestamp: true }` to get ISO-8601 UTC timestamps with milliseconds.
+* **Rust flows fail at build** when they use a trigger, `page:` or `cli.a2a`, which Rust does not support yet (#461). Before, these were silently dropped.
+
+
 ### Features
 
 * **cli:** emit pipeline output in input order by default (`--pipeline-order completion` restores the previous Bun completion order) and bound concurrency to 256 (`--pipeline-concurrency N`, 1..=65536) across Bun and Rust ([1692c87](https://github.com/fnetai/cli/commit/1692c874f4a395d62907b96b10705731747c9717))
@@ -40,6 +53,12 @@
 * **changelog:** add Removed, visible-behaviour and Bun 1.5.0 notes to 1.69.0 ([#441](https://github.com/fnetai/cli/issues/441)) ([e391835](https://github.com/fnetai/cli/commit/e391835243b4ecda7e8c76f55d02967023b0eddd))
 * **expert:** cover Bun 1.5.x release in bun.md ([#471](https://github.com/fnetai/cli/issues/471)) ([1e8143f](https://github.com/fnetai/cli/commit/1e8143f8f25511983a38152b2eea2a3dff81104f))
 * **flows:** document fire-and-forget parallel: sibling contract ([#347](https://github.com/fnetai/cli/issues/347)) ([#440](https://github.com/fnetai/cli/issues/440)) ([8cda5c3](https://github.com/fnetai/cli/commit/8cda5c30a6a9737355bca03908e352fe051e2a23))
+
+
+### Build
+
+* Contributors: `bun run preflight` runs the full suite locally before a push, on macOS, on Linux (Docker image `scripts/preflight/Dockerfile`) and on a Windows 11 ARM VM (#472).
+
 
 ## [1.69.0](https://github.com/fnetai/cli/compare/v1.68.1...v1.69.0) (2026-12-20)
 
