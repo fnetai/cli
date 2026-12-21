@@ -318,6 +318,144 @@ async function runMacOs(opts, stageDir) {
   };
 }
 
+async function runLinuxInstallNoNode(opts, stageDir) {
+  const t0 = performance.now();
+  const prSrc = path.join(stageDir, 'pr');
+  const packDir = path.join(stageDir, 'no-node-pack');
+  const compiledDir = path.join(stageDir, 'no-node-compiled');
+  fs.mkdirSync(packDir, { recursive: true });
+  fs.mkdirSync(compiledDir, { recursive: true });
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(prSrc, 'package.json'), 'utf8'));
+  const expectedVersion = pkg.version;
+  const fileTimes = [];
+  const failures = [];
+  let pass = 0;
+  let fail = 0;
+
+  // 1. Pack tarball and compile trimmed standalone binaries inside the preflight image.
+  process.stderr.write('[preflight:linux] install-no-node: packing tarball & compiling binaries...\n');
+  const buildSh = [
+    'set -e',
+    'mkdir -p /work/pr',
+    'cp -a /src/pr/. /work/pr/',
+    'cd /work/pr',
+    'bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1',
+    'bun run build',
+    'bun pm pack --destination /out-pack',
+    'bun scripts/release/compile-binaries.mjs --outdir /out-compiled',
+  ].join(' && ');
+  const rBuild = await spawnAsync('docker', [
+    'run', '--rm', '--init', '--label', DOCKER_LABEL,
+    '-v', `${prSrc}:/src/pr:ro`,
+    '-v', `${packDir}:/out-pack`,
+    '-v', `${compiledDir}:/out-compiled`,
+    opts.image,
+    'bash', '-lc', buildSh,
+  ], { cwd: REPO_ROOT, streamStderrPrefix: 'linux' });
+  fileTimes.push({ suite: 'install-no-node', file: 'install-no-node (pack+compile)', ms: rBuild.ms, pass: rBuild.status === 0 ? 1 : 0, fail: rBuild.status === 0 ? 0 : 1, ok: rBuild.status === 0 });
+  if (rBuild.status !== 0) {
+    fail += 1;
+    failures.push({ suite: 'install-no-node', target: 'pack+compile', tail: `${rBuild.stdout}\n${rBuild.stderr}`.slice(-2000) });
+    return { suite: { pass, fail, ms: Math.round(performance.now() - t0), ok: false }, fileTimes, failures };
+  }
+  pass += 1;
+
+  // 2. Mirror regression.yml oven/bun:1.5.0 leg (bun, no node).
+  process.stderr.write('[preflight:linux] install-no-node: verifying oven/bun:1.5.0 (no node)...\n');
+  const bunNoNodeSh = `
+set -euo pipefail
+# oven/bun ships a node fallback symlink; remove every node on PATH so nothing can hide behind it
+while NODE_BIN=$(command -v node 2>/dev/null); do rm -f "$NODE_BIN"; done
+if command -v node >/dev/null 2>&1; then
+  echo "✗ node must not be present in oven/bun container"
+  exit 1
+fi
+TGZ=$(ls /opt/fnet-pack/*.tgz | head -n1)
+bun install -g "$TGZ"
+export PATH="$HOME/.bun/bin:$PATH"
+FIRST_LINE=$(head -n 1 "$(command -v fnet)")
+if [ "$FIRST_LINE" != "#!/usr/bin/env bun" ]; then
+  echo "✗ expected #!/usr/bin/env bun shebang on fnet, got: $FIRST_LINE"
+  exit 1
+fi
+for CLI in frun fbin fservice fnode fnet; do
+  ACTUAL=$($CLI --version 2>&1 | tr -d '[:space:]')
+  if [ "$ACTUAL" != "$EXPECTED" ]; then
+    echo "✗ $CLI: expected $EXPECTED, got $ACTUAL"
+    exit 1
+  fi
+done
+mkdir -p /tmp/demo
+printf 'name: demo-no-node\\nfeatures:\\n  print_steps: false\\n  runtime:\\n    type: bun\\n  cli:\\n    enabled: true\\nflows: g::file://./flows.yml\\n' > /tmp/demo/fnet.yml
+printf 'main:\\n  steps:\\n    - hi:\\n        return: { ok: true, runtime: bun }\\n' > /tmp/demo/flows.yml
+cd /tmp/demo
+fnet build
+OUT=$(fnet cli --stdout-format json)
+bun -e 'const o = JSON.parse(process.argv[1]); if (o.ok !== true || o.runtime !== "bun") process.exit(1);' "$OUT"
+mkdir -p /tmp/trim-smoke/flow/fnet /tmp/trim-smoke/node/src
+printf "name: trim-flow\\nfeatures:\\n  app: false\\n  s::runtime.type: bun\\ninput:\\n  type: object\\n  required: [name]\\n  properties:\\n    name:\\n      type: string\\n" > /tmp/trim-smoke/flow/fnet.yml
+printf "main:\\n  steps:\\n    - hi:\\n        return: { ok: true, name: e::params.name }\\n" > /tmp/trim-smoke/flow/fnet/flows.yaml
+(cd /tmp/trim-smoke/flow && /opt/fnet-bin/fnet build --mode file --bpmn && test -f .workspace/build.js && test -f fnet/flows.bpmn)
+printf "name: trim-node\\nfeatures:\\n  app: false\\n  s::runtime.type: bun\\n" > /tmp/trim-smoke/node/fnode.yml
+printf "export default async ({ x = 1 } = {}) => ({ x });\\n" > /tmp/trim-smoke/node/src/index.js
+(cd /tmp/trim-smoke/node && /opt/fnet-bin/fnode build --mode file && test -f .workspace/build.js)
+`;
+  const rBun = await spawnAsync('docker', [
+    'run', '--rm', '--label', DOCKER_LABEL,
+    '-e', `EXPECTED=${expectedVersion}`,
+    '-v', `${packDir}:/opt/fnet-pack:ro`,
+    '-v', `${compiledDir}:/opt/fnet-bin:ro`,
+    '-v', `${path.join(prSrc, 'template')}:/opt/template:ro`,
+    'oven/bun:1.5.0',
+    'bash', '-c', bunNoNodeSh,
+  ], { cwd: REPO_ROOT, streamStderrPrefix: 'linux' });
+  fileTimes.push({ suite: 'install-no-node', file: 'install-no-node (oven/bun)', ms: rBun.ms, pass: rBun.status === 0 ? 1 : 0, fail: rBun.status === 0 ? 0 : 1, ok: rBun.status === 0 });
+  if (rBun.status === 0) {
+    pass += 1;
+  } else {
+    fail += 1;
+    failures.push({ suite: 'install-no-node', target: 'oven/bun:1.5.0', tail: `${rBun.stdout}\n${rBun.stderr}`.slice(-2000) });
+  }
+
+  // 3. Mirror regression.yml debian:bookworm-slim leg (neither node nor bun; fresh /root).
+  process.stderr.write('[preflight:linux] install-no-node: verifying debian:bookworm-slim (no node, no bun)...\n');
+  const slimSh = `
+set -euo pipefail
+if command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
+  echo "✗ neither node nor bun may be present in debian-slim container"
+  exit 1
+fi
+export PATH="/opt/fnet-bin:$PATH"
+for CLI in frun fbin fservice fnode fnet; do
+  ACTUAL=$($CLI --version 2>&1 | tr -d '[:space:]')
+  if [ "$ACTUAL" != "$EXPECTED" ]; then
+    echo "✗ compiled $CLI: expected $EXPECTED, got $ACTUAL"
+    exit 1
+  fi
+  $CLI --help >/dev/null
+done
+fbin list >/dev/null
+`;
+  const rSlim = await spawnAsync('docker', [
+    'run', '--rm', '--label', DOCKER_LABEL,
+    '-e', `EXPECTED=${expectedVersion}`,
+    '-v', `${compiledDir}:/opt/fnet-bin:ro`,
+    'debian:bookworm-slim',
+    'bash', '-c', slimSh,
+  ], { cwd: REPO_ROOT, streamStderrPrefix: 'linux' });
+  fileTimes.push({ suite: 'install-no-node', file: 'install-no-node (debian-slim)', ms: rSlim.ms, pass: rSlim.status === 0 ? 1 : 0, fail: rSlim.status === 0 ? 0 : 1, ok: rSlim.status === 0 });
+  if (rSlim.status === 0) {
+    pass += 1;
+  } else {
+    fail += 1;
+    failures.push({ suite: 'install-no-node', target: 'debian:bookworm-slim', tail: `${rSlim.stdout}\n${rSlim.stderr}`.slice(-2000) });
+  }
+
+  const ok = fail === 0;
+  return { suite: { pass, fail, ms: Math.round(performance.now() - t0), ok }, fileTimes, failures };
+}
+
 async function runLinuxDocker(opts, stageDir, runId) {
   const t0 = performance.now();
   try {
@@ -351,80 +489,106 @@ async function runLinuxDocker(opts, stageDir, runId) {
     };
   }
 
-  const prSrc = path.join(stageDir, 'pr');
-  const baseSrc = path.join(stageDir, 'base');
-  const suitesArg = opts.suites.join(',');
-  const strictFlag = opts.strictCompares ? '--strict-compares' : '';
-  const hasCompares = opts.suites.includes('compares');
-  const cargoVol = opts.keepCache ? SHARED_CACHE_VOLUMES[0] : `${SHARED_CACHE_VOLUMES[0]}-${runId}`;
-  const bunVol = opts.keepCache ? SHARED_CACHE_VOLUMES[1] : `${SHARED_CACHE_VOLUMES[1]}-${runId}`;
-
-  const innerSh = [
-    'set -e',
-    'export BUN_INSTALL_CACHE_DIR=/bun-cache',
-    'export CARGO_TARGET_DIR=/cargo-target',
-    'export FNET_TEST_CARGO_TARGET_DIR=/cargo-target',
-    'export CARGO_INCREMENTAL=0',
-    'export CARGO_PROFILE_DEV_DEBUG=0',
-    'mkdir -p /work/pr /bun-cache /cargo-target',
-    'rm -rf /cargo-target/debug/incremental',
-    'find /cargo-target/debug -maxdepth 1 -type f -perm -111 -delete 2>/dev/null || true',
-    'if [ "$(du -sm /cargo-target 2>/dev/null | cut -f1)" -gt 6144 ] 2>/dev/null; then rm -rf /cargo-target/*; fi',
-    'cp -a /src/pr/. /work/pr/',
-    'cd /work/pr',
-    'git init -q && git add --pathspec-from-file=/src/tracked.list --pathspec-file-nul',
-    'bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1',
-    hasCompares
-      ? 'mkdir -p /work/base && cp -a /src/base/. /work/base/ && (cd /work/base && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1)'
-      : 'true',
-    `bun scripts/preflight/inner.mjs --os linux --repo-dir /work/pr ${hasCompares ? '--base-dir /work/base' : ''} --suites ${suitesArg} ${strictFlag}`,
-  ].join(' && ');
-
-  const dockerArgs = [
-    'run', '--rm', '--init', '--label', DOCKER_LABEL,
-    '-v', `${prSrc}:/src/pr:ro`,
-    '-v', `${path.join(stageDir, 'tracked.list')}:/src/tracked.list:ro`,
-    ...(hasCompares ? ['-v', `${baseSrc}:/src/base:ro`] : []),
-    '-v', `${cargoVol}:/cargo-target`,
-    '-v', `${bunVol}:/bun-cache`,
-    opts.image,
-    'bash', '-lc', innerSh,
-  ];
-
-  let res;
-  try {
-    createPreflightVolumes([cargoVol, bunVol]);
-    res = await spawnAsync('docker', dockerArgs, {
-      cwd: REPO_ROOT,
-      streamStderrPrefix: 'linux',
-    });
-  } catch (err) {
-    return {
-      os: 'linux',
-      ok: false,
-      wallMs: Math.round(performance.now() - t0),
-      suites: {},
-      fileTimes: [],
-      error: err.message,
-      failures: [{ suite: 'docker', target: 'volumes', tail: err.message }],
-    };
-  } finally {
-    if (!opts.keepCache) {
-      removePreflightVolumes([cargoVol, bunVol]);
-    }
-  }
-
-  const parsed = extractPreflightJson(res.stdout);
-  if (parsed) return parsed;
-  return {
+  const innerSuites = opts.suites.filter((s) => s !== 'install-no-node');
+  const wantsNoNode = opts.suites.includes('install-no-node');
+  let report = {
     os: 'linux',
-    ok: false,
-    wallMs: Math.round(performance.now() - t0),
+    ok: true,
+    wallMs: 0,
     suites: {},
     fileTimes: [],
-    error: `docker exited ${res.status} without JSON report`,
-    failures: [{ suite: 'docker', target: 'linux', tail: `${res.stdout}\n${res.stderr}`.slice(-2000) }],
+    failures: [],
   };
+
+  if (innerSuites.length > 0) {
+    const prSrc = path.join(stageDir, 'pr');
+    const baseSrc = path.join(stageDir, 'base');
+    const suitesArg = innerSuites.join(',');
+    const strictFlag = opts.strictCompares ? '--strict-compares' : '';
+    const hasCompares = innerSuites.includes('compares');
+    const cargoVol = opts.keepCache ? SHARED_CACHE_VOLUMES[0] : `${SHARED_CACHE_VOLUMES[0]}-${runId}`;
+    const bunVol = opts.keepCache ? SHARED_CACHE_VOLUMES[1] : `${SHARED_CACHE_VOLUMES[1]}-${runId}`;
+
+    const innerSh = [
+      'set -e',
+      'export BUN_INSTALL_CACHE_DIR=/bun-cache',
+      'export CARGO_TARGET_DIR=/cargo-target',
+      'export FNET_TEST_CARGO_TARGET_DIR=/cargo-target',
+      'export CARGO_INCREMENTAL=0',
+      'export CARGO_PROFILE_DEV_DEBUG=0',
+      'mkdir -p /work/pr /bun-cache /cargo-target',
+      'rm -rf /cargo-target/debug/incremental',
+      'find /cargo-target/debug -maxdepth 1 -type f -perm -111 -delete 2>/dev/null || true',
+      'if [ "$(du -sm /cargo-target 2>/dev/null | cut -f1)" -gt 6144 ] 2>/dev/null; then rm -rf /cargo-target/*; fi',
+      'cp -a /src/pr/. /work/pr/',
+      'cd /work/pr',
+      'git init -q && git add --pathspec-from-file=/src/tracked.list --pathspec-file-nul',
+      'bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1',
+      hasCompares
+        ? 'mkdir -p /work/base && cp -a /src/base/. /work/base/ && (cd /work/base && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1)'
+        : 'true',
+      `bun scripts/preflight/inner.mjs --os linux --repo-dir /work/pr ${hasCompares ? '--base-dir /work/base' : ''} --suites ${suitesArg} ${strictFlag}`,
+    ].join(' && ');
+
+    const dockerArgs = [
+      'run', '--rm', '--init', '--label', DOCKER_LABEL,
+      '-v', `${prSrc}:/src/pr:ro`,
+      '-v', `${path.join(stageDir, 'tracked.list')}:/src/tracked.list:ro`,
+      ...(hasCompares ? ['-v', `${baseSrc}:/src/base:ro`] : []),
+      '-v', `${cargoVol}:/cargo-target`,
+      '-v', `${bunVol}:/bun-cache`,
+      opts.image,
+      'bash', '-lc', innerSh,
+    ];
+
+    let res;
+    try {
+      createPreflightVolumes([cargoVol, bunVol]);
+      res = await spawnAsync('docker', dockerArgs, {
+        cwd: REPO_ROOT,
+        streamStderrPrefix: 'linux',
+      });
+    } catch (err) {
+      return {
+        os: 'linux',
+        ok: false,
+        wallMs: Math.round(performance.now() - t0),
+        suites: {},
+        fileTimes: [],
+        error: err.message,
+        failures: [{ suite: 'docker', target: 'volumes', tail: err.message }],
+      };
+    } finally {
+      if (!opts.keepCache) {
+        removePreflightVolumes([cargoVol, bunVol]);
+      }
+    }
+
+    const parsed = extractPreflightJson(res.stdout);
+    if (!parsed) {
+      return {
+        os: 'linux',
+        ok: false,
+        wallMs: Math.round(performance.now() - t0),
+        suites: {},
+        fileTimes: [],
+        error: `docker exited ${res.status} without JSON report`,
+        failures: [{ suite: 'docker', target: 'linux', tail: `${res.stdout}\n${res.stderr}`.slice(-2000) }],
+      };
+    }
+    report = parsed;
+  }
+
+  if (wantsNoNode) {
+    const nn = await runLinuxInstallNoNode(opts, stageDir);
+    report.suites = { ...(report.suites || {}), 'install-no-node': nn.suite };
+    report.fileTimes = [...(report.fileTimes || []), ...nn.fileTimes];
+    report.failures = [...(report.failures || []), ...nn.failures];
+    report.ok = Boolean(report.ok && nn.suite.ok);
+  }
+
+  report.wallMs = Math.round(performance.now() - t0);
+  return report;
 }
 
 function isTransientPrlctlError(stderr) {

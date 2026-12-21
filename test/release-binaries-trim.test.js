@@ -180,5 +180,27 @@ describe('release binary trimming (#478 step 1)', () => {
     expect(rBpmn.status, `${rBpmn.stdout}\n${rBpmn.stderr}`).toBe(0);
     expect(rBpmn.stderr).not.toContain('ERR_FEATURE_REMOVED');
     expect(fs.existsSync(path.join(projDir, 'fnet', 'flows.bpmn'))).toBe(true);
+
+    // Verify `fbin list` on a fresh machine (no ~/.fnet/bin or metadata file) exits 0 cleanly.
+    const freshHome = makeTempDir('fnet-478-fresh-home-');
+    const freshEnv = { ...process.env, HOME: freshHome, USERPROFILE: freshHome };
+    delete freshEnv.HOMEDRIVE;
+    delete freshEnv.HOMEPATH;
+    const fbinBin = compiled.find((c) => c.cli === 'fbin').outfile;
+    const fbinEntry = path.join(REPO_ROOT, 'src', 'fbin-cli', 'index.js');
+
+    for (const [cmd, args] of [
+      [process.execPath, [fbinEntry, 'list']],
+      [fbinBin, ['list']],
+    ]) {
+      const rList = spawnSync(cmd, args, { encoding: 'utf8', env: freshEnv, timeout: 30_000 });
+      expect(rList.status, `${rList.stdout}\n${rList.stderr}`).toBe(0);
+      expect(rList.stdout).toContain('No binaries installed.');
+      expect(rList.stdout).toContain('Run fbin setup to add ~/.fnet/bin to your PATH.');
+
+      const rJson = spawnSync(cmd, [...args, '--json'], { encoding: 'utf8', env: freshEnv, timeout: 30_000 });
+      expect(rJson.status, `${rJson.stdout}\n${rJson.stderr}`).toBe(0);
+      expect(JSON.parse(rJson.stdout)).toEqual({});
+    }
   }, 180_000);
 });

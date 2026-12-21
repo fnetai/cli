@@ -31,18 +31,14 @@ export const handler = async (argv) => {
     const binDir = binSystem.getBinDirectory();
     const metadataFile = binSystem.getMetadataFilePath();
 
-    // Check if bin directory exists
-    if (!fs.existsSync(binDir)) {
-      console.error(chalk.red(`Bin directory not found: ${binDir}`));
-      console.error(chalk.yellow('Run fbin setup first.'));
-      process.exit(1);
-    }
-
-    // Check if metadata file exists
-    if (!fs.existsSync(metadataFile)) {
-      console.error(chalk.red(`Metadata file not found: ${metadataFile}`));
-      console.error(chalk.yellow('Run fbin setup first.'));
-      process.exit(1);
+    // A fresh machine with no ~/.fnet/bin or metadata file yet simply has no binaries installed.
+    if (!fs.existsSync(binDir) || !fs.existsSync(metadataFile)) {
+      if (argv.json) {
+        console.log(JSON.stringify({}, null, 2));
+      } else {
+        console.log(chalk.yellow('No binaries installed. (Run fbin setup to add ~/.fnet/bin to your PATH.)'));
+      }
+      return;
     }
 
     // Read the records, each with what its file says now: ok, missing or changed.

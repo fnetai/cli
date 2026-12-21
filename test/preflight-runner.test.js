@@ -83,6 +83,7 @@ describe('preflight harness helpers & repo wiring', () => {
           'rust-e2e': { pass: 50, fail: 0 },
           conformance: { bun: { pass: 70, fail: 0 }, rust: { pass: 70, fail: 0 } },
           compares: { pass: 3, fail: 0 },
+          'install-no-node': { pass: 3, fail: 0 },
         },
         fileTimes: [
           { suite: 'rust-e2e', file: 'test/rust-flow-calls.test.js', ms: 88_000, ok: true },
@@ -103,7 +104,7 @@ describe('preflight harness helpers & repo wiring', () => {
     ];
 
     expect(formatOsSummaryLine(results[0])).toBe(
-      'macos:    PASS  fast=100/100  rust-e2e=50/50  conformance=bun:70/70,rust:70/70  compares=3/3  (3m12s)'
+      'macos:    PASS  fast=100/100  rust-e2e=50/50  conformance=bun:70/70,rust:70/70  compares=3/3  no-node=3/3  (3m12s)'
     );
     expect(formatOsSummaryLine(results[1])).toBe('linux:    FAIL  fast=99/100  (45.2s)');
 
@@ -115,6 +116,7 @@ describe('preflight harness helpers & repo wiring', () => {
     const prLine = formatPrPreflightLine(results, { headSha: 'abc1234', baseSha: 'def5678' });
     expect(prLine).toContain('Preflight: FAIL');
     expect(prLine).toContain('macOS ✓ (3m12s');
+    expect(prLine).toContain('no-node 3/3');
     expect(prLine).toContain('Linux ✗ (45.2s');
     expect(prLine).toContain('[abc1234 vs def5678]');
     expect(formatDuration(59_999)).toBe('60.0s');
@@ -135,6 +137,7 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(parsed.keepCache).toBe(false);
 
     expect(parsePreflightArgs(['--keep-cache']).keepCache).toBe(true);
+    expect(parsePreflightArgs(['--suites', 'install-no-node']).suites).toEqual(['install-no-node']);
 
     expect(requiredDockerFreeSpaceMb(['fast', 'rust-e2e'])).toBe(6144);
     expect(requiredDockerFreeSpaceMb(['fast', 'compares'])).toBe(2048);
