@@ -69,6 +69,7 @@ examples were run with the Flownet CLI 1.70.0, in projects made with `fnode crea
 | `which-runtimes-does-flownet-support.md` | bun and rust |
 | `move-a-project-from-the-node-runtime-to-bun.md` | `fnode migrate` / `fnet migrate` rewrite an old `runtime.type: node` project to bun and verify the bun build |
 | `build-a-project-as-commonjs.md` | `project.format: cjs` and `cjs: true`: CommonJS libraries and programs on bun |
+| `run-your-own-file-as-the-program-or-page-of-a-project.md` | `cli/index.js` and `app/index.js` of a project (`cli.extend`, `app.extend`, `app.export`, `app.react`) |
 | `choose-the-entry-file-of-a-node.md` | `entry:` in `fnode.yml` and `--entry` on `fnode build` / `file` / `deploy` |
 | `build-a-bun-core-and-a-rust-core-from-one-project.md` | `src/index.js` and `src/index.rs` in one project behind `t::rust::`; `fnode build --ftag rust`; the shared `.workspace/` limits (#483, #484) |
 | `what-is-fnode-reference.md` | the reference `fnode` project exercising bun, rust and runtime switching |
