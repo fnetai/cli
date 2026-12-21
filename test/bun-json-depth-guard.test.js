@@ -115,33 +115,8 @@ describe('Bun server JSON nesting depth guard (#278)', () => {
   });
 
   test(
-    'zero-leak guard: deprecated node runtime and plain Bun CLI omit checkJsonDepth and Transform',
+    'zero-leak guard: plain Bun CLI omits checkJsonDepth and Transform',
     () => {
-      const nodeHttpDir = makeTempDir('fnet-278-node-http-', {
-        'fnode.yml': `name: node-http-guard
-features:
-  s::runtime.type: node
-  app: false
-  cli:
-    http: { enabled: true }
-    webhook: { enabled: true }
-    websocket: { enabled: true }
-`,
-        'src/index.js': 'export default async (x) => x;\n',
-      });
-      const r1 = spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], {
-        cwd: nodeHttpDir,
-        encoding: 'utf8',
-        timeout: 60_000,
-      });
-      expect(r1.status).toBe(0);
-      const nodeCliSrc = fs.readFileSync(
-        path.join(nodeHttpDir, '.workspace', 'src', 'cli', 'index.js'),
-        'utf8'
-      );
-      expect(nodeCliSrc).not.toContain('checkJsonDepth');
-      expect(nodeCliSrc).not.toContain('createDepthGuardedStdioInput');
-
       const plainBunDir = makeTempDir('fnet-278-plain-bun-', {
         'fnode.yml': `name: plain-bun-guard
 features:

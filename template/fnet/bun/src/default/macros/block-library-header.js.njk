@@ -5,7 +5,7 @@
    build does. Only there, and only where the package itself is what is called, made or shown
    (what require() gives is then never it): every other build, and a step that reads a part of
    the package (call: use:e::...), is written as before. #}
-{% set unwrapsDefault = context.lib.type==='atom' and context.lib.atom.protocol==='npm:' and not context.transform.libExp and (workflow.parent.context.atom.doc.features.project.format==='cjs' or workflow.parent.context.atom.doc.features.library_cjs) and workflow.parent.context.atom.doc.features.runtime.type==='bun' %}
+{% set unwrapsDefault = context.lib.type==='atom' and context.lib.atom.protocol==='npm:' and not context.transform.libExp and (workflow.parent.context.atom.doc.features.project.format==='cjs' or workflow.parent.context.atom.doc.features.library_cjs) %}
 {# A step that reads a part of a package (import: npm:<package> with call: use:e::<member>):
    the member is a part of what the package gives by default, or one of its named exports.
    Which of the two was read depended on the library: the ES module one read the default, the

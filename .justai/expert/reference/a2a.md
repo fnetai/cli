@@ -84,8 +84,7 @@ Flownet project can be both: its flows that say `tool:` are the tools of its MCP
 ## Switching it on
 
 A flow that says `skill:` (or `agent:`, the front desk) switches the A2A mode of the command
-line program on; `cli.a2a: false` keeps it off. It needs the bun runtime (a project on the node runtime builds with a
-warning and no agent). The build adds `@a2a-js/sdk` to the workspace.
+line program on; `cli.a2a: false` keeps it off. It runs on the bun runtime. The build adds `@a2a-js/sdk` to the workspace.
 
 ```bash
 fnet cli --cli-mode a2a --cli-port 8791 [--cli-host 127.0.0.1]

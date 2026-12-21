@@ -58,7 +58,7 @@ export function initSecrets({ atom, runtime }) {
   }
 
   if (runtime !== 'bun' && runtime !== 'rust')
-    throw new Error(`secrets: is built for the bun runtime (features: runtime: type: bun), and this project is built for ${runtime || 'node'}. The node runtime is deprecated (fnetai/cli#196): move the project to bun (fnet migrate / fnode migrate).`);
+    throw new Error(`secrets: is only supported on bun and rust runtimes (got '${runtime || 'unknown'}').`);
 
   atom.doc.features = atom.doc.features || {};
   atom.doc.features.secrets_enabled = true;

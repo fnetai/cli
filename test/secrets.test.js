@@ -63,7 +63,7 @@ describe('the build refuses', () => {
     ['a play list that gives a stand-in as a number', SECRETS, { flows: "$play:\n  entry: library\n  secrets: { payment_key: 4242 }\n  steps:\n    - returns: 1\nmain:\n  steps:\n    - one:\n        return: 1\n" }, ['The play list play gives the secret payment_key as number: a stand-in value is text. Quote it: payment_key: "...".']],
     ['a play list that gives an undeclared name', SECRETS, { flows: "$play:\n  entry: library\n  secrets: { other_key: x }\n  steps:\n    - returns: 1\nmain:\n  steps:\n    - one:\n        return: 1\n" }, ['The play list play gives the secret other_key, which is not declared in secrets: of the project file']],
     ['a play list that gives secrets without secrets:', '', { flows: "$play:\n  entry: library\n  secrets: { payment_key: x }\n  steps:\n    - returns: 1\nmain:\n  steps:\n    - one:\n        return: 1\n" }, ['The play list play gives secrets:, and the project file declares none']],
-    ['the node runtime', SECRETS.replace('secrets:', 'secrets:'), { runtime: 'node' }, ['secrets: is built for the bun runtime (features: runtime: type: bun), and this project is built for node.']],
+    ['the removed node runtime', SECRETS.replace('secrets:', 'secrets:'), { runtime: 'node' }, ["Unsupported runtime type 'node'. Supported: bun, rust.", "Run 'fnet migrate' to move the project to bun."]],
   ];
   for (const [name, file, more, says] of refused) {
     test(name, () => {

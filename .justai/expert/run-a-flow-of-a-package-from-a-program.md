@@ -112,7 +112,7 @@ How that looks in `dist/default`:
 | --- | --- |
 | bun runtime, ES module | files beside `index.js` (`chunk-*.js`) |
 | bun runtime, CommonJS (`index.cjs`) | inside the one file, each set up on its first use |
-| node runtime (rollup), both formats | files beside `index.js` (`B_<n>_subworkflow-<hash>.js`, `.cjs`), and `index.js` passes on what `index-<hash>.js` holds |
+| node runtime (rollup, removed), both formats | files beside `index.js` (`B_<n>_subworkflow-<hash>.js`, `.cjs`), and `index.js` passes on what `index-<hash>.js` holds |
 
 A program that bundles the package into its own build takes every flow in: as parts loaded on
 demand when its bundler splits the code, inside its one file when it does not.

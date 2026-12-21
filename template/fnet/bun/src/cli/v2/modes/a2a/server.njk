@@ -43,11 +43,9 @@
         let body;
         let rawText;
         try { rawText = await request.text(); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-        {%- if cliView.isBun %}
         if (checkJsonDepth(rawText)) {
           return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
         }
-        {%- endif %}
         try { body = JSON.parse(rawText); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
         const id = body?.id ?? null;
         // The protocol version of the request: A2A-Version, and 0.3 when it is not said (the

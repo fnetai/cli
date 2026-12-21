@@ -8,7 +8,7 @@
  *   - `no`              -> probe MUST fail (flips automatically the instant a feature really works!).
  *   - `n/a`             -> skipped (must have a non-empty `note`).
  *
- * Offline/frozen `node (deprecated)` cells (and structural artifact checks) run with `level: 'file'`.
+ * Structural artifact checks run with `level: 'file'`.
  *
  * Usage:
  *   bun scripts/matrix/run.mjs
@@ -38,7 +38,6 @@ const BASE_ENV = {
 const TAGS = {
   bun:    { base: 'bun-01',    core: 'mx-bun-core',  mcp: 'mx-bun-mcp',  ws: 'mx-bun-ws',   secrets: 'mx-bun-secrets',  async: 'bun-01',      buildArgs: [] },
   rust:   { base: 'rust-01',   core: 'mx-rust-core', mcp: 'mx-rust-core', ws: 'mx-rust-core', secrets: 'mx-rust-secrets', async: 'rust-04',     buildArgs: ['--dev'] },
-  node:   { base: 'mx-node-core', core: 'mx-node-core', mcp: 'mx-node-core', ws: 'mx-node-core', secrets: 'mx-node-secrets', async: 'mx-node-core', buildArgs: ['--mode', 'file'] },
 };
 
 function runCmd(cmd, args, { cwd = FNODE_REF, env = BASE_ENV, input, timeout = 120000 } = {}) {
@@ -151,11 +150,6 @@ function invalidateActive() {
   activeTagKey = null;
 }
 
-function readNodeCli() {
-  ensureRuntimeBuilt('node', 'core', ['--mode', 'file']);
-  return fs.readFileSync(wsPath('src', 'cli', 'index.js'), 'utf8');
-}
-
 function parseJsonRpcResponses(stdout) {
   return stdout
     .split('\n')
@@ -191,8 +185,6 @@ export const PROBES = {
       assert(fs.existsSync(wsPath('build.js')) && fs.existsSync(wsPath('package.json')), 'missing Bun build files');
     } else if (rt === 'rust') {
       assert(fs.existsSync(wsPath('Cargo.toml')) && fs.existsSync(wsPath('src', 'lib.rs')) && fs.existsSync(wsPath('src', 'bin', 'cli.rs')), 'missing Rust build files');
-    } else {
-      assert(fs.existsSync(wsPath('rollup.config.mjs')) && fs.existsSync(wsPath('package.json')), 'missing Node Rollup files');
     }
   },
 
@@ -215,11 +207,7 @@ export const PROBES = {
     assert(r.status === 0 && r.stdout.includes('Ada') && r.stdout.includes(rt), r.stderr || r.stdout);
   },
 
-  'async-core': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('await '), 'generated node CLI does not await Core');
-      return;
-    }
+  'async-core': async (rt) => {
     ensureRuntimeBuilt(rt, 'async');
     const r = runCmd('fnode', ['cli', '--name', 'Ada', '--stdout-format', 'json']);
     assert(r.status === 0, r.stderr || r.stdout);
@@ -227,21 +215,13 @@ export const PROBES = {
     assert(r.stdout.includes('Ada'), `expected awaited output with Ada, got: ${r.stdout}`);
   },
 
-  'error-exit-message': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('process.exit(1)'), 'generated node CLI missing exit(1)');
-      return;
-    }
+  'error-exit-message': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--name', 'Ada', '--fail', 'true']);
     assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('The counter has no matcha'), `expected non-zero exit with message, got status=${r.status}`);
   },
 
-  'structured-error-format': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('error.message') || readNodeCli().includes('console.error'), 'generated node CLI missing error formatting');
-      return;
-    }
+  'structured-error-format': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--name', 'Ada', '--fail', 'true']);
     assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('The counter has no matcha'), `expected error exit, got status=${r.status}`);
@@ -301,21 +281,13 @@ export const PROBES = {
     }
   },
 
-  'stdout-format-json': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('stdout-format'), 'missing --stdout-format in node CLI');
-      return;
-    }
+  'stdout-format-json': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--name', 'Ada', '--stdout-format', 'json']);
     assert(r.status === 0 && JSON.parse(r.stdout).name === 'Ada', `stdout not valid JSON: ${r.stdout}`);
   },
 
-  'json-input-flag': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('--json'), 'no --json flag in node CLI');
-      return;
-    }
+  'json-input-flag': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--json', '{"name":"Grace","count":2,"user":{"id":1,"role":"ops"}}', '--user.id', '7', '--stdout-format', 'json']);
     assert(r.status === 0, r.stderr || r.stdout);
@@ -326,13 +298,7 @@ export const PROBES = {
     );
   },
 
-  'cli-help-version': async (rt, { level }) => {
-    if (level === 'file') {
-      ensureRuntimeBuilt(rt, 'core', ['--mode', 'file']);
-      const argsJs = fs.readFileSync(wsPath('src', 'default', 'input.args.js'), 'utf8');
-      assert(argsJs.includes('@fnet/args') && readNodeCli().includes('input.args.js'), 'missing @fnet/args wiring');
-      return;
-    }
+  'cli-help-version': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const rh = runCmd('fnode', ['cli', '--help']);
     const rv = runCmd('fnode', ['cli', '--version']);
@@ -367,11 +333,7 @@ export const PROBES = {
   },
 
   // === CLI Modes & Protocols (identical behavioral assertions across runtimes!) ===
-  'pipeline-lines': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('pipeline-mode'), 'missing pipeline mode in node CLI');
-      return;
-    }
+  'pipeline-lines': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline'], {
       input: '{"name":"Ada","count":1}\n{"name":"Bad","fail":true}\n{"name":"Grace","count":2}\n',
@@ -383,32 +345,19 @@ export const PROBES = {
     assert(r.stderr.includes('Error processing line:'), `expected per-line error reported on stderr, got: ${r.stderr}`);
   },
 
-  'pipeline-full': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('pipeline-mode'), 'missing --pipeline-mode full in node CLI');
-      return;
-    }
+  'pipeline-full': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline', '--pipeline-mode', 'full'], { input: '{\n  "name": "Full",\n  "count": 2\n}\n' });
     assert(r.status === 0 && JSON.parse(r.stdout).name === 'Full', `pipeline full failed: ${r.stderr || r.stdout}`);
   },
 
-  'pipeline-text': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('pipeline-format'), 'missing --pipeline-format text in node CLI');
-      return;
-    }
+  'pipeline-text': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline', '--pipeline-format', 'text'], { input: 'hello-text\n' });
     assert(r.status === 0 && r.stdout.includes('hello-text') && !r.stdout.includes("'cli-mode'"), `pipeline text failed: ${r.stderr || r.stdout}`);
   },
 
-  'http': async (rt, { level }) => {
-    if (level === 'file') {
-      const cli = readNodeCli();
-      assert(cli.includes('http') && cli.includes('cli-port'), 'missing HTTP mode in node CLI');
-      return;
-    }
+  'http': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const port = allocPort();
     await withCliServer(['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
@@ -455,11 +404,7 @@ export const PROBES = {
     });
   },
 
-  'webhook': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('x-hub-signature-256'), 'missing webhook signature check in node CLI');
-      return;
-    }
+  'webhook': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const port = allocPort();
     const secret = 'matrix-secret';
@@ -557,11 +502,7 @@ export const PROBES = {
     });
   },
 
-  'websocket': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('WebSocketServer'), 'missing WebSocketServer in node CLI');
-      return;
-    }
+  'websocket': async (rt) => {
     ensureRuntimeBuilt(rt, 'ws');
     const port = allocPort();
     await withCliServer(['--cli-mode', 'websocket', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
@@ -616,11 +557,7 @@ export const PROBES = {
     });
   },
 
-  'mcp-tools': async (rt, { level, status }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('@modelcontextprotocol/sdk'), 'missing MCP SDK v1 in node CLI');
-      return;
-    }
+  'mcp-tools': async (rt, { status }) => {
     ensureRuntimeBuilt(rt, 'mcp');
     const reqs = [
       JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'matrix', version: '1.0' } } }),
@@ -703,11 +640,7 @@ export const PROBES = {
     });
   },
 
-  'mcp-resources': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('project-readme'), 'project resources not emitted on node runtime');
-      return;
-    }
+  'mcp-resources': async (rt) => {
     ensureRuntimeBuilt(rt, 'mcp');
     const reqs = [
       JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'matrix', version: '1.0' } } }),
@@ -727,11 +660,7 @@ export const PROBES = {
     assert(inputContents.length > 0 && inputContents[0].mimeType === 'application/schema+json' && inputContents[0].text.includes('"name"'), `input resource read failed: ${JSON.stringify(inputContents)}`);
   },
 
-  'a2a': async (rt, { level }) => {
-    if (level === 'file') {
-      assert(readNodeCli().includes('agent-card'), 'no A2A mode on node runtime');
-      return;
-    }
+  'a2a': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const port = allocPort();
     await withCliServer(['--cli-mode', 'a2a', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
@@ -833,11 +762,9 @@ export const PROBES = {
     else assert(fs.existsSync(wsPath('dist', 'host')) || fs.existsSync(wsPath('src', 'host', 'index.js')), `missing host artifact for ${rt}`);
   },
 
-  'app-ux-layer': async (rt, { level }) => {
+  'app-ux-layer': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    if (level === 'file' && rt === 'node') {
-      assert(fs.existsSync(wsPath('src', 'app', 'index.js')), 'missing src/app/index.js');
-    } else if (rt === 'bun') {
+    if (rt === 'bun') {
       assert(fs.existsSync(wsPath('dist', 'app', 'esm', 'index.html')), 'missing dist/app/esm/index.html');
     } else {
       assert(fs.existsSync(wsPath('dist', 'app')), `missing app artifact for ${rt}`);
@@ -850,15 +777,12 @@ export const PROBES = {
     else if (rt === 'rust') {
       const lib = fs.readFileSync(wsPath('src', 'lib.rs'), 'utf8');
       assert(lib.includes('pub mod core') && lib.includes('pub struct FlowError'), 'missing Rust public API');
-    } else {
-      assert(fs.readFileSync(wsPath('package.json'), 'utf8').includes('types'), 'missing types in node package.json');
     }
   },
 
   'cjs-json-bundler': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    if (rt === 'bun') assert(fs.existsSync(wsPath('dist', 'default', 'cjs', 'index.cjs')), 'missing cjs output');
-    else assert(fs.readFileSync(wsPath('rollup.config.mjs'), 'utf8').includes('cjs'), 'missing cjs output in rollup.config.mjs');
+    assert(rt === 'bun' && fs.existsSync(wsPath('dist', 'default', 'cjs', 'index.cjs')), 'missing cjs output');
   },
 
   // === Binaries, Tooling & Lifecycle ===
@@ -1010,7 +934,6 @@ export const PROBES = {
     const ws = path.join(dir, '.workspace');
     if (rt === 'bun') assert(fs.existsSync(path.join(ws, 'build.js')) && !fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected native Bun flow');
     else if (rt === 'rust') assert(fs.existsSync(path.join(ws, 'Cargo.toml')), 'expected Rust flow Cargo.toml');
-    else assert(fs.existsSync(path.join(ws, 'rollup.config.mjs')), 'expected deprecated Rollup flow');
   },
 
   'fnet-flow-run': async (rt, { level }) => {
@@ -1205,7 +1128,7 @@ async function main() {
   }
 
   // Group by runtime so each runtime's workspace build cache stays hot.
-  const order = ['bun', 'rust', 'node'];
+  const order = ['bun', 'rust'];
   cells.sort((a, b) => order.indexOf(a.runtime) - order.indexOf(b.runtime));
 
   const t0 = Date.now();

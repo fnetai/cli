@@ -1,15 +1,12 @@
 #!/bin/bash
 # compare-generated-packages.sh [--strict] <base> <pr>: the node projects' share of compare-generated.sh.
 #
-# Builds real public fnetai node packages (both deprecated `node` runtime and `bun` runtime),
-# each pinned to a commit, as files only (`fnode build --mode file`), once with the CLI of
-# <base> and once with the CLI of <pr>, and writes a Markdown summary.
+# Builds real public fnetai Bun node packages, each pinned to a commit, as files only
+# (`fnode build --mode file`), once with the CLI of <base> and once with the CLI of <pr>,
+# and writes a Markdown summary.
 #
-# Runtime split (read from each package's fnode.yml, never hard-coded):
-# - Deprecated `node` runtime packages: STRICT zero-diff (fails if any generated file differs
-#   or if build exit codes differ — deprecated node output must never change again).
-# - Active runtimes (`bun`, etc.): REPORT-ONLY by default (fails only on build exit mismatch,
-#   prints full diff table in the summary; pass `--strict` to fail on any diff).
+# - Default: REPORT-ONLY (fails on build exit mismatch, prints full diff table).
+# - `--strict`: fails on any generated-file diff as well.
 set -u
 STRICT=0
 if [ "${1:-}" = "--strict" ]; then
@@ -20,14 +17,8 @@ BASE=$(cd "$1" && pwd); PR=$(cd "$2" && pwd)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# <repo> <commit>: public fnetai node packages; runtime is read from each repo's fnode.yml.
+# <repo> <commit>: public fnetai Bun node packages.
 PINS="
-prompt 38e57be8c59276984e84958c661386932ed3d7eb
-args 747e1a01b9c2761e1250cdc930abdffa9c70b944
-form-json-view 5838c59562851ac65d06722fc580ba2929a166f8
-form-iframe 6add256f9e550bf74f51c6e9dd19b22c694a0e6f
-form-in-progress 3665285b441516401cb94799b0a02dc5917e32c3
-react-layout-router-tabs 06f2d115e509881413a8fbb17f23860c0e44080b
 service 04c3eb14f46c45d1a3f056a1df70daf438381c03
 yaml 7c19b65a00ef883a6555a2d17bd8eaad1d3859a4
 shell-flow 28ba250b7cd881d544b7618fc6da85dbe4ae5eb0
@@ -45,16 +36,15 @@ detect_runtime() {
       import fnetYaml from "@fnet/yaml";
       const dir = process.argv[1];
       const file = ["fnode.yml", "fnode.yaml"].map((f) => path.join(dir, f)).find((p) => fs.existsSync(p));
-      if (!file) { console.log("node"); process.exit(0); }
+      if (!file) { console.log("bun"); process.exit(0); }
       const { parsed } = await fnetYaml({ file });
-      console.log(parsed?.features?.runtime?.type || "node");
+      console.log(parsed?.features?.runtime?.type || "bun");
     ' "$dir"
-  ) 2>/dev/null || echo "node"
+  ) 2>/dev/null || echo "bun"
 }
 
 n=0; exits=""
 : > "$WORK/files"
-: > "$WORK/node_files"
 : > "$WORK/lines"
 : > "$WORK/table"
 
@@ -67,7 +57,7 @@ while read -r repo commit; do
     continue
   }
   runtime=$(detect_runtime "$WORK/src-$repo")
-  if [ "$runtime" = "node" ] || [ "$STRICT" = "1" ]; then
+  if [ "$STRICT" = "1" ]; then
     rule="strict zero-diff"
   else
     rule="report-only"
@@ -78,22 +68,19 @@ while read -r repo commit; do
   [ "$ea" = "$eb" ] || exits="$exits $repo($ea/$eb)"
 
   : > "$WORK/pkg_files"
-  for part in src build.js package.json rollup.config.mjs tsconfig.json .gitignore; do
+  for part in src build.js package.json tsconfig.json .gitignore; do
     [ -e "$WORK/a-$repo/.workspace/$part" ] || [ -e "$WORK/b-$repo/.workspace/$part" ] || continue
     diff -r "$WORK/a-$repo/.workspace/$part" "$WORK/b-$repo/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$repo: #" >> "$WORK/lines"
     diff -rq "$WORK/a-$repo/.workspace/$part" "$WORK/b-$repo/.workspace/$part" 2>/dev/null | sed -E "s#.*\.workspace/([^ ]+)( and .*| differ)?\$#$repo: \1#" >> "$WORK/pkg_files"
   done
   cat "$WORK/pkg_files" >> "$WORK/files"
-  if [ "$runtime" = "node" ]; then
-    cat "$WORK/pkg_files" >> "$WORK/node_files"
-  fi
   diff_count=$(wc -l < "$WORK/pkg_files" | tr -d ' ')
   echo "| \`$repo\` | \`$runtime\` | $rule | $ea/$eb | $diff_count |" >> "$WORK/table"
 done <<< "$PINS"
 
-echo "### Generated code of node packages (node and bun runtimes), against the base of the pull request"
+echo "### Generated code of Bun node packages, against the base of the pull request"
 echo
-echo "$n node packages of fnetai built as files with both CLIs."
+echo "$n Bun node packages of fnetai built as files with both CLIs."
 echo
 echo "| Package | Runtime (\`fnode.yml\`) | Rule | Exit (base/pr) | Diffs |"
 echo "| --- | --- | --- | --- | --- |"
@@ -105,13 +92,10 @@ if [ -s "$WORK/files" ]; then
 else
   echo; echo "No generated file differs."
 fi
-if [ -s "$WORK/node_files" ]; then
-  echo; echo "Deprecated \`node\`-runtime packages MUST stay byte-identical (strict zero-diff failed)."
-fi
 [ -z "$exits" ] || { echo; echo "A build ended otherwise in the two (base/pr):$exits"; }
 
 if [ "$STRICT" = "1" ]; then
   [ -z "$exits" ] && [ ! -s "$WORK/files" ]
 else
-  [ -z "$exits" ] && [ ! -s "$WORK/node_files" ]
+  [ -z "$exits" ]
 fi

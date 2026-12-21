@@ -3,7 +3,7 @@ async function main() {
   try {
     {# A CommonJS project gets the ES module library too, unless the project file turns it off:
        its package.json names that one as main and the CommonJS one as require (fnetai/cli#106). #}
-    {% if atom.doc.features.project.format === 'esm' or atom.doc.features.project.format === undefined or atom.doc.features.rollup_output.esm.enabled === true %}
+    {% if atom.doc.features.project.format === 'esm' or atom.doc.features.project.format === undefined or atom.doc.features.esm_enabled === true %}
       // Build default ESM
       await buildOutput('default', {
         format: "esm",

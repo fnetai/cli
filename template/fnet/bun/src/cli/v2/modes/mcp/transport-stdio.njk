@@ -4,7 +4,6 @@
    Standard input/output transport for MCP protocol
    ============================================================================ #}
 
-{% if atom.doc.features.runtime.type === 'bun' %}
 // Use stdio transport. Its standard output carries only MCP messages: what the program
 // would print there (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
 const protocolStdout = divertStdoutToStderr();
@@ -12,13 +11,4 @@ const mcpServer = createMcpServer();
 const transport = new StdioServerTransport(process.stdin, protocolStdout);
 await mcpServer.connect(transport);
 return;
-{% else %}
-// Use stdio transport. Its standard output carries only MCP messages: what the program
-// would print there (print_steps, a console.log of a step) goes to standard error instead.
-for (const method of ['log', 'info', 'debug']) console[method] = (...values) => console.error(...values);
-const mcpServer = createMcpServer();
-const transport = new StdioServerTransport();
-await mcpServer.connect(transport);
-return;
-{% endif %}
 

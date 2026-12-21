@@ -276,13 +276,12 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           return;
         }
 
-        // Bun (and JS) projects: compile in-process with this CLI's own fbin so the sidecar
+        // Bun projects: compile in-process with this CLI's own fbin so the sidecar
         // always gets protocols: ["call/1"] and runtime: "bun" regardless of what fbin is on PATH (#317 L6).
         const { resolveProjectBinName, resolveCliEntry } = await import('./fbin/install-project.js');
         const { compileBinary } = await import('./fbin/compile.js');
         const { checkName } = await import('./fbin/install.js');
-        const { binaryName, runtimeType } = resolveProjectBinName(context);
-        const isBun = runtimeType === 'bun';
+        const { binaryName } = resolveProjectBinName(context);
         const entry = resolveCliEntry(context, { dev });
         if (!fs.existsSync(entry)) {
           throw new Error(`CLI entry point not found: ${entry}`);
@@ -294,7 +293,8 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           outfile: path.join(projectDir, '.bin', binaryName),
           cwd: projectDir,
           inherit: true,
-          ...(isBun ? { protocols: ['call/1'], runtime: 'bun' } : {}),
+          protocols: ['call/1'],
+          runtime: 'bun',
           // features.cli.trim: true, or { locales: [...] } (#478): Bun's --trim.
           trim: context.project?.projectFileParsed?.features?.cli?.trim,
         });

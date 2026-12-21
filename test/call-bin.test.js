@@ -198,7 +198,7 @@ describe('Phase 7.2: call: bin:<name> build-time validation & BPMN (#317)', () =
     }, 30000);
   }
 
-  test('build refuses call: bin: on deprecated node runtime', () => {
+  test('build refuses removed node runtime with migrate hint', () => {
     const dir = makeFlowProject(
       'refuse-node-runtime',
       'main:\n  steps:\n    - s:\n        call: bin:fx-rate\n',
@@ -207,7 +207,8 @@ describe('Phase 7.2: call: bin:<name> build-time validation & BPMN (#317)', () =
     );
     const res = buildFlow(dir, buildHome);
     expect(res.code).toBe(1);
-    expect(res.said).toContain('call: bin: is built for the bun runtime');
+    expect(res.said).toContain("Unsupported runtime type 'node'. Supported: bun, rust.");
+    expect(res.said).toContain("Run 'fnet migrate' to move the project to bun.");
   }, 30000);
 
   test('zero-diff guard: flows without call: bin: omit call-bin.js and flownet:call attribute', () => {

@@ -183,9 +183,9 @@ export function assignJsTriggerEntries({ root, features }) {
 }
 
 /**
- * Enable A2A agent mode on the JS/Bun CLI (Bun.serve required; warns on deprecated Node runtime).
+ * Enable A2A agent mode on the Bun CLI.
  */
-export function initA2aRuntime({ features, runtime }) {
+export function initA2aRuntime({ features }) {
   const skills = features.a2a_skills || [];
   const desk = features.a2a_agent;
   if (skills.length === 0 && !desk) return;
@@ -200,12 +200,6 @@ export function initA2aRuntime({ features, runtime }) {
   if (a2a === false || a2a?.enabled === false) return;
   if (cli === false || cli?.enabled === false) {
     warn(`${who}, and the project has no command line program (features: cli is off), which is the agent; nothing serves ${named.length > 1 ? 'them' : 'it'}.`);
-    return;
-  }
-  if (runtime !== 'bun') {
-    warn(`${who}, which needs the bun runtime; this project runs on ${runtime || 'node'}, so no agent is built.`);
-    // Not even when the project file switches it on: the agent is served by Bun.serve.
-    if (a2a !== null && typeof a2a === 'object') a2a.enabled = false;
     return;
   }
   features.cli = cli !== null && typeof cli === 'object' ? cli : { enabled: true };
@@ -243,11 +237,11 @@ export function initHost({ root, features, apiContext }) {
 }
 
 /**
- * Warn when MCP resources, prompts, or subscriptions are declared on an MCP SDK v1 (Node) build.
+ * Warn when MCP resources, prompts, or subscriptions are declared on an MCP SDK v1 build.
  */
 export function checkResourceRuntime({ features, runtime }) {
   if (features.cli?.mcp?.enabled !== true || features.cli.mcp.sdk === 2) return;
-  const why = runtime === 'bun' ? 'cli.mcp.sdk: 1' : 'the node runtime';
+  const why = 'cli.mcp.sdk: 1';
   const resources = features.mcp_resources || [];
   if (resources.length) {
     warn(`${resources.map((one) => `'${one.flow}'`).join(', ')} ${resources.length > 1 ? 'are resources' : 'is a resource'} of the MCP server, which is built with the SDK v1 (${why}); it lists no resources. The bun runtime builds it with the SDK v2.`);

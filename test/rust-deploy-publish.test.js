@@ -122,14 +122,14 @@ describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#25
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust-warp' } }, { runtime: 'rust' }))
       .toThrow(/type: crates.*type: binary/i);
 
-    for (const rt of ['bun', 'node', undefined]) {
+    for (const rt of ['bun', undefined]) {
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'crates' } }, { runtime: rt }))
         .toThrow(/can only publish a Rust node/i);
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'binary' } }, { runtime: rt }))
         .toThrow(/supports Rust nodes/i);
     }
 
-    for (const rt of ['bun', 'node', undefined]) {
+    for (const rt of ['bun', undefined]) {
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust-warp' } }, { runtime: rt })).not.toThrow();
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust' } }, { runtime: rt })).not.toThrow();
     }

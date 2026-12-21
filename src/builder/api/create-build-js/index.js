@@ -10,8 +10,7 @@ export default async function createBuildJs({ atom, setProgress, context, packag
     packageDependencies
   }
 
-  // A template of this runtime only (template/<kind>/<runtime>).
-  const templateDir = context.runtimeTemplateDir;
+  const templateDir = context.templateDir;
   const env = createPartialEnv(templateDir);
   const templateRender = await renderPartialFile(
     path.resolve(templateDir, `build.js.njk`),

@@ -135,7 +135,7 @@ revision opens a `subscriptions/listen` stream. Each is told only of the resourc
 subscribed to, over stdio and over HTTP. The server declares that it takes subscriptions
 (`resources.subscribe`) only when a tool says `changes:` or a resource says `updates:`.
 
-Supported on the Bun runtime (SDK v2) and the Rust runtime (`rmcp`); legacy `cli.mcp.sdk: 1` and the Node runtime take no
+Supported on the Bun runtime (SDK v2) and the Rust runtime (`rmcp`); legacy `cli.mcp.sdk: 1` takes no
 subscriptions (the build warns).
 
 ## Try it

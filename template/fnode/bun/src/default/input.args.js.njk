@@ -40,10 +40,9 @@
 
     let schema = inputSchema;
     let initial;
-    {% if isBun %}
+
     const rawArgv = process.argv.slice(2);
     let fnetArgv = rawArgv;
-    {% endif %}
 
     {% if atom.doc.features.cli.fargs and atom.doc.features.cli.fargs?.enabled !== false %}    
     const fargs = get_fargs(process.argv.slice(2));
@@ -58,7 +57,6 @@
     }
     {% endif %}
 
-    {% if isBun %}
     {
       const isReservedCliFlag = (flag) =>
         flag === '--stdout-format' || flag === '--stdout_format' ||
@@ -162,7 +160,6 @@
       }
       {% endif %}
     }
-    {% endif %}
 
     // The name and version the build gives the package (as package.json.njk writes them). A
     // program compiled into one executable has no package.json beside its file, and says these
@@ -183,11 +180,7 @@
       else return await JSON.parse(fs.readFileSync(firstPackageJson, "utf8"));
     };
 
-    {% if isBun %}
     return await fnetArgs({schema,argv:fnetArgv,initial,validate,packageCallback});
-    {% else %}
-    return await fnetArgs({schema,initial,validate,packageCallback});
-    {% endif %}
   };
 
   export { argsParser };

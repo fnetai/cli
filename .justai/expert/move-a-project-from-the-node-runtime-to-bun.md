@@ -8,39 +8,35 @@ tags:
   - commonjs
 
 summary: |
-  The node runtime is deprecated and goes away in Flownet 2.0. `fnode migrate` (a node) and
-  `fnet migrate` (a flow) move a project to bun: they build it as it is and as it would be,
-  compare what the package publishes, keep a CommonJS library (cjs: true) when the package gave
-  one, and write runtime.type: bun into the project file when you agree.
+  The legacy Node.js/Rollup runtime has been removed; Flownet supports Bun and Rust only.
+  `fnode migrate` (for a node project) and `fnet migrate` (for a flow project) rewrite an
+  older project's `runtime.type: node` (or omitted runtime) to `runtime.type: bun`, verify
+  that it builds cleanly on Bun, and update the project file in place.
 
 queries:
   # Questions
   - "How do I move a Flownet project from the node runtime to bun?"
-  - "Why does my build say the node runtime is deprecated?"
+  - "Why does my build say Unsupported runtime type 'node'?"
   - "What does fnode migrate do?"
-  - "Will my package change when it moves to bun?"
   - "Does a package others require() keep working on bun?"
 
   # Noun/keyword phrases
   - "fnode migrate"
   - "fnet migrate"
-  - "node runtime deprecated"
-  - "FNET_NODE_RUNTIME_QUIET"
+  - "Unsupported runtime type 'node'"
 
   # Imperative/task forms
   - "Migrate a node project to bun"
-  - "Check what changes before moving to bun"
+  - "Update fnode.yml from node runtime to bun"
 ---
 
 # Move a project from the node runtime to bun
 
-The node runtime (Rollup and Babel, the MCP SDK v1) is deprecated and goes away in Flownet 2.0
-(fnetai/cli#196). Bun builds faster, gives the MCP SDK v2, the program as one binary, and
-every feature added since. A build on the node runtime says so once on standard error. What
-it builds does not change. `FNET_NODE_RUNTIME_QUIET=1` keeps the warning silent.
+Flownet supports **Bun** and **Rust** only — the legacy Node.js/Rollup runtime has been removed.
 
-A project builds with the node runtime when its project file says `runtime.type: node`, or says
-no runtime at all (the default, kept so that no project changes by itself).
+- Projects without a `runtime.type` line now default to `bun`.
+- Projects with `runtime.type: node` fail at build time (`Unsupported runtime type 'node'. Supported: bun, rust.`) with a hint to run `fnode migrate` or `fnet migrate`.
+- Disabling-only values for removed Node/Rollup-only keys under `features:` (such as `iife: false`, `terser: false`, or `rollup: { iife: false }`) are accepted silently; values that ask for a removed feature emit a warning (`Ignored Node/Rollup-only feature(s): ...`) and the Bun build continues.
 
 ## Move it
 
@@ -48,55 +44,26 @@ In the project's folder:
 
 ```bash
 fnode migrate --dry-run    # a node; fnet migrate for a flow project
-fnode migrate              # writes the project file when you agree
+fnode migrate              # verifies the Bun build, updates the project file, keeps CJS by default
+fnode migrate --no-cjs     # omit s::cjs: true if callers do not use require()
 ```
 
-`migrate` does not touch your folder until the end. It works on two copies of it:
-1. it builds the project as it is, on the node runtime;
-2. it builds the project as it would be, on bun;
-3. it compares what the package publishes:
-   - `package.json` `main`, `module`, `types`, `exports`, `bin`, `files`, `type`;
-   - the files under `dist/` (source maps and the layout of the types left out);
-   - the names `import()` and `require()` give, read by Node when it is on the PATH.
-
-It prints the lines the project file would get and what would change. With no change it
-writes the project file. With a change it asks first; `--yes` writes without asking. A run
-without a terminal does not write unless it says `--yes`.
-
-```
-Building the project as it is (node runtime)...
-Building it on bun with a CommonJS library (cjs: true)...
-
-fnode.yml would say: s::runtime.type: bun, s::cjs: true
-What the package publishes stays the same.
-```
+`migrate` copies the project to a temporary directory, rewrites `runtime.type` to `bun` (and adds `s::cjs: true` unless the project already says `cjs: false` or you pass `--no-cjs`), and runs a Bun build first. Your project file is updated only if the Bun build succeeds (and left untouched on `--dry-run`). `--yes` is still accepted for existing scripts.
 
 ## CommonJS: who require()s the package
 
-The node runtime always built a CommonJS library beside the ES module one
-(`dist/default/cjs/index.cjs`, the `require` entry of `package.json`). Bun builds one only when
-the project says `cjs: true` (`build-a-project-as-commonjs.md`). So `migrate` adds `cjs: true`
-when the package gave a CommonJS library, and the package keeps its `require` entry.
-
-A package that no program takes with `require()` can leave it out: `--no-cjs`. Then the
-comparison shows what goes (the `require` entry, `dist/default/cjs/index.cjs`). Publish it as a
-new minor version, since `require('pkg')` stops working. `--cjs` asks for it whatever the
-package gave.
+Bun builds an ES module library by default. To keep the CommonJS surface that the removed Node runtime used to emit, `migrate` adds `s::cjs: true` by default unless the project already says `cjs: false` or you pass `--no-cjs` (`build-a-project-as-commonjs.md`).
 
 ## What it edits
 
-Only the lines it needs, so the file's comments and order stay:
+Only the lines it needs, so the file's comments and order stay intact:
 
 - `s::runtime.type: node` (or `runtime: type: node`) becomes `bun` in place;
 - with no runtime said, `s::runtime.type: bun` goes first under `features:`;
-- `s::cjs: true` goes after it, or a `cjs:` directly under `features:` becomes `true`.
+- `s::cjs: true` is added by default (unless `cjs: false` is already set or `--no-cjs` is passed); with `--cjs`, an existing `cjs: false` becomes `true`; with `--no-cjs`, an existing `cjs: true` becomes `false`.
 
-A tagged runtime (`t::rs::s::runtime.type: rust`) and a commented line are left as they are.
-A project on another runtime (rust) is refused; one already on bun is told so.
+A tagged runtime (`t::rs::s::runtime.type: rust`) and commented lines are left alone. A Rust project is refused; a project already declaring `runtime.type: bun` reports that it is already on Bun.
 
 ## After it
 
-Build it (`fnode build` / `fnet build`), run its tests, and publish it as a new version: a
-patch when nothing changed in what it publishes, a minor when something did.
-
-Since 1.48.0.
+Run `fnode build` / `fnet build`, verify your tests, and publish a new version.

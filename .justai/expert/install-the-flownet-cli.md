@@ -81,7 +81,7 @@ The Flownet CLI does **not** require Node.js (fnetai/cli#229):
 - **`bun install -g @fnet/cli`** works on a Bun-only machine without Node.js (`bin/*` targets Bun directly).
 - **`npm install -g @fnet/cli`** on macOS and Linux runs `postinstall` to install the prebuilt native binaries into `bin/`, so standard online installs keep working even without Bun installed. On Windows, `npm` invokes `bin/*` through `cmd-shim` using its `#!/usr/bin/env bun` shebang, so `npm install -g @fnet/cli` requires Bun (Windows users without Bun can use the standalone release `.zip` binaries). Offline installs, `--ignore-scripts`, or architectures without a prebuilt binary also fall back to the JS entrypoint, which requires Bun.
 
-Node.js is only needed if you still build a deprecated `runtime: node` project (`move-a-project-from-the-node-runtime-to-bun.md`).
+Flownet projects support Bun and Rust only (`which-runtimes-does-flownet-support.md`); older `runtime.type: node` projects can be moved with `fnode migrate` / `fnet migrate` (`move-a-project-from-the-node-runtime-to-bun.md`).
 
 ## Related
 

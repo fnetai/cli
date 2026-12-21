@@ -2,7 +2,7 @@
  * Creates the builder of a project from its kind and runtime.
  *
  * kind     'fnode' (a node project, fnode.yml) or 'fnet' (a flow project, fnet.yml)
- * runtime  project.runtime.type: bun, rust, node (deprecated, #196)
+ * runtime  project.runtime.type: bun, rust
  *
  * Each runtime has its folder, src/builder/runtimes/<runtime>/, with node-builder.js (fnode)
  * and flow-builder.js (fnet) where it builds that kind, and api/ for steps only it has. What
@@ -13,12 +13,10 @@
 const builders = {
   fnode: {
     bun: () => import('./runtimes/bun/node-builder.js'),
-    node: () => import('./runtimes/node/node-builder.js'),
     rust: () => import('./runtimes/rust/node-builder.js'),
   },
   fnet: {
     bun: () => import('./runtimes/bun/flow-builder.js'),
-    node: () => import('./runtimes/node/flow-builder.js'),
     rust: () => import('./runtimes/rust/flow-builder.js'),
   },
 };
@@ -32,14 +30,13 @@ class RuntimeFactory {
    * @returns {Promise<Object>} The builder
    */
   static async createBuilder(context, { kind = 'fnode' } = {}) {
-    // If no project is provided, default to node runtime
     if (!context.project) {
-      console.warn('No project provided, defaulting to node runtime');
-      const BuilderClass = await this.loadBuilderClass('node', kind);
+      console.warn('No project provided, defaulting to bun runtime');
+      const BuilderClass = await this.loadBuilderClass('bun', kind);
       return new BuilderClass(context);
     }
 
-    const runtimeType = context.project?.runtime?.type || 'node';
+    const runtimeType = context.project?.runtime?.type || 'bun';
 
     try {
       const BuilderClass = await this.loadBuilderClass(runtimeType, kind);
@@ -51,7 +48,7 @@ class RuntimeFactory {
 
   /**
    * Validate that `runtimeType` is supported for `kind`, throwing a marked error if not.
-   * @param {string} runtimeType - Runtime type (bun, rust, node)
+   * @param {string} runtimeType - Runtime type (bun, rust)
    * @param {'fnode'|'fnet'} [kind='fnode'] - The kind of project
    * @returns {string} Normalized runtime type
    */
@@ -60,7 +57,9 @@ class RuntimeFactory {
     if (!ofKind) throw new Error(`Unknown kind of project: ${kind}`);
     const runtime = String(runtimeType).toLowerCase();
     if (!Object.hasOwn(ofKind, runtime)) {
-      const err = new Error(`Unsupported runtime type: ${runtimeType}. Supported: bun, rust, node (deprecated)`);
+      const cli = kind === 'fnet' ? 'fnet' : 'fnode';
+      const hint = runtime === 'node' ? `\nRun '${cli} migrate' to move the project to bun.` : '';
+      const err = new Error(`Unsupported runtime type '${runtimeType}'. Supported: bun, rust.${hint}`);
       err.isRuntimeError = true;
       throw err;
     }
@@ -69,7 +68,7 @@ class RuntimeFactory {
 
   /**
    * Load the builder class for a runtime and a kind of project.
-   * @param {string} runtimeType - Runtime type (bun, rust, node)
+   * @param {string} runtimeType - Runtime type (bun, rust)
    * @param {'fnode'|'fnet'} [kind='fnode'] - The kind of project
    * @returns {Promise<Function>} Builder class
    */

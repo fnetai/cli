@@ -295,7 +295,7 @@ jobs:
       - run: bash pr/.github/scripts/compare-generated.sh base pr >> "$GITHUB_STEP_SUMMARY"
 
   generated-node:
-    # Node projects (fnode) of both runtimes: real node packages of fnetai, pinned to a commit,
+    # Node projects (fnode) on the Bun runtime: real node packages of fnetai, pinned to a commit,
     # are built with both CLIs and compared (.github/scripts/compare-generated-packages.sh).
     # Rust byte-identity proofs run in the fast tier above.
     name: node packages against main
@@ -356,7 +356,7 @@ jobs:
   runtime-matrix:
     # Verifies the permanent RUNTIME x FEATURE MATRIX (matrix/runtime-features.yml, #253):
     # - Fails if `.justai/expert/reference/runtime-feature-matrix.md` drifts from the data file.
-    # - Runs every probe across Bun, Rust, and Node (deprecated, file-level)
+    # - Runs every probe across Bun and Rust
     #   and fails if a `yes`/`partial` probe fails OR if a `no` probe unexpectedly passes.
     name: runtime x feature matrix
     needs: plan

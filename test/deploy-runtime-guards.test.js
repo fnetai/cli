@@ -37,43 +37,64 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'pypi' } }))
       .toThrow(/Unsupported deploy target type 'pypi'.*Supported: atom, npm, crates, binary, docker, gcs, gitlab, rust-warp/);
 
-    // Disabled targets are skipped; bun/node/unspecified runtimes still pass.
+    // Disabled targets are skipped; bun/unspecified runtimes still pass.
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'npm' } }, { runtime: 'rust' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'pypi' } })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'npm' } }, { runtime: 'bun' })).not.toThrow();
-    expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'npm' } }, { runtime: 'node' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'npm' } })).not.toThrow();
   });
 
-  test('RuntimeFactory and real fnode/fnet CLI paths refuse unsupported runtimes (including python) with supported list', async () => {
+  test('RuntimeFactory and real fnode/fnet CLI paths refuse unsupported runtimes (including node and python) and default omitted runtime to bun', async () => {
     await expect(RuntimeFactory.loadBuilderClass('python', 'fnode'))
-      .rejects.toThrow('Unsupported runtime type: python. Supported: bun, rust, node (deprecated)');
+      .rejects.toThrow("Unsupported runtime type 'python'. Supported: bun, rust.");
     await expect(RuntimeFactory.loadBuilderClass('python', 'fnet'))
-      .rejects.toThrow('Unsupported runtime type: python. Supported: bun, rust, node (deprecated)');
+      .rejects.toThrow("Unsupported runtime type 'python'. Supported: bun, rust.");
     await expect(RuntimeFactory.loadBuilderClass('unknown-rt', 'fnode'))
-      .rejects.toThrow('Unsupported runtime type: unknown-rt. Supported: bun, rust, node (deprecated)');
+      .rejects.toThrow("Unsupported runtime type 'unknown-rt'. Supported: bun, rust.");
+    await expect(RuntimeFactory.loadBuilderClass('node', 'fnode'))
+      .rejects.toThrow("Unsupported runtime type 'node'. Supported: bun, rust.\nRun 'fnode migrate' to move the project to bun.");
+    await expect(RuntimeFactory.loadBuilderClass('node', 'fnet'))
+      .rejects.toThrow("Unsupported runtime type 'node'. Supported: bun, rust.\nRun 'fnet migrate' to move the project to bun.");
 
-    const res = spawnSync('bun', [FNODE_CLI, 'create', '--name', 'bad-rt', '--runtime', 'python', '--no-build', '--no-git'], {
-      encoding: 'utf8',
-    });
-    expect(res.status).not.toBe(0);
-    expect(`${res.stderr}\n${res.stdout}`).toMatch(/Choices:|Invalid values/i);
+    for (const badRt of ['python', 'node']) {
+      const res = spawnSync('bun', [FNODE_CLI, 'create', '--name', `bad-${badRt}`, '--runtime', badRt, '--no-build', '--no-git'], {
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      expect(res.status).not.toBe(0);
+      expect(`${res.stderr}\n${res.stdout}`).toMatch(/Choices:|Invalid values/i);
+    }
 
-    const nodeDir = makeTempDir('fnode-unsupported-rt-', {
+    const pyNodeDir = makeTempDir('fnode-unsupported-rt-', {
       'fnode.yml': 'name: legacy-py\nfeatures:\n  runtime:\n    type: python\n',
       'src/index.py': 'def default():\n    return {"ok": True}\n',
     });
     for (const subcmd of [['build'], ['deploy'], ['cli'], ['install']]) {
       const r = spawnSync(process.execPath, [FNODE_CLI, ...subcmd], {
-        cwd: nodeDir,
+        cwd: pyNodeDir,
         encoding: 'utf8',
+        timeout: 30_000,
       });
       const out = `${r.stderr}\n${r.stdout}`;
       expect(r.status).not.toBe(0);
-      expect(out).toContain('Unsupported runtime type: python. Supported: bun, rust, node (deprecated)');
+      expect(out).toContain("Unsupported runtime type 'python'. Supported: bun, rust.");
       expect(out).not.toContain('Template path not found');
       expect(out).not.toContain('defaulting to node runtime');
     }
+
+    const legacyNodeDir = makeTempDir('fnode-removed-node-rt-', {
+      'fnode.yml': 'name: legacy-node\nfeatures:\n  runtime:\n    type: node\n',
+      'src/index.js': 'export default async () => ({ ok: true });\n',
+    });
+    const rNodeFnode = spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], {
+      cwd: legacyNodeDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(rNodeFnode.status).not.toBe(0);
+    expect(`${rNodeFnode.stderr}\n${rNodeFnode.stdout}`).toContain(
+      "Unsupported runtime type 'node'. Supported: bun, rust.\nRun 'fnode migrate' to move the project to bun."
+    );
 
     const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
     const flowDir = makeTempDir('fnet-unsupported-rt-', {
@@ -83,12 +104,82 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
     const flowRes = spawnSync(process.execPath, [FNET_CLI, 'build'], {
       cwd: flowDir,
       encoding: 'utf8',
+      timeout: 30_000,
     });
     expect(flowRes.status).not.toBe(0);
     expect(`${flowRes.stderr}\n${flowRes.stdout}`).toContain(
-      'Unsupported runtime type: python. Supported: bun, rust, node (deprecated)'
+      "Unsupported runtime type 'python'. Supported: bun, rust."
     );
-  }, 60_000);
+
+    const legacyFlowDir = makeTempDir('fnet-removed-node-rt-', {
+      'fnet.yml': 'name: legacy-node-flow\nfeatures:\n  runtime:\n    type: node\n',
+      'src/index.yml': 'main:\n  steps:\n    - done:\n        return: ok\n',
+    });
+    const rNodeFnet = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
+      cwd: legacyFlowDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(rNodeFnet.status).not.toBe(0);
+    expect(`${rNodeFnet.stderr}\n${rNodeFnet.stdout}`).toContain(
+      "Unsupported runtime type 'node'. Supported: bun, rust.\nRun 'fnet migrate' to move the project to bun."
+    );
+
+    // Omitting runtime.type defaults to bun for both fnode and fnet (no rollup.config.mjs)
+    const defaultNodeDir = makeTempDir('fnode-default-bun-', {
+      'fnode.yml': 'name: default-bun-node\nfeatures:\n  app: false\n',
+      'src/index.js': 'export default async () => ({ ok: true });\n',
+    });
+    const rDefNode = spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], {
+      cwd: defaultNodeDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(rDefNode.status, rDefNode.stderr).toBe(0);
+    expect(fs.existsSync(path.join(defaultNodeDir, '.workspace', 'build.js'))).toBe(true);
+    expect(fs.existsSync(path.join(defaultNodeDir, '.workspace', 'rollup.config.mjs'))).toBe(false);
+
+    const defaultFlowDir = makeTempDir('fnet-default-bun-', {
+      'fnet.yml': 'name: default-bun-flow\nfeatures:\n  app: false\n',
+      'src/index.yml': 'main:\n  steps:\n    - done:\n        return: ok\n',
+    });
+    const rDefFlow = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
+      cwd: defaultFlowDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(rDefFlow.status, rDefFlow.stderr).toBe(0);
+    expect(fs.existsSync(path.join(defaultFlowDir, '.workspace', 'build.js'))).toBe(true);
+    expect(fs.existsSync(path.join(defaultFlowDir, '.workspace', 'rollup.config.mjs'))).toBe(false);
+
+    // Disabling-only values for removed Node/Rollup-only features are accepted silently (#470, M1)
+    const disabledFeatDir = makeTempDir('fnode-rollup-feat-disabled-', {
+      'fnode.yml': 'name: rollup-feat-off\nfeatures:\n  iife: false\n  terser: false\n  rollup:\n    iife: false\n  app: false\n',
+      'src/index.js': 'export default async () => ({ ok: true });\n',
+    });
+    const rDisabledFeat = spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], {
+      cwd: disabledFeatDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(rDisabledFeat.status, rDisabledFeat.stderr + rDisabledFeat.stdout).toBe(0);
+    expect(`${rDisabledFeat.stderr}\n${rDisabledFeat.stdout}`).not.toContain('Ignored Node/Rollup-only feature(s)');
+
+    // Enabling values for removed Node/Rollup-only features emit one warning and continue building on Bun (#470, M1)
+    const rollupFeatDir = makeTempDir('fnode-rollup-feat-warn-', {
+      'fnode.yml': 'name: rollup-feat\nfeatures:\n  terser: true\n  workbox: true\n  app: false\n',
+      'src/index.js': 'export default async () => ({ ok: true });\n',
+    });
+    const rRollupFeat = spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], {
+      cwd: rollupFeatDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(rRollupFeat.status, rRollupFeat.stderr + rRollupFeat.stdout).toBe(0);
+    expect(`${rRollupFeat.stderr}\n${rRollupFeat.stdout}`).toContain(
+      'Ignored Node/Rollup-only feature(s): terser, workbox — removed with the Node.js runtime (fnetai/cli#470).'
+    );
+  }, 120_000);
 
   test('fnet flow project with npm target passes assertTargetsCanRun and deployToNpm dryRun', async () => {
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'npm' } })).not.toThrow();

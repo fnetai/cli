@@ -6,7 +6,6 @@ import nunjucks from "nunjucks";
 import { randomUUID } from 'node:crypto';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
-import initDependencies from "../../api/init-dependencies/index.js";
 import initDependenciesBun from "../../api/init-dependencies/bun.js";
 import createApp from "../../api/create-app/index.js";
 import createPackageJson from "../../api/create-package-json/index.js";
@@ -15,7 +14,6 @@ import createPlay from "../../api/create-play/index.js";
 import { createSecrets, checkSecretReads, checkPlaySecrets } from "../../common/secrets.js";
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
-import createRollup from "../../api/create-rollup/index.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
 import createGitIgnore from "../../common/create-git-ignore.js";
@@ -181,10 +179,7 @@ class Builder {
     checkToolSchemas({ features });
     checkResourceRuntime({ features, runtime: project.runtime.type });
 
-    if (project.runtime.type === 'bun')
-      await initDependenciesBun(this.#apiContext);
-    else
-      await initDependencies(this.#apiContext);
+    await initDependenciesBun(this.#apiContext);
 
     await this.initAtomLibsAndDeps({ libs: root.context.libs, packageDependencies: this.#packageDependencies });
 
@@ -415,10 +410,6 @@ class Builder {
       return atom;
     }
     else if (parsedUrl.protocol === 'bin:') {
-      const runtimeType = this.#atom?.doc?.features?.runtime?.type;
-      if (runtimeType !== 'bun') {
-        throw new Error(`call: bin: is built for the bun runtime (features: runtime: type: bun), and this project is built for ${runtimeType || 'node'}. The node runtime is deprecated (fnetai/cli#196): move the project to bun (fnet migrate).`);
-      }
       if (!libRef?.definition || Reflect.has(libRef.definition, 'form')) {
         throw new Error(`${url} names an installed binary and cannot be used as a form. Write call: bin:<name>.`);
       }
@@ -922,10 +913,7 @@ class Builder {
         await createApp(this.#apiContext);
         await createPlay(this.#apiContext);
 
-        if (project.runtime.type === 'bun')
-          await createBuildJs(this.#apiContext);
-        else
-          await createRollup(this.#apiContext);
+        await createBuildJs(this.#apiContext);
 
         // The first to read the code the build wrote: a file that is not JavaScript fails here,
         // with what the parser says and no word of which file. Say the step it was written for.

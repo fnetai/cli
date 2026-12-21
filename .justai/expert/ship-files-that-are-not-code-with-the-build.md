@@ -102,13 +102,10 @@ in it. A pattern does not match names that start with a dot unless the target sa
 `dot: true`, and an item of `src` that starts with `!` takes what it matches out again
 (`src: ['../static/*', '!../static/draft.md']`).
 
-With the node runtime the build adds `rollup-plugin-copy` and gives it these options. With
-the bun runtime the build copies the targets itself, after the outputs are built.
+The Bun build copies the targets itself after the outputs are built.
 
-A project with an app page has one target of the build's own: `index.html` into the app
-folder; and, since 1.42.0 under the node runtime, a second when `features.app.icon` names a
-file of the project: that file, into the same folder
-(`give-the-page-of-a-project-an-icon.md`). The targets of the project are added after them.
+A project with an app page copies `index.html` (and any `features.app.icon` file,
+`give-the-page-of-a-project-an-icon.md`) into the app folder before running the targets of the project.
 
 ## Find the files from the code
 
@@ -133,10 +130,8 @@ same `dist/`.
   `transform` in a target, and the options beside `targets` (`flatten`, `hook`, `verbose`
   and the others of `rollup-plugin-copy`), are not applied there, and the build says so
   for each one it meets: `Warning: copy: the option "flatten" is not applied by the bun runtime`.
-- **A `src` that names nothing.** The bun build says `Warning: copy: nothing is at <src>`;
-  the node build copies nothing and says nothing.
-- **A target that is not whole** (a text, or without `src` or `dest`). The node build stops
-  with the plugin's error; the bun build leaves it out and says
+- **A `src` that names nothing.** The build says `Warning: copy: nothing is at <src>`.
+- **A target that is not whole** (a text, or without `src` or `dest`). The build leaves it out and says
   `Warning: copy: a target needs src and dest and is not copied`.
 - **`targets` written as one map**, without the dash of a list, is not read; both builds
   say `Warning: copy: targets is not a list and is not read`.
