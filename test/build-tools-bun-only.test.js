@@ -44,6 +44,29 @@ test('the build formats with bun fmt: src/** and the top-level files prettier fo
   expect(fs.readFileSync(path.join(ws, 'fnode.yml'), 'utf8')).toBe('name:   x\n');
 });
 
+// A real project is a git repository whose .gitignore names .workspace/. bun fmt skips what git
+// ignores unless told otherwise, and formatted nothing there.
+test('the build formats a workspace that git ignores, and still refuses a broken file in it', async () => {
+  const project = path.join(ROOT, 'repo');
+  const ws = path.join(project, '.workspace');
+  const file = path.join(ws, 'src', 'default', 'index.js');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const init = Bun.spawnSync(['git', 'init', '-q', project], { stdout: 'pipe', stderr: 'pipe' });
+  expect(init.exitCode).toBe(0);
+  fs.writeFileSync(path.join(project, '.gitignore'), '.workspace\n');
+  fs.writeFileSync(path.join(ws, '.gitignore'), 'node_modules\n.bin\n');
+  fs.writeFileSync(path.join(ws, 'build.js'), 'const  a={b:1}\n');
+  fs.writeFileSync(file, 'const  a={b:1}\n');
+  const format = () => formatFiles({ setProgress: async () => {}, context: { projectDir: ws } });
+
+  await format();
+  expect(fs.readFileSync(file, 'utf8')).toBe('const a = { b: 1 };\n');
+  expect(fs.readFileSync(path.join(ws, 'build.js'), 'utf8')).toBe('const a = { b: 1 };\n');
+
+  fs.writeFileSync(file, 'const = {\n');
+  await expect(format()).rejects.toThrow('The files the build wrote could not be formatted');
+}, 60_000);
+
 test('fnode and fnet no longer have the commands npm, node and npx', () => {
   for (const cli of ['fnode', 'fnet']) {
     const child = Bun.spawnSync(['bun', path.join(REPO, 'src', `${cli}-cli`, 'index.js'), '--help'], { stdout: 'pipe', stderr: 'pipe' });
