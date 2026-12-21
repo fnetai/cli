@@ -20,9 +20,11 @@ export default async function formatFiles({ setProgress, context }) {
   // Bun's own formatter (bun fmt, since Bun 1.5), with the files prettier 3.8.4 formatted before
   // (src/** and the top-level js, cjs, mjs, json, yaml and html), and its output: nothing is
   // fetched, and no npx. --no-script: a fmt script of the generated package.json is not run in
-  // its place. The formatting now follows the Bun the build runs with, not a pinned prettier.
+  // its place. --log-level=warn: no "Formatted N files" line on every build (prettier wrote none
+  // to stderr), warnings and errors still shown. The formatting now follows the Bun the build
+  // runs with, not a pinned prettier.
   const bun = needBun('to format the files it wrote');
-  const result = await fnetShellJs(`"${bun}" fmt --no-script "${srcDir}" "*.{js,cjs,mjs,json,yaml,html}"`, { cwd: projectDir }).catch(failed => failed);
+  const result = await fnetShellJs(`"${bun}" fmt --no-script --log-level=warn "${srcDir}" "*.{js,cjs,mjs,json,yaml,html}"`, { cwd: projectDir }).catch(failed => failed);
   if (result?.code === 0) return;
 
   const said = String(result?.stderr || result?.message || result?.stdout || '').trim();

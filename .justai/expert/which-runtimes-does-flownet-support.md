@@ -10,7 +10,9 @@ summary: |
   (the default) and `rust`. The runtime is chosen when the project is created and is written
   in the project file (`s::runtime.type`). The legacy Node.js/Rollup runtime has been removed;
   projects without a `runtime.type` line build on `bun`, and `runtime.type: node` is refused
-  with a hint to run `fnode migrate` or `fnet migrate`.
+  with a hint to run `fnode migrate` or `fnet migrate`. Why only these two: with Bun and Rust
+  as the only targets, Flownet uses each to the full, and the confusion between Bun and Node
+  is gone.
 
 queries:
   # Questions
@@ -20,6 +22,9 @@ queries:
   - "How do I choose the runtime of a Flownet project?"
   - "Where is the runtime of a project set?"
   - "Is the node runtime still supported?"
+  - "Why does Flownet support only Bun and Rust?"
+  - "Why was the Node.js runtime removed?"
+  - "Does Flownet use npm, npx or node anywhere?"
 
   # Noun/keyword phrases
   - "Flownet runtimes"
@@ -91,3 +96,34 @@ Every Bun project that does not say `app: false` gets a browser page (`dist/app`
 - `create-your-first-node.md`
 - `write-a-flow-in-rust.md`
 - `reference/rust.md`
+
+## Why only Bun and Rust
+
+The owner's reason for removing the Node.js runtime from the code base (fnetai/cli#470): when
+the targets are Bun and Rust alone, Flownet can use what each of them does to the full, and the
+confusion between Bun and Node goes away. There is no common ground to keep for a second
+JavaScript runtime, and no "is this Node or Bun?" question in a project.
+
+On the Bun side that means Bun does the work end to end:
+
+| Job | Bun does it with |
+| --- | --- |
+| install the dependencies | `bun install` |
+| build | `Bun.build` / `bun run build` |
+| format what the build writes | `bun fmt` (Bun 1.5; it replaced `prettier`) |
+| run the tests | `bun test` (it runs `node:test` suites too) |
+| run a package's command | `bun x` (what `npx` did) |
+| pack an archive | `bun pm pack` |
+| compile a program | `fbin compile` (`bun build --compile`) |
+
+`npm`, `npx` and `node` are not called by the build, and the commands `fnode npm`, `fnode node`
+and `fnode npx` (and the `fnet` ones) were removed (`run-npm-node-or-bun-inside-a-project.md`).
+Still on the way: `.d.ts` files written by `bun build --dts` instead of `tsc`, `bun publish`
+for the npm target, and Bun images for the docker targets. On the Rust side, a Rust Core and a
+Rust flow compile with Cargo alone (`reference/rust.md`). Before a dependency, the first
+question is whether Bun already does it (`reference/bun.md`, "Why built-ins first").
+
+The CLI follows the same two runtimes. Its five commands are Bun programs today. `frun`, `fbin`
+and `fservice` move to Rust one by one when their time comes (fnetai/cli#479). `fnet` and `fnode`,
+the compilers, stay on Bun for a long time (`will-the-flownet-cli-be-written-in-rust.md`).
+

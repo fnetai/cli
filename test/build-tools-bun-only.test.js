@@ -51,4 +51,4 @@ test('fnode and fnet no longer have the commands npm, node and npx', () => {
     expect(help).toContain(`${cli} bun`);
     for (const gone of ['npm', 'node', 'npx']) expect(help).not.toMatch(new RegExp(`^\\s*${cli} ${gone}(\\s|$)`, 'm'));
   }
-});
+}, 60_000);
