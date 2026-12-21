@@ -58,6 +58,12 @@ function runFnet(dir, args, env = {}) {
   return { code: res.exitCode, out: res.stdout.toString(), err: res.stderr.toString() };
 }
 
+/** A build that must succeed: when it does not, the failure says what the build said. */
+function built0(res) {
+  if (res.code !== 0) throw new Error(`The build ended with ${res.code}:\n${res.err}\n${res.out}`);
+  return res;
+}
+
 function spawnWithPlayBootstrap(cli, args, answers, extraEnv = {}) {
   const bootstrap = "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; globalThis[Symbol.for('fnet.play.askAnswers')] = JSON.parse(fs.readFileSync(3, 'utf8')); await import(pathToFileURL(process.argv[1]).href);";
   return new Promise((resolve) => {
@@ -427,12 +433,10 @@ until-only:
 
   test('fnet play covers both entry: program (terminal) and entry: mcp (2025 & 2026)', () => {
     const dir = path.dirname(workspace);
-    const termPlay = runFnet(dir, ['play', 'terminal']);
-    expect(termPlay.code).toBe(0);
+    const termPlay = built0(runFnet(dir, ['play', 'terminal']));
     expect(termPlay.out).toContain('All steps as written');
 
-    const mcpPlay = runFnet(dir, ['play', 'mcp']);
-    expect(mcpPlay.code).toBe(0);
+    const mcpPlay = built0(runFnet(dir, ['play', 'mcp']));
     expect(mcpPlay.out).toContain('All steps as written');
   }, 120000);
 
@@ -553,8 +557,7 @@ flows: g::file://./flows.yml
         return: e::v.d
 `
     });
-    const built = runFnet(dir, ['build']);
-    expect(built.code).toBe(0);
+    const built = built0(runFnet(dir, ['build']));
     // Confirm shipped build without play: has no fd-3 transcript loader
     const askSrc = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'ask.js'), 'utf8');
     expect(askSrc).not.toContain('FNET_PLAY_ASK_FD');
@@ -639,16 +642,14 @@ main:
         return: e::v.reply
 `
     });
-    const built = runFnet(dir, ['build']);
-    expect(built.code).toBe(0);
+    const built = built0(runFnet(dir, ['build']));
     const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
     const res = await spawnWithPlayBootstrap(cli, [], [{ answer: 'ok' }], { PAYMENT_KEY: 'sk-super-secret-9999' });
     expect(res.code).toBe(1);
     expect(res.err).toContain('would show the value of the secret payment_key to a person (at ask.say)');
     expect(res.err).not.toContain('sk-super-secret-9999');
 
-    const mcpPlay = runFnet(dir, ['play']);
-    expect(mcpPlay.code).toBe(0);
+    const mcpPlay = built0(runFnet(dir, ['play']));
     expect(mcpPlay.out).toContain('All steps as written');
     expect(mcpPlay.out).not.toContain('sk-super-secret-9999');
   }, 180000);

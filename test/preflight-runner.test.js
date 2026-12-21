@@ -4,10 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
+  COMPARES,
   DOCKER_LABEL,
   JSON_BEGIN,
   JSON_END,
   SHARED_CACHE_VOLUMES,
+  compareFoundDifferences,
   encodePowerShellCommand,
   extractWindowsCiTestFiles,
   formatDuration,
@@ -72,6 +74,17 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(extractPreflightJson('no markers here')).toBeNull();
   });
 
+  test('the compares cover Bun and Rust output, and one that passes with differences is told apart', () => {
+    for (const file of COMPARES) expect(fs.existsSync(path.join(REPO_ROOT, '.github', 'scripts', file))).toBe(true);
+    expect(COMPARES).toContain('compare-generated.sh');
+    expect(COMPARES).toContain('compare-generated-packages.sh');
+    expect(compareFoundDifferences('6 packages\n\nNo generated file differs.\n')).toBe(false);
+    expect(compareFoundDifferences('No generated src/flows/*.rs file differs.')).toBe(false);
+    expect(compareFoundDifferences('Files that differ:\n```\n 1 yaml: build.js\n```')).toBe(true);
+    expect(compareFoundDifferences('No generated file differs.\n\nBuilt with neither CLI, so not compared (base/pr): x(1/1)')).toBe(true);
+    expect(compareFoundDifferences('')).toBe(true);
+  });
+
   test('formatOsSummaryLine, computeSlowestFiles, and formatPrPreflightLine produce concise summaries', () => {
     const results = [
       {
@@ -82,7 +95,7 @@ describe('preflight harness helpers & repo wiring', () => {
           fast: { pass: 100, fail: 0 },
           'rust-e2e': { pass: 50, fail: 0 },
           conformance: { bun: { pass: 70, fail: 0 }, rust: { pass: 70, fail: 0 } },
-          compares: { pass: 3, fail: 0 },
+          compares: { pass: 5, fail: 0, differ: 2 },
           'install-no-node': { pass: 3, fail: 0 },
         },
         fileTimes: [
@@ -104,7 +117,7 @@ describe('preflight harness helpers & repo wiring', () => {
     ];
 
     expect(formatOsSummaryLine(results[0])).toBe(
-      'macos:    PASS  fast=100/100  rust-e2e=50/50  conformance=bun:70/70,rust:70/70  compares=3/3  no-node=3/3  (3m12s)'
+      'macos:    PASS  fast=100/100  rust-e2e=50/50  conformance=bun:70/70,rust:70/70  compares=5/5 (2 differ)  no-node=3/3  (3m12s)'
     );
     expect(formatOsSummaryLine(results[1])).toBe('linux:    FAIL  fast=99/100  (45.2s)');
 
@@ -116,6 +129,7 @@ describe('preflight harness helpers & repo wiring', () => {
     const prLine = formatPrPreflightLine(results, { headSha: 'abc1234', baseSha: 'def5678' });
     expect(prLine).toContain('Preflight: FAIL');
     expect(prLine).toContain('macOS ✓ (3m12s');
+    expect(prLine).toContain('cmp 5/5 (2 differ)');
     expect(prLine).toContain('no-node 3/3');
     expect(prLine).toContain('Linux ✗ (45.2s');
     expect(prLine).toContain('[abc1234 vs def5678]');

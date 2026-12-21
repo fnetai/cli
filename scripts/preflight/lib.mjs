@@ -6,6 +6,28 @@ export const JSON_BEGIN = '__FNET_PREFLIGHT_JSON_BEGIN__';
 export const JSON_END = '__FNET_PREFLIGHT_JSON_END__';
 
 export const ALL_OSES = ['macos', 'linux', 'windows'];
+/**
+ * The compares of the generated code against the base: Bun flows (every fnet-reference example),
+ * Bun nodes (real fnetai packages), Rust nodes, Rust flows and the Rust flow IR.
+ */
+export const COMPARES = [
+  'compare-generated.sh',
+  'compare-generated-packages.sh',
+  'compare-generated-rust.sh',
+  'compare-generated-rust-flows.sh',
+  'compare-rust-flow-ir.mjs',
+];
+
+/**
+ * Whether a compare found differences. Without --strict a compare passes with them, so its exit
+ * code does not say. A report without the "nothing differs" sentence counts as different, and so
+ * does one that could not build something with either CLI: that part was not compared.
+ */
+export function compareFoundDifferences(output) {
+  const said = String(output);
+  return !/^No generated .*differs\.$/m.test(said) || /^Built with neither CLI/m.test(said);
+}
+
 export const ALL_SUITES = ['fast', 'rust-e2e', 'conformance', 'compares', 'install-no-node'];
 export const DOCKER_LABEL = 'com.fnet.preflight=1';
 export const SHARED_CACHE_VOLUMES = [
@@ -155,7 +177,7 @@ export function formatOsSummaryLine(result) {
   }
   if (result.suites?.compares) {
     const cmp = result.suites.compares;
-    parts.push(`compares=${cmp.pass}/${cmp.pass + cmp.fail}`);
+    parts.push(`compares=${cmp.pass}/${cmp.pass + cmp.fail}${cmp.differ ? ` (${cmp.differ} differ)` : ''}`);
   }
   if (result.suites?.['install-no-node']) {
     const nn = result.suites['install-no-node'];
@@ -211,7 +233,7 @@ export function formatPrPreflightLine(results, { headSha = 'HEAD', baseSha = 'ma
       const totN = totP + (c.bun?.fail || 0) + (c.rust?.fail || 0);
       counts.push(`conf ${totP}/${totN}`);
     }
-    if (r.suites?.compares) counts.push(`cmp ${r.suites.compares.pass}/${r.suites.compares.pass + r.suites.compares.fail}`);
+    if (r.suites?.compares) counts.push(`cmp ${r.suites.compares.pass}/${r.suites.compares.pass + r.suites.compares.fail}${r.suites.compares.differ ? ` (${r.suites.compares.differ} differ)` : ''}`);
     if (r.suites?.['install-no-node']) {
       const nn = r.suites['install-no-node'];
       counts.push(`no-node ${nn.pass}/${nn.pass + nn.fail}`);

@@ -6,7 +6,8 @@
 # and writes a Markdown summary.
 #
 # - Default: REPORT-ONLY (fails on build exit mismatch, prints full diff table).
-# - `--strict`: fails on any generated-file diff as well.
+# - `--strict`: fails on any generated-file diff as well, and when a package builds with neither
+#   CLI (nothing was compared there).
 set -u
 STRICT=0
 if [ "${1:-}" = "--strict" ]; then
@@ -43,7 +44,7 @@ detect_runtime() {
   ) 2>/dev/null || echo "bun"
 }
 
-n=0; exits=""
+n=0; exits=""; neither=""
 : > "$WORK/files"
 : > "$WORK/lines"
 : > "$WORK/table"
@@ -66,6 +67,7 @@ while read -r repo commit; do
   (cd "$WORK/a-$repo" && bun "$BASE/src/fnode-cli/index.js" build --mode file >/dev/null 2>&1); ea=$?
   (cd "$WORK/b-$repo" && bun "$PR/src/fnode-cli/index.js" build --mode file >/dev/null 2>&1); eb=$?
   [ "$ea" = "$eb" ] || exits="$exits $repo($ea/$eb)"
+  if [ "$ea" = "$eb" ] && [ "$ea" != "0" ]; then neither="$neither $repo($ea/$eb)"; fi
 
   : > "$WORK/pkg_files"
   for part in src build.js package.json tsconfig.json .gitignore; do
@@ -92,10 +94,11 @@ if [ -s "$WORK/files" ]; then
 else
   echo; echo "No generated file differs."
 fi
+[ -z "$neither" ] || { echo; echo "Built with neither CLI, so not compared (base/pr):$neither"; }
 [ -z "$exits" ] || { echo; echo "A build ended otherwise in the two (base/pr):$exits"; }
 
 if [ "$STRICT" = "1" ]; then
-  [ -z "$exits" ] && [ ! -s "$WORK/files" ]
+  [ -z "$exits" ] && [ -z "$neither" ] && [ ! -s "$WORK/files" ]
 else
   [ -z "$exits" ]
 fi
