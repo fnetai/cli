@@ -1,0 +1,184 @@
+import { describe, test, expect, afterAll } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import {
+  RELEASE_CLIS,
+  RELEASE_TRIM,
+  RELEASE_TRIM_ALLOW,
+  buildReleaseCompileOptions,
+  parseCompileArgs,
+  compileReleaseBinaries,
+} from '../scripts/release/compile-binaries.mjs';
+import { linkRepoNodeModules, unlinkRepoNodeModules } from './helpers/bun-workspace.js';
+
+const REPO_ROOT = path.resolve(import.meta.dir, '..');
+const TMP_DIRS = [];
+
+function makeTempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  TMP_DIRS.push(dir);
+  return dir;
+}
+
+afterAll(() => {
+  for (const dir of TMP_DIRS) {
+    try { unlinkRepoNodeModules(dir); } catch {}
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+}, 60_000);
+
+describe('release binary trimming (#478 step 1)', () => {
+  test('constants, compile option builder, arg parsing, and workflow wiring', () => {
+    expect(RELEASE_CLIS).toEqual(['frun', 'fbin', 'fservice', 'fnode', 'fnet']);
+    expect(RELEASE_TRIM).toBe(true);
+    expect(Array.isArray(RELEASE_TRIM_ALLOW)).toBe(true);
+
+    expect(
+      buildReleaseCompileOptions({ entry: '/a/index.js', outfile: '/b/fnet', target: 'bun-linux-x64', trim: true, allow: ['sqlite'] })
+    ).toEqual({
+      entrypoints: ['/a/index.js'],
+      compile: {
+        outfile: '/b/fnet',
+        target: 'bun-linux-x64',
+        trim: { allow: ['sqlite'] },
+      },
+    });
+
+    expect(
+      buildReleaseCompileOptions({ entry: '/a/index.js', outfile: '/b/fnet', trim: false })
+    ).toEqual({
+      entrypoints: ['/a/index.js'],
+      compile: { outfile: '/b/fnet' },
+    });
+
+    const parsed = parseCompileArgs(['--outdir', 'out', '--dist-dir=d', '--target', 'bun-linux-x64', '--clis=fbin,fnet', '--no-trim'], {});
+    expect(parsed).toEqual({
+      distDir: 'd',
+      outdir: 'out',
+      target: 'bun-linux-x64',
+      clis: ['fbin', 'fnet'],
+      trim: false,
+    });
+    expect(parseCompileArgs([], { FNET_RELEASE_TRIM: '0' }).trim).toBe(false);
+    expect(parseCompileArgs(['--trim'], { FNET_RELEASE_TRIM: '0' }).trim).toBe(true);
+
+    const releaseWf = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-binaries.yml'), 'utf8');
+    expect(releaseWf).toContain('bun scripts/release/compile-binaries.mjs --outdir release');
+    expect(releaseWf).toContain('bun scripts/release/compile-binaries.mjs --target "$TARGET" --outdir release');
+
+    const regWf = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/regression.yml'), 'utf8');
+    expect(regWf).toContain('bun scripts/release/compile-binaries.mjs --outdir /tmp/fnet-compiled');
+  });
+
+  test('trimmed fbin and fnet binaries stay small and run real file + BPMN + Ajv builds without ERR_FEATURE_REMOVED', async () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    const externals = [
+      ...Object.keys(pkg.dependencies || {}),
+      ...Object.keys(pkg.devDependencies || {}),
+    ];
+
+    const work = makeTempDir('fnet-478-release-trim-');
+    linkRepoNodeModules(work);
+    const distDir = path.join(work, 'dist');
+    const binDir = path.join(work, 'bin');
+    const templateDir = path.join(work, 'template');
+
+    // Bundle only fbin and fnet into temp distDir (never mutate repo dist/).
+    for (const { name, entry } of [
+      { name: 'fbin', entry: path.join(REPO_ROOT, 'src/fbin-cli/index.js') },
+      { name: 'fnet', entry: path.join(REPO_ROOT, 'src/fnet-cli/index.js') },
+    ]) {
+      const outdir = path.join(distDir, name);
+      const res = await Bun.build({
+        entrypoints: [entry],
+        outdir,
+        target: 'bun',
+        format: 'esm',
+        splitting: true,
+        minify: true,
+        sourcemap: 'none',
+        external: externals,
+        naming: { entry: 'index.js', chunk: 'index.[hash].js' },
+        define: {
+          'process.env.NODE_ENV': JSON.stringify('production'),
+          'process.env.FNET_CLI_VERSION': JSON.stringify(pkg.version),
+        },
+      });
+      expect(res.success, res.logs.map((l) => l.message || String(l)).join('\n')).toBe(true);
+    }
+
+    const compiled = await compileReleaseBinaries({
+      rootDir: REPO_ROOT,
+      distDir,
+      outdir: binDir,
+      clis: ['fbin', 'fnet'],
+    });
+    expect(compiled).toHaveLength(2);
+
+    // Copy templates beside binDir so resolveTemplatePath finds `<work>/template`.
+    fs.cpSync(path.join(REPO_ROOT, 'template', 'common'), path.join(templateDir, 'common'), { recursive: true });
+    fs.cpSync(path.join(REPO_ROOT, 'template', 'fnet'), path.join(templateDir, 'fnet'), { recursive: true });
+
+    const maxBytes = 105 * 1024 * 1024;
+    for (const item of compiled) {
+      expect(item.trim).toBe(true);
+      expect(item.size).toBeLessThan(maxBytes);
+
+      const ver = spawnSync(item.outfile, ['--version'], { encoding: 'utf8', timeout: 30_000 });
+      expect(ver.status, ver.stderr).toBe(0);
+      expect(ver.stdout.trim()).toBe(pkg.version);
+      expect(ver.stderr).not.toContain('ERR_FEATURE_REMOVED');
+
+      const help = spawnSync(item.outfile, ['--help'], { encoding: 'utf8', timeout: 30_000 });
+      expect(help.status, help.stderr).toBe(0);
+      expect(help.stderr).not.toContain('ERR_FEATURE_REMOVED');
+    }
+
+    // Smoke-test trimmed fnet on a real Bun flow project with input: schema (exercises Ajv/eval, Nunjucks, BPMN moddle/dagre).
+    const projDir = path.join(work, 'proj');
+    fs.mkdirSync(path.join(projDir, 'fnet'), { recursive: true });
+    fs.writeFileSync(
+      path.join(projDir, 'fnet.yml'),
+      [
+        'name: trim-smoke',
+        'features:',
+        '  app: false',
+        '  s::runtime.type: bun',
+        'input:',
+        '  type: object',
+        '  required: [name]',
+        '  properties:',
+        '    name:',
+        '      type: string',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(projDir, 'fnet', 'flows.yaml'),
+      'main:\n  steps:\n    - greet:\n        return: { ok: true, name: e::params.name }\n',
+      'utf8'
+    );
+
+    const fnetBin = compiled.find((c) => c.cli === 'fnet').outfile;
+    const rFile = spawnSync(fnetBin, ['build', '--mode', 'file'], {
+      cwd: projDir,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(rFile.status, `${rFile.stdout}\n${rFile.stderr}`).toBe(0);
+    expect(rFile.stderr).not.toContain('ERR_FEATURE_REMOVED');
+    expect(fs.existsSync(path.join(projDir, '.workspace', 'build.js'))).toBe(true);
+
+    const rBpmn = spawnSync(fnetBin, ['build', '--mode', 'file', '--bpmn'], {
+      cwd: projDir,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(rBpmn.status, `${rBpmn.stdout}\n${rBpmn.stderr}`).toBe(0);
+    expect(rBpmn.stderr).not.toContain('ERR_FEATURE_REMOVED');
+    expect(fs.existsSync(path.join(projDir, 'fnet', 'flows.bpmn'))).toBe(true);
+  }, 180_000);
+});
