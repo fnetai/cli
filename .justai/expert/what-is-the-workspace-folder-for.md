@@ -51,7 +51,7 @@ of the project runs.
 | --- | --- |
 | `fnode build` | the files are written, the dependencies installed, the bundler run |
 | `fnode cli`, `fnode cli:dev` | the `cli` or `cli:dev` script of the generated `package.json` |
-| `fnode npm ls`, `fnode node x.js` | that tool, with `.workspace/` as its folder |
+| `fnode bun pm ls`, `fnode bun test ../tests` | Bun, with `.workspace/` as its folder |
 | `fnode cli:compile` | the binary is written to `.workspace/.bin/` |
 | `fnode deploy` | a build, then the package is published from this folder |
 

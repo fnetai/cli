@@ -49,7 +49,7 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
   delete packageJSON.devDependencies;
 
   packageJSON.scripts = {
-    "serve": "npx serve ."
+    "serve": "bunx serve ."
   }
 
   fs.writeFileSync(packageJSONPath, JSON.stringify(packageJSON, null, "\t"));

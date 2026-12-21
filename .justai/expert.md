@@ -104,7 +104,7 @@ examples were run with the Flownet CLI 1.70.0, in projects made with `fnode crea
 | `does-the-same-project-build-to-the-same-bytes.md` | reproducible builds: the same files give the same `dist/` and the same archive; what the ids in the generated code are |
 | `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
 | `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
-| `run-npm-node-or-bun-inside-a-project.md` | `fnode npm`, `fnode node`, `fnode bun` |
+| `run-npm-node-or-bun-inside-a-project.md` | `fnode bun …` inside the workspace; `fnode npm`, `node` and `npx` were removed (Bun does what they did) |
 | `publish-a-project-into-an-atom.md` | `type: atom`: one version of a node or a flow into the registry of an Atom, with what it says of itself and the archive of the build; `ATOM_URL`, `ATOM_TOKEN` |
 | `build-the-one-file-an-atom-runs.md` | `features: host: true`: `dist/host/esm/index.js`, one file with every flow and package inside for an Atom to run at an address; `new Engine({ request, signal })`, `engine.request` and `engine.trigger` in a step, a node as the flow `main`, `entries.host`, why the file is not built, `entry: host` in a play list; letting a version run in an Atom, what the Atom answers for what a flow does, a page and its flow from one project |
 | `wait-for-a-message-in-a-run-an-atom-keeps.md` | a run that waits in an Atom: legs, `engine.thisRun` (`context.run`) and `engine.wait` (`context.wait`), `keep` and `tell`, a node's `run`/`wait`, playing legs with `run:` |

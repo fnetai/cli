@@ -1,5 +1,5 @@
 import path from 'node:path';
-import which from '../../common/which.js';
+import needBun from '../../common/need-bun.js';
 import { spawn } from 'node:child_process';
 
 export default async function runNpmBuild({ setProgress, context }) {
@@ -22,7 +22,7 @@ export default async function runNpmBuild({ setProgress, context }) {
   env.PATH = `${path.join(projectNodeModules, '.bin')}:${env.PATH || ''}`;
 
   await new Promise((resolve, reject) => {
-    const createProcess = spawn(which('bun')? 'bun':'npm', ['run', scriptName], {
+    const createProcess = spawn(needBun('to run the build script'), ['run', scriptName], {
       stdio: 'inherit',
       shell: false,
       cwd: projectDir,

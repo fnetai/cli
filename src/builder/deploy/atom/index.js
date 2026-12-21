@@ -25,7 +25,7 @@ import fnetConfig from '@fnet/config';
 import fnetYaml from '@fnet/yaml';
 import Registry from '@fnet/atom-registry';
 
-import which from '../../common/which.js';
+import needBun from '../../common/need-bun.js';
 import { secretsSaidOf } from '../../common/secrets.js';
 import { askedOf, asksOf, asksToRun, planOf, warningsOf } from './asked.js';
 
@@ -157,8 +157,8 @@ async function pack({ projectDir, name, version, bin }) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-atom-'));
   fs.writeFileSync(packageJSONPath, JSON.stringify(packageJSON, null, "\t"));
   // Double quotes: the shell of Windows keeps single ones as a part of the path.
-  const tool = which('bun') ? 'bun pm pack' : 'npm pack';
-  const command = which('bun') ? `bun pm pack --destination "${out}"` : `npm pack --pack-destination "${out}"`;
+  const tool = 'bun pm pack';
+  const command = `"${needBun('to pack the build')}" pm pack --destination "${out}"`;
   try {
     // The shell rejects with what the command said, not with an error.
     const result = await fnetShellJs(command, { cwd: projectDir }).catch(failed => failed);
