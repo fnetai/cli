@@ -57,8 +57,6 @@ async function main() {
       .command('express', 'Create and manage express projects', expressCmd);
 
     // Add pass-through commands (all use centralized processManager)
-    cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'npm', createContext, processManager });
-    cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'node', createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'bun', createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'cargo', createContext, processManager });
 
@@ -76,7 +74,6 @@ async function main() {
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "compile", bin: 'bun', preArgs: ['run', 'compile', '--'], createContext, processManager });
     cmdBuilder = bindInstallCommand(cmdBuilder, { name: "install", createContext, processManager });
 
-    cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'npx', createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'cdk', createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'aws', createContext, processManager });
     cmdBuilder = bindWithContextCommand(cmdBuilder, { name: 'with', createContext, processManager });

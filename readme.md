@@ -164,7 +164,7 @@ fnode cli --cli-mode mcp               # serve it as an MCP tool
 | `fservice` | registers a project as a system service (launchd, systemd, Windows) |
 
 The `.workspace/` folder of a project is the Layers: generated, safe to delete, never yours
-to edit. `fnode npm …`, `fnode bun …` and the like run a tool inside it.
+to edit. `fnode bun …` runs Bun inside it (`fnode npm`, `fnode node` and `fnode npx` were removed: Flownet runs on Bun alone).
 
 ## License
 
