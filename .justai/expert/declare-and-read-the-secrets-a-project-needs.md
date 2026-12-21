@@ -32,6 +32,8 @@ queries:
   - "Can a run keep a secret for the next leg?"
   - "How do I test a flow that needs a secret without my real keys?"
   - "What is the difference between a secret and a setting?"
+  - "How far up does a run look for .fnet/secrets.fnet?"
+  - "Why is a secrets.fnet in /tmp not read?"
 
   # Noun/keyword phrases
   - "secrets: in fnet.yml"
@@ -137,8 +139,15 @@ there when its program or its host file runs it.
    declared, and the host gave none when it was asked (context.secret).`
 3. **Otherwise the machine:**
    1. the environment variable of the name in upper case (`PAYMENT_KEY`);
-   2. `.fnet/secrets.fnet` in the working folder, then in each of the three folders above it,
-      as `@fnet/config` looks; then `~/.fnet/secrets.fnet` (`HOME`, else `USERPROFILE`). The
+   2. `.fnet/secrets.fnet` in the working folder, then in every folder above it up to the root,
+      as `@fnet/config` 0.3.2 looks; then `~/.fnet/secrets.fnet` (`HOME`, else `USERPROFILE`). A
+      `.fnet/` in a shared folder (others may write into it and it has the sticky bit, as
+      `/tmp`) is not read: someone else could have put it there. When nothing is found, the
+      error names such a file: `; not read, in a folder others may write into: /tmp/.fnet/secrets.fnet`.
+      A drive that shows every folder as 0777 without the sticky bit (WSL `/mnt/c`, FAT) is read.
+      Not checked on Windows. (Before this, the run looked in the working folder and three above it only, so
+      a `secrets.fnet` kept in a folder that holds many projects was missed when the run started
+      deeper.) The
       file is YAML of `name: value` lines; the first file that has the name gives it. A secret
       is text: a value YAML reads as a number or as `true`/`false` (`0123`, `0x1F`, `1e3`, a
       long number it would round) is refused, naming the file and the name, never the value:

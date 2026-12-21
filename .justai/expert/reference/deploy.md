@@ -141,9 +141,11 @@ away, and the target is what lasts.
 ## Where the credentials come from
 
 The npm target reads a config file named after `config:` (`npm` when the key is not there):
-`npm.fnet` in a `.fnet/` folder. It is looked for in the project, then in the folders above
-it, then in the home folder (`~/.fnet/npm.fnet`), so one file can serve every project. Its
-content:
+`npm.fnet` in a `.fnet/` folder. It is looked for in the project, then in every folder above
+it up to the root, then in the home folder (`~/.fnet/npm.fnet`), so one file can serve every
+project; the nearest wins. A `.fnet/` in a shared folder (others may write, sticky bit: `/tmp`)
+is skipped (`@fnet/config` 0.3.2; before 0.3, only three folders above `.workspace/` were
+looked at, and a key kept higher fell through to `~/.fnet/`). Its content:
 
 ```yaml
 env:

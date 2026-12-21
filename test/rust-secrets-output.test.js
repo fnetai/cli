@@ -308,7 +308,7 @@ mod tests {
     }
   }, 240_000);
 
-  test('lookup order: env > cwd up 3 parents > HOME; 4 parents up is too far; exact Bun errors', () => {
+  test('lookup order: env > cwd and every parent up to the root > HOME; shared (sticky) folders skipped and named; exact Bun errors', () => {
     const top = makeTempDir('fnet-rust-p4-order-');
     const deep = path.join(top, 'a', 'b', 'c', 'd');
     const home = path.join(top, 'home');
@@ -352,21 +352,64 @@ mod tests {
     const rA = runBin(syncBin, ['--which', 'mail_password', '--stdout-format', 'json'], { cwd: at.a, env: baseEnv });
     expect(JSON.parse(rA.stdout).value).toBe('from-home-4444');
 
-    // 4 folders up (top from d) is too far; exact Bun missing message naming all 5 places
+    // 4 folders up (top from d) is found (before @fnet/config 0.3 it was too far); found nowhere,
+    // the exact Bun message names every place up to the root, then home
     const farTop = makeTempDir('fnet-rust-p4-far-');
     const farD = path.join(farTop, 'a', 'b', 'c', 'd');
     const farHome = path.join(farTop, 'home');
     fs.mkdirSync(farD, { recursive: true });
     fs.mkdirSync(farHome, { recursive: true });
     fs.mkdirSync(path.join(farTop, '.fnet'), { recursive: true });
-    fs.writeFileSync(path.join(farTop, '.fnet', 'secrets.fnet'), 'payment_key: too-far-0000\n');
-    const rFar = runBin(syncBin, ['--stdout-format', 'json'], { cwd: farD, env: { HOME: farHome, PAYMENT_KEY: '', MAIL_PASSWORD: '' } });
-    expect(rFar.status).toBe(1);
-    const places = [farD, path.dirname(farD), path.dirname(path.dirname(farD)), path.join(farTop, 'a'), farHome]
-      .map((p) => path.join(p, '.fnet', 'secrets.fnet'));
-    expect(rFar.stderr.trim()).toBe(
-      `The secret payment_key is declared and was found nowhere. Looked at: the environment variable PAYMENT_KEY, then ${places.join(', ')}. In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet).`,
+    fs.writeFileSync(path.join(farTop, '.fnet', 'secrets.fnet'), 'payment_key: from-top-0000\n');
+    const farEnv = { HOME: farHome, PAYMENT_KEY: '', MAIL_PASSWORD: '' };
+    const rFar = runBin(syncBin, ['--stdout-format', 'json'], { cwd: farD, env: farEnv });
+    expect(rFar.status).toBe(0);
+    expect(JSON.parse(rFar.stdout).value).toBe('from-top-0000');
+    const shared = (folder) => {
+      if (process.platform === 'win32') return false;
+      try { return (fs.statSync(folder).mode & 0o1002) === 0o1002; } catch { return false; }
+    };
+    const places = [];
+    const add = (dir) => {
+      if (!shared(dir)) places.push(path.join(dir, '.fnet', 'secrets.fnet'));
+    };
+    for (let dir = farD; ; dir = path.dirname(dir)) {
+      add(dir);
+      if (path.dirname(dir) === dir) break;
+    }
+    add(farHome);
+    expect(places.slice(0, 5)).toEqual(
+      [farD, path.dirname(farD), path.dirname(path.dirname(farD)), path.join(farTop, 'a'), farTop].map((p) => path.join(p, '.fnet', 'secrets.fnet')),
     );
+    expect(places.at(-1)).toBe(path.join(farHome, '.fnet', 'secrets.fnet'));
+    const rNowhere = runBin(syncBin, ['--which', 'mail_password', '--stdout-format', 'json'], { cwd: farD, env: farEnv });
+    expect(rNowhere.status).toBe(1);
+    expect(rNowhere.stderr.trim()).toBe(
+      `The secret mail_password is declared and was found nowhere. Looked at: the environment variable MAIL_PASSWORD, then ${[...new Set(places)].join(', ')}. In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet).`,
+    );
+
+    // A .fnet/ in a shared folder (as /tmp) is not read, and is named; a 0777 drive is read
+    if (process.platform !== 'win32') {
+      fs.chmodSync(farTop, 0o1777);
+      try {
+        const rShared = runBin(syncBin, ['--stdout-format', 'json'], { cwd: farD, env: farEnv });
+        expect(rShared.status).toBe(1);
+        expect(rShared.stderr).toContain('The secret payment_key is declared and was found nowhere.');
+        expect(rShared.stderr).toContain(`; not read, in a folder others may write into: ${path.join(farTop, '.fnet', 'secrets.fnet')}. In an Atom`);
+      } finally {
+        fs.chmodSync(farTop, 0o755);
+      }
+      fs.chmodSync(farTop, 0o777);
+      fs.chmodSync(path.join(farTop, '.fnet'), 0o777);
+      try {
+        const r777 = runBin(syncBin, ['--stdout-format', 'json'], { cwd: farD, env: farEnv });
+        expect(r777.status).toBe(0);
+        expect(JSON.parse(r777.stdout).value).toBe('from-top-0000');
+      } finally {
+        fs.chmodSync(path.join(farTop, '.fnet'), 0o755);
+        fs.chmodSync(farTop, 0o755);
+      }
+    }
 
     // Undeclared secret name: exact Bun error
     const rUndec = runBin(syncBin, ['--which', 'payment_kye'], { cwd: farD, env: { HOME: farHome } });
