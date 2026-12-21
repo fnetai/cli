@@ -1,0 +1,9 @@
+name: own-entries-flow
+features:
+  s::runtime.type: bun
+  s::cli.enabled: true
+  s::app.enabled: true
+  t::page-runs::s::app.export: false
+  t::plain::s::cli.extend: false
+  t::plain::s::app.extend: false
+flows: g::file://./src/index.yml

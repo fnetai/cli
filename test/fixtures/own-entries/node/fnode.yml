@@ -1,0 +1,22 @@
+name: own-entries-node
+features:
+  s::runtime.type: bun
+  s::cli.enabled: true
+  s::app.enabled: true
+  host: true
+  dts: true
+  # The project's page runs by itself; nothing is exported.
+  t::page-runs::s::app.export: false
+  # React hosts the project's page, or the function of the node when the page is not extended.
+  t::react-page::s::app.react: true
+  t::react-node::s::app.react: true
+  t::react-node::s::app.extend: false
+  t::plain::s::cli.extend: false
+  t::plain::s::app.extend: false
+t::with-secrets::secrets:
+  api_key:
+    description: A key the program reads
+input:
+  type: object
+  properties:
+    name: { type: string }

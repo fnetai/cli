@@ -1,0 +1,5 @@
+main:
+  params: [name]
+  steps:
+    - greet:
+        return: e::`Hello, ${v.name ?? 'world'}!`
