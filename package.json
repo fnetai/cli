@@ -26,7 +26,7 @@
   "dependencies": {
     "@babel/parser": "^7.28.4",
     "@fnet/atom-registry": "^0.1.5",
-    "@fnet/config": "^0.2.33",
+    "@fnet/config": "^0.3.2",
     "@fnet/files-to-gcs": "^0.3.12",
     "@fnet/is-redis-online": "^0.1.16",
     "@fnet/key-value-transformer": "^0.1.4",

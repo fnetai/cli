@@ -223,6 +223,26 @@ ${script}`);
   return lines.map(line => JSON.parse(line));
 }
 
+// Where a run looks for .fnet/secrets.fnet (as @fnet/config 0.3.2 looks): the working folder and
+// every folder above it up to the root, then home; a .fnet/ in a shared folder (others may write,
+// sticky bit: /tmp) is skipped.
+function placesFrom(start, home) {
+  const shared = (folder) => {
+    if (process.platform === 'win32') return false;
+    try { return (fs.statSync(folder).mode & 0o1002) === 0o1002; } catch { return false; }
+  };
+  const places = [];
+  const add = (dir) => {
+    if (!shared(dir)) places.push(path.join(dir, '.fnet', 'secrets.fnet'));
+  };
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    add(dir);
+    if (path.dirname(dir) === dir) break;
+  }
+  add(home);
+  return [...new Set(places)];
+}
+
 // A working folder four deep, each with its own .fnet/secrets.fnet when asked.
 function folders(name, files = {}) {
   const top = path.join(ROOT, name);
@@ -238,7 +258,7 @@ function folders(name, files = {}) {
 }
 
 describe('a run reads a secret', () => {
-  test('in the order: the environment, the working folder up three, then home', () => {
+  test('in the order: the environment, the working folder and the folders above, then home', () => {
     const at = folders('order', { d: 'payment_key: from-d-1111\n', b: 'payment_key: from-b-2222\nmail_password: from-b-3333\n', home: 'mail_password: from-home-4444\n' });
     const env = { HOME: at.home };
     const said = run(`await out(() => new Engine().run({}));
@@ -251,11 +271,45 @@ await out(() => new Engine().run({}));`, { cwd: at.d, env });
     expect(run(`await out(() => new Engine().run({ which: 'mail_password' }));`, { cwd: at.a, env })).toEqual([{ value: { tail: '4444' } }]);
   }, 60000);
 
-  test('four folders up is too far: found nowhere, and every place is named', () => {
-    const at = folders('far', { top: 'payment_key: too-far-0000\n' });
-    const [said] = run(`await out(() => new Engine().run({}));`, { cwd: at.d, env: { HOME: at.home } });
-    const places = ['d', 'c', 'b', 'a'].map(one => path.join(at[one], '.fnet', 'secrets.fnet')).concat(path.join(at.home, '.fnet', 'secrets.fnet'));
-    expect(said.error).toBe(`The secret payment_key is declared and was found nowhere. Looked at: the environment variable PAYMENT_KEY, then ${places.join(', ')}. In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet).`);
+  test('every folder above is looked at, up to the root; found nowhere, every place is named', () => {
+    const at = folders('far', { top: 'payment_key: from-top-0000\n' });
+    const env = { HOME: at.home };
+    // top is four folders above d: before @fnet/config 0.3 it was too far.
+    expect(run(`await out(() => new Engine().run({}));`, { cwd: at.d, env })).toEqual([{ value: { tail: '0000' } }]);
+    // A name no file on the machine holds, so that the folders above the test's own are only listed.
+    const [said] = run(`await out(() => new Engine().run({ which: 'mail_password' }));`, { cwd: at.d, env });
+    const places = placesFrom(at.d, at.home);
+    expect(places.slice(0, 5)).toEqual(['d', 'c', 'b', 'a', 'top'].map(one => path.join(at[one], '.fnet', 'secrets.fnet')));
+    expect(places.at(-1)).toBe(path.join(at.home, '.fnet', 'secrets.fnet'));
+    expect(said.error).toBe(`The secret mail_password is declared and was found nowhere. Looked at: the environment variable MAIL_PASSWORD, then ${places.join(', ')}. In an Atom, secrets come from the Atom: give it there (a flow in an Atom sees none of its environment, runs with --no-env-file, and has no .fnet).`);
+    // Home above the working folder is looked at once, in its place in the climb.
+    const [inHome] = run(`await out(() => new Engine().run({ which: 'mail_password' }));`, { cwd: at.d, env: { HOME: at.top } });
+    const once = placesFrom(at.d, at.top);
+    expect(once.filter(one => one === path.join(at.top, '.fnet', 'secrets.fnet'))).toHaveLength(1);
+    expect(inHome.error).toContain(`then ${once.join(', ')}.`);
+  }, 60000);
+
+  test('a .fnet/ in a shared folder (as /tmp) is not read, and is named; a 0777 drive is read', () => {
+    if (process.platform === 'win32') return;
+    const at = folders('shared', { top: 'payment_key: planted-0000\n' });
+    const env = { HOME: at.home };
+    fs.chmodSync(at.top, 0o1777);
+    try {
+      const [said] = run(`await out(() => new Engine().run({}));`, { cwd: at.d, env });
+      expect(said.error).toContain('The secret payment_key is declared and was found nowhere.');
+      expect(said.error).toContain(`; not read, in a folder others may write into: ${path.join(at.top, '.fnet', 'secrets.fnet')}. In an Atom`);
+    } finally {
+      fs.chmodSync(at.top, 0o755);
+    }
+    // 0777 without the sticky bit, as WSL /mnt/c or a FAT drive shows every folder: read.
+    fs.chmodSync(at.top, 0o777);
+    fs.chmodSync(path.join(at.top, '.fnet'), 0o777);
+    try {
+      expect(run(`await out(() => new Engine().run({}));`, { cwd: at.d, env })).toEqual([{ value: { tail: '0000' } }]);
+    } finally {
+      fs.chmodSync(path.join(at.top, '.fnet'), 0o755);
+      fs.chmodSync(at.top, 0o755);
+    }
   }, 60000);
 
   test('a name the project does not declare is refused when it is read', () => {
