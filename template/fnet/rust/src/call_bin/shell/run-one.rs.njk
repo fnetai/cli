@@ -1,7 +1,104 @@
-{# Single shell command execution helper (run_one_shell_command). #}
+{# Single shell command and script-file execution helper (run_one_shell_command) with RAII drop cleanup. #}
+
+struct LiveShellChildGuard {
+    child: Option<tokio::process::Child>,
+    entry: Arc<ActiveChildEntry>,
+    pid: u32,
+    out_task: Option<tokio::task::JoinHandle<String>>,
+    out_discard: Arc<AtomicBool>,
+    err_task: Option<tokio::task::JoinHandle<String>>,
+    err_discard: Arc<AtomicBool>,
+}
+
+impl LiveShellChildGuard {
+    fn terminate_and_reap(mut self) {
+        if let Some(t) = self.out_task.take() {
+            drain_pipe_in_background(Arc::clone(&self.out_discard), t);
+        }
+        if let Some(t) = self.err_task.take() {
+            drain_pipe_in_background(Arc::clone(&self.err_discard), t);
+        }
+        let coord = coordinator();
+        coord.unregister_active(&self.entry);
+        if !self.entry.terminating.swap(true, Ordering::SeqCst) {
+            coord.begin_termination(
+                self.pid,
+                false,
+                "shell".to_string(),
+                false,
+                Some(Arc::clone(&self.entry)),
+                self.entry.snapshot_tracked(),
+                self.entry.get_root_start_id(),
+                self.entry.pre_spawn_pgid_baseline.clone(),
+                self.entry.step_spawn_epoch_sec,
+                self.entry.step_spawn_start_tick,
+                self.entry.warned_walk_unavailable.load(Ordering::SeqCst),
+            );
+        }
+        if let Some(child) = self.child.take() {
+            spawn_reaper(child, Arc::clone(&self.entry));
+        }
+    }
+}
+
+impl Drop for LiveShellChildGuard {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.take() {
+            if let Some(t) = self.out_task.take() {
+                drain_pipe_in_background(Arc::clone(&self.out_discard), t);
+            }
+            if let Some(t) = self.err_task.take() {
+                drain_pipe_in_background(Arc::clone(&self.err_discard), t);
+            }
+            let coord = coordinator();
+            coord.unregister_active(&self.entry);
+            if !self.entry.terminating.swap(true, Ordering::SeqCst) {
+                coord.begin_termination(
+                    self.pid,
+                    false,
+                    "shell".to_string(),
+                    false,
+                    Some(Arc::clone(&self.entry)),
+                    self.entry.snapshot_tracked(),
+                    self.entry.get_root_start_id(),
+                    self.entry.pre_spawn_pgid_baseline.clone(),
+                    self.entry.step_spawn_epoch_sec,
+                    self.entry.step_spawn_start_tick,
+                    self.entry.warned_walk_unavailable.load(Ordering::SeqCst),
+                );
+            }
+            spawn_reaper(child, Arc::clone(&self.entry));
+        }
+    }
+}
 
 async fn run_one_shell_command(
     command: &str,
+    env: &HashMap<String, String>,
+    wdir: Option<&Path>,
+    capture: bool,
+    timeout_ms: Option<u64>,
+    cancel: &Option<crate::core::flow_engine::CancelToken>,
+) -> Result<(i32, String, String), crate::core::flow_engine::FlowStepError> {
+    #[cfg(windows)]
+    let cmd = {
+        let cmd_exe = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
+        let mut c = Command::new(cmd_exe);
+        c.args(["/d", "/s", "/c"]);
+        c.raw_arg(format!("\"{command}\""));
+        c
+    };
+    #[cfg(not(windows))]
+    let cmd = {
+        let mut c = Command::new("sh");
+        c.args(["-c", command]);
+        c
+    };
+    run_prepared_shell_command(cmd, env, wdir, capture, timeout_ms, cancel).await
+}
+
+async fn run_prepared_shell_command(
+    mut cmd: Command,
     env: &HashMap<String, String>,
     wdir: Option<&Path>,
     capture: bool,
@@ -20,25 +117,10 @@ async fn run_one_shell_command(
         );
     }
 
-    #[cfg(windows)]
-    let mut cmd = {
-        let mut c = Command::new("cmd.exe");
-        c.args(["/C", command]);
-        c
-    };
-    #[cfg(not(windows))]
-    let mut cmd = {
-        let mut c = Command::new("sh");
-        c.args(["-c", command]);
-        c
-    };
-
     cmd.env_clear().envs(env);
-
     if let Some(dir) = wdir {
         cmd.current_dir(dir);
     }
-
     if capture {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -144,6 +226,18 @@ async fn run_one_shell_command(
         })
     });
 
+    // RAII guard ensures dropping this future mid-flight (e.g. outer timeout or parallel JoinSet drop)
+    // still unregisters, terminates the process tree, drains pipes, and spawns a reaper.
+    let mut live = LiveShellChildGuard {
+        child: Some(child),
+        entry: Arc::clone(&entry),
+        pid,
+        out_task,
+        out_discard,
+        err_task,
+        err_discard,
+    };
+
     enum ShellWait {
         Exited(std::process::ExitStatus),
         WaitErr(std::io::Error),
@@ -156,7 +250,7 @@ async fn run_one_shell_command(
         let deadline = tokio::time::sleep(Duration::from_millis(ms));
         tokio::pin!(deadline);
         tokio::select! {
-            res = child.wait() => match res {
+            res = live.child.as_mut().unwrap().wait() => match res {
                 Ok(st) => ShellWait::Exited(st),
                 Err(e) => ShellWait::WaitErr(e),
             },
@@ -166,7 +260,7 @@ async fn run_one_shell_command(
         }
     } else {
         tokio::select! {
-            res = child.wait() => match res {
+            res = live.child.as_mut().unwrap().wait() => match res {
                 Ok(st) => ShellWait::Exited(st),
                 Err(e) => ShellWait::WaitErr(e),
             },
@@ -177,32 +271,20 @@ async fn run_one_shell_command(
 
     let status = match wait_res {
         ShellWait::SignalShutdown => {
-            if let Some(t) = out_task { drain_pipe_in_background(out_discard, t); }
-            if let Some(t) = err_task { drain_pipe_in_background(err_discard, t); }
-            spawn_reaper(child, Arc::clone(&entry));
+            if let Some(t) = live.out_task.take() {
+                drain_pipe_in_background(Arc::clone(&live.out_discard), t);
+            }
+            if let Some(t) = live.err_task.take() {
+                drain_pipe_in_background(Arc::clone(&live.err_discard), t);
+            }
+            if let Some(c) = live.child.take() {
+                spawn_reaper(c, Arc::clone(&entry));
+            }
             std::future::pending::<()>().await;
             unreachable!()
         }
         ShellWait::Cancelled => {
-            if let Some(t) = out_task { drain_pipe_in_background(out_discard, t); }
-            if let Some(t) = err_task { drain_pipe_in_background(err_discard, t); }
-            coord.unregister_active(&entry);
-            if !entry.terminating.swap(true, Ordering::SeqCst) {
-                coord.begin_termination(
-                    pid,
-                    false,
-                    "shell".to_string(),
-                    false,
-                    Some(Arc::clone(&entry)),
-                    entry.snapshot_tracked(),
-                    entry.get_root_start_id(),
-                    entry.pre_spawn_pgid_baseline.clone(),
-                    entry.step_spawn_epoch_sec,
-                    entry.step_spawn_start_tick,
-                    entry.warned_walk_unavailable.load(Ordering::SeqCst),
-                );
-            }
-            spawn_reaper(child, entry);
+            live.terminate_and_reap();
             return Err(
                 crate::core::flow_engine::FlowStepError::new("Shell command cancelled")
                     .with_name("ShellError")
@@ -210,25 +292,7 @@ async fn run_one_shell_command(
             );
         }
         ShellWait::TimedOut(ms) => {
-            if let Some(t) = out_task { drain_pipe_in_background(out_discard, t); }
-            if let Some(t) = err_task { drain_pipe_in_background(err_discard, t); }
-            coord.unregister_active(&entry);
-            if !entry.terminating.swap(true, Ordering::SeqCst) {
-                coord.begin_termination(
-                    pid,
-                    false,
-                    "shell".to_string(),
-                    false,
-                    Some(Arc::clone(&entry)),
-                    entry.snapshot_tracked(),
-                    entry.get_root_start_id(),
-                    entry.pre_spawn_pgid_baseline.clone(),
-                    entry.step_spawn_epoch_sec,
-                    entry.step_spawn_start_tick,
-                    entry.warned_walk_unavailable.load(Ordering::SeqCst),
-                );
-            }
-            spawn_reaper(child, entry);
+            live.terminate_and_reap();
             return Err(
                 crate::core::flow_engine::FlowStepError::new(format!(
                     "Shell command timed out after {ms}ms"
@@ -238,25 +302,33 @@ async fn run_one_shell_command(
             );
         }
         ShellWait::WaitErr(e) => {
+            let _ = live.child.take();
             entry.mark_root_exited();
             coord.record_recent_exit(&entry);
             coord.unregister_active(&entry);
-            if let Some(t) = out_task { t.abort(); }
-            if let Some(t) = err_task { t.abort(); }
+            if let Some(t) = live.out_task.take() { t.abort(); }
+            if let Some(t) = live.err_task.take() { t.abort(); }
             return Err(crate::core::flow_engine::FlowStepError::new(format!(
                 "Shell command wait failed: {e}"
             ))
             .with_name("ShellError"));
         }
-        ShellWait::Exited(st) => st,
+        ShellWait::Exited(st) => {
+            let _ = live.child.take();
+            st
+        }
     };
 
     entry.mark_root_exited();
     coord.record_recent_exit(&entry);
     coord.unregister_active(&entry);
     if entry.is_signal_cancelled() || coord.is_shutting_down() {
-        if let Some(t) = out_task { drain_pipe_in_background(out_discard, t); }
-        if let Some(t) = err_task { drain_pipe_in_background(err_discard, t); }
+        if let Some(t) = live.out_task.take() {
+            drain_pipe_in_background(Arc::clone(&live.out_discard), t);
+        }
+        if let Some(t) = live.err_task.take() {
+            drain_pipe_in_background(Arc::clone(&live.err_discard), t);
+        }
         std::future::pending::<()>().await;
         unreachable!()
     }
@@ -266,18 +338,22 @@ async fn run_one_shell_command(
     if status.code().is_none() {
         tokio::time::sleep(Duration::from_millis(CTRL_C_SETTLE_DEFER_MS)).await;
         if entry.is_signal_cancelled() || coord.is_shutting_down() {
-            if let Some(t) = out_task { drain_pipe_in_background(out_discard, t); }
-            if let Some(t) = err_task { drain_pipe_in_background(err_discard, t); }
+            if let Some(t) = live.out_task.take() {
+                drain_pipe_in_background(Arc::clone(&live.out_discard), t);
+            }
+            if let Some(t) = live.err_task.take() {
+                drain_pipe_in_background(Arc::clone(&live.err_discard), t);
+            }
             std::future::pending::<()>().await;
             unreachable!()
         }
     }
 
-    let stdout = match out_task {
+    let stdout = match live.out_task.take() {
         Some(t) => t.await.unwrap_or_default(),
         None => String::new(),
     };
-    let stderr = match err_task {
+    let stderr = match live.err_task.take() {
         Some(t) => t.await.unwrap_or_default(),
         None => String::new(),
     };

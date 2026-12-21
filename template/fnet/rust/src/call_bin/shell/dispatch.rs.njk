@@ -1,0 +1,262 @@
+{# Core single-command capture helpers, child scope derivation, and boxed recursive process_shell_commands loop. #}
+
+async fn run_single_shell_cmd_captured(
+    state: &ShellSharedState,
+    cmd_str: &str,
+    scope: &ShellExecScope,
+    capture_flag: bool,
+    capture_items: Option<&Mutex<Vec<Value>>>,
+) -> Result<Option<Value>, ShellRunErr> {
+    let (code, stdout, stderr) = run_one_shell_command(
+        cmd_str,
+        &scope.env,
+        scope.wdir.as_deref(),
+        capture_flag,
+        scope.timeout_ms,
+        &state.cancel,
+    )
+    .await
+    .map_err(|e| ShellRunErr::from_flow(e, Some(cmd_str.to_string())))?;
+
+    let item_val = if capture_flag {
+        let mut item = Map::new();
+        item.insert("stdout".to_string(), Value::String(stdout));
+        item.insert("stderr".to_string(), Value::String(stderr));
+        item.insert("code".to_string(), serde_json::json!(code));
+        let v = Value::Object(item);
+        if let Some(items_lock) = capture_items {
+            let mut g = items_lock.lock().unwrap_or_else(|e| e.into_inner());
+            g.push(v.clone());
+        }
+        Some(v)
+    } else {
+        None
+    };
+
+    if code == 0 {
+        Ok(item_val)
+    } else {
+        Err(ShellRunErr::shell(
+            "Process finished with error.",
+            cmd_str,
+            code,
+        ))
+    }
+}
+
+async fn execute_shell_string_with_options(
+    state: &ShellSharedState,
+    cmd_str: &str,
+    scope: &ShellExecScope,
+    expr_cap: Option<String>,
+    expr_retry: Option<ShellRetryConfig>,
+    scope_items: Option<&Mutex<Vec<Value>>>,
+) -> Result<(), ShellRunErr> {
+    let eff_retry = expr_retry.or_else(|| scope.retry.clone());
+    let local_cap_items: Option<Mutex<Vec<Value>>> = expr_cap.as_ref().map(|_| Mutex::new(Vec::new()));
+    let target_items: Option<&Mutex<Vec<Value>>> = match (&local_cap_items, scope_items) {
+        (Some(m), _) => Some(m),
+        (None, s) => s,
+    };
+    let capture_flag = target_items.is_some();
+
+    let run_once = || async {
+        let _ = run_single_shell_cmd_captured(state, cmd_str, scope, capture_flag, target_items).await?;
+        Ok(())
+    };
+
+    if let Some(ref rcfg) = eff_retry {
+        with_shell_retry(rcfg, &state.cancel, run_once).await?;
+    } else {
+        run_once().await?;
+    }
+
+    if let (Some(c_name), Some(m)) = (expr_cap, local_cap_items) {
+        let items = m.into_inner().unwrap_or_else(|e| e.into_inner());
+        let mut cap_obj = Map::new();
+        cap_obj.insert("items".to_string(), Value::Array(items));
+        state.insert_capture_and_runtime(c_name, Value::Object(cap_obj));
+    }
+    Ok(())
+}
+
+fn merge_shell_env_overlay(
+    base: &HashMap<String, String>,
+    env_val: &Value,
+) -> Result<HashMap<String, String>, crate::core::flow_engine::FlowStepError> {
+    if env_val.is_null() {
+        return Ok(base.clone());
+    }
+    let validated = validate_and_merge_env("shell", Some(env_val), true)?;
+    let mut merged = base.clone();
+    if let Some(map) = env_val.as_object() {
+        for (k, v) in map {
+            if v.is_null() {
+                merged.remove(k);
+            } else if let Some(val) = validated.get(k) {
+                merged.insert(k.clone(), val.clone());
+            }
+        }
+    }
+    Ok(merged)
+}
+
+fn child_scope_from_obj(
+    base: &ShellExecScope,
+    obj: &Map<String, Value>,
+) -> Result<ShellExecScope, ShellRunErr> {
+    let mut next = base.clone();
+    if let Some(oe) = obj.get("onError").and_then(|v| v.as_str()) {
+        next.on_error = oe.to_string();
+    }
+    if let Some(ev) = obj.get("env") {
+        next.env = validate_and_merge_env("shell", Some(ev), true)?;
+    }
+    if let Some(w) = obj
+        .get("wdir")
+        .or_else(|| obj.get("cwd"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        next.wdir = Some(PathBuf::from(expand_tilde(w)));
+    }
+    if let Some(r) = obj.get("retry") {
+        next.retry = normalize_shell_retry_config(r);
+    }
+    if let Some(cn) = obj.get("captureName").and_then(|v| v.as_str()) {
+        next.capture_name = Some(cn.to_string());
+        next.mirror_capture_to_runtime = false;
+    } else if !base.mirror_capture_to_runtime {
+        next.capture_name = None;
+    }
+    next.timeout_ms = None;
+    Ok(next)
+}
+
+fn value_to_cmd_vec(v: &Value) -> Vec<Value> {
+    match v {
+        Value::Array(arr) => arr.clone(),
+        other => vec![other.clone()],
+    }
+}
+
+fn process_shell_commands(
+    state: Arc<ShellSharedState>,
+    commands: Vec<Value>,
+    scope: ShellExecScope,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ShellRunErr>> + Send>> {
+    Box::pin(async move {
+        let scope_items: Option<Mutex<Vec<Value>>> = scope.capture_name.as_ref().map(|_| Mutex::new(Vec::new()));
+
+        for original_cmd in commands {
+            let effective_ctx = state.effective_context(&scope.loop_ctx);
+            let step_res: Result<(), ShellRunErr> = async {
+                // Defer body template resolution for `each::` and `pipe::` so loop/step variables resolve per iteration.
+                if let Some(raw_obj) = original_cmd.as_object() {
+                    if let Some(expr_k) = raw_obj.keys().find(|k| k.contains("::")) {
+                        if let Some((proc_name, _)) = parse_shell_expr_head(expr_k) {
+                            if proc_name == "each" || proc_name == "pipe" {
+                                let orig_val = raw_obj.get(expr_k).cloned().unwrap_or(Value::Null);
+                                return dispatch_shell_expr_object(
+                                    Arc::clone(&state),
+                                    expr_k,
+                                    orig_val.clone(),
+                                    orig_val,
+                                    raw_obj.len(),
+                                    &scope,
+                                    &effective_ctx,
+                                    scope_items.as_ref(),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+
+                let cmd = process_shell_templates(&original_cmd, &effective_ctx)?;
+                match cmd {
+                    Value::String(s) => {
+                        let (inline_cap, inline_retry, actual) =
+                            parse_shell_command_str(&state.step_label, &s)?;
+                        let rcfg = inline_retry.map(ShellRetryConfig::default_with_attempts);
+                        execute_shell_string_with_options(
+                            &state,
+                            &actual,
+                            &scope,
+                            inline_cap,
+                            rcfg,
+                            scope_items.as_ref(),
+                        )
+                        .await
+                    }
+                    Value::Object(obj) => {
+                        if let Some(expr_k) = obj.keys().find(|k| k.contains("::")).cloned() {
+                            let processed_val = obj.get(&expr_k).cloned().unwrap_or(Value::Null);
+                            let original_val = original_cmd
+                                .as_object()
+                                .and_then(|m| m.get(&expr_k))
+                                .cloned()
+                                .unwrap_or_else(|| processed_val.clone());
+                            dispatch_shell_expr_object(
+                                Arc::clone(&state),
+                                &expr_k,
+                                processed_val,
+                                original_val,
+                                obj.len(),
+                                &scope,
+                                &effective_ctx,
+                                scope_items.as_ref(),
+                            )
+                            .await
+                        } else {
+                            dispatch_shell_keyword_object(
+                                Arc::clone(&state),
+                                obj,
+                                &scope,
+                                &effective_ctx,
+                                scope_items.as_ref(),
+                            )
+                            .await
+                        }
+                    }
+                    _ => Err(ShellRunErr::from(unsupported_shell_error(
+                        &state.step_label,
+                        "unsupported command entry",
+                    ))),
+                }
+            }
+            .await;
+
+            if let Err(err) = step_res {
+                if err.is_cancelled() || coordinator().is_shutting_down() {
+                    return Err(err);
+                }
+                if err.err.name.as_deref() == Some("InputError") {
+                    return Err(err);
+                }
+                state.record_error(err.to_error_entry(&scope.on_error));
+                if scope.on_error == "throw" {
+                    return Err(err);
+                } else if scope.on_error == "stop" {
+                    set_shell_exit_code_if_unset(err.code_i32().unwrap_or(1));
+                    break;
+                }
+            }
+        }
+
+        if let (Some(c_name), Some(m)) = (scope.capture_name, scope_items) {
+            let items = m.into_inner().unwrap_or_else(|e| e.into_inner());
+            if !items.is_empty() || !scope.mirror_capture_to_runtime {
+                let mut cap_obj = Map::new();
+                cap_obj.insert("items".to_string(), Value::Array(items));
+                if scope.mirror_capture_to_runtime {
+                    state.insert_capture_and_runtime(c_name, Value::Object(cap_obj));
+                } else {
+                    state.insert_capture(c_name, Value::Object(cap_obj));
+                }
+            }
+        }
+
+        Ok(())
+    })
+}

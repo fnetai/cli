@@ -221,19 +221,22 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(userSrcMod).not.toContain('broken');
   }, 60_000);
 
-  test('shell: refuses unsupported @fnet/shell-flow forms at build time with actionable messages', () => {
+  test('shell: refuses unsupported Step 5b @fnet/shell-flow forms at build time with actionable messages', () => {
     const refusedCases = [
-      ['steps:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - steps:\n                - "echo hi"\n`, 'steps:'],
-      ['parallel:', `main:\n  steps:\n    - s:\n        shell:\n          parallel:\n            - "echo a"\n`, 'parallel:'],
-      ['retry::', `main:\n  steps:\n    - s:\n        shell: "retry::2::echo hi"\n`, 'retry::'],
-      ['each::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - each::item::$.list:\n                - "echo hi"\n`, 'each::'],
-      ['when:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - command: "echo hi"\n              when: "true"\n`, 'when:'],
-      ['fork:', `main:\n  steps:\n    - s:\n        shell:\n          fork:\n            - "echo bg"\n`, 'fork:'],
       ['json::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::out: "{}"\n`, 'json::'],
+      ['txt::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - txt::uppercase::out: "hi"\n`, 'txt::'],
       ['file::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - file::read::out: "a.txt"\n`, 'file::'],
       ['http::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - http::get::out: "https://example.com"\n`, 'http::'],
-      ['echo:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - echo: "hello"\n`, 'echo:'],
-      ['{{...}} template', `main:\n  steps:\n    - s:\n        shell: "echo {{$.x}}"\n`, '{{...}}'],
+      ['encode::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - encode::base64::out: "hi"\n`, 'encode::'],
+      ['decode::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - decode::base64::out: "aGk="\n`, 'decode::'],
+      ['hash::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - hash::sha256::out: "hi"\n`, 'hash::'],
+      ['time::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - time::now::out: ""\n`, 'time::'],
+      ['assert::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - assert::equal::ok: "a,a"\n`, 'assert::'],
+      ['env::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - env::get::out: "HOME"\n`, 'env::'],
+      ['prompt::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - prompt::confirm::ok: "Continue?"\n`, 'prompt::'],
+      ['filemap:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - filemap:\n                target: out\n`, 'filemap:'],
+      ['pause:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pause: true\n`, 'pause:'],
+      ['pipe:: with Step 5b builtin', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pipe::res:\n                - "printf hi"\n                - "txt::uppercase::u"\n`, 'txt::'],
       ['empty object entry', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - {}\n`, 'command'],
     ];
 
@@ -263,13 +266,14 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     const fnetYml = fs.readFileSync(path.join(plain, '.workspace', 'fnet.yml'), 'utf8');
     expect(fnetYml).not.toContain('flowNeedsProcess');
     expect(fnetYml).not.toContain('flowNeedsCallBin');
+    expect(fnetYml).not.toContain('flowNeedsShell');
     expect(fnetYml).not.toContain('flowHasUserSrc');
     const cliRs = fs.readFileSync(path.join(plain, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliRs).not.toContain('get_shell_exit_code');
     const engineRs = fs.readFileSync(path.join(plain, '.workspace', 'src', 'flow_engine.rs'), 'utf8');
     expect(engineRs).not.toContain('CancelToken');
 
-    // pipeline:-only flow adds tokio process/signal, but MUST NOT add sha2 crate (F5 gating)
+    // pipeline:-only flow adds tokio process/signal, but MUST NOT add sha2 crate or shell runner (F5/Step 5a gating)
     const pipeOnly = makeProject(`main:\n  steps:\n    - p:\n        pipeline: echo\n        format: text\n        return: v::out\n`, { name: 'pipe-only-guard' });
     const rPipe = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: pipeOnly, encoding: 'utf8' });
     expect(rPipe.status).toBe(0);
@@ -277,6 +281,9 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(cargoPipe).toContain('"process"');
     expect(cargoPipe).toContain('"signal"');
     expect(cargoPipe).not.toContain('sha2');
+    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'fnet.yml'), 'utf8')).not.toContain('flowNeedsShell');
+    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'src', 'call_bin.rs'), 'utf8')).not.toContain('pub async fn run_shell');
+    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8')).not.toContain('get_shell_exit_code');
 
     const withBin = makeProject(`main:\n  steps:\n    - c:\n        call: bin:my-tool\n        return: v::out\n`, { name: 'with-bin' });
     const r2 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: withBin, encoding: 'utf8' });
@@ -286,6 +293,8 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     expect(cargo2).toContain('"process"');
     expect(cargo2).toContain('"signal"');
     expect(cargo2).toContain('sha2');
+    expect(fs.readFileSync(path.join(withBin, '.workspace', 'fnet.yml'), 'utf8')).not.toContain('flowNeedsShell');
+    expect(fs.readFileSync(path.join(withBin, '.workspace', 'src', 'call_bin.rs'), 'utf8')).not.toContain('pub async fn run_shell');
   }, 60_000);
 
   test('shell: shorthand builds natively in Rust (with IR shorthand: "shell") while other npm: blocks remain refused', () => {

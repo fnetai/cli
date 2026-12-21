@@ -1,0 +1,147 @@
+{# Keyword shell command object dispatcher: when, exit, sleep, echo, steps, parallel, fork, command. #}
+
+async fn dispatch_shell_keyword_object(
+    state: Arc<ShellSharedState>,
+    obj: Map<String, Value>,
+    scope: &ShellExecScope,
+    effective_ctx: &Value,
+    scope_items: Option<&Mutex<Vec<Value>>>,
+) -> Result<(), ShellRunErr> {
+    validate_shell_cmd_keys(&state.step_label, &obj)?;
+
+    if let Some(when_val) = obj.get("when") {
+        if !evaluate_shell_when(when_val) {
+            return Ok(());
+        }
+    }
+
+    let timeout_spec = obj.get("timeout").and_then(parse_shell_timeout_secs);
+    let key_count = obj.len();
+
+    if let Some(exit_val) = obj.get("exit") {
+        if key_count != 1 {
+            return Err(ShellRunErr::from(
+                crate::core::flow_engine::FlowStepError::new(
+                    "Exit command object must contain only the \"exit\" key",
+                ),
+            ));
+        }
+        return execute_shell_exit(exit_val, state.graceful_timeout_ms).await;
+    }
+    if let Some(sleep_val) = obj.get("sleep") {
+        if key_count != 1 {
+            return Err(ShellRunErr::from(
+                crate::core::flow_engine::FlowStepError::new(
+                    "Sleep command object must contain only the \"sleep\" key",
+                ),
+            ));
+        }
+        return execute_shell_sleep(sleep_val, effective_ctx, &state.cancel).await;
+    }
+    if let Some(echo_val) = obj.get("echo") {
+        if key_count != 1 {
+            return Err(ShellRunErr::from(
+                crate::core::flow_engine::FlowStepError::new(
+                    "Echo command object must contain only the \"echo\" key",
+                ),
+            ));
+        }
+        return execute_shell_echo(echo_val, effective_ctx, scope, &state.cancel).await;
+    }
+
+    if let Some(steps_val) = obj.get("steps") {
+        let child_scope = child_scope_from_obj(scope, &obj)?;
+        let use_script = obj.get("useScript").and_then(|v| v.as_bool()).unwrap_or(false);
+        let steps_vec = value_to_cmd_vec(steps_val);
+        let retry_cfg = child_scope.retry.clone();
+        let st_outer = Arc::clone(&state);
+        let fut = async move {
+            let run_body = || {
+                let st = Arc::clone(&st_outer);
+                let sv = steps_vec.clone();
+                let sc = child_scope.clone();
+                async move {
+                    if use_script {
+                        execute_steps_with_script(
+                            &st,
+                            &sv,
+                            &sc.env,
+                            sc.wdir.as_deref(),
+                            sc.capture_name.as_deref(),
+                            sc.mirror_capture_to_runtime,
+                        )
+                        .await
+                    } else {
+                        process_shell_commands(st, sv, sc).await
+                    }
+                }
+            };
+            if let Some(ref rcfg) = retry_cfg {
+                with_shell_retry(rcfg, &st_outer.cancel, run_body).await
+            } else {
+                run_body().await
+            }
+        };
+        return with_shell_timeout(timeout_spec, fut).await;
+    }
+
+    if let Some(par_val) = obj.get("parallel") {
+        let child_scope = child_scope_from_obj(scope, &obj)?;
+        let par_vec = value_to_cmd_vec(par_val);
+        let retry_cfg = child_scope.retry.clone();
+        let st_outer = Arc::clone(&state);
+        let fut = async move {
+            let run_body = || {
+                let st = Arc::clone(&st_outer);
+                let pv = par_vec.clone();
+                let sc = child_scope.clone();
+                async move { handle_shell_parallel(st, pv, sc).await }
+            };
+            if let Some(ref rcfg) = retry_cfg {
+                with_shell_retry(rcfg, &st_outer.cancel, run_body).await
+            } else {
+                run_body().await
+            }
+        };
+        return with_shell_timeout(timeout_spec, fut).await;
+    }
+
+    if let Some(fork_val) = obj.get("fork") {
+        let child_scope = child_scope_from_obj(scope, &obj)?;
+        let fork_vec = value_to_cmd_vec(fork_val);
+        let st_outer = Arc::clone(&state);
+        let fut = async move {
+            handle_shell_fork(st_outer, fork_vec, child_scope);
+            Ok(())
+        };
+        return with_shell_timeout(timeout_spec, fut).await;
+    }
+
+    if let Some(raw_cmd) = obj.get("command").and_then(|v| v.as_str()) {
+        let mut child_scope = child_scope_from_obj(scope, &obj)?;
+        if let Some(ev) = obj.get("env") {
+            child_scope.env = merge_shell_env_overlay(&scope.env, ev)?;
+        }
+        let cmd_timeout_ms = obj.get("timeout").and_then(parse_duration_ms).or(scope.timeout_ms);
+        child_scope.timeout_ms = cmd_timeout_ms;
+        let (inline_cap, inline_retry, actual) = parse_shell_command_str(&state.step_label, raw_cmd)?;
+        let eff_cap = child_scope.capture_name.clone().or(inline_cap);
+        let eff_retry = inline_retry
+            .map(ShellRetryConfig::default_with_attempts)
+            .or_else(|| child_scope.retry.clone());
+        return execute_shell_string_with_options(
+            &state,
+            &actual,
+            &child_scope,
+            eff_cap,
+            eff_retry,
+            scope_items,
+        )
+        .await;
+    }
+
+    Err(ShellRunErr::from(unsupported_shell_error(
+        &state.step_label,
+        "object entry without action key",
+    )))
+}

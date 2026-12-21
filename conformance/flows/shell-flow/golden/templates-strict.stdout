@@ -1,0 +1,5 @@
+{
+  "ok_strict": "ok",
+  "err0": "Required template variable not found: missing",
+  "err1": "Cannot use strict mode (!) with default value for template variable: present"
+}

@@ -1,4 +1,14 @@
-{# Native Rust shell: runner (strict subset with @fnet/shell-flow parity). #}
+{# Native Rust shell: / npm:@fnet/shell-flow runner (Step 5a core orchestration + templates). #}
 {%- include "./validate.rs.njk" %}
+{%- include "./state.rs.njk" %}
+{%- include "./templates.rs.njk" %}
+{%- include "./when.rs.njk" %}
+{%- include "./retry.rs.njk" %}
 {%- include "./run-one.rs.njk" %}
+{%- include "./script.rs.njk" %}
+{%- include "./builtins.rs.njk" %}
+{%- include "./concurrency.rs.njk" %}
+{%- include "./dispatch-expr.rs.njk" %}
+{%- include "./dispatch-keyword.rs.njk" %}
+{%- include "./dispatch.rs.njk" %}
 {%- include "./run.rs.njk" %}

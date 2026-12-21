@@ -1,63 +1,95 @@
-{# Shell exit code tracking, unsupported processor/template checks, and command validation. #}
+{# Step 5b processor/key refusal sets, expression parser, and shell command validators. #}
 
 // ============================================================================
-// 3. Native Rust `shell:` runner (strict subset with exact @fnet/shell-flow parity)
+// 3. Native Rust `shell:` / `npm:@fnet/shell-flow` runner (Step 5a)
 // ============================================================================
 
-static SHELL_EXIT_CODE: AtomicI32 = AtomicI32::new(0);
-
-pub fn get_shell_exit_code() -> i32 {
-    SHELL_EXIT_CODE.load(Ordering::SeqCst)
-}
-
-fn set_shell_exit_code_if_unset(code: i32) {
-    let normalized = if code == 0 { 1 } else { code };
-    let _ = SHELL_EXIT_CODE.compare_exchange(0, normalized, Ordering::SeqCst, Ordering::SeqCst);
-}
-
-const UNSUPPORTED_SHELL_PROCESSORS: &[&str] = &[
-    "retry", "each", "pipe", "json", "txt", "file", "http", "encode", "decode", "hash", "time",
-    "assert", "env", "prompt",
+const STEP5B_SHELL_PROCESSORS: &[&str] = &[
+    "json", "txt", "file", "http", "encode", "decode", "hash", "time", "assert", "env", "prompt",
 ];
 
-fn contains_shell_template(s: &str) -> bool {
-    if let Some(start) = s.find("\x7b\x7b") {
-        s[start + 2..].contains("\x7d\x7d")
-    } else {
-        false
-    }
-}
+const STEP5B_SHELL_KEYS: &[&str] = &["filemap", "pause"];
 
-fn unsupported_shell_error(step_label: &str, form: &str) -> crate::core::flow_engine::FlowStepError {
+const ALLOWED_SHELL_TOP_KEYS: &[&str] = &[
+    "commands",
+    "parallel",
+    "fork",
+    "context",
+    "retry",
+    "env",
+    "wdir",
+    "cwd",
+    "onError",
+    "timeout",
+    "captureName",
+    "gracefulTimeout",
+];
+
+const ALLOWED_SHELL_CMD_KEYS: &[&str] = &[
+    "command",
+    "steps",
+    "parallel",
+    "fork",
+    "useScript",
+    "sleep",
+    "echo",
+    "exit",
+    "when",
+    "retry",
+    "env",
+    "wdir",
+    "cwd",
+    "onError",
+    "timeout",
+    "captureName",
+];
+
+fn unsupported_shell_error(
+    step_label: &str,
+    form: &str,
+) -> crate::core::flow_engine::FlowStepError {
     crate::core::flow_engine::FlowStepError::new(format!(
         "Step {step_label}: shell: '{form}' is not supported in Rust flows yet; use a Bun flow, or call a shell-flow binary via call: bin:."
     ))
     .with_name("InputError")
 }
 
-fn validate_shell_command_str(
+/// Parses `@fnet/expression` head: `/^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/`.
+fn parse_shell_expr_head(s: &str) -> Option<(&str, &str)> {
+    let idx = s.find("::")?;
+    if idx == 0 {
+        return None;
+    }
+    let proc_name = &s[..idx];
+    let bytes = proc_name.as_bytes();
+    if !bytes[0].is_ascii_lowercase() {
+        return None;
+    }
+    if !bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
+    {
+        return None;
+    }
+    let rest = &s[idx + 2..];
+    let first = rest.chars().next()?;
+    if first.is_whitespace() {
+        return None;
+    }
+    Some((proc_name, rest))
+}
+
+/// Peels chained `capture::<name>::` and `retry::<attempts>::` prefixes from a string command.
+/// Refuses Step 5b builtin processors cleanly.
+fn parse_shell_command_str(
     step_label: &str,
     raw: &str,
-) -> Result<(Option<String>, String), crate::core::flow_engine::FlowStepError> {
-    if contains_shell_template(raw) {
-        return Err(unsupported_shell_error(step_label, "\x7b\x7b...\x7d\x7d"));
-    }
+) -> Result<(Option<String>, Option<usize>, String), crate::core::flow_engine::FlowStepError> {
     let mut cap_name: Option<String> = None;
+    let mut retry_attempts: Option<usize> = None;
     let mut current = raw;
-    loop {
-        let Some(idx) = current.find("::") else {
-            break;
-        };
-        let proc_name = &current[..idx];
-        let valid_ident = !proc_name.is_empty()
-            && proc_name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-        if !valid_ident {
-            break;
-        }
+    while let Some((proc_name, rest)) = parse_shell_expr_head(current) {
         if proc_name == "capture" {
-            let rest = &current[idx + 2..];
             let Some(sep) = rest.find("::") else {
                 return Err(crate::core::flow_engine::FlowStepError::new(
                     "Invalid capture expression format. Expected: capture::<name>::<command>",
@@ -75,10 +107,76 @@ fn validate_shell_command_str(
             current = rest[sep + 2..].trim();
             continue;
         }
-        if UNSUPPORTED_SHELL_PROCESSORS.contains(&proc_name) {
+        if proc_name == "retry" {
+            let Some(sep) = rest.find("::") else {
+                return Err(crate::core::flow_engine::FlowStepError::new(
+                    "Invalid retry expression format. Expected: retry::<attempts>::<command>",
+                )
+                .with_name("InputError"));
+            };
+            let attempts_str = rest[..sep].trim();
+            let attempts: usize = attempts_str.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
+                crate::core::flow_engine::FlowStepError::new(format!(
+                    "Invalid retry attempts: {attempts_str}. Must be a positive integer."
+                ))
+                .with_name("InputError")
+            })?;
+            retry_attempts = Some(attempts);
+            current = rest[sep + 2..].trim();
+            continue;
+        }
+        if STEP5B_SHELL_PROCESSORS.contains(&proc_name) {
             return Err(unsupported_shell_error(step_label, &format!("{proc_name}::")));
         }
         break;
     }
-    Ok((cap_name, current.to_string()))
+    Ok((cap_name, retry_attempts, current.to_string()))
+}
+
+fn validate_shell_top_keys(
+    step_label: &str,
+    config: &Map<String, Value>,
+) -> Result<(), crate::core::flow_engine::FlowStepError> {
+    for key in config.keys() {
+        if !ALLOWED_SHELL_TOP_KEYS.contains(&key.as_str()) {
+            if let Some(idx) = key.find("::") {
+                return Err(unsupported_shell_error(
+                    step_label,
+                    &format!("{}::", &key[..idx]),
+                ));
+            }
+            return Err(unsupported_shell_error(step_label, &format!("{key}:")));
+        }
+    }
+    if !config.contains_key("commands")
+        && !config.contains_key("parallel")
+        && !config.contains_key("fork")
+    {
+        return Err(unsupported_shell_error(
+            step_label,
+            "object without commands/parallel/fork",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_shell_cmd_keys(
+    step_label: &str,
+    obj: &Map<String, Value>,
+) -> Result<(), crate::core::flow_engine::FlowStepError> {
+    for k in obj.keys() {
+        if STEP5B_SHELL_KEYS.contains(&k.as_str()) {
+            return Err(unsupported_shell_error(step_label, &format!("{k}:")));
+        }
+        if !ALLOWED_SHELL_CMD_KEYS.contains(&k.as_str()) {
+            if let Some(idx) = k.find("::") {
+                return Err(unsupported_shell_error(
+                    step_label,
+                    &format!("{}::", &k[..idx]),
+                ));
+            }
+            return Err(unsupported_shell_error(step_label, &format!("{k}:")));
+        }
+    }
+    Ok(())
 }

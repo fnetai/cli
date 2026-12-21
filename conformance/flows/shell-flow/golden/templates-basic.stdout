@@ -1,0 +1,8 @@
+{
+  "greet": "hi-world",
+  "from_rt": "hi-world-one",
+  "def": "fallback",
+  "cond_yes": "--verbose",
+  "cond_no": "xy",
+  "null_v": "null"
+}

@@ -1,0 +1,118 @@
+{# Conditional `when:` evaluator matching @fnet/shell-flow evaluateWhen semantics. #}
+
+fn shell_when_is_falsy_string(s: &str) -> bool {
+    matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "false" | "0" | "" | "null" | "undefined"
+    )
+}
+
+fn shell_when_to_number(v: &Value) -> f64 {
+    match v {
+        Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+        Value::Bool(b) => if *b { 1.0 } else { 0.0 },
+        Value::Null => 0.0,
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                0.0
+            } else {
+                t.parse::<f64>().unwrap_or(f64::NAN)
+            }
+        }
+        Value::Array(arr) => {
+            if arr.is_empty() {
+                0.0
+            } else if arr.len() == 1 {
+                shell_when_to_number(&arr[0])
+            } else {
+                f64::NAN
+            }
+        }
+        Value::Object(_) => f64::NAN,
+    }
+}
+
+fn shell_when_value_truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn evaluate_shell_when(condition: &Value) -> bool {
+    match condition {
+        Value::Null => false,
+        Value::String(s) => !shell_when_is_falsy_string(s),
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Value::Array(arr) => !arr.is_empty(),
+        Value::Object(map) => {
+            if let Some(eq_val) = map.get("equal") {
+                let (a, b) = match eq_val.as_array() {
+                    Some(arr) => (arr.first(), arr.get(1)),
+                    None => (None, None),
+                };
+                let sa = a.map(shell_value_to_string).unwrap_or_else(|| "undefined".to_string());
+                let sb = b.map(shell_value_to_string).unwrap_or_else(|| "undefined".to_string());
+                return sa == sb;
+            }
+            if let Some(not_val) = map.get("not") {
+                return match not_val {
+                    Value::String(s) => shell_when_is_falsy_string(s),
+                    other => !shell_when_value_truthy(other),
+                };
+            }
+            if let Some(contains_val) = map.get("contains") {
+                let (hay, needle) = match contains_val.as_array() {
+                    Some(arr) => (arr.first(), arr.get(1)),
+                    None => (None, None),
+                };
+                if let Some(Value::Array(arr)) = hay {
+                    return needle.is_some_and(|n| arr.contains(n));
+                }
+                let sh = hay.map(shell_value_to_string).unwrap_or_else(|| "undefined".to_string());
+                let sn = needle.map(shell_value_to_string).unwrap_or_else(|| "undefined".to_string());
+                return sh.contains(&sn);
+            }
+            if let Some(gt_val) = map.get("gt") {
+                let Some(arr) = gt_val.as_array() else { return false; };
+                if arr.len() < 2 {
+                    return false;
+                }
+                return shell_when_to_number(&arr[0]) > shell_when_to_number(&arr[1]);
+            }
+            if let Some(gte_val) = map.get("gte") {
+                let Some(arr) = gte_val.as_array() else { return false; };
+                if arr.len() < 2 {
+                    return false;
+                }
+                return shell_when_to_number(&arr[0]) >= shell_when_to_number(&arr[1]);
+            }
+            if let Some(lt_val) = map.get("lt") {
+                let Some(arr) = lt_val.as_array() else { return false; };
+                if arr.len() < 2 {
+                    return false;
+                }
+                return shell_when_to_number(&arr[0]) < shell_when_to_number(&arr[1]);
+            }
+            if let Some(lte_val) = map.get("lte") {
+                let Some(arr) = lte_val.as_array() else { return false; };
+                if arr.len() < 2 {
+                    return false;
+                }
+                return shell_when_to_number(&arr[0]) <= shell_when_to_number(&arr[1]);
+            }
+            if let Some(exists_val) = map.get("exists") {
+                let raw = shell_value_to_string(exists_val);
+                let trimmed = raw.trim();
+                // Match @fnet/shell-flow `existsSync(path.resolve(String(condition.exists).trim()))`.
+                return Path::new(trimmed).exists();
+            }
+            !map.is_empty()
+        }
+    }
+}

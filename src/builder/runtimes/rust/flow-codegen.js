@@ -251,15 +251,26 @@ export function parseCrateCallRef(p) {
   };
 }
 
+export function isShellFlowCall(p) {
+  if (!p || typeof p !== 'object') return false;
+  if (p.shorthand === 'shell') return true;
+  if (p.callKind !== 'atom') return false;
+  if (p.from || p.import || (p.libMember && p.libMember !== 'default')) return false;
+  const libName = String(p.lib?.name || p.call || '');
+  return libName === 'npm:@fnet/shell-flow' || (p.lib?.protocol === 'npm:' && p.lib?.name === '@fnet/shell-flow');
+}
+
 /**
  * Inspect `ir` to determine which optional Rust runtime pieces the generated crate needs:
  * - `needsProcess`: `call_bin.rs` + Tokio `process`/`io-util` features (`call: bin:`, `pipeline:`, `shell:`)
+ * - `needsShell`: `call_bin/shell/` runner + `get_shell_exit_code()` (`shell:`, `call: npm:@fnet/shell-flow`)
  * - `srcCalls`: local `src/<name>.rs` references
  * - `crateCalls`: external `crate:<name>::<fn>` references
  */
 export function detectRustFlowRequirements(ir) {
   let needsProcess = false;
   let needsCallBin = false;
+  let needsShell = false;
   let needsHttp = false;
   let needsSignals = false;
   const srcCalls = [];
@@ -284,8 +295,9 @@ export function detectRustFlowRequirements(ir) {
         needsCallBin = true;
         continue;
       }
-      if (p.shorthand === 'shell') {
+      if (isShellFlowCall(p)) {
         needsProcess = true;
+        needsShell = true;
         continue;
       }
       if (p.callKind === 'atom') {
@@ -304,20 +316,30 @@ export function detectRustFlowRequirements(ir) {
     }
   }
 
-  return { needsProcess, needsCallBin, needsHttp, needsSignals, srcCalls, crateCalls };
+  return { needsProcess, needsCallBin, needsShell, needsHttp, needsSignals, srcCalls, crateCalls };
 }
 
-const UNSUPPORTED_SHELL_PROCESSORS = new Set([
-  'retry', 'each', 'pipe', 'json', 'txt', 'file', 'http', 'encode', 'decode',
+const STEP5B_SHELL_PROCESSORS = new Set([
+  'json', 'txt', 'file', 'http', 'encode', 'decode',
   'hash', 'time', 'assert', 'env', 'prompt',
 ]);
 
+const STEP5B_SHELL_KEYS = new Set([
+  'filemap', 'pause',
+]);
+
 const ALLOWED_SHELL_TOP_KEYS = new Set([
-  'commands', 'wdir', 'cwd', 'env', 'onError', 'timeout', 'captureName',
+  'commands', 'parallel', 'fork', 'context', 'retry', 'env', 'wdir', 'cwd',
+  'onError', 'timeout', 'captureName', 'gracefulTimeout',
 ]);
 
 const ALLOWED_SHELL_CMD_KEYS = new Set([
-  'command', 'wdir', 'cwd', 'env', 'onError', 'timeout', 'captureName',
+  'command', 'steps', 'parallel', 'fork', 'useScript', 'sleep', 'echo', 'exit',
+  'when', 'retry', 'env', 'wdir', 'cwd', 'onError', 'timeout', 'captureName',
+]);
+
+const SHELL_ACTION_KEYS = new Set([
+  'command', 'steps', 'parallel', 'fork', 'sleep', 'echo', 'exit',
 ]);
 
 function shellUnsupportedError(stepKey, form) {
@@ -335,35 +357,18 @@ function shellEntriesOf(val) {
   return Object.entries(val);
 }
 
-function checkShellTemplates(stepKey, val) {
-  if (typeof val === 'string') {
-    if (/\{\{[\s\S]*?\}\}/.test(val)) {
-      throw shellUnsupportedError(stepKey, '{{...}}');
-    }
-    return;
-  }
-  if (Array.isArray(val)) {
-    for (const item of val) checkShellTemplates(stepKey, item);
-    return;
-  }
-  const entries = shellEntriesOf(val);
-  if (entries) {
-    for (const [, v] of entries) checkShellTemplates(stepKey, v);
-  }
+function containsTemplateBraces(s) {
+  return typeof s === 'string' && /\{\{[\s\S]*?\}\}/.test(s);
 }
 
 function validateShellCommandString(stepKey, raw) {
-  if (/\{\{[\s\S]*?\}\}/.test(raw)) {
-    throw shellUnsupportedError(stepKey, '{{...}}');
-  }
   let cur = raw;
   while (true) {
-    const idx = cur.indexOf('::');
-    if (idx <= 0) break;
-    const proc = cur.slice(0, idx);
-    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(proc)) break;
+    const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(cur);
+    if (!m) break;
+    const proc = m[1];
+    const rest = m[2];
     if (proc === 'capture') {
-      const rest = cur.slice(idx + 2);
       const sep = rest.indexOf('::');
       if (sep === -1 || !rest.slice(0, sep).trim()) {
         throw new Error(
@@ -373,10 +378,53 @@ function validateShellCommandString(stepKey, raw) {
       cur = rest.slice(sep + 2).trim();
       continue;
     }
-    if (UNSUPPORTED_SHELL_PROCESSORS.has(proc)) {
+    if (proc === 'retry') {
+      const sep = rest.indexOf('::');
+      if (sep === -1 || !rest.slice(0, sep).trim()) {
+        throw new Error(
+          `Step ${stepKey}: shell: invalid retry expression '${raw}'. Expected 'retry::<attempts>::<command>'.`
+        );
+      }
+      const attemptsRaw = rest.slice(0, sep).trim();
+      if (!containsTemplateBraces(attemptsRaw)) {
+        const attempts = Number(attemptsRaw);
+        if (!Number.isInteger(attempts) || attempts <= 0) {
+          throw new Error(
+            `Step ${stepKey}: shell: invalid retry attempts '${attemptsRaw}'. Must be a positive integer.`
+          );
+        }
+      }
+      cur = rest.slice(sep + 2).trim();
+      continue;
+    }
+    if (STEP5B_SHELL_PROCESSORS.has(proc)) {
       throw shellUnsupportedError(stepKey, `${proc}::`);
     }
     break;
+  }
+}
+
+function validateShellEntryList(stepKey, val) {
+  if (val === undefined || val === null) return;
+  if (isExprIR(val) && val.$expr !== 'object') return;
+  if (Array.isArray(val)) {
+    for (const item of val) validateShellCommandEntry(stepKey, item);
+  } else {
+    validateShellCommandEntry(stepKey, val);
+  }
+}
+
+function validateShellPipeSteps(stepKey, val) {
+  if (val === undefined || val === null) return;
+  if (isExprIR(val) && val.$expr !== 'object') return;
+  const steps = Array.isArray(val) ? val : [val];
+  for (const s of steps) {
+    if (typeof s === 'string') {
+      const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(s);
+      if (m && STEP5B_SHELL_PROCESSORS.has(m[1])) {
+        throw shellUnsupportedError(stepKey, `${m[1]}::`);
+      }
+    }
   }
 }
 
@@ -389,56 +437,95 @@ function validateShellCommandEntry(stepKey, entry) {
   const entries = shellEntriesOf(entry);
   if (entries) {
     const keys = entries.map(([k]) => k);
-    const captureEntry = entries.find(([k]) => k.startsWith('capture::'));
-    if (captureEntry) {
+    const exprEntry = entries.find(([k]) => k.includes('::'));
+    if (exprEntry) {
+      const [exprKey, exprVal] = exprEntry;
+      const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(exprKey);
+      if (!m) {
+        const idx = exprKey.indexOf('::');
+        throw shellUnsupportedError(stepKey, `${exprKey.slice(0, idx)}::`);
+      }
+      const proc = m[1];
+      const stmt = m[2];
+      if (STEP5B_SHELL_PROCESSORS.has(proc)) {
+        throw shellUnsupportedError(stepKey, `${proc}::`);
+      }
       if (entries.length > 1) {
-        const other = entries.find(([k]) => !k.startsWith('capture::'));
+        const other = entries.find(([k]) => k !== exprKey);
         if (other) throw shellUnsupportedError(stepKey, `${other[0]}:`);
       }
-      const [, capVal] = captureEntry;
-      if (typeof capVal === 'string') {
-        validateShellCommandString(stepKey, capVal);
-      } else if (isExprIR(capVal) && capVal.$expr !== 'object') {
-        // Dynamic expression
-      } else {
-        const nestedEntries = shellEntriesOf(capVal);
-        if (nestedEntries && nestedEntries.length > 0) {
-          throw shellUnsupportedError(stepKey, `${nestedEntries[0][0]}:`);
+      if (proc === 'capture') {
+        if (!stmt.trim()) {
+          throw new Error(`Step ${stepKey}: shell: invalid capture key '${exprKey}'. Expected 'capture::<name>'.`);
         }
-        throw shellUnsupportedError(stepKey, 'capture:: non-string');
+        validateShellCommandEntry(stepKey, exprVal);
+        return;
       }
-      return;
+      if (proc === 'retry') {
+        const attemptsRaw = stmt.trim();
+        if (!containsTemplateBraces(attemptsRaw)) {
+          const attempts = Number(attemptsRaw);
+          if (!Number.isInteger(attempts) || attempts <= 0) {
+            throw new Error(
+              `Step ${stepKey}: shell: invalid retry attempts '${attemptsRaw}'. Must be a positive integer.`
+            );
+          }
+        }
+        validateShellCommandEntry(stepKey, exprVal);
+        return;
+      }
+      if (proc === 'each') {
+        const sep = stmt.indexOf('::');
+        if (sep === -1 || !stmt.slice(0, sep).trim() || !stmt.slice(sep + 2).trim()) {
+          throw new Error(
+            `Step ${stepKey}: shell: invalid each expression '${exprKey}'. Expected 'each::<itemName>::<arrayPath>'.`
+          );
+        }
+        validateShellEntryList(stepKey, exprVal);
+        return;
+      }
+      if (proc === 'pipe') {
+        if (!stmt.trim()) {
+          throw new Error(`Step ${stepKey}: shell: invalid pipe key '${exprKey}'. Expected 'pipe::<name>'.`);
+        }
+        validateShellPipeSteps(stepKey, exprVal);
+        return;
+      }
+      throw shellUnsupportedError(stepKey, `${proc}::`);
     }
 
-    // Check every key on the command object
+    // Check every key on the keyword command object
     for (const [k] of entries) {
+      if (STEP5B_SHELL_KEYS.has(k)) {
+        throw shellUnsupportedError(stepKey, `${k}:`);
+      }
       if (!ALLOWED_SHELL_CMD_KEYS.has(k)) {
-        const idx = k.indexOf('::');
-        if (idx > 0) {
-          throw shellUnsupportedError(stepKey, `${k.slice(0, idx)}::`);
-        }
         throw shellUnsupportedError(stepKey, `${k}:`);
       }
     }
 
-    const cmdEntry = entries.find(([k]) => k === 'command');
-    if (!cmdEntry) {
+    const hasAction = keys.some((k) => SHELL_ACTION_KEYS.has(k));
+    if (!hasAction) {
       throw new Error(
-        `Step ${stepKey}: shell: command object entry has no 'command' or 'capture::' key ` +
+        `Step ${stepKey}: shell: command object entry has no action key ('command', 'steps', 'parallel', 'fork', 'sleep', 'echo', 'exit', or 'capture::'/'retry::'/'each::'/'pipe::') ` +
         `(got ${keys.length > 0 ? keys.join(', ') : 'empty object'}). Unsupported shell forms are not supported in Rust flows yet; ` +
         `use a Bun flow, or call a shell-flow binary via call: bin:.`
       );
     }
-    if (typeof cmdEntry[1] === 'string') {
-      validateShellCommandString(stepKey, cmdEntry[1]);
-    } else if (!isExprIR(cmdEntry[1])) {
-      throw shellUnsupportedError(stepKey, 'command');
-    }
+
     for (const [k, v] of entries) {
-      if (k === 'onError' && typeof v === 'string' && !['stop', 'continue', 'throw'].includes(v)) {
+      if (k === 'onError' && typeof v === 'string' && !containsTemplateBraces(v) && !['stop', 'continue', 'throw'].includes(v)) {
         throw new Error(`Step ${stepKey}: shell: invalid onError '${v}'. Expected 'stop', 'continue', or 'throw'.`);
       }
-      checkShellTemplates(stepKey, v);
+      if (k === 'command') {
+        if (typeof v === 'string') {
+          validateShellCommandString(stepKey, v);
+        } else if (!isExprIR(v)) {
+          throw shellUnsupportedError(stepKey, 'command');
+        }
+      } else if (k === 'steps' || k === 'parallel' || k === 'fork') {
+        validateShellEntryList(stepKey, v);
+      }
     }
     return;
   }
@@ -474,28 +561,21 @@ function validateRustShellArgs(stepKey, args) {
       throw shellUnsupportedError(stepKey, `${k}:`);
     }
   }
-  const cmdsEntry = entries.find(([k]) => k === 'commands');
-  if (!cmdsEntry) {
+  const hasRootAction = entries.some(([k]) => k === 'commands' || k === 'parallel' || k === 'fork');
+  if (!hasRootAction) {
     const keys = entries.map(([k]) => k);
     throw new Error(
-      `Step ${stepKey}: shell: object has no 'commands' key (got ${keys.length > 0 ? keys.join(', ') : 'empty object'}). ` +
+      `Step ${stepKey}: shell: object has no 'commands', 'parallel', or 'fork' key (got ${keys.length > 0 ? keys.join(', ') : 'empty object'}). ` +
       `Unsupported shell forms are not supported in Rust flows yet; use a Bun flow, or call a shell-flow binary via call: bin:.`
     );
   }
   for (const [k, v] of entries) {
-    if (k === 'onError' && typeof v === 'string' && !['stop', 'continue', 'throw'].includes(v)) {
+    if (k === 'onError' && typeof v === 'string' && !containsTemplateBraces(v) && !['stop', 'continue', 'throw'].includes(v)) {
       throw new Error(`Step ${stepKey}: shell: invalid onError '${v}'. Expected 'stop', 'continue', or 'throw'.`);
     }
-    if (k !== 'commands') {
-      checkShellTemplates(stepKey, v);
+    if (k === 'commands' || k === 'parallel' || k === 'fork') {
+      validateShellEntryList(stepKey, v);
     }
-  }
-  const cmdsVal = cmdsEntry[1];
-  if (isExprIR(cmdsVal) && cmdsVal.$expr !== 'object') return;
-  if (Array.isArray(cmdsVal)) {
-    for (const item of cmdsVal) validateShellCommandEntry(stepKey, item);
-  } else {
-    validateShellCommandEntry(stepKey, cmdsVal);
   }
 }
 
@@ -650,18 +730,13 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       case 'call': {
         const p = node.payload || {};
         if (p.callKind === 'bin') break;
-        if (p.shorthand === 'shell') {
+        if (isShellFlowCall(p)) {
           validateRustShellArgs(key, p.args);
           break;
         }
         if (p.callKind === 'atom') {
           const libName = String(p.lib?.name || p.from || p.import || p.call || '');
           const protocol = p.lib?.protocol || '';
-          if (libName === 'npm:@fnet/shell-flow') {
-            throw new Error(
-              `Step ${key} calls 'npm:@fnet/shell-flow' directly. Use the 'shell:' shorthand or a Bun flow.`
-            );
-          }
           if (protocol === 'npm:' || libName.startsWith('npm:')) {
             throw new Error(
               `Step ${key} calls '${libName}'. Rust flows cannot call npm packages directly (strict runtime isolation): ` +

@@ -7,11 +7,19 @@
 
 #![allow(dead_code)]
 
+{%- if rust.flowNeedsShell or rust.flowNeedsCallBin %}
 use serde_json::{Map, Value};
+{%- else %}
+use serde_json::Value;
+{%- endif %}
 use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::collections::VecDeque;
+{%- if rust.flowNeedsShell %}
 use std::path::{Path, PathBuf};
+{%- else %}
+use std::path::PathBuf;
+{%- endif %}
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -46,4 +54,6 @@ const SHA256_CACHE_MAX: usize = 256;
 {%- include "./call_bin/process/index.rs.njk" %}
 {%- include "./call_bin/call/index.rs.njk" %}
 {%- include "./call_bin/pipeline.rs.njk" %}
+{%- if rust.flowNeedsShell %}
 {%- include "./call_bin/shell/index.rs.njk" %}
+{%- endif %}

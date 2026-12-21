@@ -1,0 +1,445 @@
+main:
+  params:
+    - m_templates_basic: false
+    - m_templates_strict: false
+    - m_steps_capture: false
+    - m_steps_script: false
+    - m_parallel: false
+    - m_fork: false
+    - m_when: false
+    - m_each: false
+    - m_pipe: false
+    - m_retry: false
+    - m_timeout: false
+    - m_sleep_echo: false
+    - m_npm_alias: false
+  steps:
+    - d1:
+        if::v::m_templates_basic:
+          steps:
+            - r:
+                call: templates_basic
+                result: out
+            - ret:
+                return: v::out.value
+    - d2:
+        if::v::m_templates_strict:
+          steps:
+            - r:
+                call: templates_strict
+                result: out
+            - ret:
+                return: v::out.value
+    - d3:
+        if::v::m_steps_capture:
+          steps:
+            - r:
+                call: steps_capture
+                result: out
+            - ret:
+                return: v::out.value
+    - d4:
+        if::v::m_steps_script:
+          steps:
+            - r:
+                call: steps_script
+                result: out
+            - ret:
+                return: v::out.value
+    - d5:
+        if::v::m_parallel:
+          steps:
+            - r:
+                call: parallel_case
+                result: out
+            - ret:
+                return: v::out.value
+    - d6:
+        if::v::m_fork:
+          steps:
+            - r:
+                call: fork_case
+                result: out
+            - ret:
+                return: v::out.value
+    - d7:
+        if::v::m_when:
+          steps:
+            - r:
+                call: when_case
+                result: out
+            - ret:
+                return: v::out.value
+    - d8:
+        if::v::m_each:
+          steps:
+            - r:
+                call: each_case
+                result: out
+            - ret:
+                return: v::out.value
+    - d9:
+        if::v::m_pipe:
+          steps:
+            - r:
+                call: pipe_case
+                result: out
+            - ret:
+                return: v::out.value
+    - d10:
+        if::v::m_retry:
+          steps:
+            - r:
+                call: retry_case
+                result: out
+            - ret:
+                return: v::out.value
+    - d11:
+        if::v::m_timeout:
+          steps:
+            - r:
+                call: timeout_case
+                result: out
+            - ret:
+                return: v::out.value
+    - d12:
+        if::v::m_sleep_echo:
+          steps:
+            - r:
+                call: sleep_echo_case
+                result: out
+            - ret:
+                return: v::out.value
+    - d13:
+        if::v::m_npm_alias:
+          steps:
+            - r:
+                call: npm_alias_case
+                result: out
+            - ret:
+                return: v::out.value
+    - fallback:
+        return: none
+
+templates_basic:
+  steps:
+    - run:
+        shell:
+          context:
+            who: world
+            flag: true
+            nested:
+              arr:
+                - zero
+                - one
+            nullable: null
+          commands:
+            - "capture::greet::printf 'hi-{{who}}'"
+            - "capture::from_rt::printf '{{$.greet.items[0].stdout}}-{{nested.arr[1]}}'"
+            - "capture::def::printf '{{missing || fallback}}'"
+            - "capture::cond_yes::printf '%s' '{{flag ? --verbose}}'"
+            - "capture::cond_no::printf 'x{{unset ? --nope}}y'"
+            - "capture::null_v::printf '{{nullable}}'"
+        result: res
+    - done:
+        return:
+          greet: v::res.greet.items[0].stdout
+          from_rt: v::res.from_rt.items[0].stdout
+          def: v::res.def.items[0].stdout
+          cond_yes: v::res.cond_yes.items[0].stdout
+          cond_no: v::res.cond_no.items[0].stdout
+          null_v: v::res.null_v.items[0].stdout
+
+templates_strict:
+  steps:
+    - run:
+        shell:
+          onError: continue
+          context:
+            present: ok
+          commands:
+            - "capture::ok_strict::printf '{{present!}}'"
+            - "printf '{{missing!}}'"
+            - "printf '{{present! || bad}}'"
+        result: res
+    - done:
+        return:
+          ok_strict: v::res.ok_strict.items[0].stdout
+          err0: v::res.errors[0].message
+          err1: v::res.errors[1].message
+
+steps_capture:
+  steps:
+    - run:
+        shell:
+          env:
+            BASE_V: base
+          commands:
+            - steps:
+                - "printf 'one-%s' \"$BASE_V-$SUB_V\""
+                - "printf 'two'"
+              captureName: grp
+              env:
+                SUB_V: sub
+            - "capture::after::printf 'done'"
+        result: res
+    - done:
+        return:
+          grp_0: v::res.grp.items[0].stdout
+          grp_1: v::res.grp.items[1].stdout
+          after: v::res.after.items[0].stdout
+
+steps_script:
+  steps:
+    - run:
+        shell:
+          commands:
+            - steps:
+                - "X=scriptval"
+                - "printf '%s' \"$X\""
+              useScript: true
+              captureName: scr
+        result: res
+    - done:
+        return:
+          stdout: v::res.scr.stdout
+          code: v::res.scr.code
+
+parallel_case:
+  steps:
+    - top:
+        shell:
+          parallel:
+            - "capture::p1::printf 'alpha'"
+            - "capture::p2::printf 'beta'"
+        result: r_top
+    - nested:
+        shell:
+          commands:
+            - parallel:
+                - "capture::n1::printf 'gamma'"
+                - "capture::n2::printf 'delta'"
+            - "capture::joined::printf '{{$.n1.items[0].stdout}}+{{$.n2.items[0].stdout}}'"
+        result: r_nested
+    - done:
+        return:
+          p1: v::r_top.p1.items[0].stdout
+          p2: v::r_top.p2.items[0].stdout
+          joined: v::r_nested.joined.items[0].stdout
+
+fork_case:
+  steps:
+    - top:
+        shell:
+          fork:
+            - "capture::f1::printf 'fork-a'"
+            - "capture::f2::printf 'fork-b'"
+        result: r_top
+    - nested:
+        shell:
+          commands:
+            - fork:
+                - "capture::bg::printf 'bg-done'"
+            - sleep: 0.1
+            - "capture::seen::printf '{{$.bg.items[0].stdout}}'"
+        result: r_nested
+    - done:
+        return:
+          f1: v::r_top.f1.items[0].stdout
+          f2: v::r_top.f2.items[0].stdout
+          seen: v::r_nested.seen.items[0].stdout
+
+when_case:
+  steps:
+    - run:
+        shell:
+          context:
+            env_name: prod
+            count: 10
+            tags:
+              - rust
+              - bun
+          commands:
+            - when: "true"
+              steps:
+                - "capture::w_str_t::printf 'yes'"
+            - when: "false"
+              steps:
+                - "capture::w_str_f::printf 'no'"
+            - when: "0"
+              steps:
+                - "capture::w_str_0::printf 'no'"
+            - when:
+                equal:
+                  - "{{env_name}}"
+                  - prod
+              steps:
+                - "capture::w_eq::printf 'yes'"
+            - when:
+                not: "false"
+              steps:
+                - "capture::w_not::printf 'yes'"
+            - when:
+                contains:
+                  - "hello-world"
+                  - "world"
+              steps:
+                - "capture::w_cont_s::printf 'yes'"
+            - when:
+                gt:
+                  - "{{count}}"
+                  - 5
+              steps:
+                - "capture::w_gt::printf 'yes'"
+            - when:
+                gte:
+                  - "{{count}}"
+                  - 10
+              steps:
+                - "capture::w_gte::printf 'yes'"
+            - when:
+                lt:
+                  - "{{count}}"
+                  - 20
+              steps:
+                - "capture::w_lt::printf 'yes'"
+            - when:
+                lte:
+                  - "{{count}}"
+                  - 10
+              steps:
+                - "capture::w_lte::printf 'yes'"
+            - when:
+                exists: "."
+              steps:
+                - "capture::w_ex_t::printf 'yes'"
+            - when:
+                exists: "/nonexistent-fnet-shell-5a-path-xyz"
+              steps:
+                - "capture::w_ex_f::printf 'no'"
+        result: res
+    - done:
+        return:
+          w_str_t: v::res.w_str_t.items[0].stdout
+          w_str_f: v::res.w_str_f
+          w_str_0: v::res.w_str_0
+          w_eq: v::res.w_eq.items[0].stdout
+          w_not: v::res.w_not.items[0].stdout
+          w_cont_s: v::res.w_cont_s.items[0].stdout
+          w_gt: v::res.w_gt.items[0].stdout
+          w_gte: v::res.w_gte.items[0].stdout
+          w_lt: v::res.w_lt.items[0].stdout
+          w_lte: v::res.w_lte.items[0].stdout
+          w_ex_t: v::res.w_ex_t.items[0].stdout
+          w_ex_f: v::res.w_ex_f
+
+each_case:
+  steps:
+    - run:
+        shell:
+          context:
+            items:
+              - a
+              - b
+              - c
+          commands:
+            - each::it::items:
+                - "capture::got_{{it}}::printf 'val-{{it}}'"
+            - "capture::summary::printf '{{$.got_a.items[0].stdout}},{{$.got_b.items[0].stdout}},{{$.got_c.items[0].stdout}}'"
+        result: res
+    - done:
+        return:
+          summary: v::res.summary.items[0].stdout
+
+pipe_case:
+  steps:
+    - run:
+        shell:
+          commands:
+            - pipe::greeting:
+                - "printf 'first\n'"
+                - "printf 'hello-pipe\n\n'"
+            - "capture::echoed::printf 'got:{{$.greeting}}'"
+        result: res
+    - done:
+        return:
+          in_dollar: v::res.$.greeting
+          in_top: v::res.greeting
+          echoed: v::res.echoed.items[0].stdout
+
+retry_case:
+  steps:
+    - run:
+        shell:
+          onError: continue
+          commands:
+            - "capture::tmpf::sh -c 'f=$(mktemp); rm -f \"$f\"; printf \"%s\" \"$f\"'"
+            - steps:
+                - "capture::retried::sh -c 'c=0; [ -f \"{{$.tmpf.items[0].stdout}}\" ] && c=$(cat \"{{$.tmpf.items[0].stdout}}\"); c=$((c+1)); echo $c > \"{{$.tmpf.items[0].stdout}}\"; if [ $c -lt 3 ]; then exit 1; fi; printf \"ok-on-%s\" \"$c\"'"
+              retry:
+                attempts: 3
+                delay: 20
+                factor: 1
+                codes:
+                  - 1
+            - "rm -f \"{{$.tmpf.items[0].stdout}}\""
+            - steps:
+                - "sh -c 'exit 2'"
+              retry:
+                attempts: 3
+                delay: 20
+                codes:
+                  - 1
+        result: res
+    - done:
+        return:
+          retried: v::res.retried.items[0].stdout
+          nonretry_code: v::res.error.code
+
+timeout_case:
+  steps:
+    - run:
+        shell:
+          onError: continue
+          commands:
+            - steps:
+                - "sleep 2"
+              timeout: 0.1
+        result: res
+    - done:
+        return:
+          code: v::res.error.code
+          command: v::res.error.command
+          message: v::res.error.message
+
+sleep_echo_case:
+  steps:
+    - run:
+        shell:
+          context:
+            who: flownet
+          commands:
+            - sleep: 0.02
+            - echo: "echo-hi-{{who}}"
+            - "capture::ok::printf 'after-sleep-echo'"
+        result: res
+    - done:
+        return:
+          ok: v::res.ok.items[0].stdout
+
+npm_alias_case:
+  steps:
+    - run:
+        call: npm:@fnet/shell-flow
+        args:
+          context:
+            tag: direct
+          commands:
+            - "capture::msg::printf 'alias-{{tag}}'"
+            - "capture::ref::printf '{{$.msg.items[0].stdout}}!'"
+        result: res
+    - done:
+        return:
+          msg: v::res.msg.items[0].stdout
+          ref: v::res.ref.items[0].stdout
+          dollar_ref: v::res.$.ref.items[0].stdout
