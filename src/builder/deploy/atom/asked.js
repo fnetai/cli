@@ -2,7 +2,9 @@
 // run (params.runs), and the addresses that serve it (params.address). Both are off unless the
 // target says them: publishing runs nothing and opens nothing. With runs, who answers the asks
 // of its flows (params.roles, params.direct) and which Vault secrets its declared names read
-// (params.secrets) go in the same request (fnetai/cli#486; AS3, VT5 of fnetai/atom).
+// (params.secrets) go in the same request (fnetai/cli#486; AS3, VT5 of fnetai/atom). The
+// triggers that run its flows by a time or by a change (params.triggers) are written after the
+// addresses (fnetai/cli#487; TR2, TR3, TR15 of fnetai/atom).
 //
 // Two readings, in two moments of a deploy:
 //   askedOf   what the target says, checked for its form alone. It needs no build, so a deploy
@@ -123,6 +125,65 @@ function secretsOf(secrets, where) {
   return out;
 }
 
+const TRIGGER_KEYS = ['name', 'flow', 'every', 'at', 'on', 'params', 'version', 'off', 'replace'];
+const KINDS = ['created', 'updated', 'moved', 'removed'];
+
+/** params.triggers in one form, each checked as an Atom checks a trigger (TR2, TR3, TR15). */
+function triggersOf(said, where) {
+  const given = Array.isArray(said) ? said : [said];
+  const out = given.map((one, index) => {
+    const which = given.length > 1 ? `${where}, trigger ${index + 1}` : `${where}, params.triggers`;
+    if (!isPlainObject(one)) throw new Error(`${which} is not a trigger: say name:, flow: and when, every: <seconds> or on: { under: <id of an atom> }.`);
+    const unknown = Object.keys(one).filter(key => !TRIGGER_KEYS.includes(key));
+    if (unknown.length) throw new Error(`${which} says ${list(unknown)}, which a trigger of a target does not have. It has: ${TRIGGER_KEYS.join(', ')}.`);
+    if (!isName(one.name) || one.name.length > 255 || one.name.includes('/')) throw new Error(`${which} has name: ${JSON.stringify(one.name)}: a trigger has a name of 1 to 255 characters, without a "/", under the root triggers of the Atom.`);
+    const name = one.name.trim();
+    if (!isName(one.flow)) throw new Error(`${which} (${name}) has no flow: the flow of the build it runs.`);
+    const byTime = one.every !== undefined && one.every !== null;
+    const byChange = one.on !== undefined && one.on !== null;
+    if (byTime === byChange) throw new Error(`${which} (${name}) ${byTime ? 'says both every: and on:; a trigger fires by a time or by a change' : 'does not say when it fires: every: <seconds> (60 to 604800), or on: { under: <id of an atom> }'}.`);
+    const trigger = { name, flow: one.flow.trim() };
+    if (byTime) {
+      if (!Number.isInteger(one.every) || one.every < 60 || one.every > 604800) throw new Error(`${which} (${name}) has every: ${JSON.stringify(one.every)}. It is a whole number of seconds from 60 to 604800 (a week), counted from the epoch: 3600 is on the hour.`);
+      trigger.every = one.every;
+      if (one.at !== undefined && one.at !== null) {
+        if (!Number.isInteger(one.at) || one.at < 0 || one.at >= one.every) throw new Error(`${which} (${name}) has at: ${JSON.stringify(one.at)}. It is a whole number of seconds from 0 to less than every (${one.every}): every: 86400, at: 10800 is each day at 03:00 UTC.`);
+        trigger.at = one.at;
+      }
+    }
+    else {
+      if (one.at !== undefined && one.at !== null) throw new Error(`${which} (${name}) says at: and on:; at belongs to a trigger by a time.`);
+      const on = one.on;
+      if (!isPlainObject(on) || !isName(on.under) || Object.keys(on).some(key => !['under', 'kinds', 'types'].includes(key)))
+        throw new Error(`${which} (${name}) has on: ${JSON.stringify(on)}. It is { under: <id of an atom>, kinds?: [${KINDS.join(', ')}], types?: [...] }.`);
+      if (on.kinds !== undefined && (!Array.isArray(on.kinds) || on.kinds.length < 1 || on.kinds.length > 4 || !on.kinds.every(kind => KINDS.includes(kind)) || new Set(on.kinds).size !== on.kinds.length))
+        throw new Error(`${which} (${name}) has on.kinds: ${JSON.stringify(on.kinds)}. It is one to four of ${KINDS.join(', ')}, each once.`);
+      if (on.types !== undefined && (!Array.isArray(on.types) || on.types.length < 1 || on.types.length > 16 || !on.types.every(isName) || new Set(on.types).size !== on.types.length))
+        throw new Error(`${which} (${name}) has on.types: ${JSON.stringify(on.types)}. It is one to sixteen type names, each once.`);
+      trigger.on = { under: on.under.trim(), ...(on.kinds ? { kinds: [...on.kinds] } : {}), ...(on.types ? { types: [...on.types] } : {}) };
+    }
+    if (one.params !== undefined && one.params !== null) {
+      if (!isPlainObject(one.params)) throw new Error(`${which} (${name}) has params: ${JSON.stringify(one.params)}. It is an object: what the flow is run with each time (no secret: whoever may get the trigger reads it).`);
+      trigger.params = one.params;
+    }
+    if (one.version !== undefined) {
+      if (typeof one.version !== 'string') throw new Error(`${which} (${name}) has version: ${JSON.stringify(one.version)}, which YAML read as ${one.version === null ? 'nothing' : `a ${typeof one.version}`}. Write it in quotes: version: "^1.0.0".`);
+      if (!isRange(one.version.trim())) throw new Error(`${which} (${name}) has version: ${JSON.stringify(one.version)}, which is neither a version nor a range as an Atom reads one (1.2.0, ^1.0.0, *). Without it the trigger runs the highest version that was let run.`);
+      trigger.version = one.version.trim();
+    }
+    if (one.off !== undefined && one.off !== null) {
+      if (typeof one.off !== 'boolean') throw new Error(`${which} (${name}) has off: ${JSON.stringify(one.off)}. Say off: true to keep it from firing.`);
+      trigger.off = one.off;
+    }
+    if (one.replace !== undefined && typeof one.replace !== 'boolean') throw new Error(`${which} (${name}) has replace: ${JSON.stringify(one.replace)}. Say replace: true to change a trigger that runs another package.`);
+    if (one.replace === true) trigger.replace = true;
+    return trigger;
+  });
+  const twice = out.map(one => one.name).find((name, index, all) => all.indexOf(name) !== index);
+  if (twice) throw new Error(`${where} names the trigger ${twice} twice; a name is one trigger.`);
+  return out;
+}
+
 /**
  * What the target says, in one form: `runs` (undefined, true or a list of names) and
  * `addresses` (a list, empty when none). Throws, naming the target and the key, for what is
@@ -211,12 +272,14 @@ export function askedOf(target) {
   const twice = addresses.map(one => sameAt(one.at)).find((at, index, all) => all.indexOf(at) !== index);
   if (twice) throw new Error(`${where} names the address ${twice} twice; an address serves one thing.`);
 
-  return { runs, addresses, ...(roles ? { roles } : {}), ...(direct !== undefined ? { direct } : {}), ...(secrets ? { secrets } : {}) };
+  const triggers = params.triggers === undefined || params.triggers === null ? [] : triggersOf(params.triggers, where);
+
+  return { runs, addresses, ...(triggers.length ? { triggers } : {}), ...(roles ? { roles } : {}), ...(direct !== undefined ? { direct } : {}), ...(secrets ? { secrets } : {}) };
 }
 
 /** Whether what is asked needs a token that names flow.run: letting run, or an address that runs a flow. */
 export function asksToRun(asked) {
-  return asked.runs !== undefined || asked.addresses.some(one => one.flow !== undefined);
+  return asked.runs !== undefined || asked.addresses.some(one => one.flow !== undefined) || (asked.triggers ?? []).length > 0;
 }
 
 /**
@@ -269,7 +332,27 @@ export function planOf({ target, asked, name, doc }) {
     return { at: one.at, replace: one.replace === true, what: `serves the page (${folder})`, serves: { files: { of: name, ...version, folder, ...(one.index ? { index: one.index } : {}), ...(one.fallback ? { fallback: one.fallback } : {}) } } };
   });
 
-  return { runs, addresses };
+  const triggers = (asked.triggers ?? []).map(one => {
+    if (!host?.file) throw new Error(`${where} asks for a trigger (${one.name}) that runs the flow ${JSON.stringify(one.flow)}, and ${noFile}`);
+    if (!can.includes(one.flow)) throw new Error(`${where} asks for a trigger (${one.name}) that runs ${JSON.stringify(one.flow)}, which the build cannot run in an Atom. It can run: ${can.length ? list(can) : 'nothing'}.`);
+    if (runs && !runs.flows.includes(one.flow)) throw new Error(`${where} asks for a trigger (${one.name}) that runs ${JSON.stringify(one.flow)}, and params.runs does not let that flow run (it names ${list(runs.flows)}).`);
+    const when = one.every !== undefined ? `every ${one.every} s${one.at !== undefined ? ` at ${one.at} s` : ''}` : `when an atom changes under ${one.on.under}`;
+    return {
+      name: one.name,
+      what: `runs ${one.flow} ${when}${one.off ? ' (off)' : ''}`,
+      replace: one.replace === true,
+      write: {
+        name: one.name,
+        runs: { of: name, flow: one.flow, ...(one.version !== undefined ? { version: one.version } : {}), ...(one.params !== undefined ? { params: one.params } : {}) },
+        ...(one.every !== undefined ? { every: one.every } : {}),
+        ...(one.at !== undefined ? { at: one.at } : {}),
+        ...(one.on !== undefined ? { on: one.on } : {}),
+        ...(one.off !== undefined ? { off: one.off } : {}),
+      },
+    };
+  });
+
+  return { runs, addresses, triggers };
 }
 
 /**

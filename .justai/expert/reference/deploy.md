@@ -388,6 +388,28 @@ with `flow` in a target without `runs`, and no version let run before).
 A deploy does not take back: it says `runs: false` of no version and removes no address.
 Each case with its message: `let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`.
 
+### Triggers: `triggers`
+
+Since the CLI after 1.70.0 (`@fnet/atom-registry` 0.1.5, fnetai/cli#487) a target writes the
+triggers that run its flows, after its addresses, with `write-trigger`:
+
+| Key | Holds |
+| --- | --- |
+| `name` | the trigger's name under the root `triggers` (1 to 255 characters, no `/`) |
+| `flow` | a flow the build can run, and that `runs` lets run when it is said |
+| `every`, `at` | by a time: every so many seconds (60 to 604800) from the epoch; `at` 0 to less than `every` |
+| `on` | by a change: `{ under: <id of an atom>, kinds?: [created, updated, moved, removed], types?: [...] }` |
+| `params` | an object, what the flow is run with each time; readable by whoever may get the trigger |
+| `version` | a version or a range, in quotes; not said: the highest version let run |
+| `off` | `true` keeps it from firing |
+| `replace: true` | change a trigger that runs another package |
+
+One or a list; each name once. A trigger needs the token that names `flow.run`, as `runs` does.
+The deploy says `Trigger <name> was made`, `was changed` or `is as it was` (one that says the same
+is not written again: writing begins it anew), and stops at one that runs another package unless
+`replace: true`. It removes no trigger. The task:
+`let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md` ("Triggers").
+
 ### Who answers the asks, and which secrets: `roles`, `direct`, `secrets`
 
 Since the CLI after 1.70.0 (`@fnet/atom-registry` 0.1.4, fnetai/cli#486), a target with `runs`
