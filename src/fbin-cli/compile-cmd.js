@@ -56,6 +56,15 @@ export const builder = {
     type: 'boolean',
     default: false
   },
+  trim: {
+    describe: "Leave out the Bun and Node.js APIs the program never calls: about half the size (Bun's --trim, experimental; test the binary before shipping it)",
+    type: 'boolean',
+    default: false
+  },
+  'trim-locales': {
+    describe: 'With trim: keep only these locales, with commas (en,de-AT); implies --trim',
+    type: 'string'
+  },
   'autoload-dotenv': {
     describe: "Whether the binary loads .env from the folder it runs in (Bun's default: yes)",
     type: 'boolean'
@@ -142,6 +151,7 @@ export const handler = async (argv) => {
       ...(argv.runtime ? { runtime: String(argv.runtime) } : {}),
       sourcemap: argv.sourcemap,
       bytecode: argv.bytecode,
+      trim: argv.trimLocales ? { locales: String(argv.trimLocales).split(',').map((locale) => locale.trim()).filter(Boolean) } : argv.trim === true,
       autoloadDotenv: argv.autoloadDotenv,
       autoloadBunfig: argv.autoloadBunfig,
       assets: (argv.asset ?? []).map(String),

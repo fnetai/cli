@@ -268,6 +268,8 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           cwd: projectDir,
           inherit: true,
           ...(isBun ? { protocols: ['call/1'], runtime: 'bun' } : {}),
+          // features.cli.trim: true, or { locales: [...] } (#478): Bun's --trim.
+          trim: context.project?.projectFileParsed?.features?.cli?.trim,
         });
         console.log(chalk.green(`Binary compiled successfully: ${path.relative(projectDir, compiled.file)}`));
       } catch (error) {

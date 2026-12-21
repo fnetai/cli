@@ -62,6 +62,18 @@ inside the binary. The binary loads `.env` from the folder it runs in, as every 
 compiles does, unless it was compiled with `--no-autoload-dotenv`. Another system:
 `fbin compile --target linux-x64` (`reference/fbin.md`).
 
+**Its size.** Since Bun 1.5.0 a compiled program carries about 140 MB of runtime. A project
+that says `features.cli.trim: true` is compiled with Bun's `--trim` (experimental): the Bun and
+Node.js APIs it never calls are left out, and a flow CLI goes from 140 MB to about 72 MB. A call
+to an API that was left out throws `ERR_FEATURE_REMOVED`, so run the trimmed binary before
+shipping it (`reference/fbin.md`, `--trim`).
+
+```yaml
+features:
+  cli:
+    trim: true          # or: trim: { locales: [en] }
+```
+
 `fnode cli:install` then hands the binary to `fbin install`, which puts it in `~/.fnet/bin`
 so that it can be run by name. `fnode install` does both in one step.
 
