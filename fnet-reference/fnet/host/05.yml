@@ -23,7 +23,8 @@ $meta:
       context.secret (an Atom), the engine asks it, and only it; without
       a host it reads the environment variable of the name in upper case
       (PAYMENT_KEY), then .fnet/secrets.fnet (name: value) in the working
-      folder and three folders above it, then ~/.fnet/secrets.fnet.
+      folder and every folder above it up to the root (a .fnet/ in a
+      shared folder such as /tmp is skipped), then ~/.fnet/secrets.fnet.
     - |
       A name the project does not declare is refused: by the build where
       a step names it (engine.secret('payment_kye')), when it is read where
