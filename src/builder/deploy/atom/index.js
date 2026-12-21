@@ -255,7 +255,7 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   // fnetai/atom 92742d0); an older one does not, and then the token's own words are asked.
   if (asksToRun(asked)) {
     const could = can.runs ?? (await ask('whoami', {}))?.token?.permissions?.includes('flow.run');
-    if (could !== true) throw new Error(`The target '${target.name}' (atom) asks that ${url} runs what it publishes (params.runs, or an address with flow:), and ${can.runs === false ? 'the Atom says this token could not let a version of it run' : 'its token does not name flow.run'}. That takes a token of an administrator of the Atom that names flow.run and reaches the entry: whoever holds it can have the Atom run what they publish, as the account the Atom runs as. Nothing was packed or sent.`);
+    if (could !== true) throw new Error(`The target '${target.name}' (atom) asks that ${url} runs what it publishes (params.runs, an address with flow:, or a trigger), and ${can.runs === false ? 'the Atom says this token could not let a version of it run' : 'its token does not name flow.run'}. That takes a token of an administrator of the Atom that names flow.run and reaches the entry: whoever holds it can have the Atom run what they publish, as the account the Atom runs as. Nothing was packed or sent.`);
   }
   // ... and, when it binds secrets: binding asks a token that also names vault.write (VT5).
   if (plan.runs?.secrets !== undefined) {
@@ -281,6 +281,7 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
       console.log(`Dry run: ${name} ${version} (${kind}) would be published into ${url}, with an archive of ${fs.statSync(packed.file).size} bytes.`
         + (plan.runs ? ` It would then be let run: ${plan.runs.flows.join(', ')} of ${plan.runs.file}${plan.runs.roles ? `, its asks answered by ${Object.entries(plan.runs.roles).map(([role, targets]) => `${role} (${targets.join(', ')})`).join(', ')}` : ''}${plan.runs.secrets ? `, its secrets bound: ${Object.entries(plan.runs.secrets).map(([secret, to]) => `${secret} to ${typeof to === 'string' ? to : `${to.secret} version ${to.version}`}`).join(', ') || 'none (every binding taken back)'}` : ''}.` : '')
         + plan.addresses.map(one => ` The address ${one.at} would be written: it ${one.what}.`).join('')
+        + plan.triggers.map(one => ` The trigger ${one.name} would be written: it ${one.what}.`).join('')
         + (doc.secrets ? ` It declares the secrets ${doc.secrets.join(', ') || '(none)'}, which the Atom gives it.` : '')
         + ` Nothing was sent.`);
       return;
@@ -344,6 +345,24 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
       const now = await ask('served', { at: one.at }).then(served => givesNow(served, { version, letRun: Boolean(plan.runs) }), () => undefined);
       console.log(`Address ${one.at} ${how}${along}: it ${one.what} of ${name}${one.serves.flow?.version || one.serves.files?.version ? `, ${one.serves.flow?.version || one.serves.files?.version}` : ''}.${typeof now === 'string' ? ` ${now}` : ''}`);
       if (now?.nothing) console.warn(`Warning: atom: the address ${one.at} gives nothing now: ${now.nothing}.`);
+    }
+
+    // Each trigger, after the addresses (#487): made, changed, or left as it was. One that says
+    // the same is not written again, which would begin it anew (TR6, TR18 of fnetai/atom).
+    for (const one of plan.triggers) {
+      let written;
+      try {
+        written = await ask('write-trigger', { ...one.write, replace: one.replace });
+      }
+      catch (error) {
+        const why = error?.name === 'trigger.taken'
+          ? `. ${error.message} In the target that is replace: true under that trigger.`
+          : error?.name === 'permission.denied' ? ': the Atom refused (permission.denied): writing a trigger is an administrator\'s, with a token that names flow.run and reaches the root triggers (and the place of a trigger by a change).'
+          : `: ${error?.message ?? error}.`;
+        throw new Error(`${name} ${version} is published${plan.runs ? ' and let run' : ''}, and the trigger ${one.name} was not written${why}`, { cause: error });
+      }
+      const how = written?.did === 'same' ? 'is as it was' : written?.did === 'changed' ? 'was changed' : 'was made';
+      console.log(`Trigger ${one.name} ${how}: it ${one.what} of ${name}${one.write.runs.version ? `, ${one.write.runs.version}` : ''}.`);
     }
   }
   finally {

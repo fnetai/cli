@@ -31,6 +31,11 @@ queries:
   # Noun/keyword phrases
   - "params.runs"
   - "params.roles"
+  - "params.triggers"
+  - "How do I make a trigger from the deploy target?"
+  - "How do I run a flow every hour in an Atom from fnet deploy?"
+  - "How do I run a flow when an atom changes, from the deploy target?"
+  - "the trigger was not written"
   - "params.secrets"
   - "How do I map the role of an ask when I deploy to an Atom?"
   - "How do I bind a Vault secret to a flow from the deploy target?"
@@ -305,13 +310,56 @@ A binding needs a token that names `vault.write` beside `flow.run`; the deploy s
 packing when it does not. Each new version is let run anew, so the target says these every time;
 the details are in `reference/deploy.md` ("Who answers the asks, and which secrets").
 
+## Triggers: a flow by a time, or by a change
+
+A flow let run can also run without a request: every so many seconds, or when an atom changes
+at or below a place of the Atom. A trigger is an atom under the root `triggers`, and the target
+writes it after its addresses (since the CLI after 1.70.0, fnetai/cli#487):
+
+```yaml
+    params:
+      name: "@acme/shop"
+      runs: [tidy, on-order]
+      triggers:
+        - name: nightly-tidy                 # its name under triggers
+          flow: tidy
+          every: 86400                       # seconds, 60 to 604800, counted from the epoch
+          at: 10800                          # each day at 03:00 UTC
+          params: { older_than_days: 14 }    # what the flow is run with (no secret)
+        - name: new-orders
+          flow: on-order
+          on: { under: ZCRTBeL5GpQe, kinds: [created], types: [order] }   # id of an atom
+```
+
+```text
+Trigger nightly-tidy was made: it runs tidy every 86400 s at 10800 s of @acme/shop.
+Trigger new-orders was made: it runs on-order when an atom changes under ZCRTBeL5GpQe of @acme/shop.
+```
+
+The flow reads why it ran as `engine.trigger` (`{ id, name, due }` by a time; `{ id, name,
+changes, missed }` by a change), and has no `engine.request`. What a firing returns is thrown
+away, so a flow run by a trigger keeps what it has to say somewhere of its own (or waits, and
+is then a run Activity shows).
+
+At the next deploy a trigger that says the same `is as it was` and is not written again
+(writing a trigger begins it anew: what came while it was written is not taken). One that says
+something else `was changed`. One that runs another package stops the deploy, unless
+`replace: true` is said under it. Each trigger can say `version:` (in quotes); without it, it
+runs the highest version that was let run, so with `runs` in the target each deploy is what it
+runs from then on.
+
+Checked before anything is sent: a name (no `/`), a flow, exactly one of `every` and `on`,
+`every` 60 to 604800, `at` 0 to less than `every`, `on` as `{ under, kinds?, types? }`, `params`
+an object, `off` a boolean; the flow is one the build can run and `runs` lets run; and the
+token names `flow.run` (a trigger is an administrator's to write).
+
 ## What it does not do
 
 - It does not take back: a version that was let run stays let run when a later deploy says no
   `runs` (the Atom's `runs: false`, the `let-run` flow of `@fnet/atom-registry`), and an
   address a target no longer names stays where it is.
-- It writes no redirect, no trigger, and not who may open an address (every address it makes
-  is as open as the Atom makes a new one).
+- It writes no redirect, and not who may open an address (every address it makes is as open
+  as the Atom makes a new one). It removes no trigger a target no longer names.
 - Of an Atom before `fnetai/atom` `92742d0` it cannot ask ahead whether the token's user is
   an administrator, nor whether the Atom's settings let a host name: that Atom has no request
   for either, so those two are found after the version is published.
