@@ -27,7 +27,7 @@ import Registry from '@fnet/atom-registry';
 
 import which from '../../common/which.js';
 import { secretsSaidOf } from '../../common/secrets.js';
-import { askedOf, asksToRun, planOf } from './asked.js';
+import { askedOf, asksOf, asksToRun, planOf, warningsOf } from './asked.js';
 
 /** Where the Atom is and as whom to ask: both from the config file, or both from the environment. */
 async function whereAndAsWhom({ target, context }) {
@@ -60,9 +60,14 @@ async function schemaOf({ atom, context }, key) {
   return parsed !== null && typeof parsed === 'object' ? parsed : undefined;
 }
 
+/** The flows of a flow project, as the project file says them with the tags of this deploy. */
+async function contentOf({ atom, context }) {
+  return typeof atom.doc.content === 'string' ? (await fnetYaml({ content: atom.doc.content, tags: context.tags })).parsed : atom.doc.content;
+}
+
 /** The flows of a flow project by name, and what each is offered as. */
 async function flowsOf({ atom, context }) {
-  const content = typeof atom.doc.content === 'string' ? (await fnetYaml({ content: atom.doc.content, tags: context.tags })).parsed : atom.doc.content;
+  const content = await contentOf({ atom, context });
   if (content === null || typeof content !== 'object') return undefined;
   const features = atom.doc.features || {};
   const offered = (list, key) => new Map((list || []).map(one => [one.flow, one[key]]));
@@ -231,6 +236,11 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   const asked = askedOf(target);
   const doc = await docOf({ atom, context, hostFlows });
   const plan = planOf({ target, asked, name, doc });
+  // What would be found only when a run waits, or reads a secret (#486): said before anything is sent.
+  if (plan.runs) {
+    const asks = atom.type === 'workflow' ? asksOf(await contentOf({ atom, context })) : new Map();
+    for (const line of warningsOf({ target, plan, asks, doc })) console.warn(`Warning: ${line}`);
+  }
 
   const { url, token } = await whereAndAsWhom({ target, context });
   const registry = new Registry();
@@ -246,6 +256,12 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   if (asksToRun(asked)) {
     const could = can.runs ?? (await ask('whoami', {}))?.token?.permissions?.includes('flow.run');
     if (could !== true) throw new Error(`The target '${target.name}' (atom) asks that ${url} runs what it publishes (params.runs, or an address with flow:), and ${can.runs === false ? 'the Atom says this token could not let a version of it run' : 'its token does not name flow.run'}. That takes a token of an administrator of the Atom that names flow.run and reaches the entry: whoever holds it can have the Atom run what they publish, as the account the Atom runs as. Nothing was packed or sent.`);
+  }
+  // ... and, when it binds secrets: binding asks a token that also names vault.write (VT5).
+  if (plan.runs?.secrets !== undefined) {
+    const permissions = (await ask('whoami', {}))?.token?.permissions;
+    if (Array.isArray(permissions) && !permissions.includes('vault.write'))
+      throw new Error(`The target '${target.name}' (atom) binds secrets (params.secrets), and its token does not name vault.write, which binding asks of an administrator's token beside flow.run. Nothing was packed or sent.`);
   }
   // ... and whether its gateway answers the hosts of the addresses (since 92742d0): a host it does
   // not answer is refused when it is written, after the version is published.
@@ -263,7 +279,7 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   try {
     if (target.dryRun === true) {
       console.log(`Dry run: ${name} ${version} (${kind}) would be published into ${url}, with an archive of ${fs.statSync(packed.file).size} bytes.`
-        + (plan.runs ? ` It would then be let run: ${plan.runs.flows.join(', ')} of ${plan.runs.file}.` : '')
+        + (plan.runs ? ` It would then be let run: ${plan.runs.flows.join(', ')} of ${plan.runs.file}${plan.runs.roles ? `, its asks answered by ${Object.entries(plan.runs.roles).map(([role, targets]) => `${role} (${targets.join(', ')})`).join(', ')}` : ''}${plan.runs.secrets ? `, its secrets bound: ${Object.entries(plan.runs.secrets).map(([secret, to]) => `${secret} to ${typeof to === 'string' ? to : `${to.secret} version ${to.version}`}`).join(', ') || 'none (every binding taken back)'}` : ''}.` : '')
         + plan.addresses.map(one => ` The address ${one.at} would be written: it ${one.what}.`).join('')
         + (doc.secrets ? ` It declares the secrets ${doc.secrets.join(', ') || '(none)'}, which the Atom gives it.` : '')
         + ` Nothing was sent.`);
@@ -299,12 +315,14 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
     // says so, and what the Atom was not asked stays as it was.
     if (plan.runs) {
       try {
-        await ask('let-run', { name, version, file: plan.runs.file, flows: plan.runs.flows });
+        await ask('let-run', { name, version, file: plan.runs.file, flows: plan.runs.flows, roles: plan.runs.roles, direct: plan.runs.direct, secrets: plan.runs.secrets });
       }
       catch (error) {
         throw new Error(`${name} ${version} is published, and was not let run: ${whyOf(error, 'runs')}. Nothing of it runs${plan.addresses.length ? ', and no address was written' : ''}. Put that right and deploy again (it publishes the next version), or say it of this one with the let-run flow of @fnet/atom-registry.`, { cause: error });
       }
-      console.log(`Let run: ${plan.runs.flows.join(', ')} of ${name} ${version} (${plan.runs.file}).`);
+      console.log(`Let run: ${plan.runs.flows.join(', ')} of ${name} ${version} (${plan.runs.file}).`
+        + (plan.runs.roles ? ` Its asks are answered by: ${Object.entries(plan.runs.roles).map(([role, targets]) => `${role} (${targets.join(', ')})`).join(', ')}.` : '')
+        + (plan.runs.secrets ? ` Its secrets are bound: ${Object.entries(plan.runs.secrets).map(([secret, to]) => `${secret} to ${typeof to === 'string' ? to : `${to.secret} version ${to.version}`}`).join(', ') || 'none (every binding taken back)'}.` : ''));
     }
 
     for (const one of plan.addresses) {

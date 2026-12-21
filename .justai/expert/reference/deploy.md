@@ -388,6 +388,45 @@ with `flow` in a target without `runs`, and no version let run before).
 A deploy does not take back: it says `runs: false` of no version and removes no address.
 Each case with its message: `let-a-deploy-run-a-flow-and-write-its-address-in-an-atom.md`.
 
+### Who answers the asks, and which secrets: `roles`, `direct`, `secrets`
+
+Since the CLI after 1.70.0 (`@fnet/atom-registry` 0.1.4, fnetai/cli#486), a target with `runs`
+can say, in the same `PUT .../<version>/runs`, who answers the asks of its flows and which
+secrets of the Atom's Vault its declared names read. Each is said of the version this deploy
+lets run; a new version starts with none, so the target says them every time.
+
+```yaml
+params:
+  name: "@acme/expenses"
+  runs: [approve, pay]
+  roles:                                   # ask.of → who answers (AS3 of fnetai/atom)
+    finance: ["group:group/administrators"]
+  # direct: true                           # lets an ask name user:<id> / group:<id> itself
+  secrets:                                 # declared name → Vault secret (VT5)
+    payment_key: stripe-live               # or { secret: stripe-live, version: 3 }
+```
+
+| Param | Holds | Checked before anything is sent |
+| --- | --- | --- |
+| `roles` | 1 to 32 role names (`a-z 0-9 . _ -`, as `ask.of` names them), each to 1 to 32 targets `user:<id>` or `group:<id or urn>` | the form; the Atom says whether each user and group is there |
+| `direct` | `true` or `false` | a boolean |
+| `secrets` | 0 to 64 declared names, each to a Vault secret's name or `{ secret, version }`; `{}` takes every binding back | the form; each name is one the project declares (`secrets:`); the token names `vault.write` |
+
+They are said only with `runs` (a target with `roles` and no `runs` is refused). The deploy
+says what was sent: `Let run: approve, pay of @acme/expenses 1.2.1 (...). Its asks are answered
+by: finance (group:group/administrators). Its secrets are bound: payment_key to stripe-live.`
+
+**Warnings, before anything is sent.** A flow that `runs` lets run and whose `receive:` step asks
+a role (`ask: { of: finance }`) that `roles` does not map, or names `user:`/`group:` itself
+without `direct: true`, would fail where it asks; a declared secret that `secrets` does not bind
+would be found unbound when a flow reads it. Each is said as `Warning: atom: the target ...`, and
+the deploy goes on (an administrator can still bind a secret in the Atom). A role written as an
+expression (`of: e::v.who`) is not known before the run and is not checked.
+
+The Atom keeps the `roles` it is sent in the place of those before; `secrets` left out keeps the
+bindings, `{}` takes them back. Binding asks an administrator's token that names `vault.write`
+beside `flow.run`.
+
 ## The other types
 
 The CLI has a deployer for these types: `npm`, `atom`, `crates`, `binary`, `rust-warp`
