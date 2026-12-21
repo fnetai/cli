@@ -21,6 +21,33 @@ function passExitCode(code) {
 }
 
 /**
+ * Take the CLI's own `--ftag` out of the arguments a pass-through command forwards (#482).
+ * The tag is the CLI's (it picks the project's tagged values); the program, npm, bun or Cargo
+ * would get an option it does not know. Only before a `--`: what follows it is the program's,
+ * as typed.
+ *
+ * @param {string[]} args - The arguments as typed after the command
+ * @returns {string[]} The arguments without `--ftag <tag>` and `--ftag=<tag>`
+ */
+export function withoutFtag(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') {
+      out.push(...args.slice(i));
+      break;
+    }
+    if (arg === '--ftag') {
+      i++;
+      continue;
+    }
+    if (arg.startsWith('--ftag=')) continue;
+    out.push(arg);
+  }
+  return out;
+}
+
+/**
  * Bind a simple context command to a yargs builder
  *
  * @param {Object} builder - Yargs builder
@@ -49,7 +76,7 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
         // The arguments go to the program as they were typed. The program is started without a
         // shell, so an argument with a space needs no quoting: quotes added here would reach
         // the program as part of the value.
-        const rawArgs = process.argv.slice(3);
+        const rawArgs = withoutFtag(process.argv.slice(3));
         const forwardedArgs =
           preArgs[preArgs.length - 1] === '--' && rawArgs[0] === '--'
             ? rawArgs.slice(1)
@@ -126,7 +153,7 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
         // command name
         const commandName = argv.command;
 
-        const rawArgs = process.argv.slice(5);
+        const rawArgs = withoutFtag(process.argv.slice(5));
 
         const subprocess = spawn(commandName, [...preArgs, ...rawArgs], {
           cwd: fs.existsSync(projectDir) ? projectDir : process.cwd(),
@@ -220,7 +247,7 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
         const context = await createContext(argv);
         const { projectDir } = context;
 
-        const rawArgs = process.argv.slice(3);
+        const rawArgs = withoutFtag(process.argv.slice(3));
 
         const { readRustWorkspaceMeta, buildRustBinary } = await import('../builder/runtimes/rust/api/run-cargo-build.js');
         const rustMeta = readRustWorkspaceMeta(projectDir);
