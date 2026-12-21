@@ -84,8 +84,11 @@ as the Bun Core.
   `.workspace/.bin`, and `fnode cli:install` would install it (fnetai/cli#483). Build the
   runtime you mean right before `cli:install`, `install` or `deploy`. One workspace per
   runtime is being designed (fnetai/cli#484).
-- **Pass-through commands.** `fnode cli`, `fnode npm`, `fnode bun`, `fnode cli:compile` and similar
-  do not apply `--ftag` yet (fnetai/cli#482). Use `fnode build --ftag rust` first.
+- **Pass-through commands run the last build.** `fnode cli`, `fnode npm`, `fnode bun`,
+  `fnode cli:compile` and similar run what `.workspace/` holds now, whichever runtime built it.
+  They read `--ftag` as one tag for the project's tagged values and do not forward it to the
+  program, npm, bun or Cargo (since fnetai/cli#482); they do not build. Run
+  `fnode build --ftag rust` first.
 - **Publishing both.** A crates.io target (`type: crates`, `reference/rust.md`) next to the npm
   target in `fnet/targets.yaml` has not been tried from one project yet. Which build each
   target publishes is part of fnetai/cli#484.
