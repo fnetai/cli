@@ -5,6 +5,10 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
+// Removing a Cargo target folder on a Windows runner can take longer than a hook's default
+// time; a cleanup that is cut short fails a test that passed (seen on #488).
+const CLEANUP_TIMEOUT_MS = 180_000;
+
 const IS_WIN = process.platform === 'win32';
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const CARGO_TARGET = resolveTestCargoTargetDir('fnet-mcp-res-target-');
@@ -175,7 +179,7 @@ describe('Rust flow MCP resources, templates, completions, changes, and updates 
     for (const d of TMP_DIRS) {
       try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
     }
-  });
+  }, CLEANUP_TIMEOUT_MS);
 
   test('Bun and Rust twins match on resources/list, templates, read, percent-decoding, completions, changes, subscriptions, and BPMN', async () => {
     const flowsYaml = `main:

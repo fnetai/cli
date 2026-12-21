@@ -6,6 +6,10 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
+// Removing a Cargo target folder on a Windows runner can take longer than a hook's default
+// time; a cleanup that is cut short fails a test that passed (seen on #488).
+const CLEANUP_TIMEOUT_MS = 180_000;
+
 const IS_WIN = process.platform === 'win32';
 const FNET_CLI = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const FNODE_CLI = path.resolve(import.meta.dir, '../src/fnode-cli/index.js');
@@ -73,7 +77,7 @@ afterAll(() => {
   for (const d of TMP_DIRS) {
     try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
   }
-});
+}, CLEANUP_TIMEOUT_MS);
 
 describe('Phase 8b.2 F6 (Windows): Rust flow call: bin: (.exe, .cmd with spaces, % refusal) & pipeline: taskkill /T', () => {
   test.skipIf(!IS_WIN)('builds and runs a Rust flow calling .exe, spaced .cmd, % refusal, and pipeline timeout with taskkill /T', async () => {
