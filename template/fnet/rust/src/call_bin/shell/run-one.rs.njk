@@ -295,11 +295,10 @@ async fn run_prepared_shell_command(
             live.terminate_and_reap();
             return Err(
                 crate::core::flow_engine::FlowStepError::new(format!(
-                    "Command timed out after {}s",
-                    (ms as f64) / 1000.0
+                    "Shell command timed out after {ms}ms"
                 ))
                 .with_name("ShellError")
-                .with_code(serde_json::json!(124)),
+                .with_code(Value::String("TIMEOUT".to_string())),
             );
         }
         ShellWait::WaitErr(e) => {

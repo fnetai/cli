@@ -83,6 +83,7 @@ struct ShellSharedState {
     runtime_ctx: Mutex<Map<String, Value>>,
     capture_root: Mutex<Map<String, Value>>,
     errors: Mutex<Vec<Value>>,
+    fork_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 impl ShellSharedState {
@@ -100,6 +101,46 @@ impl ShellSharedState {
             runtime_ctx: Mutex::new(Map::new()),
             capture_root: Mutex::new(Map::new()),
             errors: Mutex::new(Vec::new()),
+            fork_handles: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn register_fork(&self, handle: tokio::task::JoinHandle<()>) {
+        let mut guard = self.fork_handles.lock().unwrap_or_else(|e| e.into_inner());
+        guard.push(handle);
+    }
+
+    async fn abort_forks(&self) {
+        let mut any_cancelled = false;
+        loop {
+            let batch = {
+                let mut guard = self.fork_handles.lock().unwrap_or_else(|e| e.into_inner());
+                std::mem::take(&mut *guard)
+            };
+            if batch.is_empty() {
+                break;
+            }
+            any_cancelled = true;
+            for h in &batch {
+                h.abort();
+            }
+            for h in batch {
+                let _ = h.await;
+            }
+        }
+        if any_cancelled {
+            let deadline = Instant::now() + Duration::from_millis(self.graceful_timeout_ms.min(5_000));
+            while Instant::now() < deadline {
+                let empty = coordinator()
+                    .lingering
+                    .lock()
+                    .map(|m| m.is_empty())
+                    .unwrap_or(true);
+                if empty {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         }
     }
 

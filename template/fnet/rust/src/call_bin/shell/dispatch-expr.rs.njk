@@ -59,10 +59,7 @@ async fn dispatch_shell_expr_object(
                     .await
                 }
                 Value::Object(_) => {
-                    let mut child_scope = scope.clone();
-                    child_scope.capture_name = Some(c_name);
-                    child_scope.mirror_capture_to_runtime = true;
-                    process_shell_commands(Arc::clone(&state), vec![processed_val], child_scope).await
+                    process_shell_commands(Arc::clone(&state), vec![processed_val], scope.clone()).await
                 }
                 _ => Err(ShellRunErr::from(unsupported_shell_error(
                     &state.step_label,
@@ -119,7 +116,7 @@ async fn dispatch_shell_expr_object(
             let array_path = stmt[sep + 2..].trim();
             let resolved = lookup_shell_path(effective_ctx, array_path);
             let Some(Value::Array(items)) = resolved else {
-                let got = resolved.map(value_type_name).unwrap_or("undefined");
+                let got = resolved.as_ref().map(value_type_name).unwrap_or("undefined");
                 return Err(ShellRunErr::from(
                     crate::core::flow_engine::FlowStepError::new(format!(
                         "each:: path \"{array_path}\" did not resolve to an array. Got: {got}"
@@ -127,7 +124,7 @@ async fn dispatch_shell_expr_object(
                 ));
             };
             let body_cmds = value_to_cmd_vec(&original_val);
-            for item in items.clone() {
+            for item in items {
                 let mut child_scope = scope.clone();
                 child_scope.loop_ctx.insert(item_name.clone(), item);
                 process_shell_commands(Arc::clone(&state), body_cmds.clone(), child_scope).await?;

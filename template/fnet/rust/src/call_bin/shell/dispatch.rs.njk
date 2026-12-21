@@ -80,6 +80,27 @@ async fn execute_shell_string_with_options(
     Ok(())
 }
 
+fn merge_shell_env_overlay(
+    base: &HashMap<String, String>,
+    env_val: &Value,
+) -> Result<HashMap<String, String>, crate::core::flow_engine::FlowStepError> {
+    if env_val.is_null() {
+        return Ok(base.clone());
+    }
+    let validated = validate_and_merge_env("shell", Some(env_val), true)?;
+    let mut merged = base.clone();
+    if let Some(map) = env_val.as_object() {
+        for (k, v) in map {
+            if v.is_null() {
+                merged.remove(k);
+            } else if let Some(val) = validated.get(k) {
+                merged.insert(k.clone(), val.clone());
+            }
+        }
+    }
+    Ok(merged)
+}
+
 fn child_scope_from_obj(
     base: &ShellExecScope,
     obj: &Map<String, Value>,

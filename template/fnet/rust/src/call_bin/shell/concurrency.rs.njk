@@ -74,6 +74,6 @@ fn handle_shell_fork(
         let handle = tokio::spawn(async move {
             let _ = process_shell_commands(st, vec![cmd], child_scope).await;
         });
-        crate::core::flow_engine::register_detached(handle);
+        state.register_fork(handle);
     }
 }

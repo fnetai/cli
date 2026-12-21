@@ -10,7 +10,7 @@ async fn dispatch_shell_keyword_object(
     validate_shell_cmd_keys(&state.step_label, &obj)?;
 
     if let Some(when_val) = obj.get("when") {
-        if !evaluate_shell_when(when_val, scope.wdir.as_deref()) {
+        if !evaluate_shell_when(when_val) {
             return Ok(());
         }
     }
@@ -46,7 +46,7 @@ async fn dispatch_shell_keyword_object(
                 ),
             ));
         }
-        return execute_shell_echo(echo_val, effective_ctx);
+        return execute_shell_echo(echo_val, effective_ctx, scope, &state.cancel).await;
     }
 
     if let Some(steps_val) = obj.get("steps") {
@@ -119,7 +119,11 @@ async fn dispatch_shell_keyword_object(
 
     if let Some(raw_cmd) = obj.get("command").and_then(|v| v.as_str()) {
         let mut child_scope = child_scope_from_obj(scope, &obj)?;
-        child_scope.timeout_ms = timeout_spec.map(|(_, ms)| ms).or(scope.timeout_ms);
+        if let Some(ev) = obj.get("env") {
+            child_scope.env = merge_shell_env_overlay(&scope.env, ev)?;
+        }
+        let cmd_timeout_ms = obj.get("timeout").and_then(parse_duration_ms).or(scope.timeout_ms);
+        child_scope.timeout_ms = cmd_timeout_ms;
         let (inline_cap, inline_retry, actual) = parse_shell_command_str(&state.step_label, raw_cmd)?;
         let eff_cap = child_scope.capture_name.clone().or(inline_cap);
         let eff_retry = inline_retry

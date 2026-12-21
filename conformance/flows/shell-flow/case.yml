@@ -1,3 +1,7 @@
+# Documented intentional Rust improvements over upstream @fnet/shell-flow@0.4.3 (not exercised as failing goldens):
+# - each:: scoping: Rust keeps loop variables in scope for strict {{it!}} and nested outer each:: loops; upstream drops them.
+# - timeout cleanup: Rust RAII guard tree-kills timed-out child processes; upstream withTimeout leaves them running.
+# - Windows builtins: Rust implements sleep: via tokio::time::sleep and useScript: true via .bat + cmd.exe /d /s /c.
 description: "shell: and npm:@fnet/shell-flow core orchestration, {{...}} templates, steps, parallel, fork, when, each, pipe, retry, timeout, sleep, echo (#460 Step 5a)"
 kind: fnet
 runs:

@@ -324,4 +324,165 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
     expect(hugeSleep.status).toBe(1);
     expect(`${hugeSleep.stderr}\n${hugeSleep.stdout}`).not.toContain('panicked');
   }, 180_000);
+
+  test('B1 compatibility & Parity #1/#2/#3/#4/#5/#8 regressions (#498 review)', () => {
+    // 1. B1: Rust command: form preserves root+command env merge, ms bare-number timeout, TIMEOUT code & exit 1
+    const b1Flows = `main:
+  steps:
+    - merged:
+        shell:
+          env:
+            A_V: root
+          commands:
+            - command: ${yamlStr(`bun -e "process.stdout.write((process.env.A_V||'')+'-'+(process.env.B_V||''))"`)}
+              env:
+                B_V: cmd
+              captureName: env_out
+        result: env_res
+    - timed_cont:
+        shell:
+          onError: continue
+          commands:
+            - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
+              timeout: 250
+        result: to_res
+    - done:
+        return:
+          env_pair: v::env_res.env_out.items[0].stdout
+          to_code: v::to_res.error.code
+          to_msg: v::to_res.error.message
+`;
+    const rsB1 = buildRustFlow('sh5a-b1-compat', b1Flows);
+    const b1Run = runFlow('rust', rsB1, ['--stdout-format', 'json']);
+    if (b1Run.status !== 0) {
+      throw new Error(`rust b1 failed (${b1Run.status}):\nstdout=${b1Run.stdout}\nstderr=${b1Run.stderr}`);
+    }
+    const b1Json = JSON.parse(b1Run.stdout);
+    expect(b1Json).toEqual({
+      env_pair: 'root-cmd',
+      to_code: 'TIMEOUT',
+      to_msg: 'Shell command timed out after 250ms',
+    });
+
+    const b1StopFlows = `main:
+  steps:
+    - timed_stop:
+        shell:
+          commands:
+            - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
+              timeout: 250
+`;
+    const rsB1Stop = buildRustFlow('sh5a-b1-stop', b1StopFlows);
+    const b1StopRun = runFlow('rust', rsB1Stop, ['--stdout-format', 'json']);
+    expect(b1StopRun.status).toBe(1);
+
+    // 2. Parity #1: nested fork: is aborted and tree-killed when run_shell returns (no 42s hang, no late print)
+    const forkFlows = `main:
+  steps:
+    - run:
+        shell:
+          commands:
+            - fork:
+                - ${yamlStr(`bun -e "setTimeout(()=>{process.stdout.write('LATE_FORK')}, 42000)"`)}
+            - ${yamlStr(`capture::main_out::${bunPrint('main-ok')}`)}
+        result: res
+    - done:
+        return:
+          main_out: v::res.main_out.items[0].stdout
+`;
+    const rsFork = buildRustFlow('sh5a-fork-abort', forkFlows);
+    const t0 = Date.now();
+    const forkRun = runFlow('rust', rsFork, ['--stdout-format', 'json']);
+    const elapsedMs = Date.now() - t0;
+    if (forkRun.status !== 0) {
+      throw new Error(`rust fork abort failed (${forkRun.status}):\nstdout=${forkRun.stdout}\nstderr=${forkRun.stderr}`);
+    }
+    expect(elapsedMs).toBeLessThan(8_000);
+    expect(forkRun.stdout).not.toContain('LATE_FORK');
+    expect(JSON.parse(forkRun.stdout)).toEqual({ main_out: 'main-ok' });
+
+    // 3. Parity #2, #3, #4, #5, #8 twin vs Bun
+    const markerDir = makeTempDir('fnet-sh5a-parity-');
+    const codesFile = path.join(markerDir, 'codes-empty.txt').replace(/\\/g, '/');
+    const numFile = path.join(markerDir, 'retry-num.txt').replace(/\\/g, '/');
+    const countScript = (f) =>
+      `const fs=require('fs');const p='${f}';const n=(fs.existsSync(p)?Number(fs.readFileSync(p,'utf8')):0)+1;fs.writeFileSync(p,String(n));process.exit(1);`;
+
+    const echoCmd = IS_WIN ? '' : `            - env:\n                ECHO_V: expanded\n              steps:\n                - echo: "$ECHO_V"\n`;
+
+    const parityFlows = `main:
+  steps:
+    - p:
+        shell:
+          onError: continue
+          context:
+            who: flownet
+            list:
+              - a
+              - b
+            m:
+              k: kv
+          commands:
+            - capture::grp:
+                steps:
+                  - ${yamlStr(bunPrint('inner-out'))}
+            - ${yamlStr(`capture::tpl::${bunPrint('len={{list.length}}|mk={{m[\'k\']}}|q={{who?}}')}`)}
+            - when: []
+              steps:
+                - ${yamlStr(`capture::w_empty::${bunPrint('nope')}`)}
+${echoCmd}            - steps:
+                - ${yamlStr(`bun -e "${countScript(codesFile)}"`)}
+              retry:
+                attempts: 3
+                delay: 10
+                codes: []
+            - steps:
+                - ${yamlStr(`bun -e "${countScript(numFile)}"`)}
+              retry: 5
+        result: res
+    - done:
+        return:
+          grp: v::res.grp
+          tpl: v::res.tpl.items[0].stdout
+          w_empty: v::res.w_empty
+`;
+    const rsPar = buildRustFlow('sh5a-parity', parityFlows);
+    const bnPar = buildBunFlow('sh5a-parity', parityFlows);
+
+    const rsParRun = runFlow('rust', rsPar, ['--stdout-format', 'json']);
+    if (rsParRun.status !== 0) {
+      throw new Error(`rust parity failed (${rsParRun.status}):\nstdout=${rsParRun.stdout}\nstderr=${rsParRun.stderr}`);
+    }
+    const rsCodesCount = Number(fs.readFileSync(codesFile, 'utf8'));
+    const rsNumCount = Number(fs.readFileSync(numFile, 'utf8'));
+    try { fs.unlinkSync(codesFile); } catch {}
+    try { fs.unlinkSync(numFile); } catch {}
+
+    const bnParRun = runFlow('bun', bnPar, ['--stdout-format', 'json']);
+    if (bnParRun.status !== 0) {
+      throw new Error(`bun parity failed (${bnParRun.status}):\nstdout=${bnParRun.stdout}\nstderr=${bnParRun.stderr}`);
+    }
+    const bnCodesCount = Number(fs.readFileSync(codesFile, 'utf8'));
+    const bnNumCount = Number(fs.readFileSync(numFile, 'utf8'));
+
+    const parseTrailingJson = (stdout) => {
+      const idx = stdout.indexOf('{');
+      if (idx === -1) throw new Error(`No JSON object found in stdout: ${JSON.stringify(stdout)}`);
+      return JSON.parse(stdout.slice(idx));
+    };
+
+    expect(parseTrailingJson(rsParRun.stdout)).toEqual(parseTrailingJson(bnParRun.stdout));
+    expect(parseTrailingJson(rsParRun.stdout)).toEqual({ tpl: 'len=2|mk=|q=' });
+    if (!IS_WIN) {
+      // capture::grp object prints inner output; echo: "$ECHO_V" expands env var on POSIX
+      expect(rsParRun.stdout.slice(0, rsParRun.stdout.indexOf('{'))).toContain('inner-out');
+      expect(rsParRun.stdout.slice(0, rsParRun.stdout.indexOf('{'))).toContain('expanded');
+      expect(bnParRun.stdout.slice(0, bnParRun.stdout.indexOf('{'))).toContain('inner-out');
+      expect(bnParRun.stdout.slice(0, bnParRun.stdout.indexOf('{'))).toContain('expanded');
+    }
+    expect(rsCodesCount).toBe(1);
+    expect(bnCodesCount).toBe(1);
+    expect(rsNumCount).toBe(3);
+    expect(bnNumCount).toBe(3);
+  }, 240_000);
 });

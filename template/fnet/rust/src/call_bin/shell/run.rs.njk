@@ -41,10 +41,7 @@ pub async fn run_shell(
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .map(|s| PathBuf::from(expand_tilde(s)));
-    let base_timeout_ms = config
-        .get("timeout")
-        .and_then(parse_shell_timeout_secs)
-        .map(|(_, ms)| ms);
+    let base_timeout_ms = config.get("timeout").and_then(parse_duration_ms);
     let top_capture_name = config
         .get("captureName")
         .and_then(|v| v.as_str())
@@ -116,6 +113,8 @@ pub async fn run_shell(
     } else {
         Ok(())
     };
+
+    state.abort_forks().await;
 
     if let Err(err) = root_res {
         return Err(err.err);

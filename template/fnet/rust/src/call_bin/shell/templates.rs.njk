@@ -45,7 +45,7 @@ fn shell_value_to_string(v: &Value) -> String {
 /// Normalizes bracket segments like `items[0].stdout` or `map['key']` into dot segments
 /// and resolves them against a JSON context value. Returns `None` only when a key/index
 /// is absent (distinct from `Some(&Value::Null)`).
-fn lookup_shell_path<'a>(context: &'a Value, raw_path: &str) -> Option<&'a Value> {
+fn lookup_shell_path(context: &Value, raw_path: &str) -> Option<Value> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return None;
@@ -82,9 +82,13 @@ fn lookup_shell_path<'a>(context: &'a Value, raw_path: &str) -> Option<&'a Value
     }
 
     let mut cur = context;
-    for key in normalized.split('.') {
+    let mut keys = normalized.split('.').peekable();
+    while let Some(key) = keys.next() {
         match cur {
             Value::Array(arr) => {
+                if key == "length" && keys.peek().is_none() {
+                    return Some(Value::Number(serde_json::Number::from(arr.len())));
+                }
                 if !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) {
                     let i: usize = key.parse().ok()?;
                     cur = arr.get(i)?;
@@ -92,26 +96,19 @@ fn lookup_shell_path<'a>(context: &'a Value, raw_path: &str) -> Option<&'a Value
                     return None;
                 }
             }
-            Value::Object(map) => {
-                if let Some(v) = map.get(key) {
-                    cur = v;
-                } else {
-                    // Fallback: allow unquoted lookup when user wrote `['key']` or `["key"]`.
-                    let unquoted = key
-                        .strip_prefix('\'')
-                        .and_then(|s| s.strip_suffix('\''))
-                        .or_else(|| key.strip_prefix('"').and_then(|s| s.strip_suffix('"')));
-                    if let Some(uq) = unquoted {
-                        cur = map.get(uq)?;
-                    } else {
-                        return None;
-                    }
+            Value::String(s) => {
+                if key == "length" && keys.peek().is_none() {
+                    return Some(Value::Number(serde_json::Number::from(s.encode_utf16().count())));
                 }
+                return None;
+            }
+            Value::Object(map) => {
+                cur = map.get(key)?;
             }
             _ => return None,
         }
     }
-    Some(cur)
+    Some(cur.clone())
 }
 
 /// Parses the body inside double-brace delimiters matching @fnet/shell-flow:
@@ -137,10 +134,15 @@ fn parse_shell_template_body(body: &str) -> Option<(&str, bool, Option<&str>, Op
     let (path_with_mod, cond_val) = if let Some(q_pos) = left.find('?') {
         let p = left[..q_pos].trim_end();
         let c = left[q_pos + 1..].trim();
-        if p.is_empty() || c.is_empty() {
-            return None;
+        if !p.is_empty() && !c.is_empty() {
+            (p, Some(c))
+        } else {
+            let full = left.trim_end();
+            if full.is_empty() {
+                return None;
+            }
+            (full, None)
         }
-        (p, Some(c))
     } else {
         let p = left.trim_end();
         if p.is_empty() {
@@ -197,7 +199,7 @@ fn resolve_shell_templates(
                     out.push_str(cv.trim());
                 }
             } else if let Some(val) = resolved {
-                out.push_str(&shell_value_to_string(val));
+                out.push_str(&shell_value_to_string(&val));
             } else if let Some(def) = default_val {
                 out.push_str(def.trim());
             } else if strict {

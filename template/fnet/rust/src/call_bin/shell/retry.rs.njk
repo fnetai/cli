@@ -25,10 +25,7 @@ fn normalize_shell_retry_config(val: &Value) -> Option<ShellRetryConfig> {
     match val {
         Value::Bool(false) | Value::Null => None,
         Value::Bool(true) => Some(ShellRetryConfig::default_with_attempts(3)),
-        Value::Number(n) => {
-            let a = n.as_u64().filter(|&v| v > 0).unwrap_or(3) as usize;
-            Some(ShellRetryConfig::default_with_attempts(a))
-        }
+        Value::Number(_) => Some(ShellRetryConfig::default_with_attempts(3)),
         Value::Object(map) => {
             let attempts = map
                 .get("attempts")
@@ -58,7 +55,6 @@ fn normalize_shell_retry_config(val: &Value) -> Option<ShellRetryConfig> {
                         .filter_map(|x| x.as_i64().and_then(|c| i32::try_from(c).ok()))
                         .collect::<Vec<_>>()
                 })
-                .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| vec![1]);
             Some(ShellRetryConfig {
                 attempts,
