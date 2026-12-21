@@ -2,6 +2,7 @@
 # and a stable Rust toolchain, so the full suite (fast, rust e2e, conformance, compares)
 # can run on Linux locally before pushing.
 FROM oven/bun:1.5.0
+LABEL com.fnet.preflight=1
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config xz-utils python3 procps \
  && rm -rf /var/lib/apt/lists/*

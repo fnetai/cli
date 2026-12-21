@@ -7,6 +7,36 @@ export const JSON_END = '__FNET_PREFLIGHT_JSON_END__';
 
 export const ALL_OSES = ['macos', 'linux', 'windows'];
 export const ALL_SUITES = ['fast', 'rust-e2e', 'conformance', 'compares'];
+export const DOCKER_LABEL = 'com.fnet.preflight=1';
+export const SHARED_CACHE_VOLUMES = [
+  'fnet-preflight-linux-cargo-target',
+  'fnet-preflight-linux-bun-cache',
+];
+
+/**
+ * Minimum free disk space (MB) required in Docker before starting the Linux leg.
+ */
+export function requiredDockerFreeSpaceMb(suites = []) {
+  return Array.isArray(suites) && suites.includes('rust-e2e') ? 6144 : 2048;
+}
+
+/**
+ * Selects leftover Flownet preflight Docker volumes to remove at start-of-run.
+ * When `keepCache` is true, shared cache volumes are preserved and only other
+ * labelled (e.g. orphaned per-run) volumes are selected.
+ * When `keepCache` is false, all labelled volumes plus known shared cache
+ * volumes (including legacy unlabelled ones) are returned.
+ */
+export function selectLeftoverPreflightVolumes(labelledVolumes = [], { keepCache = false } = {}) {
+  const shared = new Set(SHARED_CACHE_VOLUMES);
+  const cleaned = [...new Set(
+    (labelledVolumes || []).map((v) => String(v || '').trim()).filter(Boolean)
+  )];
+  if (keepCache) {
+    return cleaned.filter((v) => !shared.has(v));
+  }
+  return [...new Set([...cleaned, ...SHARED_CACHE_VOLUMES])];
+}
 
 /**
  * Encodes a PowerShell script as UTF-16LE base64 for `powershell.exe -EncodedCommand`
@@ -196,6 +226,7 @@ export function parsePreflightArgs(argv) {
     vm: 'Windows 11',
     strictCompares: false,
     buildImage: false,
+    keepCache: false,
     keepTemp: false,
     skipWindows: false,
     json: false,
@@ -230,6 +261,8 @@ export function parsePreflightArgs(argv) {
       opts.strictCompares = true;
     } else if (a === '--build-image') {
       opts.buildImage = true;
+    } else if (a === '--keep-cache') {
+      opts.keepCache = true;
     } else if (a === '--keep-temp') {
       opts.keepTemp = true;
     } else if (a === '--skip-windows') {

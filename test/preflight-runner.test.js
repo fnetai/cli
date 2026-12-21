@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
+  DOCKER_LABEL,
   JSON_BEGIN,
   JSON_END,
+  SHARED_CACHE_VOLUMES,
   encodePowerShellCommand,
   extractWindowsCiTestFiles,
   formatDuration,
@@ -16,6 +18,8 @@ import {
   computeSlowestFiles,
   formatPrPreflightLine,
   parsePreflightArgs,
+  requiredDockerFreeSpaceMb,
+  selectLeftoverPreflightVolumes,
 } from '../scripts/preflight/lib.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
@@ -24,6 +28,7 @@ describe('preflight harness helpers & repo wiring', () => {
   test('Dockerfile (with pinned Node 24 + Rust) and package.json preflight script exist', () => {
     const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/Dockerfile'), 'utf8');
     expect(dockerfile).toContain('FROM oven/bun:1.5.0');
+    expect(dockerfile).toContain(`LABEL ${DOCKER_LABEL}`);
     expect(dockerfile).toContain('NODE_VERSION=24.');
     expect(dockerfile).toContain('sha256sum -c -');
     expect(dockerfile).toContain('sh.rustup.rs');
@@ -127,6 +132,23 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(parsed.suites).toEqual(['fast', 'compares']);
     expect(parsed.baseRef).toBe('main');
     expect(parsed.strictCompares).toBe(true);
+    expect(parsed.keepCache).toBe(false);
+
+    expect(parsePreflightArgs(['--keep-cache']).keepCache).toBe(true);
+
+    expect(requiredDockerFreeSpaceMb(['fast', 'rust-e2e'])).toBe(6144);
+    expect(requiredDockerFreeSpaceMb(['fast', 'compares'])).toBe(2048);
+
+    expect(
+      selectLeftoverPreflightVolumes(['fnet-preflight-linux-cargo-target-123', SHARED_CACHE_VOLUMES[0]], { keepCache: false })
+    ).toEqual([
+      'fnet-preflight-linux-cargo-target-123',
+      SHARED_CACHE_VOLUMES[0],
+      SHARED_CACHE_VOLUMES[1],
+    ]);
+    expect(
+      selectLeftoverPreflightVolumes(['fnet-preflight-linux-cargo-target-123', SHARED_CACHE_VOLUMES[0]], { keepCache: true })
+    ).toEqual(['fnet-preflight-linux-cargo-target-123']);
 
     expect(() => parsePreflightArgs(['--os', 'freebsd'])).toThrow(/Unknown OS/);
     expect(() => parsePreflightArgs(['--suites', 'unknown'])).toThrow(/Unknown suite/);
@@ -136,6 +158,11 @@ describe('preflight harness helpers & repo wiring', () => {
   test('run.mjs uses --frozen-lockfile on all OSes, never symlinks repo node_modules, and cleans up stage dirs unless --keep-temp', () => {
     const runSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/run.mjs'), 'utf8');
     expect(runSrc).not.toContain('symlinkSync');
+    expect(runSrc).toContain("'--label', DOCKER_LABEL");
+    expect(runSrc).toContain("'image', 'prune', '-f', '--filter'");
+    expect(runSrc).toContain('removePreflightVolumes([cargoVol, bunVol])');
+    expect(runSrc).not.toMatch(/volume['",\s]+prune/);
+    expect(runSrc).not.toMatch(/prune[^\n]*(['"]-a['"]|['"]--all['"])/);
     const frozenMatches = runSrc.match(/--frozen-lockfile/g) || [];
     expect(frozenMatches.length).toBeGreaterThanOrEqual(4);
 
