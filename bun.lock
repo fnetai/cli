@@ -6,7 +6,7 @@
       "name": "@fnet/cli",
       "dependencies": {
         "@babel/parser": "^7.28.4",
-        "@fnet/atom-registry": "^0.1.3",
+        "@fnet/atom-registry": "^0.1.4",
         "@fnet/config": "^0.2.33",
         "@fnet/files-to-gcs": "^0.3.12",
         "@fnet/is-redis-online": "^0.1.16",
@@ -142,7 +142,7 @@
 
     "@fnet/args": ["@fnet/args@0.1.38", "", { "dependencies": { "ajv": "^8.20", "yargs-parser": "^22.0" } }, "sha512-mn4OBXX6a4fH2OIh7NrX8KZ/ArnYeskMi/m+Kp/gJSwcHHge44BHdWXhDV6QXxE47t+N57fOolLwih0LZ/PMWA=="],
 
-    "@fnet/atom-registry": ["@fnet/atom-registry@0.1.3", "", { "dependencies": { "@fnet/args": "^0.1", "@modelcontextprotocol/server": "^2.4", "dot-prop": "^10" }, "bin": { "atom-registry": "dist/cli/esm/index.js" } }, "sha512-b7JxZsTtjrs7AQk5dUherXcoCi2P8TVzTU76Sdhn9w56qNnQiwhzwaFui0NIrmv5SQaKRgNuLf50UUUaZQ8gVg=="],
+    "@fnet/atom-registry": ["@fnet/atom-registry@0.1.4", "", { "dependencies": { "@fnet/args": "^0.1.38", "@modelcontextprotocol/server": "^2.4", "dot-prop": "^10" }, "bin": { "atom-registry": "dist/cli/esm/index.js" } }, "sha512-pF6ZIAMxfHPvjiBQTNCU5F1tUH/pbAKy3Wo4T806xx3hOCWswSmt3uCG1pE4xf4xm/58E4hJrP2dy8qzTfF6XQ=="],
 
     "@fnet/config": ["@fnet/config@0.2.33", "", { "dependencies": { "@fnet/yaml": "^0.1" } }, "sha512-FygniwG/flOlxdVM87bK8Z8Y2xyjoU2up9dRkTZO2AsLAeTnOqqqWI3glqIXJKsm0rHar7LjK5TpAlzmdDAzZQ=="],
 

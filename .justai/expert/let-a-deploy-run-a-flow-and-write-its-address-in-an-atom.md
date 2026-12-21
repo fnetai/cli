@@ -30,6 +30,12 @@ queries:
 
   # Noun/keyword phrases
   - "params.runs"
+  - "params.roles"
+  - "params.secrets"
+  - "How do I map the role of an ask when I deploy to an Atom?"
+  - "How do I bind a Vault secret to a flow from the deploy target?"
+  - "and params.roles does not map it"
+  - "does not bind (params.secrets)"
   - "params.address"
   - "runs: true"
   - "address at flow methods"
@@ -267,6 +273,37 @@ A node with `features: host: true` is one flow, `main`: `runs: true`, and an add
 which a program and an agent have too (`fnetai/atom-registry`). The rules are the Atom's:
 `contract/the-flows-atom-runs.md` (F1 to F3) and `contract/the-gateway.md` (GW1, GW6, GW10,
 GW14) in `fnetai/atom`.
+
+## Who answers its asks, and which secrets it reads
+
+A flow that asks a person (`receive:` with `ask: { of: finance }`) waits for someone of that
+role, and a role means nothing to an Atom until the version that is let run maps it. A flow that
+reads `engine.secret('payment_key')` finds nothing until the name is bound to a secret of the
+Atom's Vault. Both are said where the version is let run, so the target says them beside `runs`
+(since the CLI after 1.70.0, fnetai/cli#486):
+
+```yaml
+    params:
+      name: "@acme/expenses"
+      runs: [approve]
+      roles: { finance: ["group:group/administrators"] }
+      secrets: { payment_key: stripe-live }
+```
+
+```text
+Let run: approve of @acme/expenses 1.2.1 (package/dist/host/esm/index.js). Its asks are answered by: finance (group:group/administrators). Its secrets are bound: payment_key to stripe-live.
+```
+
+Without them the deploy says, before it sends anything, what would fail later:
+
+```text
+Warning: atom: the target 'atom' lets approve run, whose ask is of the role finance, and params.roles does not map it: the run will fail where it asks. Say who answers: roles: { finance: ["group:group/administrators"] }.
+Warning: atom: the target 'atom' lets the version run and does not bind "payment_key" (params.secrets): a flow that reads it in the Atom finds it unbound, until an administrator binds it to a secret of the Vault.
+```
+
+A binding needs a token that names `vault.write` beside `flow.run`; the deploy stops before
+packing when it does not. Each new version is let run anew, so the target says these every time;
+the details are in `reference/deploy.md` ("Who answers the asks, and which secrets").
 
 ## What it does not do
 

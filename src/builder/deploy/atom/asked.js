@@ -1,6 +1,8 @@
 // What an atom target asks of the Atom beyond publishing (since 1.41.0): that the version may
 // run (params.runs), and the addresses that serve it (params.address). Both are off unless the
-// target says them: publishing runs nothing and opens nothing.
+// target says them: publishing runs nothing and opens nothing. With runs, who answers the asks
+// of its flows (params.roles, params.direct) and which Vault secrets its declared names read
+// (params.secrets) go in the same request (fnetai/cli#486; AS3, VT5 of fnetai/atom).
 //
 // Two readings, in two moments of a deploy:
 //   askedOf   what the target says, checked for its form alone. It needs no build, so a deploy
@@ -81,6 +83,46 @@ function whyNotPath(file) {
 /** Where the host file and the page of a build are in its archive: package/ before the path. */
 const inArchive = (file) => `package/${file}`;
 
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const ROLE = /^[a-z0-9._-]{1,64}$/;
+const RESERVED = new Set(['__proto__', 'constructor', 'prototype']);
+const SECRET_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** params.roles in the form an Atom takes (AS3): a role name to 1 to 32 targets, user:<id> or group:<id or urn>. */
+function rolesOf(roles, where) {
+  const example = 'roles: { finance: ["group:group/administrators"] }';
+  if (!isPlainObject(roles)) throw new Error(`${where} has params.roles: ${JSON.stringify(roles)}. It maps the role an ask names (ask.of) to who answers it: ${example}.`);
+  const names = Object.keys(roles);
+  if (names.length < 1 || names.length > 32) throw new Error(`${where} has params.roles with ${names.length} roles; an Atom takes 1 to 32.`);
+  const out = {};
+  for (const name of names) {
+    if (!ROLE.test(name) || RESERVED.has(name)) throw new Error(`${where} has the role ${JSON.stringify(name)} in params.roles, which is not a role name: 1 to 64 of a-z 0-9 . _ -, as ask.of names it.`);
+    const said = roles[name];
+    const targets = typeof said === 'string' ? [said] : said;
+    if (!Array.isArray(targets) || targets.length < 1 || targets.length > 32 || new Set(targets).size !== targets.length || !targets.every(target => typeof target === 'string' && /^(user|group):\S+$/.test(target)))
+      throw new Error(`${where} has params.roles.${name}: ${JSON.stringify(said)}. It is 1 to 32 targets, each once, each user:<id> or group:<id or urn> (group:group/administrators).`);
+    out[name] = [...targets];
+  }
+  return out;
+}
+
+/** params.secrets in the form an Atom takes (VT5): a declared name to a Vault secret's name, or { secret, version }. */
+function secretsOf(secrets, where) {
+  const example = 'secrets: { payment_key: stripe-live }';
+  if (!isPlainObject(secrets)) throw new Error(`${where} has params.secrets: ${JSON.stringify(secrets)}. It binds the secrets the project declares to secrets of the Atom's Vault: ${example}.`);
+  const names = Object.keys(secrets);
+  if (names.length > 64) throw new Error(`${where} has params.secrets with ${names.length} names; an Atom takes at most 64.`);
+  const out = {};
+  for (const name of names) {
+    if (!SECRET_NAME.test(name)) throw new Error(`${where} has ${JSON.stringify(name)} in params.secrets, which is not a name a project declares: 1 to 64 of a-z 0-9 _, beginning with a letter.`);
+    const to = secrets[name];
+    if (isName(to)) out[name] = to.trim();
+    else if (isPlainObject(to) && isName(to.secret) && Number.isInteger(to.version) && to.version > 0 && Object.keys(to).every(key => key === 'secret' || key === 'version')) out[name] = { secret: to.secret.trim(), version: to.version };
+    else throw new Error(`${where} has params.secrets.${name}: ${JSON.stringify(to)}. It is the name of a secret of the Vault, or { secret: <name>, version: <n> } to hold one version.`);
+  }
+  return out;
+}
+
 /**
  * What the target says, in one form: `runs` (undefined, true or a list of names) and
  * `addresses` (a list, empty when none). Throws, naming the target and the key, for what is
@@ -101,6 +143,16 @@ export function askedOf(target) {
   }
   else if (params.runs !== undefined && params.runs !== null && params.runs !== false)
     throw new Error(`${where} has params.runs: ${JSON.stringify(params.runs)}. Say runs: true for the flows the build can run, or a list of their names (runs: [quote, pay]); leave it out to publish and let nothing run.`);
+
+  // Who answers the asks, and which secrets: said of a version that is let run, in the same request.
+  const roles = params.roles === undefined || params.roles === null ? undefined : rolesOf(params.roles, where);
+  if (params.direct !== undefined && params.direct !== null && typeof params.direct !== 'boolean')
+    throw new Error(`${where} has params.direct: ${JSON.stringify(params.direct)}. Say direct: true to let an ask name user: and group: targets itself.`);
+  const direct = typeof params.direct === 'boolean' ? params.direct : undefined;
+  const secrets = params.secrets === undefined || params.secrets === null ? undefined : secretsOf(params.secrets, where);
+  const sayWith = [roles !== undefined && 'roles', direct !== undefined && 'direct', secrets !== undefined && 'secrets'].filter(Boolean);
+  if (sayWith.length && runs === undefined)
+    throw new Error(`${where} has params.${sayWith.join(', params.')} and no params.runs. They are said of a version that is let run, in the same request: add runs: true (or the names of the flows).`);
 
   const said = params.address === undefined || params.address === null ? [] : Array.isArray(params.address) ? params.address : [params.address];
   const addresses = said.map((one, index) => {
@@ -159,7 +211,7 @@ export function askedOf(target) {
   const twice = addresses.map(one => sameAt(one.at)).find((at, index, all) => all.indexOf(at) !== index);
   if (twice) throw new Error(`${where} names the address ${twice} twice; an address serves one thing.`);
 
-  return { runs, addresses };
+  return { runs, addresses, ...(roles ? { roles } : {}), ...(direct !== undefined ? { direct } : {}), ...(secrets ? { secrets } : {}) };
 }
 
 /** Whether what is asked needs a token that names flow.run: letting run, or an address that runs a flow. */
@@ -193,6 +245,13 @@ export function planOf({ target, asked, name, doc }) {
     const missing = flows.filter(flow => !can.includes(flow));
     if (missing.length) throw new Error(`${where} asks to let run ${list(missing)}, which the build cannot run in an Atom. It can run: ${list(can)} (a flow with a form or a schedule step, and one that calls such a flow, is left out).`);
     runs = { file: inArchive(host.file), flows };
+    if (asked.secrets) {
+      // A name the version does not declare is refused by the Atom too (VT5): found here, before it is published.
+      const declared = Array.isArray(doc?.secrets) ? doc.secrets : [];
+      const unknown = Object.keys(asked.secrets).filter(secret => !declared.includes(secret));
+      if (unknown.length) throw new Error(`${where} binds ${list(unknown)} in params.secrets, which the project does not declare (secrets: in the project file${declared.length ? `; it declares ${list(declared)}` : ', which says none'}).`);
+    }
+    for (const key of ['roles', 'direct', 'secrets']) if (asked[key] !== undefined) runs[key] = asked[key];
   }
 
   const addresses = asked.addresses.map(one => {
@@ -211,4 +270,61 @@ export function planOf({ target, asked, name, doc }) {
   });
 
   return { runs, addresses };
+}
+
+/**
+ * What a deploy should say before it sends anything, and does not stop for: a role that a flow
+ * let run asks (receive: with ask: of) and the target does not map, and a declared secret the
+ * target does not bind. Each would be found only when a run waits, or reads the secret.
+ * @param {Object} input
+ * @param {Object} input.target
+ * @param {{ runs?: { flows: string[], roles?: Object, direct?: boolean, secrets?: Object } }} input.plan - From planOf.
+ * @param {Map<string, string[]>} [input.asks] - The roles each flow asks, as its ask.of says them (asksOf).
+ * @param {Object} input.doc - What the version says of itself (secrets).
+ * @returns {string[]} The lines to warn with, none when all is said.
+ */
+export function warningsOf({ target, plan, asks, doc }) {
+  if (!plan?.runs) return [];
+  const where = `atom: the target '${target.name}'`;
+  const lines = [];
+  const mapped = plan.runs.roles ?? {};
+  for (const flow of plan.runs.flows) {
+    for (const role of asks?.get(flow) ?? []) {
+      if (/^(user|group):/.test(role)) {
+        if (plan.runs.direct !== true) lines.push(`${where} lets ${flow} run, whose ask names ${role} itself, and does not say direct: true: the run will fail where it asks.`);
+      }
+      else if (!Object.hasOwn(mapped, role)) lines.push(`${where} lets ${flow} run, whose ask is of the role ${role}, and params.roles does not map it: the run will fail where it asks. Say who answers: roles: { ${role}: ["group:group/administrators"] }.`);
+    }
+  }
+  const declared = Array.isArray(doc?.secrets) ? doc.secrets : [];
+  const unbound = declared.filter(secret => !Object.hasOwn(plan.runs.secrets ?? {}, secret));
+  if (unbound.length) lines.push(`${where} lets the version run and does not bind ${list(unbound)} (params.secrets): a flow that reads ${unbound.length === 1 ? 'it' : 'one'} in the Atom finds it unbound, until an administrator binds it to a secret of the Vault.`);
+  return lines;
+}
+
+/**
+ * The roles each flow of a flow project asks, as the ask: of its receive: steps names them: a
+ * name, or a list. An expression (e::, v::) is not known before the run, and is not counted.
+ * @param {Object} content - The flows of the project, by name.
+ * @returns {Map<string, string[]>}
+ */
+export function asksOf(content) {
+  const found = new Map();
+  if (!isPlainObject(content)) return found;
+  for (const [flow, body] of Object.entries(content)) {
+    if (flow.startsWith('$') || !isPlainObject(body)) continue;
+    const roles = new Set();
+    const walk = (value) => {
+      if (Array.isArray(value)) return value.forEach(walk);
+      if (!isPlainObject(value)) return;
+      const of = isPlainObject(value.receive) && isPlainObject(value.receive.ask) ? value.receive.ask.of : undefined;
+      for (const role of typeof of === 'string' ? [of] : Array.isArray(of) ? of : []) {
+        if (typeof role === 'string' && role.trim() && !/^[a-z]+::/.test(role)) roles.add(role.trim());
+      }
+      Object.values(value).forEach(walk);
+    };
+    walk(body.steps);
+    if (roles.size) found.set(flow, [...roles]);
+  }
+  return found;
 }
