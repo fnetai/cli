@@ -14,6 +14,8 @@ import {
   JSON_BEGIN,
   JSON_END,
   ALL_SUITES,
+  COMPARES,
+  compareFoundDifferences,
   extractWindowsCiTestFiles,
   formatDuration,
   parseBunTestCounts,
@@ -272,11 +274,11 @@ function main() {
     );
   }
 
-  // 4. Three compares against base (compare-generated-rust, compare-generated-rust-flows, compare-rust-flow-ir)
+  // 4. The compares of the generated code against base (COMPARES in lib.mjs)
   if (suiteSet.has('compares')) {
     if (!opts.baseDir || !fs.existsSync(opts.baseDir)) {
       allOk = false;
-      suites.compares = { pass: 0, fail: 3, ms: 0, ok: false };
+      suites.compares = { pass: 0, fail: COMPARES.length, differ: 0, ms: 0, ok: false };
       failures.push({
         suite: 'compares',
         target: 'base-dir',
@@ -285,29 +287,19 @@ function main() {
     } else {
       const bashExe = findBashExecutable();
       const strictFlag = opts.strictCompares ? ['--strict'] : [];
-      const checks = [
-        {
-          name: 'compare-generated-rust',
-          cmd: bashExe,
-          args: [path.join(opts.repoDir, '.github/scripts/compare-generated-rust.sh'), ...strictFlag, opts.baseDir, opts.repoDir],
-        },
-        {
-          name: 'compare-generated-rust-flows',
-          cmd: bashExe,
-          args: [path.join(opts.repoDir, '.github/scripts/compare-generated-rust-flows.sh'), ...strictFlag, opts.baseDir, opts.repoDir],
-        },
-        {
-          name: 'compare-rust-flow-ir',
-          cmd: process.execPath,
-          args: [path.join(opts.repoDir, '.github/scripts/compare-rust-flow-ir.mjs'), ...strictFlag, opts.baseDir, opts.repoDir],
-        },
-      ];
+      const checks = COMPARES.map((file) => ({
+        name: file.replace(/\.(sh|mjs)$/, ''),
+        cmd: file.endsWith('.sh') ? bashExe : process.execPath,
+        args: [path.join(opts.repoDir, '.github/scripts', file), ...strictFlag, opts.baseDir, opts.repoDir],
+      }));
       let pass = 0;
       let fail = 0;
+      let differ = 0;
       let suiteMs = 0;
-      log(opts.quiet, opts.os, 'running 3 compares against base...');
+      log(opts.quiet, opts.os, `running ${checks.length} compares against base...`);
       for (const chk of checks) {
-        const r = runCmd(chk.cmd, chk.args, { cwd: opts.repoDir, timeout: 240_000 });
+        // The 260 flow examples, built with both CLIs, take about 4 minutes on an idle machine.
+        const r = runCmd(chk.cmd, chk.args, { cwd: opts.repoDir, timeout: 1_200_000 });
         suiteMs += r.ms;
         fileTimes.push({
           suite: 'compares',
@@ -319,6 +311,10 @@ function main() {
         });
         if (r.ok) {
           pass += 1;
+          if (compareFoundDifferences(r.stdout)) {
+            differ += 1;
+            log(opts.quiet, opts.os, `DIFFERS ${chk.name} (passes without --strict-compares): read its report\n${tailLines(r.stdout)}`);
+          }
         } else {
           fail += 1;
           allOk = false;
@@ -326,8 +322,8 @@ function main() {
           log(opts.quiet, opts.os, `FAIL ${chk.name} (${formatDuration(r.ms)})`);
         }
       }
-      suites.compares = { pass, fail, ms: suiteMs, ok: fail === 0 };
-      log(opts.quiet, opts.os, `compares: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
+      suites.compares = { pass, fail, differ, ms: suiteMs, ok: fail === 0 };
+      log(opts.quiet, opts.os, `compares: ${pass}/${pass + fail}${differ ? `, ${differ} differ` : ''} (${formatDuration(suiteMs)})`);
     }
   }
 

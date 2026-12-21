@@ -40,7 +40,7 @@ Options:
   --vm <name>           Parallels Windows VM name (default: Windows 11)
   --build-image         Build Docker image from scripts/preflight/Dockerfile before running
   --keep-cache          Keep labelled Linux Docker cache volumes after the run (default: remove volumes at end of run)
-  --strict-compares     Pass --strict to the 3 compare scripts
+  --strict-compares     Fail when generated code differs from the base (default: say so in the summary)
   --skip-windows        Convenience alias to omit windows from --os
   --keep-temp           Keep temporary staging directories for debugging
   --json                Also print raw JSON report at the end

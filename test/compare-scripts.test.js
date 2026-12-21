@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const COMPARE_IR = path.join(REPO_ROOT, '.github', 'scripts', 'compare-rust-flow-ir.mjs');
 const COMPARE_FLOWS = path.join(REPO_ROOT, '.github', 'scripts', 'compare-generated-rust-flows.sh');
+const COMPARE_BUN_FLOWS = path.join(REPO_ROOT, '.github', 'scripts', 'compare-generated.sh');
 const IS_WIN = process.platform === 'win32';
 const TMP_DIRS = [];
 
@@ -119,5 +120,26 @@ describe('compare-rust-flow-ir.mjs and compare-generated-rust-flows.sh exit sema
     const r3 = spawnSync('bash', [COMPARE_FLOWS, b3, p3], { encoding: 'utf8', timeout: 30_000 });
     expect(r3.status).toBe(1);
     expect(r3.stdout).toContain('Build failed on both sides (base/pr): rust-01(1/1)');
+  }, 60_000);
+
+  test.if(!IS_WIN)('compare-generated.sh: reports differences by default, fails on them with --strict, and never calls an unbuilt example equal', () => {
+    const run = (...args) => spawnSync('bash', [COMPARE_BUN_FLOWS, ...args], { encoding: 'utf8', timeout: 30_000 });
+
+    const same = makeMockRepos({});
+    expect(run('--strict', same.baseDir, same.prDir).stdout).toContain('No generated file differs.');
+    expect(run('--strict', same.baseDir, same.prDir).status).toBe(0);
+
+    const other = makeMockRepos({});
+    const cli = path.join(other.prDir, 'src', 'fnet-cli', 'index.js');
+    fs.writeFileSync(cli, fs.readFileSync(cli, 'utf8').replace('pub mod b_0;', 'pub  mod b_0;'));
+    const loose = run(other.baseDir, other.prDir);
+    expect(loose.status).toBe(0);
+    expect(loose.stdout).toContain('Files that differ');
+    expect(run('--strict', other.baseDir, other.prDir).status).toBe(1);
+
+    const neither = makeMockRepos({ baseFailTags: ['rust-01'], prFailTags: ['rust-01'] });
+    const r = run('--strict', neither.baseDir, neither.prDir);
+    expect(r.stdout).toContain('Built with neither CLI, so not compared (base/pr): rust-01(1/1)');
+    expect(r.status).toBe(1);
   }, 60_000);
 });
