@@ -106,12 +106,39 @@ const checkSignature = async (file, target) => {
 };
 
 /**
+ * Bun's arguments for `trim` (#478): `true` is `--trim`; `{ locales: ['en', 'de-AT'] }` is
+ * `--trim-locales=en,de-AT` (which implies `--trim`); `false` or nothing is none.
+ *
+ * @param {boolean|{locales?: string[]}|undefined} trim
+ * @returns {string[]}
+ */
+export function trimArgs(trim) {
+  if (trim === undefined || trim === null || trim === false) return [];
+  if (trim === true) return ['--trim'];
+  if (typeof trim === 'object' && !Array.isArray(trim)) {
+    const keys = Object.keys(trim).filter((key) => key !== 'locales');
+    if (keys.length) fail(BinErrorCode.INVALID, `trim takes true, or { locales: [...] }; it has ${keys.map((key) => `'${key}'`).join(', ')} too.`);
+    if (trim.locales === undefined) return ['--trim'];
+    const locales = Array.isArray(trim.locales) ? trim.locales.map(String) : [];
+    if (!locales.length || locales.some((locale) => !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(locale))) {
+      fail(BinErrorCode.INVALID, `trim.locales is a list of locale names such as en or de-AT; it is ${JSON.stringify(trim.locales)}.`);
+    }
+    return [`--trim-locales=${locales.join(',')}`];
+  }
+  fail(BinErrorCode.INVALID, `trim takes true, or { locales: [...] }; it is ${JSON.stringify(trim)}.`);
+}
+
+/**
  * @typedef {Object} CompileOptions
  * @property {string} entry - the program's entry (a Flownet project: dist/cli/esm/index.js)
  * @property {string} outfile - where the binary goes (for several targets, a suffix is added)
  * @property {string|string[]} [targets='auto']
  * @property {boolean} [sourcemap=true]
  * @property {boolean} [bytecode=false]
+ * @property {boolean|{locales?: string[]}} [trim=false] - leave out the Bun and Node.js APIs
+ *   the program never calls (Bun's --trim, experimental): about half the size. With locales,
+ *   only those locales are kept (--trim-locales, which implies --trim). A call to an API that
+ *   was left out throws ERR_FEATURE_REMOVED, so a trimmed binary is tested before it is shipped.
  * @property {boolean} [autoloadDotenv] - undefined: Bun's default (on)
  * @property {boolean} [autoloadBunfig] - undefined: Bun's default (on)
  * @property {string[]} [assets] - files or folders to embed
@@ -143,6 +170,7 @@ export const compileBinary = async (options) => {
   const project = readProject(cwd);
   const sourcemap = options.sourcemap !== false;
   const bytecode = options.bytecode === true;
+  const trim = trimArgs(options.trim);
 
   fs.mkdirSync(path.dirname(outfile), { recursive: true });
   const results = [];
@@ -152,6 +180,7 @@ export const compileBinary = async (options) => {
     if (!target.host) args.push(`--target=${target.name}`);
     if (sourcemap) args.push('--sourcemap');
     if (bytecode) args.push('--bytecode');
+    args.push(...trim);
     if (options.autoloadDotenv === false) args.push('--no-compile-autoload-dotenv');
     if (options.autoloadDotenv === true) args.push('--compile-autoload-dotenv');
     if (options.autoloadBunfig === false) args.push('--no-compile-autoload-bunfig');
@@ -210,9 +239,11 @@ export const compileBinary = async (options) => {
       builtAt: new Date().toISOString(),
       sourcemap,
       bytecode,
+      ...(trim.length ? { trim: options.trim?.locales ? { locales: options.trim.locales.map(String) } : true } : {}),
       autoload: {
         dotenv: options.autoloadDotenv ?? 'bun default (on)',
-        bunfig: options.autoloadBunfig ?? 'bun default (on)'
+        // Bun loads bunfig.toml by default, but not from a binary compiled with --trim.
+        bunfig: options.autoloadBunfig ?? (trim.length ? 'bun default with --trim (off)' : 'bun default (on)')
       },
       ...(Array.isArray(options.protocols) && options.protocols.length > 0 ? { protocols: options.protocols } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),

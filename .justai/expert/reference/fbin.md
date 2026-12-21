@@ -11,7 +11,7 @@ tags:
 summary: |
   The reference for `fbin`: how a Flownet program becomes one executable file and is installed
   so it runs by name (and as a service with fservice). It covers compiling with Bun (targets,
-  the embedded source map, bytecode, the .env and bunfig.toml a compiled program loads, assets,
+  the embedded source map, bytecode, trimming (--trim), the .env and bunfig.toml a compiled program loads, assets,
   Windows metadata, the macOS signature), the record written beside a binary, installing over a
   running copy, the registry and what `fbin list` says of each binary, the PATH on each system,
   `fnode install` and `fnet install`, what changed from earlier versions, and symptoms.
@@ -38,6 +38,10 @@ queries:
   - "fbin compile --target"
   - "bun-linux-x64 bun-darwin-arm64 bun-windows-x64 musl"
   - "--sourcemap --bytecode"
+  - "fbin compile --trim"
+  - "features.cli.trim"
+  - "Why is my compiled binary 140 MB?"
+  - "How do I make a compiled Flownet program smaller?"
   - "--no-autoload-dotenv --no-autoload-bunfig"
   - "--asset --exec-argv"
   - "--windows-icon --windows-title"
@@ -105,6 +109,8 @@ afterwards is what was built. What Bun 1.4.5 does, each tried:
 | `--target` | `auto` | where it runs. `auto`: this machine. Otherwise `<os>-<arch>[-musl]`, with or without `bun-`: `linux-x64`, `linux-arm64`, `linux-x64-musl`, `darwin-arm64`, `darwin-x64`, `windows-x64`, `windows-arm64`. Several with commas (`auto,linux-x64`): each gets `-<os>-<arch>` after its name. `linux`, `macos`, `windows` mean that system on this machine's architecture. Bun downloads a target's runtime once. |
 | `--sourcemap` | on | the source map is embedded (compressed) in the executable: a crash points at the source (`index.js:12:9`), not at `/$bunfs/root/<name>:4:9`. It carries the source itself, readable from the file: give a binary to others with `--no-sourcemap`. The `.map` file this build writes beside it is removed. |
 | `--bytecode` | off | parsing moves to build time: a faster start |
+| `--trim` | off | (since the CLI after 1.70.0, #478) Bun's `--trim`, which Bun calls experimental: the Bun and Node.js APIs the program never calls are left out. Bun 1.5.0 carries about 140 MB in every compiled program; a trimmed Flownet program is about half of that (a flow CLI: 140 MB to 72 MB, "67.4 MB trimmed"). `eval` and `new Function` stay (Ajv uses them). A call to an API that was left out throws `ERR_FEATURE_REMOVED`, so test the trimmed binary before shipping it. With it, Bun does not load `bunfig.toml` unless `--autoload-bunfig` says so. A project says it with `features.cli.trim: true` for `fnode cli:compile` / `fnet cli:compile`. |
+| `--trim-locales` | | with `--trim`: keep only these locales, with commas (`en,de-AT`); implies `--trim`. In a project: `features.cli.trim: { locales: [en, de-AT] }` |
 | `--autoload-dotenv` | Bun's: on | **a compiled program loads `.env` from the folder it runs in.** A service with a `.env` in its working directory gets those variables. `--no-autoload-dotenv` stops it. |
 | `--autoload-bunfig` | Bun's: on | the same for `bunfig.toml` |
 | `--asset <path>` | | embed a file or a folder (repeatable). The program reads it under `import.meta.dir` (read-only). |
