@@ -101,7 +101,7 @@ jobs:
       - name: Run call-bin, pipeline, Rust http, and Rust MCP resource/watch tests on Windows
         env:
           FNET_TEST_CARGO_TARGET_DIR: ${{ runner.temp }}/fnet-win-cargo-target
-        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js test/rust-flow-http.test.js test/rust-flow-mcp-resources.test.js test/rust-flow-mcp-prompts.test.js test/rust-flow-wait-signal.test.js test/rust-flow-shell-orchestration.test.js test/bun-no-install-guard.test.js
+        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js test/rust-flow-http.test.js test/rust-flow-mcp-resources.test.js test/rust-flow-mcp-prompts.test.js test/rust-flow-wait-signal.test.js test/rust-flow-shell-orchestration.test.js test/bun-no-install-guard.test.js test/release-binaries-trim.test.js
 
   matrix-doc:
     name: matrix doc check
@@ -455,9 +455,7 @@ jobs:
           echo "version=$EXPECTED" >> "$GITHUB_OUTPUT"
           mkdir -p /tmp/fnet-pack /tmp/fnet-compiled
           bun pm pack --destination /tmp/fnet-pack
-          for CLI in frun fbin fservice fnode fnet; do
-            bun build "./dist/$CLI/index.js" --compile --outfile="/tmp/fnet-compiled/$CLI"
-          done
+          bun scripts/release/compile-binaries.mjs --outdir /tmp/fnet-compiled
       - name: Pull verification images
         run: |
           # Pull via mirror.gcr.io first to avoid Docker Hub anonymous 429s (auth.docker.io/token)
@@ -496,6 +494,8 @@ jobs:
           docker run --rm -i \
             -e EXPECTED="$EXPECTED" \
             -v /tmp/fnet-pack:/pack:ro \
+            -v /tmp/fnet-compiled:/opt/fnet-bin:ro \
+            -v "$GITHUB_WORKSPACE/template:/opt/template:ro" \
             oven/bun:1.5.0 bash -euo pipefail <<'SCRIPT'
           # oven/bun ships a node symlink/binary; remove every node on PATH so nothing can hide behind it
           while NODE_BIN=$(command -v node 2>/dev/null); do rm -f "$NODE_BIN"; done
@@ -528,6 +528,14 @@ jobs:
           echo "fnet cli output: $OUT"
           bun -e 'const o = JSON.parse(process.argv[1]); if (o.ok !== true || o.runtime !== "bun") process.exit(1);' "$OUT"
           echo "✓ real fnet build + fnet cli succeeded without node"
+          mkdir -p /tmp/trim-smoke/flow/fnet /tmp/trim-smoke/node/src
+          printf "name: trim-flow\nfeatures:\n  app: false\n  s::runtime.type: bun\ninput:\n  type: object\n  required: [name]\n  properties:\n    name:\n      type: string\n" > /tmp/trim-smoke/flow/fnet.yml
+          printf "main:\n  steps:\n    - hi:\n        return: { ok: true, name: e::params.name }\n" > /tmp/trim-smoke/flow/fnet/flows.yaml
+          (cd /tmp/trim-smoke/flow && /opt/fnet-bin/fnet build --mode file --bpmn && test -f .workspace/build.js && test -f fnet/flows.bpmn)
+          printf "name: trim-node\nfeatures:\n  app: false\n  s::runtime.type: bun\n" > /tmp/trim-smoke/node/fnode.yml
+          printf "export default async ({ x = 1 } = {}) => ({ x });\n" > /tmp/trim-smoke/node/src/index.js
+          (cd /tmp/trim-smoke/node && /opt/fnet-bin/fnode build --mode file && test -f .workspace/build.js)
+          echo "✓ trimmed standalone fnet/fnode file + BPMN builds succeeded (bun, no node)"
           SCRIPT
       - name: Verify compiled standalone binaries without node or bun
         env:
@@ -549,8 +557,11 @@ jobs:
                   echo "✗ compiled $CLI: expected $EXPECTED, got $ACTUAL"
                   exit 1
                 fi
-                echo "✓ compiled $CLI $ACTUAL (no node, no bun)"
+                $CLI --help >/dev/null
+                echo "✓ compiled $CLI $ACTUAL --version/--help (no node, no bun)"
               done
+              fbin list >/dev/null
+              echo "✓ compiled fbin list (no node, no bun)"
             '
       - name: Verify scripts/postinstall.js syntax under Node (no Bun required for npm i -g)
         run: |

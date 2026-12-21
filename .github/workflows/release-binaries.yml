@@ -79,27 +79,14 @@ jobs:
 
       - name: Compile binaries
         run: |
-          mkdir -p release
           TARGET="${{ steps.platform.outputs.target }}"
-          EXT="${{ steps.platform.outputs.ext }}"
-          OS="${{ steps.platform.outputs.os }}"
-          ARCH="${{ steps.platform.outputs.arch }}"
           RUNNER_OS="${{ runner.os }}"
-
-          for CLI in frun fbin fservice fnode fnet; do
-            echo "Compiling $CLI for $TARGET..."
-            if [ "$RUNNER_OS" = "macOS" ]; then
-              # Build natively on macOS to get proper code signing
-              bun build ./dist/$CLI/index.js \
-                --compile \
-                --outfile=release/${CLI}${EXT}
-            else
-              bun build ./dist/$CLI/index.js \
-                --compile \
-                --target=$TARGET \
-                --outfile=release/${CLI}${EXT}
-            fi
-          done
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # Build natively on macOS to get proper code signing
+            bun scripts/release/compile-binaries.mjs --outdir release
+          else
+            bun scripts/release/compile-binaries.mjs --target "$TARGET" --outdir release
+          fi
 
       # Apple silicon kills a binary whose signature does not match its content
       # (fnetai/cli#19: every darwin-arm64 binary of v1.26.1). Sign ad hoc again,

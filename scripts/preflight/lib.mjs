@@ -6,7 +6,7 @@ export const JSON_BEGIN = '__FNET_PREFLIGHT_JSON_BEGIN__';
 export const JSON_END = '__FNET_PREFLIGHT_JSON_END__';
 
 export const ALL_OSES = ['macos', 'linux', 'windows'];
-export const ALL_SUITES = ['fast', 'rust-e2e', 'conformance', 'compares'];
+export const ALL_SUITES = ['fast', 'rust-e2e', 'conformance', 'compares', 'install-no-node'];
 export const DOCKER_LABEL = 'com.fnet.preflight=1';
 export const SHARED_CACHE_VOLUMES = [
   'fnet-preflight-linux-cargo-target',
@@ -157,6 +157,10 @@ export function formatOsSummaryLine(result) {
     const cmp = result.suites.compares;
     parts.push(`compares=${cmp.pass}/${cmp.pass + cmp.fail}`);
   }
+  if (result.suites?.['install-no-node']) {
+    const nn = result.suites['install-no-node'];
+    parts.push(`no-node=${nn.pass}/${nn.pass + nn.fail}`);
+  }
   if (result.error && parts.length === 0) {
     parts.push(`error=${result.error}`);
   }
@@ -208,6 +212,10 @@ export function formatPrPreflightLine(results, { headSha = 'HEAD', baseSha = 'ma
       counts.push(`conf ${totP}/${totN}`);
     }
     if (r.suites?.compares) counts.push(`cmp ${r.suites.compares.pass}/${r.suites.compares.pass + r.suites.compares.fail}`);
+    if (r.suites?.['install-no-node']) {
+      const nn = r.suites['install-no-node'];
+      counts.push(`no-node ${nn.pass}/${nn.pass + nn.fail}`);
+    }
     const detail = counts.length > 0 ? ` ${counts.join(', ')}` : '';
     return `${name} ${mark} (${formatDuration(r.wallMs)}${detail})`;
   });
