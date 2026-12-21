@@ -14,6 +14,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   ALL_OSES,
   ALL_SUITES,
+  DOCKER_LABEL,
+  SHARED_CACHE_VOLUMES,
   encodePowerShellCommand,
   extractPreflightJson,
   formatDuration,
@@ -21,6 +23,8 @@ import {
   formatPrPreflightLine,
   computeSlowestFiles,
   parsePreflightArgs,
+  requiredDockerFreeSpaceMb,
+  selectLeftoverPreflightVolumes,
 } from './lib.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..', '..');
@@ -35,6 +39,7 @@ Options:
   --image <name>        Docker image (default: fnet-preflight:bun1.5.0)
   --vm <name>           Parallels Windows VM name (default: Windows 11)
   --build-image         Build Docker image from scripts/preflight/Dockerfile before running
+  --keep-cache          Keep labelled Linux Docker cache volumes after the run (default: remove volumes at end of run)
   --strict-compares     Pass --strict to the 3 compare scripts
   --skip-windows        Convenience alias to omit windows from --os
   --keep-temp           Keep temporary staging directories for debugging
@@ -172,23 +177,75 @@ function ensureDockerImage(image, buildImage) {
   }
   const dockerfileDir = path.join(REPO_ROOT, 'scripts', 'preflight');
   process.stderr.write(`[preflight:linux] building Docker image ${image} from scripts/preflight/Dockerfile...\n`);
-  runSyncChecked('docker', ['build', '-t', image, dockerfileDir], {
+  runSyncChecked('docker', ['build', '--label', DOCKER_LABEL, '-t', image, dockerfileDir], {
     cwd: REPO_ROOT,
     stdio: 'inherit',
   });
+  // Prune only dangling images carrying our own label (never -a, never unfiltered).
+  spawnSync('docker', ['image', 'prune', '-f', '--filter', `label=${DOCKER_LABEL}`], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
 }
-
-const MIN_DOCKER_FREE_MB = 2048;
 
 function checkDockerFreeSpaceMb(image) {
   const r = spawnSync(
     'docker',
-    ['run', '--rm', '--entrypoint', 'sh', image, '-c', "df -Pm / | awk 'NR==2{print $4}'"],
+    ['run', '--rm', '--label', DOCKER_LABEL, '--entrypoint', 'sh', image, '-c', "df -Pm / | awk 'NR==2{print $4}'"],
     { encoding: 'utf8', timeout: 20_000 }
   );
   if (r.status !== 0) return null;
   const mb = Number(String(r.stdout || '').trim());
   return Number.isFinite(mb) ? mb : null;
+}
+
+function cleanupLeftoverPreflightVolumes({ keepCache = false } = {}) {
+  const labelledRes = spawnSync(
+    'docker',
+    ['volume', 'ls', '-q', '--filter', `label=${DOCKER_LABEL}`],
+    { encoding: 'utf8', timeout: 15_000 }
+  );
+  const found = labelledRes.status === 0
+    ? String(labelledRes.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean)
+    : [];
+
+  let candidates = selectLeftoverPreflightVolumes(found, { keepCache });
+  if (!keepCache) {
+    // Only remove exact matches of our legacy unlabelled shared cache volumes if they exist.
+    const allRes = spawnSync('docker', ['volume', 'ls', '--format', '{{.Name}}'], {
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    const existing = new Set(
+      allRes.status === 0
+        ? String(allRes.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean)
+        : []
+    );
+    candidates = candidates.filter((vol) => existing.has(vol));
+  }
+
+  let removed = 0;
+  for (const vol of candidates) {
+    const rmRes = spawnSync('docker', ['volume', 'rm', vol], { encoding: 'utf8', timeout: 15_000 });
+    if (rmRes.status === 0) removed++;
+  }
+  if (removed > 0) {
+    process.stderr.write(`[preflight:linux] removed ${removed} leftover preflight Docker volume(s).\n`);
+  }
+}
+
+function createPreflightVolumes(names) {
+  for (const name of names) {
+    runSyncChecked('docker', ['volume', 'create', '--label', DOCKER_LABEL, name], {
+      cwd: REPO_ROOT,
+    });
+  }
+}
+
+function removePreflightVolumes(names) {
+  for (const name of names) {
+    spawnSync('docker', ['volume', 'rm', name], { encoding: 'utf8', timeout: 15_000 });
+  }
 }
 
 function checkParallelsVmRunning(vmName) {
@@ -261,7 +318,7 @@ async function runMacOs(opts, stageDir) {
   };
 }
 
-async function runLinuxDocker(opts, stageDir) {
+async function runLinuxDocker(opts, stageDir, runId) {
   const t0 = performance.now();
   try {
     ensureDockerImage(opts.image, opts.buildImage);
@@ -277,9 +334,12 @@ async function runLinuxDocker(opts, stageDir) {
     };
   }
 
+  cleanupLeftoverPreflightVolumes({ keepCache: opts.keepCache });
+
+  const minFreeMb = requiredDockerFreeSpaceMb(opts.suites);
   const freeMb = checkDockerFreeSpaceMb(opts.image);
-  if (freeMb !== null && freeMb < MIN_DOCKER_FREE_MB) {
-    const msg = `Docker VM disk full (${freeMb} MB free, need >= ${MIN_DOCKER_FREE_MB} MB; check 'docker system df')`;
+  if (freeMb !== null && freeMb < minFreeMb) {
+    const msg = `Docker VM disk full (${freeMb} MB free, need >= ${minFreeMb} MB; check 'docker system df')`;
     return {
       os: 'linux',
       ok: false,
@@ -296,6 +356,8 @@ async function runLinuxDocker(opts, stageDir) {
   const suitesArg = opts.suites.join(',');
   const strictFlag = opts.strictCompares ? '--strict-compares' : '';
   const hasCompares = opts.suites.includes('compares');
+  const cargoVol = opts.keepCache ? SHARED_CACHE_VOLUMES[0] : `${SHARED_CACHE_VOLUMES[0]}-${runId}`;
+  const bunVol = opts.keepCache ? SHARED_CACHE_VOLUMES[1] : `${SHARED_CACHE_VOLUMES[1]}-${runId}`;
 
   const innerSh = [
     'set -e',
@@ -319,20 +381,38 @@ async function runLinuxDocker(opts, stageDir) {
   ].join(' && ');
 
   const dockerArgs = [
-    'run', '--rm', '--init',
+    'run', '--rm', '--init', '--label', DOCKER_LABEL,
     '-v', `${prSrc}:/src/pr:ro`,
     '-v', `${path.join(stageDir, 'tracked.list')}:/src/tracked.list:ro`,
     ...(hasCompares ? ['-v', `${baseSrc}:/src/base:ro`] : []),
-    '-v', 'fnet-preflight-linux-cargo-target:/cargo-target',
-    '-v', 'fnet-preflight-linux-bun-cache:/bun-cache',
+    '-v', `${cargoVol}:/cargo-target`,
+    '-v', `${bunVol}:/bun-cache`,
     opts.image,
     'bash', '-lc', innerSh,
   ];
 
-  const res = await spawnAsync('docker', dockerArgs, {
-    cwd: REPO_ROOT,
-    streamStderrPrefix: 'linux',
-  });
+  let res;
+  try {
+    createPreflightVolumes([cargoVol, bunVol]);
+    res = await spawnAsync('docker', dockerArgs, {
+      cwd: REPO_ROOT,
+      streamStderrPrefix: 'linux',
+    });
+  } catch (err) {
+    return {
+      os: 'linux',
+      ok: false,
+      wallMs: Math.round(performance.now() - t0),
+      suites: {},
+      fileTimes: [],
+      error: err.message,
+      failures: [{ suite: 'docker', target: 'volumes', tail: err.message }],
+    };
+  } finally {
+    if (!opts.keepCache) {
+      removePreflightVolumes([cargoVol, bunVol]);
+    }
+  }
 
   const parsed = extractPreflightJson(res.stdout);
   if (parsed) return parsed;
@@ -550,7 +630,7 @@ async function main() {
     // Launch all selected OSes in parallel (macOS + Linux Docker + Windows VM).
     const tasks = opts.oses.map((osName) => {
       if (osName === 'macos') return runMacOs(opts, stageDir);
-      if (osName === 'linux') return runLinuxDocker(opts, stageDir);
+      if (osName === 'linux') return runLinuxDocker(opts, stageDir, runId);
       if (osName === 'windows') return runWindowsVm(opts, stageDir, runId);
       throw new Error(`Unsupported OS: ${osName}`);
     });
