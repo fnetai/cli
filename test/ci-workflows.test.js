@@ -252,11 +252,14 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(rbRaw).toContain("generate_release_notes: ${{ inputs.tag == '' }}");
     expect(rbRaw).toContain('ref: ${{ inputs.tag || github.ref }}');
 
-    // Draft release uploaded first, then un-drafted only after assets succeed
+    // Draft release uploaded first, then un-drafted only after assets succeed;
+    // size guard (#477) runs strictly before upload.
     const releaseSteps = rbDoc.jobs.release.steps || [];
+    const sizeIdx = releaseSteps.findIndex((s) => String(s.run || '').includes('scripts/release/check-archive-sizes.mjs'));
     const uploadIdx = releaseSteps.findIndex((s) => String(s.uses || '').startsWith('softprops/action-gh-release@'));
     const undraftIdx = releaseSteps.findIndex((s) => String(s.run || '').includes('gh release edit') && String(s.run || '').includes('--draft=false'));
-    expect(uploadIdx).toBeGreaterThanOrEqual(0);
+    expect(sizeIdx).toBeGreaterThanOrEqual(0);
+    expect(uploadIdx).toBeGreaterThan(sizeIdx);
     expect(releaseSteps[uploadIdx].with?.draft).toBe(true);
     expect(undraftIdx).toBeGreaterThan(uploadIdx);
 
