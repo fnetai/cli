@@ -6,7 +6,7 @@ import fnetConfig from '@fnet/config';
 import fnetObjectFromSchema from '@fnet/object-from-schema';
 import yaml from 'yaml';
 
-import which from '../../common/which.js';
+import needBun from '../../common/need-bun.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 
 import { fileURLToPath } from 'node:url';
@@ -74,14 +74,8 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
 
   if (target.dryRun === true) return;
 
-  if (which('bun')) {
-    let result = await fnetShellJs(`bun publish --access public`, { cwd: projectDir });
-    if (result.code !== 0) throw new Error('Couldnt publish to npm');
-  }
-  else {
-    let result = await fnetShellJs(`npm publish --access public`, { cwd: projectDir });
-    if (result.code !== 0) throw new Error('Couldnt publish to npm');
-  }
+  const result = await fnetShellJs(`"${needBun('to publish the package')}" publish --access public`, { cwd: projectDir });
+  if (result.code !== 0) throw new Error('Couldnt publish to npm');
 
   // restore
   fs.writeFileSync(packageJSONPath, packageJSONContent);

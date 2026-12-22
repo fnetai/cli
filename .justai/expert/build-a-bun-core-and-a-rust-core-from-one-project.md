@@ -84,7 +84,7 @@ as the Bun Core.
   `.workspace/.bin`, and `fnode cli:install` would install it (fnetai/cli#483). Build the
   runtime you mean right before `cli:install`, `install` or `deploy`. One workspace per
   runtime is being designed (fnetai/cli#484).
-- **Pass-through commands run the last build.** `fnode cli`, `fnode npm`, `fnode bun`,
+- **Pass-through commands run the last build.** `fnode cli`, `fnode bun`, `fnode cargo`,
   `fnode cli:compile` and similar run what `.workspace/` holds now, whichever runtime built it.
   They read `--ftag` as one tag for the project's tagged values and do not forward it to the
   program, npm, bun or Cargo (since fnetai/cli#482); they do not build. Run

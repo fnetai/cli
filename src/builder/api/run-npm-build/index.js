@@ -19,7 +19,7 @@ export default async function runNpmBuild({ setProgress, context }) {
   const projectNodeModules = path.join(projectDir, 'node_modules');
   env.NODE_PATH = projectNodeModules;
   // Add node_modules/.bin to PATH so local binaries (tsc, bun, etc.) are found
-  env.PATH = `${path.join(projectNodeModules, '.bin')}:${env.PATH || ''}`;
+  env.PATH = `${path.join(projectNodeModules, '.bin')}${path.delimiter}${env.PATH || ''}`;
 
   await new Promise((resolve, reject) => {
     const createProcess = spawn(needBun('to run the build script'), ['run', scriptName], {
