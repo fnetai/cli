@@ -214,6 +214,11 @@ runs the flow anew, a step reads the run as `engine.thisRun` and waits by return
 argument (since 1.49.0, `wait-for-a-message-in-a-run-an-atom-keeps.md`). A wait may ask a
 person (`ask`, an approval or a form; since 1.51.0, `ask-a-person-at-a-step-of-a-run.md`).
 
+## When the Atom ends it
+
+The Atom sends `SIGTERM` to the flow's process and gives it up to ten seconds, in which the flow
+ends the programs its steps started: `what-happens-to-the-programs-a-flow-started-when-an-atom-ends-it.md`.
+
 ## Refusing a request
 
 A flow that cannot do what was asked raises an error with a name and a status
