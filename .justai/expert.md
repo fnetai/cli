@@ -88,6 +88,7 @@ examples were run with the Flownet CLI 1.70.0, in projects made with `fnode crea
 | `install-the-flownet-cli.md` | Homebrew, npm, Bun |
 | `check-and-update-the-flownet-cli.md` | version and update |
 | `will-the-flownet-cli-be-written-in-rust.md` | the five commands are separate binaries on purpose; frun, fbin and fservice move to Rust one at a time (#479), fnet and fnode much later; Rust Cores of @fnet/yaml, @fnet/shell-flow, @fnet/service in their own repos (`--ftag rust`); what stays the same |
+| `develop-flownet-together-with-the-flownet-expert.md` | the golden rule for everyone who changes Flownet, people and agents: ask first, fix what is missing, ask again |
 | `how-the-flownet-cli-is-released.md` | release trains (RT1–RT12): fast PR `ci`, merge queue full tier, nightly npm `next`, weekly `latest` via release-please, `main-red`, and workflow contract tests |
 | `how-templates-are-structured.md` | eleven rules for Nunjucks templates under `template/` (one job per partial, shared `core/` & `modes/` layout, `PartialLoader` + path-compiled rendering, builder flags, 0-diff proofs, `.justai` path sync, context-matched escaping) |
 
