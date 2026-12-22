@@ -1,0 +1,133 @@
+---
+tags:
+  - flownet
+  - process
+  - contract
+  - signals
+  - timeout
+  - ctrl-c
+  - frun
+  - avioos
+
+summary: |
+  The Flownet process-tree contract (`G1`–`G10`): what `frun`, the Flownet CLIs, Bun flows,
+  Rust flows, and `fnode` CLI binaries guarantee about the programs they start — ordered shutdown,
+  root ownership, nested coordination, signal discipline, terminal/process groups, step timeouts,
+  held captured output, `gracefulTimeout`, one CLI starter door, and temporary script cleanup —
+  plus explicit limits (including `Bun.spawn`, `Bun.$`, sync calls, `filemap`, and `setsid`) and
+  the boundary to avioos.
+
+queries:
+  # Questions
+  - "What does Flownet guarantee about the programs it starts?"
+  - "What is the Flownet process tree contract?"
+  - "What happens to a child started with Bun.spawn or Bun.$?"
+  - "What happens to a program my code leaves behind when it exits?"
+  - "How do I start a process that outlives a Flownet CLI or flow?"
+  - "Does a timeout stop filemap?"
+  - "What is the boundary between Flownet and avioos for process cleanup?"
+  - "What exit codes do Flownet signals and timeouts return?"
+
+  # Noun/keyword phrases
+  - "Process tree contract"
+  - "G1 G2 G3 G4 G5 G6 G7 G8 G9 G10"
+  - "FNET_RUNS"
+  - "gracefulTimeout"
+  - "detached: true"
+  - "exit code 124 130 143 129 131"
+
+  # Imperative/task forms
+  - "Check what Flownet guarantees for child processes"
+  - "Keep a child process alive after a Flownet program exits"
+  - "Configure gracefulTimeout inside avioos"
+
+  # Symptoms
+  - "A child started with Bun.spawn survived SIGTERM"
+  - "A child started by my code ended when the CLI exited"
+  - "filemap kept running after a shell timeout"
+---
+
+# What does Flownet guarantee about the programs it starts?
+
+Applies to `frun`, the Flownet CLIs (`fnet`, `fnode`, `fbin`), Bun flows, Rust flows, and `fnode` CLI
+binaries (never plain library imports or browser/app bundles).
+
+## Guarantees (`G1`–`G10`)
+
+- **G1 — Ordered shutdown.** When a program ends — normally, by error, by `exit:`, or by `SIGINT`,
+  `SIGTERM`, `SIGHUP` (when not already ignored), or `SIGQUIT` — every program it followed **and
+  everything below them**, found by parent, origin, `FNET_RUNS` mark, or process group, ends in
+  order. After Ctrl+C, processes in the same process group have already heard `SIGINT` from the
+  terminal and are not told again; processes that ignore `SIGINT`, live in another group, or whose
+  parent ended without passing it on receive `SIGTERM`. After half of `grace`, survivors not yet told
+  receive `SIGTERM`. After `grace` (`5 s` by default), `SIGKILL` ends what is left.
+- **G2 — Root rule.** What a program started is below it, and ends with it when the program exits.
+  A program that your code starts and leaves behind ends with yours; give it `detached: true` if it
+  is to stay (for example, opening a browser with `xdg-open`). In generated programs (`fnet` flows
+  and `fnode` CLIs), `leaves` is `false` so user code keeps its own signal handlers.
+  - **Bun limit:** started with `Bun.spawn`, `Bun.$` or a sync call: ends with the program at every
+    end but a signal that nobody hears. Outside the program, `frun` and the CLI above, a cgroup of
+    systemd, a container, or an avioos takes care then. Non-detached `node:child_process` spawns
+    (`spawn`, `exec`, `execFile`, `fork`) are heard via `node:diagnostics_channel`, so signal
+    listening turns on while they run and off again when they end (CPU loops keep default Ctrl+C).
+  - **Sync and async Rust `fnode` CLI:** handled by a zero-crate pure-`std` self-pipe watcher
+    thread, so even a tight `loop {}` handles Ctrl+C and exits `130`.
+- **G3 — Nested programs.** Nested programs coordinate their shutdown through `fnet-ending-<topmost>`:
+  one Ctrl+C is one, also for a flow in a flow, and nobody is told twice.
+- **G4 — Signal discipline.** A second `SIGINT` at least `500 ms` after the first kills at once and
+  skips the remaining grace period. A faster second `SIGINT` is still the first. Other signals
+  arriving while already leaving do not double-trigger or shorten grace. The program ends by the
+  signal so its caller sees `130` (`SIGINT`), `143` (`SIGTERM`), `129` (`SIGHUP`), or `131`
+  (`SIGQUIT`). `SIGHUP` is left alone if ignored at startup (`nohup`) or handled by the program
+  itself.
+- **G5 — Terminal and process group.** `frun`, CLI pass-through runners, `shell:`, and `pipeline:`
+  with `isolate: false` keep the caller's process group and terminal. `pipeline:` with
+  `isolate: true` and `call: bin:` start a new process group on Unix.
+- **G6 — Step timeouts.** When a `timeout:` expires, the timed-out step or group stops, nothing
+  further in it runs (no next command and no next retry), everything it started has ended in one
+  `grace` period, and only then does the step fail — with exit code `124` for `shell:` and error
+  code `TIMEOUT` for `pipeline:` and `call: bin:`.
+  - In `shell:`, bare-number `timeout:` means **seconds** everywhere (top-level, `command:`, `steps:`,
+    `parallel:`, `fork:`), reversing `#512`. Explicit suffix strings (`"500ms"`, `"5s"`, `"1m"`)
+    are accepted everywhere.
+  - Because nested `fork:` does not wait, `timeout:` on nested `fork:` emits a warning.
+  - **One exception:** in-process `filemap:` has no abort signal today; it is cut after the timeout
+    returns `124`, and continues in the background while no further step runs.
+- **G7 — Held captured output.** `shell:` waits until everybody has closed captured stdout and stderr,
+  as `$(...)` of a shell does (unless cancelled while a `setsid` survivor holds the pipe);
+  `pipeline:` cuts after `5 s` of post-exit idle output.
+- **G8 — `gracefulTimeout`.** `gracefulTimeout` has no cap in Flownet; it is the user's word,
+  honored even with an external `ProcessManager` and by built-in commands (`sleep:`, `echo:`,
+  `pause:`). When a flow runs inside avioos, keep it within avioos's shutdown window.
+- **G9 — CLI starters.** Every non-interactive Flownet CLI starter owns its process tree through one
+  mechanism (`src/utils/run-process.js` backed by `@fnet/end-tree`). Interactive pass-through
+  (`express enter`), OS service management (`fservice`), and package install (`postinstall`) pass
+  through intentionally.
+- **G10 — Temporary scripts.** Temporary script files created by `useScript: true` are removed when
+  the step or program ends (including on timeout).
+
+## What is not guaranteed
+
+- **Intentional detachment:** a program that takes a session of its own (`setsid`) or starts with
+  `detached: true` lives on; OS services registered with `fservice` are owned by the OS service
+  manager; `express enter` is owned by the user's terminal.
+- **Outside Flownet's reach:** `kill -9` (`SIGKILL`), out-of-memory kill, power loss, segfault, or
+  abort.
+- **Known limits:** macOS fast shell exit for a system program (`/bin/sleep 60 &`) inside a script;
+  `SIGTERM` while only leftovers remain; worker threads; and `Bun.spawn` / `Bun.$` / sync calls in
+  Bun when terminated by an unheard signal.
+
+## Boundary to avioos
+
+Flownet answers for the process tree inside a run, with a default `5 s` ordered grace period. avioos
+starts each flow in its own process group, gives it up to `10 s` after `SIGTERM` to finish on its
+own (stay under `9 s`), then runs its own ordered cleanup passes on remaining tracked descendants,
+handles crash recovery, and uses a Linux subreaper and container PID 1 zombie reaper. Flownet itself
+uses no subreaper.
+
+## Related
+
+- `what-is-frun.md`
+- `what-happens-to-the-programs-of-a-flow-when-it-is-told-to-end.md`
+- `how-is-the-ending-of-processes-tested.md`
+- `end-a-process-and-everything-below-it.md` and `how-does-flownet-know-which-processes-are-its-own.md` of `@fnet/end-tree`

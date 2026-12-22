@@ -165,9 +165,11 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **`from:` without `import:`** | Refused at build time with a hint to use `import:` | Ignores `call: <fn>` and calls `default` / returns `null` |
 | **Default stdout (without `--stdout-format json`)** | Top-level `null` prints nothing; other non-strings print as 2-space pretty JSON | Top-level `null` prints `null`; other non-strings print via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
 | **`http:` TLS trust store & `User-Agent`** | Uses bundled `webpki-roots` only (private CAs via `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` are not trusted); default `User-Agent: flownet/<cli version> (rust)` unless overridden; requires Rust `1.88+` | Uses system / Bun trust store (honors `NODE_EXTRA_CA_CERTS`); default `User-Agent: Bun/<version>` |
-| **`shell:` `each::` scoping, timeout cleanup & Windows builtins** | Strict `{{it!}}` and nested outer loop variables resolve inside `each::`; timed-out child process trees are killed via RAII; `sleep:` is native Tokio and `useScript: true` uses `.bat` via `cmd.exe /d /s /c`. Rust `command:` / top-level `timeout:` stays ms/duration (`"TIMEOUT"`, exit `1`) and merges `env:` onto root `env:`. | Upstream `@fnet/shell-flow@0.4.3` drops `each::` vars on strict/nested lookup, leaves timed-out children running in `withTimeout`, runs POSIX `sleep`, and hangs invoking `cmd.exe` without `/C` on Windows. |
+| **`shell:` `each::` scoping, timeout cleanup & Windows builtins** | Strict `{{it!}}` and nested outer loop variables resolve inside `each::`; timed-out child process trees are killed via `GroupScope` (one tree, one grace); `sleep:` is native Tokio and `useScript: true` uses `.bat` via `cmd.exe /d /s /c`. Bare-number `timeout:` is **seconds** everywhere (exit code `124` on timeout, reversing `#512`), and `env:` merges onto root `env:`. | `@fnet/shell-flow` (Design I / `#531`) uses the same **seconds** convention everywhere (exit code `124`, reversing `#512`), cancels the active `Scope` in one tree and one grace (`silent: false` after `cancelOnly()`), aborts `http::` / `prompt::` / `retry:`, and cuts non-abortable promises (`filemap:`). Older `@fnet/shell-flow@0.4.3` dropped `each::` vars on strict/nested lookup, left timed-out children running in `withTimeout`, and hung invoking `cmd.exe` without `/C` on Windows. |
 
 ## Related
+
+- `what-does-flownet-guarantee-about-the-programs-it-starts.md`
 
 - `reference/rust.md`
 - `which-runtimes-does-flownet-support.md`

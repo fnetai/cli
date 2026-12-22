@@ -1425,5 +1425,152 @@ export function createCases() {
       projectKind: 'unit-identity',
       action: 'normal',
     },
+
+    // =====================================================================
+    // Design I (fnetai/cli#531) proof cases — G2, G4, G6, G8, G9, mixed versions, --trim
+    // Written alongside implementation; run once after maintainer review.
+    // =====================================================================
+    {
+      id: 'root-bare-spawn-normal-exit',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-bare-exit',
+      action: 'normal',
+      timeoutMs: 10000,
+      check: (ctx) => defaultCheck('root-bare-spawn-normal-exit', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000 }),
+    },
+    {
+      id: 'root-own-sigterm-handler-preserved',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-own-sigterm',
+      action: 'sigterm',
+      signalAfterReadyMs: 120,
+      timeoutMs: 10000,
+      check(ctx) {
+        const base = defaultCheck(this.id, { ...ctx, expectExitCodes: [42], maxElapsedMs: 5000 });
+        if (!ctx.logText.includes('OWN_SIGTERM_42')) {
+          return { ok: false, leaked: base.leaked, detail: `missing OWN_SIGTERM_42 | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'fnode-sync-rust-cpu-loop-ctrlc',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-cpu-loop',
+      action: 'sigint',
+      signalAfterReadyMs: 150,
+      timeoutMs: 8000,
+      check: (ctx) => defaultCheck('fnode-sync-rust-cpu-loop-ctrlc', { ...ctx, expectExitCodes: [130], maxElapsedMs: 4000 }),
+    },
+    {
+      id: 'shell-timeout-top-level-seconds',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          timeout: 0.5
+          onError: stop
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} totop ${marker} ${path.join(hbDir, `${marker}.totop.alive`)} sleep ${logFile} ${readyFile} 25000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check: (ctx) => defaultCheck('shell-timeout-top-level-seconds', { ...ctx, expectExitCodes: [124, 1], maxElapsedMs: 6500 }),
+    },
+    {
+      id: 'shell-timeout-one-grace-bound',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 15000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          onError: continue
+          commands:
+            - timeout: 0.4
+              steps:
+                - ${y(`${bunExe()} ${helpers.worker} og1 ${marker} ${path.join(hbDir, `${marker}.og1.alive`)} ignore-sigterm ${logFile} ${readyFile} 25000 & true`)}
+                - ${y(`${bunExe()} ${helpers.worker} og2 ${marker} ${path.join(hbDir, `${marker}.og2.alive`)} ignore-sigterm ${logFile} '' 25000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      // Must finish within ONE grace (5 s + overhead), never 2x grace (10 s).
+      check: (ctx) => defaultCheck('shell-timeout-one-grace-bound', { ...ctx, expectExitCodes: [0], maxElapsedMs: 7000 }),
+    },
+    {
+      id: 'shell-timeout-fork-warns',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 10000,
+      flows: () => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - timeout: 1
+              fork:
+                - "true"
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck(this.id, { ...ctx, expectExitCodes: [0], maxElapsedMs: 5000 });
+        const warned = /warning.*timeout.*fork/i.test(ctx.logText + (ctx.report?.stderr || ''));
+        if (!warned) return { ok: false, leaked: base.leaked, detail: `missing fork: timeout: warning | ${base.detail}` };
+        return base;
+      },
+    },
+    {
+      id: 'shell-timeout-on-error-continue-exit-0',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          onError: continue
+          commands:
+            - timeout: 0.4
+              steps:
+                - ${y(`${bunExe()} ${helpers.worker} cont ${marker} ${path.join(hbDir, `${marker}.cont.alive`)} sleep ${logFile} ${readyFile} 25000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check: (ctx) => defaultCheck('shell-timeout-on-error-continue-exit-0', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6500 }),
+    },
   ];
 }

@@ -86,16 +86,23 @@ A closed terminal (SIGHUP) counts as an end, unless the flow was started with `n
 
 ## When a `timeout:` is over
 
-The program of that step ends in the same way, with what it left in the background; the rest of the flow
-goes on. The step fails with the code `TIMEOUT` when nothing of its program is left. So a program that
-ignores SIGTERM makes the step up to five seconds longer than its `timeout:`.
+The step or group ends in the same way, with everything it started and left in the background (in
+one `grace` period, including macOS `/bin/sleep` orphans); nothing further in it runs (no next
+command and no next retry); and only then does it fail — with exit code `124` for `shell:` and error
+code `TIMEOUT` for `pipeline:` and `call: bin:`. In `shell:`, bare-number `timeout:` means **seconds**
+everywhere (reversing `#512`). Because nested `fork:` does not wait, `timeout:` on nested `fork:`
+emits a warning. In-process `filemap:` is the one `G6` exception (it has no abort signal today).
 
 ## What lives on
 
 - What you started beside the flow, in the same terminal or script.
-- A service that detaches itself, with a session of its own.
+- A program started with `detached: true` or a session of its own (`setsid`). A program that your
+  code starts and leaves behind ends with yours; give it `detached: true` if it is to stay.
 - On macOS, a program of the system (`sleep 60 &`, `ssh -N … &`) whose shell ends in the moment in which it starts
   it, when the flow itself runs inside a script. Typed in a terminal or run by a service, the flow ends it.
+- In Bun, started with `Bun.spawn`, `Bun.$` or a sync call: ends with the program at every end but a
+  signal that nobody hears. Outside the program, `frun` and the CLI above, a cgroup of systemd, a
+  container, or an avioos takes care then.
 
 How the flow tells its own from others: `how-does-flownet-know-which-processes-are-its-own.md` of
 `@fnet/end-tree`. Every program of a step finds the variable `FNET_RUNS` in its environment for that.
@@ -121,6 +128,7 @@ on when the flow was done; now it has to detach itself for that, or be a service
 
 ## Related
 
+- `what-does-flownet-guarantee-about-the-programs-it-starts.md`: the full `G1`–`G10` contract
 - `what-is-frun.md`: the same for command groups
 - `what-happens-to-the-programs-a-flow-started-when-an-atom-ends-it.md`
 - `how-is-the-ending-of-processes-tested.md`

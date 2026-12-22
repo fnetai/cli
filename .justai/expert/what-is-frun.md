@@ -69,13 +69,17 @@ can contain.
 
 `frun` is the root process of all that it starts: when it ends, whatever the reason, that ends too. A
 server that a group put into the background ends with the group; what must live on is a service
-(`what-is-fservice.md`) or detaches itself.
+(`what-is-fservice.md`) or detaches itself (`detached: true` / `setsid`).
+
+Every non-interactive Flownet CLI starter (`frun`, `fnet`, `fnode`, `fbin`) routes subprocesses
+through one shared runner backed by `@fnet/end-tree`. Only interactive `express enter`, `fservice`,
+and `postinstall` pass through intentionally.
 
 `frun` ends as what it runs ends. At Ctrl+C or SIGTERM everything it started is told to end, has five
 seconds, and is then killed; a second Ctrl+C kills at once. The exit code is 130 or 143. When the
 group runs `fnet cli`, `fnode cli` or a flow, that ends its own programs in the same way, and one
-Ctrl+C is one for all of them (since 1.72.0; up to 1.71.0 the program inside was cut off, and
-`frun` ended with 1). Step by step:
+Ctrl+C is one for all of them. Full contract:
+`what-does-flownet-guarantee-about-the-programs-it-starts.md`. Step by step:
 `what-happens-to-the-programs-of-a-run-when-it-ends.md` of `@fnet/shell-flow`.
 
 `fnet cli`, `fnode cli`, `fnode bun` and the other commands that run a program in their place end the

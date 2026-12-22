@@ -102,6 +102,7 @@ First come cases that must fail on purpose, to show that the corpus sees a leak 
 
 ## Related
 
+- `what-does-flownet-guarantee-about-the-programs-it-starts.md`
 - `develop-flownet-together-with-the-flownet-expert.md`
 - `what-is-frun.md`
 - `what-happens-to-the-programs-a-flow-started-when-an-atom-ends-it.md`

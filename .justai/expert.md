@@ -90,6 +90,7 @@ examples were run with the Flownet CLI 1.72.0, in projects made with `fnode crea
 | `will-the-flownet-cli-be-written-in-rust.md` | the five commands are separate binaries on purpose; frun, fbin and fservice move to Rust one at a time (#479), fnet and fnode much later; Rust Cores of @fnet/yaml, @fnet/shell-flow, @fnet/service in their own repos (`--ftag rust`); what stays the same |
 | `develop-flownet-together-with-the-flownet-expert.md` | the golden rule for everyone who changes Flownet, people and agents: ask first, fix what is missing, ask again |
 | `how-is-the-ending-of-processes-tested.md` | the process corpus: Ctrl+C, SIGTERM and `timeout:` in a real terminal and without one, what is left alive, the known failures |
+| `what-does-flownet-guarantee-about-the-programs-it-starts.md` | the process-tree contract (`G1`–`G10`), `Bun.spawn`/`Bun.$`/sync limits, `detached: true` own-code rule, `filemap` exception, `#512` seconds reversal, and avioos boundary |
 | `how-the-flownet-cli-is-released.md` | release trains (RT1–RT12): fast PR `ci`, merge queue full tier, nightly npm `next`, weekly `latest` via release-please, `main-red`, and workflow contract tests |
 | `how-templates-are-structured.md` | eleven rules for Nunjucks templates under `template/` (one job per partial, shared `core/` & `modes/` layout, `PartialLoader` + path-compiled rendering, builder flags, 0-diff proofs, `.justai` path sync, context-matched escaping) |
 

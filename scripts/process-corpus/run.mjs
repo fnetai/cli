@@ -562,6 +562,89 @@ export default async () => {
 `;
     return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs, env });
   }
+  if (testCase.projectKind === 'fnode-cli-bare-exit') {
+    const hb = path.join(hbDir, `${marker}.bareexit.alive`);
+    const codeJs = `import { spawn } from 'node:child_process';
+export default async () => {
+  spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(helpers.worker)}, 'bareexit', ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, 'sleep', ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, '30000'], { stdio: 'ignore', env: { ...process.env, FNET_CORPUS_MARKER: ${JSON.stringify(marker)} } });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  return { ok: true };
+};
+`;
+    const codeRs = `pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let _ = std::process::Command::new(${JSON.stringify(process.execPath)})
+        .args([${JSON.stringify(helpers.worker)}, "bareexit", ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, "sleep", ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, "30000"])
+        .env("FNET_CORPUS_MARKER", ${JSON.stringify(marker)})
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    Ok(serde_json::json!({ "ok": true }))
+}
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs, env });
+  }
+  if (testCase.projectKind === 'fnode-cli-own-sigterm') {
+    const codeJs = `import fs from 'node:fs';
+export default async () => {
+  process.on('SIGTERM', () => {
+    fs.appendFileSync(${JSON.stringify(logFile)}, 'OWN_SIGTERM_42\\n');
+    process.exit(42);
+  });
+  fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready\\n');
+  await new Promise((resolve) => setTimeout(resolve, 15000));
+  return { ok: false };
+};
+`;
+    const codeRs = `use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+static GOT_TERM: AtomicBool = AtomicBool::new(false);
+extern "C" fn on_term(_: i32) {
+    GOT_TERM.store(true, Ordering::SeqCst);
+}
+#[cfg(unix)]
+extern "C" {
+    fn signal(sig: i32, handler: usize) -> usize;
+}
+pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    #[cfg(unix)]
+    unsafe {
+        let _ = signal(15, on_term as *const () as usize);
+    }
+    fs::write(${JSON.stringify(readyFile)}, "ready\\n")?;
+    for _ in 0..300 {
+        if GOT_TERM.load(Ordering::SeqCst) {
+            let mut f = OpenOptions::new().create(true).append(true).open(${JSON.stringify(logFile)})?;
+            writeln!(f, "OWN_SIGTERM_42")?;
+            let _ = f.flush();
+            std::process::exit(42);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(serde_json::json!({ "ok": false }))
+}
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs, env });
+  }
+  if (testCase.projectKind === 'fnode-cli-cpu-loop') {
+    const codeJs = `export default async () => {
+  return { ok: false };
+};
+`;
+    const codeRs = `use std::fs;
+pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    fs::write(${JSON.stringify(readyFile)}, "ready\\n")?;
+    let mut x: u64 = 0;
+    loop {
+        x = x.wrapping_add(1);
+        std::hint::black_box(x);
+    }
+}
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs, env });
+  }
   if (testCase.projectKind === 'frun-raw' || testCase.projectKind === 'frun-hot') {
     const serverFile = testCase.projectKind === 'frun-hot' ? helpers.hotServer : helpers.hotServer;
     const hotFlag = testCase.projectKind === 'frun-hot' ? '--hot ' : '';
@@ -875,6 +958,10 @@ async function main() {
           }
           if (tc.id === 'fnet-play-cleanup' && runtime === 'rust') {
             skipped.push({ id: tc.id, runtime, mode, os: osName, reason: 'fnet play is Bun-only' });
+            continue;
+          }
+          if (tc.id === 'fnode-sync-rust-cpu-loop-ctrlc' && runtime === 'bun') {
+            skipped.push({ id: tc.id, runtime, mode, os: osName, reason: 'sync CPU-loop signal test targets sync Rust fnode (no Tokio)' });
             continue;
           }
 
