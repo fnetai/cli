@@ -1,9 +1,4 @@
-{# The flow as a program: its running steps, its marks, and what it does at Ctrl+C and SIGTERM. #}
-
-/// A second Ctrl+C sooner than this is still the first one: a flow in a flow hears one press more than once.
-const TWICE: Duration = Duration::from_millis(500);
-/// A command that ended so long ago may have ended by the signal that we only hear now.
-const JUST_NOW: Duration = Duration::from_millis(200);
+{# The flow as a program: its running steps, its marks, and what it does at Ctrl+C and SIGTERM. (Constants from constants.rs.njk.) #}
 
 /// One place for all steps, so that they end together and the program ends once, when the last of them is done.
 struct Program {
@@ -76,15 +71,45 @@ fn program() -> &'static Program {
     })
 }
 
-/// FNET_RUNS as a program inherits it: a mark for each program above, ours, and that of the step that starts it,
-/// so that what one step left behind can be told from what another did.
+/// Stamps `FNET_RUNS` idempotently (deduplicated, preserving topmost order).
+/// Call at the very start of `fn main()` BEFORE spawning any threads (Rust 2024 soundness).
+pub fn stamp_run_env() {
+    let mine = program().id.as_str();
+    let existing = std::env::var(FNET_RUNS_ENV).unwrap_or_default();
+    let mut tokens: Vec<&str> = existing.split(FNET_RUNS_SEP).filter(|s| !s.is_empty()).collect();
+    if !tokens.contains(&mine) {
+        tokens.push(mine);
+    }
+    let next = tokens.join(FNET_RUNS_SEP);
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var(FNET_RUNS_ENV, next);
+    }
+}
+
+/// Arms root signal/exit ownership for an async flow program.
+pub fn arm_root() {
+    program().listen();
+}
+
+/// FNET_RUNS as a program inherits it: enclosing marks, ours (deduplicated), and any group/step marks.
+fn marks_with(extra: &[&str]) -> String {
+    let above = std::env::var(FNET_RUNS_ENV).unwrap_or_default();
+    let mut out: Vec<&str> = above.split(FNET_RUNS_SEP).filter(|one| !one.is_empty()).collect();
+    let mine = program().id.as_str();
+    if !out.contains(&mine) {
+        out.push(mine);
+    }
+    for one in extra {
+        if !one.is_empty() && !out.contains(one) {
+            out.push(one);
+        }
+    }
+    out.join(FNET_RUNS_SEP)
+}
+
 fn marks(step: &str) -> String {
-    let above = std::env::var("FNET_RUNS").unwrap_or_default();
-    [above.as_str(), &program().id, step]
-        .into_iter()
-        .filter(|one| !one.is_empty())
-        .collect::<Vec<_>>()
-        .join(":")
+    marks_with(&[step])
 }
 
 impl Program {
@@ -218,7 +243,7 @@ impl Program {
             state.pressed = Some(now);
         }
         // A command that the same signal has just ended: it went to the whole group, and everybody has heard it.
-        let heard = sig == SIG_INT || state.struck.is_some_and(|at| now - at < JUST_NOW);
+        let heard = sig == SIG_INT || state.struck.is_some_and(|at| now - at < HEARD_WINDOW);
         state.heard = heard.then_some(sig);
         self.leaving.store(sig, Ordering::SeqCst);
         drop(state);
@@ -227,7 +252,7 @@ impl Program {
             self.end_all(true).await;
             drop(silent);
             // What the commands wrote last
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(SETTLE_WAIT).await;
             leave_by(sig);
         });
     }
@@ -318,9 +343,11 @@ pub async fn end_what_is_left() {
         std::future::pending::<()>().await;
     }
     // Looked at after the door is closed: a program that starts at this moment is not counted in `next` yet.
+    // Always read once at exit (M5): bare children started by own code are caught too.
     if starting == 0 && program.next.load(Ordering::SeqCst) == 1 {
+        program.end_all(false).await;
         program.over.store(true, Ordering::SeqCst);
-        return; // Nothing was ever started
+        return;
     }
     program.end_all(false).await;
     program.over.store(true, Ordering::SeqCst);

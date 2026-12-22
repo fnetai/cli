@@ -154,10 +154,13 @@ where
     Err(last_err.unwrap_or_else(|| ShellRunErr::shell("Process finished with error.", "", 1)))
 }
 
-/// `started`: the programs of `fut`. When its time is over they end, and that is waited for.
+/// One tree, one grace: when `group`'s time is over, cancels the future, takes ownership of every
+/// active `StepProgram` (preventing duplicate `Drop` cleanups), merges `group.starts` (macOS exited-command
+/// origins) with `group.mark`, and calls `end_tree` ONCE.
 async fn with_shell_timeout<Fut>(
     timeout: Option<(String, u64)>,
-    started: &StepPrograms,
+    group: &Arc<GroupScope>,
+    grace: Duration,
     fut: Fut,
 ) -> Result<(), ShellRunErr>
 where
@@ -169,7 +172,47 @@ where
     match tokio::time::timeout(Duration::from_millis(ms), fut).await {
         Ok(res) => res,
         Err(_) => {
-            wait_until_gone(started).await;
+            let programs: Vec<Arc<StepProgram>> = group
+                .programs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|one| !one.is_done())
+                .cloned()
+                .collect();
+            for one in &programs {
+                one.handled.store(true, Ordering::SeqCst);
+            }
+            #[cfg(unix)]
+            {
+                let groups = program().state().groups.clone();
+                let mut starts: HashSet<u64> = group
+                    .starts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                for one in &programs {
+                    starts.extend(one.seen_starts());
+                }
+                let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
+                let tree = Tree::new(roots, group.mark.clone(), groups, starts);
+                end_tree(tree, grace, None, false, || {
+                    for one in &programs {
+                        one.say_blind();
+                    }
+                })
+                .await;
+            }
+            #[cfg(windows)]
+            {
+                let _ = grace;
+                for one in &programs {
+                    end_on_windows(&one.root).await;
+                }
+            }
+            for one in &programs {
+                one.release();
+            }
             Err(ShellRunErr::shell(
                 format!("Command timed out after {secs_label}s"),
                 "timeout",

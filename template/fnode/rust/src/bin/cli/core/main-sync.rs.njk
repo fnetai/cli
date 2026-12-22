@@ -17,6 +17,8 @@ fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<Value, 
 }
 
 fn main() {
+    root_process::stamp_run_env();
+    let _root_guard = root_process::arm_root_sync();
 {%- if rust.secretsEnabled %}
     install_redacting_panic_hook();
 {%- endif %}

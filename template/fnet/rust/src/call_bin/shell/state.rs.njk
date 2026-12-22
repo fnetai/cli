@@ -63,11 +63,32 @@ impl From<crate::core::flow_engine::FlowStepError> for ShellRunErr {
     }
 }
 
-/// How the programs of a shell: step run: how long they have to end, and who waits until they are gone.
+/// One timed or nested shell group: owns its own mark, active StepPrograms, and macOS exited-command `starts`
+/// so timeout expiry sweeps everything in ONE Tree and ONE grace.
+struct GroupScope {
+    mark: String,
+    programs: StepPrograms,
+    starts: Arc<Mutex<HashSet<u64>>>,
+}
+
+impl GroupScope {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            mark: new_mark(),
+            programs: StepPrograms::default(),
+            starts: Arc::new(Mutex::new(HashSet::new())),
+        })
+    }
+}
+
+/// How the programs of a shell: step run: how long they have to end, who waits until they are gone,
+/// and the enclosing group marks / macOS origin sets.
 #[derive(Clone)]
 struct ShellEnding {
     grace: Duration,
     waited_for: Vec<StepPrograms>,
+    group_marks: Vec<String>,
+    group_starts: Vec<Arc<Mutex<HashSet<u64>>>>,
 }
 
 impl ShellEnding {
@@ -75,6 +96,15 @@ impl ShellEnding {
     fn also_in(&self, list: &StepPrograms) -> Self {
         let mut next = self.clone();
         next.waited_for.push(Arc::clone(list));
+        next
+    }
+
+    /// Enters `group`, inheriting its mark, program list, and macOS `starts` collector.
+    fn in_group(&self, group: &Arc<GroupScope>) -> Self {
+        let mut next = self.clone();
+        next.waited_for.push(Arc::clone(&group.programs));
+        next.group_marks.push(group.mark.clone());
+        next.group_starts.push(Arc::clone(&group.starts));
         next
     }
 }

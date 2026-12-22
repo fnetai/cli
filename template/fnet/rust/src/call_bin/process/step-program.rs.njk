@@ -8,6 +8,10 @@ struct StepProgram {
     grace: Duration,
     said_blind: AtomicBool,
     done: AtomicBool,
+    /// Set by an enclosing GroupScope when it sweeps this program in one Tree and one grace.
+    handled: AtomicBool,
+    #[cfg(target_os = "macos")]
+    group_starts: Vec<Arc<Mutex<HashSet<u64>>>>,
     /// What was seen below it while it ran.
     #[cfg(target_os = "macos")]
     seen: Mutex<Tree>,
@@ -32,6 +36,18 @@ fn spawn_alone(cmd: &mut Command) -> std::io::Result<tokio::process::Child> {
 /// Follows the program of a step, so that it ends with the flow. It was started with `marks(mark)` as FNET_RUNS.
 /// `group`: it leads a process group of its own.
 fn follow(starting: Starting, child: &tokio::process::Child, mark: String, label: &str, group: bool, grace: Duration) -> Followed {
+    follow_in_groups(starting, child, mark, label, group, grace, Vec::new())
+}
+
+fn follow_in_groups(
+    starting: Starting,
+    child: &tokio::process::Child,
+    mark: String,
+    label: &str,
+    group: bool,
+    grace: Duration,
+    group_starts: Vec<Arc<Mutex<HashSet<u64>>>>,
+) -> Followed {
     let pid = child.id().unwrap_or(0);
     #[cfg(unix)]
     let started = kernel::process(pid).map(|one| one.started);
@@ -44,6 +60,14 @@ fn follow(starting: Starting, child: &tokio::process::Child, mark: String, label
         let groups = program.state().groups.clone();
         Mutex::new(Tree::new(vec![root.clone()], String::new(), groups, HashSet::new()))
     };
+    #[cfg(target_os = "macos")]
+    if let Some(s) = started {
+        for gs in &group_starts {
+            gs.lock().unwrap_or_else(|e| e.into_inner()).insert(s);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = group_starts;
     let one = Arc::new(StepProgram {
         key: program.next.fetch_add(1, Ordering::SeqCst),
         root,
@@ -52,6 +76,9 @@ fn follow(starting: Starting, child: &tokio::process::Child, mark: String, label
         grace,
         said_blind: AtomicBool::new(false),
         done: AtomicBool::new(false),
+        handled: AtomicBool::new(false),
+        #[cfg(target_os = "macos")]
+        group_starts,
         #[cfg(target_os = "macos")]
         seen,
     });
@@ -113,7 +140,13 @@ impl StepProgram {
         let mut state = program().state();
         state.running.remove(&self.key);
         #[cfg(target_os = "macos")]
-        state.remember(self.seen.lock().unwrap_or_else(|e| e.into_inner()).members.values().copied());
+        {
+            let seen_starts: HashSet<u64> = self.seen.lock().unwrap_or_else(|e| e.into_inner()).starts.clone();
+            state.remember(seen_starts.iter().copied());
+            for gs in &self.group_starts {
+                gs.lock().unwrap_or_else(|e| e.into_inner()).extend(seen_starts.iter().copied());
+            }
+        }
     }
 }
 
@@ -155,13 +188,15 @@ impl Followed {
 
 impl Drop for Followed {
     fn drop(&mut self) {
-        if self.0.is_done() {
+        if self.0.is_done() || self.0.handled.load(Ordering::SeqCst) {
             return;
         }
         let one = Arc::clone(&self.0);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             crate::core::flow_engine::register_detached(runtime.spawn(async move {
-                one.end().await;
+                if !one.handled.load(Ordering::SeqCst) {
+                    one.end().await;
+                }
                 one.release();
             }));
         }

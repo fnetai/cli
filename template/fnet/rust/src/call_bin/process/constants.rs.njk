@@ -1,0 +1,23 @@
+{# Shared process-tree specification constants rendered from src/builder/common/process-spec.json (GAP-8). #}
+
+const GRACE: Duration = Duration::from_millis({{ rust.processSpec.GRACE }});
+#[cfg(unix)]
+const LOOK: Duration = Duration::from_millis({{ rust.processSpec.LOOK }});
+#[cfg(unix)]
+const KILL_POLL: Duration = Duration::from_millis({{ rust.processSpec.KILL_POLL }});
+#[cfg(unix)]
+const KILL_TRIES: usize = {{ rust.processSpec.KILL_TRIES }};
+const TWICE: Duration = Duration::from_millis({{ rust.processSpec.TWICE }});
+const SETTLE_WAIT: Duration = Duration::from_millis({{ rust.processSpec.SETTLE_WAIT }});
+const HEARD_WINDOW: Duration = Duration::from_millis({{ rust.processSpec.HEARD_WINDOW }});
+#[cfg(unix)]
+const HEARD_POLL: Duration = Duration::from_millis({{ rust.processSpec.HEARD_POLL }});
+#[cfg(unix)]
+const HEARD_TRIES: usize = {{ rust.processSpec.HEARD_TRIES }};
+const EXIT_SIGINT: i32 = {{ rust.processSpec.SIGNALS.SIGINT }};
+const EXIT_SIGTERM: i32 = {{ rust.processSpec.SIGNALS.SIGTERM }};
+const EXIT_SIGHUP: i32 = {{ rust.processSpec.SIGNALS.SIGHUP }};
+const EXIT_SIGQUIT: i32 = {{ rust.processSpec.SIGNALS.SIGQUIT }};
+const FNET_RUNS_ENV: &str = "{{ rust.processSpec.FNET_RUNS_ENV }}";
+const FNET_RUNS_SEP: &str = "{{ rust.processSpec.FNET_RUNS_SEP }}";
+const MEETING_PREFIX: &str = "{{ rust.processSpec.MEETING_PREFIX }}";

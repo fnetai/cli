@@ -41,7 +41,7 @@ pub async fn run_shell(
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .map(|s| PathBuf::from(expand_tilde(s)));
-    let base_timeout_ms = config.get("timeout").and_then(parse_duration_ms);
+    let base_timeout_spec = config.get("timeout").and_then(parse_shell_timeout_secs);
     let top_capture_name = config
         .get("captureName")
         .and_then(|v| v.as_str())
@@ -65,6 +65,7 @@ pub async fn run_shell(
         base_context,
     ));
 
+    let root_group = GroupScope::new();
     let root_scope = ShellExecScope {
         on_error: on_error.clone(),
         env: base_env,
@@ -73,48 +74,57 @@ pub async fn run_shell(
         mirror_capture_to_runtime: false,
         retry: base_retry,
         loop_ctx: Map::new(),
-        timeout_ms: base_timeout_ms,
-        ending: ShellEnding { grace, waited_for: Vec::new() },
+        timeout_ms: None,
+        ending: ShellEnding {
+            grace,
+            waited_for: vec![Arc::clone(&root_group.programs)],
+            group_marks: vec![root_group.mark.clone()],
+            group_starts: vec![Arc::clone(&root_group.starts)],
+        },
     };
 
-    let root_res: Result<(), ShellRunErr> = if let Some(cmds_val) = config.get("commands") {
-        let cmds = value_to_cmd_vec(cmds_val);
-        process_shell_commands(Arc::clone(&state), cmds, root_scope).await
-    } else if let Some(par_val) = config.get("parallel") {
-        let par_cmds = value_to_cmd_vec(par_val);
-        handle_shell_parallel(Arc::clone(&state), par_cmds, root_scope).await
-    } else if let Some(fork_val) = config.get("fork") {
-        // Top-level `fork:` mirrors @fnet/shell-flow: runs concurrently and awaits completion,
-        // rethrowing errors only when `onError == "throw"`.
-        let fork_cmds = value_to_cmd_vec(fork_val);
-        let mut set: tokio::task::JoinSet<Result<(), ShellRunErr>> = tokio::task::JoinSet::new();
-        for cmd in fork_cmds {
-            let st = Arc::clone(&state);
-            let mut sc = root_scope.clone();
-            sc.capture_name = None;
-            sc.mirror_capture_to_runtime = false;
-            set.spawn(async move { process_shell_commands(st, vec![cmd], sc).await });
-        }
-        let mut throw_err: Option<ShellRunErr> = None;
-        let mut fatal_err: Option<ShellRunErr> = None;
-        while let Some(joined) = set.join_next().await {
-            if let Ok(Err(e)) = joined {
-                if is_fatal_shell_err(&e) {
-                    fatal_err = Some(e);
-                    break;
-                }
-                if on_error == "throw" && throw_err.is_none() {
-                    throw_err = Some(e);
+    let root_fut = async {
+        if let Some(cmds_val) = config.get("commands") {
+            let cmds = value_to_cmd_vec(cmds_val);
+            process_shell_commands(Arc::clone(&state), cmds, root_scope).await
+        } else if let Some(par_val) = config.get("parallel") {
+            let par_cmds = value_to_cmd_vec(par_val);
+            handle_shell_parallel(Arc::clone(&state), par_cmds, root_scope).await
+        } else if let Some(fork_val) = config.get("fork") {
+            // Top-level `fork:` mirrors @fnet/shell-flow: runs concurrently and awaits completion,
+            // rethrowing errors only when `onError == "throw"`.
+            let fork_cmds = value_to_cmd_vec(fork_val);
+            let mut set: tokio::task::JoinSet<Result<(), ShellRunErr>> = tokio::task::JoinSet::new();
+            for cmd in fork_cmds {
+                let st = Arc::clone(&state);
+                let mut sc = root_scope.clone();
+                sc.capture_name = None;
+                sc.mirror_capture_to_runtime = false;
+                set.spawn(async move { process_shell_commands(st, vec![cmd], sc).await });
+            }
+            let mut throw_err: Option<ShellRunErr> = None;
+            let mut fatal_err: Option<ShellRunErr> = None;
+            while let Some(joined) = set.join_next().await {
+                if let Ok(Err(e)) = joined {
+                    if is_fatal_shell_err(&e) {
+                        fatal_err = Some(e);
+                        break;
+                    }
+                    if on_error == "throw" && throw_err.is_none() {
+                        throw_err = Some(e);
+                    }
                 }
             }
+            match fatal_err.or(throw_err) {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
+        } else {
+            Ok(())
         }
-        match fatal_err.or(throw_err) {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
-    } else {
-        Ok(())
     };
+
+    let root_res: Result<(), ShellRunErr> = with_shell_timeout(base_timeout_spec, &root_group, grace, root_fut).await;
 
     state.end_forks().await;
 

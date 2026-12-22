@@ -1,9 +1,4 @@
-{# Ending a tree: SIGTERM, time to end in order, SIGKILL. #}
-
-/// How long everything has, from the event on, before it is killed.
-const GRACE: Duration = Duration::from_secs(5);
-#[cfg(unix)]
-const LOOK: Duration = Duration::from_millis(100);
+{# Ending a tree: SIGTERM, time to end in order, SIGKILL. (Constants come from constants.rs.njk.) #}
 
 /// Ends a tree, and resolves when all of it has ended.
 ///
@@ -26,11 +21,11 @@ async fn end_tree(mut tree: Tree, grace: Duration, mut heard: Option<i32>, signa
     // One of ours was ended by the signal, and we have told nobody: it went to the whole group (`timeout`, a
     // service manager), and so everybody has heard it. It is ending them in this moment, so wait for a while.
     let running: Vec<Root> = tree.roots.iter().filter(|root| !root.has_ended() && !root.group).cloned().collect();
-    for _ in 0..8 {
+    for _ in 0..HEARD_TRIES {
         if !signalled || heard.is_some() || running.is_empty() {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::time::sleep(HEARD_POLL).await;
         if running.iter().any(|root| root.by_signal.load(Ordering::SeqCst)) {
             heard = Some(SIG_TERM);
             program().state().heard = heard;
@@ -114,13 +109,13 @@ fn tell(pid: u32, table: &Table) {
 #[cfg(unix)]
 async fn kill_tree(tree: &mut Tree) {
     let mut empty = 0;
-    for _ in 0..50 {
+    for _ in 0..KILL_TRIES {
         let table = program().next_table().await;
         empty = if kill_what_is_there(tree, table.as_deref()) { 0 } else { empty + 1 };
         if empty == 2 || table.is_none() {
             return;
         }
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(KILL_POLL).await;
     }
 }
 

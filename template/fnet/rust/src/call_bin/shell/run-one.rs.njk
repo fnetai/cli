@@ -59,7 +59,9 @@ async fn run_prepared_shell_command(
     }
 
     let mark = new_mark();
-    cmd.env_clear().envs(env).env("FNET_RUNS", marks(&mark));
+    let mut all_marks: Vec<&str> = ending.group_marks.iter().map(|s| s.as_str()).collect();
+    all_marks.push(mark.as_str());
+    cmd.env_clear().envs(env).env(FNET_RUNS_ENV, marks_with(&all_marks));
     if let Some(dir) = wdir {
         cmd.current_dir(dir);
     }
@@ -79,7 +81,7 @@ async fn run_prepared_shell_command(
             Value::String("SPAWN_ERROR".to_string()),
         )
     })?;
-    let followed = follow(starting, &child, mark, step_label, false, ending.grace);
+    let followed = follow_in_groups(starting, &child, mark, step_label, false, ending.grace, ending.group_starts.clone());
     for list in &ending.waited_for {
         list.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::clone(&followed.0));
     }
@@ -103,7 +105,7 @@ async fn run_prepared_shell_command(
         _ = wait_cancelled(cancel) => Err(cancelled()),
         ms = after(timeout_ms) => Err(failed(
             format!("Shell command timed out after {ms}ms"),
-            Value::String("TIMEOUT".to_string()),
+            serde_json::json!(124),
         )),
     };
     let status = match given_up {

@@ -19,6 +19,12 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
 {%- endif %}
 
 {% if rust.isFlow %}fn main() {
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::call_bin::stamp_run_env();
+{%- else %}
+    root_process::stamp_run_env();
+    let _root_guard = root_process::arm_root_sync();
+{%- endif %}
     let builder = std::thread::Builder::new()
         .name("fnet-main".to_string())
         .stack_size(64 * 1024 * 1024);
@@ -44,8 +50,23 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
 }
 
 async fn run_flow_main() {
-{%- else %}#[tokio::main]
-async fn main() {
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::call_bin::arm_root();
+{%- endif %}
+{%- else %}fn main() {
+    root_process::stamp_run_env();
+    let _root_guard = root_process::arm_root_sync();
+    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("Error: Failed to start async runtime: {e}");
+            std::process::exit(1);
+        }
+    };
+    rt.block_on(run_async_node_main());
+}
+
+async fn run_async_node_main() {
 {%- endif %}
 {%- if rust.secretsEnabled %}
     install_redacting_panic_hook();

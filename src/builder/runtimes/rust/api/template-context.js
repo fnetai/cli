@@ -1,4 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { resolvePrintSteps } from '../../../common/print-steps.js';
+
+const PROCESS_SPEC = JSON.parse(
+  fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../common/process-spec.json'),
+    'utf8'
+  )
+);
 
 /**
  * Pure derived template-view flags and render-context builder for the Rust runtime (#356 Step 2).
@@ -139,6 +149,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
       ...flags,
       printSteps: ps.enabled,
       printStepsTimestamp: ps.timestamp,
+      processSpec: PROCESS_SPEC,
     },
     ...extra,
   };

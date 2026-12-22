@@ -10,9 +10,9 @@ struct Speaking {
 impl Speaking {
     fn folder() -> (PathBuf, bool) {
         let marks = marks("");
-        let topmost = marks.split(':').next().unwrap_or_default();
+        let topmost = marks.split(FNET_RUNS_SEP).next().unwrap_or_default();
         let temporary = ["TMPDIR", "TMP", "TEMP"].iter().find_map(|name| std::env::var(name).ok().filter(|at| !at.is_empty()));
-        let folder = PathBuf::from(temporary.unwrap_or_else(|| "/tmp".to_string())).join(format!("fnet-ending-{topmost}"));
+        let folder = PathBuf::from(temporary.unwrap_or_else(|| "/tmp".to_string())).join(format!("{MEETING_PREFIX}{topmost}"));
         (folder, topmost == program().id)
     }
 
