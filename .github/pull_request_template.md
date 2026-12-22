@@ -2,6 +2,12 @@
 
 <!-- Short bullet list of what changed and why. Link the tracking issue (e.g., Fixes #..., Part of #...). -->
 
+## Asked the expert
+
+<!-- The golden rule: Flownet is developed together with the Flownet expert. The questions asked
+     BEFORE the work, what it said that shaped this change, what it did not know or had wrong, and
+     which document of this PR fixes that. "Not asked" needs a reason. -->
+
 ## Backward compatibility
 
 <!-- State whether generated outputs, CLI flags, project schemas, or runtime behavior change. -->
@@ -16,6 +22,7 @@
 
 ## Checklist
 
+- [ ] Asked the Flownet expert before planning, and will ask the same question again after the merge.
 - [ ] Posted a concise (<= 5-line) contract note on the target issue before opening the PR.
 - [ ] Ran `bun run test:fast` locally (includes `scripts/matrix/generate-doc.mjs --check` and `test/template-includes-guard.test.js`).
 - [ ] No generated artifacts committed (`.workspace/`, `flows.bpmn`, `bin/*`, `__pycache__/`).
