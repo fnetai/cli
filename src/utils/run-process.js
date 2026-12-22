@@ -113,13 +113,14 @@ function resolveWindowsCmd(command) {
   return null;
 }
 
-function quoteWindowsCmdArg(arg) {
+function quoteWindowsCmdArg(arg, command) {
   const s = String(arg);
   if (s === '') return '""';
   // cmd.exe expands %VAR% even inside double quotes; %% only escapes inside a batch file, not on `cmd /c`.
+  // Never print the argument value itself (may contain a secret) (#1162).
   if (s.includes('%')) {
     throw new Error(
-      `Cannot invoke Windows .cmd/.bat safely through cmd.exe because an argument contains '%' (${s}); reinstall or pass a value without '%'`
+      `Cannot invoke Windows .cmd/.bat safely for "${command}" through cmd.exe because an argument contains '%' (cmd.exe expands %VAR% even inside quotes)`
     );
   }
   const escaped = s
@@ -134,7 +135,7 @@ function prepareSpawn(command, args, shell) {
     const cmdFile = resolveWindowsCmd(command);
     if (cmdFile) {
       const cmdExe = process.env.ComSpec || 'cmd.exe';
-      const line = [quoteWindowsCmdArg(cmdFile), ...args.map(quoteWindowsCmdArg)].join(' ');
+      const line = [quoteWindowsCmdArg(cmdFile, command), ...args.map((a) => quoteWindowsCmdArg(a, command))].join(' ');
       return { file: cmdExe, argv: ['/d', '/s', '/c', `"${line}"`], shell: false, windowsVerbatimArguments: true };
     }
   }

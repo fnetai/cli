@@ -18,7 +18,6 @@ static ROOT_ID: OnceLock<String> = OnceLock::new();
 static ROOT_PHASE: OnceLock<(Mutex<RootPhase>, Condvar)> = OnceLock::new();
 static SIG_PRESS: OnceLock<Mutex<SigPressState>> = OnceLock::new();
 static ROOT_EXIT_SIG: AtomicI32 = AtomicI32::new(0);
-static LEAVING_BY_SIG: AtomicBool = AtomicBool::new(false);
 
 fn root_phase() -> &'static (Mutex<RootPhase>, Condvar) {
     ROOT_PHASE.get_or_init(|| (Mutex::new(RootPhase::Idle), Condvar::new()))
@@ -224,7 +223,7 @@ fn end_tree_sync(mut tree: Tree, grace: Duration) {
 }
 
 #[cfg(unix)]
-fn run_root_cleanup(signalled: Option<i32>) {
+fn run_root_cleanup() {
     let (lock, cvar) = root_phase();
     {
         let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -241,11 +240,8 @@ fn run_root_cleanup(signalled: Option<i32>) {
             }
         }
     }
-    // Only SIGINT was delivered to the whole terminal process group; SIGTERM/SIGHUP/SIGQUIT still announce
-    // RootSpeaking in the caller (run_signal_exit) so parent programs above do not tell our children twice (G3).
     // `end_tree_sync` reads `heard_group` and `hurry` from shared `sig_press()` state so a Ctrl+C arriving while
     // main is already ending leftovers still reaches it (#1159).
-    let _ = signalled;
     let mut tree = Tree::new(Vec::new(), root_id().to_string(), HashSet::new(), HashSet::new());
     tree.whole = true;
     end_tree_sync(tree, GRACE);
@@ -259,18 +255,21 @@ fn run_root_cleanup(signalled: Option<i32>) {
 #[cfg(unix)]
 fn run_signal_exit(sig: i32) -> ! {
     // Announce speaking for ANY signal (before waiting on cleanup Condvar) so parents above skip our children (G3).
+    // Only this signal thread ever calls leave_by_root so RootSpeaking is always dropped before raising sig (#1162).
     let _speaking = RootSpeaking::begin();
-    run_root_cleanup(Some(sig));
+    run_root_cleanup();
     drop(_speaking);
     leave_by_root(sig);
 }
 
 #[cfg(unix)]
 fn finish_non_signal_exit() {
-    run_root_cleanup(None);
-    let sig = ROOT_EXIT_SIG.load(Ordering::SeqCst);
-    if sig != 0 {
-        leave_by_root(sig);
+    run_root_cleanup();
+    // If a signal was heard, park and let the signal thread finish dropping RootSpeaking and raise it (#1162).
+    if ROOT_EXIT_SIG.load(Ordering::SeqCst) != 0 {
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
     }
 }
 
@@ -325,12 +324,6 @@ fn set_pipe_flags(fd: i32) {
 
 #[cfg(unix)]
 fn leave_by_root(sig: i32) -> ! {
-    // Only one thread leaves by signal; any second thread (e.g. main's Drop after cleanup) parks instead of exiting 0.
-    if LEAVING_BY_SIG.swap(true, Ordering::SeqCst) {
-        loop {
-            std::thread::sleep(Duration::from_secs(60));
-        }
-    }
     unsafe {
         signal(sig, 0); // SIG_DFL
         raise(sig);

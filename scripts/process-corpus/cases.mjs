@@ -1725,7 +1725,7 @@ export function createCases() {
       },
     },
     {
-      id: 'frun-fork-ctrlc-between-commands',
+      id: 'frun-fork-ctrlc-running',
       rule: 'G3',
       kind: 'frun',
       modes: ['terminal'],
@@ -1735,9 +1735,63 @@ export function createCases() {
       signalAfterReadyMs: 150,
       timeoutMs: 10000,
       check(ctx) {
-        const base = defaultCheck('frun-fork-ctrlc-between-commands', { ...ctx, expectExitCodes: [130, 143], maxElapsedMs: 6000 });
+        const base = defaultCheck('frun-fork-ctrlc-running', { ...ctx, expectExitCodes: [130, 143], maxElapsedMs: 6000 });
         if (ctx.logText.includes('SECOND_RAN')) {
           return { ok: false, leaked: base.leaked, detail: `second command in fork ran after Ctrl+C | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'frun-fork-ctrlc-between-commands',
+      rule: 'G3',
+      kind: 'frun',
+      modes: ['terminal'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'frun-fork-retry-delay',
+      action: 'sigint',
+      signalAfterReadyMs: 250,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('frun-fork-ctrlc-between-commands', { ...ctx, expectExitCodes: [130, 143], maxElapsedMs: 6000 });
+        const attempts = (ctx.logText.match(/ATTEMPT/g) || []).length;
+        if (attempts !== 1) {
+          return { ok: false, leaked: base.leaked, detail: `expected 1 attempt before Ctrl+C in retry delay, got ${attempts} | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'shell-server-survives-step-with-fork',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ logFile }) => `main:
+  steps:
+    - s1:
+        shell:
+          commands:
+            - ${y(`sleep 25 & echo $! > ${logFile}.srv`)}
+            - fork:
+                - "sleep 25"
+            - "sleep 0.1"
+        result: r1
+    - s2:
+        shell:
+          commands:
+            - ${y(`kill -0 $(cat ${logFile}.srv) && echo SERVER_ALIVE >> ${logFile}`)}
+        result: r2
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-server-survives-step-with-fork', { ...ctx, expectExitCodes: [0], maxElapsedMs: 8000 });
+        if (!ctx.logText.includes('SERVER_ALIVE')) {
+          return { ok: false, leaked: base.leaked, detail: `server & died after step 1 with live fork | ${base.detail}` };
         }
         return base;
       },

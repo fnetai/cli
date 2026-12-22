@@ -170,9 +170,10 @@ where
         return fut.await;
     };
     let mut programs: Vec<Arc<StepProgram>> = Vec::new();
-    let timed_out = {
+    {
         let mut pinned = std::pin::pin!(fut);
         tokio::select! {
+            biased;
             res = &mut pinned => return res,
             _ = tokio::time::sleep(Duration::from_millis(ms)) => {
                 // Claim every currently active StepProgram BEFORE `pinned` drops so `Drop for Followed`
@@ -189,11 +190,9 @@ where
                     one.handled.store(true, Ordering::SeqCst);
                     programs.push(one);
                 }
-                true
             }
         }
-    };
-    let _ = timed_out;
+    }
     // Sweep any StepProgram registered during cancellation drop (re-check after `pinned` dropped).
     {
         let extra: Vec<Arc<StepProgram>> = group

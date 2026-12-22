@@ -441,7 +441,7 @@ async function runSingleExecution({ testCase, runtime, mode, built, helpers, tmp
   if (testCase.projectKind === 'meta') {
     const metaSpec = testCase.runMeta({ helpers, marker, tmpDir, hbDir });
     cmd = metaSpec.cmd;
-  } else if (testCase.projectKind === 'frun-raw' || testCase.projectKind === 'frun-parallel' || testCase.projectKind === 'frun-hot' || testCase.projectKind === 'frun-fnet-cli' || testCase.projectKind === 'frun-fork-idle' || testCase.projectKind === 'frun-fork-two-cmds') {
+  } else if (testCase.projectKind === 'frun-raw' || testCase.projectKind === 'frun-parallel' || testCase.projectKind === 'frun-hot' || testCase.projectKind === 'frun-fnet-cli' || testCase.projectKind === 'frun-fork-idle' || testCase.projectKind === 'frun-fork-two-cmds' || testCase.projectKind === 'frun-fork-retry-delay') {
     cmd = [process.execPath, FRUN_CLI, 'dev'];
     cwd = built.projDir;
   } else if (testCase.projectKind === 'linux-subreaper-orphan') {
@@ -758,6 +758,21 @@ commands:
 `, 'utf8');
     return { projDir: caseDir };
   }
+  if (testCase.projectKind === 'frun-fork-retry-delay') {
+    fs.mkdirSync(caseDir, { recursive: true });
+    fs.writeFileSync(path.join(caseDir, 'fnode.yml'), `name: ${slug}
+commands:
+  dev:
+    - fork:
+        - retry:
+            attempts: 2
+            delay: 3000
+            codes: [1]
+          steps:
+            - ${JSON.stringify(`echo ATTEMPT >> ${JSON.stringify(logFile)}; touch ${JSON.stringify(readyFile)}; exit 1`)}
+`, 'utf8');
+    return { projDir: caseDir };
+  }
   if (testCase.projectKind === 'frun-parallel') {
     fs.mkdirSync(caseDir, { recursive: true });
     fs.writeFileSync(path.join(caseDir, 'fnode.yml'), `name: ${slug}
@@ -1037,7 +1052,7 @@ async function main() {
         skipped.push({ id: tc.id, runtime: runtimes.join(','), mode: tc.modes.join(','), os: osName, reason: `not applicable on ${osName}` });
         continue;
       }
-      const isDoorNoRuntime = ['frun-raw', 'frun-parallel', 'frun-hot', 'frun-fork-idle', 'frun-fork-two-cmds'].includes(tc.projectKind);
+      const isDoorNoRuntime = ['frun-raw', 'frun-parallel', 'frun-hot', 'frun-fork-idle', 'frun-fork-two-cmds', 'frun-fork-retry-delay'].includes(tc.projectKind);
       const caseRuntimes = isDoorNoRuntime ? ['bun'] : runtimes;
 
       for (const runtime of caseRuntimes) {
