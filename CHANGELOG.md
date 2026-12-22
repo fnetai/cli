@@ -3,6 +3,33 @@
 ## [1.71.0](https://github.com/fnetai/cli/compare/v1.70.0...v1.71.0) (2026-12-22)
 
 
+### Removed
+
+* **The Node.js runtime** (#470). Flownet builds Bun and Rust projects.
+  * A project without `runtime.type` now builds with **Bun**. Before, it built with Node.js and Rollup.
+  * A project that says `runtime.type: node` is refused, and the message names the fix: `fnode migrate` or `fnet migrate`. It tries the Bun build in a copy first and keeps CommonJS output unless you say `--no-cjs`.
+  * `features:` that only Rollup knew (`babel`, `terser`, `polyfill` and others) are ignored with one warning.
+* **The commands `fnode` / `fnet` `npm`, `node` and `npx`** (#500). Use Bun in the same place: `fnode bun pm ls`, `fnode bun test`, `fnode bun x <package>`.
+
+
+### Changed (visible behaviour)
+
+* **A build needs only Bun** (#500). It formats with `bun fmt` instead of a downloaded prettier, and no longer falls back to npm or npx. Without `bun` on the PATH it stops and says how to install it.
+* **Rust flows, `shell:`** (#498): `captureName:` now includes the commands that failed, as Bun flows do. A Rust flow that read only the successful ones must look at the exit code.
+* **Rust flows, `timeout:` on `command:` and on `shell:` itself** (#512): the build warns about a number without a unit (it means milliseconds there) and about a value that has no effect, such as `0`, `"307"` or `"5sec"`. Write `"500ms"` or `"5s"`. What the program does is unchanged.
+* **Keys and secrets are looked for up to the root** (#494): the nearest `.fnet/` above the project wins, then `~/.fnet/`. Before, only four folders were tried. A `.fnet/` placed directly in a shared folder such as `/tmp` is not read.
+* **`--ftag` on commands that run the built program** (#488), such as `fnode cli` and `fnode bun`, is read as one tag and not passed on. To pass it to your program, write it after `--`.
+
+
+### Known issues
+
+None of these is new in 1.71.0. We are working on them in #515.
+
+* When the command of a `shell:` or `pipeline:` step starts a background process and ends first, that process can stay behind after the flow. Seen for `shell:` on Bun and Rust and for `pipeline:` on Bun, there also with `isolate: true`.
+* When a flow runs another flow, Ctrl+C can cut off the program inside the inner flow before it has finished its own cleanup: the inner flow counts one Ctrl+C as two.
+* Rarely, a background process of a `pipeline:` step has outlived Ctrl+C on Linux: seen once in our own tests.
+
+
 ### Features
 
 * **deploy:** atom target says who answers the asks and binds the secrets ([#486](https://github.com/fnetai/cli/issues/486)) ([#490](https://github.com/fnetai/cli/issues/490)) ([ae5c2b1](https://github.com/fnetai/cli/commit/ae5c2b1b80547d1c14a2c330a420578354bb3d7f))
@@ -37,6 +64,12 @@
 * **build:** build on Bun alone; format with bun fmt; drop the npm, node and npx commands ([#500](https://github.com/fnetai/cli/issues/500)) ([1d4ccdb](https://github.com/fnetai/cli/commit/1d4ccdbddf647965d12b10ae3eea691348045a4e))
 * **runtime:** remove Node.js runtime; support Bun and Rust only ([#470](https://github.com/fnetai/cli/issues/470)) ([#474](https://github.com/fnetai/cli/issues/474)) ([6313ea1](https://github.com/fnetai/cli/commit/6313ea152874a6b27839ce7b6c2e8c713498eb47))
 * **workspace:** one place knows where the workspace is and how deep it lies ([#484](https://github.com/fnetai/cli/issues/484) step 1) ([#517](https://github.com/fnetai/cli/issues/517)) ([4723e00](https://github.com/fnetai/cli/commit/4723e0030e834ee6ccc6ab6f2339933ec75bf28c))
+
+
+### Build
+
+* The five release binaries are about half their size: 376 MB instead of 716 MB together on Apple Silicon, and 162 MB instead of 347 MB to download (#497). A check stops a release whose binaries grow without a reason (#509).
+
 
 ## [1.70.0](https://github.com/fnetai/cli/compare/v1.69.0...v1.70.0) (2026-12-20)
 
