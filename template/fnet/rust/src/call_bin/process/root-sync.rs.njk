@@ -7,14 +7,48 @@ enum RootPhase {
     Done,
 }
 
+#[derive(Default)]
+struct SigPressState {
+    first_sigint_at: Option<Instant>,
+    heard_group: Option<i32>,
+    hurry: bool,
+}
+
 static ROOT_ID: OnceLock<String> = OnceLock::new();
 static ROOT_PHASE: OnceLock<(Mutex<RootPhase>, Condvar)> = OnceLock::new();
+static SIG_PRESS: OnceLock<Mutex<SigPressState>> = OnceLock::new();
 static ROOT_EXIT_SIG: AtomicI32 = AtomicI32::new(0);
-static HURRY: AtomicBool = AtomicBool::new(false);
 static LEAVING_BY_SIG: AtomicBool = AtomicBool::new(false);
 
 fn root_phase() -> &'static (Mutex<RootPhase>, Condvar) {
     ROOT_PHASE.get_or_init(|| (Mutex::new(RootPhase::Idle), Condvar::new()))
+}
+
+fn sig_press() -> &'static Mutex<SigPressState> {
+    SIG_PRESS.get_or_init(|| Mutex::new(SigPressState::default()))
+}
+
+#[cfg(unix)]
+fn record_sig_press(sig: i32) {
+    let mut st = sig_press().lock().unwrap_or_else(|e| e.into_inner());
+    if sig == SIG_INT {
+        st.heard_group = Some(SIG_INT);
+        match st.first_sigint_at {
+            None => st.first_sigint_at = Some(Instant::now()),
+            Some(at) if at.elapsed() >= TWICE => st.hurry = true,
+            Some(_) => {} // faster than TWICE (500 ms): still the first press (G4)
+        }
+    }
+}
+
+#[cfg(unix)]
+fn current_hurry() -> bool {
+    sig_press().lock().unwrap_or_else(|e| e.into_inner()).hurry
+}
+
+#[cfg(unix)]
+fn current_heard_group() -> Option<i32> {
+    sig_press().lock().unwrap_or_else(|e| e.into_inner()).heard_group
 }
 
 #[cfg(unix)]
@@ -100,9 +134,8 @@ impl Drop for RootSpeaking {
 }
 
 #[cfg(unix)]
-fn end_tree_sync(mut tree: Tree, grace: Duration, heard_group: Option<i32>) {
+fn end_tree_sync(mut tree: Tree, grace: Duration) {
     let began = Instant::now();
-    let hurry = || HURRY.load(Ordering::SeqCst);
     let Some(mut table) = read_table() else {
         return;
     };
@@ -118,7 +151,7 @@ fn end_tree_sync(mut tree: Tree, grace: Duration, heard_group: Option<i32>) {
     let mut told: HashSet<(u32, u64)> = HashSet::new();
     let original: HashSet<u32> = tree.pids().into_iter().collect();
     let ours = table.get(&std::process::id()).map(|one| one.group);
-    let heard_it = |tbl: &Table, pid: u32| heard_group.is_some() && tbl.get(&pid).map(|one| one.group) == ours;
+    let heard_it = |tbl: &Table, pid: u32, hg: Option<i32>| hg.is_some() && tbl.get(&pid).map(|one| one.group) == ours;
     let mut tell = |pid: u32, tbl: &Table| {
         if let Some(one) = tbl.get(&pid) {
             if told.insert((pid, one.started)) {
@@ -126,7 +159,7 @@ fn end_tree_sync(mut tree: Tree, grace: Duration, heard_group: Option<i32>) {
             }
         }
     };
-    if heard_group == Some(SIG_INT) {
+    if current_heard_group() == Some(SIG_INT) {
         for pid in tree.pids() {
             if kernel::ignores(pid, SIG_INT) == Some(true) {
                 tell(pid, &table);
@@ -135,13 +168,14 @@ fn end_tree_sync(mut tree: Tree, grace: Duration, heard_group: Option<i32>) {
     }
     let mut everybody = false;
     while !tree.members.is_empty() {
-        if hurry() || began.elapsed() >= grace {
+        if current_hurry() || began.elapsed() >= grace {
             break;
         }
         everybody = everybody || began.elapsed() >= grace / 2;
+        let hg = current_heard_group();
         let speaking = RootSpeaking::others();
         for pid in tree.pids() {
-            let h = heard_it(&table, pid);
+            let h = heard_it(&table, pid, hg);
             if h && !everybody {
                 continue;
             }
@@ -149,7 +183,7 @@ fn end_tree_sync(mut tree: Tree, grace: Duration, heard_group: Option<i32>) {
             if !(parent_gone || (everybody && original.contains(&pid))) || tree.is_below(pid, &speaking) {
                 continue;
             }
-            if h && heard_group == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
+            if h && hg == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
                 continue;
             }
             tell(pid, &table);
@@ -209,10 +243,12 @@ fn run_root_cleanup(signalled: Option<i32>) {
     }
     // Only SIGINT was delivered to the whole terminal process group; SIGTERM/SIGHUP/SIGQUIT still announce
     // RootSpeaking in the caller (run_signal_exit) so parent programs above do not tell our children twice (G3).
-    let heard_group = (signalled == Some(SIG_INT)).then_some(SIG_INT);
+    // `end_tree_sync` reads `heard_group` and `hurry` from shared `sig_press()` state so a Ctrl+C arriving while
+    // main is already ending leftovers still reaches it (#1159).
+    let _ = signalled;
     let mut tree = Tree::new(Vec::new(), root_id().to_string(), HashSet::new(), HashSet::new());
     tree.whole = true;
-    end_tree_sync(tree, GRACE, heard_group);
+    end_tree_sync(tree, GRACE);
     {
         let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
         *phase = RootPhase::Done;
@@ -261,6 +297,7 @@ extern "C" {
     fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
     fn write(fd: i32, buf: *const std::ffi::c_void, count: usize) -> isize;
     fn close(fd: i32) -> i32;
+    fn _exit(status: i32) -> !;
 }
 
 #[cfg(unix)]
@@ -305,7 +342,10 @@ fn leave_by_root(sig: i32) -> ! {
         SIG_QUIT => EXIT_SIGQUIT,
         other => 128 + other,
     };
-    std::process::exit(fallback);
+    // `_exit` (not `std::process::exit`) because leave_by_root can run inside an atexit handler (#1159).
+    unsafe {
+        _exit(fallback);
+    }
 }
 
 #[cfg(unix)]
@@ -354,18 +394,11 @@ pub fn arm_root_sync() -> RootSyncGuard {
             PIPE_WR.store(wr, Ordering::SeqCst);
             let spawned = std::thread::Builder::new().name("fnet-root-sig".to_string()).spawn(move || {
                 let mut byte = 0u8;
-                let mut first_sigint_at: Option<Instant> = None;
                 loop {
                     let n = unsafe { read(rd, (&mut byte as *mut u8).cast(), 1) };
                     if n == 1 {
                         let sig = byte as i32;
-                        if sig == SIG_INT {
-                            match first_sigint_at {
-                                None => first_sigint_at = Some(Instant::now()),
-                                Some(at) if at.elapsed() >= TWICE => HURRY.store(true, Ordering::SeqCst),
-                                Some(_) => {} // faster than TWICE (500 ms): still the first press (G4)
-                            }
-                        }
+                        record_sig_press(sig);
                         if ROOT_EXIT_SIG.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
                             // Run cleanup on a dedicated thread so this watcher keeps reading a 2nd SIGINT during grace.
                             if std::thread::Builder::new()

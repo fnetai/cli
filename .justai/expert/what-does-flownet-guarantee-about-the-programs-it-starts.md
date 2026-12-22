@@ -99,8 +99,10 @@ binaries (never plain library imports or browser/app bundles).
   - **Object form `{ command: }`:** supported in both Bun and Rust `shell:` with `env:` merged onto
     the enclosing `env:`, `wdir:`, `captureName:`, `retry:`, and `timeout:` (in seconds).
   - **Fork ownership:** a `fork:` remains owned by the scope that started it; a scope stays attached
-    to its parent until it has no live children, no active `fork:` tasks, and no attached sub-scopes.
-    Normal completion cancels the scope before unregistering it from the `ProcessManager`.
+    to its owner (parent scope, or `ProcessManager` for a root scope) until it has no live children,
+    no active `fork:` tasks, and no attached sub-scopes. With an internal manager, normal completion
+    cancels and ends before releasing; with an external manager (such as `frun`), `rootScope` stays
+    registered until idle so forks keep running until done or the caller disposes / signals.
 - **G7 — Held captured output.** `shell:` waits until everybody has closed captured stdout and stderr,
   as `$(...)` of a shell does (unless cancelled while a `setsid` survivor holds the pipe);
   `pipeline:` cuts after `5 s` of post-exit idle output.

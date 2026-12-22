@@ -1707,5 +1707,40 @@ export function createCases() {
 `,
       check: (ctx) => defaultCheck('shell-graceful-timeout-custom', { ...ctx, expectExitCodes: [0], maxElapsedMs: 3000 }),
     },
+    {
+      id: 'frun-fork-stays-until-idle',
+      rule: 'G1',
+      kind: 'frun',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'frun-fork-idle',
+      action: 'normal',
+      timeoutMs: 10000,
+      check(ctx) {
+        const base = defaultCheck('frun-fork-stays-until-idle', { ...ctx, expectExitCodes: [0], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('FORK_FINISHED')) {
+          return { ok: false, leaked: base.leaked, detail: `frun exited before fork finished (missing FORK_FINISHED) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'frun-fork-ctrlc-between-commands',
+      rule: 'G3',
+      kind: 'frun',
+      modes: ['terminal'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'frun-fork-two-cmds',
+      action: 'sigint',
+      signalAfterReadyMs: 150,
+      timeoutMs: 10000,
+      check(ctx) {
+        const base = defaultCheck('frun-fork-ctrlc-between-commands', { ...ctx, expectExitCodes: [130, 143], maxElapsedMs: 6000 });
+        if (ctx.logText.includes('SECOND_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `second command in fork ran after Ctrl+C | ${base.detail}` };
+        }
+        return base;
+      },
+    },
   ];
 }
