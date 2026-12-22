@@ -1,4 +1,4 @@
-import Node from {{ (atom.relativePath or '../../../src/index.js') | jsDoubleString | safe }};{% if atom.doc.features.secrets_enabled === true %}
+import Node from {{ atom.relativePath | jsDoubleString | safe }};{% if atom.doc.features.secrets_enabled === true %}
 // secrets: in the project file (fnetai/cli#215): the reader of the secrets the node declares.
 import { Secrets, redactError, names as SECRET_NAMES } from "../default/secrets.js";{% endif %}
 

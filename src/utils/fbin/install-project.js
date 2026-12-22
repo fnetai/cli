@@ -13,6 +13,7 @@ import { confirmReplace } from '../../fbin-cli/install-cmd.js';
 import binSystem from '../bin-system.js';
 import { buildRustBinary } from '../../builder/runtimes/rust/api/run-cargo-build.js';
 import { toCrateName } from '../../builder/runtimes/rust/api/init-features.js';
+import { projectRootOf } from '../workspace.js';
 
 /**
  * Resolve the canonical binary name for a Flownet project (#323):
@@ -23,7 +24,7 @@ export const resolveProjectBinName = (context, explicitName) => {
   const runtimeType = context.project?.runtime?.type;
   const parsed = context.project?.projectFileParsed || {};
   const cliBin = parsed.features?.cli?.bin || parsed['npm::bin'];
-  const fallbackFolder = path.basename(path.dirname(projectDir));
+  const fallbackFolder = path.basename(context.project?.projectDir ?? projectRootOf(projectDir) ?? projectDir);
   const defaultName = runtimeType === 'rust'
     ? toCrateName(parsed['cargo::name'] || parsed.name || fallbackFolder)
     : (parsed.name || fallbackFolder);

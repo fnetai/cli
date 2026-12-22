@@ -8,6 +8,7 @@ import fnetConfig from '@fnet/config';
 import which from '../../common/which.js';
 import { findProjectReadme } from '../../../utils/readme-file.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
+import { projectRootOf } from '../../../utils/workspace.js';
 
 const CRATE_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 const WINDOWS_RESERVED_NAMES = new Set([
@@ -832,7 +833,9 @@ export default async function deployToCrates({
     });
   }
 
-  const projectRootDir = context?.project?.projectDir || path.dirname(projectDir);
+  // What include:, the licence and the readme may come from: never guessed.
+  const projectRootDir = context?.project?.projectDir || projectRootOf(projectDir);
+  if (!projectRootDir) throw new Error(`The crates target cannot tell which project ${projectDir} belongs to.`);
   const registry = typeof target?.params?.registry === 'string' && target.params.registry.trim()
     ? target.params.registry.trim()
     : null;

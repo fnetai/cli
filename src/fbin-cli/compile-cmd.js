@@ -9,6 +9,7 @@ import fnetPrompt from '@fnet/prompt';
 import { compileBinary } from '../utils/fbin/compile.js';
 import { resolveTargets } from '../utils/fbin/targets.js';
 import { checkName } from '../utils/fbin/install.js';
+import { projectRootOf } from '../utils/workspace.js';
 
 export const command = 'compile [source] [options]';
 export const describe = 'Compile a CLI project to a binary';
@@ -113,7 +114,7 @@ export const handler = async (argv) => {
   try {
     const currentDir = process.cwd();
     // In a project's .workspace/ (where fnode cli:compile runs), the project's folder names it.
-    const binaryName = argv.name || path.basename(path.basename(currentDir) === '.workspace' ? path.dirname(currentDir) : currentDir);
+    const binaryName = argv.name || path.basename(projectRootOf(currentDir) ?? currentDir);
     if (!argv.output) checkName(binaryName);
     const outputPath = argv.output ? path.resolve(currentDir, argv.output) : path.join(currentDir, '.bin', binaryName);
     const targets = resolveTargets(argv.target);

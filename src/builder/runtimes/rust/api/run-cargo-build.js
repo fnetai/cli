@@ -5,6 +5,7 @@ import yaml from 'yaml';
 import which from '../../../common/which.js';
 import { sha256 } from '../../../../utils/fbin/compile.js';
 import { toCrateName } from './init-features.js';
+import { projectRootOf } from '../../../../utils/workspace.js';
 
 const runProcess = (cmd, args, { cwd, inherit = false, streamStderr = false } = {}) =>
   new Promise((resolve) => {
@@ -138,7 +139,7 @@ export async function buildRustBinary({
     name: projectName || binName,
     version: projectVersion,
     project: projectName || binName,
-    projectDir: projectDir || path.dirname(workspaceDir),
+    projectDir: projectDir || projectRootOf(workspaceDir),
     entry: entry || null,
     target: hostTarget,
     host: true,

@@ -48,6 +48,7 @@ import {
 } from './js-frontend-hooks.js';
 import { lowerTreeToBun } from './lower-ir.js';
 import { readFormatterError } from '../../api/format-files/read-error.js';
+import { workspacePaths } from '../../../utils/workspace.js';
 
 // Whether a flow definition enables back-navigation (`features.back === true`).
 const backEnabledOf = (definition) => definition?.features?.back === true;
@@ -445,6 +446,10 @@ class Builder {
     this.#atom.typesDir = './types';
     this.#atom.typesRootDir = './src';
 
+    // What generated files need to reach the project: src/utils/workspace.js knows the way.
+    const paths = workspacePaths({ workspaceDir: this.#context.projectDir, projectRoot: this.#context.project.projectDir });
+    this.#atom.rootFromEntry = paths.rootFromEntry;
+
     const libs = root.context.libs;
     const atomLibRefs = libs.filter(w => w.type === 'atom');
     for (let i = 0; i < atomLibRefs.length; i++) {
@@ -492,8 +497,8 @@ class Builder {
 
         atomLib.relativePath = relativePath.split(path.sep).join('/');
 
-        this.#atom.typesDir = `./types/${path.basename(projectDir)}/src`;
-        this.#atom.typesRootDir = '..';
+        this.#atom.typesDir = `./types/${paths.workspaceFromRoot}/src`;
+        this.#atom.typesRootDir = paths.rootFromWorkspace;
       }
       else if (atomLib.protocol === 'npm:') {
         // nothing
@@ -740,10 +745,16 @@ class Builder {
         if (/buildError/.test(reason)) reason = 'it cannot be parsed (often a name that is declared twice)';
       }
       if (reason === undefined) continue;
-      return `${isFlow ? 'The flow' : 'Step'} ${node.indexKey} (${node.type}) could not be written as JavaScript: ${reason} (.workspace/${path.relative(projectDir, file).split(path.sep).join('/')}).`
+      return `${isFlow ? 'The flow' : 'Step'} ${node.indexKey} (${node.type}) could not be written as JavaScript: ${reason} (${this.#shownInWorkspace(path.relative(projectDir, file))}).`
         + `\nThe step has a form the build does not read, or the build wrote it wrongly. If the step looks right to you, report it with the step: https://github.com/fnetai/cli/issues`;
     }
     return undefined;
+  }
+
+  /** A file of the workspace, as a path from the project. */
+  #shownInWorkspace(file) {
+    const { workspaceFromRoot } = workspacePaths({ workspaceDir: this.#context.projectDir, projectRoot: this.#context.project.projectDir });
+    return `${workspaceFromRoot}/${file.split(path.sep).join('/')}`;
   }
 
   /**
@@ -761,7 +772,7 @@ class Builder {
     const where = node
       ? `${node.type === 'workflow' || node.type === 'subworkflow' ? 'The flow' : 'Step'} ${node.indexKey} (${node.type})`
       : `The file ${file} of the build`;
-    return `${where} could not be written as JavaScript: ${reason}${line ? `, at line ${line} of .workspace/${file}` : ''}.`
+    return `${where} could not be written as JavaScript: ${reason}${line ? `, at line ${line} of ${this.#shownInWorkspace(file)}` : ''}.`
       + (marked ? `\n    ${marked}` : '')
       + `\nThe step has a form the build does not read, or the build wrote it wrongly. If the step looks right to you, report it with the step: https://github.com/fnetai/cli/issues`;
   }

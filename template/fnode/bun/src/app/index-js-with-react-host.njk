@@ -11,11 +11,11 @@
 {% endif%}
 
 {% if atom.doc.features.app.extend===true %}
-import Library from '../../../app';
+import Library from {{ (atom.rootFromEntry + '/app') | jsSingleString | safe }};
 {% elif atom.doc.features.multiple===true %}
 const Library = React.Fragment;
 {% else %}
-import Library from {{ (atom.entryPath and atom.relativePath or '../../../src') | jsSingleString | safe }};
+import Library from {{ (atom.entryPath and atom.relativePath or (atom.rootFromEntry + '/src')) | jsSingleString | safe }};
 {% endif%}
 
 export default function App(props) {
