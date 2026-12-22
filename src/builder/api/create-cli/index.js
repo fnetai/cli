@@ -44,4 +44,11 @@ export default async function createCli({ atom, setProgress, context, packageDep
     const defaultDir = path.resolve(context.projectDir, 'src', 'default');
     if (!fs.existsSync(defaultDir)) fs.mkdirSync(defaultDir, { recursive: true });
     fs.copyFileSync(resolveTemplatePath('./template/common/end-tree.js'), path.join(defaultDir, 'end-tree.js'));
+
+    // Side-effect module imported FIRST in src/cli/index.js so armRoot() runs before ES-imported Core modules evaluate.
+    fs.writeFileSync(
+        path.resolve(outDir, 'arm-root.js'),
+        `import { armRoot } from '../default/end-tree.js';\narmRoot({ leaves: false });\n`,
+        'utf8'
+    );
 }

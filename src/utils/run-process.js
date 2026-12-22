@@ -5,10 +5,13 @@
  * active `@fnet/shell-flow` `ProcessManager` (`@fnet/end-tree`).
  * Interactive pass-through shells (`express enter`) call `runPassThrough()` explicitly.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { childEnv, newMark } from '@fnet/end-tree';
+import { childEnv } from '@fnet/shell-flow';
+
+const newMark = () => crypto.randomBytes(12).toString('hex');
 
 let cliProcessManager = null;
 
@@ -113,11 +116,15 @@ function resolveWindowsCmd(command) {
 function quoteWindowsCmdArg(arg) {
   const s = String(arg);
   if (s === '') return '""';
-  // Escape cmd metacharacters inside double quotes for `cmd.exe /d /s /c`.
+  // cmd.exe expands %VAR% even inside double quotes; %% only escapes inside a batch file, not on `cmd /c`.
+  if (s.includes('%')) {
+    throw new Error(
+      `Cannot invoke Windows .cmd/.bat safely through cmd.exe because an argument contains '%' (${s}); reinstall or pass a value without '%'`
+    );
+  }
   const escaped = s
     .replace(/(\\*)"/g, '$1$1\\"')
-    .replace(/(\\+)$/, '$1$1')
-    .replace(/%/g, '%%');
+    .replace(/(\\+)$/, '$1$1');
   return `"${escaped}"`;
 }
 

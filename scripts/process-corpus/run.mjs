@@ -645,6 +645,85 @@ pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::e
 `;
     return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs, env });
   }
+  if (testCase.projectKind === 'fnode-cli-top-level-spawn') {
+    const hb = path.join(hbDir, `${marker}.toplevel.alive`);
+    const codeJs = `import { spawn } from 'node:child_process';
+spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(helpers.worker)}, 'toplevel', ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, 'sleep', ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, '30000'], { stdio: 'ignore', env: { ...process.env, FNET_CORPUS_MARKER: ${JSON.stringify(marker)} } });
+export default async () => {
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  return { ok: true };
+};
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs: '', env });
+  }
+  if (testCase.projectKind === 'fnode-cli-two-sigint-100ms') {
+    const hb = path.join(hbDir, `${marker}.two100.alive`);
+    const codeRs = `pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let mut c = std::process::Command::new(${JSON.stringify(process.execPath)})
+        .args([${JSON.stringify(helpers.worker)}, "two100", ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, "graceful-1s", ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, "30000"])
+        .env("FNET_CORPUS_MARKER", ${JSON.stringify(marker)})
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let _ = c.wait();
+    Ok(serde_json::json!({ "ok": true }))
+}
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs: '', codeRs, env });
+  }
+  if (testCase.projectKind === 'fnode-cli-rust-signal-during-exit') {
+    const hb = path.join(hbDir, `${marker}.sigexit.alive`);
+    const codeRs = `pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let _ = std::process::Command::new(${JSON.stringify(process.execPath)})
+        .args([${JSON.stringify(helpers.worker)}, "sigexit", ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, "graceful-1s", ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, "30000"])
+        .env("FNET_CORPUS_MARKER", ${JSON.stringify(marker)})
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    for _ in 0..200 {
+        if std::path::Path::new(${JSON.stringify(readyFile)}).exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(serde_json::json!({ "ok": true }))
+}
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs: '', codeRs, env });
+  }
+  if (testCase.projectKind === 'fnode-cli-rust-main-returns-during-signal') {
+    const hb = path.join(hbDir, `${marker}.mainret.alive`);
+    const codeRs = `pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let _ = std::process::Command::new(${JSON.stringify(process.execPath)})
+        .args([${JSON.stringify(helpers.worker)}, "mainret", ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, "graceful-1s", ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, "30000"])
+        .env("FNET_CORPUS_MARKER", ${JSON.stringify(marker)})
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    for _ in 0..200 {
+        if std::path::Path::new(${JSON.stringify(readyFile)}).exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    Ok(serde_json::json!({ "ok": true }))
+}
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs: '', codeRs, env });
+  }
+  if (testCase.projectKind === 'fnode-cli-bun-cpu-loop') {
+    const codeJs = `import fs from 'node:fs';
+export default async () => {
+  fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready\\n');
+  while (true) {}
+};
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs: '', env });
+  }
   if (testCase.projectKind === 'frun-raw' || testCase.projectKind === 'frun-hot') {
     const serverFile = testCase.projectKind === 'frun-hot' ? helpers.hotServer : helpers.hotServer;
     const hotFlag = testCase.projectKind === 'frun-hot' ? '--hot ' : '';
@@ -962,6 +1041,14 @@ async function main() {
           }
           if (tc.id === 'fnode-sync-rust-cpu-loop-ctrlc' && runtime === 'bun') {
             skipped.push({ id: tc.id, runtime, mode, os: osName, reason: 'sync CPU-loop signal test targets sync Rust fnode (no Tokio)' });
+            continue;
+          }
+          if (['root-top-level-core-spawn', 'fnode-bun-cpu-loop-ctrlc'].includes(tc.id) && runtime === 'rust') {
+            skipped.push({ id: tc.id, runtime, mode, os: osName, reason: 'Bun-specific fnode CLI proof case' });
+            continue;
+          }
+          if (['root-two-sigint-100ms-still-first', 'root-rust-signal-during-exit', 'root-rust-main-returns-during-signal'].includes(tc.id) && runtime === 'bun') {
+            skipped.push({ id: tc.id, runtime, mode, os: osName, reason: 'Rust root-sync.rs.njk proof case' });
             continue;
           }
 

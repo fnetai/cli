@@ -1572,5 +1572,140 @@ export function createCases() {
 `,
       check: (ctx) => defaultCheck('shell-timeout-on-error-continue-exit-0', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6500 }),
     },
+    {
+      id: 'root-top-level-core-spawn',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-top-level-spawn',
+      action: 'normal',
+      timeoutMs: 10000,
+      check: (ctx) => defaultCheck('root-top-level-core-spawn', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000 }),
+    },
+    {
+      id: 'root-two-sigint-100ms-still-first',
+      rule: 'G4',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-two-sigint-100ms',
+      action: 'second-sigint',
+      signalAfterReadyMs: 120,
+      secondSignalAfterMs: 100,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('root-two-sigint-100ms-still-first', { ...ctx, expectExitCodes: [130], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('CLEAN_1S_EXIT:two100')) {
+          return { ok: false, leaked: base.leaked, detail: `2nd SIGINT at 100 ms cut grace early (missing CLEAN_1S_EXIT:two100) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'root-rust-signal-during-exit',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-rust-signal-during-exit',
+      action: 'sigterm',
+      signalAfterReadyMs: 150,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('root-rust-signal-during-exit', { ...ctx, expectExitCodes: [143], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('CLEAN_1S_EXIT:sigexit')) {
+          return { ok: false, leaked: base.leaked, detail: `missing CLEAN_1S_EXIT:sigexit | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'root-rust-main-returns-during-signal',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-rust-main-returns-during-signal',
+      action: 'sigterm',
+      signalAfterReadyMs: 100,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('root-rust-main-returns-during-signal', { ...ctx, expectExitCodes: [143], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('CLEAN_1S_EXIT:mainret')) {
+          return { ok: false, leaked: base.leaked, detail: `missing CLEAN_1S_EXIT:mainret | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'fnode-bun-cpu-loop-ctrlc',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-bun-cpu-loop',
+      action: 'sigint',
+      signalAfterReadyMs: 150,
+      timeoutMs: 8000,
+      check: (ctx) => defaultCheck('fnode-bun-cpu-loop-ctrlc', { ...ctx, expectExitCodes: [130], maxElapsedMs: 4000 }),
+    },
+    {
+      id: 'shell-timeout-between-cmds-macos-sleep',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ logFile }) => `main:
+  steps:
+    - s:
+        shell:
+          onError: continue
+          commands:
+            - timeout: 0.5
+              steps:
+                - ${y(`/bin/sh -c '/bin/sleep 47 & echo $! > ${logFile}.sleep; true'`)}
+                - ${y(`${bunExe()} -e "setTimeout(() => {}, 20000)"`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-timeout-between-cmds-macos-sleep', { ...ctx, expectExitCodes: [0], maxElapsedMs: 7000 });
+        const pid = fs.existsSync(`${ctx.logFile}.sleep`) ? Number(fs.readFileSync(`${ctx.logFile}.sleep`, 'utf8').trim()) : 0;
+        if (!pid) return { ok: false, leaked: base.leaked, detail: `missing /bin/sleep pid file | ${base.detail}` };
+        let alive = true;
+        try { process.kill(pid, 0); process.kill(pid, 'SIGKILL'); } catch { alive = false; }
+        return alive ? { ok: false, leaked: true, detail: `/bin/sleep ${pid} survived timeout | ${base.detail}` } : base;
+      },
+    },
+    {
+      id: 'shell-graceful-timeout-custom',
+      rule: 'G8',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          gracefulTimeout: 1000
+          onError: continue
+          commands:
+            - timeout: 0.3
+              steps:
+                - ${y(`${bunExe()} ${helpers.worker} gtc ${marker} ${path.join(hbDir, `${marker}.gtc.alive`)} ignore-sigterm ${logFile} ${readyFile} 25000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check: (ctx) => defaultCheck('shell-graceful-timeout-custom', { ...ctx, expectExitCodes: [0], maxElapsedMs: 3000 }),
+    },
   ];
 }

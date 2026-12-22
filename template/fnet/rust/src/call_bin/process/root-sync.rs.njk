@@ -1,9 +1,21 @@
 {# Zero-crate pure-std synchronous G2 root owner for Rust fnode CLIs and plain fnet flow CLIs. #}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RootPhase {
+    Idle,
+    Running,
+    Done,
+}
+
 static ROOT_ID: OnceLock<String> = OnceLock::new();
-static ROOT_DONE: AtomicBool = AtomicBool::new(false);
+static ROOT_PHASE: OnceLock<(Mutex<RootPhase>, Condvar)> = OnceLock::new();
 static ROOT_EXIT_SIG: AtomicI32 = AtomicI32::new(0);
-static SIGINT_COUNT: AtomicU32 = AtomicU32::new(0);
+static HURRY: AtomicBool = AtomicBool::new(false);
+static LEAVING_BY_SIG: AtomicBool = AtomicBool::new(false);
+
+fn root_phase() -> &'static (Mutex<RootPhase>, Condvar) {
+    ROOT_PHASE.get_or_init(|| (Mutex::new(RootPhase::Idle), Condvar::new()))
+}
 
 #[cfg(unix)]
 static PIPE_WR: AtomicI32 = AtomicI32::new(-1);
@@ -88,14 +100,9 @@ impl Drop for RootSpeaking {
 }
 
 #[cfg(unix)]
-fn end_tree_sync(mut tree: Tree, grace: Duration, heard: Option<i32>) {
+fn end_tree_sync(mut tree: Tree, grace: Duration, heard_group: Option<i32>) {
     let began = Instant::now();
-    let initial_sigint = SIGINT_COUNT.load(Ordering::SeqCst);
-    let pressed = (heard == Some(SIG_INT)).then_some(began);
-    let hurry = || {
-        let now_count = SIGINT_COUNT.load(Ordering::SeqCst);
-        now_count > initial_sigint && pressed.is_some_and(|p| p.elapsed() >= TWICE)
-    };
+    let hurry = || HURRY.load(Ordering::SeqCst);
     let Some(mut table) = read_table() else {
         return;
     };
@@ -111,7 +118,7 @@ fn end_tree_sync(mut tree: Tree, grace: Duration, heard: Option<i32>) {
     let mut told: HashSet<(u32, u64)> = HashSet::new();
     let original: HashSet<u32> = tree.pids().into_iter().collect();
     let ours = table.get(&std::process::id()).map(|one| one.group);
-    let heard_it = |tbl: &Table, pid: u32| heard.is_some() && tbl.get(&pid).map(|one| one.group) == ours;
+    let heard_it = |tbl: &Table, pid: u32| heard_group.is_some() && tbl.get(&pid).map(|one| one.group) == ours;
     let mut tell = |pid: u32, tbl: &Table| {
         if let Some(one) = tbl.get(&pid) {
             if told.insert((pid, one.started)) {
@@ -119,7 +126,7 @@ fn end_tree_sync(mut tree: Tree, grace: Duration, heard: Option<i32>) {
             }
         }
     };
-    if heard == Some(SIG_INT) {
+    if heard_group == Some(SIG_INT) {
         for pid in tree.pids() {
             if kernel::ignores(pid, SIG_INT) == Some(true) {
                 tell(pid, &table);
@@ -142,7 +149,7 @@ fn end_tree_sync(mut tree: Tree, grace: Duration, heard: Option<i32>) {
             if !(parent_gone || (everybody && original.contains(&pid))) || tree.is_below(pid, &speaking) {
                 continue;
             }
-            if h && heard == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
+            if h && heard_group == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
                 continue;
             }
             tell(pid, &table);
@@ -183,26 +190,61 @@ fn end_tree_sync(mut tree: Tree, grace: Duration, heard: Option<i32>) {
 }
 
 #[cfg(unix)]
-fn run_root_cleanup(heard: Option<i32>) {
-    if ROOT_DONE.swap(true, Ordering::SeqCst) {
-        return;
+fn run_root_cleanup(signalled: Option<i32>) {
+    let (lock, cvar) = root_phase();
+    {
+        let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+        match *phase {
+            RootPhase::Done => return,
+            RootPhase::Running => {
+                while *phase == RootPhase::Running {
+                    phase = cvar.wait(phase).unwrap_or_else(|e| e.into_inner());
+                }
+                return;
+            }
+            RootPhase::Idle => {
+                *phase = RootPhase::Running;
+            }
+        }
     }
-    let _speaking = heard.map(|_| RootSpeaking::begin());
+    // Only SIGINT was delivered to the whole terminal process group; SIGTERM/SIGHUP/SIGQUIT still announce
+    // RootSpeaking in the caller (run_signal_exit) so parent programs above do not tell our children twice (G3).
+    let heard_group = (signalled == Some(SIG_INT)).then_some(SIG_INT);
     let mut tree = Tree::new(Vec::new(), root_id().to_string(), HashSet::new(), HashSet::new());
     tree.whole = true;
-    end_tree_sync(tree, GRACE, heard);
+    end_tree_sync(tree, GRACE, heard_group);
+    {
+        let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *phase = RootPhase::Done;
+        cvar.notify_all();
+    }
+}
+
+#[cfg(unix)]
+fn run_signal_exit(sig: i32) -> ! {
+    // Announce speaking for ANY signal (before waiting on cleanup Condvar) so parents above skip our children (G3).
+    let _speaking = RootSpeaking::begin();
+    run_root_cleanup(Some(sig));
+    drop(_speaking);
+    leave_by_root(sig);
+}
+
+#[cfg(unix)]
+fn finish_non_signal_exit() {
+    run_root_cleanup(None);
+    let sig = ROOT_EXIT_SIG.load(Ordering::SeqCst);
+    if sig != 0 {
+        leave_by_root(sig);
+    }
 }
 
 #[cfg(unix)]
 extern "C" fn on_root_exit() {
-    run_root_cleanup(None);
+    finish_non_signal_exit();
 }
 
 #[cfg(unix)]
 extern "C" fn root_sig_handler(sig: i32) {
-    if sig == SIG_INT {
-        SIGINT_COUNT.fetch_add(1, Ordering::SeqCst);
-    }
     let fd = PIPE_WR.load(Ordering::Relaxed);
     if fd >= 0 {
         let byte = sig as u8;
@@ -246,6 +288,12 @@ fn set_pipe_flags(fd: i32) {
 
 #[cfg(unix)]
 fn leave_by_root(sig: i32) -> ! {
+    // Only one thread leaves by signal; any second thread (e.g. main's Drop after cleanup) parks instead of exiting 0.
+    if LEAVING_BY_SIG.swap(true, Ordering::SeqCst) {
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
     unsafe {
         signal(sig, 0); // SIG_DFL
         raise(sig);
@@ -277,17 +325,13 @@ pub struct RootSyncGuard;
 impl Drop for RootSyncGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
-        {
-            if ROOT_EXIT_SIG.load(Ordering::SeqCst) == 0 {
-                run_root_cleanup(None);
-            }
-        }
+        finish_non_signal_exit();
     }
 }
 
 /// Arms zero-crate synchronous G2 root ownership (`leaves: false`).
-/// Uses an `O_CLOEXEC | O_NONBLOCK` self-pipe and one watcher thread (never blocking signals on the main thread,
-/// so even a tight `loop {}` still handles Ctrl+C and exits 130).
+/// Spawns the watcher thread BEFORE installing signal handlers (if spawning fails, leaves default handlers).
+/// Uses an `O_CLOEXEC` self-pipe (`O_NONBLOCK` write end) so even a tight `loop {}` handles Ctrl+C and exits 130.
 pub fn arm_root_sync() -> RootSyncGuard {
     #[cfg(unix)]
     {
@@ -308,35 +352,56 @@ pub fn arm_root_sync() -> RootSyncGuard {
                 }
             }
             PIPE_WR.store(wr, Ordering::SeqCst);
-            for sig in [SIG_INT, SIG_TERM, SIG_HUP, SIG_QUIT] {
-                if is_default_handler(sig) {
-                    unsafe {
-                        let _ = signal(sig, root_sig_handler as *const () as usize);
-                    }
-                }
-            }
-            unsafe {
-                let _ = atexit(on_root_exit);
-            }
-            let _ = std::thread::Builder::new().name("fnet-root-sig".to_string()).spawn(move || {
+            let spawned = std::thread::Builder::new().name("fnet-root-sig".to_string()).spawn(move || {
                 let mut byte = 0u8;
+                let mut first_sigint_at: Option<Instant> = None;
                 loop {
                     let n = unsafe { read(rd, (&mut byte as *mut u8).cast(), 1) };
                     if n == 1 {
                         let sig = byte as i32;
-                        if ROOT_EXIT_SIG.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-                            let heard = (sig == SIG_INT).then_some(SIG_INT);
-                            run_root_cleanup(heard);
-                            unsafe {
-                                let _ = close(rd);
+                        if sig == SIG_INT {
+                            match first_sigint_at {
+                                None => first_sigint_at = Some(Instant::now()),
+                                Some(at) if at.elapsed() >= TWICE => HURRY.store(true, Ordering::SeqCst),
+                                Some(_) => {} // faster than TWICE (500 ms): still the first press (G4)
                             }
-                            leave_by_root(sig);
+                        }
+                        if ROOT_EXIT_SIG.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                            // Run cleanup on a dedicated thread so this watcher keeps reading a 2nd SIGINT during grace.
+                            if std::thread::Builder::new()
+                                .name("fnet-root-end".to_string())
+                                .spawn(move || run_signal_exit(sig))
+                                .is_err()
+                            {
+                                unsafe {
+                                    let _ = close(rd);
+                                }
+                                run_signal_exit(sig);
+                            }
                         }
                     } else if n == 0 {
                         break;
                     }
                 }
             });
+            if spawned.is_ok() {
+                for sig in [SIG_INT, SIG_TERM, SIG_HUP, SIG_QUIT] {
+                    if is_default_handler(sig) {
+                        unsafe {
+                            let _ = signal(sig, root_sig_handler as *const () as usize);
+                        }
+                    }
+                }
+            } else {
+                PIPE_WR.store(-1, Ordering::SeqCst);
+                unsafe {
+                    let _ = close(rd);
+                    let _ = close(wr);
+                }
+            }
+        }
+        unsafe {
+            let _ = atexit(on_root_exit);
         }
     }
     RootSyncGuard

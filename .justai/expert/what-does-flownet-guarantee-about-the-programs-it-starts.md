@@ -71,7 +71,10 @@ binaries (never plain library imports or browser/app bundles).
     (`spawn`, `exec`, `execFile`, `fork`) are heard via `node:diagnostics_channel`, so signal
     listening turns on while they run and off again when they end (CPU loops keep default Ctrl+C).
   - **Sync and async Rust `fnode` CLI:** handled by a zero-crate pure-`std` self-pipe watcher
-    thread, so even a tight `loop {}` handles Ctrl+C and exits `130`.
+    thread (spawned before installing signal handlers), so even a tight `loop {}` handles Ctrl+C
+    and exits `130`. Concurrent exit/signal cleanups synchronize on one `Mutex + Condvar` latch so
+    the second caller always waits for completion, and once a signal is heard the process leaves by
+    that signal.
 - **G3 — Nested programs.** Nested programs coordinate their shutdown through `fnet-ending-<topmost>`:
   one Ctrl+C is one, also for a flow in a flow, and nobody is told twice.
 - **G4 — Signal discipline.** A second `SIGINT` at least `500 ms` after the first kills at once and
@@ -93,6 +96,11 @@ binaries (never plain library imports or browser/app bundles).
   - Because nested `fork:` does not wait, `timeout:` on nested `fork:` emits a warning.
   - **One exception:** in-process `filemap:` has no abort signal today; it is cut after the timeout
     returns `124`, and continues in the background while no further step runs.
+  - **Object form `{ command: }`:** supported in both Bun and Rust `shell:` with `env:` merged onto
+    the enclosing `env:`, `wdir:`, `captureName:`, `retry:`, and `timeout:` (in seconds).
+  - **Fork ownership:** a `fork:` remains owned by the scope that started it; a scope stays attached
+    to its parent until it has no live children, no active `fork:` tasks, and no attached sub-scopes.
+    Normal completion cancels the scope before unregistering it from the `ProcessManager`.
 - **G7 — Held captured output.** `shell:` waits until everybody has closed captured stdout and stderr,
   as `$(...)` of a shell does (unless cancelled while a `setsid` survivor holds the pipe);
   `pipeline:` cuts after `5 s` of post-exit idle output.

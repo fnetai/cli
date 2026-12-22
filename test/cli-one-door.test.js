@@ -43,6 +43,9 @@ describe('CLI one door guard (G9, GAP-5, GAP-6)', () => {
       if (rel.endsWith(path.join('rust', 'api', 'create-package-json.js'))) continue;
       expect(text, rel).not.toMatch(/from\s+['"]node:child_process['"]/);
       expect(text, rel).not.toMatch(/from\s+['"]child_process['"]/);
+      expect(text, rel).not.toMatch(/\bBun\.spawn(?:Sync)?\b/);
+      expect(text, rel).not.toMatch(/\bBun\.\$\b/);
+      expect(text, rel).not.toMatch(/from\s+['"]bun['"]/);
     }
   });
 });

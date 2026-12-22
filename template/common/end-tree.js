@@ -586,6 +586,8 @@ async function endAll({ heard, signalled }) {
     return signalCode in SIGNALS || Object.values(SIGNALS).includes(exitCode);
   };
   await endTree(treeOf(children, { starts: shared.starts, mark: mark(), whole: leaving && isProgram() }), { grace: graceOf(children), heard, told: shared.told, signalled, endedBySignal, speakers, hurry: shared.hurry, blind: blind(children) });
+  for (const child of children)
+    ownChildren.delete(child);
 }
 var OURS = Symbol("a command that asks whether it may go on");
 var isPipeline = (listener) => listener.name === "onSigInt" || listener.name === "onSigTerm";
@@ -760,6 +762,7 @@ function watchSpawns() {
     const dc = builtin2("diagnostics_channel");
     if (typeof dc?.tracingChannel !== "function")
       return;
+    const errorMonitor = builtin2("events")?.errorMonitor;
     dc.tracingChannel("child_process.spawn").subscribe({
       start(message) {
         if (message?.process)
@@ -773,12 +776,16 @@ function watchSpawns() {
         done = false;
         listen();
         const doneOne = () => {
+          child.off?.("exit", doneOne);
+          if (errorMonitor)
+            child.off?.(errorMonitor, doneOne);
           ownChildren.delete(child);
           if (ownChildren.size === 0)
             listenNoMore();
         };
         child.once("exit", doneOne);
-        child.once("error", doneOne);
+        if (errorMonitor)
+          child.once(errorMonitor, doneOne);
       }
     });
   } catch {}
@@ -980,4 +987,4 @@ export {
   newMark
 };
 
-//# debugId=16FD3CD8D568146E64756E2164756E21
+//# debugId=CDE1E313348D810164756E2164756E21

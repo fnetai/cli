@@ -169,55 +169,79 @@ where
     let Some((secs_label, ms)) = timeout else {
         return fut.await;
     };
-    match tokio::time::timeout(Duration::from_millis(ms), fut).await {
-        Ok(res) => res,
-        Err(_) => {
-            let programs: Vec<Arc<StepProgram>> = group
-                .programs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .filter(|one| !one.is_done())
-                .cloned()
-                .collect();
-            for one in &programs {
-                one.handled.store(true, Ordering::SeqCst);
-            }
-            #[cfg(unix)]
-            {
-                let groups = program().state().groups.clone();
-                let mut starts: HashSet<u64> = group
-                    .starts
+    let mut programs: Vec<Arc<StepProgram>> = Vec::new();
+    let timed_out = {
+        let mut pinned = std::pin::pin!(fut);
+        tokio::select! {
+            res = &mut pinned => return res,
+            _ = tokio::time::sleep(Duration::from_millis(ms)) => {
+                // Claim every currently active StepProgram BEFORE `pinned` drops so `Drop for Followed`
+                // cannot start a competing end() alongside our single end_tree pass (Q2).
+                let active: Vec<Arc<StepProgram>> = group
+                    .programs
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                for one in &programs {
-                    starts.extend(one.seen_starts());
+                    .iter()
+                    .filter(|one| !one.is_done())
+                    .cloned()
+                    .collect();
+                for one in active {
+                    one.handled.store(true, Ordering::SeqCst);
+                    programs.push(one);
                 }
-                let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
-                let tree = Tree::new(roots, group.mark.clone(), groups, starts);
-                end_tree(tree, grace, None, false, || {
-                    for one in &programs {
-                        one.say_blind();
-                    }
-                })
-                .await;
+                true
             }
-            #[cfg(windows)]
-            {
-                let _ = grace;
-                for one in &programs {
-                    end_on_windows(&one.root).await;
-                }
-            }
-            for one in &programs {
-                one.release();
-            }
-            Err(ShellRunErr::shell(
-                format!("Command timed out after {secs_label}s"),
-                "timeout",
-                124,
-            ))
+        }
+    };
+    let _ = timed_out;
+    // Sweep any StepProgram registered during cancellation drop (re-check after `pinned` dropped).
+    {
+        let extra: Vec<Arc<StepProgram>> = group
+            .programs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|one| !one.is_done() && !programs.iter().any(|p| p.key == one.key))
+            .cloned()
+            .collect();
+        for one in extra {
+            one.handled.store(true, Ordering::SeqCst);
+            programs.push(one);
         }
     }
+    #[cfg(unix)]
+    {
+        let groups = program().state().groups.clone();
+        let mut starts: HashSet<u64> = group
+            .starts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for one in &programs {
+            starts.extend(one.seen_starts());
+        }
+        let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
+        let tree = Tree::new(roots, group.mark.clone(), groups, starts);
+        end_tree(tree, grace, None, false, || {
+            for one in &programs {
+                one.say_blind();
+            }
+        })
+        .await;
+    }
+    #[cfg(windows)]
+    {
+        let _ = grace;
+        for one in &programs {
+            end_on_windows(&one.root).await;
+        }
+    }
+    for one in &programs {
+        one.release();
+    }
+    Err(ShellRunErr::shell(
+        format!("Command timed out after {secs_label}s"),
+        "timeout",
+        124,
+    ))
 }

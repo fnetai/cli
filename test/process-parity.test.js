@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import nunjucks from 'nunjucks';
 import { SPEC, childEnv, marks } from '@fnet/end-tree';
-import { parseShellTimeout } from '@fnet/shell-flow/dist/default/esm/index.js';
+import { parseShellTimeout } from '@fnet/shell-flow';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const processSpec = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'builder', 'common', 'process-spec.json'), 'utf8'));
@@ -53,7 +53,7 @@ describe('Process parity (GAP-8)', () => {
   });
 
   test('parseShellTimeout matches Rust parse_shell_timeout_secs contract (seconds by default, reversing #512)', () => {
-    if (typeof parseShellTimeout !== 'function') return;
+    expect(typeof parseShellTimeout).toBe('function');
     expect(parseShellTimeout(0)).toBeNull();
     expect(parseShellTimeout(-1)).toBeNull();
     expect(parseShellTimeout(2)).toEqual({ ms: 2000, label: '2s' });
