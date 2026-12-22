@@ -1,0 +1,99 @@
+// frun, fnode and fnet run programs in their place. How they end is how the program ended, and nothing is left
+// (fnetai/cli#515; the rules themselves are tested in fnetai/shell-flow).
+import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+
+const ROOT = path.resolve(import.meta.dir, '..');
+const cli = (name) => path.join(ROOT, 'src', `${name}-cli`, 'index.js');
+const IS_WIN = process.platform === 'win32';
+let dir;
+const seen = new Set();
+
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
+
+beforeAll(() => {
+  if (IS_WIN) return;
+  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-ends-')));
+  // Says its number and every signal, needs its time to end in order, and ends untidy at a second signal.
+  fs.writeFileSync(path.join(dir, 'program.mjs'), `
+import fs from 'node:fs';
+const [said, ms] = process.argv.slice(2); let heard = 0;
+const say = (text) => fs.appendFileSync(said, text + ' ');
+for (const name of ['SIGTERM', 'SIGINT']) process.on(name, () => {
+  say(name); if (heard++) process.exit(1);
+  setTimeout(() => { say('tidy'); process.exit(0); }, Number(ms));
+});
+say(process.pid); setTimeout(() => process.exit(0), 25000);
+`);
+  fs.mkdirSync(path.join(dir, 'fnet'));
+  fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: ends
+features:
+  app: false
+  runtime:
+    type: bun
+commands:
+  flow:
+    - 'true'
+    - '"${process.execPath}" "${cli('fnet')}" cli --said ${dir}/said'
+`);
+  fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), `main:
+  params:
+    - said: ""
+  steps:
+    - s:
+        shell:
+          commands:
+            - e::\`"${process.execPath}" "${dir}/program.mjs" "\${v.said}" 1200; true\`
+        result: r
+`);
+  const built = spawnSync(process.execPath, [cli('fnet'), 'build'], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
+  expect({ status: built.status, err: built.stderr }).toMatchObject({ status: 0 });
+}, 180_000);
+
+afterAll(() => {
+  for (const pid of seen) if (alive(pid)) process.kill(pid, 'SIGKILL');
+  if (dir) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+async function ends(name, args, act) {
+  const said = path.join(dir, 'said');
+  fs.rmSync(said, { force: true });
+  const run = spawn(process.execPath, [cli(name), ...args], { cwd: dir, stdio: 'ignore', detached: true });
+  const over = new Promise((resolve) => run.once('exit', (code, signal) => resolve(signal ?? code)));
+  for (let i = 0; i < 400 && !(fs.existsSync(said) && fs.readFileSync(said, 'utf8')); i++) await Bun.sleep(25);
+  const pid = Number(fs.readFileSync(said, 'utf8').split(' ')[0]);
+  seen.add(pid);
+  await act(run, pid);
+  const by = await over;
+  return { by, left: alive(pid), heard: fs.readFileSync(said, 'utf8').trim().split(' ').slice(1) };
+}
+
+describe.skipIf(IS_WIN)('a command that runs a program in its place', () => {
+  const cases = { 'fnet cli': ['fnet', () => ['cli', '--said', path.join(dir, 'said')]], 'frun, a group that runs fnet cli': ['frun', () => ['flow']] };
+  for (const [what, [name, args]] of Object.entries(cases)) {
+    test(`${what}: SIGTERM ends the flow and its program in order, once`, async () => {
+      expect(await ends(name, args(), (run) => run.kill('SIGTERM'))).toEqual({ by: 'SIGTERM', left: false, heard: ['SIGTERM', 'tidy'] });
+    }, 60_000);
+
+    test(`${what}: one Ctrl+C is one`, async () => {
+      const { by, left, heard } = await ends(name, args(), (run) => process.kill(-run.pid, 'SIGINT'));
+      expect({ by, left, heard }).toEqual({ by: 'SIGINT', left: false, heard: ['SIGINT', 'tidy'] });
+    }, 60_000);
+  }
+
+  test('ends as its program ended: a code, a signal, or that there is no such program', () => {
+    const run = (code) => {
+      const { status, signal } = spawnSync(process.execPath, [cli('fnode'), 'bun', '-e', code], { cwd: dir, encoding: 'utf8', timeout: 60_000 });
+      return signal ?? status;
+    };
+    fs.writeFileSync(path.join(dir, 'fnode.yml'), 'name: ends\nfeatures:\n  runtime:\n    type: bun\n');
+    expect([run('process.exit(7)'), run('process.kill(process.pid, "SIGKILL")'), run('process.kill(process.pid, "SIGTERM")')]).toEqual([7, 137, 'SIGTERM']);
+    const none = spawnSync(process.execPath, [cli('fnode'), 'cdk'], { cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PATH: '/nowhere' } });
+    expect({ status: none.status, err: none.stderr.trim() }).toEqual({ status: 1, err: 'cdk was not found. Is it installed, and on the PATH?' });
+  }, 120_000);
+});

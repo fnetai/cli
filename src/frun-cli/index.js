@@ -8,7 +8,8 @@ import { ProcessManager } from '@fnet/shell-flow';
 import createCommandCmd from './command-cmd.js';
 
 // Create a single ProcessManager for the entire frun lifecycle
-const processManager = new ProcessManager();
+// It ends with what it runs, whoever else listens to a signal here.
+const processManager = new ProcessManager({ leaves: true });
 
 yargs(hideBin(process.argv))
   .scriptName('frun')

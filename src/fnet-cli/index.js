@@ -30,7 +30,8 @@ import { expressCmd } from './express-cmd.js';
 import { setupEnvironment } from './utils.js';
 
 // Create a single ProcessManager for the entire fnet lifecycle
-const processManager = new ProcessManager();
+// It ends with what it runs, whoever else listens to a signal here.
+const processManager = new ProcessManager({ leaves: true });
 
 // Set up environment
 setupEnvironment();

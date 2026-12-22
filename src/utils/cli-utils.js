@@ -1,23 +1,39 @@
 /**
  * Common CLI utilities for Flownet CLI tools
  */
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import chalk from './color.js';
 import fnetConfig from '@fnet/config';
-
+import { childEnv } from '@fnet/shell-flow';
 
 /**
- * Hand the exit code of the program that a command ran back to the shell: a failed run is a
- * failed command. A program ended by a signal has no code; that counts as a failure. The code
- * is set, not forced, so the process ends on its own and nothing is cut short.
+ * Runs a program in the place of this one: its terminal, its arguments, and it ends as the program ends.
+ * At Ctrl+C or SIGTERM the process manager ends it, with everything below it, before this program leaves.
  *
- * @param {number|null} code - The exit code of the child process
+ * @param {string} command - The program
+ * @param {string[]} args - Its arguments
+ * @param {Object} options - Options
+ * @param {string} options.cwd - Where it runs
+ * @param {Object} [options.env] - Environment variables beside those of this program
+ * @param {import('@fnet/shell-flow').ProcessManager} options.processManager - Follows it
  */
-function passExitCode(code) {
-  if (code !== 0) process.exitCode = code ?? 1;
+async function runInPlace(command, args, { cwd, env, processManager }) {
+  const subprocess = spawn(command, args, { cwd, stdio: 'inherit', shell: false, env: childEnv(env) });
+  processManager.track(subprocess);
+  const [code, signal] = await new Promise((resolve, reject) => {
+    subprocess.on('close', (...how) => resolve(how));
+    subprocess.on('error', (error) => reject(error.code === 'ENOENT' ? new Error(`${command} was not found. Is it installed, and on the PATH?`) : error));
+  });
+  // Ended by Ctrl+C or SIGTERM, we end by the same: the shell above sees it, and what the program left ends, too.
+  if (code !== 0) process.exitCode = code ?? (os.constants.signals[signal] ? 128 + os.constants.signals[signal] : 1);
+  if ((signal === 'SIGINT' || signal === 'SIGTERM') && process.platform !== 'win32') {
+    process.kill(process.pid, signal);
+    await new Promise((resolve) => setTimeout(resolve, 500)); // we are there until it has arrived
+  }
 }
 
 /**
@@ -82,36 +98,10 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
             ? rawArgs.slice(1)
             : rawArgs;
 
-        // Prepare environment variables to isolate node_modules to projectDir
-        const env = { ...process.env };
+        // Modules are looked up in the project's own node_modules, not in those of a folder above
+        const env = { NODE_PATH: path.join(projectDir, 'node_modules'), NODE_PRESERVE_SYMLINKS: 1 };
 
-        // Set NODE_PATH to projectDir's node_modules to prevent parent node_modules lookup
-        const projectNodeModules = path.join(projectDir, 'node_modules');
-        env.NODE_PATH = projectNodeModules;
-        env.NODE_PRESERVE_SYMLINKS =1;
-        // env.NODE_OPTIONS = `${env.NODE_OPTIONS || ''} --preserve-symlinks`.trim();
-        
-
-
-        const subprocess = spawn(bin, [...preArgs, ...forwardedArgs], {
-          cwd: projectDir,
-          stdio: 'inherit',
-          shell: false,
-          env
-        });
-
-        // Track subprocess with centralized ProcessManager
-        if (processManager) {
-          processManager.track(subprocess);
-        }
-
-        // Wait for subprocess to complete
-        const exitCode = await new Promise((resolve) => {
-          subprocess.on('close', (code) => {
-            resolve(code);
-          });
-        });
-        passExitCode(exitCode);
+        await runInPlace(bin, [...preArgs, ...forwardedArgs], { cwd: projectDir, env, processManager });
       } catch (error) {
         console.error(error.message);
         process.exit(1);
@@ -155,28 +145,8 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
 
         const rawArgs = withoutFtag(process.argv.slice(5));
 
-        const subprocess = spawn(commandName, [...preArgs, ...rawArgs], {
-          cwd: fs.existsSync(projectDir) ? projectDir : process.cwd(),
-          stdio: 'inherit',
-          shell: false,
-          env: {
-            ...process.env,
-            ...env
-          }
-        });
-
-        // Track subprocess with centralized ProcessManager
-        if (processManager) {
-          processManager.track(subprocess);
-        }
-
-        // Wait for subprocess to complete
-        const exitCode = await new Promise((resolve) => {
-          subprocess.on('close', (code) => {
-            resolve(code);
-          });
-        });
-        passExitCode(exitCode);
+        const cwd = fs.existsSync(projectDir) ? projectDir : process.cwd();
+        await runInPlace(commandName, [...preArgs, ...rawArgs], { cwd, env, processManager });
       } catch (error) {
         console.error(error.message);
         process.exit(1);
