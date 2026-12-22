@@ -1,0 +1,92 @@
+# Known failures of scripts/process-corpus/run.mjs (fnetai/cli#515).
+# They run every time. One that passes fails the run, so a fix takes its entry out;
+# `sometimes: true` is for a race, which one run may miss.
+# Measured with @fnet/shell-flow 0.5.0 on macOS and on Debian (Docker), --repeats 3.
+# `*` means every runtime, OS or mode the case has.
+known_failures:
+  # What a step leaves behind when it ends normally: nobody ends it.
+  - case: shell-bg-children
+    runtime: "*"
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    reason: "a program a finished step left in the background outlives the flow"
+  - case: fork-exited-shell-orphans
+    runtime: "*"
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    reason: "what a finished `fork:` shell left in the background outlives the flow"
+  - case: shell-grandchild-setsid
+    runtime: "*"
+    os: linux
+    mode: "*"
+    issue: "#515"
+    reason: "a program with a session of its own outlives the flow (macOS: a limit of the OS, see the case)"
+  - case: parallel-branch-no-cross-kill
+    runtime: "*"
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    reason: "the other branch is safe, but what the ended branch left behind outlives the flow"
+  - case: shell-held-pipe
+    runtime: "*"
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    reason: "the step waits for ever for a pipe that a program left behind holds open"
+  - case: call-bin-held-stderr
+    runtime: "*"
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    reason: "the callee's own child, which holds its stderr, outlives the flow"
+  # `pipeline:` and `call: bin:` on Bun, and every step on Rust, still take the SIGTERM of the
+  # program above for a second Ctrl+C, and give no time to end after the first.
+  - case: ctrl-c-grace-and-exit-130
+    runtime: rust
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    reason: "a program that cleans up after Ctrl+C is killed before it is done"
+  - case: nested-shell-flow-ctrlc
+    runtime: rust
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    sometimes: true
+    reason: "the inner flow takes the outer one's SIGTERM for a second Ctrl+C and kills at once"
+  - case: nested-pipeline-flow-ctrlc
+    runtime: "*"
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    reason: "the inner flow takes the outer one's SIGTERM for a second Ctrl+C and kills at once"
+  - case: door-frun-fnet-cli-ctrlc
+    runtime: bun
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    reason: "the `pipeline:` step takes the SIGTERM of the program above for a second Ctrl+C; its `shell:` twin passes"
+  - case: door-frun-fnet-cli-ctrlc
+    runtime: rust
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    sometimes: true
+    reason: "the flow takes the SIGTERM of the program above for a second Ctrl+C"
+  - case: door-frun-fnet-cli-shell-ctrlc
+    runtime: rust
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    sometimes: true
+    reason: "the flow takes the SIGTERM of the program above for a second Ctrl+C"
+  # Rust does not wait for the end of what `timeout:` ended; Bun does.
+  - case: shell-steps-timeout
+    runtime: rust
+    os: "*"
+    mode: "*"
+    issue: "#515"
+    sometimes: true
+    reason: "the next step can start while the program that ran out of time is still ending"
