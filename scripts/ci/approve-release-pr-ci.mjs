@@ -58,9 +58,10 @@ export function formatManualApproveNotice({ repo, prNumber, headSha, runId }) {
   const shortSha = String(headSha || '').slice(0, 7) || 'unknown';
   const prLabel = prNumber ? `Release PR #${prNumber}` : 'Release PR';
   return (
-    `::notice::${prLabel} ci run ${runId} on ${shortSha} is awaiting approval. ` +
-    `Set repo secret RELEASE_CI_APPROVE_TOKEN (fine-grained PAT with Actions: write only) to auto-approve, ` +
-    `or run: gh api -X POST repos/${repo}/actions/runs/${runId}/approve`
+    `::notice::${prLabel} ci run ${runId} on ${shortSha} is the bot-updated Release PR's regression.yml check awaiting approval. ` +
+    `No one needs to act before a release; the maintainer agent approves this single run as part of releasing with: ` +
+    `gh api -X POST repos/${repo}/actions/runs/${runId}/approve ` +
+    `(or set optional repo secret RELEASE_CI_APPROVE_TOKEN with Actions: write only to auto-approve).`
   );
 }
 
