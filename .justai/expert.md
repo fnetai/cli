@@ -67,7 +67,7 @@ examples were run with the Flownet CLI 1.71.0, in projects made with `fnode crea
 | `what-is-a-flow.md` | steps in YAML |
 | `node-or-flow-which-one-do-i-make.md` | choosing between the two |
 | `which-runtimes-does-flownet-support.md` | bun and rust |
-| `move-a-project-from-the-node-runtime-to-bun.md` | `fnode migrate` / `fnet migrate` rewrite an old `runtime.type: node` project to bun and verify the bun build |
+| `move-a-project-from-the-node-runtime-to-bun.md` | `fnode migrate` / `fnet migrate` rewrite an old `runtime.type: node` project to bun and verify the bun build; since 1.72.0 they also write old `../` paths from the project root |
 | `build-a-project-as-commonjs.md` | `project.format: cjs` and `cjs: true`: CommonJS libraries and programs on bun |
 | `write-your-own-command-line-or-page-for-a-project.md` | your own command line or page instead of the generated one: `cli/index.js` and `app/index.js` of a project (`cli.extend`, `app.extend`, `app.export`, `app.react`) |
 | `choose-the-entry-file-of-a-node.md` | `entry:` in `fnode.yml` and `--entry` on `fnode build` / `file` / `deploy` |
@@ -105,6 +105,7 @@ examples were run with the Flownet CLI 1.71.0, in projects made with `fnode crea
 | `is-it-safe-to-delete-the-workspace-folder.md` | why a delete loses nothing, what a rebuild restores |
 | `does-the-same-project-build-to-the-same-bytes.md` | reproducible builds: the same files give the same `dist/` and the same archive; what the ids in the generated code are |
 | `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
+| `from-which-folder-are-the-paths-of-a-project-file-read.md` | paths in the project file count from the project root (`copy:`, `file:`, crate `path:` since 1.72.0), what is found in `.workspace/`, the old `../` form and `migrate` |
 | `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode bun …` inside the workspace; `fnode npm`, `node` and `npx` were removed (Bun does what they did) |
 | `publish-a-project-into-an-atom.md` | `type: atom`: one version of a node or a flow into the registry of an Atom, with what it says of itself and the archive of the build; `ATOM_URL`, `ATOM_TOKEN` |

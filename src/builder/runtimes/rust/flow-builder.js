@@ -24,6 +24,7 @@ import createLibRs from './api/create-lib-rs.js';
 import createCliRs from './api/create-cli-rs.js';
 import createPackageJsonRust from './api/create-package-json.js';
 import runCargoBuild from './api/run-cargo-build.js';
+import { resolveProjectPaths } from '../../../utils/project-paths.js';
 import {
   detectRustFlowRequirements,
   generateRustFlowsFromIR,
@@ -296,6 +297,7 @@ class RustFlowBuilder {
     });
     this.#atom = compiled.atom;
     this.#apiContext.atom = this.#atom;
+    resolveProjectPaths(this.#atom.doc, { projectRoot: this.#context.project.projectDir, workspaceDir: this.#context.projectDir, kind: 'fnet' });
 
     await this.#frontend.resolve();
     this.#ir = this.#frontend.buildIR({ runtime: 'rust' });

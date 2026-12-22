@@ -50,6 +50,12 @@ fnode migrate --no-cjs     # omit s::cjs: true if callers do not use require()
 
 `migrate` copies the project to a temporary directory, rewrites `runtime.type` to `bun` (and adds `s::cjs: true` unless the project already says `cjs: false` or you pass `--no-cjs`), and runs a Bun build first. Your project file is updated only if the Bun build succeeds (and left untouched on `--dry-run`). `--yes` is still accepted for existing scripts.
 
+## It also writes paths from the project root
+
+Since 1.72.0 `migrate` rewrites the paths of `copy:` and `dependencies:` that still count from
+`.workspace/` (`../assets` becomes `assets`), also in a project that is on Bun or Rust already:
+`from-which-folder-are-the-paths-of-a-project-file-read.md`.
+
 ## CommonJS: who require()s the package
 
 Bun builds an ES module library by default. To keep the CommonJS surface that the removed Node runtime used to emit, `migrate` adds `s::cjs: true` by default unless the project already says `cjs: false` or you pass `--no-cjs` (`build-a-project-as-commonjs.md`).
@@ -62,7 +68,7 @@ Only the lines it needs, so the file's comments and order stay intact:
 - with no runtime said, `s::runtime.type: bun` goes first under `features:`;
 - `s::cjs: true` is added by default (unless `cjs: false` is already set or `--no-cjs` is passed); with `--cjs`, an existing `cjs: false` becomes `true`; with `--no-cjs`, an existing `cjs: true` becomes `false`.
 
-A tagged runtime (`t::rs::s::runtime.type: rust`) and commented lines are left alone. A Rust project is refused; a project already declaring `runtime.type: bun` reports that it is already on Bun.
+A tagged runtime (`t::rs::s::runtime.type: rust`) and commented lines are left alone. A Rust project stays on Rust: only its old paths are rewritten, and without any `migrate` says so and ends with 1; a project already declaring `runtime.type: bun` reports that it is already on Bun.
 
 ## After it
 

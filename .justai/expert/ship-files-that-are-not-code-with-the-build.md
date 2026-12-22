@@ -45,6 +45,7 @@ queries:
   - "copy: true copies nothing"
   - "dist/app/esm has index.js but no index.html"
   - "Warning: copy: nothing is at"
+  - "Warning: copy: counts from the workspace folder"
   - "Warning: copy: is not applied by the bun runtime"
 ---
 
@@ -64,13 +65,13 @@ features:
   copy:
     options:
       targets:
-        - src: ../queries     # the queries folder of the project
+        - src: queries        # the queries folder of the project
           dest: dist          # becomes dist/queries
 ```
 
 | Key | Says |
 | --- | --- |
-| `src` | what is copied: a file, a folder or a pattern. The build runs in `.workspace/`, so a path of the project starts with `../` |
+| `src` | what is copied: a file, a folder or a pattern, from the project root. `node_modules/…` and `dist/…`, and files the build writes, are found in `.workspace/` |
 | `dest` | where it goes, from `.workspace/`. Put it under `dist`: the package publishes `dist/*` |
 
 After `fnode build`:
@@ -88,19 +89,19 @@ A target can also say:
 
 ```yaml
 targets:
-  - src: ../static/*          # a pattern: every file and folder in static
+  - src: static/*             # a pattern: every file and folder in static
     dest: dist/static
-  - src: ../single.txt
+  - src: single.txt
     dest: dist
     rename: renamed.txt       # another name in dest
-  - src: [../pub, ../docs]    # several at once
+  - src: [pub, docs]          # several at once
     dest: dist/two
 ```
 
 What `src` names is copied into `dest` under its own name; a folder goes with all that is
 in it. A pattern does not match names that start with a dot unless the target says
 `dot: true`, and an item of `src` that starts with `!` takes what it matches out again
-(`src: ['../static/*', '!../static/draft.md']`).
+(`src: ['static/*', '!static/draft.md']`).
 
 The Bun build copies the targets itself after the outputs are built.
 
@@ -145,7 +146,7 @@ features:
   copy: true
   copy_options:
     targets:
-      - src: ../queries
+      - src: queries
         dest: dist
 ```
 
@@ -154,6 +155,12 @@ This is read as well. When both are given, `features.copy.options` is used and
 
 For a while it was not: from 0.58.5 up to 1.28.0, `copy_options` was ignored, and a project
 that used it built without its files.
+
+## Up to 1.71.0
+
+`src` was read from `.workspace/`, so a path of the project was written `../queries`. That
+form still works, and the build names the new one in a warning. `fnode migrate` or
+`fnet migrate` rewrites it (`from-which-folder-are-the-paths-of-a-project-file-read.md`).
 
 ## Up to 1.28.0
 

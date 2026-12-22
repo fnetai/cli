@@ -225,7 +225,7 @@ export async function migrateToBun({ projectDir, kind, cjs, dryRun = false, log 
   const explicit = rt.type;
   if (explicit === 'bun') return { status: 'already', file: found.path, changed: [] };
   if (explicit && explicit !== 'node') {
-    throw new Error(`This project builds with the ${explicit} runtime; migrate moves projects to bun.`);
+    throw Object.assign(new Error(`This project builds with the ${explicit} runtime; migrate moves projects to bun.`), { otherRuntime: explicit });
   }
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-migrate-'));

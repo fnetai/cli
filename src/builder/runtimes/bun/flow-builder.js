@@ -49,6 +49,7 @@ import {
 import { lowerTreeToBun } from './lower-ir.js';
 import { readFormatterError } from '../../api/format-files/read-error.js';
 import { workspacePaths } from '../../../utils/workspace.js';
+import { resolveProjectPaths } from '../../../utils/project-paths.js';
 
 // Whether a flow definition enables back-navigation (`features.back === true`).
 const backEnabledOf = (definition) => definition?.features?.back === true;
@@ -170,6 +171,7 @@ class Builder {
       validateSecrets: false,
     });
     this.#atom = compiled.atom;
+    resolveProjectPaths(this.#atom.doc, { projectRoot: project.projectDir, workspaceDir: this.#context.projectDir, kind: 'fnet' });
     const root = compiled.root;
     const features = this.#atom.doc.features;
 
