@@ -87,13 +87,19 @@ export function evaluateArchiveSizes({
     .filter((a) => a && typeof a.name === 'string' && ARCHIVE_RE.test(a.name))
     .map((a) => ({ name: a.name, size: Number(a.size) || 0 }))
     .sort((a, b) => a.name.localeCompare(b.name));
+  const currNames = new Set(sortedCurrent.map((a) => a.name));
 
   const rows = [];
   const failures = [];
   const allowed = [];
+  const missing = [];
   let totalPrev = 0;
   let totalCurr = 0;
   let matchedCount = 0;
+
+  if (sortedCurrent.length === 0) {
+    failures.push({ name: '(none)', reason: 'no .tar.gz or .zip archives found in release directory', deltaPct: null, prevBytes: null, currBytes: 0 });
+  }
 
   for (const asset of sortedCurrent) {
     const currBytes = asset.size;
@@ -142,7 +148,24 @@ export function evaluateArchiveSizes({
     });
   }
 
-  const totalDeltaBytes = matchedCount > 0 ? totalCurr - totalPrev : null;
+  // Flag any archive that existed in the previous release and disappeared in this one.
+  const sortedPrevMissing = [...prevMap.entries()]
+    .filter(([name]) => !currNames.has(name))
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [name, prevBytes] of sortedPrevMissing) {
+    totalPrev += prevBytes;
+    const match = findMatchingAllowance(name, currentTag, allowances);
+    if (match) {
+      allowed.push({ name, deltaPct: -100, prevBytes, currBytes: 0, reason: `removed: ${match.reason}`, source: match.source });
+      rows.push({ name, prevBytes, currBytes: null, deltaBytes: -prevBytes, deltaPct: -100, status: 'allowed', reason: `removed: ${match.reason} (${match.source})` });
+    } else {
+      missing.push({ name, prevBytes });
+      failures.push({ name, reason: 'missing (present in previous release)', deltaPct: -100, prevBytes, currBytes: 0 });
+      rows.push({ name, prevBytes, currBytes: null, deltaBytes: -prevBytes, deltaPct: -100, status: 'missing', reason: null });
+    }
+  }
+
+  const totalDeltaBytes = matchedCount > 0 || missing.length > 0 ? totalCurr - totalPrev : null;
   const totalDeltaPct = totalPrev > 0 ? ((totalCurr - totalPrev) / totalPrev) * 100 : null;
 
   return {
@@ -150,8 +173,9 @@ export function evaluateArchiveSizes({
     rows,
     failures,
     allowed,
+    missing,
     totals: {
-      prevBytes: matchedCount > 0 ? totalPrev : null,
+      prevBytes: matchedCount > 0 || missing.length > 0 ? totalPrev : null,
       currBytes: totalCurr,
       deltaBytes: totalDeltaBytes,
       deltaPct: totalDeltaPct,
@@ -181,16 +205,18 @@ export function formatSizeTable(report) {
 
   for (const row of report.rows) {
     const prevCell = row.prevBytes === null ? '—' : formatBytes(row.prevBytes);
-    const currCell = formatBytes(row.currBytes);
-    const deltaCell = formatDelta(row);
+    const currCell = row.currBytes === null ? '—' : formatBytes(row.currBytes);
+    const deltaCell = row.status === 'missing' ? '—' : formatDelta(row);
     const statusCell =
       row.status === 'fail'
         ? `FAIL (> +${report.maxGrowthPercent}%)`
-        : row.status === 'allowed'
-          ? `ALLOWED: ${row.reason}`
-          : row.status === 'new'
-            ? 'NEW'
-            : 'OK';
+        : row.status === 'missing'
+          ? 'FAIL (MISSING)'
+          : row.status === 'allowed'
+            ? `ALLOWED: ${row.reason}`
+            : row.status === 'new'
+              ? 'NEW'
+              : 'OK';
     lines.push(`| \`${row.name}\` | ${prevCell} | ${currCell} | ${deltaCell} | ${statusCell} |`);
   }
 
@@ -213,12 +239,16 @@ export function formatSizeTable(report) {
 
   if (report.failures.length > 0) {
     lines.push('');
-    lines.push(`**Download size guard failed (${report.failures.length} asset(s) grew more than +${report.maxGrowthPercent}%):**`);
+    lines.push(`**Download size guard failed (${report.failures.length} issue(s)):**`);
     for (const f of report.failures) {
-      lines.push(`- \`${f.name}\`: ${formatBytes(f.prevBytes)} → ${formatBytes(f.currBytes)} (+${f.deltaPct.toFixed(1)}%)`);
+      if (f.reason) {
+        lines.push(`- \`${f.name}\`: ${f.reason}`);
+      } else {
+        lines.push(`- \`${f.name}\`: ${formatBytes(f.prevBytes)} → ${formatBytes(f.currBytes)} (+${f.deltaPct.toFixed(1)}%)`);
+      }
     }
     lines.push('');
-    lines.push('To allow intentional growth, add either:');
+    lines.push('To allow intentional growth or removal, add either:');
     lines.push('- an entry in `scripts/release/size-allowance.json` under `allow` (`{ "tag": "<tag>", "pattern": "<glob>", "reason": "<why>" }`), or');
     lines.push('- a line in the release PR body: `size-allowance: <glob> — <why>`.');
   }
@@ -272,7 +302,7 @@ function runGhJson(args) {
   return raw ? JSON.parse(raw) : null;
 }
 
-function loadPreviousRelease({ repo, currentTag, baselineJson }) {
+function loadPreviousRelease({ repo, currentTag, baselineJson, runGh = runGhJson }) {
   if (baselineJson) {
     const parsed = JSON.parse(fs.readFileSync(baselineJson, 'utf8'));
     return {
@@ -281,39 +311,37 @@ function loadPreviousRelease({ repo, currentTag, baselineJson }) {
     };
   }
   if (!repo) {
-    return { previousTag: null, previousAssets: [] };
+    throw new Error('Cannot determine previous release for size comparison: missing --repo (and no --baseline-json).');
   }
 
-  try {
-    const latest = runGhJson(['release', 'view', '--repo', repo, '--json', 'tagName,assets']);
-    if (latest && latest.tagName && latest.tagName !== currentTag) {
-      return {
-        previousTag: latest.tagName,
-        previousAssets: Array.isArray(latest.assets) ? latest.assets : [],
-      };
-    }
-    const list = runGhJson([
-      'release', 'list',
-      '--repo', repo,
-      '--exclude-drafts',
-      '--exclude-pre-releases',
-      '--limit', '5',
-      '--json', 'tagName',
-    ]);
-    const fallbackTag = (list || []).map((r) => r.tagName).find((t) => t && t !== currentTag);
-    if (!fallbackTag) {
-      return { previousTag: null, previousAssets: [] };
-    }
-    const prev = runGhJson(['release', 'view', fallbackTag, '--repo', repo, '--json', 'tagName,assets']);
-    return {
-      previousTag: prev?.tagName || fallbackTag,
-      previousAssets: Array.isArray(prev?.assets) ? prev.assets : [],
-    };
-  } catch (err) {
-    process.stderr.write(`Warning: could not fetch previous release for size comparison: ${err.message}\n`);
+  // Fail closed on API/auth errors (e.g. 401): only proceed without a baseline when
+  // `gh release list` succeeds and reports zero prior published releases.
+  const list = runGh([
+    'release', 'list',
+    '--repo', repo,
+    '--exclude-drafts',
+    '--exclude-pre-releases',
+    '--limit', '10',
+    '--json', 'tagName',
+  ]);
+  if (!Array.isArray(list)) {
+    throw new Error(`Unexpected response from gh release list for ${repo}.`);
+  }
+  const prevTag = list.map((r) => r?.tagName).find((t) => t && t !== currentTag);
+  if (!prevTag) {
     return { previousTag: null, previousAssets: [] };
   }
+  const prev = runGh(['release', 'view', prevTag, '--repo', repo, '--json', 'tagName,assets']);
+  if (!prev || !Array.isArray(prev.assets)) {
+    throw new Error(`Unexpected response from gh release view ${prevTag} for ${repo}.`);
+  }
+  return {
+    previousTag: prev.tagName || prevTag,
+    previousAssets: prev.assets,
+  };
 }
+
+export { loadPreviousRelease };
 
 function loadPrBodyText({ repo, currentTag, prBodyFile }) {
   if (prBodyFile && fs.existsSync(prBodyFile)) {

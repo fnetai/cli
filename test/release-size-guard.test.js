@@ -9,6 +9,7 @@ import {
   parsePrBodyAllowances,
   evaluateArchiveSizes,
   formatSizeTable,
+  loadPreviousRelease,
 } from '../scripts/release/check-archive-sizes.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
@@ -124,9 +125,78 @@ describe('release archive size guard (#477)', () => {
         );
         expect(rOk.status, `${runner} stderr: ${rOk.stderr}`).toBe(0);
         expect(rOk.stdout).toContain('ALLOWED: expected test growth');
+
+        // Empty release directory MUST fail (exit 1), never PASS silently
+        const emptyDir = path.join(tmp, `empty-${runner}`);
+        fs.mkdirSync(emptyDir, { recursive: true });
+        const rEmpty = spawnSync(
+          runner,
+          [SCRIPT, '--dir', emptyDir, '--tag', 'v1.71.0', '--allowance', ALLOWANCE_CFG, '--baseline-json', baseline],
+          { encoding: 'utf8', timeout: 30_000 }
+        );
+        expect(rEmpty.status).toBe(1);
+        expect(rEmpty.stdout).toContain('no .tar.gz or .zip archives found');
+
+        // gh failing (e.g. 401) MUST fail (exit 1), never PASS silently
+        const fakeBin = path.join(tmp, `fake-gh-${runner}`);
+        fs.mkdirSync(fakeBin, { recursive: true });
+        const ghPath = path.join(fakeBin, 'gh');
+        fs.writeFileSync(ghPath, '#!/bin/sh\necho "HTTP 401: Bad credentials" >&2\nexit 1\n', { mode: 0o755 });
+        const r401 = spawnSync(
+          runner,
+          [SCRIPT, '--dir', relDir, '--repo', 'fnetai/cli', '--tag', 'v1.71.0', '--allowance', ALLOWANCE_CFG],
+          { encoding: 'utf8', env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH || ''}` }, timeout: 30_000 }
+        );
+        expect(r401.status).toBe(1);
       }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test('missing archives fail unless allowed, and loadPreviousRelease fails closed on API error', () => {
+    const missing = evaluateArchiveSizes({
+      currentAssets: [{ name: 'fnet-darwin-arm64.tar.gz', size: 30_000_000 }],
+      previousAssets: [
+        { name: 'fnet-darwin-arm64.tar.gz', size: 30_000_000 },
+        { name: 'fbin-linux-x64.tar.gz', size: 40_000_000 },
+      ],
+      previousTag: 'v1.70.0',
+      currentTag: 'v1.71.0',
+    });
+    expect(missing.ok).toBe(false);
+    expect(missing.missing).toEqual([{ name: 'fbin-linux-x64.tar.gz', prevBytes: 40_000_000 }]);
+    expect(formatSizeTable(missing)).toContain('FAIL (MISSING)');
+
+    const missingAllowed = evaluateArchiveSizes({
+      currentAssets: [{ name: 'fnet-darwin-arm64.tar.gz', size: 30_000_000 }],
+      previousAssets: [
+        { name: 'fnet-darwin-arm64.tar.gz', size: 30_000_000 },
+        { name: 'fbin-linux-x64.tar.gz', size: 40_000_000 },
+      ],
+      previousTag: 'v1.70.0',
+      currentTag: 'v1.71.0',
+      allowances: [{ tag: 'v1.71.0', pattern: 'fbin-linux-x64.tar.gz', reason: 'retired platform' }],
+    });
+    expect(missingAllowed.ok).toBe(true);
+    expect(formatSizeTable(missingAllowed)).toContain('ALLOWED: removed: retired platform');
+
+    // Empty gh release list -> valid first-release empty baseline
+    expect(loadPreviousRelease({ repo: 'fnetai/cli', currentTag: 'v1.0.0', runGh: () => [] })).toEqual({
+      previousTag: null,
+      previousAssets: [],
+    });
+
+    // Missing repo -> throws
+    expect(() => loadPreviousRelease({ repo: '', currentTag: 'v1.0.0' })).toThrow(/missing --repo/);
+
+    // gh error (e.g. 401) -> propagates error (never swallows)
+    expect(() =>
+      loadPreviousRelease({
+        repo: 'fnetai/cli',
+        currentTag: 'v1.71.0',
+        runGh: () => { throw new Error('HTTP 401: Bad credentials'); },
+      })
+    ).toThrow(/401/);
+  });
 });
