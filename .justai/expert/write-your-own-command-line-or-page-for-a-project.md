@@ -7,14 +7,16 @@ tags:
   - bun
 
 summary: |
-  A Bun project with a `cli/index.js` runs that file as its command line program, and one with an
-  `app/index.js` runs that file as its page, in place of the ones the CLI generates. The files are
-  found by themselves; `features.cli.extend: false` or `features.app.extend: false` turns that off.
+  To write your own command line for a Flownet project instead of the generated one, add a
+  `cli/index.js`; for your own page, add an `app/index.js`. A Bun project runs them in place of the
+  command line and the page the CLI generates. The files are found by themselves; `features.cli.extend: false` or `features.app.extend: false` turns that off.
   In a node project the file imports the function it needs; in a flow project it is given `Engine`.
 
 queries:
   # Questions
   - "How do I write my own command line for a Flownet project?"
+  - "How do I write my own command line instead of the generated one?"
+  - "How do I write my own page for a Flownet project?"
   - "What does cli.extend do?"
   - "What does app.extend do?"
   - "What is the cli folder of a Flownet project for?"
@@ -38,7 +40,7 @@ queries:
   - "Turn off cli/index.js for one build"
 ---
 
-# Run your own file as the program or the page of a project
+# Write your own command line or page for a Flownet project
 
 The CLI generates a command line program and a page around the Core of a project. When you want to
 write one of them yourself, put it in the project:
@@ -53,7 +55,7 @@ is true. A `.ts`, `.tsx` or `.jsx` file is found too. The rest stays generated: 
 still read and checked against `input:`, and the page is still built. The program or the page must
 itself be on (`s::cli.enabled: true`, `s::app.enabled: true`).
 
-## The program: `cli/index.js`
+## Write your own command line: `cli/index.js`
 
 Its default export is called with the arguments. In a node project it imports what it needs:
 
@@ -81,7 +83,7 @@ export default async function program(args, { Engine }) {
 - The other modes of the program (`http`, `mcp`, `webhook`, ...) call it too, and there the value it
   returns is the answer.
 
-## The page: `app/index.js`
+## Write your own page: `app/index.js`
 
 What is called depends on `features.app`:
 
@@ -91,7 +93,7 @@ What is called depends on `features.app`:
 | `s::app.export: false` | the page calls yours as it loads: with nothing, or with `{ Engine }` in a flow project, where it must return a promise |
 | `s::app.react: true` (node projects) | yours is a React component, and the page renders it |
 
-## Build without it
+## Build with the generated command line again
 
 ```yaml
 features:
