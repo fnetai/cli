@@ -610,9 +610,8 @@ ${echoCmd}            - steps:
     expect(JSON.parse(rsTwRun.stdout)).toEqual(JSON.parse(bnTwRun.stdout));
     expect(JSON.parse(rsTwRun.stdout)).toEqual({ cwd_hit: 'yes', tpl: 'f||{{}}' });
 
-    // 6. Scoped fork lingering wait: on POSIX, a sibling branch's SIGTERM-trapping child sits
-    //    in coordinator().lingering (~200ms..4200ms); the quick branch's exited fork must NOT
-    //    wait on that unrelated lingering entry (< 2500ms; waits ~3970ms on main).
+    // 6. Scoped fork lingering wait: on POSIX, a sibling branch's SIGTERM-trapping child is
+    //    still ending (~200ms..4200ms); the quick branch's exited fork must NOT wait for that.
     //    (The fork orphan race itself is tracked in #515.)
     if (!IS_WIN) {
       const forkScopedFlows = `main:

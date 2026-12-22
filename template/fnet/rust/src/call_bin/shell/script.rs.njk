@@ -17,7 +17,7 @@ async fn execute_steps_with_script(
     wdir: Option<&Path>,
     capture_name: Option<&str>,
     mirror_to_runtime: bool,
-    is_fork: bool,
+    ending: &ShellEnding,
 ) -> Result<(), ShellRunErr> {
     let is_win = cfg!(windows);
     let mut script_content = String::new();
@@ -159,7 +159,8 @@ async fn execute_steps_with_script(
         capture_name.is_some(),
         None,
         &state.cancel,
-        if is_fork { Some(&state.fork_pids) } else { None },
+        &state.step_label,
+        ending,
     )
     .await
     .map_err(|e| ShellRunErr::from_flow(e, Some(script_path_str.clone())))?;

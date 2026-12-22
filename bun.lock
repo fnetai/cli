@@ -20,7 +20,7 @@
         "@fnet/prompt": "^0.2.17",
         "@fnet/render-templates-dir": "^0.1.20",
         "@fnet/service": "^0.2.0",
-        "@fnet/shell-flow": "^0.6.1",
+        "@fnet/shell-flow": "^0.7.0",
         "@fnet/shelljs": "^0.2.4",
         "@fnet/up-list-files": "^0.1.14",
         "@fnet/yaml": "^0.1.52",
@@ -35,7 +35,7 @@
         "yargs": "^18.0.0",
       },
       "devDependencies": {
-        "@fnet/end-tree": "0.1.0",
+        "@fnet/end-tree": "0.2.0",
         "peggy": "^5.1.0",
       },
     },
@@ -147,7 +147,7 @@
 
     "@fnet/config": ["@fnet/config@0.3.2", "", { "dependencies": { "@fnet/yaml": "^0.1" } }, "sha512-6CbjnTgCBjpUIJpkEblsfgvI4waTxpCT5x/5wJzqsmflPgq39C2ZWnbH2xpMflkU4V2UABEcAaAUwcf+tEMrxQ=="],
 
-    "@fnet/end-tree": ["@fnet/end-tree@0.1.0", "", {}, "sha512-uUGROJ4G95nJ86IZ8+QsBSWnc2reCgKj+uY7aWLx+/bqQprP/YgA5CWbjNsoZDh0fBa5nzpQKiVTucXyhsCbwA=="],
+    "@fnet/end-tree": ["@fnet/end-tree@0.2.0", "", {}, "sha512-wUSluP0UEdfmhtHHF0XPIv9/i4XsR+yzpxIXZWQtuhFsO+sTCFYiTZlJhjnzL/YNlETdwUhBAY0K3VmjbYh9QA=="],
 
     "@fnet/expression": ["@fnet/expression@0.1.30", "", {}, "sha512-7kyCff9WeWEkFrP3kzQwQj3I+R+6x+YrkLEuuS6Cuebchy6P2YPr6mWcCAXY7hu7F0DmXHEXiLuy4+NJ5P80Hw=="],
 
@@ -179,7 +179,7 @@
 
     "@fnet/service": ["@fnet/service@0.2.0", "", {}, "sha512-0rFgP68eTzRUtehNZtoIwwliaLQNp8sJYA02WE509zX+ZzhhhGugsTyiV2TH9OuAd2pLcKBvbiYFFikk8e6mGg=="],
 
-    "@fnet/shell-flow": ["@fnet/shell-flow@0.6.1", "", { "dependencies": { "@fnet/end-tree": "^0.1", "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^6.0", "tree-kill": "^1.2" } }, "sha512-LBWrw9srqXLnj4pTsr33V3JIGsxpR/+0zymKGutqyR6Uvb/9HvKUFK+pgHWXkUdbmayOm+t4KvHpCWEgLZ77SQ=="],
+    "@fnet/shell-flow": ["@fnet/shell-flow@0.7.0", "", { "dependencies": { "@fnet/end-tree": "^0.2", "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^6.0", "tree-kill": "^1.2" } }, "sha512-LlMHaoTGLMCoX9XoOMWDPmUERSVmd0nwl9SSnWCQzCtYo7rSnIRYMloL5TymW+CrCeTfzYbzFvpmaJTAEkp10w=="],
 
     "@fnet/shelljs": ["@fnet/shelljs@0.2.4", "", {}, "sha512-mAthkkKbvdDsLIOIbp5hl9l3ODAkSgwdS1OQnmRpGIFhWPSNKhqSXaHKm+aYSjyxgkpMBto2EyNWbAH2DLdtUA=="],
 

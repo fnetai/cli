@@ -583,7 +583,7 @@ export function createCases() {
       projectKind: 'flow',
       isRace: true,
       action: 'normal',
-      osLimitOn: (platform) => platform === 'darwin' ? 'macOS has no PR_SET_CHILD_SUBREAPER or Job Object for fast-exit setsid() orphans' : null,
+      description: 'A program that detached itself (setsid) has left the flow on purpose, as a daemon does: it lives on. The harness ends it.',
       flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
   steps:
     - s:
@@ -594,7 +594,12 @@ export function createCases() {
     - done:
         return: ok
 `,
-      check: (ctx) => defaultCheck('shell-grandchild-setsid', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000 }),
+      check(ctx) {
+        const base = defaultCheck(this.id, { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000, requireClean: false });
+        if (!base.ok) return { ...base, leaked: false };
+        const lives = ctx.leftovers.length > 0 || ctx.activeHeartbeats.length > 0;
+        return { ok: lives, leaked: false, detail: lives ? `it lives on, as it asked (${base.detail})` : 'a program that detached itself was ended' };
+      },
     },
     {
       id: 'shell-steps-timeout',
@@ -711,19 +716,22 @@ export function createCases() {
       modes: ['no-tty'],
       oses: ['darwin', 'linux'],
       projectKind: 'flow',
-      action: 'normal',
-      timeoutMs: 8000,
-      flows: ({ helpers, marker, hbDir, logFile }) => `main:
+      action: 'sigint',
+      signalAfterReadyMs: 300,
+      timeoutMs: 12000,
+      // A captured command waits until everybody has closed its output, as `$(...)` of a shell does. Told to end
+      // meanwhile, the flow ends, and who holds the output with it.
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
   steps:
     - s:
         shell:
           commands:
-            - ${y(`capture::out::${bunExe()} ${helpers.pipeHolder} hp ${marker} ${path.join(hbDir, `${marker}.hp.alive`)} ${logFile} stdout`)}
+            - ${y(`capture::out::${bunExe()} ${helpers.worker} hp ${marker} ${path.join(hbDir, `${marker}.hp.alive`)} sleep ${logFile} ${readyFile} 20000 & true`)}
         result: res
     - done:
         return: ok
 `,
-      check: (ctx) => defaultCheck('shell-held-pipe', { ...ctx, expectExitCodes: [0], maxElapsedMs: 4000 }),
+      check: (ctx) => defaultCheck('shell-held-pipe', { ...ctx, expectExitCodes: [130], maxElapsedMs: 8000 }),
     },
     {
       id: 'call-bin-held-stderr',
@@ -1118,11 +1126,12 @@ export function createCases() {
         parallel:
           - a:
               shell:
-                timeout: "200ms"
                 onError: continue
                 commands:
-                  - ${y(`${bunExe()} ${helpers.fastExitSpawner} ${helpers.worker} ${marker} ${hbDir} ${logFile} '' nosetsid`)}
-                  - ${y(`${bunExe()} ${helpers.worker} a_sl ${marker} ${path.join(hbDir, `${marker}.a_sl.alive`)} sleep ${logFile} '' 10000`)}
+                  - timeout: 0.5
+                    steps:
+                      - ${y(`${bunExe()} ${helpers.fastExitSpawner} ${helpers.worker} ${marker} ${hbDir} ${logFile} '' nosetsid`)}
+                      - ${y(`${bunExe()} ${helpers.worker} a_sl ${marker} ${path.join(hbDir, `${marker}.a_sl.alive`)} sleep ${logFile} '' 10000`)}
               result: a_res
           - b:
               steps:
@@ -1354,6 +1363,34 @@ export function createCases() {
           return { ok: false, leaked: base.leaked, detail: `nested pipeline->flow lost 1s clean end on Ctrl+C | ${base.detail}` };
         }
         return base;
+      },
+    },
+    {
+      id: 'two-shells-below-ctrlc',
+      rule: 'R1',
+      kind: 'shell',
+      modes: ['terminal'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'sigint',
+      signalAfterReadyMs: 250,
+      timeoutMs: 9000,
+      // A program of the system hides its mark on macOS, both shells end at once, and what a script puts into the
+      // background ignores Ctrl+C: only who has looked while they ran knows whose it is.
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`/bin/sh -c '/bin/sleep 47 & echo $! > ${logFile}.sleep; ${bunExe()} ${helpers.worker} two ${marker} ${path.join(hbDir, `${marker}.two.alive`)} sleep ${logFile} ${readyFile} 20000; true'; true`)}
+        result: res
+`,
+      check(ctx) {
+        const base = defaultCheck(this.id, { ...ctx, expectExitCodes: [130], maxElapsedMs: 7000 });
+        const pid = Number(fs.readFileSync(`${ctx.logFile}.sleep`, 'utf8'));
+        let alive = true;
+        try { process.kill(pid, 0); process.kill(pid, 'SIGKILL'); } catch { alive = false; }
+        return alive ? { ok: false, leaked: true, detail: `the sleep two shells below is left | ${base.detail}` } : base;
       },
     },
     {

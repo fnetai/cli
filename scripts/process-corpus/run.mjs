@@ -511,6 +511,7 @@ async function runSingleExecution({ testCase, runtime, mode, built, helpers, tmp
       leftovers,
       activeHeartbeats,
       logText,
+      logFile,
       marker,
       mode,
       runtime,

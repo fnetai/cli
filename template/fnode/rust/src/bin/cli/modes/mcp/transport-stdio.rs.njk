@@ -180,6 +180,7 @@ async fn run_mcp_stdio_server() {
     let _ = stdout_mux_handle.await;
 {%- if rust.flowNeedsProcess %}
     {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
 {%- endif %}
     if exit_code != 0 {
         std::process::exit(exit_code);

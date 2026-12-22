@@ -47,10 +47,12 @@ pub async fn run_shell(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
     let base_retry = config.get("retry").and_then(normalize_shell_retry_config);
-    let graceful_timeout_ms = config
+    let grace = config
         .get("gracefulTimeout")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(1500);
+        .and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()))
+        .filter(|ms| ms.is_finite() && *ms > 0.0)
+        .and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok())
+        .unwrap_or(GRACE);
     let base_context = config
         .get("context")
         .and_then(|v| v.as_object())
@@ -60,7 +62,6 @@ pub async fn run_shell(
     let state = Arc::new(ShellSharedState::new(
         step_label.to_string(),
         cancel,
-        graceful_timeout_ms,
         base_context,
     ));
 
@@ -73,7 +74,7 @@ pub async fn run_shell(
         retry: base_retry,
         loop_ctx: Map::new(),
         timeout_ms: base_timeout_ms,
-        is_fork: false,
+        ending: ShellEnding { grace, waited_for: Vec::new() },
     };
 
     let root_res: Result<(), ShellRunErr> = if let Some(cmds_val) = config.get("commands") {
@@ -115,7 +116,7 @@ pub async fn run_shell(
         Ok(())
     };
 
-    state.abort_forks().await;
+    state.end_forks().await;
 
     if let Err(err) = root_res {
         return Err(err.err);

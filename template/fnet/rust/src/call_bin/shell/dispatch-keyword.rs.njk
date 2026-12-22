@@ -26,7 +26,7 @@ async fn dispatch_shell_keyword_object(
                 ),
             ));
         }
-        return execute_shell_exit(exit_val, state.graceful_timeout_ms).await;
+        return execute_shell_exit(exit_val).await;
     }
     if let Some(sleep_val) = obj.get("sleep") {
         if key_count != 1 {
@@ -50,7 +50,9 @@ async fn dispatch_shell_keyword_object(
     }
 
     if let Some(steps_val) = obj.get("steps") {
-        let child_scope = child_scope_from_obj(scope, &obj)?;
+        let mut child_scope = child_scope_from_obj(scope, &obj)?;
+        let started = StepPrograms::default();
+        child_scope.ending = child_scope.ending.also_in(&started);
         let use_script = obj.get("useScript").and_then(|v| v.as_bool()).unwrap_or(false);
         let steps_vec = value_to_cmd_vec(steps_val);
         let retry_cfg = child_scope.retry.clone();
@@ -69,7 +71,7 @@ async fn dispatch_shell_keyword_object(
                             sc.wdir.as_deref(),
                             sc.capture_name.as_deref(),
                             sc.mirror_capture_to_runtime,
-                            sc.is_fork,
+                            &sc.ending,
                         )
                         .await
                     } else {
@@ -83,11 +85,13 @@ async fn dispatch_shell_keyword_object(
                 run_body().await
             }
         };
-        return with_shell_timeout(timeout_spec, fut).await;
+        return with_shell_timeout(timeout_spec, &started, fut).await;
     }
 
     if let Some(par_val) = obj.get("parallel") {
-        let child_scope = child_scope_from_obj(scope, &obj)?;
+        let mut child_scope = child_scope_from_obj(scope, &obj)?;
+        let started = StepPrograms::default();
+        child_scope.ending = child_scope.ending.also_in(&started);
         let par_vec = value_to_cmd_vec(par_val);
         let retry_cfg = child_scope.retry.clone();
         let st_outer = Arc::clone(&state);
@@ -104,7 +108,7 @@ async fn dispatch_shell_keyword_object(
                 run_body().await
             }
         };
-        return with_shell_timeout(timeout_spec, fut).await;
+        return with_shell_timeout(timeout_spec, &started, fut).await;
     }
 
     if let Some(fork_val) = obj.get("fork") {
@@ -115,7 +119,7 @@ async fn dispatch_shell_keyword_object(
             handle_shell_fork(st_outer, fork_vec, child_scope);
             Ok(())
         };
-        return with_shell_timeout(timeout_spec, fut).await;
+        return with_shell_timeout(timeout_spec, &StepPrograms::default(), fut).await;
     }
 
     if let Some(raw_cmd) = obj.get("command").and_then(|v| v.as_str()) {

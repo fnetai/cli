@@ -13,8 +13,6 @@ use serde_json::{Map, Value};
 use serde_json::Value;
 {%- endif %}
 use std::collections::{HashMap, HashSet};
-#[cfg(unix)]
-use std::collections::VecDeque;
 {%- if rust.flowNeedsShell %}
 use std::path::{Path, PathBuf};
 {%- else %}
@@ -23,7 +21,10 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+{%- if rust.flowNeedsShell %}
+use std::time::{SystemTime, UNIX_EPOCH};
+{%- endif %}
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -32,17 +33,6 @@ const STDERR_TAIL_CAP: usize = 4096;
 const POST_EXIT_GRACE_MS: u64 = 5000;
 const PIPELINE_POST_EXIT_IDLE_MS: u64 = 5000;
 const STDERR_EXIT0_DRAIN_MS: u64 = 50;
-const KILL_GRACE_MS: u64 = 5000;
-const ISOLATED_POLL_MS: u64 = 50;
-const TREE_POLL_ALIVE_MS: u64 = 100;
-const TREE_RESCAN_INTERVAL_MS: u64 = 250;
-const LIVE_TRACK_INITIAL_MS: u64 = 100;
-const LIVE_TRACK_MIN_MS: u64 = 250;
-const LIVE_TRACK_POST_INIT_MS: u64 = 1000;
-const LIVE_TRACK_MAX_MS: u64 = 3500;
-const RECENT_EXIT_HOLD_MS: u64 = 500;
-const CTRL_C_SETTLE_DEFER_MS: u64 = 50;
-const PS_TIMEOUT_MS: u64 = 2000;
 const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 const SHA256_CACHE_MAX: usize = 256;
 

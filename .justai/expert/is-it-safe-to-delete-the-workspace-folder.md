@@ -38,6 +38,8 @@ queries:
   # Symptoms
   - "I deleted .workspace by mistake"
   - "fnode cli prints nothing after I deleted .workspace"
+  - ".workspace does not exist. Build the project first."
+  - "fnet cli says that the project is not built"
   - "My compiled binary is gone after deleting .workspace"
   - "A dependency has a newer version after I deleted .workspace"
 ---
@@ -77,8 +79,9 @@ one of them can come back in a newer version that its range allows.
 
 ## Until the next build
 
-Commands that run inside the workspace have nothing to run. `fnode cli` ends without printing
-anything. Build first.
+Commands that run inside the workspace have nothing to run, and since 1.72.0 they say so and end
+with 1: `<project>/.workspace does not exist. Build the project first.` Up to 1.71.0 `fnode cli`
+ended without a word.
 
 ## When to do it
 

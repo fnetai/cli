@@ -63,6 +63,22 @@ impl From<crate::core::flow_engine::FlowStepError> for ShellRunErr {
     }
 }
 
+/// How the programs of a shell: step run: how long they have to end, and who waits until they are gone.
+#[derive(Clone)]
+struct ShellEnding {
+    grace: Duration,
+    waited_for: Vec<StepPrograms>,
+}
+
+impl ShellEnding {
+    /// The same, and `list` gets every program that is started with it.
+    fn also_in(&self, list: &StepPrograms) -> Self {
+        let mut next = self.clone();
+        next.waited_for.push(Arc::clone(list));
+        next
+    }
+}
+
 #[derive(Clone)]
 struct ShellExecScope {
     on_error: String,
@@ -73,38 +89,36 @@ struct ShellExecScope {
     retry: Option<ShellRetryConfig>,
     loop_ctx: Map<String, Value>,
     timeout_ms: Option<u64>,
-    is_fork: bool,
+    ending: ShellEnding,
 }
 
 struct ShellSharedState {
     step_label: String,
     cancel: Option<crate::core::flow_engine::CancelToken>,
-    graceful_timeout_ms: u64,
     base_context: Map<String, Value>,
     runtime_ctx: Mutex<Map<String, Value>>,
     capture_root: Mutex<Map<String, Value>>,
     errors: Mutex<Vec<Value>>,
     fork_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
-    fork_pids: Mutex<Vec<u32>>,
+    /// The programs of what `fork:` started.
+    forks: StepPrograms,
 }
 
 impl ShellSharedState {
     fn new(
         step_label: String,
         cancel: Option<crate::core::flow_engine::CancelToken>,
-        graceful_timeout_ms: u64,
         base_context: Map<String, Value>,
     ) -> Self {
         Self {
             step_label,
             cancel,
-            graceful_timeout_ms,
             base_context,
             runtime_ctx: Mutex::new(Map::new()),
             capture_root: Mutex::new(Map::new()),
             errors: Mutex::new(Vec::new()),
             fork_handles: Mutex::new(Vec::new()),
-            fork_pids: Mutex::new(Vec::new()),
+            forks: Arc::default(),
         }
     }
 
@@ -113,8 +127,8 @@ impl ShellSharedState {
         guard.push(handle);
     }
 
-    async fn abort_forks(&self) {
-        let mut any_cancelled = false;
+    /// Ends what `fork:` started, and waits until it is gone.
+    async fn end_forks(&self) {
         loop {
             let batch = {
                 let mut guard = self.fork_handles.lock().unwrap_or_else(|e| e.into_inner());
@@ -123,7 +137,6 @@ impl ShellSharedState {
             if batch.is_empty() {
                 break;
             }
-            any_cancelled = true;
             for h in &batch {
                 h.abort();
             }
@@ -131,24 +144,7 @@ impl ShellSharedState {
                 let _ = h.await;
             }
         }
-        let owned_pids = {
-            let mut guard = self.fork_pids.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *guard)
-        };
-        if any_cancelled && !owned_pids.is_empty() {
-            let deadline = Instant::now() + Duration::from_millis(self.graceful_timeout_ms.min(5_000));
-            while Instant::now() < deadline {
-                let still_lingering = coordinator()
-                    .lingering
-                    .lock()
-                    .map(|m| owned_pids.iter().any(|p| m.contains_key(p)))
-                    .unwrap_or(false);
-                if !still_lingering {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }
+        wait_until_gone(&self.forks).await;
     }
 
     fn effective_context(&self, loop_ctx: &Map<String, Value>) -> Value {

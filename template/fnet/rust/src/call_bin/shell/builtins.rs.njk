@@ -62,7 +62,8 @@ async fn execute_shell_echo(
         false,
         None,
         &state.cancel,
-        if scope.is_fork { Some(&state.fork_pids) } else { None },
+        &state.step_label,
+        &scope.ending,
     )
     .await
     .map_err(|e| ShellRunErr::shell(format!("Echo operation failed: {}", e.message), "echo", 1))?;
@@ -76,7 +77,7 @@ async fn execute_shell_echo(
     Ok(())
 }
 
-async fn execute_shell_exit(val: &Value, graceful_timeout_ms: u64) -> Result<(), ShellRunErr> {
+async fn execute_shell_exit(val: &Value) -> Result<(), ShellRunErr> {
     let num = shell_when_to_number(val);
     if !num.is_finite() || num.fract() != 0.0 || !(0.0..=127.0).contains(&num) {
         return Err(ShellRunErr::from(
@@ -90,10 +91,10 @@ async fn execute_shell_exit(val: &Value, graceful_timeout_ms: u64) -> Result<(),
     if code != 0 {
         set_shell_exit_code_if_unset(code);
     }
-    coordinator().kill_all_tracked_groups_now();
-    let settle_ms = graceful_timeout_ms.min(200);
-    if settle_ms > 0 {
-        tokio::time::sleep(Duration::from_millis(settle_ms)).await;
-    }
-    std::process::exit(code);
+    // In a task of its own: whoever waits for this step may give it up.
+    tokio::spawn(async move {
+        end_what_is_left().await;
+        std::process::exit(code);
+    });
+    std::future::pending().await
 }

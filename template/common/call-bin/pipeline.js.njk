@@ -1,4 +1,4 @@
-{# Single cohesive exported `runPipeline` function (shared closure state across stdout/stderr/timeout/exit handlers, the same step as Rust call_bin/pipeline.rs.njk, which still ends its program in another way (fnetai/cli#515)); included by call-bin.js.njk unconditionally. #}
+{# Single cohesive exported `runPipeline` function (shared closure state across stdout/stderr/timeout/exit handlers, the same step as Rust call_bin/pipeline.rs.njk); included by call-bin.js.njk unconditionally. #}
 
 /**
  * Runs an external executable for a `pipeline:` flow step (fnetai/cli#319). How its program ends at

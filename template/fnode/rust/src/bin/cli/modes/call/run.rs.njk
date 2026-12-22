@@ -53,6 +53,9 @@ async fn run_call_mode() {
             write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
 {%- if rust.isFlow %}
             {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if rust.flowNeedsProcess %}
+            {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
 {%- endif %}
             std::process::exit(1);
         }
@@ -61,12 +64,18 @@ async fn run_call_mode() {
             write_call_error(&mut proto_out, &msg, Some("Panic"), None, None);
 {%- if rust.isFlow %}
             {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if rust.flowNeedsProcess %}
+            {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
 {%- endif %}
             std::process::exit(1);
         }
     }
 {%- if rust.isFlow %}
     {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
 {%- endif %}
 }
 {% else %}fn run_call_mode() {
