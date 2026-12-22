@@ -73,6 +73,7 @@ struct ShellExecScope {
     retry: Option<ShellRetryConfig>,
     loop_ctx: Map<String, Value>,
     timeout_ms: Option<u64>,
+    is_fork: bool,
 }
 
 struct ShellSharedState {
@@ -84,6 +85,7 @@ struct ShellSharedState {
     capture_root: Mutex<Map<String, Value>>,
     errors: Mutex<Vec<Value>>,
     fork_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    fork_pids: Mutex<Vec<u32>>,
 }
 
 impl ShellSharedState {
@@ -102,6 +104,7 @@ impl ShellSharedState {
             capture_root: Mutex::new(Map::new()),
             errors: Mutex::new(Vec::new()),
             fork_handles: Mutex::new(Vec::new()),
+            fork_pids: Mutex::new(Vec::new()),
         }
     }
 
@@ -128,15 +131,49 @@ impl ShellSharedState {
                 let _ = h.await;
             }
         }
-        if any_cancelled {
+        let owned_pids = {
+            let mut guard = self.fork_pids.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        if any_cancelled && !owned_pids.is_empty() {
+            // Also terminate process groups of fork commands whose shell already exited
+            // (e.g. `sh -c 'sleep 43 & sleep 44'`), without waiting on unrelated flows.
+            #[cfg(unix)]
+            {
+                let mut unlingered = Vec::new();
+                {
+                    let lingering = coordinator().lingering.lock().ok();
+                    for &pid in &owned_pids {
+                        let tracked = lingering.as_ref().is_some_and(|m| m.contains_key(&pid));
+                        if !tracked && is_group_alive(pid, true) {
+                            signal_process_group(pid, SIG_TERM, true);
+                            unlingered.push(pid);
+                        }
+                    }
+                }
+                if !unlingered.is_empty() {
+                    let deadline = Instant::now() + Duration::from_millis(self.graceful_timeout_ms.min(500));
+                    while Instant::now() < deadline {
+                        if !unlingered.iter().any(|&p| is_group_alive(p, true)) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    for &pid in &unlingered {
+                        if is_group_alive(pid, true) {
+                            signal_process_group(pid, SIG_KILL, true);
+                        }
+                    }
+                }
+            }
             let deadline = Instant::now() + Duration::from_millis(self.graceful_timeout_ms.min(5_000));
             while Instant::now() < deadline {
-                let empty = coordinator()
+                let still_lingering = coordinator()
                     .lingering
                     .lock()
-                    .map(|m| m.is_empty())
-                    .unwrap_or(true);
-                if empty {
+                    .map(|m| owned_pids.iter().any(|p| m.contains_key(p)))
+                    .unwrap_or(false);
+                if !still_lingering {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;

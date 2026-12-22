@@ -428,6 +428,20 @@ function validateShellPipeSteps(stepKey, val) {
   }
 }
 
+function bareNumericTimeoutValue(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (isExprIR(v) && v.$expr === 'literal' && typeof v.value === 'number' && Number.isFinite(v.value)) {
+    return v.value;
+  }
+  return null;
+}
+
+function warnBareShellTimeout(stepKey, where, n) {
+  console.warn(
+    `Warning: Step ${stepKey}: shell: bare-number timeout ${n} on ${where} is interpreted as milliseconds in Rust (whereas steps:/parallel:/fork: use seconds). Use an explicit duration string such as "500ms" or "5s".`
+  );
+}
+
 function validateShellCommandEntry(stepKey, entry) {
   if (isExprIR(entry) && entry.$expr !== 'object') return; // Dynamic runtime expression
   if (typeof entry === 'string') {
@@ -517,6 +531,10 @@ function validateShellCommandEntry(stepKey, entry) {
       if (k === 'onError' && typeof v === 'string' && !containsTemplateBraces(v) && !['stop', 'continue', 'throw'].includes(v)) {
         throw new Error(`Step ${stepKey}: shell: invalid onError '${v}'. Expected 'stop', 'continue', or 'throw'.`);
       }
+      if (k === 'timeout' && keys.includes('command')) {
+        const n = bareNumericTimeoutValue(v);
+        if (n !== null) warnBareShellTimeout(stepKey, 'command:', n);
+      }
       if (k === 'command') {
         if (typeof v === 'string') {
           validateShellCommandString(stepKey, v);
@@ -572,6 +590,10 @@ function validateRustShellArgs(stepKey, args) {
   for (const [k, v] of entries) {
     if (k === 'onError' && typeof v === 'string' && !containsTemplateBraces(v) && !['stop', 'continue', 'throw'].includes(v)) {
       throw new Error(`Step ${stepKey}: shell: invalid onError '${v}'. Expected 'stop', 'continue', or 'throw'.`);
+    }
+    if (k === 'timeout') {
+      const n = bareNumericTimeoutValue(v);
+      if (n !== null) warnBareShellTimeout(stepKey, 'top-level shell:', n);
     }
     if (k === 'commands' || k === 'parallel' || k === 'fork') {
       validateShellEntryList(stepKey, v);

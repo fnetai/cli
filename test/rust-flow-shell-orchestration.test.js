@@ -485,4 +485,151 @@ ${echoCmd}            - steps:
     expect(rsNumCount).toBe(3);
     expect(bnNumCount).toBe(3);
   }, 240_000);
+
+  test('#501: bare-number timeout warnings, env merge edges, top-level ms timeout, when exists cwd, template edges, and fork grandchild cleanup', () => {
+    // 1. Build-time warnings on bare-number timeout for command: and top-level shell: (none on "250ms" or steps: 0.2)
+    const runBuildWarn = (name, flowsYaml) => {
+      const dir = makeTempDir(`fnet-sh501-warn-${name}-`);
+      fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: ${name}\nfeatures:\n  runtime:\n    type: rust\n`, 'utf8');
+      fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
+      const res = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file'], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: makeChildEnv(),
+        timeout: 60_000,
+      });
+      if (res.status !== 0) {
+        throw new Error(`fnet build --mode file failed (${name}):\n${res.stdout}\n${res.stderr}`);
+      }
+      return `${res.stdout}\n${res.stderr}`;
+    };
+
+    const cmdWarn = runBuildWarn('w-cmd', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: 250\n`);
+    expect(cmdWarn).toContain('bare-number timeout 250 on command:');
+    expect(cmdWarn).toContain('"500ms"');
+    expect(cmdWarn).toContain('"5s"');
+
+    const topWarn = runBuildWarn('w-top', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 250\n          commands:\n            - ${yamlStr(bunPrint('ok'))}\n`);
+    expect(topWarn).toContain('bare-number timeout 250 on top-level shell:');
+    expect(topWarn).toContain('"500ms"');
+
+    const noWarn = runBuildWarn('w-none', `main:\n  steps:\n    - s:\n        shell:\n          timeout: "250ms"\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "250ms"\n            - steps:\n                - ${yamlStr(bunPrint('ok'))}\n              timeout: 0.2\n`);
+    expect(noWarn).not.toContain('bare-number timeout');
+
+    // 2. Env merge edges (null C_V unsets root C_V; root override of process env survives command env:)
+    //    + 3. Top-level ms timeout (code "TIMEOUT", message "Shell command timed out after 250ms")
+    const edgeFlows = `main:
+  steps:
+    - env_edge:
+        shell:
+          env:
+            C_V: keep
+            OVER_V: from-root
+          commands:
+            - command: ${yamlStr(`bun -e "process.stdout.write((process.env.C_V||'')+'|'+(process.env.OVER_V||'')+'|'+(process.env.B_V||''))"`)}
+              env:
+                C_V: null
+                B_V: cmd
+              captureName: e
+        result: env_res
+    - top_timeout:
+        shell:
+          timeout: 250
+          onError: continue
+          commands:
+            - ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
+        result: to_res
+    - done:
+        return:
+          env_val: v::env_res.e.items[0].stdout
+          to_code: v::to_res.error.code
+          to_msg: v::to_res.error.message
+`;
+    const rsEdge = buildRustFlow('sh501-edges', edgeFlows);
+    const edgeRes = spawnSync(rsEdge.binPath, ['--stdout-format', 'json'], {
+      cwd: rsEdge.dir,
+      encoding: 'utf8',
+      env: makeChildEnv({ OVER_V: 'from-proc' }),
+      timeout: 30_000,
+    });
+    if (edgeRes.status !== 0) {
+      throw new Error(`sh501-edges failed (${edgeRes.status}):\n${edgeRes.stdout}\n${edgeRes.stderr}`);
+    }
+    expect(JSON.parse(edgeRes.stdout)).toEqual({
+      env_val: '|from-root|cmd',
+      to_code: 'TIMEOUT',
+      to_msg: 'Shell command timed out after 250ms',
+    });
+
+    // 4. when: {exists} against process cwd vs wdir + 5. Template edges ({{who.0}}, {{ }}, {{}}) twin vs Bun
+    const cwdDir = makeTempDir('fnet-sh501-cwd-');
+    const wdirOnlyDir = makeTempDir('fnet-sh501-wdir-');
+    fs.writeFileSync(path.join(cwdDir, 'in-cwd.txt'), 'ok', 'utf8');
+    fs.writeFileSync(path.join(wdirOnlyDir, 'in-wdir.txt'), 'ok', 'utf8');
+    const wdirYamlPath = JSON.stringify(wdirOnlyDir.replace(/\\/g, '/'));
+
+    const tplWhenFlows = `main:
+  steps:
+    - tw:
+        shell:
+          wdir: ${wdirYamlPath}
+          context:
+            who: flownet
+          commands:
+            - when:
+                exists: in-cwd.txt
+              steps:
+                - ${yamlStr(`capture::cwd_hit::${bunPrint('yes')}`)}
+            - when:
+                exists: in-wdir.txt
+              steps:
+                - ${yamlStr(`capture::wdir_hit::${bunPrint('no')}`)}
+            - ${yamlStr(`capture::tpl::${bunPrint('{{who.0}}|{{ }}|{{}}')}`)}
+        result: res
+    - done:
+        return:
+          cwd_hit: v::res.cwd_hit.items[0].stdout
+          wdir_hit: v::res.wdir_hit
+          tpl: v::res.tpl.items[0].stdout
+`;
+    const rsTw = buildRustFlow('sh501-tpl-when', tplWhenFlows);
+    const bnTw = buildBunFlow('sh501-tpl-when', tplWhenFlows);
+    const rsTwRun = spawnSync(rsTw.binPath, ['--stdout-format', 'json'], { cwd: cwdDir, encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    const bnTwRun = spawnSync(process.execPath, [bnTw.entry, '--stdout-format', 'json'], { cwd: cwdDir, encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    if (rsTwRun.status !== 0) throw new Error(`rsTwRun failed: ${rsTwRun.stderr}`);
+    if (bnTwRun.status !== 0) throw new Error(`bnTwRun failed: ${bnTwRun.stderr}`);
+    expect(JSON.parse(rsTwRun.stdout)).toEqual(JSON.parse(bnTwRun.stdout));
+    expect(JSON.parse(rsTwRun.stdout)).toEqual({ cwd_hit: 'yes', tpl: 'f||{{}}' });
+
+    // 6. POSIX fork grandchild cleanup (3 consecutive runs, no orphaned sleep 43/44)
+    if (!IS_WIN) {
+      const forkGcFlows = `main:
+  steps:
+    - f:
+        shell:
+          commands:
+            - fork:
+                - "sh -c 'sleep 43 & sleep 44'"
+            - "capture::main_out::printf 'main-ok'"
+        result: res
+    - done:
+        return:
+          main_out: v::res.main_out.items[0].stdout
+`;
+      const rsForkGc = buildRustFlow('sh501-fork-gc', forkGcFlows);
+      for (let i = 0; i < 3; i++) {
+        const t0 = Date.now();
+        const r = runFlow('rust', rsForkGc, ['--stdout-format', 'json']);
+        const elapsed = Date.now() - t0;
+        if (r.status !== 0) {
+          throw new Error(`fork-gc run ${i + 1} failed: ${r.stderr}`);
+        }
+        expect(JSON.parse(r.stdout)).toEqual({ main_out: 'main-ok' });
+        expect(elapsed).toBeLessThan(4_000);
+        const left = spawnSync('pgrep', ['-f', 'sleep 4[34]'], { encoding: 'utf8' });
+        expect((left.stdout || '').trim()).toBe('');
+      }
+    }
+  }, 240_000);
 });
