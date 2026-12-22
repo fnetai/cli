@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.72.0](https://github.com/fnetai/cli/compare/v1.71.0...v1.72.0) (2026-12-22)
+
+
+### Features
+
+* **process:** pipeline: and call: bin: end their programs by the one contract ([#515](https://github.com/fnetai/cli/issues/515)) ([#526](https://github.com/fnetai/cli/issues/526)) ([a5500bc](https://github.com/fnetai/cli/commit/a5500bca472078be9e19f8f050e7174f23cc9581))
+* **project:** read the paths of copy: and dependencies: from the project root ([#484](https://github.com/fnetai/cli/issues/484)) ([#522](https://github.com/fnetai/cli/issues/522)) ([37aa33b](https://github.com/fnetai/cli/commit/37aa33bef4fdee56362521ffbe5de1b61a70d8e6))
+* **rust:** a flow is the root of all that it starts, and ends it by the one contract ([#515](https://github.com/fnetai/cli/issues/515)) ([#528](https://github.com/fnetai/cli/issues/528)) ([9abba81](https://github.com/fnetai/cli/commit/9abba81e44b19787078dcb03cc9d3486c555ac48))
+
+
+### Bug Fixes
+
+* **cli:** frun, fnode and fnet end as the program they run ([#515](https://github.com/fnetai/cli/issues/515)) ([#523](https://github.com/fnetai/cli/issues/523)) ([2961e7a](https://github.com/fnetai/cli/commit/2961e7ad45a4720e789976b794ebc86338548512))
+* **pipeline:** end a step's children by a process list read after the event ([#515](https://github.com/fnetai/cli/issues/515)) ([#521](https://github.com/fnetai/cli/issues/521)) ([cc5dd59](https://github.com/fnetai/cli/commit/cc5dd59b15dd32157a207665d8418570d73075da))
+
+
+### Documentation
+
+* **changelog:** add removed, visible-behaviour, known-issue and build notes to 1.71.0 ([#520](https://github.com/fnetai/cli/issues/520)) ([a4f63e7](https://github.com/fnetai/cli/commit/a4f63e760722eaf18c23b738ad7bc3048f60b680))
+* **expert:** say what happens to a flow's programs when an Atom ends it ([#519](https://github.com/fnetai/cli/issues/519)) ([c047cef](https://github.com/fnetai/cli/commit/c047cefae558dfed742a3c941b09a6f016e988c2))
+
 ## [1.71.0](https://github.com/fnetai/cli/compare/v1.70.0...v1.71.0) (2026-12-22)
 
 
