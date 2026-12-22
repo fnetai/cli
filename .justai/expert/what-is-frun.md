@@ -15,6 +15,8 @@ queries:
   # Questions
   - "What is frun?"
   - "What does frun do?"
+  - "What happens at Ctrl+C in frun?"
+  - "What exit code does frun give when it is stopped?"
   - "What is the frun command for?"
   - "How do I see what commands a Flownet project has?"
   - "How do I run the build or test of a Flownet project?"
@@ -61,6 +63,18 @@ project you did not write, `frun --list` is the first thing to run.
 
 The groups are run by the node `@fnet/shell-flow`; its documents describe everything a group
 can contain.
+
+## How it ends
+
+`frun` ends as what it runs ends. At Ctrl+C or SIGTERM everything it started is told to end, has five
+seconds, and is then killed; a second Ctrl+C kills at once. The exit code is 130 or 143. When the
+group runs `fnet cli`, `fnode cli` or a flow, that ends its own programs in the same way, and one
+Ctrl+C is one for all of them (since 1.72.0; up to 1.71.0 the program inside was cut off, and
+`frun` ended with 1). Step by step:
+`what-happens-to-the-programs-of-a-run-when-it-ends.md` of `@fnet/shell-flow`.
+
+`fnet cli`, `fnode cli`, `fnode bun` and the other commands that run a program in their place end the
+same way, with the exit code of the program, or 128 and the number of the signal that ended it.
 
 ## Related
 
