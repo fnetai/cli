@@ -62,7 +62,6 @@ async fn execute_shell_echo(
         false,
         None,
         &state.cancel,
-        scope.is_fork,
         if scope.is_fork { Some(&state.fork_pids) } else { None },
     )
     .await

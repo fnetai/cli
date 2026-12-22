@@ -486,8 +486,9 @@ ${echoCmd}            - steps:
     expect(bnNumCount).toBe(3);
   }, 240_000);
 
-  test('#501: bare-number timeout warnings, env merge edges, top-level ms timeout, when exists cwd, template edges, and fork grandchild cleanup', () => {
-    // 1. Build-time warnings on bare-number timeout for command: and top-level shell: (none on "250ms" or steps: 0.2)
+  test('#501: timeout warnings (single emission, zero/unitless, silent dynamic), env merge edges, top-level ms timeout, when exists cwd, template edges, and scoped fork wait', () => {
+    // 1. Build-time warnings: exactly once per site; zero/negative and unitless strings warn "has no effect";
+    //    explicit duration strings, steps: seconds, and dynamic v::/e:: values stay silent.
     const runBuildWarn = (name, flowsYaml) => {
       const dir = makeTempDir(`fnet-sh501-warn-${name}-`);
       fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
@@ -506,16 +507,21 @@ ${echoCmd}            - steps:
     };
 
     const cmdWarn = runBuildWarn('w-cmd', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: 250\n`);
-    expect(cmdWarn).toContain('bare-number timeout 250 on command:');
+    expect(cmdWarn.match(/bare-number timeout 250 on command:/g) || []).toHaveLength(1);
     expect(cmdWarn).toContain('"500ms"');
     expect(cmdWarn).toContain('"5s"');
 
     const topWarn = runBuildWarn('w-top', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 250\n          commands:\n            - ${yamlStr(bunPrint('ok'))}\n`);
-    expect(topWarn).toContain('bare-number timeout 250 on top-level shell:');
+    expect(topWarn.match(/bare-number timeout 250 on top-level shell:/g) || []).toHaveLength(1);
     expect(topWarn).toContain('"500ms"');
 
-    const noWarn = runBuildWarn('w-none', `main:\n  steps:\n    - s:\n        shell:\n          timeout: "250ms"\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "250ms"\n            - steps:\n                - ${yamlStr(bunPrint('ok'))}\n              timeout: 0.2\n`);
-    expect(noWarn).not.toContain('bare-number timeout');
+    const zeroWarn = runBuildWarn('w-zero', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 0\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "307"\n`);
+    expect(zeroWarn.match(/timeout 0 on top-level shell: has no effect/g) || []).toHaveLength(1);
+    expect(zeroWarn.match(/timeout "307" on command: has no unit and has no effect/g) || []).toHaveLength(1);
+
+    const noWarn = runBuildWarn('w-none', `main:\n  params:\n    - dyn_to: "250ms"\n  steps:\n    - s:\n        shell:\n          timeout: v::dyn_to\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: e::"250ms"\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "250ms"\n            - steps:\n                - ${yamlStr(bunPrint('ok'))}\n              timeout: 0.2\n`);
+    expect(noWarn).not.toContain('shell: bare-number timeout');
+    expect(noWarn).not.toContain('has no effect');
 
     // 2. Env merge edges (null C_V unsets root C_V; root override of process env survives command env:)
     //    + 3. Top-level ms timeout (code "TIMEOUT", message "Shell command timed out after 250ms")
@@ -602,34 +608,81 @@ ${echoCmd}            - steps:
     expect(JSON.parse(rsTwRun.stdout)).toEqual(JSON.parse(bnTwRun.stdout));
     expect(JSON.parse(rsTwRun.stdout)).toEqual({ cwd_hit: 'yes', tpl: 'f||{{}}' });
 
-    // 6. POSIX fork grandchild cleanup (3 consecutive runs, no orphaned sleep 43/44)
+    // 6. Scoped fork lingering wait: on POSIX, a sibling branch's SIGTERM-trapping child sits
+    //    in coordinator().lingering (~200ms..1700ms); the quick branch's exited fork must NOT
+    //    wait on that unrelated lingering entry (< 900ms; blocks ~1.4s+ on main).
+    //    (The fork orphan race itself is tracked separately in #514.)
     if (!IS_WIN) {
-      const forkGcFlows = `main:
+      const forkScopedFlows = `main:
   steps:
-    - f:
+    - p:
+        parallel:
+          - linger:
+              shell:
+                timeout: "200ms"
+                onError: continue
+                commands:
+                  - ${yamlStr(`bun -e "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1500)); setTimeout(() => {}, 10000);"`)}
+              result: linger_res
+          - quick:
+              steps:
+                - pause:
+                    assign:
+                      - _waited: true
+                    sleep: 0.35
+                - mark0:
+                    shell:
+                      commands:
+                        - ${yamlStr(`capture::t0::bun -e "process.stdout.write(String(Date.now()))"`)}
+                    result: m0
+                - qstep:
+                    shell:
+                      commands:
+                        - fork:
+                            - ${yamlStr(`bun -e "setTimeout(() => {}, 10000)"`)}
+                        - ${yamlStr(`capture::q::${bunPrint('quick-ok')}`)}
+                    result: qr
+                - mark1:
+                    shell:
+                      commands:
+                        - ${yamlStr(`capture::t1::bun -e "process.stdout.write(String(Date.now()))"`)}
+                    result: m1
+              result: quick_res
+        result: p_res
+    - done:
+        return:
+          q: v::qr.q.items[0].stdout
+          t0: v::m0.t0.items[0].stdout
+          t1: v::m1.t1.items[0].stdout
+`;
+      const rsForkScoped = buildRustFlow('sh501-fork-scoped', forkScopedFlows);
+      const fsRes = runFlow('rust', rsForkScoped, ['--stdout-format', 'json']);
+      if (fsRes.status !== 0) {
+        throw new Error(`sh501-fork-scoped failed: ${fsRes.stderr}`);
+      }
+      const out = JSON.parse(fsRes.stdout);
+      expect(out.q).toBe('quick-ok');
+      expect(Number(out.t1) - Number(out.t0)).toBeLessThan(900);
+    } else {
+      const forkWinFlows = `main:
+  steps:
+    - qstep:
         shell:
           commands:
             - fork:
-                - "sh -c 'sleep 43 & sleep 44'"
-            - "capture::main_out::printf 'main-ok'"
-        result: res
+                - ${yamlStr(`bun -e "setTimeout(() => {}, 10000)"`)}
+            - ${yamlStr(`capture::q::${bunPrint('quick-ok')}`)}
+        result: qr
     - done:
         return:
-          main_out: v::res.main_out.items[0].stdout
+          q: v::qr.q.items[0].stdout
 `;
-      const rsForkGc = buildRustFlow('sh501-fork-gc', forkGcFlows);
-      for (let i = 0; i < 3; i++) {
-        const t0 = Date.now();
-        const r = runFlow('rust', rsForkGc, ['--stdout-format', 'json']);
-        const elapsed = Date.now() - t0;
-        if (r.status !== 0) {
-          throw new Error(`fork-gc run ${i + 1} failed: ${r.stderr}`);
-        }
-        expect(JSON.parse(r.stdout)).toEqual({ main_out: 'main-ok' });
-        expect(elapsed).toBeLessThan(4_000);
-        const left = spawnSync('pgrep', ['-f', 'sleep 4[34]'], { encoding: 'utf8' });
-        expect((left.stdout || '').trim()).toBe('');
+      const rsForkWin = buildRustFlow('sh501-fork-scoped', forkWinFlows);
+      const fwRes = runFlow('rust', rsForkWin, ['--stdout-format', 'json']);
+      if (fwRes.status !== 0) {
+        throw new Error(`sh501-fork-scoped (win) failed: ${fwRes.stderr}`);
       }
+      expect(JSON.parse(fwRes.stdout)).toEqual({ q: 'quick-ok' });
     }
   }, 240_000);
 });

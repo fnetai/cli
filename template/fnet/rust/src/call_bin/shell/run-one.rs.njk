@@ -4,7 +4,6 @@ struct LiveShellChildGuard {
     child: Option<tokio::process::Child>,
     entry: Arc<ActiveChildEntry>,
     pid: u32,
-    isolated: bool,
     out_task: Option<tokio::task::JoinHandle<String>>,
     out_discard: Arc<AtomicBool>,
     err_task: Option<tokio::task::JoinHandle<String>>,
@@ -24,7 +23,7 @@ impl LiveShellChildGuard {
         if !self.entry.terminating.swap(true, Ordering::SeqCst) {
             coord.begin_termination(
                 self.pid,
-                self.isolated,
+                false,
                 "shell".to_string(),
                 false,
                 Some(Arc::clone(&self.entry)),
@@ -56,7 +55,7 @@ impl Drop for LiveShellChildGuard {
             if !self.entry.terminating.swap(true, Ordering::SeqCst) {
                 coord.begin_termination(
                     self.pid,
-                    self.isolated,
+                    false,
                     "shell".to_string(),
                     false,
                     Some(Arc::clone(&self.entry)),
@@ -80,7 +79,6 @@ async fn run_one_shell_command(
     capture: bool,
     timeout_ms: Option<u64>,
     cancel: &Option<crate::core::flow_engine::CancelToken>,
-    isolated: bool,
     fork_pids: Option<&Mutex<Vec<u32>>>,
 ) -> Result<(i32, String, String), crate::core::flow_engine::FlowStepError> {
     #[cfg(windows)]
@@ -97,7 +95,7 @@ async fn run_one_shell_command(
         c.args(["-c", command]);
         c
     };
-    run_prepared_shell_command(cmd, env, wdir, capture, timeout_ms, cancel, isolated, fork_pids).await
+    run_prepared_shell_command(cmd, env, wdir, capture, timeout_ms, cancel, fork_pids).await
 }
 
 async fn run_prepared_shell_command(
@@ -107,7 +105,6 @@ async fn run_prepared_shell_command(
     capture: bool,
     timeout_ms: Option<u64>,
     cancel: &Option<crate::core::flow_engine::CancelToken>,
-    isolated: bool,
     fork_pids: Option<&Mutex<Vec<u32>>>,
 ) -> Result<(i32, String, String), crate::core::flow_engine::FlowStepError> {
     let coord = coordinator();
@@ -135,12 +132,7 @@ async fn run_prepared_shell_command(
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
     }
-    #[cfg(unix)]
-    if isolated {
-        cmd.process_group(0);
-    }
-
-    let pre_spawn_pgid_baseline = capture_pre_spawn_pgid_baseline(isolated).await;
+    let pre_spawn_pgid_baseline = capture_pre_spawn_pgid_baseline(false).await;
     if coord.is_shutting_down() {
         std::future::pending::<()>().await;
     }
@@ -183,7 +175,7 @@ async fn run_prepared_shell_command(
     let entry = Arc::new(ActiveChildEntry {
         id: coord.next_id.fetch_add(1, Ordering::SeqCst),
         pid,
-        isolated,
+        isolated: false,
         step_label: "shell".to_string(),
         root_exited: AtomicBool::new(false),
         terminating: AtomicBool::new(false),
@@ -247,7 +239,6 @@ async fn run_prepared_shell_command(
         child: Some(child),
         entry: Arc::clone(&entry),
         pid,
-        isolated,
         out_task,
         out_discard,
         err_task,

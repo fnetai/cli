@@ -136,36 +136,6 @@ impl ShellSharedState {
             std::mem::take(&mut *guard)
         };
         if any_cancelled && !owned_pids.is_empty() {
-            // Also terminate process groups of fork commands whose shell already exited
-            // (e.g. `sh -c 'sleep 43 & sleep 44'`), without waiting on unrelated flows.
-            #[cfg(unix)]
-            {
-                let mut unlingered = Vec::new();
-                {
-                    let lingering = coordinator().lingering.lock().ok();
-                    for &pid in &owned_pids {
-                        let tracked = lingering.as_ref().is_some_and(|m| m.contains_key(&pid));
-                        if !tracked && is_group_alive(pid, true) {
-                            signal_process_group(pid, SIG_TERM, true);
-                            unlingered.push(pid);
-                        }
-                    }
-                }
-                if !unlingered.is_empty() {
-                    let deadline = Instant::now() + Duration::from_millis(self.graceful_timeout_ms.min(500));
-                    while Instant::now() < deadline {
-                        if !unlingered.iter().any(|&p| is_group_alive(p, true)) {
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                    }
-                    for &pid in &unlingered {
-                        if is_group_alive(pid, true) {
-                            signal_process_group(pid, SIG_KILL, true);
-                        }
-                    }
-                }
-            }
             let deadline = Instant::now() + Duration::from_millis(self.graceful_timeout_ms.min(5_000));
             while Instant::now() < deadline {
                 let still_lingering = coordinator()

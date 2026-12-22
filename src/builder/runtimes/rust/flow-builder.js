@@ -516,6 +516,7 @@ class RustFlowBuilder {
         pathCrates: this.#pathCrates,
         secretsEnabled: Boolean(this.#atom.doc.features.rust.secretsEnabled),
         flowNeedsSignals: Boolean(this.#flowReqs?.needsSignals),
+        warn: false,
       });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');
       fs.writeFileSync(path.join(flowsDir, 'mod.rs'), modRs, 'utf8');
