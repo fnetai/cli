@@ -1,0 +1,223 @@
+{# What the machine says about its processes: /proc on Linux, the kernel (libproc, sysctl) on macOS. #}
+
+// ============================================================================
+// How the programs of a flow end: the rules of @fnet/end-tree, which a Bun flow carries
+// ============================================================================
+
+const SIG_INT: i32 = 2;
+#[cfg(unix)]
+const SIG_HUP: i32 = 1;
+#[cfg(unix)]
+const SIG_QUIT: i32 = 3;
+#[cfg(unix)]
+const SIG_KILL: i32 = 9;
+const SIG_TERM: i32 = 15;
+
+#[cfg(unix)]
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+    fn signal(sig: i32, handler: usize) -> usize;
+    fn raise(sig: i32) -> i32;
+    fn atexit(handler: extern "C" fn()) -> i32;
+}
+
+/// Sends a signal, and says whether the process (or with a negative number, the group) is there.
+#[cfg(unix)]
+fn send_signal(pid: i32, sig: i32) -> bool {
+    const EPERM: i32 = 1;
+    unsafe { kill(pid, sig) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(EPERM) }
+}
+
+/// - `started`: tells a process from a later one that was given the same number
+/// - `origin`: the `started` of the process that started it, which stays when that one ends (macOS).
+///   A shell that ends before its child has become the program it runs takes it along: then it is 1.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+struct Process {
+    parent: u32,
+    group: u32,
+    started: u64,
+    origin: Option<u64>,
+}
+
+/// The processes by their number. Those that have ended and only wait to be asked for (zombies) are not in it.
+#[cfg(unix)]
+type Table = HashMap<u32, Process>;
+
+/// None when the machine does not say.
+#[cfg(unix)]
+fn read_table() -> Option<Table> {
+    let table: Table = kernel::pids()
+        .into_iter()
+        .filter_map(|pid| kernel::process(pid).map(|one| (pid, one)))
+        .collect();
+    table.contains_key(&std::process::id()).then_some(table)
+}
+
+#[cfg(target_os = "linux")]
+mod kernel {
+    use super::Process;
+
+    pub fn pids() -> Vec<u32> {
+        let Ok(names) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        names
+            .flatten()
+            .filter_map(|one| one.file_name().to_str()?.parse().ok())
+            .collect()
+    }
+
+    pub fn process(pid: u32) -> Option<Process> {
+        let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+        let stat = String::from_utf8_lossy(&stat);
+        // The name of the program stands in brackets and may hold spaces and brackets itself.
+        let rest: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
+        if rest.len() < 20 || matches!(rest[0], "Z" | "X") {
+            return None;
+        }
+        Some(Process {
+            parent: rest[1].parse().ok()?,
+            group: rest[2].parse().ok()?,
+            started: rest[19].parse().ok()?,
+            origin: None,
+        })
+    }
+
+    /// Which of these were started with `mark` in their environment?
+    pub fn carriers(pids: &[u32], mark: &str) -> Vec<u32> {
+        let carries = |pid: &u32| {
+            std::fs::read(format!("/proc/{pid}/environ"))
+                .is_ok_and(|env| env.windows(mark.len()).any(|at| at == mark.as_bytes()))
+        };
+        pids.iter().copied().filter(carries).collect()
+    }
+
+    pub fn hides(_: u32) -> bool {
+        false
+    }
+
+    /// Does it ignore this signal?
+    pub fn ignores(pid: u32, sig: i32) -> Option<bool> {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let ignored = status.lines().find_map(|line| line.strip_prefix("SigIgn:"))?;
+        Some(u64::from_str_radix(ignored.trim(), 16).ok()? & (1 << (sig - 1)) != 0)
+    }
+}
+
+/// macOS hides the environment of its own programs (/bin/sh, /bin/sleep), but it gives each process a number
+/// that is never used again, and keeps that of the process which started it.
+#[cfg(target_os = "macos")]
+mod kernel {
+    use super::Process;
+    use std::ffi::c_void;
+
+    extern "C" {
+        fn proc_listallpids(buffer: *mut c_void, size: i32) -> i32;
+        fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut c_void, size: i32) -> i32;
+        fn sysctl(
+            name: *mut i32,
+            length: u32,
+            old: *mut c_void,
+            old_length: *mut usize,
+            new: *mut c_void,
+            new_length: usize,
+        ) -> i32;
+    }
+
+    const CTL_KERN: i32 = 1;
+    const KERN_PROC: i32 = 14;
+    const KERN_PROC_PID: i32 = 1;
+    const KERN_PROCARGS2: i32 = 49;
+    const PROC_PIDT_SHORTBSDINFO: i32 = 13;
+    const PROC_PIDUNIQIDENTIFIERINFO: i32 = 17;
+    const SZOMB: u32 = 5;
+
+    pub fn pids() -> Vec<u32> {
+        let some = unsafe { proc_listallpids(std::ptr::null_mut(), 0) }.max(0) as usize;
+        let mut pids = vec![0u32; some + 256];
+        let size = std::mem::size_of_val(&pids[..]) as i32;
+        let found = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), size) }.max(0) as usize;
+        pids.truncate(found);
+        pids.retain(|&pid| pid > 0);
+        pids
+    }
+
+    pub fn process(pid: u32) -> Option<Process> {
+        // struct proc_bsdshortinfo: pid, ppid, pgid, status, ... It says nothing of a zombie.
+        let mut short = [0u32; 16];
+        // struct proc_uniqidentifierinfo: uuid, p_uniqueid, p_puniqueid, ...
+        let mut unique = [0u64; 7];
+        let got = unsafe {
+            proc_pidinfo(pid as i32, PROC_PIDT_SHORTBSDINFO, 0, short.as_mut_ptr().cast(), 64) == 64
+                && proc_pidinfo(pid as i32, PROC_PIDUNIQIDENTIFIERINFO, 0, unique.as_mut_ptr().cast(), 56) == 56
+        };
+        (got && short[3] != SZOMB).then_some(Process {
+            parent: short[1],
+            group: short[2],
+            started: unique[2],
+            origin: Some(unique[3]),
+        })
+    }
+
+    fn ask(name: &mut [i32], into: &mut [u8]) -> usize {
+        let mut length = into.len();
+        let said = unsafe {
+            sysctl(
+                name.as_mut_ptr(),
+                name.len() as u32,
+                into.as_mut_ptr().cast(),
+                &mut length,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if said == 0 { length } else { 0 }
+    }
+
+    /// Which of these were started with `mark` in their environment?
+    pub fn carriers(pids: &[u32], mark: &str) -> Vec<u32> {
+        if pids.is_empty() || mark.is_empty() {
+            return Vec::new();
+        }
+        let mut bytes = vec![0u8; 1 << 20]; // ARG_MAX
+        let mut carries = |pid: &u32| {
+            let length = ask(&mut [CTL_KERN, KERN_PROCARGS2, *pid as i32], &mut bytes);
+            bytes[..length].windows(mark.len()).any(|at| at == mark.as_bytes())
+        };
+        pids.iter().copied().filter(|pid| carries(pid)).collect()
+    }
+
+    /// Is it one of the programs that hide their environment? Unsure is no.
+    pub fn hides(pid: u32) -> bool {
+        let mut bytes = vec![0u8; 1 << 20];
+        let length = ask(&mut [CTL_KERN, KERN_PROCARGS2, pid as i32], &mut bytes);
+        length > 0 && !bytes[..length].windows(5).any(|at| at == b"PATH=")
+    }
+
+    /// Does it ignore this signal? By `kp_proc.p_sigignore` of struct kinfo_proc.
+    pub fn ignores(pid: u32, sig: i32) -> Option<bool> {
+        let mut about = [0u8; 648];
+        let length = ask(&mut [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid as i32], &mut about);
+        (length == 648).then(|| u32::from_ne_bytes([about[232], about[233], about[234], about[235]]) & (1 << (sig - 1)) != 0)
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+mod kernel {
+    pub fn pids() -> Vec<u32> {
+        Vec::new()
+    }
+    pub fn process(_: u32) -> Option<super::Process> {
+        None
+    }
+    pub fn carriers(_: &[u32], _: &str) -> Vec<u32> {
+        Vec::new()
+    }
+    pub fn hides(_: u32) -> bool {
+        false
+    }
+    pub fn ignores(_: u32, _: i32) -> Option<bool> {
+        None
+    }
+}

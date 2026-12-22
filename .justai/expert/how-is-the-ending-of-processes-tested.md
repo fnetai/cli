@@ -95,6 +95,9 @@ First come cases that must fail on purpose, to show that the corpus sees a leak 
 - Look at what it prints before you believe it. A case whose project was never built, or whose step
   failed before the signal, also ends with "exit code 1", and says nothing about signals.
 - A second Ctrl+C counts as the second one only half a second after the first.
+- A program that detached itself (`setsid`) is meant to live on: the case `shell-grandchild-setsid` fails when it does not.
+- A leak that shows once in hundreds of runs is not for the corpus. `test/flow-ends-its-programs.test.js` repeats such
+  moments for both runtimes, as often as you say: `FNET_TEST_ROUNDS=600 bun test test/flow-ends-its-programs.test.js`.
 - Give it to both runtimes. When only one kind of step is wrong, a twin with the other kind shows it.
 
 ## Related

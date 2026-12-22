@@ -1,0 +1,185 @@
+{# The program of one step, from its start until the step goes on. #}
+
+struct StepProgram {
+    key: u64,
+    root: Root,
+    mark: String,
+    label: String,
+    grace: Duration,
+    said_blind: AtomicBool,
+    done: AtomicBool,
+    /// What was seen below it while it ran.
+    #[cfg(target_os = "macos")]
+    seen: Mutex<Tree>,
+}
+
+/// The programs that were started for something that waits for all of them to be gone.
+type StepPrograms = Arc<Mutex<Vec<Arc<StepProgram>>>>;
+
+/// Held by a step while its program counts as running. A step that is dropped in the middle (a `timeout:` around
+/// it, a branch of `parallel:` that is given up) has its program ended all the same.
+struct Followed(Arc<StepProgram>);
+
+/// Starts a program, one at a time. A pipe is not closed for others in the moment in which it is made (macOS), so
+/// two that start at once can inherit each other's: `spawn` then does not return, and an output does not end,
+/// before the other program has ended.
+fn spawn_alone(cmd: &mut Command) -> std::io::Result<tokio::process::Child> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    cmd.spawn()
+}
+
+/// Follows the program of a step, so that it ends with the flow. It was started with `marks(mark)` as FNET_RUNS.
+/// `group`: it leads a process group of its own.
+fn follow(starting: Starting, child: &tokio::process::Child, mark: String, label: &str, group: bool, grace: Duration) -> Followed {
+    let pid = child.id().unwrap_or(0);
+    #[cfg(unix)]
+    let started = kernel::process(pid).map(|one| one.started);
+    #[cfg(not(unix))]
+    let started = None;
+    let program = program();
+    let root = Root { pid, started, group, ended: Arc::default(), by_signal: Arc::default() };
+    #[cfg(target_os = "macos")]
+    let seen = {
+        let groups = program.state().groups.clone();
+        Mutex::new(Tree::new(vec![root.clone()], String::new(), groups, HashSet::new()))
+    };
+    let one = Arc::new(StepProgram {
+        key: program.next.fetch_add(1, Ordering::SeqCst),
+        root,
+        mark,
+        label: label.to_string(),
+        grace,
+        said_blind: AtomicBool::new(false),
+        done: AtomicBool::new(false),
+        #[cfg(target_os = "macos")]
+        seen,
+    });
+    {
+        let mut state = program.state();
+        state.running.insert(one.key, Arc::clone(&one));
+        state.last_grace = Some(grace);
+        if group {
+            state.groups.insert(pid);
+        }
+        state.remember(started);
+    }
+    drop(starting);
+    program.started.notify_one();
+    Followed(one)
+}
+
+impl StepProgram {
+    fn say_blind(&self) {
+        if self.said_blind.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let rest = if self.root.group { " with its group" } else { " (use isolate: true for process-group cleanup)" };
+        eprintln!(
+            "[{}] warning: unable to walk descendant processes; only the direct child will be signaled{rest}",
+            self.label
+        );
+    }
+
+    /// Ends it, everything below it, and what it left behind. Resolves when nothing of it is left.
+    async fn end(&self) {
+        #[cfg(unix)]
+        {
+            let groups = program().state().groups.clone();
+            let tree = Tree::new(vec![self.root.clone()], self.mark.clone(), groups, self.seen_starts());
+            end_tree(tree, self.grace, None, false, || self.say_blind()).await;
+        }
+        #[cfg(windows)]
+        end_on_windows(&self.root).await;
+    }
+
+    /// `started` of all that was ever seen below it.
+    #[cfg(unix)]
+    fn seen_starts(&self) -> HashSet<u64> {
+        #[cfg(target_os = "macos")]
+        return self.seen.lock().unwrap_or_else(|e| e.into_inner()).starts.clone();
+        #[cfg(not(target_os = "macos"))]
+        HashSet::new()
+    }
+
+    fn is_done(&self) -> bool {
+        self.done.load(Ordering::SeqCst)
+    }
+
+    fn release(&self) {
+        if self.done.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mut state = program().state();
+        state.running.remove(&self.key);
+        #[cfg(target_os = "macos")]
+        state.remember(self.seen.lock().unwrap_or_else(|e| e.into_inner()).members.values().copied());
+    }
+}
+
+impl Followed {
+    /// Its program has ended by itself.
+    fn exited(&self, status: &std::process::ExitStatus) {
+        let root = &self.0.root;
+        #[cfg(unix)]
+        let sig = std::os::unix::process::ExitStatusExt::signal(status);
+        #[cfg(not(unix))]
+        let sig: Option<i32> = None;
+        let by_signal = matches!(sig, Some(1 | 2 | 3 | 15)) || matches!(status.code(), Some(129 | 130 | 131 | 143));
+        root.by_signal.store(by_signal, Ordering::SeqCst);
+        root.ended.store(true, Ordering::SeqCst);
+        if by_signal {
+            program().state().struck = Some(Instant::now());
+        }
+    }
+
+    /// The step wants it to end: its time is over, or it was cancelled. Resolves when nothing of it is left.
+    async fn end(&self, child: &mut tokio::process::Child) {
+        self.0.end().await;
+        if let Ok(status) = child.wait().await {
+            self.exited(&status);
+        }
+        self.settle().await;
+    }
+
+    /// The step goes on. Never resolves when the program is ending: no `except:` and no further step runs.
+    async fn settle(&self) {
+        // A program that ended by the signal of a Ctrl+C is often heard before the Ctrl+C itself.
+        if self.0.root.by_signal.load(Ordering::SeqCst) && !program().is_leaving() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        program().may_go_on().await;
+        self.0.release();
+    }
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        if self.0.is_done() {
+            return;
+        }
+        let one = Arc::clone(&self.0);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            crate::core::flow_engine::register_detached(runtime.spawn(async move {
+                one.end().await;
+                one.release();
+            }));
+        }
+    }
+}
+
+/// Waits until the programs in the list are gone, whose steps were given up. A step that is dropped by another
+/// thread in this moment may still add one, so look again.
+async fn wait_until_gone(programs: &StepPrograms) {
+    loop {
+        let left = programs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|one| !one.is_done());
+        if !left {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}

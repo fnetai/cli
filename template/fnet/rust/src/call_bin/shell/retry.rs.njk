@@ -124,7 +124,7 @@ where
         match op().await {
             Ok(()) => return Ok(()),
             Err(err) => {
-                if err.is_cancelled() || coordinator().is_shutting_down() {
+                if err.is_cancelled() || program().is_leaving() {
                     return Err(err);
                 }
                 let retryable = err.code_i32().is_some_and(|c| cfg.codes.contains(&c));
@@ -154,8 +154,10 @@ where
     Err(last_err.unwrap_or_else(|| ShellRunErr::shell("Process finished with error.", "", 1)))
 }
 
+/// `started`: the programs of `fut`. When its time is over they end, and that is waited for.
 async fn with_shell_timeout<Fut>(
     timeout: Option<(String, u64)>,
+    started: &StepPrograms,
     fut: Fut,
 ) -> Result<(), ShellRunErr>
 where
@@ -166,10 +168,13 @@ where
     };
     match tokio::time::timeout(Duration::from_millis(ms), fut).await {
         Ok(res) => res,
-        Err(_) => Err(ShellRunErr::shell(
-            format!("Command timed out after {secs_label}s"),
-            "timeout",
-            124,
-        )),
+        Err(_) => {
+            wait_until_gone(started).await;
+            Err(ShellRunErr::shell(
+                format!("Command timed out after {secs_label}s"),
+                "timeout",
+                124,
+            ))
+        }
     }
 }

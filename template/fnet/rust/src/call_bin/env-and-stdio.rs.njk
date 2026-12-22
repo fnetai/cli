@@ -170,6 +170,30 @@ fn js_value_to_string(v: &Value) -> String {
     }
 }
 
+fn exit_signal_name(status: &std::process::ExitStatus) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal().map(|sig| match sig {
+            1 => "SIGHUP".to_string(),
+            2 => "SIGINT".to_string(),
+            3 => "SIGQUIT".to_string(),
+            6 => "SIGABRT".to_string(),
+            9 => "SIGKILL".to_string(),
+            11 => "SIGSEGV".to_string(),
+            13 => "SIGPIPE".to_string(),
+            14 => "SIGALRM".to_string(),
+            15 => "SIGTERM".to_string(),
+            other => format!("SIG{other}"),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+
 /// Format spawn `std::io::Error` to match Bun's error code and wording (F4).
 fn format_spawn_io_error(e: &std::io::Error, target: &str) -> (String, String) {
     match e.kind() {
@@ -220,22 +244,13 @@ async fn wait_cancelled(cancel: &Option<crate::core::flow_engine::CancelToken>) 
     }
 }
 
-/// Keep draining a child's stdout/stderr reader task in the background until EOF or
-/// `KILL_GRACE_MS + 1500` ms so descendants running SIGTERM handlers never die of SIGPIPE
-/// before their cleanup finishes (F2).
-fn drain_pipe_in_background<T: Send + 'static>(
-    discard_flag: Arc<AtomicBool>,
-    mut handle: tokio::task::JoinHandle<T>,
-) {
-    discard_flag.store(true, Ordering::SeqCst);
-    tokio::spawn(async move {
-        let _ = tokio::time::timeout(
-            Duration::from_millis(KILL_GRACE_MS + 1500),
-            &mut handle,
-        )
-        .await;
-        handle.abort();
-    });
+/// Resolves after so many milliseconds, or never.
+async fn after(ms: Option<u64>) -> u64 {
+    let Some(ms) = ms else {
+        return std::future::pending().await;
+    };
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+    ms
 }
 
 fn append_stderr_tail(tail: &mut Vec<u8>, chunk: &[u8]{% if rust.secretsEnabled %}, cap: usize{% endif %}) {

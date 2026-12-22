@@ -95,9 +95,7 @@ pub async fn call_bin(
         None
     };
 
-    if coordinator().is_shutting_down() {
-        std::future::pending::<()>().await;
-    }
+    program().may_go_on().await;
     if opts.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
         return Err(
             crate::core::flow_engine::FlowStepError::new(format!("bin:{name} cancelled"))
@@ -109,9 +107,7 @@ pub async fn call_bin(
     // 2. Resolve binary record + verify capability + integrity.
     let record = resolve_callable_binary(name)?;
 
-    if coordinator().is_shutting_down() {
-        std::future::pending::<()>().await;
-    }
+    program().may_go_on().await;
     if opts.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
         return Err(
             crate::core::flow_engine::FlowStepError::new(format!("bin:{name} cancelled"))
@@ -122,34 +118,17 @@ pub async fn call_bin(
 
     // 3. Spawn and run call/1 protocol.
     let mut cmd = build_call_command(name, &record, &merged_env, cwd_str.as_deref())?;
-    let mut child = cmd.spawn().map_err(|e| {
+    let mark = new_mark();
+    cmd.env("FNET_RUNS", marks(&mark));
+    let starting = program().start().await;
+    let mut child = spawn_alone(&mut cmd).map_err(|e| {
         let (code_str, detail) = format_spawn_io_error(&e, &record.path);
         crate::core::flow_engine::FlowStepError::new(format!("Failed to spawn bin:{name}: {detail}"))
             .with_name("BinaryCallError")
             .with_code(Value::String(code_str))
     })?;
 
-    let pid = child.id().unwrap_or(0);
-    let coord = coordinator();
-    let entry = Arc::new(ActiveChildEntry {
-        id: coord.next_id.fetch_add(1, Ordering::SeqCst),
-        pid,
-        isolated: true,
-        step_label: step_label.clone(),
-        root_exited: AtomicBool::new(false),
-        terminating: AtomicBool::new(false),
-        signal_cancelled: AtomicBool::new(false),
-        warned_walk_unavailable: AtomicBool::new(false),
-        cancel_notify: tokio::sync::Notify::new(),
-        tracked_pids: Mutex::new(HashMap::new()),
-        root_start_id: Mutex::new(None),
-        pre_spawn_pgid_baseline: None,
-        step_spawn_epoch_sec: None,
-        step_spawn_start_tick: None,
-    });
-    if pid > 0 {
-        coord.register_active(&entry);
-    }
+    let followed = follow(starting, &child, mark, &step_label, cfg!(unix), GRACE);
 
     let mut stdin = child.stdin.take();
     let stdout = child.stdout.take();
@@ -165,8 +144,6 @@ pub async fn call_bin(
 
     let overflow_notify = Arc::new(tokio::sync::Notify::new());
     let overflow_notify_tx = overflow_notify.clone();
-    let stdout_discard = Arc::new(AtomicBool::new(false));
-    let stdout_discard_clone = Arc::clone(&stdout_discard);
     let stdout_task = tokio::spawn(async move {
         let mut out = Vec::new();
         let mut overflowed = false;
@@ -176,7 +153,7 @@ pub async fn call_bin(
                 match reader.read(&mut buf).await {
                     Ok(0) => break,
                     Ok(n) => {
-                        if overflowed || stdout_discard_clone.load(Ordering::Relaxed) {
+                        if overflowed {
                             // F2: keep draining pipe until EOF so dying children don't get SIGPIPE.
                             continue;
                         }
@@ -196,8 +173,6 @@ pub async fn call_bin(
 
     let stderr_tail_shared = Arc::new(Mutex::new(Vec::<u8>::new()));
     let stderr_tail_clone = stderr_tail_shared.clone();
-    let stderr_discard = Arc::new(AtomicBool::new(false));
-    let stderr_discard_clone = Arc::clone(&stderr_discard);
     let step_label_clone = step_label.clone();
 {%- if rust.secretsEnabled %}
     let redactor = Arc::new(crate::ChildRedactor::new(merged_env));
@@ -211,10 +186,6 @@ pub async fn call_bin(
                 match reader.read(&mut buf).await {
                     Ok(0) => break,
                     Ok(n) => {
-                        if stderr_discard_clone.load(Ordering::Relaxed) {
-                            // F2: keep draining pipe until EOF so dying children don't get SIGPIPE.
-                            continue;
-                        }
                         if let Ok(mut tail) = stderr_tail_clone.lock() {
                             append_stderr_tail(&mut tail, &buf[..n]{% if rust.secretsEnabled %}, STDERR_TAIL_CAP + stderr_redactor.max_byte_len().saturating_sub(1){% endif %});
                         }
@@ -224,168 +195,39 @@ pub async fn call_bin(
                 }
             }
         }
-        if !stderr_discard_clone.load(Ordering::Relaxed) {
-            forwarder.flush();
-        }
+        forwarder.flush();
     });
 
-    enum WaitOutcome {
-        Exited(std::process::ExitStatus),
-        TimedOut(u64),
-        Cancelled,
-        Overflow,
-        SignalShutdown,
-    }
-
-    let outcome = if let Some(ms) = timeout_ms {
-        let sleep = tokio::time::sleep(Duration::from_millis(ms));
-        tokio::pin!(sleep);
-        tokio::select! {
-            res = child.wait() => {
-                match res {
-                    Ok(st) => WaitOutcome::Exited(st),
-                    Err(e) => {
-                        entry.mark_root_exited();
-                        coord.unregister_active(&entry);
-                        stdin_task.abort();
-                        stdout_task.abort();
-                        stderr_task.abort();
-                        return Err(crate::core::flow_engine::FlowStepError::new(format!("Failed to wait for bin:{name}: {e}"))
-                            .with_name("BinaryCallError")
-                            .with_code(Value::String("SPAWN_ERROR".to_string())));
-                    }
-                }
-            }
-            _ = entry.cancel_notify.notified() => WaitOutcome::SignalShutdown,
-            _ = wait_cancelled(&opts.cancel) => WaitOutcome::Cancelled,
-            _ = overflow_notify.notified() => WaitOutcome::Overflow,
-            _ = &mut sleep => WaitOutcome::TimedOut(ms),
-        }
-    } else {
-        tokio::select! {
-            res = child.wait() => {
-                match res {
-                    Ok(st) => WaitOutcome::Exited(st),
-                    Err(e) => {
-                        entry.mark_root_exited();
-                        coord.unregister_active(&entry);
-                        stdin_task.abort();
-                        stdout_task.abort();
-                        stderr_task.abort();
-                        return Err(crate::core::flow_engine::FlowStepError::new(format!("Failed to wait for bin:{name}: {e}"))
-                            .with_name("BinaryCallError")
-                            .with_code(Value::String("SPAWN_ERROR".to_string())));
-                    }
-                }
-            }
-            _ = entry.cancel_notify.notified() => WaitOutcome::SignalShutdown,
-            _ = wait_cancelled(&opts.cancel) => WaitOutcome::Cancelled,
-            _ = overflow_notify.notified() => WaitOutcome::Overflow,
-        }
-    };
-
-    match outcome {
-        WaitOutcome::SignalShutdown => {
-            stdin_task.abort();
-            drain_pipe_in_background(stdout_discard, stdout_task);
-            drain_pipe_in_background(stderr_discard, stderr_task);
-            spawn_reaper(child, Arc::clone(&entry));
-            std::future::pending::<()>().await;
-            unreachable!()
-        }
-        WaitOutcome::Cancelled => {
-            stdin_task.abort();
-            drain_pipe_in_background(stdout_discard, stdout_task);
-            drain_pipe_in_background(stderr_discard, stderr_task);
-            coord.unregister_active(&entry);
-            if !entry.terminating.swap(true, Ordering::SeqCst) {
-                coord.begin_termination(
-                    pid,
-                    true,
-                    step_label.clone(),
-                    false,
-                    Some(Arc::clone(&entry)),
-                    HashMap::new(),
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                );
-            }
-            spawn_reaper(child, entry);
-            return Err(
-                crate::core::flow_engine::FlowStepError::new(format!("bin:{name} cancelled"))
-                    .with_name("BinaryCallError")
-                    .with_code(Value::String("CANCELLED".to_string())),
-            );
-        }
-        WaitOutcome::TimedOut(ms) => {
-            stdin_task.abort();
-            drain_pipe_in_background(stdout_discard, stdout_task);
-            drain_pipe_in_background(stderr_discard, stderr_task);
-            coord.unregister_active(&entry);
-            if !entry.terminating.swap(true, Ordering::SeqCst) {
-                coord.begin_termination(
-                    pid,
-                    true,
-                    step_label.clone(),
-                    false,
-                    Some(Arc::clone(&entry)),
-                    HashMap::new(),
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                );
-            }
-            spawn_reaper(child, entry);
-            return Err(
-                crate::core::flow_engine::FlowStepError::new(format!(
-                    "bin:{name} timed out after {ms}ms"
-                ))
-                .with_name("BinaryCallError")
-                .with_code(Value::String("TIMEOUT".to_string())),
-            );
-        }
-        WaitOutcome::Overflow => {
-            stdin_task.abort();
-            drain_pipe_in_background(stdout_discard, stdout_task);
-            drain_pipe_in_background(stderr_discard, stderr_task);
-            coord.unregister_active(&entry);
-            if !entry.terminating.swap(true, Ordering::SeqCst) {
-                coord.begin_termination(
-                    pid,
-                    true,
-                    step_label.clone(),
-                    false,
-                    Some(Arc::clone(&entry)),
-                    HashMap::new(),
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                );
-            }
-            spawn_reaper(child, entry);
-            return Err(crate::core::flow_engine::FlowStepError::new(format!(
-                "bin:{name} output larger than {output_cap} bytes"
-            ))
+    let failed = |message: String, code: &str| {
+        crate::core::flow_engine::FlowStepError::new(message)
             .with_name("BinaryCallError")
-            .with_code(Value::String("OUTPUT_TOO_LARGE".to_string())));
-        }
-        WaitOutcome::Exited(status) => {
-            entry.mark_root_exited();
-            coord.unregister_active(&entry);
-            stdin_task.abort();
-            if entry.is_signal_cancelled() || coord.is_shutting_down() {
-                drain_pipe_in_background(stdout_discard, stdout_task);
-                drain_pipe_in_background(stderr_discard, stderr_task);
-                std::future::pending::<()>().await;
-                unreachable!()
+            .with_code(Value::String(code.to_string()))
+    };
+    let too_large = || failed(format!("bin:{name} output larger than {output_cap} bytes"), "OUTPUT_TOO_LARGE");
+    let given_up = tokio::select! {
+        res = child.wait() => match res {
+            Ok(status) => {
+                followed.exited(&status);
+                Ok(status)
             }
+            Err(e) => {
+                followed.0.release();
+                stdin_task.abort();
+                return Err(failed(format!("Failed to wait for bin:{name}: {e}"), "SPAWN_ERROR"));
+            }
+        },
+        _ = wait_cancelled(&opts.cancel) => Err(failed(format!("bin:{name} cancelled"), "CANCELLED")),
+        _ = overflow_notify.notified() => Err(too_large()),
+        ms = after(timeout_ms) => Err(failed(format!("bin:{name} timed out after {ms}ms"), "TIMEOUT")),
+    };
+    stdin_task.abort();
+    match given_up {
+        Err(err) => {
+            // The step goes on when nothing of the program is left. Until then it may clean up and write.
+            followed.end(&mut child).await;
+            Err(err)
+        }
+        Ok(status) => {
             let exit_sig = exit_signal_name(&status);
             let exit_code = status.code();
 
@@ -402,27 +244,8 @@ pub async fn call_bin(
                 };
 
             if overflowed {
-                drain_pipe_in_background(stderr_discard, stderr_task);
-                if !entry.terminating.swap(true, Ordering::SeqCst) {
-                    coord.begin_termination(
-                        pid,
-                        true,
-                        step_label.clone(),
-                        false,
-                        Some(Arc::clone(&entry)),
-                        HashMap::new(),
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                    );
-                }
-                return Err(crate::core::flow_engine::FlowStepError::new(format!(
-                    "bin:{name} output larger than {output_cap} bytes"
-                ))
-                .with_name("BinaryCallError")
-                .with_code(Value::String("OUTPUT_TOO_LARGE".to_string())));
+                followed.end(&mut child).await;
+                return Err(too_large());
             }
 
             // On exit 0, drain stderr for at most 50ms so a grandchild holding stderr open
@@ -439,6 +262,7 @@ pub async fn call_bin(
             {
                 stderr_handle.abort();
             }
+            followed.settle().await;
 
             let tail_text = stderr_tail_shared
                 .lock()

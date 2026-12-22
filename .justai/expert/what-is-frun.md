@@ -16,6 +16,7 @@ queries:
   - "What is frun?"
   - "What does frun do?"
   - "What happens at Ctrl+C in frun?"
+  - "Does a server that a group started in the background end when frun ends?"
   - "What exit code does frun give when it is stopped?"
   - "What is the frun command for?"
   - "How do I see what commands a Flownet project has?"
@@ -66,12 +67,15 @@ can contain.
 
 ## How it ends
 
+`frun` is the root process of all that it starts: when it ends, whatever the reason, that ends too. A
+server that a group put into the background ends with the group; what must live on is a service
+(`what-is-fservice.md`) or detaches itself.
+
 `frun` ends as what it runs ends. At Ctrl+C or SIGTERM everything it started is told to end, has five
 seconds, and is then killed; a second Ctrl+C kills at once. The exit code is 130 or 143. When the
 group runs `fnet cli`, `fnode cli` or a flow, that ends its own programs in the same way, and one
 Ctrl+C is one for all of them (since 1.72.0; up to 1.71.0 the program inside was cut off, and
-`frun` ended with 1). Not yet so when the flow
-is built with Rust: the program inside can still be cut off (fnetai/cli#515). Step by step:
+`frun` ended with 1). Step by step:
 `what-happens-to-the-programs-of-a-run-when-it-ends.md` of `@fnet/shell-flow`.
 
 `fnet cli`, `fnode cli`, `fnode bun` and the other commands that run a program in their place end the

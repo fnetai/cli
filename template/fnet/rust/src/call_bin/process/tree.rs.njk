@@ -1,0 +1,163 @@
+{# The commands of a flow and every process that comes from them; whether one does is never guessed. #}
+
+/// The program that a step started: the root of a tree.
+#[derive(Clone)]
+struct Root {
+    pid: u32,
+    started: Option<u64>,
+    /// It leads a process group of its own.
+    group: bool,
+    ended: Arc<AtomicBool>,
+    /// It was SIGINT or SIGTERM that ended it.
+    by_signal: Arc<AtomicBool>,
+}
+
+impl Root {
+    fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+}
+
+/// Commands, and every process that comes from them:
+///
+/// - its parent belongs to the tree,
+/// - or it was started by one that did (macOS keeps that when the parent has ended),
+/// - or it carries the mark of the command in its environment,
+/// - or it is in a process group that was made for the command.
+///
+/// When the program itself ends (`whole`) it is the root, and what it started itself belongs to it as well. So does,
+/// on macOS, a program of the system that has lost its parent in the group that we lead, started after our first
+/// command, if its origin was lost, or is gone and nobody else can be in the group: we are at a terminal.
+///
+/// The second and third count only in our own group and in groups made for commands: who has left them, as a
+/// service does that a command starts for good, has left on purpose.
+#[cfg(unix)]
+struct Tree {
+    roots: Vec<Root>,
+    mark: String,
+    /// It is the tree of the program itself, which is ending.
+    whole: bool,
+    groups: HashSet<u32>,
+    /// Every group that this program ever made for a command.
+    all_groups: HashSet<u32>,
+    /// `started` of all who belong to it, and of those who have just ended: who lost them is known by that.
+    starts: HashSet<u64>,
+    /// Those of `starts` that stay: of the commands.
+    kept: HashSet<u64>,
+    gone: HashSet<u64>,
+    /// pid -> started, so that a number used again is another process.
+    members: HashMap<u32, u64>,
+    /// Who was the parent when it was first seen: the system forgets that when the parent ends.
+    above: HashMap<u32, u32>,
+}
+
+#[cfg(unix)]
+impl Tree {
+    /// `starts`: `started` of commands of which nothing else is known any more.
+    fn new(roots: Vec<Root>, mark: String, all_groups: HashSet<u32>, mut starts: HashSet<u64>) -> Self {
+        starts.extend(roots.iter().filter_map(|root| root.started));
+        let groups = roots.iter().filter(|root| root.group).map(|root| root.pid).collect();
+        Self { roots, mark, whole: false, groups, all_groups, kept: starts.clone(), starts, gone: HashSet::new(), members: HashMap::new(), above: HashMap::new() }
+    }
+
+    fn take(&mut self, pid: u32, one: Process) {
+        self.members.insert(pid, one.started);
+        self.starts.insert(one.started);
+        self.above.entry(pid).or_insert(one.parent);
+    }
+
+    /// Drops who has ended, and takes in who belongs to it now.
+    fn update(&mut self, table: &Table) {
+        self.members.retain(|pid, started| table.get(pid).is_some_and(|now| now.started == *started));
+        let me = std::process::id();
+        for root in self.roots.clone() {
+            let Some(now) = table.get(&root.pid) else { continue };
+            let same = root.started.map_or(!root.has_ended(), |started| started == now.started);
+            if same {
+                self.take(root.pid, *now);
+            } else {
+                // One that has ended may have given its number away, and with it that of its group.
+                self.groups.remove(&root.pid);
+            }
+        }
+        let ours = table.get(&me).map(|now| now.group);
+        let mut others: Vec<(u32, Process, bool)> = table
+            .iter()
+            .filter(|(pid, _)| **pid > 1 && **pid != me && !self.members.contains_key(pid))
+            .map(|(pid, one)| {
+                let near = Some(one.group) == ours || self.all_groups.contains(&one.group) || self.groups.contains(&one.group);
+                (*pid, *one, near)
+            })
+            .collect();
+        let near: Vec<u32> = others.iter().filter(|(_, _, near)| *near).map(|(pid, _, _)| *pid).collect();
+        for pid in kernel::carriers(&near, &self.mark) {
+            self.take(pid, table[&pid]);
+        }
+        if self.whole {
+            let started = table.get(&me).map(|now| now.started);
+            let first = self.kept.iter().min().copied();
+            let living: HashSet<u64> = table.values().map(|one| one.started).collect();
+            // The first of a shell pipeline leads the group of its neighbours, and does not write to the terminal.
+            let alone = std::io::IsTerminal::is_terminal(&std::io::stdout());
+            for (pid, one, _) in others.iter().filter(|(_, _, near)| *near) {
+                let started_by_us = one.parent == me || (one.origin.is_some() && one.origin == started);
+                let lost = one.origin.is_some_and(|origin| origin == 1 || (alone && !living.contains(&origin)))
+                    && one.parent == 1
+                    && ours == Some(me)
+                    && first.is_some_and(|first| one.started > first)
+                    && kernel::hides(*pid);
+                if started_by_us || lost {
+                    self.take(*pid, *one);
+                }
+            }
+        }
+        loop {
+            let before = others.len();
+            others.retain(|(pid, one, near)| {
+                if self.members.contains_key(pid) {
+                    return false;
+                }
+                let comes_from_us = self.members.contains_key(&one.parent)
+                    || self.groups.contains(&one.group)
+                    || (*near && one.origin.is_some_and(|origin| self.starts.contains(&origin)));
+                if comes_from_us {
+                    self.take(*pid, *one);
+                }
+                !comes_from_us
+            });
+            if others.len() == before {
+                break;
+            }
+        }
+        // Who was gone at the last look as well has nobody left that we do not know: a dev server that starts
+        // something every second would else be remembered for ever.
+        let living: HashSet<u64> = self.members.values().copied().collect();
+        let gone: HashSet<u64> = self.starts.iter().filter(|one| !living.contains(one) && !self.kept.contains(one)).copied().collect();
+        self.starts.retain(|one| !(gone.contains(one) && self.gone.contains(one)));
+        let lines: HashSet<u32> = self.members.keys().flat_map(|pid| self.line(*pid)).collect();
+        self.above.retain(|pid, _| lines.contains(pid));
+        self.gone = gone;
+    }
+
+    /// The process and who is above it. Numbers are used again, so the line could close to a ring.
+    fn line(&self, pid: u32) -> impl Iterator<Item = u32> + '_ {
+        std::iter::successors(Some(pid), |one| self.above.get(one).copied()).take(self.above.len() + 1)
+    }
+
+    /// Is it one of `pids`, or was it started below one of them?
+    fn is_below(&self, pid: u32, pids: &HashSet<u32>) -> bool {
+        self.line(pid).any(|one| pids.contains(&one))
+    }
+
+    fn is_root(&self, pid: u32) -> bool {
+        self.roots.iter().any(|root| root.pid == pid)
+    }
+
+    fn has(&self, pid: u32) -> bool {
+        self.members.contains_key(&pid)
+    }
+
+    fn pids(&self) -> Vec<u32> {
+        self.members.keys().copied().collect()
+    }
+}

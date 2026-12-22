@@ -1,0 +1,48 @@
+{# The folder in which programs that are ending meet. #}
+
+/// While they end, the programs of a tree each write their number into a folder that is named by the mark of the
+/// topmost. Those above leave what is below that number to it.
+struct Speaking {
+    file: PathBuf,
+    ours: bool,
+}
+
+impl Speaking {
+    fn folder() -> (PathBuf, bool) {
+        let marks = marks("");
+        let topmost = marks.split(':').next().unwrap_or_default();
+        let temporary = ["TMPDIR", "TMP", "TEMP"].iter().find_map(|name| std::env::var(name).ok().filter(|at| !at.is_empty()));
+        let folder = PathBuf::from(temporary.unwrap_or_else(|| "/tmp".to_string())).join(format!("fnet-ending-{topmost}"));
+        (folder, topmost == program().id)
+    }
+
+    fn begin() -> Self {
+        let (folder, ours) = Self::folder();
+        let file = folder.join(std::process::id().to_string());
+        // Without it nobody knows, and those above tell everybody
+        let _ = std::fs::create_dir_all(&folder);
+        let _ = std::fs::write(&file, "");
+        Self { file, ours }
+    }
+
+    fn others() -> HashSet<u32> {
+        let Ok(names) = std::fs::read_dir(Self::folder().0) else {
+            return HashSet::new();
+        };
+        let me = std::process::id();
+        names.flatten().filter_map(|one| one.file_name().to_str()?.parse().ok()).filter(|pid| *pid != me).collect()
+    }
+}
+
+impl Drop for Speaking {
+    fn drop(&mut self) {
+        let Some(folder) = self.file.parent() else { return };
+        if self.ours {
+            // One below us may have been killed before it could take its own number back.
+            let _ = std::fs::remove_dir_all(folder);
+        } else {
+            let _ = std::fs::remove_file(&self.file);
+            let _ = std::fs::remove_dir(folder); // the last one, when nobody above us is ending
+        }
+    }
+}

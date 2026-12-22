@@ -1084,7 +1084,7 @@ if (mode === 'sigkill_self') {
     }
   }, 120_000);
 
-  test.skipIf(IS_WIN)('#338/#339/#342 Rust process-control unit + PTY /dev/tty + descendant cleanup + parent SIGTERM (143, no except:) + D×δ killpg + same-second survivors + 30x closed-stdio SIGINT', async () => {
+  test.skipIf(IS_WIN)('#338/#339/#342 Rust process-control unit + PTY /dev/tty + descendant cleanup + parent SIGTERM (143, no except:) + D×δ killpg + jobs of earlier steps and of others + 30x closed-stdio SIGINT', async () => {
     const markerDir = makeTempDir('fnet-rs-procctrl-');
     const timeoutGcPidFile = path.join(markerDir, 'timeout-gc.pid');
     const isolateGcPidFile = path.join(markerDir, 'isolate-gc.pid');
@@ -1092,7 +1092,7 @@ if (mode === 'sigkill_self') {
     const exceptRanMarker = path.join(markerDir, 'except-ran.flag');
 
     // 1. Build a Rust flow covering every process-control mode + attach Rust unit tests for
-    //    parse_proc_stat, parse_ps_output, and reconcile_tracked_tree (#338/#339).
+    //    whose a process is (the tree of template/fnet/rust/src/call_bin/process/tree.rs.njk, #515).
     const { dir: pcDir, binPath: pcBin } = buildRustFlow(
       'rs-procctrl',
       `main:
@@ -1166,8 +1166,8 @@ if (mode === 'sigkill_self') {
             - v::stdio
           result: out
           return: v::out
-    - m_earlier_survives:
-        if::e::v::mode == "earlier-step-survives":
+    - m_earlier_job:
+        if::e::v::mode == "earlier-step-job":
           steps:
             - first_bg:
                 pipeline: sh
@@ -1229,108 +1229,75 @@ if (mode === 'sigkill_self') {
 `
     );
 
-    // 1a. Pure Rust unit test of parse_proc_stat, parse_ps_output, and reconcile_tracked_tree (PID reuse,
-    //     reparented grandchild + post-snapshot fork, and parent-signal pgid init-orphan baseline exclusion).
-    const testDir = path.join(pcDir, '.workspace', 'tests');
-    fs.mkdirSync(testDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(testDir, 'proc_tree_unit.rs'),
-      `use std::collections::HashMap;
-use rs_procctrl::core::call_bin::{parse_proc_stat, parse_ps_lstart_sec, parse_ps_output, reconcile_tracked_tree, ReconcileOpts};
+    // 1a. Unit test of the tree: a number used again is another process; who was started by one that has ended
+    //     belongs to it, but not who has left our groups. The same as in fnetai/end-tree.
+    fs.appendFileSync(
+      path.join(pcDir, '.workspace', 'src', 'call_bin.rs'),
+      `
+#[cfg(all(test, unix))]
+mod tree_tests {
+    use super::*;
 
-#[test]
-fn pid_identity_reuse_reparent_and_baseline() {
-    let stat_line = "4242 (my (weird) proc) S 1000 555 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765432 1024 10 18446744073709551615 0 0";
-    let p = parse_proc_stat(stat_line).expect("parse_proc_stat");
-    assert_eq!(p.pid, 4242);
-    assert_eq!(p.ppid, 1000);
-    assert_eq!(p.pgid, 555);
-    assert!(!p.zombie);
-    assert_eq!(p.start_id, "proc:98765432");
-    assert_eq!(p.start_tick, Some(98765432));
+    fn table(rows: &[(u32, u32, u32, u64, Option<u64>)]) -> Table {
+        let me = Process { parent: 1, group: 50, started: 7, origin: None };
+        let mut table: Table = rows
+            .iter()
+            .map(|&(pid, parent, group, started, origin)| (pid, Process { parent, group, started, origin }))
+            .collect();
+        table.insert(std::process::id(), me);
+        table
+    }
 
-    let z = parse_proc_stat("4243 (defunct) Z 1000 555 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765499 0 0").unwrap();
-    assert!(z.zombie);
+    fn command() -> Tree {
+        let root = Root { pid: 900_001, started: Some(10), group: false, ended: Arc::default(), by_signal: Arc::default() };
+        Tree::new(vec![root], "no-such-mark".to_string(), HashSet::new(), HashSet::new())
+    }
 
-    let snap1 = parse_ps_output(
-        "  1000     1  555 S    Thu Dec 17 23:00:01 2026\\n\
-           2000  1000  555 S    Thu Dec 17 23:00:02 2026\\n\
-           3000  2000  555 S    Thu Dec 17 23:00:03 2026\\n"
-    ).unwrap();
-    let mut tracked = HashMap::new();
-    let r1 = reconcile_tracked_tree(&mut tracked, &snap1, ReconcileOpts {
-        root_pid: 1000, root_exited: false, root_start_id: None,
-        adopt_init_orphans_in_pgid: false, pre_spawn_pgid_baseline: None,
-        step_spawn_epoch_sec: None, step_spawn_start_tick: None,
-        self_pid: 99999, self_pgid_override: None,
-    });
-    assert_eq!(r1.verified_pids, vec![3000, 2000, 1000]);
+    fn pids(tree: &Tree) -> Vec<u32> {
+        let mut pids = tree.pids();
+        pids.sort_unstable();
+        pids
+    }
 
-    // PID 1000 & 2000 reused (newer lstart, unrelated child 2999), 3000 reparented to init & forked 4000
-    let snap2 = parse_ps_output(
-        "  1000     1  999 S    Thu Dec 17 23:00:05 2026\\n\
-           2000     1  999 S    Thu Dec 17 23:00:05 2026\\n\
-           2999  2000  999 S    Thu Dec 17 23:00:05 2026\\n\
-           3000     1  555 S    Thu Dec 17 23:00:03 2026\\n\
-           4000  3000  555 S    Thu Dec 17 23:00:04 2026\\n"
-    ).unwrap();
-    let r2 = reconcile_tracked_tree(&mut tracked, &snap2, ReconcileOpts {
-        root_pid: 1000, root_exited: true, root_start_id: r1.root_start_id,
-        adopt_init_orphans_in_pgid: false, pre_spawn_pgid_baseline: None,
-        step_spawn_epoch_sec: None, step_spawn_start_tick: None,
-        self_pid: 99999, self_pgid_override: None,
-    });
-    assert_eq!(r2.verified_pids, vec![4000, 3000]);
-    assert_eq!(r2.newly_added, vec![4000]);
-    assert!(!tracked.contains_key(&1000));
-    assert!(!tracked.contains_key(&2000));
-    assert!(!tracked.contains_key(&2999));
+    #[test]
+    fn a_number_used_again_is_another_process() {
+        let mut tree = command();
+        tree.update(&table(&[(900_001, 1, 50, 10, Some(7)), (900_002, 900_001, 50, 11, Some(10))]));
+        assert_eq!(pids(&tree), vec![900_001, 900_002]);
+        tree.update(&table(&[(900_001, 1, 50, 20, Some(1)), (900_002, 900_001, 50, 21, Some(20))]));
+        assert!(pids(&tree).is_empty());
+        let mut late = command();
+        late.update(&table(&[(900_001, 1, 50, 20, Some(1))]));
+        assert!(pids(&late).is_empty());
+    }
 
-    // Parent-signal pgid init-orphan adoption with pre-spawn baseline excluding same-second PID 507
-    let step_sec = parse_ps_lstart_sec("Thu Dec 17 23:00:10 2026").unwrap();
-    let snap_pgid = parse_ps_output(
-        "   500     1  555 S    Thu Dec 17 23:00:05 2026\\n\
-            501     1  555 S    Thu Dec 17 23:00:08 2026\\n\
-            502     1  777 S    Thu Dec 17 23:00:12 2026\\n\
-            503   888  555 S    Thu Dec 17 23:00:12 2026\\n\
-            504     1  555 S    Thu Dec 17 23:00:10 2026\\n\
-            505   504  555 S    Thu Dec 17 23:00:11 2026\\n\
-            506     1  555 Z    Thu Dec 17 23:00:12 2026\\n\
-            507     1  555 S    Thu Dec 17 23:00:10 2026\\n"
-    ).unwrap();
-    let mut baseline = HashMap::new();
-    baseline.insert(500, "ps:Thu Dec 17 23:00:05 2026".to_string());
-    baseline.insert(501, "ps:Thu Dec 17 23:00:08 2026".to_string());
-    baseline.insert(507, "ps:Thu Dec 17 23:00:10 2026".to_string());
+    #[test]
+    fn who_was_started_by_one_that_has_ended_belongs_to_it_but_not_who_has_left() {
+        let mut tree = command();
+        tree.update(&table(&[
+            (900_003, 1, 50, 12, Some(10)),
+            (900_004, 1, 900_004, 13, Some(10)),
+            (900_005, 900_003, 900_005, 14, Some(12)),
+        ]));
+        assert_eq!(pids(&tree), vec![900_003, 900_005]);
+    }
 
-    let mut t_timeout = HashMap::new();
-    let r_to = reconcile_tracked_tree(&mut t_timeout, &snap_pgid, ReconcileOpts {
-        root_pid: 600, root_exited: true, root_start_id: None,
-        adopt_init_orphans_in_pgid: false, pre_spawn_pgid_baseline: Some(&baseline),
-        step_spawn_epoch_sec: Some(step_sec), step_spawn_start_tick: None,
-        self_pid: 500, self_pgid_override: Some(555),
-    });
-    assert!(r_to.verified_pids.is_empty());
-
-    let mut t_sig = HashMap::new();
-    let r_sig = reconcile_tracked_tree(&mut t_sig, &snap_pgid, ReconcileOpts {
-        root_pid: 600, root_exited: true, root_start_id: None,
-        adopt_init_orphans_in_pgid: true, pre_spawn_pgid_baseline: Some(&baseline),
-        step_spawn_epoch_sec: Some(step_sec), step_spawn_start_tick: None,
-        self_pid: 500, self_pgid_override: Some(555),
-    });
-    assert_eq!(r_sig.verified_pids, vec![505, 504]);
-    assert!(!t_sig.contains_key(&507));
+    #[test]
+    fn the_machine_says_what_we_are() {
+        let table = read_table().expect("a table");
+        assert_eq!(table[&std::process::id()].parent, std::os::unix::process::parent_id());
+        assert_eq!(kernel::ignores(std::process::id(), SIG_INT), Some(false));
+    }
 }
-`,
-      'utf8'
+`
     );
-    const cargoUnit = spawnSync('cargo', ['test', '--test', 'proc_tree_unit'], {
+    const cargoUnit = spawnSync('cargo', ['test', '--lib', 'tree_tests'], {
       cwd: path.join(pcDir, '.workspace'),
       encoding: 'utf8',
       env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
     });
     expect({ status: cargoUnit.status, out: cargoUnit.stdout, err: cargoUnit.stderr }).toMatchObject({ status: 0 });
+    expect(cargoUnit.stdout).toContain('3 passed');
 
     // 2. Non-isolated & isolated timeout kill grandchildren cleanly
     const rTo = runRustBin(pcBin, ['--json', '{"mode":"timeout"}']);
@@ -1486,28 +1453,28 @@ sys.exit(os.WEXITSTATUS(status))
         expect(await waitForPidDead(bgPid, 6000)).toBe(true);
       }
 
-      // 5c. Same-second survivor 1: earlier step's background job survives killpg(SIGINT)
+      // 5c. An earlier step's background job ends with the flow as well: Ctrl+C ends all that it started (#515)
       const earlierPidFile = path.join(markerDir, 'rs-earlier.pid');
       const nextPidFile = path.join(markerDir, 'rs-next.pid');
       let earlierBgPid = 0;
       try {
         const r = spawnSync(
           'python3',
-          ['-c', pyPtyKillpg, nextPidFile, '50', pcBin, '--json', JSON.stringify({ mode: 'earlier-step-survives', earlier_pidfile: earlierPidFile, pidfile: nextPidFile }), '--stdout-format', 'json'],
+          ['-c', pyPtyKillpg, nextPidFile, '50', pcBin, '--json', JSON.stringify({ mode: 'earlier-step-job', earlier_pidfile: earlierPidFile, pidfile: nextPidFile }), '--stdout-format', 'json'],
           { cwd: pcDir, encoding: 'utf8', timeout: 20_000 }
         );
         expect({ status: r.status, err: r.stderr }).toMatchObject({ status: 130 });
         earlierBgPid = Number(fs.readFileSync(earlierPidFile, 'utf8').trim());
         const nextBgPid = Number(fs.readFileSync(nextPidFile, 'utf8').trim());
         expect(await waitForPidDead(nextBgPid, 6000)).toBe(true);
-        expect(isPidAlive(earlierBgPid)).toBe(true);
+        expect(await waitForPidDead(earlierBgPid, 6000)).toBe(true);
       } finally {
         if (earlierBgPid > 1) {
           try { process.kill(earlierBgPid, 'SIGKILL'); } catch {}
         }
       }
 
-      // 5d. Same-second survivor 2: shell-pipeline sibling survives killpg(SIGINT)
+      // 5d. A shell-pipeline sibling, started beside the flow, survives killpg(SIGINT)
       const sibPidFile = path.join(markerDir, 'rs-sib.pid');
       const afterSibPidFile = path.join(markerDir, 'rs-after-sib.pid');
       let sibBgPid = 0;

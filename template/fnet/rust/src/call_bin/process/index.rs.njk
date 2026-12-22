@@ -1,7 +1,7 @@
-{# Cross-platform process-group, PID-identity descendant-tree, and signal coordinator. #}
-{%- include "./platform.rs.njk" %}
-{%- include "./snapshot.rs.njk" %}
-{%- include "./reconcile.rs.njk" %}
-{%- include "./types.rs.njk" %}
-{%- include "./coordinator/index.rs.njk" %}
-{%- include "./spawn-helpers.rs.njk" %}
+{# How the programs of a flow end: the rules of @fnet/end-tree (template/common/end-tree.js), in Rust (fnetai/cli#515). #}
+{%- include "./machine.rs.njk" %}
+{%- include "./tree.rs.njk" %}
+{%- include "./program.rs.njk" %}
+{%- include "./speaking.rs.njk" %}
+{%- include "./end-tree.rs.njk" %}
+{%- include "./step-program.rs.njk" %}

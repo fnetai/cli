@@ -1,0 +1,184 @@
+{# Ending a tree: SIGTERM, time to end in order, SIGKILL. #}
+
+/// How long everything has, from the event on, before it is killed.
+const GRACE: Duration = Duration::from_secs(5);
+#[cfg(unix)]
+const LOOK: Duration = Duration::from_millis(100);
+
+/// Ends a tree, and resolves when all of it has ended.
+///
+/// | when | what |
+/// | --- | --- |
+/// | at once | the commands get SIGTERM; after Ctrl+C (`heard`) only who has not heard the terminal: another group than ours, or it ignores SIGINT |
+/// | when the parent of one is gone | that one: a shell ends by SIGTERM and passes nothing on |
+/// | after half of `grace` | everybody of the tree who was not told, but for those below a process that ends its own tree |
+/// | after `grace` | SIGKILL to all that is left |
+///
+/// What a program starts while it is ending is followed and not told: it is most likely cleaning up.
+///
+/// - `heard`: the signal that everybody in our group has heard already.
+/// - `signalled`: the program itself got a signal, which may have gone to its whole group.
+/// - `blind`: called when the machine does not say what runs, so that only the commands can be ended.
+#[cfg(unix)]
+async fn end_tree(mut tree: Tree, grace: Duration, mut heard: Option<i32>, signalled: bool, blind: impl Fn()) {
+    let began = Instant::now();
+    let over = || program().hurry.load(Ordering::SeqCst) || began.elapsed() >= grace;
+    // One of ours was ended by the signal, and we have told nobody: it went to the whole group (`timeout`, a
+    // service manager), and so everybody has heard it. It is ending them in this moment, so wait for a while.
+    let running: Vec<Root> = tree.roots.iter().filter(|root| !root.has_ended() && !root.group).cloned().collect();
+    for _ in 0..8 {
+        if !signalled || heard.is_some() || running.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if running.iter().any(|root| root.by_signal.load(Ordering::SeqCst)) {
+            heard = Some(SIG_TERM);
+            program().state().heard = heard;
+        }
+    }
+    let Some(mut table) = program().next_table().await else {
+        blind();
+        return end_without_table(&tree.roots, over, heard.is_some()).await;
+    };
+    // The tree is read before anybody is told, while the parents that lead to it are there.
+    look(&mut tree, &mut table).await;
+    let original: HashSet<u32> = tree.pids().into_iter().collect();
+    let ours = table.get(&std::process::id()).map(|one| one.group);
+    let heard_it = |table: &Table, pid: u32| heard.is_some() && table.get(&pid).map(|one| one.group) == ours;
+    for root in &tree.roots {
+        if tree.has(root.pid) && !heard_it(&table, root.pid) {
+            tell(root.pid, &table);
+        }
+    }
+    if heard == Some(SIG_INT) {
+        for pid in tree.pids() {
+            if kernel::ignores(pid, SIG_INT) == Some(true) {
+                tell(pid, &table);
+            }
+        }
+    }
+    let mut everybody = false;
+    while !tree.members.is_empty() {
+        if over() {
+            return kill_tree(&mut tree).await;
+        }
+        everybody = everybody || began.elapsed() >= grace / 2;
+        let speaking = Speaking::others();
+        for pid in tree.pids() {
+            let heard_it = heard_it(&table, pid);
+            if heard_it && !everybody {
+                continue;
+            }
+            let parent_gone = !tree.is_root(pid) && table.get(&pid).is_some_and(|one| !tree.has(one.parent));
+            if !(parent_gone || (everybody && original.contains(&pid))) || tree.is_below(pid, &speaking) {
+                continue;
+            }
+            // The machine says who heard the Ctrl+C: it does not need to be told again.
+            if heard_it && heard == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
+                continue;
+            }
+            tell(pid, &table);
+        }
+        tokio::time::sleep(LOOK).await;
+        // Not known is not ended
+        if let Some(next) = program().next_table().await {
+            table = next;
+            look(&mut tree, &mut table).await;
+        }
+    }
+}
+
+/// Brings the tree up to `table`. A table is read one process after the other: one that ends in this moment, and
+/// the one it has just started, can both be missing. So nobody there is believed only when seen twice.
+#[cfg(unix)]
+async fn look(tree: &mut Tree, table: &mut Arc<Table>) {
+    tree.update(table);
+    if !tree.members.is_empty() {
+        return;
+    }
+    if let Some(next) = program().next_table().await {
+        *table = next;
+        tree.update(table);
+    }
+}
+
+#[cfg(unix)]
+fn tell(pid: u32, table: &Table) {
+    let Some(one) = table.get(&pid) else { return };
+    if program().state().told.insert((pid, one.started)) {
+        send_signal(pid as i32, SIG_TERM);
+    }
+}
+
+/// Kills what is there, and looks again for what was started meanwhile, until nothing is there.
+#[cfg(unix)]
+async fn kill_tree(tree: &mut Tree) {
+    let mut empty = 0;
+    for _ in 0..50 {
+        let table = program().next_table().await;
+        empty = if kill_what_is_there(tree, table.as_deref()) { 0 } else { empty + 1 };
+        if empty == 2 || table.is_none() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[cfg(unix)]
+fn kill_what_is_there(tree: &mut Tree, table: Option<&Table>) -> bool {
+    let Some(table) = table else {
+        for one in reachable(&tree.roots) {
+            send_signal(one, SIG_KILL);
+        }
+        return false;
+    };
+    tree.update(table);
+    for pid in tree.pids() {
+        send_signal(pid as i32, SIG_KILL);
+    }
+    !tree.members.is_empty()
+}
+
+/// What can be reached without a table: the commands, and the groups made for them (as negative numbers).
+#[cfg(unix)]
+fn reachable(roots: &[Root]) -> Vec<i32> {
+    roots
+        .iter()
+        .filter(|root| root.group || !root.has_ended())
+        .map(|root| if root.group { -(root.pid as i32) } else { root.pid as i32 })
+        .collect()
+}
+
+#[cfg(unix)]
+async fn end_without_table(roots: &[Root], over: impl Fn() -> bool, heard: bool) {
+    let all = reachable(roots);
+    for &one in &all {
+        if !heard || one < 0 {
+            send_signal(one, SIG_TERM);
+        }
+    }
+    while reachable(roots).iter().any(|&one| send_signal(one, 0)) {
+        if over() {
+            for one in reachable(roots) {
+                send_signal(one, SIG_KILL);
+            }
+            return;
+        }
+        tokio::time::sleep(LOOK).await;
+    }
+}
+
+/// Windows ends a tree itself, and at once: its programs cannot be asked.
+#[cfg(windows)]
+async fn end_on_windows(root: &Root) {
+    if root.has_ended() {
+        return;
+    }
+    let _ = Command::new("taskkill")
+        .args(["/PID", &root.pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}

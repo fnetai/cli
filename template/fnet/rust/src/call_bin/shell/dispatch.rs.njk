@@ -14,7 +14,8 @@ async fn run_single_shell_cmd_captured(
         capture_flag,
         scope.timeout_ms,
         &state.cancel,
-        if scope.is_fork { Some(&state.fork_pids) } else { None },
+        &state.step_label,
+        &scope.ending,
     )
     .await
     .map_err(|e| ShellRunErr::from_flow(e, Some(cmd_str.to_string())))?;
@@ -229,7 +230,7 @@ fn process_shell_commands(
             .await;
 
             if let Err(err) = step_res {
-                if err.is_cancelled() || coordinator().is_shutting_down() {
+                if err.is_cancelled() || program().is_leaving() {
                     return Err(err);
                 }
                 if err.err.name.as_deref() == Some("InputError") {

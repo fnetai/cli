@@ -1,0 +1,375 @@
+{# The flow as a program: its running steps, its marks, and what it does at Ctrl+C and SIGTERM. #}
+
+/// A second Ctrl+C sooner than this is still the first one: a flow in a flow hears one press more than once.
+const TWICE: Duration = Duration::from_millis(500);
+/// A command that ended so long ago may have ended by the signal that we only hear now.
+const JUST_NOW: Duration = Duration::from_millis(200);
+
+/// One place for all steps, so that they end together and the program ends once, when the last of them is done.
+struct Program {
+    /// The mark of this program. Everything its steps start inherits it, below those of the programs above.
+    id: String,
+    /// The signal that ends the program, while it ends; -1 when it ends by itself.
+    leaving: AtomicI32,
+    /// The grace is over at once.
+    hurry: AtomicBool,
+    /// It has ended by itself, and nothing of it is left.
+    over: AtomicBool,
+    next: AtomicU64,
+    listening: Mutex<bool>,
+    state: Mutex<ProgramState>,
+    /// Told when a program was started.
+    started: tokio::sync::Notify,
+    #[cfg(unix)]
+    table: Mutex<Option<(Instant, Arc<Table>)>>,
+}
+
+#[derive(Default)]
+struct ProgramState {
+    running: HashMap<u64, Arc<StepProgram>>,
+    /// Steps that are about to start a program, or have just done so and do not follow it yet.
+    starting: usize,
+    groups: HashSet<u32>,
+    /// `started` of the commands of all steps, for what they left behind.
+    starts: std::collections::VecDeque<u64>,
+    /// Who was told to end, by number and start: nobody is told twice.
+    told: HashSet<(u32, u64)>,
+    last_grace: Option<Duration>,
+    pressed: Option<Instant>,
+    /// When the program began to end: its time runs from there, whoever ends it.
+    began: Option<Instant>,
+    /// The signal that everybody in our group has heard already.
+    heard: Option<i32>,
+    /// The signal that came while the program was ending by itself.
+    asked: Option<i32>,
+    /// When a command was last ended by a signal.
+    struck: Option<Instant>,
+}
+
+impl ProgramState {
+    fn remember(&mut self, starts: impl IntoIterator<Item = u64>) {
+        self.starts.extend(starts);
+        let too_many = self.starts.len().saturating_sub(10_000);
+        self.starts.drain(..too_many);
+    }
+}
+
+fn new_mark() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let some = || std::collections::hash_map::RandomState::new().build_hasher().finish();
+    format!("{:016x}{:08x}", some(), some() as u32)
+}
+
+fn program() -> &'static Program {
+    static PROGRAM: OnceLock<Program> = OnceLock::new();
+    PROGRAM.get_or_init(|| Program {
+        id: new_mark(),
+        leaving: AtomicI32::new(0),
+        hurry: AtomicBool::new(false),
+        over: AtomicBool::new(false),
+        next: AtomicU64::new(1),
+        listening: Mutex::new(false),
+        state: Mutex::new(ProgramState::default()),
+        started: tokio::sync::Notify::new(),
+        #[cfg(unix)]
+        table: Mutex::new(None),
+    })
+}
+
+/// FNET_RUNS as a program inherits it: a mark for each program above, ours, and that of the step that starts it,
+/// so that what one step left behind can be told from what another did.
+fn marks(step: &str) -> String {
+    let above = std::env::var("FNET_RUNS").unwrap_or_default();
+    [above.as_str(), &program().id, step]
+        .into_iter()
+        .filter(|one| !one.is_empty())
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+impl Program {
+    fn state(&self) -> std::sync::MutexGuard<'_, ProgramState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn is_leaving(&self) -> bool {
+        self.leaving.load(Ordering::SeqCst) != 0
+    }
+
+    /// Asked before a step starts something. Never resolves when the program is ending: no `except:` and no
+    /// further step runs any more.
+    async fn may_go_on(&self) {
+        if self.is_leaving() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// Asked right before a program is started; what it gives goes to `follow`. Who ends the program waits for
+    /// it, so that no program is started that nobody knows of.
+    async fn start(&'static self) -> Starting {
+        self.listen();
+        let may_start = {
+            let mut state = self.state();
+            let leaving = self.is_leaving();
+            state.starting += usize::from(!leaving);
+            !leaving
+        };
+        if !may_start {
+            std::future::pending::<()>().await;
+        }
+        Starting
+    }
+
+    fn running(&self) -> Vec<Arc<StepProgram>> {
+        self.state().running.values().cloned().collect()
+    }
+
+    fn listen(&'static self) {
+        // Held until the handlers are there: another step that starts at this moment waits for them.
+        let mut listening = self.listening.lock().unwrap_or_else(|e| e.into_inner());
+        if std::mem::replace(&mut *listening, true) {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            // Taken off the list when it runs: on macOS a second thread that calls `exit` meanwhile needs one of its own
+            for _ in 0..4 {
+                unsafe { atexit(on_exit) };
+            }
+            self.hear();
+        }
+        #[cfg(target_os = "macos")]
+        tokio::spawn(self.look_around());
+        #[cfg(windows)]
+        tokio::spawn(async move {
+            while tokio::signal::ctrl_c().await.is_ok() {
+                self.on_signal(SIG_INT);
+            }
+        });
+    }
+
+    /// From here on, and not only when the tasks have begun. On the runtime of the caller.
+    #[cfg(unix)]
+    fn hear(&'static self) {
+        use tokio::signal::unix::{signal as listen_to, SignalKind};
+        // Who was started with `nohup` is not to hear that the terminal is gone; and to listen would undo it.
+        let signals = [SIG_INT, SIG_TERM, SIG_QUIT, SIG_HUP]
+            .into_iter()
+            .filter(|sig| *sig != SIG_HUP || kernel::ignores(std::process::id(), SIG_HUP) == Some(false));
+        for sig in signals {
+            let Ok(mut heard) = listen_to(SignalKind::from_raw(sig)) else {
+                continue;
+            };
+            tokio::spawn(async move {
+                while heard.recv().await.is_some() {
+                    self.on_signal(sig);
+                }
+            });
+        }
+    }
+
+    /// Who comes from a program is known by who started it, but only while that chain is known: `sh -c 'sleep 60 & x'`
+    /// below another shell is lost when both end at once, as at Ctrl+C, and a `sleep` of macOS hides its mark. So
+    /// the trees are looked at while programs run: soon after one starts, and more and more seldom. A look takes
+    /// half a millisecond.
+    #[cfg(target_os = "macos")]
+    async fn look_around(&'static self) {
+        const SOON: Duration = Duration::from_millis(20);
+        loop {
+            self.started.notified().await;
+            let mut wait = SOON;
+            while !self.state().running.is_empty() {
+                let mut at = tokio::time::Instant::now() + wait;
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(at) => break,
+                        // Sooner, but never later: programs may start all the time
+                        _ = self.started.notified() => {
+                            at = at.min(tokio::time::Instant::now() + SOON);
+                            wait = SOON;
+                        }
+                    }
+                }
+                if let Some(table) = read_table() {
+                    for one in self.running() {
+                        one.seen.lock().unwrap_or_else(|e| e.into_inner()).update(&table);
+                    }
+                }
+                wait = (wait * 2).min(Duration::from_secs(1));
+            }
+        }
+    }
+
+    fn on_signal(&'static self, sig: i32) {
+        let now = Instant::now();
+        let mut state = self.state();
+        if self.is_leaving() {
+            state.asked.get_or_insert(sig);
+            if sig == SIG_INT {
+                match state.pressed {
+                    Some(first) if now - first >= TWICE => self.hurry.store(true, Ordering::SeqCst),
+                    Some(_) => {}
+                    None => state.pressed = Some(now),
+                }
+            }
+            return;
+        }
+        if sig == SIG_INT {
+            state.pressed = Some(now);
+        }
+        // A command that the same signal has just ended: it went to the whole group, and everybody has heard it.
+        let heard = sig == SIG_INT || state.struck.is_some_and(|at| now - at < JUST_NOW);
+        state.heard = heard.then_some(sig);
+        self.leaving.store(sig, Ordering::SeqCst);
+        drop(state);
+        tokio::spawn(async move {
+            let silent = Speaking::begin();
+            self.end_all(true).await;
+            drop(silent);
+            // What the commands wrote last
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            leave_by(sig);
+        });
+    }
+
+    /// Resolves when every program that was about to start is followed, or was not started.
+    async fn nothing_starts(&self) {
+        let until = Instant::now() + GRACE;
+        while Instant::now() < until {
+            if self.state().starting == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// Ends the programs of all steps, and what steps before them left behind.
+    /// `signalled`: by a signal, which may have gone to the whole group.
+    async fn end_all(&'static self, signalled: bool) {
+        let began = *self.state().began.get_or_insert_with(Instant::now);
+        self.nothing_starts().await;
+        let running = self.running();
+        let (last_grace, heard) = {
+            let state = self.state();
+            (state.last_grace, state.heard)
+        };
+        let grace = running.iter().map(|one| one.grace).max().or(last_grace).unwrap_or(GRACE);
+        let grace = grace.saturating_sub(began.elapsed());
+        #[cfg(unix)]
+        {
+            let (groups, mut starts) = {
+                let state = self.state();
+                (state.groups.clone(), state.starts.iter().copied().collect::<HashSet<u64>>())
+            };
+            running.iter().for_each(|one| starts.extend(one.seen_starts()));
+            let roots = running.iter().map(|one| one.root.clone()).collect();
+            let mut tree = Tree::new(roots, self.id.clone(), groups, starts);
+            tree.whole = true;
+            end_tree(tree, grace, heard, signalled, || running.iter().for_each(|one| one.say_blind())).await;
+        }
+        #[cfg(windows)]
+        {
+            let _ = (grace, heard, signalled);
+            for one in running {
+                end_on_windows(&one.root).await;
+            }
+        }
+    }
+
+    /// The table as it is after this call, one for all who ask at the same time: trees often end together, and a
+    /// machine with some thousand processes takes a while to say what runs.
+    #[cfg(unix)]
+    async fn next_table(&self) -> Option<Arc<Table>> {
+        let asked = Instant::now();
+        tokio::task::yield_now().await;
+        let mut last = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((read, table)) = last.as_ref() {
+            if *read >= asked {
+                return Some(Arc::clone(table));
+            }
+        }
+        let began = Instant::now();
+        let table = Arc::new(read_table()?);
+        *last = Some((began, Arc::clone(&table)));
+        Some(table)
+    }
+}
+
+/// Held from the question whether a program may be started until it is followed.
+struct Starting;
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        program().state().starting -= 1;
+    }
+}
+
+/// The flow is over: it came to its end, it failed, or a step said `exit:`. It is the root of all that its steps
+/// started, so that ends with it, in the same order as at a signal; from here on no step goes on or starts anything.
+/// Never resolves when a signal or another step was first.
+pub async fn end_what_is_left() {
+    let program = program();
+    let (first, starting) = {
+        let state = program.state();
+        let first = program.leaving.compare_exchange(0, -1, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+        (first, state.starting)
+    };
+    if !first {
+        std::future::pending::<()>().await;
+    }
+    // Looked at after the door is closed: a program that starts at this moment is not counted in `next` yet.
+    if starting == 0 && program.next.load(Ordering::SeqCst) == 1 {
+        program.over.store(true, Ordering::SeqCst);
+        return; // Nothing was ever started
+    }
+    program.end_all(false).await;
+    program.over.store(true, Ordering::SeqCst);
+    let asked = program.state().asked;
+    if let Some(sig) = asked {
+        leave_by(sig);
+    }
+}
+
+/// `std::process::exit`, from wherever it is called: a reader that went away, input that cannot be read. The process
+/// waits here until what it started has ended. Somebody else may be ending it already, on a runtime that needs the
+/// very thread which waits here, so this does not rely on them: it ends the tree itself. Nobody is told twice.
+#[cfg(unix)]
+extern "C" fn on_exit() {
+    let program = program();
+    if program.over.load(Ordering::SeqCst) {
+        return;
+    }
+    let ending = std::thread::spawn(|| {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            return;
+        };
+        let sig = {
+            let _state = program.state();
+            let _ = program.leaving.compare_exchange(0, -1, Ordering::SeqCst, Ordering::SeqCst);
+            Some(program.leaving.load(Ordering::SeqCst)).filter(|sig| *sig > 0)
+        };
+        // The task of the signal does not come to take its own back any more
+        let silent = sig.map(|_| Speaking::begin());
+        runtime.block_on(async {
+            program.hear(); // Who listened may be the thread that waits
+            program.end_all(false).await;
+        });
+        drop(silent);
+        program.over.store(true, Ordering::SeqCst);
+        let asked = program.state().asked;
+        if let Some(sig) = sig.or(asked) {
+            leave_by(sig);
+        }
+    });
+    let _ = ending.join();
+}
+
+/// By the signal itself, so that whoever started this program sees how it ended.
+fn leave_by(sig: i32) -> ! {
+    #[cfg(unix)]
+    unsafe {
+        signal(sig, 0); // SIG_DFL
+        raise(sig);
+    }
+    std::process::exit(128 + sig);
+}

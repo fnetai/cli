@@ -371,6 +371,9 @@ async fn run_pipeline_mode(
                 Ok(result) => write_pipeline_output(&mut proto_out, &result, "full", pipeline_format),
                 Err(e) => {
                     eprintln!("Error processing input: {e}");
+{%- if rust.flowNeedsProcess %}
+                    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
                     std::process::exit(1);
                 }
             }
@@ -381,4 +384,10 @@ async fn run_pipeline_mode(
             std::process::exit(1);
         }
     }
+{%- if rust.isFlow %}
+    {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
+{%- endif %}
 }

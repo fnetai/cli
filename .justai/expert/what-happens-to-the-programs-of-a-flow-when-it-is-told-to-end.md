@@ -8,10 +8,10 @@ tags:
   - timeout
 
 summary: |
-  At Ctrl+C or SIGTERM a flow ends everything its steps started, and then itself by the same signal
-  (130, 143). Each program is told to end, has five seconds to do it in order, and is then killed. A
-  `timeout:` does the same for one step. The rules are one for `pipeline:`, `call: bin:` and `shell:`
-  since 1.72.0, on macOS, Linux and Windows. Rust flows do not follow all of them yet.
+  A flow is the root of everything its steps started: when it ends, all of that ends, whether by Ctrl+C,
+  SIGTERM, a closed terminal, `exit:`, an error or because it is done. Each program is told to end, has five
+  seconds to do it in order, and is then killed. A `timeout:` does the same for one step. The rules are one
+  for `pipeline:`, `call: bin:` and `shell:` since 1.72.0, for Bun and Rust flows.
 
 queries:
   # Questions
@@ -24,6 +24,8 @@ queries:
   - "What exit code does a flow give after Ctrl+C?"
   - "What does a second Ctrl+C do in a flow?"
   - "Does a program that a step put into the background end with the flow?"
+  - "What happens to background programs when the flow is done?"
+  - "What happens to a flow when the terminal window is closed?"
   - "What does isolate: true of a pipeline: step change?"
   - "How do I start a service from a flow that lives on?"
   - "Do Rust flows end their programs like Bun flows?"
@@ -36,6 +38,8 @@ queries:
   - "Process tree of a flow"
   - "timeout: and child processes"
   - "FNET_RUNS"
+  - "A flow is the root process"
+  - "SIGHUP and nohup"
 
   # Imperative/task forms
   - "End a flow and everything it started"
@@ -51,7 +55,14 @@ queries:
 
 # What happens to the programs of a flow when it is told to end?
 
-They end with it: every program that a step started, and everything below it.
+They end with it: every program that a step started, and everything below it. The flow is the root
+process of what it orchestrates, so this holds however it ends:
+
+- Ctrl+C, SIGTERM, a closed terminal
+- `exit:`, or an error that nobody caught
+- its last step is done, while a step before it left something in the background
+
+Only `kill -9` of the flow itself cannot be handled by any program. How it goes after a signal:
 
 | When | What |
 | --- | --- |
@@ -61,11 +72,17 @@ They end with it: every program that a step started, and everything below it.
 | a second Ctrl+C, half a second later or more | everything is killed now |
 | then | the flow ends by the same signal: exit code 130 or 143 |
 
+A flow that ends by itself does the same in the same order, and keeps its own exit code. It costs nothing
+when no program is left.
+
 No `except:` and no further step runs. A command that a program starts to clean up is not cut off, and
 a flow inside a flow ends its own programs, so one Ctrl+C is one for all of them.
 
-It is the same for `pipeline:`, `call: bin:` and `shell:`. Under `shell:` the five seconds can be
-another time (`gracefulTimeout`, in milliseconds).
+It is the same for `pipeline:`, `call: bin:` and `shell:`, and for flows built with Bun and with Rust. Under
+`shell:` the five seconds can be another time: `gracefulTimeout`, a number of milliseconds.
+
+A branch of `parallel:` that still runs when another one fails the flow is ended as the flow ends.
+A closed terminal (SIGHUP) counts as an end, unless the flow was started with `nohup`.
 
 ## When a `timeout:` is over
 
@@ -77,9 +94,8 @@ ignores SIGTERM makes the step up to five seconds longer than its `timeout:`.
 
 - What you started beside the flow, in the same terminal or script.
 - A service that detaches itself, with a session of its own.
-- A program that a step left in the background, when the flow ends normally. Do not rely on it.
-- On macOS, one of the system's own programs behind two shells, `(sleep 60 &)`: nothing says any more that
-  it was ours.
+- On macOS, a program of the system (`sleep 60 &`, `ssh -N … &`) whose shell ends in the moment in which it starts
+  it, when the flow itself runs inside a script. Typed in a terminal or run by a service, the flow ends it.
 
 How the flow tells its own from others: `how-does-flownet-know-which-processes-are-its-own.md` of
 `@fnet/end-tree`. Every program of a step finds the variable `FNET_RUNS` in its environment for that.
@@ -92,19 +108,16 @@ that must not get the signal of the terminal itself.
 
 ## Windows
 
-Programs cannot be asked to end there: the tree is ended at once.
-
-## Rust
-
-A flow built with Rust ends its programs, too, but not yet by all of these rules: a program inside can be
-killed before it has cleaned up, and the step after a `timeout:` can begin while the program is still
-ending (fnetai/cli#515).
+Programs cannot be asked to end there: the tree is ended at once. That is so at Ctrl+C, too: the console
+has told the programs, but they are cut off while they clean up (fnetai/cli#527).
 
 ## Since when
 
 1.72.0. Up to 1.71.0 `pipeline:` and `call: bin:` took any second signal, also one that came from the
 program above, for "kill now"; a `timeout:` returned before a stubborn program was gone; and Ctrl+C left
-what an earlier step had put into the background.
+what an earlier step had put into the background. A Rust flow gave a program no time to clean up after Ctrl+C,
+and went on after a `timeout:` while the program was still ending. What a step had left in the background lived
+on when the flow was done; now it has to detach itself for that, or be a service of the system.
 
 ## Related
 

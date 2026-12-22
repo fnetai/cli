@@ -68,6 +68,9 @@ async fn main() {
                 Ok(Some(result)) => {
                     write_output(&result, &opts.stdout_format);
                     {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if rust.flowNeedsProcess %}
+                    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
 {%- if rust.flowNeedsShell %}
                     let __shell_exit = {{ rust.libIdent }}::core::call_bin::get_shell_exit_code();
                     if __shell_exit != 0 {
@@ -77,6 +80,9 @@ async fn main() {
                 }
                 Ok(None) => {
                     {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if rust.flowNeedsProcess %}
+                    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
 {%- if rust.flowNeedsShell %}
                     let __shell_exit = {{ rust.libIdent }}::core::call_bin::get_shell_exit_code();
                     if __shell_exit != 0 {
@@ -86,6 +92,9 @@ async fn main() {
                 }
                 Err(e) => {
                     eprintln!("{e}");
+{%- if rust.flowNeedsProcess %}
+                    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
                     std::process::exit(1);
                 }
             }
@@ -101,6 +110,9 @@ async fn main() {
             Ok(Some(result)) => {
                 write_output(&result, &opts.stdout_format);
                 {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if rust.flowNeedsProcess %}
+                {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
 {%- if rust.flowNeedsShell %}
                 let __shell_exit = {{ rust.libIdent }}::core::call_bin::get_shell_exit_code();
                 if __shell_exit != 0 {
@@ -110,6 +122,9 @@ async fn main() {
             }
             Ok(None) => {
                 {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- if rust.flowNeedsProcess %}
+                {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
 {%- if rust.flowNeedsShell %}
                 let __shell_exit = {{ rust.libIdent }}::core::call_bin::get_shell_exit_code();
                 if __shell_exit != 0 {
@@ -119,6 +134,9 @@ async fn main() {
             }
             Err(e) => {
                 eprintln!("{e}");
+{%- if rust.flowNeedsProcess %}
+                {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
                 std::process::exit(1);
             }
         },

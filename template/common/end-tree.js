@@ -7,6 +7,7 @@ function readTable() {
     return fromProc() ?? fromPs();
   return mac() ? fromKernel() : fromPs();
 }
+var knowsOrigins = () => process.platform === "darwin" && mac() !== null;
 function startOf(pid) {
   if (process.platform === "linux")
     return statOf(pid)?.started ?? null;
@@ -30,12 +31,13 @@ function carriers(pids, mark) {
 `);
   return lines.filter((line) => line.includes(mark)).map((line) => Number.parseInt(line, 10));
 }
-function isDeaf(pid) {
+var hides = (pid) => knowsOrigins() && mac().start(pid)?.includes("PATH=") === false;
+function ignores(pid, number) {
   if (process.platform === "darwin")
-    return mac()?.ignores(pid, 2) ?? null;
+    return mac()?.ignores(pid, number) ?? null;
   try {
     const ignored = /^SigIgn:\s*([0-9a-f]+)$/m.exec(builtin("node:fs").readFileSync(`/proc/${pid}/status`, "utf8"));
-    return ignored ? (Number.parseInt(ignored[1].at(-1), 16) & 2) !== 0 : null;
+    return ignored ? (Number.parseInt(ignored[1].at(-1), 16) & 1 << number - 1) !== 0 : null;
   } catch {
     return null;
   }
@@ -153,8 +155,10 @@ function fromKernel() {
 }
 function ps(args) {
   const options = { env: { ...process.env, LC_ALL: "C" }, encoding: "utf8", timeout: 1000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 };
-  const { status, stdout } = builtin("node:child_process").spawnSync("ps", args, options);
-  return status === 0 ? stdout : "";
+  const { status, stdout, pid } = builtin("node:child_process").spawnSync("ps", args, options);
+  return status === 0 ? stdout.split(`
+`).filter((line) => Number.parseInt(line, 10) !== pid).join(`
+`) : "";
 }
 function fromPs() {
   const table = new Map;
@@ -168,22 +172,162 @@ function fromPs() {
   return table.size > 0 ? table : null;
 }
 
+// ../src/end-trees.js
+var GRACE = 5000;
+var LOOK = 100;
+var TABLE = Symbol("the next table");
+var endings = new Set;
+function* steps(tree, { grace = GRACE, heard = false, told, signalled = false, endedBySignal = () => false, speakers = () => [], hurry = {}, blind = () => {} }) {
+  if (Number.isNaN(Number(grace)))
+    grace = GRACE;
+  const { roots } = tree;
+  const running = roots.filter((root) => !root.ended);
+  const began = Date.now();
+  const over = () => hurry.now === true || Date.now() - began >= grace;
+  for (let tries = 0;tries < 8 && signalled && !heard && running.length > 0; tries++) {
+    yield 10;
+    if (running.some(({ pid, group }) => !group && endedBySignal(pid)))
+      heard = "SIGTERM";
+  }
+  let table = yield TABLE;
+  if (!table) {
+    blind();
+    yield* endWithoutTable(roots, { over, heard });
+    return;
+  }
+  const tell = (pid) => {
+    const who = `${pid} ${table.get(pid).started}`;
+    if (!told.has(who))
+      signal(pid, "SIGTERM");
+    told.add(who);
+  };
+  table = yield* look(tree, table);
+  const original = new Set(tree.pids);
+  const ours = table.get(process.pid)?.group;
+  const heardIt = (pid) => Boolean(heard) && table.get(pid).group === ours;
+  for (const { pid } of roots)
+    if (tree.has(pid) && !heardIt(pid))
+      tell(pid);
+  if (heard === "SIGINT") {
+    for (const pid of tree.pids)
+      if (ignores(pid, 2))
+        tell(pid);
+  }
+  let everybody = false;
+  while (tree.pids.length > 0 && !over()) {
+    everybody ||= Date.now() - began >= grace / 2;
+    const speaking = new Set(speakers());
+    for (const pid of tree.pids) {
+      if (heardIt(pid) && !everybody)
+        continue;
+      const parentGone = !tree.has(table.get(pid).parent) && !tree.isRoot(pid);
+      const knows = heardIt(pid) && heard === "SIGINT" && ignores(pid, 2) === false;
+      if ((parentGone || everybody && original.has(pid)) && !knows && !tree.isBelow(pid, speaking))
+        tell(pid);
+    }
+    yield LOOK;
+    const next = yield TABLE;
+    if (next)
+      table = yield* look(tree, next);
+  }
+  for (let looks = 0;looks < 50 && tree.pids.length > 0; looks++) {
+    tree.pids.forEach((pid) => signal(pid, "SIGKILL"));
+    yield 5;
+    const next = yield TABLE;
+    if (next)
+      yield* look(tree, next);
+  }
+}
+function* look(tree, table) {
+  tree.update(table);
+  if (tree.pids.length > 0)
+    return table;
+  const next = (yield TABLE) ?? table;
+  tree.update(next);
+  return next;
+}
+function* endWithoutTable(roots, { over, heard }) {
+  const all = roots.filter((root) => root.group || !root.ended).map(({ pid, group }) => group ? -pid : pid);
+  for (const one of all)
+    if (!heard || one < 0)
+      signal(one, "SIGTERM");
+  while (all.some((one) => signal(one, 0))) {
+    if (over()) {
+      for (const one of all)
+        signal(one, "SIGKILL");
+      return;
+    }
+    yield LOOK;
+  }
+}
+var asked = null;
+var nextTable = () => asked ??= new Promise((resolve) => {
+  setImmediate(() => {
+    asked = null;
+    resolve(readTable());
+  });
+});
+async function endTree(tree, options) {
+  endings.add(tree);
+  try {
+    if (process.platform === "win32") {
+      await Promise.all(tree.roots.filter((root) => !root.ended).map((root) => endOnWindows(root.pid)));
+      return;
+    }
+    const all = steps(tree, options);
+    for (let step = all.next();!step.done; ) {
+      const what = step.value;
+      step = all.next(what === TABLE ? await nextTable() : await new Promise((resolve) => setTimeout(resolve, what)));
+    }
+  } finally {
+    endings.delete(tree);
+  }
+}
+function block(ms) {
+  if (globalThis.Bun)
+    Bun.sleepSync(ms);
+  else
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function endTreeNow(tree, options) {
+  if (process.platform === "win32") {
+    for (const { pid, ended } of tree.roots)
+      if (!ended)
+        endOnWindowsNow(pid);
+    return;
+  }
+  const all = steps(tree, options);
+  for (let step = all.next();!step.done; ) {
+    const what = step.value;
+    if (what !== TABLE)
+      block(what);
+    step = all.next(what === TABLE ? readTable() : undefined);
+  }
+}
+
 // ../src/tree.js
 class Tree {
   #members = new Map;
   #above = new Map;
   #starts = new Set;
+  #kept;
+  #gone = new Set;
   #mark;
   #groups;
   #allGroups;
-  constructor({ roots, starts = [], mark = null, allGroups = new Set }) {
+  #whole;
+  #own;
+  constructor({ roots, starts = [], mark = null, allGroups = new Set, whole = false, own = whole }) {
     this.roots = roots;
     this.#mark = mark;
     this.#groups = new Set(roots.filter((root) => root.group).map((root) => root.pid));
     this.#allGroups = allGroups;
+    this.#whole = whole;
+    this.#own = own;
     for (const started of [...starts, ...roots.map((root) => root.started)])
       if (started)
         this.#starts.add(started);
+    this.#kept = new Set(this.#starts);
   }
   #add(pid, one) {
     this.#members.set(pid, one.started);
@@ -213,6 +357,22 @@ class Tree {
     }
     if (this.#mark)
       carriers([...others.keys()].filter((pid) => near(others.get(pid))), this.#mark).forEach(take);
+    if (this.#whole && ours === process.pid && this.#kept.size > 0) {
+      const first = Math.min(...[...this.#kept].map(Number));
+      const living = new Set([...table.values()].map((one) => one.started));
+      const alone = Boolean(process.stdout?.isTTY);
+      for (const [pid, one] of others) {
+        const lost = one.origin === "1" || alone && !living.has(one.origin);
+        if (lost && one.parent === 1 && one.group === ours && Number(one.started) > first && hides(pid))
+          take(pid);
+      }
+    }
+    if (this.#own) {
+      const me = table.get(process.pid);
+      for (const [pid, one] of others)
+        if (near(one) && (one.parent === process.pid || one.origin !== null && one.origin === me?.started))
+          take(pid);
+    }
     for (let grew = true;grew; ) {
       grew = false;
       for (const [pid, one] of others) {
@@ -223,12 +383,31 @@ class Tree {
         grew = true;
       }
     }
+    const living = new Set(this.#members.values());
+    const gone = new Set([...this.#starts].filter((one) => !living.has(one) && !this.#kept.has(one)));
+    for (const one of gone)
+      if (this.#gone.has(one))
+        this.#starts.delete(one);
+    const lines = new Set(this.pids.flatMap((pid) => this.#line(pid)));
+    for (const pid of this.#above.keys())
+      if (!lines.has(pid))
+        this.#above.delete(pid);
+    this.#gone = gone;
   }
   isBelow(pid, pids) {
-    for (let at = pid;at !== undefined; at = this.#above.get(at))
-      if (pids.has(at))
-        return true;
-    return false;
+    return this.#line(pid).some((one) => pids.has(one));
+  }
+  #line(pid) {
+    const line = [];
+    for (let at = pid;at !== undefined && line.length <= this.#above.size; at = this.#above.get(at))
+      line.push(at);
+    return line;
+  }
+  get starts() {
+    return this.#starts;
+  }
+  get living() {
+    return this.#members.values();
   }
   isRoot(pid) {
     return this.roots.some((root) => root.pid === pid);
@@ -241,142 +420,17 @@ class Tree {
   }
 }
 
-// ../src/end-trees.js
-var GRACE = 5000;
-var LOOK = 100;
-var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-var asked = null;
-var nextTable = () => asked ??= new Promise((resolve) => {
-  setImmediate(() => {
-    asked = null;
-    resolve(readTable());
-  });
-});
-var endings = new Set;
-async function endTree(tree, options) {
-  endings.add(tree);
-  try {
-    await end(tree, options);
-  } finally {
-    endings.delete(tree);
-  }
-}
-async function end(tree, { grace = GRACE, heard = false, told, program = false, endedBySignal = () => false, speakers = () => [], hurry = {}, blind = () => {} }) {
-  const { roots } = tree;
-  if (process.platform === "win32")
-    return Promise.all(roots.filter((root) => !root.ended).map((root) => endOnWindows(root.pid)));
-  const began = Date.now();
-  const over = () => hurry.now === true || Date.now() - began >= grace;
-  const running = roots.filter((root) => !root.ended);
-  for (let look = 0;look < 8 && program && !heard; look++) {
-    await sleep(10);
-    if (running.some(({ pid, group }) => !group && endedBySignal(pid)))
-      heard = "SIGTERM";
-  }
-  let table = await nextTable();
-  if (table === null) {
-    blind();
-    return endWithoutTable(roots, { over, heard });
-  }
-  const tell = (pid) => {
-    const who = `${pid} ${table.get(pid).started}`;
-    if (!told.has(who))
-      signal(pid, "SIGTERM");
-    told.add(who);
-  };
-  tree.update(table);
-  const original = new Set(tree.pids);
-  const ours = table.get(process.pid)?.group;
-  const heardIt = (pid) => Boolean(heard) && table.get(pid).group === ours;
-  for (const { pid } of roots)
-    if (tree.has(pid) && !heardIt(pid))
-      tell(pid);
-  if (heard === "SIGINT") {
-    for (const pid of tree.pids)
-      if (isDeaf(pid))
-        tell(pid);
-  }
-  let everybody = false;
-  while (tree.pids.length > 0) {
-    if (over())
-      return kill(tree);
-    everybody ||= Date.now() - began >= grace / 2;
-    const speaking = new Set(speakers());
-    for (const pid of tree.pids) {
-      if (heardIt(pid) && !everybody)
-        continue;
-      const parentGone = !tree.has(table.get(pid).parent) && !tree.isRoot(pid);
-      const knows = heardIt(pid) && heard === "SIGINT" && isDeaf(pid) === false;
-      if ((parentGone || everybody && original.has(pid)) && !knows && !tree.isBelow(pid, speaking))
-        tell(pid);
-    }
-    await sleep(LOOK);
-    const next = await nextTable();
-    if (next === null)
-      continue;
-    table = next;
-    tree.update(table);
-  }
-  return;
-}
-async function kill(tree) {
-  for (let look = 0;look < 50; look++) {
-    if (!killWhatIsThere(tree, await nextTable()))
-      return;
-    await sleep(5);
-  }
-}
-function killWhatIsThere(tree, table) {
-  if (!table) {
-    for (const { pid, group, ended } of tree.roots)
-      if (group || !ended)
-        signal(group ? -pid : pid, "SIGKILL");
-    return false;
-  }
-  tree.update(table);
-  tree.pids.forEach((pid) => signal(pid, "SIGKILL"));
-  return tree.pids.length > 0;
-}
-async function endWithoutTable(roots, { over, heard }) {
-  const all = roots.filter((root) => root.group || !root.ended).map(({ pid, group }) => group ? -pid : pid);
-  for (const one of all)
-    if (!heard || one < 0)
-      signal(one, "SIGTERM");
-  while (all.some((one) => signal(one, 0))) {
-    if (over()) {
-      for (const one of all)
-        signal(one, "SIGKILL");
-      return;
-    }
-    await sleep(LOOK);
-  }
-}
-function killNow(more) {
-  const trees = [...endings, ...more];
-  if (process.platform === "win32") {
-    for (const { roots } of trees)
-      for (const { pid, ended } of roots)
-        if (!ended)
-          endOnWindowsNow(pid);
-    return;
-  }
-  for (let look = 0, left = trees;look < 3 && left.length > 0; look++) {
-    const table = readTable();
-    left = left.filter((tree) => killWhatIsThere(tree, table));
-  }
-}
-
 // ../src/program.js
 var builtin2 = (name) => process.getBuiltinModule(`node:${name}`);
-var SIGNALS = { SIGINT: 130, SIGTERM: 143 };
+var SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGQUIT: 131 };
 var ERRORS = ["uncaughtException", "unhandledRejection"];
 var TWICE = 500;
 var shared = globalThis[Symbol.for("@fnet/ending")] ??= { ending: new Set, listeners: new Set, id: null };
 shared.told ??= new Set;
+shared.groups ??= new Set;
+shared.starts ??= new Set;
 var managers = new Set;
 var running = new Map;
-var groups = new Set;
-var starts = new Set;
 var lastGrace = GRACE;
 var struck = 0;
 var first = null;
@@ -385,6 +439,8 @@ var over = null;
 var ends = 0;
 var last = null;
 var pressed = 0;
+var since = 0;
+var asked2 = null;
 var hurry = { now: false };
 var cleanups = new Set;
 var report = (error) => {
@@ -394,10 +450,16 @@ var report = (error) => {
 };
 var newMark = () => builtin2("crypto").randomBytes(12).toString("hex");
 var mark = () => shared.id ??= newMark();
-var marks = (step) => [process.env.FNET_RUNS, mark(), step].filter(Boolean).join(":");
+function marks(step) {
+  listen();
+  if (running.size === 0)
+    listenNoMore();
+  return line(step);
+}
+var line = (step) => [process.env.FNET_RUNS, mark(), step].filter(Boolean).join(":");
 var childEnv = (env, step) => ({ ...process.env, ...env, FNET_RUNS: marks(step) });
 function meeting() {
-  const [topmost] = marks().split(":");
+  const [topmost] = line().split(":");
   return { folder: builtin2("path").join(builtin2("os").tmpdir(), `fnet-ending-${topmost}`), ours: topmost === shared.id };
 }
 function speak() {
@@ -430,11 +492,18 @@ var hasEnded = (child) => (child.exitCode ?? child.signalCode ?? null) !== null;
 var rootOf = (child, group = false) => ({ pid: child.pid, started: hasEnded(child) ? null : startOf(child.pid), group, get ended() {
   return hasEnded(child);
 } });
-var treeOf = (children, more) => new Tree({ roots: children.map((child) => running.get(child)?.root ?? rootOf(child)), allGroups: groups, ...more });
+var treeOf = (children, { starts: before = [], mark: one = null, others = [], whole = false, own = whole } = {}) => new Tree({
+  roots: [...children.map((child) => running.get(child)?.root ?? rootOf(child)), ...others],
+  starts: [...before, ...children.flatMap((child) => [...running.get(child)?.seen?.starts ?? []])],
+  mark: one,
+  allGroups: shared.groups,
+  whole,
+  own
+});
+var graceOf = (children) => children.length > 0 ? Math.max(...children.map((child) => running.get(child).grace)) : lastGrace;
 var blind = (children) => () => children.forEach((child) => running.get(child)?.blind?.());
-async function endAll({ heard }) {
+async function endAll({ heard, signalled }) {
   const children = [...running.keys()];
-  const grace = children.length > 0 ? Math.max(...children.map((child) => running.get(child).grace)) : lastGrace;
   for (const child of children)
     if (!child[OURS])
       child.removeAllListeners();
@@ -442,7 +511,7 @@ async function endAll({ heard }) {
     const { exitCode, signalCode } = children.find((child) => child.pid === pid);
     return signalCode in SIGNALS || Object.values(SIGNALS).includes(exitCode);
   };
-  await endTree(treeOf(children, { starts, mark: mark() }), { grace, heard, told: shared.told, program: true, endedBySignal, speakers, hurry, blind: blind(children) });
+  await endTree(treeOf(children, { starts: shared.starts, mark: mark(), whole: leaving && isProgram() }), { grace: graceOf(children), heard, told: shared.told, signalled, endedBySignal, speakers, hurry, blind: blind(children) });
 }
 var OURS = Symbol("a command that asks whether it may go on");
 var isPipeline = (listener) => listener.name === "onSigInt" || listener.name === "onSigTerm";
@@ -455,14 +524,16 @@ function othersListen(name) {
   const signalExit = globalThis[Symbol.for("signal-exit emitter")] ?? process.__signal_exit_emitter__;
   return others > (signalExit && name in SIGNALS ? signalExit.count ?? 1 : 0);
 }
-function begin(name, { heard = false, leaves, end }) {
+function begin(name, { heard = false, signalled = name in SIGNALS, leaves, end }) {
   first = name;
   last = name;
+  since = Date.now();
   leaving = leaves;
-  ends += 1;
+  if (name !== "end")
+    ends += 1;
   hurry = { now: false };
   const silent = speak();
-  const ended = endAll({ heard }).catch(() => {});
+  const ended = endAll({ heard, signalled }).catch(() => {});
   shared.ending.add(ended);
   over = settle(ended).then(() => {
     silent();
@@ -500,6 +571,8 @@ async function settle(ours) {
 }
 function onSignal(name) {
   if (first !== null) {
+    if (first === "end")
+      asked2 ??= name;
     if (name !== "SIGINT")
       return;
     const now = Date.now();
@@ -508,18 +581,22 @@ function onSignal(name) {
     pressed ||= now;
     return;
   }
+  if (name === "SIGHUP" && othersListen(name))
+    return;
   if (name === "SIGINT")
     pressed = Date.now();
   begin(name, {
     heard: name === "SIGINT" || Date.now() - struck < 200 ? name : false,
     leaves: [...managers].some((manager) => manager.leaves) || !othersListen(name),
-    end() {
-      for (const one of Object.keys(SIGNALS))
-        process.off(one, listeners[one]);
-      setTimeout(() => process.exit(SIGNALS[name]), 500);
-      process.kill(process.pid, name);
-    }
+    end: () => leaveBy(name)
   });
+}
+function leaveBy(name) {
+  done = true;
+  for (const one of Object.keys(SIGNALS))
+    process.off(one, listeners[one]);
+  setTimeout(() => process.exit(SIGNALS[name]), 500);
+  process.kill(process.pid, name);
 }
 function onError(kind, error) {
   if (othersListen(kind))
@@ -535,12 +612,14 @@ for (const one of Object.values({ ...listeners, ...errorListeners }))
   shared.listeners.add(one);
 var listening = false;
 var notYet = null;
+var AGAIN = 2000;
+var heardHere = () => Object.keys(SIGNALS).filter((name) => name !== "SIGHUP" || ignores(process.pid, 1) === false);
 function listen() {
   clearTimeout(notYet);
   if (listening)
     return;
   listening = true;
-  for (const name of Object.keys(SIGNALS))
+  for (const name of heardHere())
     process.on(name, listeners[name]);
 }
 function listenNoMore({ at } = {}) {
@@ -548,23 +627,108 @@ function listenNoMore({ at } = {}) {
   const stop = () => {
     if (running.size > 0 || endings.size > 0 || first !== null || !listening)
       return;
+    if (!nobodyIsLeft({ own: false })) {
+      stopIn(AGAIN);
+      return;
+    }
     listening = false;
     for (const name of Object.keys(SIGNALS))
       process.off(name, listeners[name]);
   };
+  const stopIn = (ms) => {
+    notYet = setTimeout(stop, ms);
+    notYet.unref?.();
+  };
   if (at === "once")
     return stop();
-  notYet = setTimeout(stop, 150);
-  notYet.unref?.();
-  return;
+  return stopIn(150);
+}
+var look2 = null;
+var wait = 0;
+function lookIn(ms) {
+  const at = Date.now() + ms;
+  if (look2 && look2.at <= at)
+    return;
+  clearTimeout(look2?.timer);
+  look2 = { at, timer: setTimeout(lookAround, ms) };
+  look2.timer.unref?.();
+}
+function lookAround() {
+  look2 = null;
+  const table = readTable();
+  for (const { seen } of running.values())
+    if (table)
+      seen?.update(table);
+  if (running.size === 0)
+    return;
+  wait = Math.min(wait * 2, 1000);
+  lookIn(wait);
+}
+function remember(some) {
+  for (const started of some)
+    shared.starts.add(started);
+  for (const oldest of shared.starts) {
+    if (shared.starts.size <= 1e4)
+      return;
+    shared.starts.delete(oldest);
+  }
 }
 var watchingExit = false;
-var onExit = () => killNow([...running].map(([child, { mark: step }]) => treeOf([child], { mark: step })));
+var isProgram = () => builtin2("worker_threads").isMainThread;
+var done = false;
+function onNothingLeft() {
+  if (first !== null || done)
+    return;
+  if (running.size > 0)
+    return;
+  if (nobodyIsLeft()) {
+    done = true;
+    return;
+  }
+  listen();
+  begin("end", {
+    leaves: true,
+    end() {
+      if (asked2)
+        return leaveBy(asked2);
+      done = true;
+      first = null;
+      listenNoMore({ at: "once" });
+      return;
+    }
+  });
+}
+function nobodyIsLeft({ own = isProgram() } = {}) {
+  const tree = wholeTree([], own);
+  for (let looks = 0;looks < 2; looks++) {
+    const table = readTable();
+    if (!table)
+      return running.size === 0;
+    tree.update(table);
+    if (tree.pids.length > 0)
+      return false;
+  }
+  return true;
+}
+var wholeTree = (others = [], own = isProgram()) => treeOf([...running.keys()], { starts: shared.starts, mark: mark(), others, whole: isProgram(), own });
+function onExit() {
+  if (done)
+    return;
+  try {
+    const children = [...running.keys()];
+    const tree = wholeTree([...endings].flatMap((one) => one.roots));
+    const grace = first === null ? graceOf(children) : Math.max(0, graceOf(children) - (Date.now() - since));
+    endTreeNow(tree, { grace, told: shared.told, speakers, blind: blind(children) });
+  } catch (error) {
+    report(error);
+  }
+}
 function watchExit() {
   if (watchingExit)
     return;
   watchingExit = true;
   process.on("exit", onExit);
+  process.on("beforeExit", onNothingLeft);
 }
 function atEnd(clean) {
   cleanups.add(clean);
@@ -576,14 +740,16 @@ function follow(child, { grace = GRACE, mark: step = null, group = false, ours =
     return release;
   child[OURS] = ours;
   lastGrace = grace;
+  done = false;
   const root = rootOf(child, group);
-  running.set(child, { grace, mark: step, blind: onBlind, root });
+  running.set(child, { grace, mark: step, blind: onBlind, root, seen: knowsOrigins() ? new Tree({ roots: [root], allGroups: shared.groups }) : null });
   if (group)
-    groups.add(child.pid);
-  if (root.started) {
-    starts.add(root.started);
-    if (starts.size > 1e4)
-      starts.delete(starts.values().next().value);
+    shared.groups.add(child.pid);
+  if (root.started)
+    remember([root.started]);
+  if (knowsOrigins()) {
+    wait = 20;
+    lookIn(wait);
   }
   watchExit();
   listen();
@@ -598,6 +764,9 @@ function follow(child, { grace = GRACE, mark: step = null, group = false, ours =
   return release;
 }
 function forget(child) {
+  const seen = running.get(child)?.seen;
+  if (seen)
+    remember(seen.living);
   if (running.delete(child))
     listenNoMore();
 }
@@ -639,12 +808,15 @@ class Run {
   get isOver() {
     return this.#began < ends;
   }
+  get isHeld() {
+    return first !== null || this.isOver;
+  }
   async mayGoOn(how) {
     const bySignal = how && ((how.signal in SIGNALS) || Object.values(SIGNALS).includes(how.code));
     if (bySignal && first === null)
       await new Promise((resolve) => setTimeout(resolve, 50));
     if (first !== null) {
-      if (leaving)
+      if (leaving && first !== "end")
         await new Promise(() => {});
       await over;
     }
@@ -671,4 +843,4 @@ export {
   newMark
 };
 
-//# debugId=2A7AC86942361B7A64756E2164756E21
+//# debugId=4B08D5C100506D3264756E2164756E21

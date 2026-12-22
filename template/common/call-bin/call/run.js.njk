@@ -1,4 +1,4 @@
-{# Single cohesive exported `callBin` function (shared closure state across stdout/stderr/timeout/exit handlers, the same step as Rust call_bin/call/run.rs.njk, which still ends its program in another way (fnetai/cli#515)); included by call/index.js.njk unconditionally. #}
+{# Single cohesive exported `callBin` function (shared closure state across stdout/stderr/timeout/exit handlers, the same step as Rust call_bin/call/run.rs.njk); included by call/index.js.njk unconditionally. #}
 
 /**
  * Invokes an fbin-installed Flownet binary using the call/1 protocol.
