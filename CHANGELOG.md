@@ -3,6 +3,32 @@
 ## [1.72.0](https://github.com/fnetai/cli/compare/v1.71.0...v1.72.0) (2026-12-22)
 
 
+### Changed (visible behaviour)
+
+`frun` and a flow are the root process of all that they start. When they end, whatever the reason, everything below them ends, in order (#515).
+
+* **What a step leaves in the background ends with the flow.** `server &` in a command is there for the steps after it, and ends when the flow or the `frun` group is done, fails, says `exit:` or is told to end. Before, it stayed behind. To let something live on, make it a service (`fservice`) or start it with a session of its own (`setsid`).
+* **Every program has five seconds to end** after Ctrl+C, SIGTERM or a `timeout:`, and is then killed. Before, a program inside a flow that ran under `frun`, or in a flow built with Rust, could be cut off at once. Under `shell:` the time is `gracefulTimeout`, in milliseconds; Rust flows follow it now, too.
+* **A second Ctrl+C,** half a second later or more, kills at once. One Ctrl+C is one, also for a flow inside a flow.
+* **Exit codes:** `frun`, `fnet`, `fnode` and a flow end by the signal that ended them: 130 after Ctrl+C, 143 after SIGTERM. `frun` gave 1 before.
+* **A `timeout:` goes on when the program is gone,** so a program that ignores SIGTERM makes the step up to five seconds longer.
+* **A closed terminal** ends a flow in the same way, unless it was started with `nohup`.
+* **Paths of `copy:` and of `dependencies:` in a folder** (`file:`, `link:`, `./`, and `path:` of Rust crates) are read from the project root (#484): `assets` instead of `../assets`. The old form still works and is named in a warning; `fnode migrate` and `fnet migrate` rewrite it.
+* A command in a project that is not built says so, instead of that `bun` is missing.
+
+
+### Fixed in 1.71.0's known issues
+
+All three are closed: a background process that stayed behind after the flow, a program that was cut off in a flow inside a flow, and the background process of a `pipeline:` step that rarely outlived Ctrl+C on Linux.
+
+
+### Known limits
+
+* **Windows:** programs are ended at once, also after Ctrl+C in a console, as before (#527).
+* **macOS:** a program of the system (`sleep 60 &`, `ssh -N … &`) whose shell ends in the moment in which it starts it can stay behind when the flow itself runs inside a script. Typed in a terminal or run by a service, the flow ends it.
+* `kill -9` of the flow itself cannot be handled.
+
+
 ### Features
 
 * **process:** pipeline: and call: bin: end their programs by the one contract ([#515](https://github.com/fnetai/cli/issues/515)) ([#526](https://github.com/fnetai/cli/issues/526)) ([a5500bc](https://github.com/fnetai/cli/commit/a5500bca472078be9e19f8f050e7174f23cc9581))
