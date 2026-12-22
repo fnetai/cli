@@ -26,7 +26,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runProcess as sharedRunProcess } from '../run-process.js';
 import { BinErrorCode, fail } from './errors.js';
 import { resolveTargets } from './targets.js';
 import { readProject } from './project.js';
@@ -60,15 +60,12 @@ export const findBun = () => {
   fail(BinErrorCode.NO_BUN, 'Bun is not on the PATH, and fbin compiles with it. Install it: https://bun.com (curl -fsSL https://bun.com/install | bash)');
 };
 
-const runProcess = (file, args, { cwd, inherit = false, env } = {}) =>
-  new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    const child = spawn(file, args, { cwd, stdio: inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}) });
-    child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+const runProcess = (file, args, { cwd, inherit = false, env, processManager } = {}) =>
+  sharedRunProcess(file, args, {
+    cwd,
+    env,
+    stdio: inherit ? 'inherit' : 'capture',
+    ...(processManager !== undefined ? { processManager } : {}),
   });
 
 export const sha256 = (file) =>

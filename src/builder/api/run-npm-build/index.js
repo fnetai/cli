@@ -1,6 +1,6 @@
 import path from 'node:path';
 import needBun from '../../common/need-bun.js';
-import { spawn } from 'node:child_process';
+import { runProcess } from '../../../utils/run-process.js';
 
 export default async function runNpmBuild({ setProgress, context }) {
 
@@ -21,21 +21,14 @@ export default async function runNpmBuild({ setProgress, context }) {
   // Add node_modules/.bin to PATH so local binaries (tsc, bun, etc.) are found
   env.PATH = `${path.join(projectNodeModules, '.bin')}${path.delimiter}${env.PATH || ''}`;
 
-  await new Promise((resolve, reject) => {
-    const createProcess = spawn(needBun('to run the build script'), ['run', scriptName], {
-      stdio: 'inherit',
-      shell: false,
-      cwd: projectDir,
-      env
-    });
-
-    createProcess.on('error', reject);
-    createProcess.on('close', (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`bun run ${scriptName} exited with code ${code}`));
-      }
-    });
+  const result = await runProcess(needBun('to run the build script'), ['run', scriptName], {
+    stdio: 'inherit',
+    shell: false,
+    cwd: projectDir,
+    env,
+    rejectOnSpawnError: true,
   });
+  if (result.code !== 0) {
+    throw new Error(`bun run ${scriptName} exited with code ${result.code}`);
+  }
 }

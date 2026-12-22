@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runProcess as sharedRunProcess } from '../../../utils/run-process.js';
 import semver from 'semver';
 
 import which from '../../common/which.js';
@@ -47,24 +47,7 @@ const KNOWN_RUST_ARCHES = new Set([
 ]);
 
 function runProcess(cmd, args, { cwd, env, streamStderr = false } = {}) {
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    const child = spawn(cmd, args, {
-      cwd,
-      env: env ? { ...process.env, ...env } : process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: false,
-      windowsHide: true,
-    });
-    child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => {
-      stderr += chunk;
-      if (streamStderr) process.stderr.write(chunk);
-    });
-    child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
-  });
+  return sharedRunProcess(cmd, args, { cwd, env, stdio: 'capture', streamStderr });
 }
 
 /**

@@ -1,4 +1,4 @@
-import fnetShellJs from '@fnet/shelljs';
+import { runProcess } from '../../../utils/run-process.js';
 import fnetConfig from '@fnet/config';
 
 export default async function deployToGitlab({ setProgress, context, deploymentProject, deploymentProjectTarget, buildId }) {
@@ -7,33 +7,20 @@ export default async function deployToGitlab({ setProgress, context, deploymentP
 
     const projectDir = context.projectDir;
 
-    let command = `fnet-to-gitlab`;
-
-    const configKey = deploymentProjectTarget.params.config || 'gitlab';
-
-    const config = await fnetConfig({
-        name: configKey,
-        dir: context.projectDir,
-        tags: context.tags
-    });
-
-    if (!config) throw new Error(`Couldnt load config ${configKey}`);
-
-    const { data: inputs } = config.data;
-
-    command += ` --projectGroupId=${inputs.projectGroupId}`;
-    command += ` --projectPath='${projectDir}'`;
-    command += ` --projectName='${deploymentProjectTarget.params.name}'`;
-    command += ` --projectBranch='${deploymentProjectTarget.params.branch || 'main'}'`;
-
-    command += ` --gitlabHost='${inputs.gitlabHost}'`;
-    command += ` --gitlabToken='${inputs.gitlabToken}'`;
-    command += ` --gitlabUsername='${inputs.gitlabUsername}'`;
-    command += ` --gitlabUserEmail='${inputs.gitlabUserEmail}'`;
+    const args = [
+        `--projectGroupId=${inputs.projectGroupId}`,
+        `--projectPath=${projectDir}`,
+        `--projectName=${deploymentProjectTarget.params.name}`,
+        `--projectBranch=${deploymentProjectTarget.params.branch || 'main'}`,
+        `--gitlabHost=${inputs.gitlabHost}`,
+        `--gitlabToken=${inputs.gitlabToken}`,
+        `--gitlabUsername=${inputs.gitlabUsername}`,
+        `--gitlabUserEmail=${inputs.gitlabUserEmail}`,
+    ];
 
     if (deploymentProjectTarget.dryRun === true) return;
 
-    await fnetShellJs(command);
+    await runProcess('fnet-to-gitlab', args, { stdio: 'stream', throwOnError: true });
 
     deploymentProject.isDirty = true;
 }

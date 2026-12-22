@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { buildPlayView } from '../../common/cli-views.js';
+import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 
 /*
  * PLAY: a flow with forms is checked by playing it. A play list says what a person does
@@ -67,6 +68,7 @@ export default async function createPlay({ atom, setProgress, context, playLists
     'play/index.js.njk',
   );
   fs.writeFileSync(path.resolve(outDir, 'index.js'), rendered, 'utf8');
+  fs.copyFileSync(resolveTemplatePath('./template/common/end-tree.js'), path.resolve(outDir, 'end-tree.js'));
 
   fs.writeFileSync(path.resolve(outDir, 'lists.json'), JSON.stringify(playLists, null, 2));
 }

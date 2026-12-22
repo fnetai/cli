@@ -5,11 +5,13 @@
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { ProcessManager } from '@fnet/shell-flow';
+import { setCliProcessManager } from '../utils/run-process.js';
 import createCommandCmd from './command-cmd.js';
 
 // Create a single ProcessManager for the entire frun lifecycle
 // It ends with what it runs, whoever else listens to a signal here.
 const processManager = new ProcessManager({ leaves: true });
+setCliProcessManager(processManager);
 
 yargs(hideBin(process.argv))
   .scriptName('frun')

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import fnetShellJs from "@fnet/shelljs";
+import { runProcess } from "../../../utils/run-process.js";
 import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -133,22 +133,31 @@ export default async ({
     });
   }
 
-  // copy project dist files to render dist directory
-  let shResult = await fnetShellJs(`cp -a ${srcDistDir} ${outDir}`);
-  if (shResult.code !== 0) throw new Error(`Couldn\'t copy project dist files: ${shResult.stderr}`);
+  // copy project dist folder into render directory (keeping relative symlinks verbatim)
+  fs.cpSync(srcDistDir, path.join(outDir, path.basename(srcDistDir)), {
+    recursive: true,
+    preserveTimestamps: true,
+    verbatimSymlinks: true,
+  });
 
-  // copy project package.json and package-lock.json to render directory
-  shResult = await fnetShellJs(`cp -a ${path.resolve(src, 'package.json')} ${outDir}`);
-  if (shResult.code !== 0) throw new Error(`Couldn't copy project package.json : ${shResult.stderr}`);
+  // copy project package.json and lockfiles to render directory
+  fs.cpSync(path.resolve(src, 'package.json'), path.join(outDir, 'package.json'), {
+    preserveTimestamps: true,
+    verbatimSymlinks: true,
+  });
 
   if (fs.existsSync(path.resolve(src, 'package-lock.json'))) {
-    shResult = await fnetShellJs(`cp -a ${path.resolve(src, 'package-lock.json')} ${outDir}`);
-    if (shResult.code !== 0) throw new Error(`Couldn't copy project package-lock.json: ${shResult.stderr}`);
+    fs.cpSync(path.resolve(src, 'package-lock.json'), path.join(outDir, 'package-lock.json'), {
+      preserveTimestamps: true,
+      verbatimSymlinks: true,
+    });
   }
 
   if (fs.existsSync(path.resolve(src, 'bun.lock'))) {
-    shResult = await fnetShellJs(`cp -a ${path.resolve(src, 'bun.lock')} ${outDir}`);
-    if (shResult.code !== 0) throw new Error(`Couldn't copy project bun.lock: ${shResult.stderr}`);
+    fs.cpSync(path.resolve(src, 'bun.lock'), path.join(outDir, 'bun.lock'), {
+      preserveTimestamps: true,
+      verbatimSymlinks: true,
+    });
   }
 
   if (dryRun === true) {
@@ -160,6 +169,6 @@ export default async ({
   }
 
   // docker build and hub push
-  shResult = await fnetShellJs(`bash build.sh`, { cwd: outDir });
+  const shResult = await runProcess('bash', ['build.sh'], { cwd: outDir, stdio: 'stream' });
   if (shResult.code !== 0) throw new Error(`Couldn't build project: ${shResult.stderr}`);
 }

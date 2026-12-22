@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runSelf } from './run-process.js';
 import { resolveProjectFile } from './project-file.js';
 import { WORKSPACE, workspaceOf } from './workspace.js';
 
@@ -169,26 +169,9 @@ function copyProject(from, to) {
   }
 }
 
-/** This CLI, as a command: the compiled binary, or bun and the script run from source. */
-function self() {
-  const script = process.argv[1];
-  if (script && !script.startsWith('/$bunfs') && fs.existsSync(script)) return [process.execPath, [script]];
-  return [process.execPath, []];
-}
-
-function build(dir) {
-  const [command, args] = self();
-  return new Promise((resolve) => {
-    const child = spawn(command, [...args, 'build'], {
-      cwd: dir,
-      env: { ...process.env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let log = '';
-    child.stdout.on('data', (chunk) => { log += chunk; });
-    child.stderr.on('data', (chunk) => { log += chunk; });
-    child.on('close', (code) => resolve({ code, log }));
-  });
+async function build(dir) {
+  const { code, stdout, stderr } = await runSelf(['build'], { cwd: dir, stdio: 'capture' });
+  return { code, log: stdout + stderr };
 }
 
 function filesUnder(dir, base = dir) {

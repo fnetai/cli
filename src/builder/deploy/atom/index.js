@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import semver from 'semver';
-import fnetShellJs from '@fnet/shelljs';
+import { runProcess } from '../../../utils/run-process.js';
 import fnetConfig from '@fnet/config';
 import fnetYaml from '@fnet/yaml';
 import Registry from '@fnet/atom-registry';
@@ -156,12 +156,9 @@ async function pack({ projectDir, name, version, bin }) {
 
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-atom-'));
   fs.writeFileSync(packageJSONPath, JSON.stringify(packageJSON, null, "\t"));
-  // Double quotes: the shell of Windows keeps single ones as a part of the path.
   const tool = 'bun pm pack';
-  const command = `"${needBun('to pack the build')}" pm pack --destination "${out}"`;
   try {
-    // The shell rejects with what the command said, not with an error.
-    const result = await fnetShellJs(command, { cwd: projectDir }).catch(failed => failed);
+    const result = await runProcess(needBun('to pack the build'), ['pm', 'pack', '--destination', out], { cwd: projectDir, stdio: 'capture' }).catch(failed => failed);
     if (!result || result.code !== 0) throw new Error(`Could not pack the build (${tool}): ${String(result?.stderr || result?.message || result?.stdout || 'it gave no reason').trim().split('\n').slice(-3).join(' ')}`);
     const archive = fs.readdirSync(out).find(file => file.endsWith('.tgz'));
     if (!archive) throw new Error(`Packing the build (${tool}) gave no archive.`);

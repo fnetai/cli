@@ -5,6 +5,7 @@
 import yargs from 'yargs';
 import chalk from '../utils/color.js';
 import { ProcessManager } from '@fnet/shell-flow';
+import { setCliProcessManager } from '../utils/run-process.js';
 import {
   bindSimpleContextCommand,
   bindWithContextCommand,
@@ -31,6 +32,7 @@ import { setupEnvironment } from './utils.js';
 // Create a single ProcessManager for the entire fnode lifecycle
 // It ends with what it runs, whoever else listens to a signal here.
 const processManager = new ProcessManager({ leaves: true });
+setCliProcessManager(processManager);
 
 // Set up environment
 setupEnvironment();

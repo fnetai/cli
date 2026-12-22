@@ -3,7 +3,7 @@
  */
 import os from 'node:os';
 import fnetRender from '@fnet/render-templates-dir';
-import fnetShellJs from '@fnet/shelljs';
+import { runSelf } from '../utils/run-process.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { createContext } from './context.js';
 
@@ -46,7 +46,7 @@ const command = {
           platform: os.platform()
         });
 
-        let shellResult = await fnetShellJs(`fnet build`, { cwd: outDir });
+        const shellResult = await runSelf(['build'], { cwd: outDir, stdio: 'stream' });
         if (shellResult.code !== 0) throw new Error('Failed to build project.');
 
         console.log('Updating project succeeded!');

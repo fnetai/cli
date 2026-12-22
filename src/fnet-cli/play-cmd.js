@@ -5,11 +5,13 @@
  * the play lists of its flows file ($play) in a DOM, without a browser. The player is a layer
  * the build writes into the workspace; this command runs it there.
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import needBun from '../builder/common/need-bun.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
+import { runInPlace } from '../utils/cli-utils.js';
+import { getCliProcessManager } from '../utils/run-process.js';
 import { createContext } from './context.js';
 
 const command = {
@@ -62,13 +64,11 @@ const command = {
         process.exit(1);
       }
 
-      const subprocess = spawn('bun', ['run', 'play', '--', ...(argv.lists || [])], {
+      await runInPlace(needBun('to play the project'), ['run', 'play', '--', ...(argv.lists || [])], {
         cwd: projectDir,
-        stdio: 'inherit',
-        shell: false
+        processManager: getCliProcessManager(),
       });
-
-      exitCode = await new Promise((resolve) => subprocess.on('close', (code) => resolve(code ?? 1)));
+      exitCode = process.exitCode ?? 0;
     } catch (error) {
       console.error('Play failed!', error.message);
     }

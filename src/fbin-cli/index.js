@@ -16,11 +16,13 @@ import listCommand from './list-cmd.js';
 import backupCommand from './backup-cmd.js';
 import restoreCommand from './restore-cmd.js';
 import cleanupCommand from './cleanup-cmd.js';
-import { setupGlobalErrorHandlers } from '../utils/process-manager.js';
+import { ProcessManager } from '@fnet/shell-flow';
+import { setCliProcessManager } from '../utils/run-process.js';
 import { setupEnvironment } from './utils.js';
 
-// Set up global error handlers
-setupGlobalErrorHandlers();
+// Own all subprocesses started by fbin and guard unhandled errors via @fnet/end-tree.
+const processManager = new ProcessManager({ leaves: true });
+setCliProcessManager(processManager);
 
 // Set up environment
 setupEnvironment();

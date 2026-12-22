@@ -1,4 +1,4 @@
-import fnetShellJs from '@fnet/shelljs';
+import { runProcess } from '../../../utils/run-process.js';
 import needBun from '../../common/need-bun.js';
 
 // The TypeScript the declarations are written with: the one the CLI depended on until 1.54.1, so
@@ -21,7 +21,6 @@ export default async function createDts({ atom, setProgress, context }) {
     // version: a bare `bunx tsc` took the TypeScript the CLI itself depended on, or whatever the
     // machine's cache held, and on a clean machine fetched the unrelated npm package called tsc.
     const bun = needBun('to write the .d.ts files');
-    const tsc = `"${bun}" x --package typescript@${TYPESCRIPT} tsc`;
-    const result = await fnetShellJs(tsc, { cwd: projectDir });
+    const result = await runProcess(bun, ['x', '--package', `typescript@${TYPESCRIPT}`, 'tsc'], { cwd: projectDir, stdio: 'stream' });
     if (result.code !== 0) throw new Error('Couldnt create .d.ts files.');
 }

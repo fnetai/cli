@@ -4,11 +4,10 @@
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import chalk from './color.js';
 import fnetConfig from '@fnet/config';
-import { childEnv } from '@fnet/shell-flow';
+import { runProcess } from './run-process.js';
 
 /**
  * Runs a program in the place of this one: its terminal, its arguments, and it ends as the program ends.
@@ -21,15 +20,23 @@ import { childEnv } from '@fnet/shell-flow';
  * @param {Object} [options.env] - Environment variables beside those of this program
  * @param {import('@fnet/shell-flow').ProcessManager} options.processManager - Follows it
  */
-async function runInPlace(command, args, { cwd, env, processManager }) {
+export async function runInPlace(command, args, { cwd, env, processManager }) {
   // Without its folder a program cannot start, and the system says the same as for a program that is not there.
   if (!fs.existsSync(cwd)) throw new Error(`${cwd} does not exist. Build the project first.`);
-  const subprocess = spawn(command, args, { cwd, stdio: 'inherit', shell: false, env: childEnv(env) });
-  processManager.track(subprocess);
-  const [code, signal] = await new Promise((resolve, reject) => {
-    subprocess.on('close', (...how) => resolve(how));
-    subprocess.on('error', (error) => reject(error.code === 'ENOENT' ? new Error(`${command} was not found. Is it installed, and on the PATH?`) : error));
-  });
+  let code;
+  let signal;
+  try {
+    ({ code, signal } = await runProcess(command, args, {
+      cwd,
+      env,
+      stdio: 'inherit',
+      shell: false,
+      rejectOnSpawnError: true,
+      processManager,
+    }));
+  } catch (error) {
+    throw error.code === 'ENOENT' ? new Error(`${command} was not found. Is it installed, and on the PATH?`) : error;
+  }
   // Ended by Ctrl+C or SIGTERM, we end by the same: the shell above sees it, and what the program left ends, too.
   if (code !== 0) process.exitCode = code ?? (os.constants.signals[signal] ? 128 + os.constants.signals[signal] : 1);
   if ((signal === 'SIGINT' || signal === 'SIGTERM') && process.platform !== 'win32') {
@@ -240,7 +247,8 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
             entry: rustMeta.entry || context.project?.entryPath,
             cliEnabled: true,
             inherit: true,
-            extraArgs
+            extraArgs,
+            processManager
           });
           if (staged) {
             console.log(chalk.green(`Rust binary ready: ${path.relative(projectDir, staged.file)}`));
@@ -269,6 +277,7 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           runtime: 'bun',
           // features.cli.trim: true, or { locales: [...] } (#478): Bun's --trim.
           trim: context.project?.projectFileParsed?.features?.cli?.trim,
+          processManager,
         });
         console.log(chalk.green(`Binary compiled successfully: ${path.relative(projectDir, compiled.file)}`));
       } catch (error) {

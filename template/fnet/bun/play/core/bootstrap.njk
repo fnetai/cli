@@ -2,7 +2,9 @@
 
 import { readFileSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { armRoot, childEnv, endChildren, follow } from './end-tree.js';
+armRoot({ leaves: false });
 import { tmpdir } from 'node:os';
 import { resolve, join, relative, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -48,9 +50,12 @@ if (given[0] !== '--one') {
   let unplayed = 0;
   for (const name of names) {
     if (names.length > 1) console.log(`\n── ${name} ──`);
-    const played = spawnSync(process.execPath, [self, '--one', name], { stdio: 'inherit' });
-    if (played.status === 2) unplayed += 1;
-    else if (played.status !== 0) differ += 1;
+    // Sequential await keeps output order between play lists strictly identical to spawnSync.
+    const child = spawn(process.execPath, [self, '--one', name], { stdio: 'inherit', env: childEnv() });
+    follow(child);
+    const status = await new Promise((done) => child.on('close', (code) => done(code ?? 1)));
+    if (status === 2) unplayed += 1;
+    else if (status !== 0) differ += 1;
   }
   if (names.length > 1) {
     const wrong = [differ ? `${differ} differ` : null, unplayed ? `${unplayed} could not be played` : null].filter(Boolean).join(', ');

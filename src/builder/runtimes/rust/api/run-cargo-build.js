@@ -1,31 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import yaml from 'yaml';
 import which from '../../../common/which.js';
 import { sha256 } from '../../../../utils/fbin/compile.js';
+import { runProcess as sharedRunProcess } from '../../../../utils/run-process.js';
 import { toCrateName } from './init-features.js';
 import { projectRootOf } from '../../../../utils/workspace.js';
 
-const runProcess = (cmd, args, { cwd, inherit = false, streamStderr = false } = {}) =>
-  new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    const stdio = inherit
-      ? 'inherit'
-      : streamStderr
-        ? ['ignore', 'pipe', 'inherit']
-        : ['ignore', 'pipe', 'pipe'];
-    const child = spawn(cmd, args, {
-      cwd,
-      stdio,
-      shell: false,
-      windowsHide: true
-    });
-    child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+const runProcess = (cmd, args, { cwd, inherit = false, streamStderr = false, processManager } = {}) =>
+  sharedRunProcess(cmd, args, {
+    cwd,
+    stdio: inherit ? 'inherit' : streamStderr ? 'pipe-out-inherit-err' : 'capture',
+    ...(processManager !== undefined ? { processManager } : {}),
   });
 
 async function getRustcVersion(cwd) {
@@ -83,7 +69,8 @@ export async function buildRustBinary({
   entry,
   cliEnabled = true,
   inherit = true,
-  extraArgs = []
+  extraArgs = [],
+  processManager
 }) {
   if (!which('cargo')) {
     throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
