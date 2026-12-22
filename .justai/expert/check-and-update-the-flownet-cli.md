@@ -39,7 +39,7 @@ queries:
 fnode --version
 ```
 
-All five commands print the same version. These documents describe 1.70.0. <!-- x-release-please-version -->
+All five commands print the same version. These documents describe 1.71.0. <!-- x-release-please-version -->
 
 To update, install again with the tool you used:
 
