@@ -12,8 +12,8 @@ summary: |
   When an Atom ends the process of a flow, it sends SIGTERM to that process, waits up to ten
   seconds, and then ends the whole process group with SIGKILL (from Atom 0.1.0-beta.9; before,
   SIGKILL at once). In that time a flow built by the bun runtime ends the programs its
-  `shell:` and `pipeline:` steps started, also with `isolate: true`: within half a second, or
-  after two to five seconds when a program ignores SIGTERM. A `gracefulTimeout` of a `shell:`
+  `shell:` and `pipeline:` steps started, also with `isolate: true`: at once, or after
+  five seconds when a program ignores SIGTERM. A `gracefulTimeout` of a `shell:`
   step longer than about nine seconds does not fit. Measured on macOS on 2026-12-22.
 
 queries:
@@ -71,30 +71,23 @@ version may no longer run, and when the Atom itself stops.
 
 ## How long it takes
 
-Measured with a real build and the code of the Atom, macOS, one run each:
-
-| Step | The program ends on `SIGTERM` | It ignores `SIGTERM` | Left behind |
-| --- | --- | --- | --- |
-| `pipeline:` | 0.08 s | 5.0 s | nothing |
-| `pipeline:` with `isolate: true` | 0.06 s | 5.0 s | nothing |
-| `shell:` | 0.4 s | 2.0 s | nothing |
-
-A program that needs a second to put its work in order has it, also when a flow runs it inside
-another flow.
+A program that ends on `SIGTERM` is gone within a fifth of a second. One that ignores it is killed
+after five seconds. This is the same for `pipeline:`, `pipeline:` with `isolate: true` and `shell:`
+(since 1.72.0; before, `shell:` gave 1.5 seconds). A program that needs a second to put its work in
+order has it, also when a flow runs it inside another flow.
 
 ## What to look out for
 
-- **The time you can give a program.** Under `pipeline:` it has five seconds, always. Under
-  `shell:` it has 1.5 seconds, or the `gracefulTimeout` of the step in milliseconds. The Atom's
-  ten seconds are the limit of all of it, so stay under nine.
-- **A program that goes on in the background after its step ended** is not followed by the flow.
-  It ends in an Atom only if it stayed in the flow's process group. A flow cannot rely on
-  leaving a program behind, and should not.
+- **The time you can give a program.** It has five seconds, or under `shell:` the `gracefulTimeout`
+  of the step in milliseconds. The Atom's ten seconds are the limit of all of it, so stay under nine.
+- **A program that goes on in the background after its step ended** ends with the flow, too, unless it
+  has detached itself. A flow cannot rely on leaving a program behind, and should not.
 - **Installed binaries (`call: bin:`)** are not found in an Atom: the home folder of a flow's
   process is a new, empty one. Read from the code, not tried.
 
 ## Related
 
+- `what-happens-to-the-programs-of-a-flow-when-it-is-told-to-end.md`: the rules, for every kind of step
 - `build-the-one-file-an-atom-runs.md`: the file, and running it in an Atom
 - `call-a-node-binary-from-a-flow.md`: what `call: bin:` does with signals outside an Atom
 - `contract/the-flows-atom-runs.md` in `fnetai/atom`, rule F6: the Atom's side

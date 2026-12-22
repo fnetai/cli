@@ -1,17 +1,16 @@
 // Self-contained call/1 caller for `call: bin:<name>` steps (fnetai/cli#317).
 // Zero runtime dependency on @fnet/cli; loads Node.js built-ins lazily via process.getBuiltinModule
 // (same idiom as secrets.js) so browser/app bundles of flows that omit `app: false` still build cleanly.
+import { Run, endChildren, follow, marks, newMark } from './end-tree.js';
 {%- if secretsEnabled %}
 import { createEnvRedactor } from './secrets.js';
 {%- endif %}
 {%- include "./call-bin/builtins.js.njk" %}
 {%- include "./call-bin/constants.js.njk" %}
-{%- include "./call-bin/state.js.njk" %}
 {%- include "./call-bin/errors-and-parsers.js.njk" %}
 {%- include "./call-bin/sha-cache.js.njk" %}
 {%- include "./call-bin/call/resolve.js.njk" %}
-{%- include "./call-bin/process/index.js.njk" %}
+{%- include "./call-bin/step-process.js.njk" %}
 {%- include "./call-bin/env-and-stdio.js.njk" %}
 {%- include "./call-bin/call/index.js.njk" %}
 {%- include "./call-bin/pipeline.js.njk" %}
-{%- include "./call-bin/test-internals.js.njk" %}

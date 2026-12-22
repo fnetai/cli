@@ -41,8 +41,8 @@ known_failures:
     mode: "*"
     issue: "#515"
     reason: "the callee's own child, which holds its stderr, outlives the flow"
-  # `pipeline:` and `call: bin:` on Bun, and every step on Rust, still take the SIGTERM of the
-  # program above for a second Ctrl+C, and give no time to end after the first.
+  # Every step on Rust still takes the SIGTERM of the program above for a second Ctrl+C, and gives no
+  # time to end after the first.
   - case: ctrl-c-grace-and-exit-130
     runtime: rust
     os: "*"
@@ -57,17 +57,11 @@ known_failures:
     sometimes: true
     reason: "the inner flow takes the outer one's SIGTERM for a second Ctrl+C and kills at once"
   - case: nested-pipeline-flow-ctrlc
-    runtime: "*"
+    runtime: rust
     os: "*"
     mode: "*"
     issue: "#515"
     reason: "the inner flow takes the outer one's SIGTERM for a second Ctrl+C and kills at once"
-  - case: door-frun-fnet-cli-ctrlc
-    runtime: bun
-    os: "*"
-    mode: "*"
-    issue: "#515"
-    reason: "the `pipeline:` step takes the SIGTERM of the program above for a second Ctrl+C; its `shell:` twin passes"
   - case: door-frun-fnet-cli-ctrlc
     runtime: rust
     os: "*"

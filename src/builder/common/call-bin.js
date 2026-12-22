@@ -1,6 +1,5 @@
-// call: bin:<name> (fnetai/cli#317, Phase 7.2): build-time helpers and generator for
-// src/default/call-bin.js. Projects without any call: bin: step get no such file and stay
-// byte-identical.
+// call: bin:<name> and pipeline: (fnetai/cli#317): build-time helpers and generator for
+// src/default/call-bin.js and end-tree.js. Projects without such a step get neither.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,7 +71,7 @@ export function parseDurationMs(value) {
 
 /**
  * Writes src/default/call-bin.js for a project that has at least one call: bin:<name>
- * or pipeline: step (both share the same process-group lifecycle and signal handlers).
+ * or pipeline: step, and beside it src/default/end-tree.js, by which both end their programs.
  * Nothing is written when neither call_bin_enabled nor pipeline_enabled is true.
  * @param {Object} options
  * @param {Object} options.atom - The project.
@@ -87,4 +86,6 @@ export async function createCallBin({ atom, projectDir }) {
   const to = path.resolve(projectDir, 'src', 'default', 'call-bin.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(to, text, 'utf8');
+  // How programs end: the built file of @fnet/end-tree, so that a flow needs no package for it.
+  fs.copyFileSync(resolveTemplatePath('./template/common/end-tree.js'), path.join(path.dirname(to), 'end-tree.js'));
 }

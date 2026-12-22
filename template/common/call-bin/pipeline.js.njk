@@ -1,13 +1,12 @@
-{# Single cohesive exported `runPipeline` function (~517L; shared closure state across PTY/tree-tracking/stdout/stderr/timeout/exit handlers — kept intact for byte-identical output, mirroring Rust call_bin/pipeline.rs.njk); included by call-bin.js.njk unconditionally. #}
+{# Single cohesive exported `runPipeline` function (shared closure state across stdout/stderr/timeout/exit handlers, the same step as Rust call_bin/pipeline.rs.njk, which still ends its program in another way (fnetai/cli#515)); included by call-bin.js.njk unconditionally. #}
 
 /**
- * Runs an external executable for a `pipeline:` flow step (fnetai/cli#319), sharing the
- * signal coordinator and backpressure stdin writer with `call: bin:`.
+ * Runs an external executable for a `pipeline:` flow step (fnetai/cli#319). How its program ends at
+ * Ctrl+C, SIGTERM and `timeout:` is the same for every kind of step: ./end-tree.js.
  *
  * Backward-compatibility contract (#335):
  * - Default `isolate: false` (`detached: false`) keeps the flow's controlling terminal (/dev/tty)
- *   and process group; timeout/cancel/parent-signal cleanup walks descendants without setsid.
- *   Set `isolate: true` for opt-in process-group isolation.
+ *   and process group. Set `isolate: true` for opt-in process-group isolation.
  * - Default `stderr` discards child stderr on success (and includes full untrimmed stderr in
  *   non-zero/signal failure messages); set `stderr: 'forward'` for opt-in live `[<step>] ` output.
  * - After `exit`, waits for stdout EOF with a 5 s idle timer reset on every chunk (so streaming
@@ -28,10 +27,9 @@ export async function runPipeline({
   step,
   signal,
 }) {
-  // Leave new steps pending once parent SIGINT/SIGTERM shutdown has started.
-  if (shutdownSignal !== null) {
-    return new Promise(() => {});
-  }
+  // A step that begins while the program is ending does not start, nor does any after it.
+  const run = new Run(() => makeFlowError(`Pipeline '${binary}' cancelled`, { name: 'PipelineError', code: 'CANCELLED' }));
+  await run.mayGoOn();
 
   if (typeof binary !== 'string' || !binary.trim()) {
     throw makeFlowError('pipeline requires a non-empty binary name', { name: 'InputError' });
@@ -105,45 +103,16 @@ export async function runPipeline({
   const isolated = isolate === true;
   const forwardStderr = stderrMode === 'forward';
 
+  const mark = newMark();
   const spawnOpts = {
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: isolated && process.platform !== 'win32',
     windowsHide: true,
-    env: mergedEnv,
+    env: stepEnv(mergedEnv, mark),
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
   };
 
-  // For non-isolated POSIX `pipeline:` steps in an interactive terminal ONLY (`hasControllingTty()`),
-  // take a fresh pre-spawn pgid baseline (`pid -> startId` for every process in the flow's own pgid,
-  // with any ppid) so parent-signal pgid adoption never touches earlier-step jobs or shell-pipeline
-  // siblings started in the same wall-clock second (#339 #470, #473).
-  // Without a controlling TTY (servers, CI, non-interactive loops), skip both the baseline and pgid
-  // adoption completely (zero added per-step latency). If the baseline fails, pgid adoption stays disabled.
-  let preSpawnPgidBaseline = null;
-  if (!isolated && process.platform !== 'win32' && hasControllingTty()) {
-    const baseRes = await snapshotPreSpawnBaselineAsync();
-    if (signal?.aborted) {
-      throw makeFlowError(`Pipeline '${binary}' cancelled`, { name: 'PipelineError', code: 'CANCELLED' });
-    }
-    if (shutdownSignal !== null) {
-      return new Promise(() => {});
-    }
-    if (baseRes.snapshot) {
-      const selfPgid = baseRes.snapshot.byPid.get(process.pid)?.pgid ?? null;
-      if (selfPgid && selfPgid > 1) {
-        preSpawnPgidBaseline = new Map();
-        for (const info of baseRes.snapshot.byPid.values()) {
-          if (info.pgid === selfPgid && !info.zombie) {
-            preSpawnPgidBaseline.set(info.pid, info.startId);
-          }
-        }
-      }
-    }
-  }
-
   return new Promise((resolve, reject) => {
-    const stepSpawnEpochSec = Math.floor(Date.now() / 1000);
-    const stepSpawnStartTick = !isolated ? readLinuxUptimeTicksSync(mods.fs) : null;
     let proc;
     try {
       proc = mods.spawn(resolvedBinary, strArgs, spawnOpts);
@@ -155,7 +124,7 @@ export async function runPipeline({
       return;
     }
 
-    const pid = proc.pid;
+    const program = followStep(proc, { mark, stepLabel, group: spawnOpts.detached });
     let settled = false;
     let exited = false;
     let exitCode = null;
@@ -163,8 +132,6 @@ export async function runPipeline({
     let stdoutClosed = false;
     let stderrClosed = false;
     let abortError = null;
-    let signalCancelled = false;
-    let terminating = false;
     let timeoutTimer = null;
     let postExitIdleTimer = null;
     let stderrDrainTimer = null;
@@ -177,130 +144,24 @@ export async function runPipeline({
 {%- endif %}
     const stderrForwarder = forwardStderr ? createStderrForwarder(stepLabel{% if secretsEnabled %}, (line) => redactor.redact(line){% endif %}) : null;
 
-    // Shared live async descendant tracking for non-isolated POSIX steps (#338 item 2, #339 review item 3):
-    // one shared snapshot per tick across all active steps with exponential back-off (250 ms -> 3.5 s).
-    const liveTrackedPids = new Map();
-    // On Linux, reading the single `/proc/<pid>/stat` file (~0.02 ms) gives exact kernel `starttime` immediately.
-    let rootStartId = !isolated ? readLinuxStartIdForPidSync(mods.fs, pid) : null;
-
-    const terminateTarget = ({ fromParentSignal = false } = {}) => {
-      if (terminating) return;
-      terminating = true;
-      unregisterLiveTrackedEntry(activeEntry);
-      if (pid) {
-        beginGroupTermination(pid, {
-          isolated,
-          initialTrackedPids: liveTrackedPids,
-          rootStartId,
-          isRootExited: () => exited,
-          stepLabel,
-          warnState: activeEntry,
-          fromParentSignal,
-          preSpawnPgidBaseline,
-          stepSpawnEpochSec,
-          stepSpawnStartTick,
-        });
-      }
-    };
-
+    // The step goes on when nothing of the program is left. Until then it may clean up and write.
     const failAbort = (err) => {
-      if (abortError || signalCancelled) return;
+      if (abortError || settled) return;
       abortError = err;
+      clearTimers();
       try { proc.stdin?.destroy(); } catch {}
-      try { proc.stdout?.destroy(); } catch {}
-      try { proc.stderr?.destroy(); } catch {}
-      terminateTarget({ fromParentSignal: false });
-      if (exited) finish();
+      program.end().then(() => finish());
     };
 
-    const activeEntry = {
-      pid,
-      isolated,
-      stepLabel,
-      trackedPids: liveTrackedPids,
-      preSpawnPgidBaseline,
-      stepSpawnEpochSec,
-      stepSpawnStartTick,
-      warnedWalkUnavailable: false,
-      getRootStartId: () => rootStartId,
-      setRootStartId: (id) => { rootStartId = id; },
-      isRootExited: () => exited,
-      terminate: terminateTarget,
-      cancelBySignal: () => {
-        if (signalCancelled) return;
-        signalCancelled = true;
-        try { proc.stdin?.destroy(); } catch {}
-        try { proc.stdout?.destroy(); } catch {}
-        try { proc.stderr?.destroy(); } catch {}
-        terminateTarget({ fromParentSignal: true });
-        if (exited) finish();
-      },
+    const clearTimers = () => {
+      for (const timer of [timeoutTimer, postExitIdleTimer, stderrDrainTimer]) clearTimeout(timer);
+      timeoutTimer = postExitIdleTimer = stderrDrainTimer = null;
     };
-    if (pid) {
-      ensureExitHook();
-      activeChildren.add(activeEntry);
-      ensureSignalHooks();
-      registerLiveTrackedEntry(activeEntry);
-    }
-
-    let heldForCtrlC = false;
 
     const cleanup = () => {
-      unregisterLiveTrackedEntry(activeEntry);
-      if (timeoutTimer) {
-        clearTimeout(timeoutTimer);
-        timeoutTimer = null;
-      }
-      if (postExitIdleTimer) {
-        clearTimeout(postExitIdleTimer);
-        postExitIdleTimer = null;
-      }
-      if (stderrDrainTimer) {
-        clearTimeout(stderrDrainTimer);
-        stderrDrainTimer = null;
-      }
-      if (signal && onAbort) {
-        signal.removeEventListener('abort', onAbort);
-      }
-      activeChildren.delete(activeEntry);
-      // If a non-isolated child died from SIGINT/SIGTERM (terminal/killpg Ctrl+C where the child's
-      // exit event arrived just before our own SIGINT handler), briefly retain the entry so
-      // handleParentSignal still cleans up tracked descendants and init-reparented pgid orphans (#338, #339).
-      const holdRecentForCtrlC =
-        !isolated &&
-        process.platform !== 'win32' &&
-        pid &&
-        (exitSignal === 'SIGINT' || exitSignal === 'SIGTERM') &&
-        !terminating &&
-        shutdownSignal === null;
-      heldForCtrlC = holdRecentForCtrlC;
-      if (holdRecentForCtrlC) {
-        const descendants = new Map(liveTrackedPids);
-        descendants.delete(pid);
-        const prev = recentlyExitedTrees.get(pid);
-        if (prev?.timer) clearTimeout(prev.timer);
-        const holdTimer = setTimeout(() => {
-          recentlyExitedTrees.delete(pid);
-        }, RECENT_EXIT_HOLD_MS);
-        holdTimer.unref?.();
-        recentlyExitedTrees.set(pid, {
-          trackedPids: descendants,
-          rootStartId,
-          preSpawnPgidBaseline,
-          stepSpawnEpochSec,
-          stepSpawnStartTick,
-          stepLabel,
-          warnState: activeEntry,
-          timer: holdTimer,
-        });
-        scheduleRemoveSignalHooksIfIdle(SIGNAL_UNHOOK_DELAY_MS);
-      } else {
-        scheduleRemoveSignalHooksIfIdle(0);
-      }
-      const rec = pid ? lingeringGroups.get(pid) : null;
-      if (rec && !isLingeringRecordAlive(pid, rec)) {
-        clearLingeringGroup(pid);
-      }
+      clearTimers();
+      signal?.removeEventListener('abort', onAbort);
+      program.release();
     };
 
     const decodeStderrTail = () =>
@@ -348,7 +209,7 @@ export async function runPipeline({
       }, timeoutMs);
     }
 
-    const finish = () => {
+    const finish = async () => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -358,7 +219,11 @@ export async function runPipeline({
       try { proc.stdout?.destroy(); } catch {}
       try { proc.stderr?.destroy(); } catch {}
 
-      if (signalCancelled || shutdownSignal !== null) {
+      try {
+        // A program that ended by the signal of a Ctrl+C is often heard before the Ctrl+C itself.
+        await run.mayGoOn({ code: exitCode, signal: exitSignal });
+      } catch (err) {
+        reject(abortError ?? attachStderrTail(err));
         return;
       }
 
@@ -374,19 +239,7 @@ export async function runPipeline({
           code: exitSignal,
         });
         err.signal = exitSignal;
-        const finalErr = attachStderrTail(err);
-        if (heldForCtrlC) {
-          // Defer settling briefly when a non-isolated child died of SIGINT/SIGTERM so the parent's
-          // own signal handler (handleParentSignal) runs first on terminal/killpg Ctrl+C. If the
-          // parent was signalled, stay pending (N2) so escalation completes and re-raises 130/143;
-          // if the child was killed by a third party, reject normally after the defer window.
-          setTimeout(() => {
-            if (signalCancelled || shutdownSignal !== null) return;
-            reject(finalErr);
-          }, CTRL_C_SETTLE_DEFER_MS);
-          return;
-        }
-        reject(finalErr);
+        reject(attachStderrTail(err));
         return;
       }
 
@@ -423,7 +276,7 @@ export async function runPipeline({
 
     // B2: 5 s idle timer reset on every stdout chunk; warns loudly on stderr if it cuts waiting.
     const schedulePostExitIdle = (warnOnTimeout) => {
-      if (settled || !exited) return;
+      if (settled || !exited || abortError) return;
       if (postExitIdleTimer) clearTimeout(postExitIdleTimer);
       postExitIdleTimer = setTimeout(() => {
         postExitIdleTimer = null;
@@ -439,11 +292,7 @@ export async function runPipeline({
     };
 
     const maybeFinishAfterExit = () => {
-      if (settled || !exited) return;
-      if (signalCancelled || abortError) {
-        finish();
-        return;
-      }
+      if (settled || !exited || abortError) return;
       if (!stdoutClosed) {
         schedulePostExitIdle(true);
         return;
@@ -518,11 +367,6 @@ export async function runPipeline({
       exited = true;
       exitCode = code;
       exitSignal = sig;
-      // Direct child is now reaped; immediately drop its PID from tracked maps so a reused PID is never signaled.
-      if (pid) {
-        liveTrackedPids.delete(pid);
-        lingeringGroups.get(pid)?.trackedPids?.delete(pid);
-      }
       maybeFinishAfterExit();
     });
 

@@ -1,5 +1,10 @@
 {# Cached SHA-256 integrity hashing for fbin binaries (`computeFileSha256`, `cachedFileSha256`); included by call-bin.js.njk unconditionally. #}
 
+// Per-process sha256 cache keyed by `${path}\0${size}\0${mtimeMs}\0${ino}\0${ctimeMs}` so loops
+// calling the same compiled binary avoid re-hashing ~90 MB executables while detecting same-size
+// in-place swaps (ctimeMs changes) and renames onto a new inode (ino changes).
+const sha256Cache = new Map();
+
 function computeFileSha256(filePath, { crypto, fs }) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');

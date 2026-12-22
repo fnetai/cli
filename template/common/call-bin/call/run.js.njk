@@ -1,4 +1,4 @@
-{# Single cohesive exported `callBin` function (~435L; shared closure state across stdout/stderr/timeout/exit handlers — kept intact for byte-identical output, mirroring Rust call_bin/call/run.rs.njk); included by call/index.js.njk unconditionally. #}
+{# Single cohesive exported `callBin` function (shared closure state across stdout/stderr/timeout/exit handlers, the same step as Rust call_bin/call/run.rs.njk, which still ends its program in another way (fnetai/cli#515)); included by call/index.js.njk unconditionally. #}
 
 /**
  * Invokes an fbin-installed Flownet binary using the call/1 protocol.
@@ -16,11 +16,9 @@ export async function callBin({
   cwd,
   signal,
 }) {
-  // 0. Once parent SIGINT/SIGTERM shutdown has started, leave any new call pending so
-  // no except: handler or further flow step runs before the signal is re-raised (N2).
-  if (shutdownSignal !== null) {
-    return new Promise(() => {});
-  }
+  // 0. A step that begins while the program is ending does not start, nor does any after it (N2).
+  const run = new Run(() => makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' }));
+  await run.mayGoOn();
 
   // 1. Validate inputs before touching the registry or spawning.
   let payloadObj;
@@ -108,20 +106,19 @@ export async function callBin({
 
   const record = await resolveCallableBinary(name, mods);
 
-  if (shutdownSignal !== null) {
-    return new Promise(() => {});
-  }
+  await run.mayGoOn();
   if (signal?.aborted) {
     throw makeFlowError(`bin:${name} cancelled`, { name: 'BinaryCallError', code: 'CANCELLED' });
   }
 
   // 3. Spawn and run call/1 protocol.
   const stepLabel = step || `bin:${name}`;
+  const mark = newMark();
   const spawnOpts = {
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,
-    env: mergedEnv,
+    env: stepEnv(mergedEnv, mark),
     ...(cwd !== undefined ? { cwd } : {}),
   };
 
@@ -141,7 +138,7 @@ export async function callBin({
       return;
     }
 
-    const pid = proc.pid;
+    const program = followStep(proc, { mark, stepLabel, group: spawnOpts.detached });
     let settled = false;
     let exited = false;
     let exitCode = null;
@@ -149,8 +146,6 @@ export async function callBin({
     let stdoutClosed = false;
     let stderrClosed = false;
     let abortError = null;
-    let signalCancelled = false;
-    let terminating = false;
     let timeoutTimer = null;
     let postExitGraceTimer = null;
     let stderrDrainTimer = null;
@@ -163,71 +158,24 @@ export async function callBin({
 {%- endif %}
     const stderrForwarder = createStderrForwarder(stepLabel{% if secretsEnabled %}, (line) => redactor.redact(line){% endif %});
 
-    const terminateGroup = () => {
-      if (terminating) return;
-      terminating = true;
-      if (pid) {
-        beginGroupTermination(pid, {
-          isolated: true,
-          isRootExited: () => exited,
-          stepLabel,
-        });
-      }
-    };
-
+    // The step goes on when nothing of the program is left. Until then it may clean up and write.
     const failAbort = (err) => {
-      if (abortError || signalCancelled) return;
+      if (abortError || settled) return;
       abortError = err;
+      clearTimers();
       try { proc.stdin?.destroy(); } catch {}
-      try { proc.stdout?.destroy(); } catch {}
-      try { proc.stderr?.destroy(); } catch {}
-      terminateGroup();
-      if (exited) finish();
+      program.end().then(() => finish());
     };
 
-    const activeEntry = {
-      pid,
-      isolated: true,
-      stepLabel,
-      isRootExited: () => exited,
-      terminate: terminateGroup,
-      cancelBySignal: () => {
-        if (signalCancelled) return;
-        signalCancelled = true;
-        try { proc.stdin?.destroy(); } catch {}
-        try { proc.stdout?.destroy(); } catch {}
-        try { proc.stderr?.destroy(); } catch {}
-        terminateGroup();
-        if (exited) finish();
-      },
+    const clearTimers = () => {
+      for (const timer of [timeoutTimer, postExitGraceTimer, stderrDrainTimer]) clearTimeout(timer);
+      timeoutTimer = postExitGraceTimer = stderrDrainTimer = null;
     };
-    if (pid) {
-      ensureExitHook();
-      activeChildren.add(activeEntry);
-      ensureSignalHooks();
-    }
 
     const cleanup = () => {
-      if (timeoutTimer) {
-        clearTimeout(timeoutTimer);
-        timeoutTimer = null;
-      }
-      if (postExitGraceTimer) {
-        clearTimeout(postExitGraceTimer);
-        postExitGraceTimer = null;
-      }
-      if (stderrDrainTimer) {
-        clearTimeout(stderrDrainTimer);
-        stderrDrainTimer = null;
-      }
-      if (signal && onAbort) {
-        signal.removeEventListener('abort', onAbort);
-      }
-      activeChildren.delete(activeEntry);
-      scheduleRemoveSignalHooksIfIdle(0);
-      if (pid && lingeringGroups.has(pid) && !isGroupAlive(pid, exited)) {
-        clearLingeringGroup(pid);
-      }
+      clearTimers();
+      signal?.removeEventListener('abort', onAbort);
+      program.release();
     };
 
     const onAbort = () => {
@@ -267,7 +215,7 @@ export async function callBin({
       return makeFlowError(message, { name: 'BinaryCallError', code });
     };
 
-    const finish = () => {
+    const finish = async () => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -278,9 +226,11 @@ export async function callBin({
       try { proc.stdout?.destroy(); } catch {}
       try { proc.stderr?.destroy(); } catch {}
 
-      // Once the parent received SIGINT/SIGTERM, leave the step promise pending so no
-      // except: block or further step runs before the signal is re-raised (N2).
-      if (signalCancelled || shutdownSignal !== null) {
+      try {
+        // Never resolves once the program is told to end, so that no except: block or further step runs (N2).
+        await run.mayGoOn({ code: exitCode, signal: exitSignal });
+      } catch (err) {
+        reject(abortError ?? err);
         return;
       }
 
@@ -373,11 +323,7 @@ export async function callBin({
     });
 
     const maybeFinishAfterExit = () => {
-      if (settled || !exited) return;
-      if (signalCancelled || abortError) {
-        finish();
-        return;
-      }
+      if (settled || !exited || abortError) return;
       if (!stdoutClosed) return;
       if (stderrClosed) {
         finish();
@@ -430,7 +376,8 @@ export async function callBin({
       exited = true;
       exitCode = code;
       exitSignal = sig;
-      if (signalCancelled || abortError || stdoutClosed) {
+      if (abortError) return;
+      if (stdoutClosed) {
         maybeFinishAfterExit();
         return;
       }

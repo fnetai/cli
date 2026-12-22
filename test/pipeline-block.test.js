@@ -781,157 +781,6 @@ sys.exit(os.waitstatus_to_exitcode(status))
     expect(await waitForPidDead(cancelGcPid, 5000)).toBe(true);
   }, 180_000);
 
-  test('#338 unit: PID-identity verification skips reused PIDs, handles /proc stat & ps lstart, tracks reparented grandchildren and post-snapshot forks', async () => {
-    const { dir, res } = buildFlow({
-      'fnet.yml': 'name: tree-unit\nfeatures:\n  print_steps: false\n  s::runtime.type: bun\n',
-      'fnet/flows.yaml': `main:
-  steps:
-    - p:
-        pipeline: bun
-        args: ['-e', 'console.log("{}")']
-        return: e::result?.value
-`,
-    }, { mode: 'file' });
-    expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
-
-    const callBinPath = path.join(dir, '.workspace', 'src', 'default', 'call-bin.js');
-    const { __processTreeInternals } = await import(pathToFileURL(callBinPath).href);
-    const { parseProcStat, parsePsOutput, reconcileTrackedTree } = __processTreeInternals;
-
-    // 1. Linux /proc/<pid>/stat parser handles spaces and nested parentheses inside comm + pgid (field 5)
-    const statLine = '4242 (my (weird) proc) S 1000 555 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765432 1024 10 18446744073709551615 0 0';
-    expect(parseProcStat(statLine)).toEqual({
-      pid: 4242,
-      ppid: 1000,
-      pgid: 555,
-      zombie: false,
-      startId: 'proc:98765432',
-      startTick: 98765432,
-      startSec: null,
-    });
-    const zombieLine = '4243 (defunct) Z 1000 555 1000 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 1 0 98765499 0 0';
-    expect(parseProcStat(zombieLine)?.zombie).toBe(true);
-
-    // 2. macOS/BSD ps output parser extracts pid, ppid, pgid, zombie flag, and normalized lstart
-    const psOut = [
-      '  1000     1  555 S    Thu Dec 17 23:00:01 2026',
-      '  2000  1000  555 S    Thu Dec 17 23:00:02 2026',
-      '  3000  2000  555 Z+   Thu Dec 17 23:00:03 2026',
-    ].join('\n');
-    const parsedPs = parsePsOutput(psOut);
-    expect(parsedPs.byPid.get(2000)).toEqual({
-      pid: 2000,
-      ppid: 1000,
-      pgid: 555,
-      zombie: false,
-      startId: 'ps:Thu Dec 17 23:00:02 2026',
-      startTick: null,
-      startSec: Math.floor(Date.parse('Thu Dec 17 23:00:02 2026') / 1000),
-    });
-    expect(parsedPs.byPid.get(3000)?.zombie).toBe(true);
-
-    // 3. Initial discovery: root 1000 -> child 2000 -> grandchild 3000
-    const tracked = new Map();
-    const snap1 = parsePsOutput([
-      '  1000     1  555 S    Thu Dec 17 23:00:01 2026',
-      '  2000  1000  555 S    Thu Dec 17 23:00:02 2026',
-      '  3000  2000  555 S    Thu Dec 17 23:00:03 2026',
-    ].join('\n'));
-    const r1 = reconcileTrackedTree(tracked, snap1, {
-      rootPid: 1000,
-      rootExited: false,
-      rootStartId: null,
-      selfPidOverride: 500,
-    });
-    expect(r1.rootStartId).toBe('ps:Thu Dec 17 23:00:01 2026');
-    // Deepest-descendant-first: 3000, 2000, 1000
-    expect(r1.verifiedPids).toEqual([3000, 2000, 1000]);
-
-    // 4. Item 1 (PID reuse) + Item 2 (reparented grandchild) + Item 3 (post-snapshot fork):
-    //    - Root 1000 exited and was REUSED by unrelated process with a newer lstart!
-    //    - Child 2000 exited and was REUSED by unrelated process with a newer lstart (which even has its own child 2999)!
-    //    - Grandchild 3000 survived, got reparented to init (ppid=1) with SAME lstart, and forked 4000!
-    const snap2 = parsePsOutput([
-      '  1000     1  999 S    Thu Dec 17 23:00:05 2026',
-      '  2000     1  999 S    Thu Dec 17 23:00:05 2026',
-      '  2999  2000  999 S    Thu Dec 17 23:00:05 2026',
-      '  3000     1  555 S    Thu Dec 17 23:00:03 2026',
-      '  4000  3000  555 S    Thu Dec 17 23:00:04 2026',
-    ].join('\n'));
-    const r2 = reconcileTrackedTree(tracked, snap2, {
-      rootPid: 1000,
-      rootExited: true,
-      rootStartId: r1.rootStartId,
-      selfPidOverride: 500,
-    });
-    // Reused 1000, reused 2000, and unrelated 2999 MUST NOT be signaled!
-    // Reparented 3000 and its post-snapshot fork 4000 MUST be verified deepest-first!
-    expect(r2.verifiedPids).toEqual([4000, 3000]);
-    expect(r2.newlyAdded).toEqual([4000]);
-    expect(tracked.has(1000)).toBe(false);
-    expect(tracked.has(2000)).toBe(false);
-    expect(tracked.has(2999)).toBe(false);
-
-    // 5. #339 parent-signal pgid init-orphan adoption rule + pre-spawn baseline (#470):
-    //    Only on parent-signal path (`adoptInitOrphansInPgid: true`) WITH a valid pre-spawn baseline,
-    //    adopt ppid===1 in selfPgid absent from baseline and started >= stepSpawn.
-    const stepSpawnSec = Math.floor(Date.parse('Thu Dec 17 23:00:10 2026') / 1000);
-    const snapPgid = parsePsOutput([
-      '   500     1  555 S    Thu Dec 17 23:00:05 2026', // self (flow) -> NEVER adopted
-      '   501     1  555 S    Thu Dec 17 23:00:08 2026', // older than stepSpawn -> NOT adopted
-      '   502     1  777 S    Thu Dec 17 23:00:12 2026', // different pgid -> NOT adopted
-      '   503   888  555 S    Thu Dec 17 23:00:12 2026', // ppid !== 1 (subreaper) -> NOT adopted
-      '   504     1  555 S    Thu Dec 17 23:00:10 2026', // same pgid, ppid===1, absent from baseline, start == stepSpawn -> ADOPTED
-      '   505   504  555 S    Thu Dec 17 23:00:11 2026', // child of adopted 504 -> ADOPTED via BFS
-      '   506     1  555 Z    Thu Dec 17 23:00:12 2026', // zombie -> NOT adopted
-      '   507     1  555 S    Thu Dec 17 23:00:10 2026', // same second as stepSpawn, PRESENT in pre-spawn baseline -> NOT adopted!
-    ].join('\n'));
-    const preSpawnBaseline = new Map([
-      [500, 'ps:Thu Dec 17 23:00:05 2026'],
-      [501, 'ps:Thu Dec 17 23:00:08 2026'],
-      [507, 'ps:Thu Dec 17 23:00:10 2026'],
-    ]);
-
-    // Timeout / abort path (`adoptInitOrphansInPgid: false`): adopts NOTHING!
-    const trackedTimeout = new Map();
-    const rTimeout = reconcileTrackedTree(trackedTimeout, snapPgid, {
-      rootPid: 600,
-      rootExited: true,
-      adoptInitOrphansInPgid: false,
-      preSpawnPgidBaseline: preSpawnBaseline,
-      stepSpawnEpochSec: stepSpawnSec,
-      selfPidOverride: 500,
-      selfPgidOverride: 555,
-    });
-    expect(rTimeout.verifiedPids).toEqual([]);
-
-    // Missing/failed baseline (`preSpawnPgidBaseline: null`): pgid adoption disabled -> adopts NOTHING!
-    const trackedNoBase = new Map();
-    const rNoBase = reconcileTrackedTree(trackedNoBase, snapPgid, {
-      rootPid: 600,
-      rootExited: true,
-      adoptInitOrphansInPgid: true,
-      preSpawnPgidBaseline: null,
-      stepSpawnEpochSec: stepSpawnSec,
-      selfPidOverride: 500,
-      selfPgidOverride: 555,
-    });
-    expect(rNoBase.verifiedPids).toEqual([]);
-
-    // Parent-signal path (`adoptInitOrphansInPgid: true`) with baseline: adopts 504 + child 505 ONLY (skips same-second 507)!
-    const trackedSig = new Map();
-    const rSig = reconcileTrackedTree(trackedSig, snapPgid, {
-      rootPid: 600,
-      rootExited: true,
-      adoptInitOrphansInPgid: true,
-      preSpawnPgidBaseline: preSpawnBaseline,
-      stepSpawnEpochSec: stepSpawnSec,
-      selfPidOverride: 500,
-      selfPgidOverride: 555,
-    });
-    expect(rSig.verifiedPids).toEqual([505, 504]);
-  }, 60_000);
-
   test.skipIf(IS_WIN)('#338 items 1-5: PID-reuse safety before SIGKILL, PTY Ctrl+C kills background grandchildren, post-snapshot fork in TERM handler, Linux /proc & missing-ps warning, async non-blocking escalation', async () => {
     const markerDir = makeTempDir('fnet-338-markers-');
     const ctrlcGcPid1 = path.join(markerDir, 'ctrlc-gc1.pid');
@@ -1029,8 +878,8 @@ setTimeout(() => {}, 30000);
           result: out
           return: v::out
 
-    - m-earlier-step-survives:
-        if::e::v.mode === 'earlier-step-survives':
+    - m-earlier-step-job:
+        if::e::v.mode === 'earlier-step-job':
           call: two-steps-same-second
           args:
             earlier_pidfile: v::earlier_pidfile
@@ -1248,67 +1097,9 @@ sys.exit(os.WEXITSTATUS(status))
     const nopsDirect = Number(fs.readFileSync(nopsChildPid, 'utf8').trim());
     const nopsGc = Number(fs.readFileSync(nopsGcPid, 'utf8').trim());
     expect(await waitForPidDead(nopsDirect, 5000)).toBe(true);
-    if (process.platform === 'linux') {
-      // On Linux, /proc walk works with zero ps binary and prints no warning!
-      expect(await waitForPidDead(nopsGc, 5000)).toBe(true);
-      expect(rNoPs.stderr).not.toContain('unable to walk descendant processes');
-    } else {
-      // On macOS/non-Linux without ps, prints one-line warning and kills direct child safely.
-      expect(rNoPs.stderr).toContain('[t] warning: unable to walk descendant processes (ps not found)');
-      const warnMatches = rNoPs.stderr.match(/unable to walk descendant processes/g) || [];
-      expect(warnMatches.length).toBe(1);
-      try { process.kill(nopsGc, 'SIGKILL'); } catch {}
-    }
-
-    // Item 1 (real live decoy process on non-Linux via mock ps shim):
-    // Prove a decoy process whose PID was recorded with an older lstart is NOT SIGKILLed when
-    // the fresh snapshot at SIGKILL time reports a different lstart (simulating PID reuse)!
-    if (process.platform !== 'linux') {
-      const decoy = spawn(sleepBin || 'sleep', ['30'], { stdio: 'ignore' });
-      try {
-        expect(isPidAlive(decoy.pid)).toBe(true);
-        const mockBin = makeTempDir('fnet-338-mock-ps-');
-        const counterFile = path.join(markerDir, 'ps-calls.count');
-        const realPs = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
-        fs.symlinkSync(process.execPath, path.join(mockBin, 'bun'));
-        fs.symlinkSync(shBin, path.join(mockBin, 'sh'));
-        if (sleepBin) fs.symlinkSync(sleepBin, path.join(mockBin, 'sleep'));
-        // First 2 ps calls lie that decoy.pid is a child of stubbornPid with an old lstart (1970);
-        // subsequent calls (including at SIGKILL) return real ps output where decoy.pid has its real lstart!
-        fs.writeFileSync(
-          path.join(mockBin, 'ps'),
-          `#!/bin/sh
-n=0
-if [ -f "${counterFile}" ]; then n=$(cat "${counterFile}"); fi
-n=$((n + 1))
-echo "$n" > "${counterFile}"
-out=$("${realPs}" "$@")
-if [ "$n" -le 2 ] && [ -f "${stubbornPid}" ]; then
-  sp=$(cat "${stubbornPid}")
-  printf '%s\\n' "$out" | grep -v "^[[:space:]]*${decoy.pid}[[:space:]]"
-  printf '%6d %6d %6d S    Thu Jan  1 00:00:00 1970\\n' "${decoy.pid}" "$sp" "$sp"
-else
-  printf '%s\\n' "$out"
-fi
-`,
-          { mode: 0o755 }
-        );
-        const rReuse = spawnSync(process.execPath, [cliEntry, '--mode', 'stubborn', '--stdout-format', 'json'], {
-          cwd: dir,
-          env: { ...env, PATH: `${mockBin}:${env.PATH || ''}` },
-          encoding: 'utf8',
-          timeout: 15_000,
-        });
-        expect({ status: rReuse.status, out: rReuse.stdout }).toMatchObject({ status: 0 });
-        expect(JSON.parse(rReuse.stdout.trim())).toEqual({ caught: true, code: 'TIMEOUT' });
-        const sPid = Number(fs.readFileSync(stubbornPid, 'utf8').trim());
-        expect(await waitForPidDead(sPid, 7000)).toBe(true);
-        // Decoy process MUST still be alive — SIGKILL skipped it because its lstart changed!
-        expect(isPidAlive(decoy.pid)).toBe(true);
-      } finally {
-        try { decoy.kill('SIGKILL'); } catch {}
-      }
-    }
+    // Neither Linux (/proc) nor macOS (the kernel is asked) needs a `ps` to find the grandchild.
+    expect(await waitForPidDead(nopsGc, 5000)).toBe(true);
+    expect(rNoPs.stderr).not.toContain('unable to walk descendant processes');
 
     // Item 5: Async non-blocking escalation keeps the event loop responsive while waiting on a
     // SIGTERM-ignoring process (no 14 ms sync `ps` stalls every 50 ms).
@@ -1352,59 +1143,12 @@ fi
       const psCount = fs.existsSync(psLog)
         ? fs.readFileSync(psLog, 'utf8').trim().split('\n').filter(Boolean).length
         : 0;
-      expect(psCount).toBeGreaterThanOrEqual(1);
-      expect(psCount).toBeLessThanOrEqual(4);
-    }
-
-    // #339 #473 latency guard: with NO controlling TTY (piped stdio), non-isolated pipeline: steps
-    // MUST NOT call the pre-spawn baseline snapshot (asserted via injected counter, not timing).
-    {
-      const callBinSrc = path.join(dir, '.workspace', 'src', 'default', 'call-bin.js');
-      const noTtyBin = makeTempDir('fnet-339-notty-ps-');
-      const noTtyPsLog = path.join(markerDir, 'notty-ps.count');
-      const realPs = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
-      if (process.platform !== 'linux') {
-        fs.writeFileSync(
-          path.join(noTtyBin, 'ps'),
-          `#!/bin/sh\necho x >> "${noTtyPsLog}"\nexec "${realPs}" "$@"\n`,
-          { mode: 0o755 }
-        );
-      }
-      const noTtyCheck = spawnSync(
-        process.execPath,
-        bunNoInstallArgs([
-          '-e',
-          `import { pathToFileURL } from 'node:url';
-const mod = await import(pathToFileURL(process.argv[1]).href);
-for (let i = 0; i < 5; i++) {
-  await mod.runPipeline({ binary: 'true', format: 'text' });
-}
-console.log(JSON.stringify({
-  isTTY: Boolean(process.stdin.isTTY || process.stdout.isTTY || process.stderr.isTTY),
-  baselines: mod.__processTreeInternals.getPreSpawnBaselineCount(),
-}));`,
-          callBinSrc,
-        ]),
-        {
-          cwd: dir,
-          env: process.platform !== 'linux' ? { ...env, PATH: `${noTtyBin}:${env.PATH || ''}` } : env,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          encoding: 'utf8',
-          timeout: 15_000,
-        }
-      );
-      expect({ status: noTtyCheck.status, err: noTtyCheck.stderr }).toMatchObject({ status: 0 });
-      expect(JSON.parse(noTtyCheck.stdout.trim())).toEqual({ isTTY: false, baselines: 0 });
-      if (process.platform !== 'linux') {
-        const psCalls = fs.existsSync(noTtyPsLog)
-          ? fs.readFileSync(noTtyPsLog, 'utf8').trim().split('\n').filter(Boolean).length
-          : 0;
-        expect(psCalls).toBe(0);
-      }
+      // macOS is asked by its kernel, Linux by /proc: a step costs no `ps`.
+      expect(psCount).toBe(0);
     }
 
     // #339 D×δ killpg(SIGINT) matrix + #470 same-second safety repros under a real PTY (interactive
-    // terminal where controlling TTY is true, pre-spawn baseline runs, and pgid adoption is active):
+    // terminal):
     if (HAS_PYTHON3) {
       // Helper: runs argv under pty.fork(), waits for wait_pid_file, sleeps delta_ms, sends SIGINT
       // to the foreground process group (killpg), and exits with the child's exit code (130 on SIGINT).
@@ -1486,9 +1230,8 @@ sys.exit(os.WEXITSTATUS(status))
         expect(await waitForPidDead(bgPid, 6000)).toBe(true);
       }
 
-      // 2. #470 safety repro 1: a background job left by an EARLIER pipeline: step in the same
-      //    wall-clock second MUST survive killpg(SIGINT) on the next step (excluded by pre-spawn
-      //    baseline), while the current step's own background job IS killed.
+      // 2. A background job left by an EARLIER step ends with the flow as well: Ctrl+C ends all that the
+      //    flow started, as it does for `shell:` (#515). Until 1.71.0 it was left, as nothing proved whose it was.
       const earlierPidFile = path.join(markerDir, 'earlier-step.pid');
       const nextStepPidFile = path.join(markerDir, 'next-step.pid');
       let earlierBgPid = 0;
@@ -1503,7 +1246,7 @@ sys.exit(os.WEXITSTATUS(status))
             process.execPath,
             cliEntry,
             '--mode',
-            'earlier-step-survives',
+            'earlier-step-job',
             '--earlier_pidfile',
             earlierPidFile,
             '--pidfile',
@@ -1519,8 +1262,7 @@ sys.exit(os.WEXITSTATUS(status))
         earlierBgPid = Number(fs.readFileSync(earlierPidFile, 'utf8').trim());
         const nextBgPid = Number(fs.readFileSync(nextStepPidFile, 'utf8').trim());
         expect(await waitForPidDead(nextBgPid, 6000)).toBe(true);
-        // Earlier step's same-second background job MUST still be alive!
-        expect(isPidAlive(earlierBgPid)).toBe(true);
+        expect(await waitForPidDead(earlierBgPid, 6000)).toBe(true);
       } finally {
         if (earlierBgPid > 1) {
           try { process.kill(earlierBgPid, 'SIGKILL'); } catch {}
@@ -1528,7 +1270,7 @@ sys.exit(os.WEXITSTATUS(status))
       }
 
       // 3. #470 safety repro 2: a same-second shell-pipeline sibling (`sh -c 'sleep 60 ... &' | flow`)
-      //    in a real PTY (flow stdout/stderr is TTY -> baseline active) MUST survive killpg(SIGINT),
+      //    in a real PTY (started beside the flow, not by it) MUST survive killpg(SIGINT),
       //    while the flow's own step job IS killed.
       const sibPidFile = path.join(markerDir, 'shell-sib.pid');
       const afterSibPidFile = path.join(markerDir, 'after-sib.pid');

@@ -22,6 +22,8 @@ import { childEnv } from '@fnet/shell-flow';
  * @param {import('@fnet/shell-flow').ProcessManager} options.processManager - Follows it
  */
 async function runInPlace(command, args, { cwd, env, processManager }) {
+  // Without its folder a program cannot start, and the system says the same as for a program that is not there.
+  if (!fs.existsSync(cwd)) throw new Error(`${cwd} does not exist. Build the project first.`);
   const subprocess = spawn(command, args, { cwd, stdio: 'inherit', shell: false, env: childEnv(env) });
   processManager.track(subprocess);
   const [code, signal] = await new Promise((resolve, reject) => {
