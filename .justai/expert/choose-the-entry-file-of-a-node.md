@@ -10,7 +10,7 @@ summary: |
   A node project builds `src/index.<ext>` by default, and can build another file instead with
   `entry:` in `fnode.yml` (optionally behind a tag, `t::<tag>::entry:`) or `--entry <path>` on
   `fnode build`, `fnode build:dev`, `fnode file` and `fnode deploy`. Pass-through commands
-  (`fnode cli`, `fnode bun`, `fnode npm`, etc.) never read `--entry`, so a node whose own input
+  (`fnode cli`, `fnode bun`, `fnode cargo`, etc.) never read `--entry`, so a node whose own input
   has an `entry` flag keeps receiving it.
 
 queries:
@@ -74,7 +74,7 @@ fnode cli --name Ada
 
 ## Pass-through commands keep `--entry` for your program
 
-Only `fnode build`, `fnode build:dev`, `fnode file`, and `fnode deploy` read `--entry`. Pass-through commands (`fnode cli`, `fnode bun`, `fnode npm`, `fnode cargo`, etc.) leave `--entry` untouched, so a node whose own input schema has an `entry` parameter still receives it:
+Only `fnode build`, `fnode build:dev`, `fnode file`, and `fnode deploy` read `--entry`. Pass-through commands (`fnode cli`, `fnode bun`, `fnode cargo`, etc.) leave `--entry` untouched, so a node whose own input schema has an `entry` parameter still receives it:
 
 ```bash
 fnode cli --name Ada --entry custom-value

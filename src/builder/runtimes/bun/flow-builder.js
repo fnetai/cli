@@ -47,6 +47,7 @@ import {
   checkResourceRuntime,
 } from './js-frontend-hooks.js';
 import { lowerTreeToBun } from './lower-ir.js';
+import { readFormatterError } from '../../api/format-files/read-error.js';
 
 // Whether a flow definition enables back-navigation (`features.back === true`).
 const backEnabledOf = (definition) => definition?.features?.back === true;
@@ -752,12 +753,9 @@ class Builder {
    * build ended with "Building workflow failed! undefined".
    */
   unwrittenStepOf(said) {
-    // [error] default/blocks/B_0_0_new.js: SyntaxError: Unexpected token, expected "," (39:24)
-    const first = said.split('\n').map(line => /^\[error\] (.+?): (\w*Error): (.+?)(?: \((\d+):(\d+)\))?$/.exec(line.trim())).find(Boolean);
-    if (!first) return undefined;
-    const [, file, , reason, line] = first;
-    // [error] > 39 |           import {  as LIBRARY } from "yocto-queue";
-    const marked = said.split('\n').map(one => /^\[error\]\s*>\s*\d+ \|(.*)$/.exec(one)).find(Boolean)?.[1]?.trim();
+    const broken = readFormatterError(said);
+    if (!broken) return undefined;
+    const { file, reason, line, code: marked } = broken;
     const base = path.basename(file);
     const node = Object.values(this.#root?.context?.index || {}).find(one => `${one.codeKey}.js` === base);
     const where = node

@@ -27,7 +27,7 @@ export default async function formatFiles({ setProgress, context }) {
   // default bun fmt also skips what git ignores, and a project's .gitignore names .workspace/:
   // it then formats nothing, silently, with exit code 0.
   const bun = needBun('to format the files it wrote');
-  const result = await fnetShellJs(`"${bun}" fmt --no-script --log-level=warn --ignore-path=.gitignore "${srcDir}" "*.{js,cjs,mjs,json,yaml,html}"`, { cwd: projectDir }).catch(failed => failed);
+  const result = await fnetShellJs(`"${bun}" fmt --no-script --log-level=warn --ignore-path=.gitignore --no-error-on-unmatched-pattern "${srcDir}" "*.{js,cjs,mjs,json,yaml,html}"`, { cwd: projectDir }).catch(failed => failed);
   if (result?.code === 0) return;
 
   const said = String(result?.stderr || result?.message || result?.stdout || '').trim();

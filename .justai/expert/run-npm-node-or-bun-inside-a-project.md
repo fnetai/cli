@@ -73,7 +73,10 @@ with no stand-in. What they were used for:
 | `fnode npx <package>` | `fnode bun x <package>` |
 
 The build's own tools run with Bun as well: it formats what it writes with `bun fmt` and runs
-its build script with `bun run`. Without Bun on the PATH a build stops and says so; it does
+its build script with `bun run`. `bun fmt` follows the formatting settings it finds in the
+project or in a folder above it: `.prettierrc`, `.editorconfig`, or `[fmt]` in `bunfig.toml`. They
+change how the generated files look, not what they do; an unknown key in `[fmt]` stops the build.
+Without Bun on the PATH a build stops and says so; it does
 not fall back to npm or npx.
 
 Before 1.28.0 these commands always ended with `0`, and an argument with a space reached the

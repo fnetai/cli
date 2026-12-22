@@ -67,6 +67,17 @@ test('the build formats a workspace that git ignores, and still refuses a broken
   await expect(format()).rejects.toThrow('The files the build wrote could not be formatted');
 }, 60_000);
 
+test('no build or deploy step runs npm or npx', () => {
+  const found = [];
+  for (const file of new Bun.Glob('src/**/*.js').scanSync({ cwd: REPO })) {
+    fs.readFileSync(path.join(REPO, file), 'utf8').split('\n').forEach((line, i) => {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+      if (/['"`](npm|npx) (install|publish|run|pack|exec|--yes)\b|spawn\(['"](npm|npx)['"]|: *['"](npm|npx)['"],? *\[/.test(line)) found.push(`${file}:${i + 1} ${line.trim()}`);
+    });
+  }
+  expect(found).toEqual([]);
+});
+
 test('fnode and fnet no longer have the commands npm, node and npx', () => {
   for (const cli of ['fnode', 'fnet']) {
     const child = Bun.spawnSync(['bun', path.join(REPO, 'src', `${cli}-cli`, 'index.js'), '--help'], { stdout: 'pipe', stderr: 'pipe' });
