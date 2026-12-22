@@ -43,7 +43,7 @@ function beginGroupTermination(
     rootStartId = null,
     isRootExited = () => false,
     stepLabel = String(pid),
-    warnedWalkUnavailable = false,
+    warnState = {},
     fromParentSignal = false,
     preSpawnPgidBaseline = null,
     stepSpawnEpochSec = null,
@@ -133,7 +133,7 @@ function beginGroupTermination(
     stepSpawnEpochSec,
     stepSpawnStartTick,
     walkUnavailable: false,
-    warnedWalkUnavailable,
+    warnState,
     pendingInit: true,
     inFlightScan: false,
     lastScanAt: 0,
@@ -154,7 +154,7 @@ function beginGroupTermination(
 
   const runAsyncScan = (cur, { initial = false, atDeadline = false } = {}) => {
     cur.inFlightScan = true;
-    snapshotProcessesAsync().then((res) => {
+    snapshotProcessesFreshAsync().then((res) => {
       cur.inFlightScan = false;
       if (initial) cur.pendingInit = false;
       if (cur.cancelled || lingeringGroups.get(pid) !== cur) return;
@@ -162,7 +162,7 @@ function beginGroupTermination(
 
       if (!res.snapshot) {
         cur.walkUnavailable = true;
-        warnWalkUnavailable(cur.stepLabel, res.reason, cur);
+        warnWalkUnavailable(cur.stepLabel, res.reason, cur.warnState);
         if (atDeadline || Date.now() >= deadline) {
           // Never SIGKILL unverified descendants; only signal our unreaped direct child.
           if (!cur.isRootExited() && isPidAlive(pid)) {

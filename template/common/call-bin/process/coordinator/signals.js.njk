@@ -10,7 +10,7 @@ function killAllTrackedGroupsNow() {
       rootStartId: rec.rootStartId,
       rootExited: rec.isRootExited(),
       stepLabel: rec.stepLabel,
-      warnState: rec,
+      warnState: rec.warnState,
       fromParentSignal: rec.fromParentSignal === true || fromSignal,
       preSpawnPgidBaseline: rec.preSpawnPgidBaseline ?? null,
       stepSpawnEpochSec: rec.stepSpawnEpochSec ?? null,
@@ -59,7 +59,7 @@ function killAllTrackedGroupsNow() {
         rootStartId: recent.rootStartId,
         rootExited: true,
         stepLabel: recent.stepLabel,
-        warnState: recent,
+        warnState: recent.warnState,
         fromParentSignal: true,
         preSpawnPgidBaseline: recent.preSpawnPgidBaseline ?? null,
         stepSpawnEpochSec: recent.stepSpawnEpochSec ?? null,
@@ -180,8 +180,8 @@ function handleParentSignal(sig) {
   // Also terminate any non-isolated tree whose direct child died of terminal SIGINT/SIGTERM
   // just before this handler ran (leaving reparented background grandchildren, #338 item 2, #339).
   for (const [pid, recent] of [...recentlyExitedTrees.entries()]) {
+    // Kept until `killAllTrackedGroupsNow` has looked once more, as active children are.
     if (recent.timer) clearTimeout(recent.timer);
-    recentlyExitedTrees.delete(pid);
     if (!lingeringGroups.has(pid)) {
       beginGroupTermination(pid, {
         isolated: false,
@@ -189,7 +189,7 @@ function handleParentSignal(sig) {
         rootStartId: recent.rootStartId,
         isRootExited: () => true,
         stepLabel: recent.stepLabel,
-        warnedWalkUnavailable: recent.warnedWalkUnavailable,
+        warnState: recent.warnState,
         fromParentSignal: true,
         preSpawnPgidBaseline: recent.preSpawnPgidBaseline ?? null,
         stepSpawnEpochSec: recent.stepSpawnEpochSec,

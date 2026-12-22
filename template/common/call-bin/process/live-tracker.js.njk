@@ -25,7 +25,7 @@ function runSharedLiveTrackTick() {
   sharedLiveTrackInFlight = true;
   sharedLiveTrackPendingNewEntry = false;
 
-  snapshotProcessesAsync().then((res) => {
+  snapshotProcessesAsyncUncached().then((res) => {
     sharedLiveTrackInFlight = false;
     if (liveTrackedEntries.size === 0) return;
 
