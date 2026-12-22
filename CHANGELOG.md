@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.71.0](https://github.com/fnetai/cli/compare/v1.70.0...v1.71.0) (2026-12-22)
+
+
+### Features
+
+* **deploy:** atom target says who answers the asks and binds the secrets ([#486](https://github.com/fnetai/cli/issues/486)) ([#490](https://github.com/fnetai/cli/issues/490)) ([ae5c2b1](https://github.com/fnetai/cli/commit/ae5c2b1b80547d1c14a2c330a420578354bb3d7f))
+* **deploy:** atom target writes triggers ([#487](https://github.com/fnetai/cli/issues/487)) ([#493](https://github.com/fnetai/cli/issues/493)) ([140c183](https://github.com/fnetai/cli/commit/140c18373b6fadfb65161f333e68d3fffd673c5e))
+* **fbin:** trim compiled programs on request (--trim, features.cli.trim) ([#478](https://github.com/fnetai/cli/issues/478)) ([#489](https://github.com/fnetai/cli/issues/489)) ([902951b](https://github.com/fnetai/cli/commit/902951b0f468dc1cb20b1c03f1161c9f79f50bee))
+* **rust/shell:** warn on bare-number timeout and close parity edges ([#501](https://github.com/fnetai/cli/issues/501)) ([#512](https://github.com/fnetai/cli/issues/512)) ([0d224eb](https://github.com/fnetai/cli/commit/0d224eb7fc78062786c2d6a206fe83b28ace7906))
+* **rust:** support @fnet/shell-flow orchestration, templates, and npm alias ([#460](https://github.com/fnetai/cli/issues/460) Step 5a) ([#498](https://github.com/fnetai/cli/issues/498)) ([aa4e71d](https://github.com/fnetai/cli/commit/aa4e71dac26af73596a648a92483fe84764714c7))
+* **secrets:** look up to the root as @fnet/config 0.3.2 does, skip shared folders ([#494](https://github.com/fnetai/cli/issues/494)) ([bec7ffb](https://github.com/fnetai/cli/commit/bec7ffb531ce1c6f50239e986a52e03fcb9cc48a))
+
+
+### Bug Fixes
+
+* **build:** finish the move from prettier and npm to Bun ([#500](https://github.com/fnetai/cli/issues/500)) ([#510](https://github.com/fnetai/cli/issues/510)) ([d747cbc](https://github.com/fnetai/cli/commit/d747cbcc169695342524a04b35d9de010c457faa))
+* **build:** format the workspace in a git repository again ([#503](https://github.com/fnetai/cli/issues/503)) ([66efbda](https://github.com/fnetai/cli/commit/66efbda6569665a953e9395ea09885be9448e008))
+* **cli:** read a pass-through --ftag as one tag and do not forward it ([#482](https://github.com/fnetai/cli/issues/482)) ([#488](https://github.com/fnetai/cli/issues/488)) ([f2d2c2b](https://github.com/fnetai/cli/commit/f2d2c2b8e47d7ef91d99139c0e5f2319d6327f03))
+
+
+### Documentation
+
+* **changelog:** add visible-behaviour and build notes to 1.70.0 ([#475](https://github.com/fnetai/cli/issues/475)) ([e991c9a](https://github.com/fnetai/cli/commit/e991c9aa5b53adcbc1b19eb12c3c55708504815d))
+* **expert:** answer first, and say where the Rust Cores live ([#481](https://github.com/fnetai/cli/issues/481)) ([4a04933](https://github.com/fnetai/cli/commit/4a0493322fe4255c370c32d1e182e2c57a40535f))
+* **expert:** answer why a compiled binary is 140 MB and how to trim it ([#492](https://github.com/fnetai/cli/issues/492)) ([ce959aa](https://github.com/fnetai/cli/commit/ce959aa59d982e47642d705efd84a2446974dca2))
+* **expert:** build a Bun Core and a Rust Core from one project ([#485](https://github.com/fnetai/cli/issues/485)) ([e37d846](https://github.com/fnetai/cli/commit/e37d846f1e976586c4fa1b3de895875fc9b3aea2))
+* **expert:** title the own command line and page document in the reader's words ([#506](https://github.com/fnetai/cli/issues/506)) ([4283fb4](https://github.com/fnetai/cli/commit/4283fb400bb523ead3e028ab232a90ff9ae152a4))
+* **expert:** write down the plan to move frun, fbin and fservice to Rust ([#480](https://github.com/fnetai/cli/issues/480)) ([f767fcb](https://github.com/fnetai/cli/commit/f767fcbd3c42f69019b1be5f454c7803b4f968a2))
+* **secrets:** the Rust reference and host/05 notes say the climb-to-root rule ([#495](https://github.com/fnetai/cli/issues/495)) ([3168adc](https://github.com/fnetai/cli/commit/3168adc31d6a674d7052a8b6e02beea9f8ff9e02))
+* the golden rule, develop Flownet together with the Flownet expert ([#516](https://github.com/fnetai/cli/issues/516)) ([8489fac](https://github.com/fnetai/cli/commit/8489faca4d768fe017814449d42d65bc59bfbca4))
+
+
+### Code Refactoring
+
+* **build:** build on Bun alone; format with bun fmt; drop the npm, node and npx commands ([#500](https://github.com/fnetai/cli/issues/500)) ([1d4ccdb](https://github.com/fnetai/cli/commit/1d4ccdbddf647965d12b10ae3eea691348045a4e))
+* **runtime:** remove Node.js runtime; support Bun and Rust only ([#470](https://github.com/fnetai/cli/issues/470)) ([#474](https://github.com/fnetai/cli/issues/474)) ([6313ea1](https://github.com/fnetai/cli/commit/6313ea152874a6b27839ce7b6c2e8c713498eb47))
+* **workspace:** one place knows where the workspace is and how deep it lies ([#484](https://github.com/fnetai/cli/issues/484) step 1) ([#517](https://github.com/fnetai/cli/issues/517)) ([4723e00](https://github.com/fnetai/cli/commit/4723e0030e834ee6ccc6ab6f2339933ec75bf28c))
+
 ## [1.70.0](https://github.com/fnetai/cli/compare/v1.69.0...v1.70.0) (2026-12-20)
 
 
