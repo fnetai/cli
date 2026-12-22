@@ -195,6 +195,10 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     const { doc: rpDoc, raw: rpRaw } = readWorkflow('release-please.yml');
     expect(hasKey(rpDoc.on, 'push')).toBe(true);
     expect(rpDoc.on.push.branches).toContain('main');
+    expect(rpDoc.on.push.paths).toContain('.release-please-manifest.json');
+    expect(hasKey(rpDoc.on, 'schedule')).toBe(true);
+    expect(Array.isArray(rpDoc.on.schedule)).toBe(true);
+    expect(rpDoc.on.schedule.some((entry) => typeof entry?.cron === 'string' && entry.cron.trim().length > 0)).toBe(true);
     expect(hasKey(rpDoc.on, 'workflow_dispatch')).toBe(true);
     expect(hasKey(rpDoc.on, 'pull_request')).toBe(false);
 
@@ -209,10 +213,13 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(rpDoc.permissions?.actions).toBe('read');
 
     // Uses release-please-action@v5 with secrets.GITHUB_TOKEN (no GitHub App token, keeping single publish path)
+    // and refreshes the Release PR only on schedule / workflow_dispatch (skipping PR updates on push to main).
     const rpJob = rpDoc.jobs['release-please'];
+    expect(String(rpJob.if || '')).toContain("github.ref == 'refs/heads/main'");
     const rpActionStep = rpJob.steps.find((s) => String(s.uses || '').startsWith('googleapis/release-please-action@'));
     expect(rpActionStep?.uses).toBe('googleapis/release-please-action@v5');
     expect(rpActionStep?.with?.token).toBe('${{ secrets.GITHUB_TOKEN }}');
+    expect(String(rpActionStep?.with?.['skip-github-pull-request'] || '')).toContain("github.event_name == 'push'");
     expect(rpRaw).not.toContain('create-github-app-token');
     expect(rpRaw).not.toMatch(/RELEASE_PLEASE_TOKEN|APP_PRIVATE_KEY/);
 
@@ -710,6 +717,8 @@ describe('scripts/ci/approve-release-pr-ci.mjs unit tests (#361)', () => {
         runId: 50476303936,
       }),
     );
+    expect(manualLogs[0]).toContain('No one needs to act before a release');
+    expect(manualLogs[0]).toContain('maintainer agent approves this single run as part of releasing');
     expect(manualLogs[0]).toContain('gh api -X POST repos/fnetai/cli/actions/runs/50476303936/approve');
   });
 });

@@ -3,22 +3,28 @@ name: Release Please
 # Maintains the rolling Release PR from Conventional Commit squash titles on `main`
 # (bumping package.json, CHANGELOG.md, and the two `.justai` version lines via extra-files).
 # Uses GITHUB_TOKEN for release-please-action@v5 (no App token):
-# - When release-please creates or updates the Release PR, GitHub creates the PR's
-#   `pull_request` `regression.yml` run in `action_required`. `approve-release-pr-ci.mjs`
-#   approves that exact run on the PR's head SHA using the optional least-privilege repo
-#   secret `RELEASE_CI_APPROVE_TOKEN` (fine-grained PAT with `Actions: write` only) so the
-#   fast tier runs and reports the required `ci` check directly to the PR / merge queue.
-#   If the secret is not yet set, it logs the one-line manual `gh api` approval command.
-# - When the Release PR is merged and release-please creates a draft GitHub Release + `v*` tag,
-#   this workflow invokes `release-binaries.yml` via `workflow_call` (the single publish path)
-#   to build standalone binaries, upload them, un-draft the release, publish npm `latest`, and
-#   update Homebrew.
+# - Creates or refreshes the Release PR only on `workflow_dispatch` and a weekly `schedule`
+#   (`0 8 * * 1`, Monday 08:00 UTC) on `refs/heads/main`, so normal merges do not spam
+#   outdated `action_required` PR CI runs. That leaves one approval per release, handled by
+#   `approve-release-pr-ci.mjs` using the optional least-privilege repo secret
+#   `RELEASE_CI_APPROVE_TOKEN` (fine-grained PAT with `Actions: write` only) or its manual
+#   one-line `gh api` notice.
+# - On `push` to `main`, runs only when `.release-please-manifest.json` changes and passes
+#   `skip-github-pull-request: true`, so only a merged Release PR triggers tagging + draft
+#   GitHub Release creation (without relying on the commit title) and invokes
+#   `release-binaries.yml` via `workflow_call` (the single publish path) to build standalone
+#   binaries, upload them, un-draft the release, publish npm `latest`, and update Homebrew.
 #
 # Manual `git tag vX.Y.Z && git push origin vX.Y.Z` still triggers `release-binaries.yml`
 # directly for emergency security or data-loss patches.
 on:
   push:
     branches: [main]
+    paths:
+      - '.release-please-manifest.json'
+  schedule:
+    # Weekly refresh before the release train (Monday 08:00 UTC).
+    - cron: '0 8 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +40,7 @@ concurrency:
 jobs:
   release-please:
     name: release-please
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
@@ -46,6 +53,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          skip-github-pull-request: ${{ github.event_name == 'push' }}
 
       - name: Checkout approval helper
         if: steps.release.outputs.pr != ''
