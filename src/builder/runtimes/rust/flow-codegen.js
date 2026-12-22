@@ -461,18 +461,18 @@ function shellTimeoutInfo(v) {
 function warnShellTimeout(stepKey, where, info) {
   if (info.kind === 'nonpositive') {
     console.warn(
-      `Warning: Step ${stepKey}: shell: timeout ${info.value} on ${where} has no effect in Rust (must be positive). Use an explicit duration string such as "500ms" or "5s".`
+      `Warning: Step ${stepKey}: shell: timeout ${info.value} on ${where} has no effect (must be positive). Use an explicit duration string such as "500ms" or "5s".`
     );
     return;
   }
   if (info.kind === 'invalid_string') {
     console.warn(
-      `Warning: Step ${stepKey}: shell: timeout ${JSON.stringify(info.value)} on ${where} is not a valid positive duration and has no effect in Rust. Use an explicit duration string such as "500ms" or "5s".`
+      `Warning: Step ${stepKey}: shell: timeout ${JSON.stringify(info.value)} on ${where} is not a valid positive duration and has no effect. Use an explicit duration string such as "500ms" or "5s".`
     );
     return;
   }
   console.warn(
-    `Warning: Step ${stepKey}: shell: bare-number timeout ${info.value} on ${where} is interpreted as milliseconds in Rust (whereas steps:/parallel:/fork: use seconds). Use an explicit duration string such as "500ms" or "5s".`
+    `Warning: Step ${stepKey}: shell: bare-number timeout ${info.value} on ${where} means ${info.value} seconds (changed from milliseconds in #512; use an explicit duration string such as "${info.value}ms" or "${info.value}s" to avoid ambiguity).`
   );
 }
 

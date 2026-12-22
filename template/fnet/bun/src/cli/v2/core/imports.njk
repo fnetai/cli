@@ -10,6 +10,8 @@
    ============================================================================ #}
 
 {# ESM Format #}
+import { armRoot } from '../default/end-tree.js';
+armRoot({ leaves: false });
 import { divertStdoutToStderr } from './divert.js';
 import argv,{argsParser} from '../default/input.args.js';
 import validateInput, { schema as inputSchema } from '../default/validate_input.js';

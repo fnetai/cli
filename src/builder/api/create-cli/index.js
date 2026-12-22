@@ -39,4 +39,9 @@ export default async function createCli({ atom, setProgress, context, packageDep
         const pipelineText = await renderPartialFile(pipelineFrom, pipelineEnv, {}, 'template/common/pipeline.js.njk');
         fs.writeFileSync(path.resolve(outDir, 'pipeline.js'), pipelineText, 'utf8');
     }
+
+    // Emit one shared src/default/end-tree.js for CLI root ownership (G2), reused by src/default/call-bin.js.
+    const defaultDir = path.resolve(context.projectDir, 'src', 'default');
+    if (!fs.existsSync(defaultDir)) fs.mkdirSync(defaultDir, { recursive: true });
+    fs.copyFileSync(resolveTemplatePath('./template/common/end-tree.js'), path.join(defaultDir, 'end-tree.js'));
 }
