@@ -194,7 +194,7 @@ export async function runPipeline({
           rootStartId,
           isRootExited: () => exited,
           stepLabel,
-          warnedWalkUnavailable: activeEntry.warnedWalkUnavailable,
+          warnState: activeEntry,
           fromParentSignal,
           preSpawnPgidBaseline,
           stepSpawnEpochSec,
@@ -290,7 +290,7 @@ export async function runPipeline({
           stepSpawnEpochSec,
           stepSpawnStartTick,
           stepLabel,
-          warnedWalkUnavailable: activeEntry.warnedWalkUnavailable,
+          warnState: activeEntry,
           timer: holdTimer,
         });
         scheduleRemoveSignalHooksIfIdle(SIGNAL_UNHOOK_DELAY_MS);

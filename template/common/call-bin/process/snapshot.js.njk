@@ -1,4 +1,4 @@
-{# Linux /proc and POSIX ps process-table parsers, snapshot cache, `hasControllingTty`, and pre-spawn baseline; included by process/index.js.njk unconditionally. #}
+{# Linux /proc and POSIX ps process-table parsers, the fresh process list (`snapshotProcessesFreshAsync`), `hasControllingTty`, and pre-spawn baseline; included by process/index.js.njk unconditionally. #}
 
 // Parse a single Linux `/proc/<pid>/stat` line into `{ pid, ppid, pgid, zombie, startId, startTick, startSec }`.
 // Uses `lastIndexOf(')')` because `<comm>` can contain spaces and parentheses.
@@ -289,17 +289,6 @@ async function snapshotProcessesAsyncUncached() {
   return readPsSnapshotAsync(cp);
 }
 
-// Coalesce concurrent async snapshots into one shared `/proc` or `ps` call (#339 review item 3).
-function snapshotProcessesAsync() {
-  if (process.platform === 'win32') return Promise.resolve({ snapshot: null, reason: 'win32' });
-  if (inFlightAsyncSnapshot) return inFlightAsyncSnapshot;
-  const p = snapshotProcessesAsyncUncached().finally(() => {
-    if (inFlightAsyncSnapshot === p) inFlightAsyncSnapshot = null;
-  });
-  inFlightAsyncSnapshot = p;
-  return p;
-}
-
 function hasControllingTty() {
   if (cachedHasControllingTty === null) {
     cachedHasControllingTty = Boolean(
@@ -309,18 +298,36 @@ function hasControllingTty() {
   return cachedHasControllingTty;
 }
 
-// Fresh pre-spawn baseline snapshot for non-isolated POSIX `pipeline:` steps (#339 #470, #473):
-// Never reuses an older in-flight live-tracker snapshot; coalesces only concurrent pre-spawn
-// callers within the same JS turn (e.g. `parallel:` steps) so every sequential step sees
-// processes left by earlier steps even within the same wall-clock second.
-function snapshotPreSpawnBaselineAsync() {
+// A list of processes that starts to be read after this call. Whoever decides which children are still
+// there needs one: a list already being read says what was true BEFORE the event being reacted to, with a
+// background process still under its old parent, or a new step not there yet (#515).
+// At most one is read at a time: calls of the same JS turn share it, and calls that come while it is being
+// read share the next one, so that many steps ending together do not each read their own.
+function snapshotProcessesFreshAsync() {
   if (process.platform === 'win32') return Promise.resolve({ snapshot: null, reason: 'win32' });
-  if (inFlightBaselineSnapshot) return inFlightBaselineSnapshot;
-  preSpawnBaselineCount += 1;
+  if (freshSnapshotOfThisTurn) return freshSnapshotOfThisTurn;
+  if (freshSnapshotBeingRead) {
+    nextFreshSnapshot ??= freshSnapshotBeingRead.then(() => {
+      nextFreshSnapshot = null;
+      return snapshotProcessesFreshAsync();
+    });
+    return nextFreshSnapshot;
+  }
   const p = snapshotProcessesAsyncUncached();
-  inFlightBaselineSnapshot = p;
+  freshSnapshotOfThisTurn = p;
+  freshSnapshotBeingRead = p;
   queueMicrotask(() => {
-    if (inFlightBaselineSnapshot === p) inFlightBaselineSnapshot = null;
+    if (freshSnapshotOfThisTurn === p) freshSnapshotOfThisTurn = null;
+  });
+  p.then(() => {
+    if (freshSnapshotBeingRead === p) freshSnapshotBeingRead = null;
   });
   return p;
+}
+
+// Pre-spawn baseline for non-isolated POSIX `pipeline:` steps (#339 #470, #473): a fresh list, so that
+// every sequential step sees processes left by earlier steps even within the same wall-clock second.
+function snapshotPreSpawnBaselineAsync() {
+  if (process.platform !== 'win32') preSpawnBaselineCount += 1;
+  return snapshotProcessesFreshAsync();
 }
