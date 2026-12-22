@@ -46,7 +46,7 @@ async fn dispatch_shell_keyword_object(
                 ),
             ));
         }
-        return execute_shell_echo(echo_val, effective_ctx, scope, &state.cancel).await;
+        return execute_shell_echo(&state, echo_val, effective_ctx, scope).await;
     }
 
     if let Some(steps_val) = obj.get("steps") {
@@ -69,6 +69,7 @@ async fn dispatch_shell_keyword_object(
                             sc.wdir.as_deref(),
                             sc.capture_name.as_deref(),
                             sc.mirror_capture_to_runtime,
+                            sc.is_fork,
                         )
                         .await
                     } else {

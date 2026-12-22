@@ -73,6 +73,7 @@ pub async fn run_shell(
         retry: base_retry,
         loop_ctx: Map::new(),
         timeout_ms: base_timeout_ms,
+        is_fork: false,
     };
 
     let root_res: Result<(), ShellRunErr> = if let Some(cmds_val) = config.get("commands") {

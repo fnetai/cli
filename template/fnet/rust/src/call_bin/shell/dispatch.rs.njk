@@ -14,6 +14,7 @@ async fn run_single_shell_cmd_captured(
         capture_flag,
         scope.timeout_ms,
         &state.cancel,
+        if scope.is_fork { Some(&state.fork_pids) } else { None },
     )
     .await
     .map_err(|e| ShellRunErr::from_flow(e, Some(cmd_str.to_string())))?;

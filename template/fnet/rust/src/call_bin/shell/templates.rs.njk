@@ -100,6 +100,14 @@ fn lookup_shell_path(context: &Value, raw_path: &str) -> Option<Value> {
                 if key == "length" && keys.peek().is_none() {
                     return Some(Value::Number(serde_json::Number::from(s.encode_utf16().count())));
                 }
+                if !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) && keys.peek().is_none() {
+                    let i: usize = key.parse().ok()?;
+                    let unit = s.encode_utf16().nth(i)?;
+                    let ch = char::from_u32(unit as u32)
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "\u{FFFD}".to_string());
+                    return Some(Value::String(ch));
+                }
                 return None;
             }
             Value::Object(map) => {
@@ -137,17 +145,17 @@ fn parse_shell_template_body(body: &str) -> Option<(&str, bool, Option<&str>, Op
         if !p.is_empty() && !c.is_empty() {
             (p, Some(c))
         } else {
-            let full = left.trim_end();
-            if full.is_empty() {
+            if left.is_empty() {
                 return None;
             }
+            let full = left.trim_end();
             (full, None)
         }
     } else {
-        let p = left.trim_end();
-        if p.is_empty() {
+        if left.is_empty() {
             return None;
         }
+        let p = left.trim_end();
         (p, None)
     };
 

@@ -45,10 +45,10 @@ async fn execute_shell_sleep(
 }
 
 async fn execute_shell_echo(
+    state: &ShellSharedState,
     val: &Value,
     context: &Value,
     scope: &ShellExecScope,
-    cancel: &Option<crate::core::flow_engine::CancelToken>,
 ) -> Result<(), ShellRunErr> {
     let processed = process_shell_templates(val, context)
         .map_err(|e| ShellRunErr::shell(format!("Echo operation failed: {}", e.message), "echo", 1))?;
@@ -61,7 +61,8 @@ async fn execute_shell_echo(
         scope.wdir.as_deref(),
         false,
         None,
-        cancel,
+        &state.cancel,
+        if scope.is_fork { Some(&state.fork_pids) } else { None },
     )
     .await
     .map_err(|e| ShellRunErr::shell(format!("Echo operation failed: {}", e.message), "echo", 1))?;

@@ -79,6 +79,7 @@ async fn run_one_shell_command(
     capture: bool,
     timeout_ms: Option<u64>,
     cancel: &Option<crate::core::flow_engine::CancelToken>,
+    fork_pids: Option<&Mutex<Vec<u32>>>,
 ) -> Result<(i32, String, String), crate::core::flow_engine::FlowStepError> {
     #[cfg(windows)]
     let cmd = {
@@ -94,7 +95,7 @@ async fn run_one_shell_command(
         c.args(["-c", command]);
         c
     };
-    run_prepared_shell_command(cmd, env, wdir, capture, timeout_ms, cancel).await
+    run_prepared_shell_command(cmd, env, wdir, capture, timeout_ms, cancel, fork_pids).await
 }
 
 async fn run_prepared_shell_command(
@@ -104,6 +105,7 @@ async fn run_prepared_shell_command(
     capture: bool,
     timeout_ms: Option<u64>,
     cancel: &Option<crate::core::flow_engine::CancelToken>,
+    fork_pids: Option<&Mutex<Vec<u32>>>,
 ) -> Result<(i32, String, String), crate::core::flow_engine::FlowStepError> {
     let coord = coordinator();
     if coord.is_shutting_down() {
@@ -130,7 +132,6 @@ async fn run_prepared_shell_command(
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
     }
-
     let pre_spawn_pgid_baseline = capture_pre_spawn_pgid_baseline(false).await;
     if coord.is_shutting_down() {
         std::future::pending::<()>().await;
@@ -156,6 +157,12 @@ async fn run_prepared_shell_command(
         .with_code(Value::String("SPAWN_ERROR".to_string()))
     })?;
     let pid = child.id().unwrap_or(0);
+    if pid > 0 {
+        if let Some(fp) = fork_pids {
+            let mut g = fp.lock().unwrap_or_else(|e| e.into_inner());
+            g.push(pid);
+        }
+    }
     #[cfg(unix)]
     let initial_root_start_id = if pid > 0 {
         read_linux_start_id_sync(pid)

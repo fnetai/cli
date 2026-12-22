@@ -404,13 +404,13 @@ function validateShellCommandString(stepKey, raw) {
   }
 }
 
-function validateShellEntryList(stepKey, val) {
+function validateShellEntryList(stepKey, val, warn = true) {
   if (val === undefined || val === null) return;
   if (isExprIR(val) && val.$expr !== 'object') return;
   if (Array.isArray(val)) {
-    for (const item of val) validateShellCommandEntry(stepKey, item);
+    for (const item of val) validateShellCommandEntry(stepKey, item, warn);
   } else {
-    validateShellCommandEntry(stepKey, val);
+    validateShellCommandEntry(stepKey, val, warn);
   }
 }
 
@@ -428,7 +428,55 @@ function validateShellPipeSteps(stepKey, val) {
   }
 }
 
-function validateShellCommandEntry(stepKey, entry) {
+function isValidRustDurationString(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  let numStr;
+  if (trimmed.endsWith('ms')) numStr = trimmed.slice(0, -2).trim();
+  else if (trimmed.endsWith('s') || trimmed.endsWith('m') || trimmed.endsWith('h')) numStr = trimmed.slice(0, -1).trim();
+  else return false;
+  if (!numStr || numStr.startsWith('-') || numStr.startsWith('+')) return false;
+  const n = Number(numStr);
+  return Number.isFinite(n) && n > 0;
+}
+
+function shellTimeoutInfo(v) {
+  const classify = (val) => {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return { kind: val <= 0 ? 'nonpositive' : 'bare_number', value: val };
+    }
+    if (typeof val === 'string' && !containsTemplateBraces(val)) {
+      if (!isValidRustDurationString(val)) {
+        return { kind: 'invalid_string', value: val };
+      }
+    }
+    return null;
+  };
+  if (isExprIR(v)) {
+    return v.$expr === 'literal' ? classify(v.value) : null;
+  }
+  return classify(v);
+}
+
+function warnShellTimeout(stepKey, where, info) {
+  if (info.kind === 'nonpositive') {
+    console.warn(
+      `Warning: Step ${stepKey}: shell: timeout ${info.value} on ${where} has no effect in Rust (must be positive). Use an explicit duration string such as "500ms" or "5s".`
+    );
+    return;
+  }
+  if (info.kind === 'invalid_string') {
+    console.warn(
+      `Warning: Step ${stepKey}: shell: timeout ${JSON.stringify(info.value)} on ${where} is not a valid positive duration and has no effect in Rust. Use an explicit duration string such as "500ms" or "5s".`
+    );
+    return;
+  }
+  console.warn(
+    `Warning: Step ${stepKey}: shell: bare-number timeout ${info.value} on ${where} is interpreted as milliseconds in Rust (whereas steps:/parallel:/fork: use seconds). Use an explicit duration string such as "500ms" or "5s".`
+  );
+}
+
+function validateShellCommandEntry(stepKey, entry, warn = true) {
   if (isExprIR(entry) && entry.$expr !== 'object') return; // Dynamic runtime expression
   if (typeof entry === 'string') {
     validateShellCommandString(stepKey, entry);
@@ -458,7 +506,7 @@ function validateShellCommandEntry(stepKey, entry) {
         if (!stmt.trim()) {
           throw new Error(`Step ${stepKey}: shell: invalid capture key '${exprKey}'. Expected 'capture::<name>'.`);
         }
-        validateShellCommandEntry(stepKey, exprVal);
+        validateShellCommandEntry(stepKey, exprVal, warn);
         return;
       }
       if (proc === 'retry') {
@@ -471,7 +519,7 @@ function validateShellCommandEntry(stepKey, entry) {
             );
           }
         }
-        validateShellCommandEntry(stepKey, exprVal);
+        validateShellCommandEntry(stepKey, exprVal, warn);
         return;
       }
       if (proc === 'each') {
@@ -481,7 +529,7 @@ function validateShellCommandEntry(stepKey, entry) {
             `Step ${stepKey}: shell: invalid each expression '${exprKey}'. Expected 'each::<itemName>::<arrayPath>'.`
           );
         }
-        validateShellEntryList(stepKey, exprVal);
+        validateShellEntryList(stepKey, exprVal, warn);
         return;
       }
       if (proc === 'pipe') {
@@ -517,6 +565,10 @@ function validateShellCommandEntry(stepKey, entry) {
       if (k === 'onError' && typeof v === 'string' && !containsTemplateBraces(v) && !['stop', 'continue', 'throw'].includes(v)) {
         throw new Error(`Step ${stepKey}: shell: invalid onError '${v}'. Expected 'stop', 'continue', or 'throw'.`);
       }
+      if (warn && k === 'timeout' && keys.includes('command')) {
+        const info = shellTimeoutInfo(v);
+        if (info !== null) warnShellTimeout(stepKey, 'command:', info);
+      }
       if (k === 'command') {
         if (typeof v === 'string') {
           validateShellCommandString(stepKey, v);
@@ -524,7 +576,7 @@ function validateShellCommandEntry(stepKey, entry) {
           throw shellUnsupportedError(stepKey, 'command');
         }
       } else if (k === 'steps' || k === 'parallel' || k === 'fork') {
-        validateShellEntryList(stepKey, v);
+        validateShellEntryList(stepKey, v, warn);
       }
     }
     return;
@@ -532,7 +584,7 @@ function validateShellCommandEntry(stepKey, entry) {
   throw shellUnsupportedError(stepKey, typeof entry);
 }
 
-function validateRustShellArgs(stepKey, args) {
+function validateRustShellArgs(stepKey, args, warn = true) {
   if (args === undefined || args === null) {
     throw shellUnsupportedError(stepKey, 'empty shell');
   }
@@ -545,7 +597,7 @@ function validateRustShellArgs(stepKey, args) {
   }
   if (Array.isArray(args)) {
     if (args.length === 0) throw shellUnsupportedError(stepKey, 'empty commands');
-    for (const item of args) validateShellCommandEntry(stepKey, item);
+    for (const item of args) validateShellCommandEntry(stepKey, item, warn);
     return;
   }
   const entries = shellEntriesOf(args);
@@ -573,8 +625,12 @@ function validateRustShellArgs(stepKey, args) {
     if (k === 'onError' && typeof v === 'string' && !containsTemplateBraces(v) && !['stop', 'continue', 'throw'].includes(v)) {
       throw new Error(`Step ${stepKey}: shell: invalid onError '${v}'. Expected 'stop', 'continue', or 'throw'.`);
     }
+    if (warn && k === 'timeout') {
+      const info = shellTimeoutInfo(v);
+      if (info !== null) warnShellTimeout(stepKey, 'top-level shell:', info);
+    }
     if (k === 'commands' || k === 'parallel' || k === 'fork') {
-      validateShellEntryList(stepKey, v);
+      validateShellEntryList(stepKey, v, warn);
     }
   }
 }
@@ -671,7 +727,7 @@ function validateRustFnSignature(stepKey, targetLabel, relFile, memberName, diag
  * throwing clear, actionable build-time errors for JS/browser-only constructs or strict runtime
  * isolation violations (`npm:`, `node:`).
  */
-export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = new Map() } = {}) {
+export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = new Map(), warn = true } = {}) {
   const knownFlowNames = (ir.flows || [])
     .map((fk) => ir.nodes?.[fk]?.name)
     .filter(Boolean);
@@ -731,7 +787,7 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
         const p = node.payload || {};
         if (p.callKind === 'bin') break;
         if (isShellFlowCall(p)) {
-          validateRustShellArgs(key, p.args);
+          validateRustShellArgs(key, p.args, warn);
           break;
         }
         if (p.callKind === 'atom') {
