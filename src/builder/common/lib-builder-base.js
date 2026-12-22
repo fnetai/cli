@@ -11,6 +11,7 @@ import fnetListFiles from '@fnet/list-files';
 
 import deployTo, { assertTargetsCanRun } from '../deploy/deploy-to/index.js';
 import { getProjectFileName } from '../../utils/project-file.js';
+import { resolveProjectPaths } from '../../utils/project-paths.js';
 
 /**
  * Base Builder class with common functionality for all runtimes
@@ -121,6 +122,8 @@ class BuilderBase {
     bundleName = bundleName || (this.#atom.doc.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "_");
     this.#atom.doc.bundleName = bundleName;
     this.#atom.type = this.#atom.type || "workflow.lib";
+    const { project, projectDir: workspaceDir } = this.#context;
+    resolveProjectPaths(this.#atom.doc, { projectRoot: project.projectDir, workspaceDir, kind: 'fnode' });
     this.#apiContext.atom = this.#atom;
   }
 
