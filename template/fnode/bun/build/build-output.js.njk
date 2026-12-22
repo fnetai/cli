@@ -79,7 +79,7 @@ async function buildOutput(name, config) {
     // failure stops the build as it always did: the page is the one output that takes the
     // packages in, so it is also where an import that cannot be found is noticed.
     const messages = (result.logs ?? []).map(log => String(log?.message ?? log));
-    const onlyForATerminal = messages.length > 0 && messages.every(message => /Node\.js builtin/.test(message));
+    const onlyForATerminal = messages.length > 0 && messages.every(message => /Node\.js builtin|^Browser polyfill for module "[^"]+" doesn't have a matching export/.test(message));
     if (config.optional && onlyForATerminal) {
       const why = messages[0].split('\n')[0];
       console.warn(

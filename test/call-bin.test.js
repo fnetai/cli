@@ -1206,7 +1206,8 @@ await new Promise((r) => setTimeout(r, 30000));
     const workerPidC = Number(fs.readFileSync(readyC, 'utf8').trim());
     const tSig2 = Date.now();
     process.kill(childC.pid, 'SIGINT');
-    await new Promise((r) => setTimeout(r, 150));
+    // Sooner than half a second it is still the first one: a flow in a flow hears one press more than once (#515).
+    await new Promise((r) => setTimeout(r, 700));
     process.kill(childC.pid, 'SIGINT');
     await childC.exited;
     const sig2Elapsed = Date.now() - tSig2;

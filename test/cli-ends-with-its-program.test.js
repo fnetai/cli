@@ -96,4 +96,12 @@ describe.skipIf(IS_WIN)('a command that runs a program in its place', () => {
     const none = spawnSync(process.execPath, [cli('fnode'), 'cdk'], { cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PATH: '/nowhere' } });
     expect({ status: none.status, err: none.stderr.trim() }).toEqual({ status: 1, err: 'cdk was not found. Is it installed, and on the PATH?' });
   }, 120_000);
+
+  test('a project that was not built says so, not that bun is missing', () => {
+    const fresh = path.join(dir, 'fresh');
+    fs.mkdirSync(fresh);
+    fs.writeFileSync(path.join(fresh, 'fnode.yml'), 'name: fresh\nfeatures:\n  runtime:\n    type: bun\n');
+    const { status, stderr } = spawnSync(process.execPath, [cli('fnode'), 'cli'], { cwd: fresh, encoding: 'utf8', timeout: 60_000 });
+    expect({ status, err: stderr.trim() }).toEqual({ status: 1, err: `${path.join(fresh, '.workspace')} does not exist. Build the project first.` });
+  }, 60_000);
 });

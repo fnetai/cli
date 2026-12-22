@@ -414,20 +414,6 @@ function installBuiltBinary(built, name, env) {
 }
 
 function runIdentityUnit(runtime, tmpRoot) {
-  if (runtime === 'bun') {
-    const res = spawnSync(process.execPath, ['test', path.join(ROOT, 'test', 'process-tree-identity.test.js')], {
-      cwd: ROOT, encoding: 'utf8', timeout: 60000,
-    });
-    if (res.status === 0) return { ok: true, detail: 'process-tree-identity.test.js passed' };
-    // Fallback: call existing call-bin unit test that covers reconcileTrackedTree
-    const res2 = spawnSync(process.execPath, ['test', path.join(ROOT, 'test', 'call-bin.test.js')], {
-      cwd: ROOT, encoding: 'utf8', timeout: 60000,
-    });
-    return {
-      ok: res2.status === 0,
-      detail: res2.status === 0 ? 'call-bin.test.js passed (reconcileTrackedTree)' : (res2.stderr || res2.stdout).slice(-200),
-    };
-  }
   const res = spawnSync(process.execPath, ['test', path.join(ROOT, 'test', 'rust-call-1-conformance.test.js')], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -869,6 +855,10 @@ async function main() {
       const caseRuntimes = isDoorNoRuntime ? ['bun'] : runtimes;
 
       for (const runtime of caseRuntimes) {
+        if (tc.projectKind === 'unit-identity' && runtime === 'bun') {
+          skipped.push({ id: tc.id, runtime, mode: 'no-tty', os: osName, reason: 'tested in fnetai/end-tree, whose file a Bun flow carries' });
+          continue;
+        }
         if (tc.projectKind === 'unit-identity') {
           const u = runIdentityUnit(runtime, tmpRoot);
           results.push({ id: tc.id, rule: tc.rule, runtime, mode: 'no-tty', os: osName, status: u.ok ? 'PASS' : 'FAIL', detail: u.detail, isKnown: false });

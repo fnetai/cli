@@ -1,0 +1,35 @@
+{# A step's program: followed from its start, and ended by the one contract of fnetai/cli#515 (./end-tree.js); included by call-bin.js.njk unconditionally. #}
+
+/**
+ * Follows the program of a step. How it ends at Ctrl+C, SIGTERM and `process.exit` is the business of
+ * ./end-tree.js, which waits for all steps together; a step asks here when it wants its program to end.
+ * @param {object} proc - The program. It was started with `stepEnv(env, mark)`.
+ * @param {object} options - `mark` of the step, its `stepLabel`, and `group`: does it lead a process group?
+ */
+function followStep(proc, { mark, stepLabel, group }) {
+  let said = false;
+  const release = follow(proc, {
+    ours: true,
+    hold: true,
+    mark,
+    group,
+    blind: () => {
+      if (said) return;
+      said = true;
+      try {
+        process.stderr.write(
+          `[${stepLabel}] warning: unable to walk descendant processes (no usable ps); only the direct child will be signaled${group ? ' with its group' : ' (use isolate: true for process-group cleanup)'}\n`
+        );
+      } catch {
+        // ignore
+      }
+    },
+  });
+  return {
+    release,
+    /** Ends it, and what it left behind. Resolves when nothing of it is left. */
+    end: () => endChildren([proc], { mark, silent: false }).catch(() => {}),
+  };
+}
+
+const stepEnv = (env, mark) => ({ ...env, FNET_RUNS: marks(mark) });

@@ -1,7 +1,5 @@
-// A step that ends its children must look at a list of processes read AFTER the event it reacts to (#515).
-// It used to share a list whose reading had started before: a background process was then still listed under
-// its old parent, or a step that had just started was not listed at all, and nothing was ended.
-// The window is a few milliseconds on a quiet machine; `helpers/process-table.js` makes it wide.
+// What a step started ends with it, also when the shell between them is gone at the same moment (#515): the
+// flow hears first that its step ended, and only then the Ctrl+C. How a tree ends is tested in fnetai/end-tree.
 import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,7 +8,6 @@ import { spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
-const TABLE = path.join(import.meta.dir, 'helpers', 'process-table.js');
 const IS_WIN = process.platform === 'win32';
 const HAS_PYTHON3 = !IS_WIN && spawnSync('python3', ['--version'], { stdio: 'ignore', timeout: 20_000 }).status === 0;
 
@@ -107,41 +104,34 @@ const CTRL_C_FLOW = `main:
         result: out
 `;
 
-async function ctrlC({ dir, entry }, delay, table) {
+async function ctrlC({ dir, entry }, delay) {
   for (let i = 0; ; i++) {
     const pidFile = path.join(dir, `job-${delay}-${i}.pid`);
     const run = spawnSync(
       'python3',
-      ['-c', CTRL_C, pidFile, String(delay), process.execPath, '--preload', TABLE, entry, '--pid_file', pidFile],
-      { cwd: dir, encoding: 'utf8', timeout: 30_000, env: { ...process.env, ...table } }
+      ['-c', CTRL_C, pidFile, String(delay), process.execPath, entry, '--pid_file', pidFile],
+      { cwd: dir, encoding: 'utf8', timeout: 30_000 }
     );
     const job = Number(fs.readFileSync(pidFile, 'utf8'));
     const ended = await endsWithin(job, 3000);
     if (run.status === 75 && i < 5) continue;
     expect({ delay, status: run.status, err: run.stderr }).toMatchObject({ delay, status: 130 });
     expect(job).toBeGreaterThan(1);
-    return { ended, said: run.stdout };
+    return ended;
   }
 }
 
-describe('a pipeline: step ends its children by a fresh list of processes (#515)', () => {
-  test.skipIf(!HAS_PYTHON3)('Ctrl+C leaves no background process: while a list is read, and when only the last look finds it', async () => {
+describe('a pipeline: step ends its children (#515)', () => {
+  test.skipIf(!HAS_PYTHON3)('Ctrl+C leaves no background process, whenever it comes', async () => {
     const flow = buildFlow('old-list-ctrl-c', CTRL_C_FLOW);
     const left = [];
-    for (const delay of [90, 110, 130, 150, 170, 190]) {
-      if (!(await ctrlC(flow, delay, { FNET_TEST_TABLE_LATE_MS: '150' })).ended) left.push(delay);
+    for (const delay of [5, 30, 60, 90, 130, 260, 400]) {
+      if (!(await ctrlC(flow, delay))) left.push(delay);
     }
     expect(left).toEqual([]);
-
-    // The step's own scans do not show the job: what is left is the look right before the flow ends.
-    expect((await ctrlC(flow, 60, { FNET_TEST_TABLE_NO_ORPHANS: '1' })).ended).toBe(true);
-
-    // Without any list the job cannot be found, and that is said once.
-    const { said } = await ctrlC(flow, 60, { FNET_TEST_TABLE_NONE: '1' });
-    expect(said.match(/unable to walk descendant processes/g)).toHaveLength(1);
   }, 180_000);
 
-  test.skipIf(IS_WIN)('a step whose time is over while a list is being read is ended', async () => {
+  test.skipIf(IS_WIN)('a step whose time is over right after that of another is ended', async () => {
     const { dir, entry } = buildFlow('old-list-timeout', `main:
   steps:
     - both:
@@ -151,7 +141,7 @@ describe('a pipeline: step ends its children by a fresh list of processes (#515)
               args: ["1"]
               format: text
               result: a
-          # Ends just before "short" starts, so that its own list is being read then, too.
+          # Ends just before "short" starts.
           - first:
               try:
                 pipeline: sleep
@@ -178,37 +168,7 @@ describe('a pipeline: step ends its children by a fresh list of processes (#515)
                         code: e::error.code
 `);
     // Before the fix the step was never signalled and the flow went on until this time was over.
-    const run = spawnSync(process.execPath, ['--preload', TABLE, entry, '--stdout-format', 'json'], {
-      cwd: dir,
-      encoding: 'utf8',
-      timeout: 12_000,
-      env: { ...process.env, FNET_TEST_TABLE_LATE_MS: '150' },
-    });
+    const run = spawnSync(process.execPath, [entry, '--stdout-format', 'json'], { cwd: dir, encoding: 'utf8', timeout: 12_000 });
     expect({ signal: run.signal, status: run.status, err: run.stderr }).toMatchObject({ signal: null, status: 0 });
-  }, 60_000);
-
-  test.skipIf(IS_WIN)('many steps that end at once share their lists', async () => {
-    const steps = 30;
-    const branches = Array.from({ length: steps }, (_, i) => `          - b${i}:
-              try:
-                pipeline: sleep
-                args: ["60"]
-                format: text
-                timeout: 400ms
-              except:
-                assign:
-                  - ended: true
-`).join('');
-    const { dir, entry } = buildFlow('old-list-many', `main:\n  steps:\n    - all:\n        parallel:\n${branches}`);
-    const log = path.join(dir, 'lists');
-    const run = spawnSync(process.execPath, ['--preload', TABLE, entry], {
-      cwd: dir,
-      encoding: 'utf8',
-      timeout: 30_000,
-      env: { ...process.env, FNET_TEST_TABLE_LATE_MS: '30', FNET_TEST_TABLE_LOG: log },
-    });
-    expect({ signal: run.signal, status: run.status, err: run.stderr }).toMatchObject({ signal: null, status: 0 });
-    // A list for each step would be 30 and more.
-    expect(fs.readFileSync(log, 'utf8').trim().split('\n').length).toBeLessThan(steps / 2);
   }, 60_000);
 });

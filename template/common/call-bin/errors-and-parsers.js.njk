@@ -1,15 +1,12 @@
 {# FlowError factory, home directory lookup, duration and maxBytes parsers; included by call-bin.js.njk unconditionally. #}
 
-function makeFlowError(message, { name, code, status, signalShutdown = false } = {}) {
+function makeFlowError(message, { name, code, status } = {}) {
   const err = new Error(message);
   if (typeof name === 'string' && name) err.name = name;
   if ((typeof code === 'string' || typeof code === 'number') && code !== 'RUN_STOPPED') {
     err.code = code;
   }
   if (typeof status === 'number' && Number.isFinite(status)) err.status = status;
-  if (signalShutdown) {
-    Object.defineProperty(err, '__signalShutdown', { value: true, enumerable: false });
-  }
   return err;
 }
 
