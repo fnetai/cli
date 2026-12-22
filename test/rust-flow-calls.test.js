@@ -433,7 +433,12 @@ if (input.mode === 'big') {
 }
 if (input.mode === 'grandchild_stderr') {
   const { spawn } = await import('node:child_process');
-  const gc = spawn('sh', ['-c', 'sleep 2'], { stdio: ['ignore', 'ignore', 'inherit'], detached: true });
+  const fs = await import('node:fs');
+  const holdSec = Number(input.holdSec) || 30;
+  const gc = spawn('sh', ['-c', 'exec sleep ' + holdSec], { stdio: ['ignore', 'ignore', 'inherit'], detached: true });
+  if (input.pidFile) {
+    fs.writeFileSync(input.pidFile, String(gc.pid), 'utf8');
+  }
   gc.unref();
   console.error('gc-parent-line');
   process.stdout.write(JSON.stringify({ gcDone: true }) + '\\n');
@@ -486,7 +491,23 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
     const conformanceYaml = (runtime) => {
       const e = (rs, js) => JSON.stringify(runtime === 'rust' ? rs : js);
       return `main:
+  params:
+    - only_gc: false
+    - gc_pid_file: ""
   steps:
+    - gc_only_branch:
+        if::v::only_gc:
+          steps:
+            - grandchild_check:
+                call: bin:mock-ok
+                args:
+                  mode: grandchild_stderr
+                  pidFile: v::gc_pid_file
+                  holdSec: 30
+                result: gc_res
+            - finish_gc:
+                return:
+                  gc_res: v::gc_res
     - ok_step:
         call: bin:mock-ok
         args:
@@ -628,11 +649,6 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
         except:
           assign:
             - try_ok_res: null
-    - grandchild_check:
-        call: bin:mock-ok
-        args:
-          mode: grandchild_stderr
-        result: gc_res
     - finish:
         return:
           ok_res: v::ok_res
@@ -654,7 +670,6 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
           non_obj_out: v::non_obj_out
           undef_out: v::undef_out
           null_out: v::null_out
-          gc_res: v::gc_res
 `;
     };
 
@@ -662,20 +677,15 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
     const { entry: bunFlowEntry } = buildBunFlow('bun-callbin-conf', conformanceYaml('bun'));
 
     const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
-    const t0 = Date.now();
     const rustRes = runRustBin(rustFlowBin, [], { env });
-    const rustElapsed = Date.now() - t0;
     const bunRes = runBunFlow(bunFlowEntry, [], { env });
 
     if (bunRes.status !== 0) throw new Error(`bunRes failed (${bunRes.status}): ${bunRes.stderr}`);
     if (rustRes.status !== 0) throw new Error(`rustRes failed (${rustRes.status}): ${rustRes.stderr}`);
-    // Exact Bun-vs-Rust JSON parity across all 18 conformance cases!
+    // Exact Bun-vs-Rust JSON parity across all 17 non-grandchild conformance cases!
     expect(rustRes.json).toEqual(bunRes.json);
     expect(rustRes.json.undef_out).toEqual({ name: 'InputError', hasMsg: true });
     expect(rustRes.json.null_out).toEqual({ name: 'InputError', hasMsg: true });
-    expect(rustRes.json.gc_res).toEqual({ gcDone: true });
-    // M1/N1: grandchild holding stderr open after exit 0 must NOT block for 2s+
-    expect(rustElapsed).toBeLessThan(2000);
     expect(rustRes.json.ok_res).toEqual({ sum: 42, envVal: 'hello-env', cwd: workCwd });
     expect(rustRes.json.omitted_res).toEqual({ empty: true, keys: [] });
     expect(rustRes.json.sym_res).toEqual({ empty: true, keys: [] });
@@ -696,6 +706,34 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
     expect(bunRes.stderr).toContain('[ok_step] trace line 1');
     expect(rustRes.stderr).toContain('[try_prefix_check] trace line 1');
     expect(bunRes.stderr).toContain('[try_prefix_check] trace line 1');
+
+    // M1/N1 (#502): time ONLY the grandchild_check step against a 30s grandchild hold,
+    // staying strictly below the 5s post-exit grace period so regressions are still caught.
+    const rustGcPidFile = path.join(workCwd, 'rust-gc.pid');
+    const bunGcPidFile = path.join(workCwd, 'bun-gc.pid');
+    try {
+      const gcT0 = Date.now();
+      const gcRustRes = runRustBin(rustFlowBin, ['--only_gc', 'true', '--gc_pid_file', rustGcPidFile], { env });
+      const gcRustElapsed = Date.now() - gcT0;
+      const gcBunRes = runBunFlow(bunFlowEntry, ['--only_gc', 'true', '--gc_pid_file', bunGcPidFile], { env });
+
+      if (gcBunRes.status !== 0) throw new Error(`gcBunRes failed (${gcBunRes.status}): ${gcBunRes.stderr}`);
+      if (gcRustRes.status !== 0) throw new Error(`gcRustRes failed (${gcRustRes.status}): ${gcRustRes.stderr}`);
+      expect(gcRustRes.json).toEqual({ gc_res: { gcDone: true } });
+      expect(gcRustRes.json).toEqual(gcBunRes.json);
+      expect(gcRustRes.stderr).toContain('[grandchild_check] gc-parent-line');
+      expect(gcBunRes.stderr).toContain('[grandchild_check] gc-parent-line');
+      expect(gcRustElapsed).toBeLessThan(3500);
+    } finally {
+      for (const pidFile of [rustGcPidFile, bunGcPidFile]) {
+        if (!fs.existsSync(pidFile)) continue;
+        const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+        if (Number.isInteger(pid) && pid > 0) {
+          try { process.kill(pid, 'SIGKILL'); } catch {}
+        }
+        try { fs.unlinkSync(pidFile); } catch {}
+      }
+    }
   }, 120_000);
 
   test('pipeline: exact #335/#339 contract (ZERO extra flags, json/text, stderr forward, exact errors, timeout, Bun-vs-Rust parity)', () => {
