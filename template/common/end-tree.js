@@ -1,11 +1,58 @@
+// ../src/constants.js
+var SPEC = Object.freeze({
+  GRACE: 5000,
+  LOOK: 100,
+  KILL_POLL: 5,
+  KILL_TRIES: 50,
+  TWICE: 500,
+  SETTLE_WAIT: 50,
+  HEARD_WINDOW: 200,
+  HEARD_POLL: 10,
+  HEARD_TRIES: 8,
+  SIGNALS: Object.freeze({
+    SIGINT: 130,
+    SIGTERM: 143,
+    SIGHUP: 129,
+    SIGQUIT: 131
+  }),
+  FNET_RUNS_ENV: "FNET_RUNS",
+  FNET_RUNS_SEP: ":",
+  MEETING_PREFIX: "fnet-ending-"
+});
+
 // ../src/machine.js
 var builtin = (name) => process.getBuiltinModule(name);
+var selectedBackend = null;
+var warnedPs = false;
+var backend = () => selectedBackend;
+function warnMacPsFallback(reason) {
+  if (warnedPs || process.platform !== "darwin" || !globalThis.Bun)
+    return;
+  warnedPs = true;
+  try {
+    console.error(`[end-tree] warning: macOS kernel process reader unavailable${reason ? ` (${reason})` : ""}; falling back to ps (slower, blind to SIP-hidden origins)`);
+  } catch {}
+}
 function readTable() {
-  if (process.platform === "win32")
+  if (process.platform === "win32") {
+    selectedBackend = "windows";
     return null;
-  if (process.platform === "linux")
-    return fromProc() ?? fromPs();
-  return mac() ? fromKernel() : fromPs();
+  }
+  if (process.platform === "linux") {
+    const table = fromProc();
+    if (table) {
+      selectedBackend = "proc";
+      return table;
+    }
+    selectedBackend = "ps";
+    return fromPs();
+  }
+  if (mac()) {
+    selectedBackend = "kernel";
+    return fromKernel();
+  }
+  selectedBackend = "ps";
+  return fromPs();
 }
 var knowsOrigins = () => process.platform === "darwin" && mac() !== null;
 function startOf(pid) {
@@ -50,6 +97,7 @@ function signal(pid, name) {
     return error.code === "EPERM";
   }
 }
+function followOnWindows(_pid) {}
 function endOnWindows(pid) {
   return new Promise((resolve) => {
     const killer = builtin("node:child_process").spawn("taskkill", TASKKILL(pid), { stdio: "ignore", windowsHide: true });
@@ -93,8 +141,11 @@ function mac() {
     return kernel;
   try {
     kernel = openKernel(builtin("bun:ffi").dlopen);
-  } catch {
+    selectedBackend = "kernel";
+  } catch (error) {
     kernel = null;
+    selectedBackend = "ps";
+    warnMacPsFallback(error instanceof Error ? error.message : String(error));
   }
   return kernel;
 }
@@ -173,8 +224,8 @@ function fromPs() {
 }
 
 // ../src/end-trees.js
-var GRACE = 5000;
-var LOOK = 100;
+var GRACE = SPEC.GRACE;
+var LOOK = SPEC.LOOK;
 var TABLE = Symbol("the next table");
 var endings = new Set;
 function* steps(tree, { grace = GRACE, heard = false, told, signalled = false, endedBySignal = () => false, speakers = () => [], hurry = {}, blind = () => {} }) {
@@ -184,8 +235,8 @@ function* steps(tree, { grace = GRACE, heard = false, told, signalled = false, e
   const running = roots.filter((root) => !root.ended);
   const began = Date.now();
   const over = () => hurry.now === true || Date.now() - began >= grace;
-  for (let tries = 0;tries < 8 && signalled && !heard && running.length > 0; tries++) {
-    yield 10;
+  for (let tries = 0;tries < SPEC.HEARD_TRIES && signalled && !heard && running.length > 0; tries++) {
+    yield SPEC.HEARD_POLL;
     if (running.some(({ pid, group }) => !group && endedBySignal(pid)))
       heard = "SIGTERM";
   }
@@ -230,9 +281,9 @@ function* steps(tree, { grace = GRACE, heard = false, told, signalled = false, e
     if (next)
       table = yield* look(tree, next);
   }
-  for (let looks = 0;looks < 50 && tree.pids.length > 0; looks++) {
+  for (let looks = 0;looks < SPEC.KILL_TRIES && tree.pids.length > 0; looks++) {
     tree.pids.forEach((pid) => signal(pid, "SIGKILL"));
-    yield 5;
+    yield SPEC.KILL_POLL;
     const next = yield TABLE;
     if (next)
       yield* look(tree, next);
@@ -422,15 +473,22 @@ class Tree {
 
 // ../src/program.js
 var builtin2 = (name) => process.getBuiltinModule(`node:${name}`);
-var SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGQUIT: 131 };
+var SIGNALS = SPEC.SIGNALS;
 var ERRORS = ["uncaughtException", "unhandledRejection"];
-var TWICE = 500;
+var TWICE = SPEC.TWICE;
+var MAX_STARTS = 1e4;
 var shared = globalThis[Symbol.for("@fnet/ending")] ??= { ending: new Set, listeners: new Set, id: null };
 shared.told ??= new Set;
 shared.groups ??= new Set;
 shared.starts ??= new Set;
+shared.hurry ??= { now: false };
+shared.maxGrace ??= SPEC.GRACE;
+shared.rootArmed ??= false;
+shared.rootLeaves ??= false;
 var managers = new Set;
 var running = new Map;
+var ownChildren = new Set;
+var spawnMeta = new WeakMap;
 var lastGrace = GRACE;
 var struck = 0;
 var first = null;
@@ -441,8 +499,13 @@ var last = null;
 var pressed = 0;
 var since = 0;
 var asked2 = null;
-var hurry = { now: false };
+var watchingSpawns = false;
 var cleanups = new Set;
+var recordGrace = (grace) => {
+  const n = Number(grace);
+  if (Number.isFinite(n) && n > shared.maxGrace)
+    shared.maxGrace = n;
+};
 var report = (error) => {
   try {
     console.error(error instanceof Error ? error.stack || error.message : error);
@@ -452,15 +515,26 @@ var newMark = () => builtin2("crypto").randomBytes(12).toString("hex");
 var mark = () => shared.id ??= newMark();
 function marks(step) {
   listen();
-  if (running.size === 0)
+  if (running.size === 0 && ownChildren.size === 0)
     listenNoMore();
   return line(step);
 }
-var line = (step) => [process.env.FNET_RUNS, mark(), step].filter(Boolean).join(":");
-var childEnv = (env, step) => ({ ...process.env, ...env, FNET_RUNS: marks(step) });
+var line = (step) => {
+  const existing = (process.env[SPEC.FNET_RUNS_ENV] || "").split(SPEC.FNET_RUNS_SEP).filter(Boolean);
+  const out = [...existing];
+  const mine = mark();
+  if (!out.includes(mine))
+    out.push(mine);
+  for (const one of Array.isArray(step) ? step : [step]) {
+    if (one && !out.includes(one))
+      out.push(one);
+  }
+  return out.join(SPEC.FNET_RUNS_SEP);
+};
+var childEnv = (env, step) => ({ ...process.env, ...env, [SPEC.FNET_RUNS_ENV]: marks(step) });
 function meeting() {
-  const [topmost] = line().split(":");
-  return { folder: builtin2("path").join(builtin2("os").tmpdir(), `fnet-ending-${topmost}`), ours: topmost === shared.id };
+  const [topmost] = line().split(SPEC.FNET_RUNS_SEP);
+  return { folder: builtin2("path").join(builtin2("os").tmpdir(), `${SPEC.MEETING_PREFIX}${topmost}`), ours: topmost === shared.id };
 }
 function speak() {
   const fs = builtin2("fs");
@@ -511,7 +585,7 @@ async function endAll({ heard, signalled }) {
     const { exitCode, signalCode } = children.find((child) => child.pid === pid);
     return signalCode in SIGNALS || Object.values(SIGNALS).includes(exitCode);
   };
-  await endTree(treeOf(children, { starts: shared.starts, mark: mark(), whole: leaving && isProgram() }), { grace: graceOf(children), heard, told: shared.told, signalled, endedBySignal, speakers, hurry, blind: blind(children) });
+  await endTree(treeOf(children, { starts: shared.starts, mark: mark(), whole: leaving && isProgram() }), { grace: graceOf(children), heard, told: shared.told, signalled, endedBySignal, speakers, hurry: shared.hurry, blind: blind(children) });
 }
 var OURS = Symbol("a command that asks whether it may go on");
 var isPipeline = (listener) => listener.name === "onSigInt" || listener.name === "onSigTerm";
@@ -531,7 +605,7 @@ function begin(name, { heard = false, signalled = name in SIGNALS, leaves, end }
   leaving = leaves;
   if (name !== "end")
     ends += 1;
-  hurry = { now: false };
+  shared.hurry.now = false;
   const silent = speak();
   const ended = endAll({ heard, signalled }).catch(() => {});
   shared.ending.add(ended);
@@ -553,7 +627,7 @@ async function settle(ours) {
   if (leaving) {
     let late;
     const enough = new Promise((resolve) => {
-      late = setTimeout(resolve, GRACE + 2000, true);
+      late = setTimeout(resolve, Math.max(SPEC.GRACE, shared.maxGrace) + 2000, true);
     });
     if (first in SIGNALS)
       await Promise.race([pipelinesEnd(), enough]);
@@ -567,7 +641,7 @@ async function settle(ours) {
     clearTimeout(late);
   }
   shared.ending.delete(ours);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => setTimeout(resolve, SPEC.SETTLE_WAIT));
 }
 function onSignal(name) {
   if (first !== null) {
@@ -577,7 +651,7 @@ function onSignal(name) {
       return;
     const now = Date.now();
     if (pressed > 0 && now - pressed >= TWICE)
-      hurry.now = true;
+      shared.hurry.now = true;
     pressed ||= now;
     return;
   }
@@ -586,8 +660,8 @@ function onSignal(name) {
   if (name === "SIGINT")
     pressed = Date.now();
   begin(name, {
-    heard: name === "SIGINT" || Date.now() - struck < 200 ? name : false,
-    leaves: [...managers].some((manager) => manager.leaves) || !othersListen(name),
+    heard: name === "SIGINT" || Date.now() - struck < SPEC.HEARD_WINDOW ? name : false,
+    leaves: shared.rootLeaves || [...managers].some((manager) => manager.leaves) || !othersListen(name),
     end: () => leaveBy(name)
   });
 }
@@ -625,9 +699,9 @@ function listen() {
 function listenNoMore({ at } = {}) {
   clearTimeout(notYet);
   const stop = () => {
-    if (running.size > 0 || endings.size > 0 || first !== null || !listening)
+    if (running.size > 0 || ownChildren.size > 0 || endings.size > 0 || first !== null || !listening)
       return;
-    if (!nobodyIsLeft({ own: false })) {
+    if (!nobodyIsLeft({ own: shared.rootArmed })) {
       stopIn(AGAIN);
       return;
     }
@@ -664,22 +738,64 @@ function lookAround() {
   wait = Math.min(wait * 2, 1000);
   lookIn(wait);
 }
-function remember(some) {
+function rememberInto(set, some) {
   for (const started of some)
-    shared.starts.add(started);
-  for (const oldest of shared.starts) {
-    if (shared.starts.size <= 1e4)
+    set.add(started);
+  for (const oldest of set) {
+    if (set.size <= MAX_STARTS)
       return;
-    shared.starts.delete(oldest);
+    set.delete(oldest);
   }
+}
+function remember(some) {
+  rememberInto(shared.starts, some);
 }
 var watchingExit = false;
 var isProgram = () => builtin2("worker_threads").isMainThread;
+function watchSpawns() {
+  if (watchingSpawns)
+    return;
+  watchingSpawns = true;
+  try {
+    const dc = builtin2("diagnostics_channel");
+    if (typeof dc?.tracingChannel !== "function")
+      return;
+    dc.tracingChannel("child_process.spawn").subscribe({
+      start(message) {
+        if (message?.process)
+          spawnMeta.set(message.process, { detached: message.options?.detached === true });
+      },
+      end(message) {
+        const child = message?.process;
+        if (!child || spawnMeta.get(child)?.detached === true)
+          return;
+        ownChildren.add(child);
+        done = false;
+        listen();
+        const doneOne = () => {
+          ownChildren.delete(child);
+          if (ownChildren.size === 0)
+            listenNoMore();
+        };
+        child.once("exit", doneOne);
+        child.once("error", doneOne);
+      }
+    });
+  } catch {}
+}
+function armRoot({ leaves = false } = {}) {
+  process.env[SPEC.FNET_RUNS_ENV] = line();
+  shared.rootArmed = true;
+  if (leaves)
+    shared.rootLeaves = true;
+  watchExit();
+  watchSpawns();
+}
 var done = false;
 function onNothingLeft() {
   if (first !== null || done)
     return;
-  if (running.size > 0)
+  if (running.size > 0 || ownChildren.size > 0)
     return;
   if (nobodyIsLeft()) {
     done = true;
@@ -734,19 +850,24 @@ function atEnd(clean) {
   cleanups.add(clean);
   return () => cleanups.delete(clean);
 }
-function follow(child, { grace = GRACE, mark: step = null, group = false, ours = false, hold = false, blind: onBlind } = {}) {
+function follow(child, { grace = GRACE, mark: step = null, group = false, ours = false, hold = false, blind: onBlind, starts = null } = {}) {
   const release = () => forget(child);
   if (!child.pid)
     return release;
   child[OURS] = ours;
   lastGrace = grace;
+  recordGrace(grace);
   done = false;
+  followOnWindows(child.pid);
   const root = rootOf(child, group);
-  running.set(child, { grace, mark: step, blind: onBlind, root, seen: knowsOrigins() ? new Tree({ roots: [root], allGroups: shared.groups }) : null });
+  running.set(child, { grace, mark: step, blind: onBlind, root, starts, seen: knowsOrigins() ? new Tree({ roots: [root], allGroups: shared.groups }) : null });
   if (group)
     shared.groups.add(child.pid);
-  if (root.started)
+  if (root.started) {
     remember([root.started]);
+    if (starts)
+      rememberInto(starts, [root.started]);
+  }
   if (knowsOrigins()) {
     wait = 20;
     lookIn(wait);
@@ -756,7 +877,7 @@ function follow(child, { grace = GRACE, mark: step = null, group = false, ours =
   child.once("exit", (code, signal) => {
     if (signal in SIGNALS || Object.values(SIGNALS).includes(code)) {
       struck = Date.now();
-      setTimeout(() => {}, 50);
+      setTimeout(() => {}, SPEC.SETTLE_WAIT);
     }
     if (!hold)
       release();
@@ -764,25 +885,38 @@ function follow(child, { grace = GRACE, mark: step = null, group = false, ours =
   return release;
 }
 function forget(child) {
-  const seen = running.get(child)?.seen;
-  if (seen)
-    remember(seen.living);
+  const entry = running.get(child);
+  if (entry?.seen) {
+    remember(entry.seen.living);
+    if (entry.starts)
+      rememberInto(entry.starts, entry.seen.starts);
+  }
+  ownChildren.delete(child);
   if (running.delete(child))
     listenNoMore();
 }
-async function endChildren(children, { grace = GRACE, mark: step = null, silent = true } = {}) {
+async function endChildren(children, { grace = GRACE, mark: step = null, starts = [], silent = true } = {}) {
+  recordGrace(grace);
   if (silent)
     for (const child of children)
       child.removeAllListeners();
   watchExit();
   listen();
-  const ended = endTree(treeOf(children, { mark: step }), { grace, told: shared.told, speakers, hurry, blind: blind(children) });
+  const ended = endTree(treeOf(children, { mark: step, starts: [...starts] }), { grace, told: shared.told, speakers, hurry: shared.hurry, blind: blind(children) });
   const kept = ended.catch(() => {});
   shared.ending.add(kept);
   await ended.finally(() => {
     shared.ending.delete(kept);
-    for (const child of children)
+    for (const child of children) {
+      const entry = running.get(child);
+      if (entry?.seen) {
+        remember(entry.seen.living);
+        if (entry.starts)
+          rememberInto(entry.starts, entry.seen.starts);
+      }
       running.delete(child);
+      ownChildren.delete(child);
+    }
     listenNoMore();
   });
 }
@@ -832,7 +966,10 @@ async function endTree2(child, { grace = GRACE } = {}) {
 export {
   GRACE,
   Run,
+  SPEC,
+  armRoot,
   atEnd,
+  backend,
   childEnv,
   endTree2 as default,
   endChildren,
@@ -843,4 +980,4 @@ export {
   newMark
 };
 
-//# debugId=4B08D5C100506D3264756E2164756E21
+//# debugId=16FD3CD8D568146E64756E2164756E21
