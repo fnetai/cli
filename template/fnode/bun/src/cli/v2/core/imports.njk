@@ -13,9 +13,9 @@ import validateInput, { schema as inputSchema } from '../default/validate_input.
 {# secrets: in the project file (fnetai/cli#215): every mode of the program calls the function
    of the node with secret(name) in its second argument, as a host: true file gives it. #}
 {% if cliView.cliExtend %}
-import NodeOwn from '../../../cli/index.js';
+import NodeOwn from {{ (atom.rootFromEntry + '/cli/index.js') | jsSingleString | safe }};
 {% else %}
-import NodeOwn from {{ (atom.relativePath or '../../../src/index.js') | jsSingleString | safe }};
+import NodeOwn from {{ atom.relativePath | jsSingleString | safe }};
 {% endif %}
 import { Secrets, redactError } from '../default/secrets.js';
 // One reader for the program (no wait is given here). An error that leaves says no secret that was read.
@@ -28,9 +28,9 @@ const Node = async (input) => {
   }
 };
 {% else %}{% if cliView.cliExtend %}
-import Node from '../../../cli/index.js';
+import Node from {{ (atom.rootFromEntry + '/cli/index.js') | jsSingleString | safe }};
 {% else %}
-import Node from {{ (atom.relativePath or '../../../src/index.js') | jsSingleString | safe }};
+import Node from {{ atom.relativePath | jsSingleString | safe }};
 {% endif %}{% endif %}
 
 

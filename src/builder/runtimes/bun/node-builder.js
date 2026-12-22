@@ -25,6 +25,7 @@ import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import { renderTemplate } from '../../common/render-template.js';
 import { createSecrets } from '../../common/secrets.js';
+import { workspacePaths } from '../../../utils/workspace.js';
 
 /**
  * Bun-specific node builder class
@@ -171,6 +172,10 @@ class NodeBuilder extends BuilderBase {
     this.atom.typesDir = './types';
     this.atom.typesRootDir = './src';
 
+    // What generated files need to reach the project: src/utils/workspace.js knows the way.
+    const paths = workspacePaths({ workspaceDir: this.context.projectDir, projectRoot: this.context.project.projectDir });
+    this.atom.rootFromEntry = paths.rootFromEntry;
+
     const atomLibRefs = libs.filter(w => w.type === 'atom');
     for (let i = 0; i < atomLibRefs.length; i++) {
       const atomLibRef = atomLibRefs[i];
@@ -190,8 +195,8 @@ class NodeBuilder extends BuilderBase {
 
         atomLib.relativePath = relativePath.split(path.sep).join('/');
 
-        this.atom.typesDir = `./types/${path.basename(projectDir)}/src`;
-        this.atom.typesRootDir = '..';
+        this.atom.typesDir = `./types/${paths.workspaceFromRoot}/src`;
+        this.atom.typesRootDir = paths.rootFromWorkspace;
       }
       else {
         const atomLibPath = path.join(projectDir, 'src', 'libs', `${atomLib.id}.js`);

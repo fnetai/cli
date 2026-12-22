@@ -8,8 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { resolveProjectFile } from './project-file.js';
+import { WORKSPACE, workspaceOf } from './workspace.js';
 
-const SKIPPED = new Set(['.workspace', 'node_modules', '.git', '.fnet', '.out', '.package', '.cache', '.dev', '.bin', 'target']);
+const SKIPPED = new Set([WORKSPACE, 'node_modules', '.git', '.fnet', '.out', '.package', '.cache', '.dev', '.bin', 'target']);
 
 /** The untagged runtime.type the project file says, and where. */
 export function readRuntime(text) {
@@ -202,7 +203,7 @@ function filesUnder(dir, base = dir) {
 }
 
 function surfaceOf(dir) {
-  const workspace = path.join(dir, '.workspace');
+  const workspace = workspaceOf(dir);
   const pkgFile = path.join(workspace, 'package.json');
   if (!fs.existsSync(pkgFile)) throw new Error(`The build wrote no package.json (${pkgFile}), so there is nothing to compare.`);
   // Source maps and how the types are laid out differ by bundler and are not the package's surface.

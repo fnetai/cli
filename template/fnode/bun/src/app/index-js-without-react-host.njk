@@ -1,6 +1,6 @@
 {% if atom.doc.features.app.export===true %}
     {% if atom.doc.features.app.extend===true %}
-      import init from '../../../app';
+      import init from {{ (atom.rootFromEntry + '/app') | jsSingleString | safe }};
       const createApp = ({ container }) => {
         return init({container});
       };
@@ -14,7 +14,7 @@
     {% endif %}
 {% else %}
     {% if atom.doc.features.app.extend===true %}        
-        import run from '../../../app';
+        import run from {{ (atom.rootFromEntry + '/app') | jsSingleString | safe }};
         run();
     {% else %} 
         import Node from "../default";

@@ -9,6 +9,7 @@ import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
 import { findProjectReadme } from '../utils/readme-file.js';
 import { loadTargets } from '../utils/project-targets.js';
+import { workspaceOf } from '../utils/workspace.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
 
 // Where the flows are when fnet.yml names no place (no flows:, no main:), in this order.
@@ -40,6 +41,7 @@ export async function createContext(argv, { build = false } = {}) {
     const project = await loadProject({ tags, flowsPath: argv.flows, report: build });
     const runtime = project.runtime.type;
     const templateDir = resolveTemplatePath(`./template/fnet/${runtime}`);
+    const workspaceDir = workspaceOf(project.projectDir);
     return {
       buildId: argv.buildId,
       mode: argv.mode,
@@ -47,16 +49,16 @@ export async function createContext(argv, { build = false } = {}) {
       templateDir,
       runtimeTemplateDir: templateDir,
       coreDir: resolveTemplatePath('./template/fnet/core'),
-      projectDir: path.resolve(project.projectDir, './.workspace'),
+      projectDir: workspaceDir,
 
       projectSrcDir: path.resolve(project.projectDir, './src'),
-      projectSrcDirSymlink: path.resolve(project.projectDir, './.workspace/src-core'),
+      projectSrcDirSymlink: path.join(workspaceDir, 'src-core'),
 
       projectAppDir: path.resolve(project.projectDir, './app'),
-      projectAppDirSymlink: path.resolve(project.projectDir, './.workspace/app'),
+      projectAppDirSymlink: path.join(workspaceDir, 'app'),
 
       projectCliDir: path.resolve(project.projectDir, './cli'),
-      projectCliDirSymlink: path.resolve(project.projectDir, './.workspace/cli'),
+      projectCliDirSymlink: path.join(workspaceDir, 'cli'),
 
       project,
       tags,

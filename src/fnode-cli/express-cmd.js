@@ -7,6 +7,7 @@ import chalk from '../utils/color.js';
 import fnetPrompt from '@fnet/prompt';
 import promptUtils from '../utils/prompt-utils.js';
 import { detectProjectType, resolveProjectFile } from '../utils/project-file.js';
+import { WORKSPACE } from '../utils/workspace.js';
 
 // Base directory for express projects
 const EXPRESS_BASE_DIR = path.join(os.homedir(), '.fnet', 'express');
@@ -729,7 +730,7 @@ function copyDirectory(source, destination) {
 
     if (entry.isDirectory()) {
       // Skip .git and .workspace directories
-      if (entry.name === '.git' || entry.name === '.workspace') {
+      if (entry.name === '.git' || entry.name === WORKSPACE) {
         continue;
       }
 
