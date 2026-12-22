@@ -428,22 +428,34 @@ function validateShellPipeSteps(stepKey, val) {
   }
 }
 
+function isValidRustDurationString(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  let numStr;
+  if (trimmed.endsWith('ms')) numStr = trimmed.slice(0, -2).trim();
+  else if (trimmed.endsWith('s') || trimmed.endsWith('m') || trimmed.endsWith('h')) numStr = trimmed.slice(0, -1).trim();
+  else return false;
+  if (!numStr || numStr.startsWith('-') || numStr.startsWith('+')) return false;
+  const n = Number(numStr);
+  return Number.isFinite(n) && n > 0;
+}
+
 function shellTimeoutInfo(v) {
-  if (typeof v === 'number' && Number.isFinite(v)) {
-    return { kind: v <= 0 ? 'nonpositive' : 'bare_number', value: v };
-  }
-  if (typeof v === 'string' && /^[+-]?\d+(?:\.\d+)?$/.test(v.trim())) {
-    return { kind: 'bare_string', value: v };
-  }
-  if (isExprIR(v) && v.$expr === 'literal') {
-    if (typeof v.value === 'number' && Number.isFinite(v.value)) {
-      return { kind: v.value <= 0 ? 'nonpositive' : 'bare_number', value: v.value };
+  const classify = (val) => {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return { kind: val <= 0 ? 'nonpositive' : 'bare_number', value: val };
     }
-    if (typeof v.value === 'string' && /^[+-]?\d+(?:\.\d+)?$/.test(v.value.trim())) {
-      return { kind: 'bare_string', value: v.value };
+    if (typeof val === 'string' && !containsTemplateBraces(val)) {
+      if (!isValidRustDurationString(val)) {
+        return { kind: 'invalid_string', value: val };
+      }
     }
+    return null;
+  };
+  if (isExprIR(v)) {
+    return v.$expr === 'literal' ? classify(v.value) : null;
   }
-  return null;
+  return classify(v);
 }
 
 function warnShellTimeout(stepKey, where, info) {
@@ -453,9 +465,9 @@ function warnShellTimeout(stepKey, where, info) {
     );
     return;
   }
-  if (info.kind === 'bare_string') {
+  if (info.kind === 'invalid_string') {
     console.warn(
-      `Warning: Step ${stepKey}: shell: timeout ${JSON.stringify(info.value)} on ${where} has no unit and has no effect in Rust. Use an explicit duration string such as "500ms" or "5s".`
+      `Warning: Step ${stepKey}: shell: timeout ${JSON.stringify(info.value)} on ${where} is not a valid positive duration and has no effect in Rust. Use an explicit duration string such as "500ms" or "5s".`
     );
     return;
   }

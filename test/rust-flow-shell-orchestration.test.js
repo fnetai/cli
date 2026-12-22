@@ -515,9 +515,11 @@ ${echoCmd}            - steps:
     expect(topWarn.match(/bare-number timeout 250 on top-level shell:/g) || []).toHaveLength(1);
     expect(topWarn).toContain('"500ms"');
 
-    const zeroWarn = runBuildWarn('w-zero', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 0\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "307"\n`);
+    const zeroWarn = runBuildWarn('w-zero', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 0\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "307"\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "0s"\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "5sec"\n`);
     expect(zeroWarn.match(/timeout 0 on top-level shell: has no effect/g) || []).toHaveLength(1);
-    expect(zeroWarn.match(/timeout "307" on command: has no unit and has no effect/g) || []).toHaveLength(1);
+    expect(zeroWarn.match(/timeout "307" on command: is not a valid positive duration and has no effect/g) || []).toHaveLength(1);
+    expect(zeroWarn.match(/timeout "0s" on command: is not a valid positive duration and has no effect/g) || []).toHaveLength(1);
+    expect(zeroWarn.match(/timeout "5sec" on command: is not a valid positive duration and has no effect/g) || []).toHaveLength(1);
 
     const noWarn = runBuildWarn('w-none', `main:\n  params:\n    - dyn_to: "250ms"\n  steps:\n    - s:\n        shell:\n          timeout: v::dyn_to\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: e::"250ms"\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "250ms"\n            - steps:\n                - ${yamlStr(bunPrint('ok'))}\n              timeout: 0.2\n`);
     expect(noWarn).not.toContain('shell: bare-number timeout');
@@ -609,9 +611,9 @@ ${echoCmd}            - steps:
     expect(JSON.parse(rsTwRun.stdout)).toEqual({ cwd_hit: 'yes', tpl: 'f||{{}}' });
 
     // 6. Scoped fork lingering wait: on POSIX, a sibling branch's SIGTERM-trapping child sits
-    //    in coordinator().lingering (~200ms..1700ms); the quick branch's exited fork must NOT
-    //    wait on that unrelated lingering entry (< 900ms; blocks ~1.4s+ on main).
-    //    (The fork orphan race itself is tracked separately in #514.)
+    //    in coordinator().lingering (~200ms..4200ms); the quick branch's exited fork must NOT
+    //    wait on that unrelated lingering entry (< 2500ms; waits ~3970ms on main).
+    //    (The fork orphan race itself is tracked in #515.)
     if (!IS_WIN) {
       const forkScopedFlows = `main:
   steps:
@@ -622,14 +624,14 @@ ${echoCmd}            - steps:
                 timeout: "200ms"
                 onError: continue
                 commands:
-                  - ${yamlStr(`bun -e "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1500)); setTimeout(() => {}, 10000);"`)}
+                  - ${yamlStr(`bun -e "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 4000)); setTimeout(() => {}, 10000);"`)}
               result: linger_res
           - quick:
               steps:
                 - pause:
                     assign:
                       - _waited: true
-                    sleep: 0.35
+                    sleep: 350
                 - mark0:
                     shell:
                       commands:
@@ -637,6 +639,7 @@ ${echoCmd}            - steps:
                     result: m0
                 - qstep:
                     shell:
+                      gracefulTimeout: 5000
                       commands:
                         - fork:
                             - ${yamlStr(`bun -e "setTimeout(() => {}, 10000)"`)}
@@ -662,7 +665,7 @@ ${echoCmd}            - steps:
       }
       const out = JSON.parse(fsRes.stdout);
       expect(out.q).toBe('quick-ok');
-      expect(Number(out.t1) - Number(out.t0)).toBeLessThan(900);
+      expect(Number(out.t1) - Number(out.t0)).toBeLessThan(2_500);
     } else {
       const forkWinFlows = `main:
   steps:
