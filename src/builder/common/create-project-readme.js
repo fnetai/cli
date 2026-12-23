@@ -13,9 +13,15 @@ export default async function createProjectReadme({ atom, context, setProgress }
 
   if (context.project?.readme) {
 
+    const doc = atom?.doc;
+    const hasHeading = Boolean(doc?.title || doc?.name);
+    const readmeAtom = hasHeading
+      ? atom
+      : { ...atom, doc: { ...(doc || {}), name: '' } };
+
     const templateContext = {
-      atom,
-      content: context.project.readme.doc.content
+      atom: readmeAtom,
+      content: context.project.readme.doc.content ?? ''
     }
 
     const howtoPath = path.resolve(context.project.projectDir, `fnet/how-to.md`);

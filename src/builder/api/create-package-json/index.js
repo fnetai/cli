@@ -134,12 +134,15 @@ export default async function createPackageJson({ atom, context, packageDependen
     if (!devDependenciesWritten.find(w => w.package === dep.package)) devDependenciesWritten.push({ ...dep });
   }
 
+  const normalizeDepNullVersion = (deps) =>
+    deps.map((dep) => (dep && dep.version === null ? { ...dep, version: '' } : dep));
+
   const templateContext = {
     atom: atom,
     packageView: buildPackageView(atom, { kind: context.kind, runtime: 'bun' }),
-    packageDependencies: dependenciesWritten,
-    packageDevDependencies: devDependenciesWritten,
-    packagePeerDependencies: packagePeerDependencies
+    packageDependencies: normalizeDepNullVersion(dependenciesWritten),
+    packageDevDependencies: normalizeDepNullVersion(devDependenciesWritten),
+    packagePeerDependencies: normalizeDepNullVersion(packagePeerDependencies)
   }
 
   const templateRender = await renderFromOverlay({

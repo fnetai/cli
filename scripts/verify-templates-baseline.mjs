@@ -1814,6 +1814,168 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'fnet/flows.yaml': SIMPLE_FLOW_YAML,
   }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
 
+  // --- Strict-undefined boundary fixtures (null YAML values, missing Rust heading, user Docker templates) ---
+  addSynth('deploy-docker-null-values', 'fnode', {
+    'fnode.yml': [
+      `name: dk-null`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  app: false`,
+      `  cli: false`,
+      `targets:`,
+      `  dk:`,
+      `    enabled: true`,
+      `    type: docker`,
+      `    dryRun: true`,
+      `    config: dk-null`,
+      `    params:`,
+      `      name: dk-null`,
+      `      template: aws`,
+      `      env:`,
+      `        P_ENV:`,
+      `      args:`,
+      `        P_ARG:`,
+      `      scripts:`,
+      `        start:`,
+      `          -`,
+      `          - echo pstart`,
+      `        end:`,
+      `          - echo pend`,
+      `          -`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+    '.fnet/dk-null.fnet': [
+      `env:`,
+      `  NPM_TOKEN:`,
+      `  SET_VAR: ok`,
+      `args:`,
+      `  COMMIT:`,
+      `  SET_ARG: val`,
+      `scripts:`,
+      `  start:`,
+      `    - echo start`,
+      `    -`,
+      `  end:`,
+      `    -`,
+      `    - echo end`,
+      '',
+    ].join('\n'),
+  }, {
+    command: 'deploy',
+    args: [],
+    outSubdir: '.workspace/.out',
+    includeOut: true,
+    normalizeUuid: true,
+    expectedRuntime: null,
+    mustExist: ['dk-null/Dockerfile', 'dk-null/build.sh'],
+    mustContain: {
+      'dk-null/build.sh': [
+        "--build-arg NPM_TOKEN=''",
+        "--build-arg COMMIT=''",
+        "--build-arg P_ENV=''",
+        "--build-arg P_ARG=''",
+      ],
+    },
+  });
+
+  addSynth('bn-dep-null-version', 'fnode', {
+    'fnode.yml': [
+      `name: bn-dep-null-ver`,
+      `dependencies:`,
+      `  - package: fake-empty-ver`,
+      `    version:`,
+      `  - package: fake-dev-empty-ver`,
+      `    version:`,
+      `    dev: true`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  app: false`,
+      `  cli: false`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+  }, {
+    expectedRuntime: 'bun',
+    mustExist: ['package.json'],
+    mustContain: {
+      'package.json': ['"fake-empty-ver": ""', '"fake-dev-empty-ver": ""'],
+    },
+  });
+
+  addSynth('rn-empty-readme-noname', 'fnode', {
+    'fnode.yml': `features:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'src/index.rs': NODE_INDEX_RS,
+    'readme.md': ``,
+  }, {
+    expectedRuntime: 'rust',
+    mustExist: ['Cargo.toml', 'README.md'],
+    mustContain: { 'README.md': '# \n' },
+  });
+
+  addSynth('deploy-docker-user-template', 'fnode', {
+    'fnode.yml': [
+      `name: dk-user-tpl`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  app: false`,
+      `  cli: false`,
+      `targets:`,
+      `  dk:`,
+      `    enabled: true`,
+      `    type: docker`,
+      `    dryRun: true`,
+      `    params: {"name":"dk-user-tpl","template":"my-custom"}`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+    'template/deploy/to-docker/my-custom/Dockerfile.njk': `FROM alpine\n# {{ missing_user_var }}|{{ missing_user_var | safe }}\n`,
+    'template/deploy/to-docker/my-custom/build.sh.njk': `#!/bin/bash\necho "{{ also_missing }}"\n`,
+  }, {
+    command: 'deploy',
+    args: [],
+    outSubdir: '.workspace/.out',
+    includeOut: true,
+    normalizeUuid: true,
+    expectedRuntime: null,
+    mustExist: ['dk-user-tpl/Dockerfile', 'dk-user-tpl/build.sh', 'dk-user-tpl/.gitignore'],
+    mustContain: { 'dk-user-tpl/Dockerfile': 'FROM alpine\n# |\n' },
+  });
+
+  addSynth('deploy-docker-user-gcloud', 'fnode', {
+    'fnode.yml': [
+      `name: dk-user-gcloud`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  app: false`,
+      `  cli: false`,
+      `targets:`,
+      `  dk:`,
+      `    enabled: true`,
+      `    type: docker`,
+      `    dryRun: true`,
+      `    params: {"name":"dk-user-gcloud","template":"gcloud"}`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+    'template/deploy/to-docker/gcloud/Dockerfile.njk': `FROM alpine\n# {{ custom_opt }}\n`,
+    'template/deploy/to-docker/gcloud/build.sh.njk': `#!/bin/bash\necho USER_GCLOUD_OK {{ custom_opt }}\n`,
+  }, {
+    command: 'deploy',
+    args: [],
+    outSubdir: '.workspace/.out',
+    includeOut: true,
+    normalizeUuid: true,
+    expectedRuntime: null,
+    expectedExit: 0,
+    mustExist: ['dk-user-gcloud/Dockerfile', 'dk-user-gcloud/build.sh', 'dk-user-gcloud/.gitignore'],
+    mustContain: { 'dk-user-gcloud/build.sh': 'USER_GCLOUD_OK' },
+  });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },

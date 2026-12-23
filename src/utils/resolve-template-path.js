@@ -6,6 +6,40 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cwd = process.cwd();
 const execDir = path.dirname(process.execPath);
 
+function canonicalizePath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/**
+ * Returns true when `resolvedPath` lies inside one of the CLI package's own `template/` roots
+ * (JS install via `__dirname`, compiled binary via `execDir`, or Homebrew share directory).
+ *
+ * @param {string} resolvedPath - Absolute (or resolvable) template file or directory path.
+ * @returns {boolean}
+ */
+export function isCliTemplatePath(resolvedPath) {
+  if (!resolvedPath || typeof resolvedPath !== 'string') return false;
+  const realTarget = canonicalizePath(resolvedPath);
+  const roots = [
+    path.resolve(__dirname, '../../template'),
+    path.resolve(execDir, '../template'),
+    path.resolve(execDir, '../share/fnet/template'),
+  ];
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    const realRoot = canonicalizePath(root);
+    const rel = path.relative(realRoot, realTarget);
+    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Resolves a template path across all installation methods.
  *
