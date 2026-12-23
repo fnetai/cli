@@ -47,7 +47,7 @@ describe('Design I CLI proof tests (#531)', () => {
       timeout: 60_000,
     });
     expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
-    expect(fs.existsSync(path.join(projDir, '.workspace', 'Cargo.toml'))).toBe(true);
+    expect(fs.existsSync(path.join(projDir, '.workspace', 'rust', 'Cargo.toml'))).toBe(true);
   }, 120_000);
 
   test('[Q1] released package layout (bin/ next to dist/ + template/ + scripts/ + package.json) builds a Rust flow outside the repo', () => {
@@ -75,7 +75,7 @@ describe('Design I CLI proof tests (#531)', () => {
       timeout: 60_000,
     });
     expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
-    expect(fs.existsSync(path.join(projDir, '.workspace', 'Cargo.toml'))).toBe(true);
+    expect(fs.existsSync(path.join(projDir, '.workspace', 'rust', 'Cargo.toml'))).toBe(true);
   }, 120_000);
 
   test('play program-mode template uses vendored end-tree endChildren on timeout (kills grandchild tree)', async () => {

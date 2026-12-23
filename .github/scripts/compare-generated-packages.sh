@@ -66,13 +66,16 @@ compare_build() {
   [ "$ea" = "$eb" ] || exits="$exits $label($ea/$eb)"
   if [ "$ea" = "$eb" ] && [ "$ea" != "0" ]; then neither="$neither $label($ea/$eb)"; fi
 
+  local wsa="$a/.workspace" wsb="$b/.workspace"
+  [ -d "$wsa/bun" ] && wsa="$wsa/bun"; [ -d "$wsa/rust" ] && wsa="$wsa/rust"
+  [ -d "$wsb/bun" ] && wsb="$wsb/bun"; [ -d "$wsb/rust" ] && wsb="$wsb/rust"
   : > "$WORK/pkg_files"
   for part in src build.js package.json tsconfig.json fnode.yml fnet.yml flow.ir.json README.md .gitignore types play; do
-    [ -e "$a/.workspace/$part" ] || [ -e "$b/.workspace/$part" ] || continue
-    if [ ! -e "$a/.workspace/$part" ]; then echo "$label: $part (only in pr)" >> "$WORK/pkg_files"; continue; fi
-    if [ ! -e "$b/.workspace/$part" ]; then echo "$label: $part (only in base)" >> "$WORK/pkg_files"; continue; fi
-    diff -r "$a/.workspace/$part" "$b/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$label: #" >> "$WORK/lines"
-    diff -rq "$a/.workspace/$part" "$b/.workspace/$part" 2>/dev/null | sed -E "s#.*\.workspace/([^ ]+)( and .*| differ)?\$#$label: \1#" >> "$WORK/pkg_files"
+    [ -e "$wsa/$part" ] || [ -e "$wsb/$part" ] || continue
+    if [ ! -e "$wsa/$part" ]; then echo "$label: $part (only in pr)" >> "$WORK/pkg_files"; continue; fi
+    if [ ! -e "$wsb/$part" ]; then echo "$label: $part (only in base)" >> "$WORK/pkg_files"; continue; fi
+    diff -r "$wsa/$part" "$wsb/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$label: #" >> "$WORK/lines"
+    diff -rq "$wsa/$part" "$wsb/$part" 2>/dev/null | sed -E "s#.*\.workspace/((bun|rust)/)?([^ ]+)( and .*| differ)?\$#$label: \3#" >> "$WORK/pkg_files"
   done
   cat "$WORK/pkg_files" >> "$WORK/files"
   diff_count=$(wc -l < "$WORK/pkg_files" | tr -d ' ')

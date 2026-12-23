@@ -122,8 +122,8 @@ function buildFlow({ cliEntry, projDir, name, flowsYaml, extraFnet = '', env, pr
     throw new Error(`build failed (${name}):\n${res.stdout}\n${res.stderr}`);
   }
   return {
-    ws: path.join(projDir, '.workspace'),
-    entry: path.join(projDir, '.workspace', 'dist', 'cli', 'esm', 'index.js'),
+    ws: path.join(projDir, '.workspace', 'bun'),
+    entry: path.join(projDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'),
     stdout: `${res.stdout}\n${res.stderr}`,
   };
 }
@@ -364,7 +364,9 @@ process.exit(res.status ?? 1);
           const argv = preload ? ['--preload', preload, cli.fnet, 'build'] : [cli.fnet, 'build'];
           const res = spawnSync(process.execPath, argv, { cwd: dir, encoding: 'utf8', env: runEnv, timeout: 180_000 });
           const out = `${res.stdout}\n${res.stderr}`;
-          const ws = path.join(dir, '.workspace');
+          const ws = fs.existsSync(path.join(dir, '.workspace', 'bun', 'package.json'))
+            ? path.join(dir, '.workspace', 'bun')
+            : path.join(dir, '.workspace');
           assertInstalledVersions(ws, { expectedShellFlow: expectedSf });
           return { status: res.status, hasBuiltinMsg: out.includes('Node.js builtin'), out };
         };

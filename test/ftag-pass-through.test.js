@@ -56,13 +56,14 @@ describe('pass-through commands', () => {
     nodeDir = path.join(base, 'node');
     flowDir = path.join(base, 'flow');
     fs.mkdirSync(path.join(nodeDir, 'src'), { recursive: true });
-    fs.mkdirSync(path.join(nodeDir, '.workspace'), { recursive: true });
+    fs.mkdirSync(path.join(nodeDir, '.workspace', 'bun'), { recursive: true });
+    fs.mkdirSync(path.join(nodeDir, '.workspace', 'rust'), { recursive: true });
     fs.writeFileSync(path.join(nodeDir, 'src', 'index.js'), 'export default async () => 1;\n');
     fs.writeFileSync(
       path.join(nodeDir, 'fnode.yml'),
       'name: probe\nfeatures:\n  s::runtime.type: bun\n  t::rust::s::runtime.type: rust\n'
     );
-    fs.mkdirSync(path.join(flowDir, '.workspace'), { recursive: true });
+    fs.mkdirSync(path.join(flowDir, '.workspace', 'bun'), { recursive: true });
     fs.writeFileSync(
       path.join(flowDir, 'fnet.yml'),
       'name: probe\nflows:\n  main:\n    steps:\n      - a:\n          return: 1\nfeatures:\n  s::runtime.type: bun\n'

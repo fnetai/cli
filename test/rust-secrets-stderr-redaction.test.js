@@ -79,7 +79,7 @@ function buildRustFlow(name, flowsYaml, fnetExtra = '') {
   expect({ name, step: 'compile', status: compile.status, err: compile.stderr, out: compile.stdout }).toMatchObject({
     status: 0,
   });
-  const binPath = path.join(dir, '.workspace', '.bin', `${name}${EXE_EXT}`);
+  const binPath = path.join(dir, '.workspace', 'rust', '.bin', `${name}${EXE_EXT}`);
   expect(fs.existsSync(binPath)).toBe(true);
   return { dir, binPath };
 }
@@ -99,7 +99,7 @@ function buildBunFlow(name, flowsYaml, fnetExtra = '') {
     timeout: 120_000,
   });
   expect({ name, step: 'bun-build', status: build.status, err: build.stderr }).toMatchObject({ status: 0 });
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function runTarget(target, args = [], envExtra = {}, input) {

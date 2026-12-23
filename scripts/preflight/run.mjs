@@ -402,10 +402,10 @@ bun -e 'const o = JSON.parse(process.argv[1]); if (o.ok !== true || o.runtime !=
 mkdir -p /tmp/trim-smoke/flow/fnet /tmp/trim-smoke/node/src
 printf "name: trim-flow\\nfeatures:\\n  app: false\\n  s::runtime.type: bun\\ninput:\\n  type: object\\n  required: [name]\\n  properties:\\n    name:\\n      type: string\\n" > /tmp/trim-smoke/flow/fnet.yml
 printf "main:\\n  steps:\\n    - hi:\\n        return: { ok: true, name: e::params.name }\\n" > /tmp/trim-smoke/flow/fnet/flows.yaml
-(cd /tmp/trim-smoke/flow && /opt/fnet-bin/fnet build --mode file --bpmn && test -f .workspace/build.js && test -f fnet/flows.bpmn)
+(cd /tmp/trim-smoke/flow && /opt/fnet-bin/fnet build --mode file --bpmn && test -f .workspace/bun/build.js && test -f fnet/flows.bpmn)
 printf "name: trim-node\\nfeatures:\\n  app: false\\n  s::runtime.type: bun\\n" > /tmp/trim-smoke/node/fnode.yml
 printf "export default async ({ x = 1 } = {}) => ({ x });\\n" > /tmp/trim-smoke/node/src/index.js
-(cd /tmp/trim-smoke/node && /opt/fnet-bin/fnode build --mode file && test -f .workspace/build.js)
+(cd /tmp/trim-smoke/node && /opt/fnet-bin/fnode build --mode file && test -f .workspace/bun/build.js)
 `;
   const rBun = await spawnAsync('docker', [
     'run', '--rm', '--label', DOCKER_LABEL,

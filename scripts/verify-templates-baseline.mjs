@@ -1589,9 +1589,9 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
   addSynth('exist-fnode-rebuild-workspace', 'fnode', {
     'fnode.yml': `name: exist-fn-re\nfeatures:\n  s::runtime.type: bun\n  app:\n    enabled: true\n  host: true\n  cli: false\n`,
     'src/index.js': NODE_INDEX_JS,
-    '.workspace/src/app/index.js': `STALE_WORKSPACE_SENTINEL\n`,
-    '.workspace/src/app/index.html': `STALE_WORKSPACE_SENTINEL\n`,
-    '.workspace/src/host/index.js': `STALE_WORKSPACE_SENTINEL\n`,
+    '.workspace/bun/src/app/index.js': `STALE_WORKSPACE_SENTINEL\n`,
+    '.workspace/bun/src/app/index.html': `STALE_WORKSPACE_SENTINEL\n`,
+    '.workspace/bun/src/host/index.js': `STALE_WORKSPACE_SENTINEL\n`,
   }, {
     command: 'build',
     args: ['--mode', 'file'],
@@ -1608,8 +1608,8 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
   addSynth('exist-fnet-rebuild-workspace', 'fnet', {
     'fnet.yml': `name: exist-fl-re\nfeatures:\n  s::runtime.type: bun\n  app:\n    enabled: true\n  cli: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
-    '.workspace/src/app/index.js': `STALE_WORKSPACE_SENTINEL\n`,
-    '.workspace/src/app/index.html': `STALE_WORKSPACE_SENTINEL\n`,
+    '.workspace/bun/src/app/index.js': `STALE_WORKSPACE_SENTINEL\n`,
+    '.workspace/bun/src/app/index.html': `STALE_WORKSPACE_SENTINEL\n`,
   }, {
     command: 'build',
     args: ['--mode', 'file'],
@@ -1639,7 +1639,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
       '',
     ].join('\n'),
     'src/index.js': NODE_INDEX_JS,
-    '.workspace/.out/dk-over/Dockerfile': `STALE_DOCKERFILE_SENTINEL\n`,
+    '.workspace/bun/.out/dk-over/Dockerfile': `STALE_DOCKERFILE_SENTINEL\n`,
     'extra-tpl/.extra-dot': `EXTRA_DOT\n`,
     'extra-tpl/static.txt': `EXTRA_STATIC\n`,
     'extra-tpl/root-part.njk': `FROM_ROOT_PART`,
@@ -2147,7 +2147,17 @@ async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, cov
       cwd: projDir,
       env,
     });
-    const outDir = path.join(projDir, fixture.outSubdir);
+    const resolveOutDir = (baseDir, outSubdir) => {
+      if (outSubdir === '.workspace' || outSubdir === '.workspace/.out') {
+        const suffix = outSubdir === '.workspace/.out' ? ['.out'] : [];
+        for (const rt of ['bun', 'rust']) {
+          const nested = path.join(baseDir, '.workspace', rt, ...suffix);
+          if (fs.existsSync(nested)) return nested;
+        }
+      }
+      return path.join(baseDir, outSubdir);
+    };
+    const outDir = resolveOutDir(projDir, fixture.outSubdir);
     const files = snapshotDir(outDir, {
       includeOut: fixture.includeOut,
       normalizeUuid: fixture.normalizeUuid,

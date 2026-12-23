@@ -130,7 +130,7 @@ function makeYamlTargetSpy() {
 
 function setupWorkspace(root, { name, pkg }) {
   const projRoot = path.join(root, name);
-  const ws = path.join(projRoot, '.workspace');
+  const ws = path.join(projRoot, '.workspace', 'bun');
   fs.mkdirSync(path.join(projRoot, '.fnet'), { recursive: true });
   fs.mkdirSync(ws, { recursive: true });
   const initialPkgText = JSON.stringify(pkg, null, 2);

@@ -4,7 +4,7 @@ import Message from "../../core/message.js";
 
 // LIBRARY: helper
 
-import { default as LIBRARY } from "../../../../src/helper.js";
+import { default as LIBRARY } from "../../../../../src/helper.js";
 
 export default function Block(context) {
   if (this.constructor !== Block) throw Error(Message.USE_CONSTRUCTOR);

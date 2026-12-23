@@ -312,7 +312,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         timeout: 120_000,
       });
       expect(bunBuild.status, bunBuild.stderr).toBe(0);
-      const bunCli = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const bunCli = path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const cargoEnv = { ...process.env, CARGO_TARGET_DIR: cargoTarget.dir, RUSTFLAGS: '-D warnings' };
       const rustGen = spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], {
@@ -324,7 +324,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(rustGen.status, rustGen.stderr).toBe(0);
 
       const cargoBuild = spawnSync('cargo', ['build', '--bin', 'num-twin'], {
-        cwd: path.join(rustDir, '.workspace'),
+        cwd: path.join(rustDir, '.workspace', 'rust'),
         encoding: 'utf8',
         env: cargoEnv,
         timeout: 180_000,
@@ -592,7 +592,7 @@ features:
         timeout: 120_000,
       });
       expect(bunBuild.status, bunBuild.stderr).toBe(0);
-      const bunCli = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const bunCli = path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const cargoEnv = { ...process.env, CARGO_TARGET_DIR: cargoTarget.dir, RUSTFLAGS: '-D warnings' };
       const rustGen = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
@@ -603,7 +603,7 @@ features:
       });
       expect(rustGen.status, rustGen.stderr).toBe(0);
       const cargoBuild = spawnSync('cargo', ['build', '--bin', 'num-flow'], {
-        cwd: path.join(rustDir, '.workspace'),
+        cwd: path.join(rustDir, '.workspace', 'rust'),
         encoding: 'utf8',
         env: cargoEnv,
         timeout: 180_000,
@@ -671,7 +671,7 @@ features:
       });
       expect(r1.status, r1.stderr).toBe(0);
       const c1 = spawnSync('cargo', ['check', '--lib'], {
-        cwd: path.join(libOnlyDir, '.workspace'),
+        cwd: path.join(libOnlyDir, '.workspace', 'rust'),
         encoding: 'utf8',
         env: cargoEnv,
         timeout: 120_000,
@@ -697,7 +697,7 @@ features:
       });
       expect(r2.status, r2.stderr).toBe(0);
       const c2 = spawnSync('cargo', ['check', '--bin', 'mcp-noout-num'], {
-        cwd: path.join(mcpNoOutDir, '.workspace'),
+        cwd: path.join(mcpNoOutDir, '.workspace', 'rust'),
         encoding: 'utf8',
         env: cargoEnv,
         timeout: 120_000,

@@ -224,8 +224,8 @@ describe('Phase 7.2: call: bin:<name> build-time validation & BPMN (#317)', () =
     );
     const res = buildFlow(dir, buildHome, ['--mode', 'file', '--bpmn']);
     expect({ code: res.code, said: res.code === 0 ? '' : res.said }).toEqual({ code: 0, said: '' });
-    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'default', 'call-bin.js'))).toBe(false);
-    const bpmn = fs.readFileSync(path.join(dir, '.workspace', 'flows.bpmn'), 'utf8');
+    expect(fs.existsSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'call-bin.js'))).toBe(false);
+    const bpmn = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'flows.bpmn'), 'utf8');
     expect(bpmn).toContain('xmlns:flownet="http://flownet.ai/bpmn"');
     expect(bpmn).not.toContain('flownet:call');
   }, 30000);
@@ -248,9 +248,9 @@ describe('Phase 7.2: call: bin:<name> build-time validation & BPMN (#317)', () =
     );
     const res = buildFlow(dir, buildHome, ['--mode', 'file', '--bpmn']);
     expect({ code: res.code, said: res.code === 0 ? '' : res.said }).toEqual({ code: 0, said: '' });
-    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'default', 'call-bin.js'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'call-bin.js'))).toBe(true);
 
-    const bpmn = fs.readFileSync(path.join(dir, '.workspace', 'flows.bpmn'), 'utf8');
+    const bpmn = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'flows.bpmn'), 'utf8');
     expect(bpmn).toContain('xmlns:flownet="http://flownet.ai/bpmn"');
     expect(bpmn).toMatch(/<bpmn:serviceTask [^>]*name="price"[^>]*flownet:call="bin:fx-rate"/);
     expect(bpmn).toMatch(/<bpmn:serviceTask [^>]*name="plain"/);
@@ -313,7 +313,7 @@ describe('Phase 7.2: call: bin:<name> runtime semantics, capability checks & pro
     expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
 
     // Load generated call-bin.js directly inside a subprocess with isolated HOME
-    const callBinPath = path.join(flowDir, '.workspace', 'src', 'default', 'call-bin.js');
+    const callBinPath = path.join(flowDir, '.workspace', 'bun', 'src', 'default', 'call-bin.js');
 
     // Put a decoy executable on PATH for missing-tool to prove there is NO PATH fallback
     const decoyDir = path.join(ROOT, 'decoy-path');
@@ -524,7 +524,7 @@ process.stdout.write(JSON.stringify({ received: JSON.parse(txt), argv: process.a
     const built = buildFlow(flowDir, homeDir);
     expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
 
-    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+    const enginePath = path.join(flowDir, '.workspace', 'bun', 'src', 'default', 'index.js');
     const runner = `
       import Engine from ${JSON.stringify(enginePath)};
       const engine = new Engine();
@@ -628,7 +628,7 @@ process.exit(0);
     );
     const built = buildFlow(flowDir, homeDir);
     expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
-    const callBinPath = path.join(flowDir, '.workspace', 'src', 'default', 'call-bin.js');
+    const callBinPath = path.join(flowDir, '.workspace', 'bun', 'src', 'default', 'call-bin.js');
 
     const probeCode = `
       import { callBin } from ${JSON.stringify(callBinPath)};
@@ -887,7 +887,7 @@ features:
     const builtCaller = buildFlow(callerDir, homeDir, ['--mode', 'build']);
     expect({ code: builtCaller.code, said: builtCaller.code === 0 ? '' : builtCaller.said }).toEqual({ code: 0, said: '' });
 
-    const cliDist = path.join(callerDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliDist = path.join(callerDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     expect(fs.existsSync(cliDist)).toBe(true);
 
     // Run ok mode via built CLI (--cli-mode call!)
@@ -974,7 +974,7 @@ process.stdout.write(JSON.stringify({ ok: true, tag }) + '\\n');`
     const built = buildFlow(flowDir, homeDir);
     expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
 
-    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+    const enginePath = path.join(flowDir, '.workspace', 'bun', 'src', 'default', 'index.js');
     const run = Bun.spawnSync(
       [process.execPath, ...bunNoInstallArgs(['-e', `import Engine from ${JSON.stringify(enginePath)}; console.log(JSON.stringify(await new Engine().run()));`])],
       { env: makeEnv(homeDir), stdout: 'pipe', stderr: 'pipe' }
@@ -1018,7 +1018,7 @@ process.exit(0);`
     );
     const built = buildFlow(flowDir, homeDir);
     expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
-    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+    const enginePath = path.join(flowDir, '.workspace', 'bun', 'src', 'default', 'index.js');
 
     const t0 = Date.now();
     const run = Bun.spawnSync(
@@ -1134,8 +1134,8 @@ await new Promise((r) => setTimeout(r, 30000));
     );
     const built = buildFlow(flowDir, homeDir, ['--mode', 'build']);
     expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
-    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
-    const cliDist = path.join(flowDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const enginePath = path.join(flowDir, '.workspace', 'bun', 'src', 'default', 'index.js');
+    const cliDist = path.join(flowDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // H1a / N2: SIGINT during try/except leaves call pending so neither except: nor any further step runs,
     // even while waiting for a TERM-trapping child/grandchild, and re-raises SIGINT (never rc=0!)
@@ -1246,7 +1246,7 @@ await new Promise((r) => setTimeout(r, 30000));
     );
     const built = buildFlow(flowDir, homeDir);
     expect({ code: built.code, said: built.code === 0 ? '' : built.said }).toEqual({ code: 0, said: '' });
-    const callBinPath = path.join(flowDir, '.workspace', 'src', 'default', 'call-bin.js');
+    const callBinPath = path.join(flowDir, '.workspace', 'bun', 'src', 'default', 'call-bin.js');
 
     // 1. Plain .cmd invocation + <name>.cmd fallback lookup
     installMockBinary(

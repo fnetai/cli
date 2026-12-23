@@ -119,13 +119,13 @@ describe('without secrets:', () => {
   test('a flow project has no reader, and its engine no secret', () => {
     const dir = project('none');
     expect(build(dir).code).toBe(0);
-    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'default', 'secrets.js'))).toBe(false);
-    expect(fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'index.js'), 'utf8')).not.toContain('secret');
+    expect(fs.existsSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'secrets.js'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'index.js'), 'utf8')).not.toContain('secret');
   }, 60000);
   test('a node has no reader', () => {
     const dir = project('none-node', { kind: 'fnode', file: '  host: true\n' });
     expect(build(dir, { kind: 'fnode' }).code).toBe(0);
-    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'default', 'secrets.js'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'secrets.js'))).toBe(false);
   }, 60000);
 });
 
@@ -205,7 +205,7 @@ beforeAll(() => {
   fs.writeFileSync(path.join(dir, 'fnet.yml'), fs.readFileSync(path.join(dir, 'fnet.yml'), 'utf8').replace('    type: bun\n', '    type: bun\n  host: true\n'));
   const result = build(dir, { mode: 'build' });
   if (result.code !== 0) throw new Error(result.said);
-  built = path.join(dir, '.workspace');
+  built = path.join(dir, '.workspace', 'bun');
 }, 300000);
 
 // Runs a script in a child process: cwd and env of its own; prints JSON lines.
@@ -522,7 +522,7 @@ describe('a node', () => {
     });
     const result = build(dir, { kind: 'fnode', mode: 'build' });
     if (result.code !== 0) throw new Error(result.said);
-    node = path.join(dir, '.workspace');
+    node = path.join(dir, '.workspace', 'bun');
   }, 300000);
 
   test('with host: true asks the host; its program reads the environment', () => {

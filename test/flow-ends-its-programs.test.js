@@ -198,7 +198,7 @@ function build(runtime, name) {
     expect({ status, said: status === 0 ? '' : `${stdout}\n${stderr}` }).toEqual({ status: 0, said: '' });
   };
   run(process.execPath, [FNET_CLI, 'build', ...(runtime === 'rust' ? ['--mode', 'file'] : [])], dir);
-  const workspace = path.join(dir, '.workspace');
+  const workspace = path.join(dir, '.workspace', runtime);
   if (runtime === 'bun') return [process.execPath, path.join(workspace, 'dist', 'cli', 'esm', 'index.js')];
   run('cargo', ['build'], workspace);
   return [path.join(CARGO_TARGET.dir, 'debug', `rust-${name}`)];

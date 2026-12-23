@@ -13,6 +13,7 @@ import {
   resolveWorkspaceFromCwd,
   workspaceOf,
   workspacePaths,
+  workspaceUmbrellaOf,
   writeWorkspaceMarker,
 } from '../src/utils/workspace.js';
 import { readProject } from '../src/utils/fbin/project.js';
@@ -100,7 +101,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
   test('write/read/validate marker: atomic, relative POSIX projectRoot, rejects symlinks, non-files, bad fields, and copied workspace', async () => {
     await withTempDir('fnet-ws-marker-', (root) => {
       const proj = path.join(root, 'proj');
-      const ws = workspaceOf(proj);
+      const ws = workspaceOf(proj, 'bun');
       fs.mkdirSync(ws, { recursive: true });
       fs.writeFileSync(path.join(proj, 'fnode.yml'), 'name: demo\n', 'utf8');
 
@@ -111,7 +112,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
         name: 'bun',
         kind: 'fnode',
         runtime: 'bun',
-        projectRoot: '..',
+        projectRoot: '../..',
       });
       const markerPath = path.join(ws, WORKSPACE_MARKER);
       const rawText = fs.readFileSync(markerPath, 'utf8');
@@ -123,19 +124,19 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       expect(read.projectRoot).toBe(proj);
       expect(projectRootOf(ws)).toBe(proj);
 
-      // Atomic overwrite leaves no .tmp file behind
-      writeWorkspaceMarker(ws, { name: 'rust', kind: 'fnode', runtime: 'rust', projectRoot: proj });
+      // Atomic overwrite leaves no .tmp file behind (matching folder name `bun`)
+      writeWorkspaceMarker(ws, { name: 'bun', kind: 'fnode', runtime: 'rust', projectRoot: proj });
       expect(fs.readdirSync(ws).filter((f) => f.endsWith('.tmp'))).toEqual([]);
       expect(readWorkspaceMarker(ws).marker.runtime).toBe('rust');
 
       // Copied workspace (marker points to original project whose workspace is NOT the copy) -> invalid, NO fallback
       const copyParent = path.join(root, 'copied-holder');
-      const copiedWs = path.join(copyParent, WORKSPACE);
+      const copiedWs = path.join(copyParent, WORKSPACE, 'bun');
       fs.mkdirSync(copiedWs, { recursive: true });
       fs.writeFileSync(path.join(copyParent, 'fnode.yml'), 'name: stranger\n', 'utf8');
       fs.writeFileSync(
         path.join(copiedWs, WORKSPACE_MARKER),
-        JSON.stringify({ version: 1, name: 'bun', kind: 'fnode', runtime: 'bun', projectRoot: '../../proj' }),
+        JSON.stringify({ version: 1, name: 'bun', kind: 'fnode', runtime: 'bun', projectRoot: '../../../proj' }),
         'utf8'
       );
       expect(readWorkspaceMarker(copiedWs).status).toBe('invalid');
@@ -179,7 +180,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
   test('legacy 1.72.0 flat .workspace without marker stays supported across callers', async () => {
     await withTempDir('fnet-ws-legacy-', (root) => {
       const proj = path.join(root, 'my-legacy-tool');
-      const ws = workspaceOf(proj);
+      const ws = workspaceUmbrellaOf(proj);
       fs.mkdirSync(path.join(ws, 'src'), { recursive: true });
       fs.writeFileSync(path.join(proj, 'fnode.yml'), 'name: my-legacy-tool\n', 'utf8');
       fs.writeFileSync(path.join(ws, 'package.json'), JSON.stringify({ name: 'my-legacy-tool', version: '1.2.3' }), 'utf8');
@@ -238,7 +239,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
 
       const res = runCli(FNET_CLI, ['build', '--mode', 'file'], proj);
       expect(res.status).toBe(0);
-      const srcCore = path.join(proj, WORKSPACE, 'src-core');
+      const srcCore = path.join(proj, WORKSPACE, 'bun', 'src-core');
       expect(fs.lstatSync(srcCore).isSymbolicLink()).toBe(true);
     });
   }, 60_000);
@@ -258,16 +259,16 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       fs.writeFileSync(path.join(failProj, 'src', 'index.js'), NODE_JS, 'utf8');
       const rFail = runCli(FNODE_CLI, ['build', '--mode', 'file'], failProj);
       expect(rFail.status).not.toBe(0);
-      expect(fs.existsSync(path.join(failProj, WORKSPACE, WORKSPACE_MARKER))).toBe(true);
-      expect(fs.existsSync(path.join(failProj, WORKSPACE, 'package.json'))).toBe(false);
-      expect(readWorkspaceMarker(path.join(failProj, WORKSPACE)).status).toBe('valid');
+      expect(fs.existsSync(path.join(failProj, WORKSPACE, 'bun', WORKSPACE_MARKER))).toBe(true);
+      expect(fs.existsSync(path.join(failProj, WORKSPACE, 'bun', 'package.json'))).toBe(false);
+      expect(readWorkspaceMarker(path.join(failProj, WORKSPACE, 'bun')).status).toBe('valid');
 
       fs.rmSync(path.join(failProj, 'fnet'), { recursive: true, force: true });
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], failProj).status).toBe(0);
-      expect(fs.existsSync(path.join(failProj, WORKSPACE, 'package.json'))).toBe(true);
-      expect(readWorkspaceMarker(path.join(failProj, WORKSPACE)).marker.runtime).toBe('bun');
+      expect(fs.existsSync(path.join(failProj, WORKSPACE, 'bun', 'package.json'))).toBe(true);
+      expect(readWorkspaceMarker(path.join(failProj, WORKSPACE, 'bun')).marker.runtime).toBe('bun');
 
-      // 2. Runtime switch bun -> rust -> bun succeeds and rewrites marker runtime
+      // 2. Two runtimes (bun + rust) coexist side by side inside .workspace/{bun,rust}/
       const swProj = path.join(root, 'rt-switch');
       fs.mkdirSync(path.join(swProj, 'src'), { recursive: true });
       fs.writeFileSync(path.join(swProj, 'src', 'index.js'), NODE_JS, 'utf8');
@@ -278,13 +279,25 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
         'utf8'
       );
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], swProj).status).toBe(0);
-      expect(readWorkspaceMarker(path.join(swProj, WORKSPACE)).marker.runtime).toBe('bun');
+      expect(readWorkspaceMarker(path.join(swProj, WORKSPACE, 'bun')).marker.runtime).toBe('bun');
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'rust'], swProj).status).toBe(0);
-      expect(readWorkspaceMarker(path.join(swProj, WORKSPACE)).marker.runtime).toBe('rust');
-      expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], swProj).status).toBe(0);
-      expect(readWorkspaceMarker(path.join(swProj, WORKSPACE)).marker.runtime).toBe('bun');
+      expect(readWorkspaceMarker(path.join(swProj, WORKSPACE, 'rust')).marker.runtime).toBe('rust');
+      // Both workspaces remain intact simultaneously
+      expect(readWorkspaceMarker(path.join(swProj, WORKSPACE, 'bun')).marker.runtime).toBe('bun');
+      expect(readWorkspaceMarker(path.join(swProj, WORKSPACE, 'rust')).marker.runtime).toBe('rust');
 
-      // 3. Both fnode.yml and fnet.yml in one root
+      // 3. Standing in the umbrella .workspace/ (with or without old flat marker) resolves the project root
+      const umbDir = path.join(swProj, WORKSPACE);
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], umbDir).status).toBe(0);
+      fs.writeFileSync(
+        path.join(umbDir, WORKSPACE_MARKER),
+        JSON.stringify({ version: 1, name: 'bun', kind: 'fnode', runtime: 'bun', projectRoot: '..' }),
+        'utf8'
+      );
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], umbDir).status).toBe(0);
+      fs.rmSync(path.join(umbDir, WORKSPACE_MARKER), { force: true });
+
+      // 4. Both fnode.yml and fnet.yml in one root
       const dualProj = path.join(root, 'dual');
       fs.mkdirSync(path.join(dualProj, 'src'), { recursive: true });
       fs.mkdirSync(path.join(dualProj, 'fnet'), { recursive: true });
@@ -294,18 +307,18 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       fs.writeFileSync(path.join(dualProj, 'fnet.yml'), 'name: dual-flow\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n', 'utf8');
 
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], dualProj).status).toBe(0);
-      expect(readWorkspaceMarker(path.join(dualProj, WORKSPACE)).marker.kind).toBe('fnode');
-      const wrongFnet = runCli(FNET_CLI, ['build', '--mode', 'file'], path.join(dualProj, WORKSPACE));
+      expect(readWorkspaceMarker(path.join(dualProj, WORKSPACE, 'bun')).marker.kind).toBe('fnode');
+      const wrongFnet = runCli(FNET_CLI, ['build', '--mode', 'file'], path.join(dualProj, WORKSPACE, 'bun'));
       expect(wrongFnet.status).not.toBe(0);
       expect(wrongFnet.stderr).toContain('belongs to an fnode project');
 
       expect(runCli(FNET_CLI, ['build', '--mode', 'file'], dualProj).status).toBe(0);
-      expect(readWorkspaceMarker(path.join(dualProj, WORKSPACE)).marker.kind).toBe('fnet');
-      const wrongFnode = runCli(FNODE_CLI, ['build', '--mode', 'file'], path.join(dualProj, WORKSPACE));
+      expect(readWorkspaceMarker(path.join(dualProj, WORKSPACE, 'bun')).marker.kind).toBe('fnet');
+      const wrongFnode = runCli(FNODE_CLI, ['build', '--mode', 'file'], path.join(dualProj, WORKSPACE, 'bun'));
       expect(wrongFnode.status).not.toBe(0);
       expect(wrongFnode.stderr).toContain('belongs to an fnet project');
 
-      // 4. C3: POSIX symlinked .workspace at asymmetric depths resolves from both paths
+      // 5. C3: POSIX symlinked .workspace at asymmetric depths resolves from both paths
       if (process.platform !== 'win32') {
         const symProj = path.join(root, 'deep', 'nested', 'sym-proj');
         const symTarget = path.join(root, 'ws-target');
@@ -317,16 +330,16 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
 
         expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], symProj).status).toBe(0);
         expect(fs.lstatSync(path.join(symProj, WORKSPACE)).isSymbolicLink()).toBe(true);
-        const viaLink = readWorkspaceMarker(path.join(symProj, WORKSPACE));
-        const viaTarget = readWorkspaceMarker(symTarget);
+        const viaLink = readWorkspaceMarker(path.join(symProj, WORKSPACE, 'bun'));
+        const viaTarget = readWorkspaceMarker(path.join(symTarget, 'bun'));
         expect(viaLink.status).toBe('valid');
         expect(viaLink.projectRoot).toBe(symProj);
         expect(viaTarget.status).toBe('valid');
         expect(viaTarget.projectRoot).toBe(symProj);
-        expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], path.join(symProj, WORKSPACE)).status).toBe(0);
+        expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], path.join(symProj, WORKSPACE, 'bun')).status).toBe(0);
       }
 
-      // 5. C3: Windows cross-drive .workspace junction via subst writes relative ".." (never absolute drive path)
+      // 6. C3: Windows cross-drive .workspace junction via subst writes relative "../.." (never absolute drive path)
       if (process.platform === 'win32') {
         const drive = pickFreeWindowsDrive();
         const driveBacking = path.join(root, 'drive-backing');
@@ -347,17 +360,18 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
           const buildFromRoot = runCli(FNODE_CLI, ['build', '--mode', 'file'], xProj);
           expect(buildFromRoot.status).toBe(0);
 
-          const rawMarker = fs.readFileSync(path.join(xWs, WORKSPACE_MARKER), 'utf8');
+          const xBun = path.join(xWs, 'bun');
+          const rawMarker = fs.readFileSync(path.join(xBun, WORKSPACE_MARKER), 'utf8');
           const parsedMarker = JSON.parse(rawMarker);
-          expect(parsedMarker.projectRoot).toBe('..');
+          expect(parsedMarker.projectRoot).toBe('../..');
           expect(rawMarker).not.toContain('\\');
           expect(parsedMarker.projectRoot).not.toMatch(/^[A-Za-z]:/);
 
-          const readFromLink = readWorkspaceMarker(xWs);
+          const readFromLink = readWorkspaceMarker(xBun);
           expect(readFromLink.status).toBe('valid');
           expect(readFromLink.projectRoot).toBe(fs.realpathSync(xProj));
 
-          const buildFromWs = runCli(FNODE_CLI, ['build', '--mode', 'file'], xWs);
+          const buildFromWs = runCli(FNODE_CLI, ['build', '--mode', 'file'], xBun);
           expect(buildFromWs.status).toBe(0);
         } finally {
           spawnSync('subst', [drive, '/D'], { encoding: 'utf8' });
@@ -395,16 +409,16 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       );
 
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], nodeProj).status).toBe(0);
-      const ws = path.join(nodeProj, WORKSPACE);
+      const ws = path.join(nodeProj, WORKSPACE, 'bun');
 
       const pmRes = runCli(FNODE_CLI, ['bun', 'pm', 'ls'], ws);
       expect(pmRes.stderr + pmRes.stdout).not.toContain('.workspace/.workspace');
 
-      const entryRes = runCli(FNODE_CLI, ['build', '--mode', 'file', '--entry', '../src/alt.js'], ws);
+      const entryRes = runCli(FNODE_CLI, ['build', '--mode', 'file', '--entry', '../../src/alt.js'], ws);
       expect(entryRes.status).toBe(0);
       expect(fs.readFileSync(path.join(ws, 'src', 'default', 'index.js'), 'utf8')).toContain('alt.js');
 
-      const ymlRes = runCli(FNODE_CLI, ['yml', '-i', '../fnode.yml', '-o', './rendered.yml'], ws);
+      const ymlRes = runCli(FNODE_CLI, ['yml', '-i', '../../fnode.yml', '-o', './rendered.yml'], ws);
       expect(ymlRes.status).toBe(0);
       expect(fs.existsSync(path.join(ws, 'rendered.yml'))).toBe(true);
 
@@ -451,8 +465,8 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       );
 
       expect(runCli(FNET_CLI, ['build', '--mode', 'file'], flowProj).status).toBe(0);
-      const flowWs = path.join(flowProj, WORKSPACE);
-      const flowsRes = runCli(FNET_CLI, ['build', '--mode', 'file', '--flows', '../alt-flows.yaml'], flowWs);
+      const flowWs = path.join(flowProj, WORKSPACE, 'bun');
+      const flowsRes = runCli(FNET_CLI, ['build', '--mode', 'file', '--flows', '../../alt-flows.yaml'], flowWs);
       expect(flowsRes.status).toBe(0);
       const defaultFiles = walkFilesRel(path.join(flowWs, 'src', 'default'))
         .map((rel) => fs.readFileSync(path.join(flowWs, 'src', 'default', rel), 'utf8'))
@@ -635,7 +649,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
         atomServer.stop(true);
       }
 
-      const nodeWs = path.join(nodeProj, WORKSPACE);
+      const nodeWs = path.join(nodeProj, WORKSPACE, 'bun');
       expect(fs.existsSync(path.join(nodeWs, WORKSPACE_MARKER))).toBe(true);
 
       // npm / bun pm pack tarball
@@ -678,7 +692,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       fs.writeFileSync(path.join(flowProj, 'fnet', 'flows.yaml'), SIMPLE_FLOW, 'utf8');
       fs.writeFileSync(path.join(flowProj, 'fnet.yml'), 'name: noleak-flow\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n', 'utf8');
       expect(runCli(FNET_CLI, ['build', '--mode', 'file'], flowProj).status).toBe(0);
-      const flowWs = path.join(flowProj, WORKSPACE);
+      const flowWs = path.join(flowProj, WORKSPACE, 'bun');
       fs.mkdirSync(path.join(flowWs, 'dist', 'default', 'esm'), { recursive: true });
       fs.writeFileSync(path.join(flowWs, 'dist', 'default', 'esm', 'index.js'), 'export default () => ({});\n', 'utf8');
       const flowPackDir = path.join(root, 'pack-flow');
@@ -727,7 +741,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       );
       const rustDeployRes = runCli(FNODE_CLI, ['deploy'], rustProj);
       expect(rustDeployRes.status).toBe(0);
-      const rustWs = path.join(rustProj, WORKSPACE);
+      const rustWs = path.join(rustProj, WORKSPACE, 'rust');
       expect(fs.existsSync(path.join(rustWs, WORKSPACE_MARKER))).toBe(true);
 
       // crates staged dir + .crate archive

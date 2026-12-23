@@ -111,7 +111,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         timeout: 120_000,
       });
       expect(bunBuild.status, bunBuild.stderr).toBe(0);
-      const bunCli = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const bunCli = path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const cargoEnv = { ...process.env, CARGO_TARGET_DIR: cargoTarget.dir, RUSTFLAGS: '-D warnings' };
       const rustGen = spawnSync(process.execPath, [FNODE_CLI, 'build', '--mode', 'file'], {
@@ -122,7 +122,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       });
       expect(rustGen.status, rustGen.stderr).toBe(0);
       const cargoBuild = spawnSync('cargo', ['build', '--bin', 'order-node'], {
-        cwd: path.join(rustDir, '.workspace'),
+        cwd: path.join(rustDir, '.workspace', 'rust'),
         encoding: 'utf8',
         env: cargoEnv,
         timeout: 180_000,

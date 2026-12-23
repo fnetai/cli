@@ -142,10 +142,10 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, Box<dyn std::error:
     }
 
     // Plain Rust node (no MCP) must NOT add libc crate for call/1
-    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargoToml).not.toContain('libc');
 
-    const binPath = path.join(dir, '.workspace', '.bin', `call1-rust-sync${process.platform === 'win32' ? '.exe' : ''}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `call1-rust-sync${process.platform === 'win32' ? '.exe' : ''}`);
     const sidecar = JSON.parse(fs.readFileSync(`${binPath}.fbin.json`, 'utf8'));
     expect(sidecar.protocols).toEqual(['call/1']);
     expect(sidecar.runtime).toBe('rust');
@@ -208,7 +208,7 @@ flows: g::file://./flows.yml
     expect(rFlowBuild.status).toBe(0);
 
     linkRepoNodeModules(flowDir);
-    const enginePath = path.join(flowDir, '.workspace', 'src', 'default', 'index.js');
+    const enginePath = path.join(flowDir, '.workspace', 'bun', 'src', 'default', 'index.js');
     const rFlowRun = spawnSync(
       process.execPath,
       bunNoInstallArgs([
@@ -274,7 +274,7 @@ pub async fn default(input: Value, ctx: &Context) -> Result<Value, Box<dyn std::
       throw new Error(`Rust async build failed:\n${rBuild.stdout}\n${rBuild.stderr}`);
     }
 
-    const binPath = path.join(dir, '.workspace', '.bin', `call1-rust-async${process.platform === 'win32' ? '.exe' : ''}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `call1-rust-async${process.platform === 'win32' ? '.exe' : ''}`);
     runCall1Conformance({
       runtime: 'rust',
       bin: binPath,

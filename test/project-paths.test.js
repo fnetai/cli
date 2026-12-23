@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { fromWorkspace, resolveProjectPaths, resolveValue } from '../src/utils/project-paths.js';
 import { migratePaths } from '../src/utils/migrate-paths.js';
-import { workspaceOf } from '../src/utils/workspace.js';
+import { workspaceOf, workspaceUmbrellaOf } from '../src/utils/workspace.js';
 
 const REPO = path.resolve(import.meta.dir, '..');
 const dirs = [];
@@ -31,7 +31,7 @@ function project(files = {}) {
     fs.writeFileSync(path.join(outer, name), text);
   }
   const projectRoot = path.join(outer, 'project');
-  return { projectRoot, workspaceDir: workspaceOf(projectRoot) };
+  return { projectRoot, workspaceDir: workspaceUmbrellaOf(projectRoot) };
 }
 
 describe('the paths a project file writes (fnetai/cli#484)', () => {
@@ -241,10 +241,11 @@ flows:
   test('a build copies the same files for both forms, and names the old one once', () => {
     const built = {};
     for (const src of ['../assets', 'assets']) {
-      const { projectRoot, workspaceDir } = project({
+      const { projectRoot } = project({
         'src/index.js': 'export default () => 1;\n',
         'fnode.yml': `name: paths\nfeatures:\n  s::runtime.type: bun\n  copy:\n    options:\n      targets:\n        - src: ${src}\n          dest: dist/default\n`,
       });
+      const workspaceDir = workspaceOf(projectRoot, 'bun');
       const run = spawnSync(process.execPath, [path.join(REPO, 'src/fnode-cli/index.js'), 'build'], { cwd: projectRoot, encoding: 'utf8', timeout: 120_000 });
       expect({ status: run.status, err: run.stderr }).toMatchObject({ status: 0 });
       built[src] = {
@@ -269,7 +270,8 @@ flows:
 
     const rust = 'name: rusty\nfeatures:\n  runtime:\n    type: rust\ndependencies:\n  one: { path: ../crates/one }\n';
     const files = { 'src/index.rs': 'pub fn default() -> i64 { 1 }\n', 'crates/one/src/lib.rs': '', 'crates/one/Cargo.toml': '[package]\nname = "one"\nversion = "0.1.0"\n' };
-    const { projectRoot, workspaceDir } = project({ 'fnode.yml': rust, ...files });
+    const { projectRoot } = project({ 'fnode.yml': rust, ...files });
+    const workspaceDir = workspaceOf(projectRoot, 'rust');
     const crate = () => /^one = .*$/m.exec(fs.readFileSync(path.join(workspaceDir, 'Cargo.toml'), 'utf8'))[0];
     const before = cli(['build', '--mode', 'file'], projectRoot);
     expect({ status: before.status, err: before.stderr }).toMatchObject({ status: 0 });
@@ -280,7 +282,7 @@ flows:
     const after = cli(['build', '--mode', 'file'], projectRoot);
     expect(after.stderr).not.toContain('counts from the workspace folder');
     expect(crate()).toBe(written);
-    expect(written).toBe('one = { path = "../crates/one" }');
+    expect(written).toBe('one = { path = "../../crates/one" }');
     // Nothing is left to do in a Rust project: said as before.
     const again = cli(['migrate'], projectRoot);
     expect({ status: again.status, err: again.stderr.trim() }).toEqual({ status: 1, err: 'This project builds with the rust runtime; migrate moves projects to bun.' });

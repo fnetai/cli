@@ -64,7 +64,7 @@ input:
         timeout: 120_000,
       });
       expect(built.status, built.stderr).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const run = (argv) =>
         spawnSync(process.execPath, [cli, ...argv, '--stdout-format', 'json'], {

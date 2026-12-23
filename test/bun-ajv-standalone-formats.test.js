@@ -51,8 +51,8 @@ input:
     });
 
     expect(runCli(FNODE_CLI, dir, ['build', '--mode', 'file']).status).toBe(0);
-    const validateJs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'validate_input.js'), 'utf8');
-    const pkgJson = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'package.json'), 'utf8'));
+    const validateJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'validate_input.js'), 'utf8');
+    const pkgJson = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'bun', 'package.json'), 'utf8'));
     expect(validateJs).not.toContain('__ajvFormats');
     expect(validateJs).not.toContain('ajv-formats');
     expect(pkgJson.dependencies?.['ajv-formats']).toBeUndefined();
@@ -79,11 +79,11 @@ input:
     });
 
     expect(runCli(FNODE_CLI, dir, ['build', '--dev']).status).toBe(0);
-    const validateJs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'validate_input.js'), 'utf8');
+    const validateJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'validate_input.js'), 'utf8');
     expect(validateJs).toContain('ajv-formats/dist/formats.js');
     expect(validateJs).not.toContain('"_items"');
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const run = (args) => spawnSync(process.execPath, [cliEntry, ...args], { encoding: 'utf8' });
 
     const ok = run([
@@ -143,7 +143,7 @@ input:
     });
 
     expect(runCli(FNET_CLI, dir, ['build']).status).toBe(0);
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const ok = spawnSync(process.execPath, [cliEntry, '--when', '2025-05-01', '--link', 'https://example.com', '--stdout-format', 'json'], { encoding: 'utf8' });
     expect(ok.status).toBe(0);
     expect(JSON.parse(ok.stdout)).toEqual({ when: '2025-05-01', link: 'https://example.com' });

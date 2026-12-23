@@ -52,7 +52,7 @@ function buildFlow(name, runtime, flowsYaml, fnetExtra = '') {
 }
 
 function runBunFlow(dir, args = [], envExtra = {}, input) {
-  return spawnSync(process.execPath, [path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js'), ...args], {
+  return spawnSync(process.execPath, [path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'), ...args], {
     cwd: dir,
     env: { ...process.env, ...envExtra },
     input,
@@ -305,12 +305,12 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
   test('non-secrets Bun and Rust projects emit zero redaction plumbing', () => {
     const flowYaml = `main:\n  steps:\n    - run_echo:\n        pipeline: echo\n        args: ["hi"]\n        format: text\n`;
     const bunDir = buildFlow('plain-bun', 'bun', flowYaml);
-    const bunCallBin = fs.readFileSync(path.join(bunDir, '.workspace', 'src', 'default', 'call-bin.js'), 'utf8');
+    const bunCallBin = fs.readFileSync(path.join(bunDir, '.workspace', 'bun', 'src', 'default', 'call-bin.js'), 'utf8');
     expect(bunCallBin).not.toContain('redactWithEnv');
     expect(bunCallBin).not.toContain('./secrets.js');
 
     const rustDir = buildFlow('plain-rust', 'rust', flowYaml);
-    const rustCallBin = fs.readFileSync(path.join(rustDir, '.workspace', 'src', 'call_bin.rs'), 'utf8');
+    const rustCallBin = fs.readFileSync(path.join(rustDir, '.workspace', 'rust', 'src', 'call_bin.rs'), 'utf8');
     expect(rustCallBin).not.toContain('ChildRedactor');
     expect(rustCallBin).not.toContain('redact_tail');
   }, 120_000);

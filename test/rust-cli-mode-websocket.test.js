@@ -234,8 +234,8 @@ describe('Rust --cli-mode websocket parity with Bun (fnetai/cli#253 Phase 3.3)',
       'src/index.rs': SYNC_WS_CORE_RS,
     });
     expect(runFnode(noneDir, ['build', '--mode', 'file']).status).toBe(0);
-    const noneCargo = fs.readFileSync(path.join(noneDir, '.workspace', 'Cargo.toml'), 'utf8');
-    const noneCli = fs.readFileSync(path.join(noneDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const noneCargo = fs.readFileSync(path.join(noneDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const noneCli = fs.readFileSync(path.join(noneDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(noneCargo).not.toContain('tokio-tungstenite');
     expect(noneCargo).not.toContain('futures-util');
     expect(noneCli).not.toContain('run_websocket_server');
@@ -245,8 +245,8 @@ describe('Rust --cli-mode websocket parity with Bun (fnetai/cli#253 Phase 3.3)',
       'src/index.rs': SYNC_WS_CORE_RS,
     });
     expect(runFnode(httpOnlyDir, ['build', '--mode', 'file']).status).toBe(0);
-    const httpCargo = fs.readFileSync(path.join(httpOnlyDir, '.workspace', 'Cargo.toml'), 'utf8');
-    const httpCli = fs.readFileSync(path.join(httpOnlyDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const httpCargo = fs.readFileSync(path.join(httpOnlyDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const httpCli = fs.readFileSync(path.join(httpOnlyDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(httpCargo).not.toContain('tokio-tungstenite');
     expect(httpCli).toContain('HTTP server port');
     expect(httpCli).toContain('HTTP server bind host');
@@ -256,8 +256,8 @@ describe('Rust --cli-mode websocket parity with Bun (fnetai/cli#253 Phase 3.3)',
       'src/index.rs': SYNC_WS_CORE_RS,
     });
     expect(runFnode(wsOnlyDir, ['build', '--mode', 'file']).status).toBe(0);
-    const wsCargo = fs.readFileSync(path.join(wsOnlyDir, '.workspace', 'Cargo.toml'), 'utf8');
-    const wsCli = fs.readFileSync(path.join(wsOnlyDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const wsCargo = fs.readFileSync(path.join(wsOnlyDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const wsCli = fs.readFileSync(path.join(wsOnlyDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(wsCargo).toContain('tokio-tungstenite');
     expect(wsCargo).toContain('futures-util');
     expect(wsCargo).toContain('socket2');
@@ -289,7 +289,7 @@ input:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `ws-demo${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `ws-demo${EXE_EXT}`);
 
     // Default-mode passthrough: --ws-heartbeat reaches Core unchanged
     const defRun = spawnSync(
@@ -544,7 +544,7 @@ features:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `async-ws${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `async-ws${EXE_EXT}`);
 
     const srv = await startWsServer(
       binPath,

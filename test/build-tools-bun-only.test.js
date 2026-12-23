@@ -48,7 +48,7 @@ test('the build formats with bun fmt: src/** and the top-level files prettier fo
 // ignores unless told otherwise, and formatted nothing there.
 test('the build formats a workspace that git ignores, and still refuses a broken file in it', async () => {
   const project = path.join(ROOT, 'repo');
-  const ws = path.join(project, '.workspace');
+  const ws = path.join(project, '.workspace', 'bun');
   const file = path.join(ws, 'src', 'default', 'index.js');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const init = Bun.spawnSync(['git', 'init', '-q', project], { stdout: 'pipe', stderr: 'pipe' });

@@ -9,7 +9,7 @@ import chalk from '../../utils/color.js';
 import deployTo, { assertTargetsCanRun } from '../deploy/deploy-to/index.js';
 import { getProjectFileName } from '../../utils/project-file.js';
 import { resolveProjectPaths } from '../../utils/project-paths.js';
-import { prepareWorkspace } from '../../utils/workspace.js';
+import { prepareWorkspace, workspaceUmbrellaOf } from '../../utils/workspace.js';
 
 /**
  * Base Builder class with common functionality for all runtimes
@@ -121,7 +121,12 @@ class BuilderBase {
     this.#atom.doc.bundleName = bundleName;
     this.#atom.type = this.#atom.type || "workflow.lib";
     const { project, projectDir: workspaceDir } = this.#context;
-    resolveProjectPaths(this.#atom.doc, { projectRoot: project.projectDir, workspaceDir, kind: 'fnode' });
+    resolveProjectPaths(this.#atom.doc, {
+      projectRoot: project.projectDir,
+      workspaceDir,
+      legacyWorkspaceDir: workspaceUmbrellaOf(project.projectDir),
+      kind: 'fnode',
+    });
     this.#apiContext.atom = this.#atom;
   }
 

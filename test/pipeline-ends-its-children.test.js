@@ -30,7 +30,7 @@ function buildFlow(name, flows) {
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flows);
   const built = spawnSync(process.execPath, [FNET_CLI, 'build'], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
   expect({ status: built.status, err: built.stderr }).toMatchObject({ status: 0 });
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 const isAlive = (pid) => {

@@ -46,7 +46,7 @@ function buildRustTwin(name, flowsYaml, { srcFiles = {}, emitBpmn = false } = {}
   }
 
   const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
-    cwd: path.join(dir, '.workspace'),
+    cwd: path.join(dir, '.workspace', 'rust'),
     encoding: 'utf8',
     env,
   });
@@ -99,7 +99,7 @@ function buildBunTwin(name, flowsYaml, { srcFiles = {}, emitBpmn = false } = {})
   const bpmnPath = path.join(dir, 'fnet', 'flows.bpmn');
   return {
     dir,
-    entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js'),
+    entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'),
     bpmn: emitBpmn && fs.existsSync(bpmnPath) ? fs.readFileSync(bpmnPath, 'utf8') : null,
   };
 }

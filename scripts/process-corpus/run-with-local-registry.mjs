@@ -71,16 +71,23 @@ cp.spawnSync = function wrappedSpawnSync(cmd, args, opts) {
   if (!isFnetBuild) return origSpawnSync.call(this, cmd, args, opts);
   const res = origSpawnSync.call(this, cmd, ['--preload', LOCAL_PRELOAD, ...args], opts);
   if (res.status === 0 && opts?.cwd) {
-    const sfPkg = path.join(opts.cwd, '.workspace', 'node_modules', '@fnet', 'shell-flow', 'package.json');
-    if (fs.existsSync(sfPkg)) {
+    const wsCandidates = [
+      path.join(opts.cwd, '.workspace', 'bun'),
+      path.join(opts.cwd, '.workspace'),
+    ];
+    const sfPkg = wsCandidates
+      .map((ws) => path.join(ws, 'node_modules', '@fnet', 'shell-flow', 'package.json'))
+      .find((p) => fs.existsSync(p));
+    if (sfPkg) {
+      const wsDir = path.resolve(path.dirname(sfPkg), '..', '..', '..');
       const sfVer = JSON.parse(fs.readFileSync(sfPkg, 'utf8')).version;
       if (sfVer !== EXPECTED_SF) throw new Error(\`Local registry test expected @fnet/shell-flow@\${EXPECTED_SF}, got \${sfVer}\`);
       const etCandidates = [
-        path.join(opts.cwd, '.workspace', 'node_modules', '@fnet', 'end-tree', 'package.json'),
-        path.join(opts.cwd, '.workspace', 'node_modules', '@fnet', 'shell-flow', 'node_modules', '@fnet', 'end-tree', 'package.json'),
+        path.join(wsDir, 'node_modules', '@fnet', 'end-tree', 'package.json'),
+        path.join(wsDir, 'node_modules', '@fnet', 'shell-flow', 'node_modules', '@fnet', 'end-tree', 'package.json'),
       ];
       const etPkg = etCandidates.find((p) => fs.existsSync(p));
-      if (!etPkg) throw new Error('Local registry test missing @fnet/end-tree under .workspace');
+      if (!etPkg) throw new Error(\`Local registry test missing @fnet/end-tree under \${wsDir}\`);
       const etVer = JSON.parse(fs.readFileSync(etPkg, 'utf8')).version;
       if (etVer !== EXPECTED_ET) throw new Error(\`Local registry test expected @fnet/end-tree@\${EXPECTED_ET}, got \${etVer}\`);
       console.error(\`[local-registry] verified \${path.basename(opts.cwd)}: @fnet/shell-flow@\${sfVer}, @fnet/end-tree@\${etVer}\`);

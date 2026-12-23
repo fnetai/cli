@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import yaml from 'yaml';
-import { prepareWorkspace } from '../../../utils/workspace.js';
+import { prepareWorkspace, workspaceUmbrellaOf } from '../../../utils/workspace.js';
 
 import chalk from '../../../utils/color.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
@@ -298,7 +298,12 @@ class RustFlowBuilder {
     });
     this.#atom = compiled.atom;
     this.#apiContext.atom = this.#atom;
-    resolveProjectPaths(this.#atom.doc, { projectRoot: this.#context.project.projectDir, workspaceDir: this.#context.projectDir, kind: 'fnet' });
+    resolveProjectPaths(this.#atom.doc, {
+      projectRoot: this.#context.project.projectDir,
+      workspaceDir: this.#context.projectDir,
+      legacyWorkspaceDir: workspaceUmbrellaOf(this.#context.project.projectDir),
+      kind: 'fnet',
+    });
 
     await this.#frontend.resolve();
     this.#ir = this.#frontend.buildIR({ runtime: 'rust' });

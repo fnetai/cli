@@ -20,8 +20,8 @@ for (const [kind, cli] of [['node', 'fnode'], ['flow', 'fnet']]) {
       return child.stdout.toString().trim();
     };
     const build = (tag) => run(path.join(REPO, 'src', `${cli}-cli`, 'index.js'), 'build', '--ftag', tag);
-    const program = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-    const page = path.join(dir, '.workspace', 'dist', 'app', 'esm', 'index.js');
+    const program = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+    const page = path.join(dir, '.workspace', 'bun', 'dist', 'app', 'esm', 'index.js');
 
     build('extended');
     expect(run(program, '--name', 'Ada')).toBe('Hello, Ada!');

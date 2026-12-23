@@ -215,8 +215,8 @@ helper:
     expect(rustBpmn).toBe(bunBpmn);
 
     // IR parity: identical nodes/flows/libs except project.runtime ('rust' vs 'bun')
-    const rustIr = JSON.parse(fs.readFileSync(path.join(rustDir, '.workspace', 'flow.ir.json'), 'utf8'));
-    const bunIr = JSON.parse(fs.readFileSync(path.join(bunDir, '.workspace', 'flow.ir.json'), 'utf8'));
+    const rustIr = JSON.parse(fs.readFileSync(path.join(rustDir, '.workspace', 'rust', 'flow.ir.json'), 'utf8'));
+    const bunIr = JSON.parse(fs.readFileSync(path.join(bunDir, '.workspace', 'bun', 'flow.ir.json'), 'utf8'));
     expect(rustIr.project.runtime).toBe('rust');
     expect(bunIr.project.runtime).toBe('bun');
     expect({ ...rustIr, project: { ...rustIr.project, runtime: null } }).toEqual({
@@ -225,11 +225,11 @@ helper:
     });
 
     // Generated Cargo workspace files exist
-    expect(fs.existsSync(path.join(rustDir, '.workspace', 'Cargo.toml'))).toBe(true);
-    expect(fs.existsSync(path.join(rustDir, '.workspace', 'src', 'lib.rs'))).toBe(true);
-    expect(fs.existsSync(path.join(rustDir, '.workspace', 'src', 'bin', 'cli.rs'))).toBe(true);
-    expect(fs.existsSync(path.join(rustDir, '.workspace', 'src', 'flow_core.rs'))).toBe(true);
-    expect(fs.existsSync(path.join(rustDir, '.workspace', 'src', 'flow_engine.rs'))).toBe(true);
-    expect(fs.existsSync(path.join(rustDir, '.workspace', 'src', 'flows', 'mod.rs'))).toBe(true);
+    expect(fs.existsSync(path.join(rustDir, '.workspace', 'rust', 'Cargo.toml'))).toBe(true);
+    expect(fs.existsSync(path.join(rustDir, '.workspace', 'rust', 'src', 'lib.rs'))).toBe(true);
+    expect(fs.existsSync(path.join(rustDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'))).toBe(true);
+    expect(fs.existsSync(path.join(rustDir, '.workspace', 'rust', 'src', 'flow_core.rs'))).toBe(true);
+    expect(fs.existsSync(path.join(rustDir, '.workspace', 'rust', 'src', 'flow_engine.rs'))).toBe(true);
+    expect(fs.existsSync(path.join(rustDir, '.workspace', 'rust', 'src', 'flows', 'mod.rs'))).toBe(true);
   }, 60_000);
 });

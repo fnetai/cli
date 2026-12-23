@@ -252,7 +252,7 @@ export default async function ({ name = 'world' } = {}) {
       throw new Error(`Bun MCP build failed:\n${rBuild.stdout}\n${rBuild.stderr}`);
     }
 
-    const cliScript = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliScript = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const mcpIn = [
       JSON.stringify({
         jsonrpc: '2.0',
@@ -324,7 +324,7 @@ export default async function ({ mode = 'divert_all' } = {}, ctx) {
     const buildEnv = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR };
     const rBuild = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: dir, env: buildEnv, encoding: 'utf8', timeout: 120_000 });
     expect({ status: rBuild.status, err: rBuild.stderr }).toMatchObject({ status: 0 });
-    const cliScript = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliScript = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // 1. All stdout side channels diverted to stderr; stdout has ONLY the JSON result
     const rDivert = spawnSync('bun', [cliScript, '--cli-mode', 'call'], {
@@ -409,7 +409,7 @@ features:
 
     const rCompile = spawnSync('bun', [FNODE_CLI, 'cli:compile'], { cwd: nameDir, env: decoyEnv, encoding: 'utf8' });
     expect({ status: rCompile.status, out: rCompile.stdout, err: rCompile.stderr }).toMatchObject({ status: 0 });
-    const stagedBin = path.join(nameDir, '.workspace', '.bin', `proj-canonical${process.platform === 'win32' ? '.exe' : ''}`);
+    const stagedBin = path.join(nameDir, '.workspace', 'bun', '.bin', `proj-canonical${process.platform === 'win32' ? '.exe' : ''}`);
     expect(fs.existsSync(stagedBin)).toBe(true);
     const stagedSidecar = JSON.parse(fs.readFileSync(`${stagedBin}.fbin.json`, 'utf8'));
     expect(stagedSidecar.protocols).toEqual(['call/1']);
@@ -480,7 +480,7 @@ export default async function ({ name = 'world', fail = false } = {}) {
 
     const rBuild = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: nodeDir, env, encoding: 'utf8', timeout: 120_000 });
     expect({ status: rBuild.status, err: rBuild.stderr }).toMatchObject({ status: 0 });
-    const customCliEntry = path.join(nodeDir, '.workspace', 'dist', 'cli', 'custom-cli', 'index.js');
+    const customCliEntry = path.join(nodeDir, '.workspace', 'bun', 'dist', 'cli', 'custom-cli', 'index.js');
     expect(fs.existsSync(customCliEntry)).toBe(true);
 
     const rCompile = spawnSync('bun', [FNODE_CLI, 'cli:compile'], { cwd: nodeDir, env, encoding: 'utf8', timeout: 120_000 });
@@ -544,7 +544,7 @@ features:
       });
       const rFlowBuild = spawnSync('bun', [FNET_CLI, 'build'], { cwd: flowDir, env, encoding: 'utf8', timeout: 120_000 });
       expect({ status: rFlowBuild.status, err: rFlowBuild.stderr }).toMatchObject({ status: 0 });
-      const flowCliEntry = path.join(flowDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const flowCliEntry = path.join(flowDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
       const rFlowNode = spawnSync('node', [flowCliEntry, '--cli-mode', 'call'], {
         cwd: flowDir,
         env,

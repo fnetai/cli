@@ -186,7 +186,7 @@ function filesUnder(dir, base = dir) {
 }
 
 function surfaceOf(dir) {
-  const workspace = workspaceOf(dir);
+  const workspace = workspaceOf(dir, 'bun');
   const pkgFile = path.join(workspace, 'package.json');
   if (!fs.existsSync(pkgFile)) throw new Error(`The build wrote no package.json (${pkgFile}), so there is nothing to compare.`);
   // Source maps and how the types are laid out differ by bundler and are not the package's surface.

@@ -131,7 +131,7 @@ features:
       'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
     });
     expect(runFnode(mcpOnlyDir, ['build', '--mode', 'file']).status).toBe(0);
-    const cargo1 = fs.readFileSync(path.join(mcpOnlyDir, '.workspace', 'Cargo.toml'), 'utf8');
+    const cargo1 = fs.readFileSync(path.join(mcpOnlyDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargo1).toContain('transport-streamable-http-server');
     expect(cargo1).toContain('hyper');
     expect(cargo1).not.toContain('tokio-tungstenite');
@@ -148,7 +148,7 @@ features:
       'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
     });
     expect(runFnode(mcpWsDir, ['build', '--mode', 'file']).status).toBe(0);
-    const cargo2 = fs.readFileSync(path.join(mcpWsDir, '.workspace', 'Cargo.toml'), 'utf8');
+    const cargo2 = fs.readFileSync(path.join(mcpWsDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargo2).toContain('tokio-tungstenite');
     expect(cargo2).toContain('futures-util');
   }, 60_000);
@@ -206,7 +206,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     if (build.status !== 0) {
       throw new Error(`Rust MCP HTTP build failed:\n${build.stdout}\n${build.stderr}`);
     }
-    syncBin = path.join(dir, '.workspace', '.bin', `mcp-http-demo${EXE_EXT}`);
+    syncBin = path.join(dir, '.workspace', 'rust', '.bin', `mcp-http-demo${EXE_EXT}`);
     expect(fs.existsSync(syncBin)).toBe(true);
   }, 240_000);
 
@@ -886,7 +886,7 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
     if (build.status !== 0) {
       throw new Error(`Async MCP HTTP build failed:\n${build.stdout}\n${build.stderr}`);
     }
-    const asyncBin = path.join(dir, '.workspace', '.bin', `mcp-async-http${EXE_EXT}`);
+    const asyncBin = path.join(dir, '.workspace', 'rust', '.bin', `mcp-async-http${EXE_EXT}`);
     const srv = await startMcpHttpServer(
       asyncBin,
       ['--cli-mode', 'mcp', '--mcp-transport', 'http'],
@@ -960,7 +960,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     if (build.status !== 0) {
       throw new Error(`Combined build failed:\n${build.stdout}\n${build.stderr}`);
     }
-    const bin = path.join(dir, '.workspace', '.bin', `combined-sec${EXE_EXT}`);
+    const bin = path.join(dir, '.workspace', 'rust', '.bin', `combined-sec${EXE_EXT}`);
 
     const startGenericServer = async (args, portRegex) => {
       const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });

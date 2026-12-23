@@ -33,12 +33,12 @@ function buildCase(srcDir, tag, extraArgs = [], extraEnv = {}) {
   });
   const args = [CLI_ENTRY, 'build', '--mode', 'file', ...(tag ? ['--ftag', tag] : []), ...extraArgs];
   const r = spawnSync('bun', args, { cwd: tmp, encoding: 'utf8', env: { ...process.env, ...extraEnv } });
-  const blocks = walkFiles(path.join(tmp, '.workspace/src/default/blocks'));
-  const cliIndex = fs.existsSync(path.join(tmp, '.workspace/src/cli/index.js'))
-    ? fs.readFileSync(path.join(tmp, '.workspace/src/cli/index.js'), 'utf8')
+  const blocks = walkFiles(path.join(tmp, '.workspace/bun/src/default/blocks'));
+  const cliIndex = fs.existsSync(path.join(tmp, '.workspace/bun/src/cli/index.js'))
+    ? fs.readFileSync(path.join(tmp, '.workspace/bun/src/cli/index.js'), 'utf8')
     : null;
-  const irJson = fs.existsSync(path.join(tmp, '.workspace/flow.ir.json'))
-    ? fs.readFileSync(path.join(tmp, '.workspace/flow.ir.json'), 'utf8')
+  const irJson = fs.existsSync(path.join(tmp, '.workspace/bun/flow.ir.json'))
+    ? fs.readFileSync(path.join(tmp, '.workspace/bun/flow.ir.json'), 'utf8')
     : null;
   return { status: r.status, blocks, cliIndex, irJson, dir: tmp, stderr: r.stderr, stdout: r.stdout };
 }
@@ -189,7 +189,7 @@ describe('Phase 8a.2: 43-case lowering regression corpus (byte-parity with main 
     });
     expect(r.status).toBe(0);
 
-    const irText = fs.readFileSync(path.join(dir, '.workspace', 'flow.ir.json'), 'utf8');
+    const irText = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'flow.ir.json'), 'utf8');
     const ir = JSON.parse(irText);
     const callNode = ir.nodes['/main/c'];
     expect(callNode.payload.libMember).toBe('format');
@@ -197,7 +197,7 @@ describe('Phase 8a.2: 43-case lowering regression corpus (byte-parity with main 
     expect(irText).not.toContain('LIBRARY.');
 
     // Bun lowered block still emits LIBRARY.format identically to base
-    const blockJs = fs.readFileSync(path.join(dir, '.workspace/src/default/blocks/B_0_0_call.js'), 'utf8');
+    const blockJs = fs.readFileSync(path.join(dir, '.workspace/bun/src/default/blocks/B_0_0_call.js'), 'utf8');
     expect(blockJs).toContain('LIBRARY.format');
 
     // Standalone IR === builder IR

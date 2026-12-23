@@ -90,8 +90,8 @@ describe('Pipeline input hygiene, output ordering & bounded concurrency parity (
     const env = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR };
     const r = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], { cwd: dir, env, encoding: 'utf8', timeout: 60_000 });
     expect({ status: r.status, stderr: r.stderr }).toMatchObject({ status: 0 });
-    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'cli', 'pipeline.js'))).toBe(false);
-    expect(fs.readFileSync(path.join(dir, '.workspace', 'src', 'cli', 'index.js'), 'utf8')).not.toContain('./pipeline.js');
+    expect(fs.existsSync(path.join(dir, '.workspace', 'bun', 'src', 'cli', 'pipeline.js'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'cli', 'index.js'), 'utf8')).not.toContain('./pipeline.js');
 
     // Bun runtime with cli.pipeline.enabled emits src/cli/pipeline.js and diverts stdout to stderr
     const bunPipeDir = makeTempDir('fnet-269-bun-pipe-', {
@@ -100,8 +100,8 @@ describe('Pipeline input hygiene, output ordering & bounded concurrency parity (
     });
     const rBunPipe = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], { cwd: bunPipeDir, env, encoding: 'utf8', timeout: 60_000 });
     expect({ status: rBunPipe.status, stderr: rBunPipe.stderr }).toMatchObject({ status: 0 });
-    expect(fs.existsSync(path.join(bunPipeDir, '.workspace', 'src', 'cli', 'pipeline.js'))).toBe(true);
-    const bunCli = fs.readFileSync(path.join(bunPipeDir, '.workspace', 'src', 'cli', 'index.js'), 'utf8');
+    expect(fs.existsSync(path.join(bunPipeDir, '.workspace', 'bun', 'src', 'cli', 'pipeline.js'))).toBe(true);
+    const bunCli = fs.readFileSync(path.join(bunPipeDir, '.workspace', 'bun', 'src', 'cli', 'index.js'), 'utf8');
     expect(bunCli).toContain('runPipelineMode');
     expect(bunCli).toContain('./pipeline.js');
     expect(bunCli).toContain('protocolStdout: divertStdoutToStderr()');
@@ -298,10 +298,10 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     const bRustSync = spawnSync('bun', [FNODE_CLI, 'build', '--dev'], { cwd: rustSyncDir, env, encoding: 'utf8', timeout: 240_000 });
     expect({ status: bRustSync.status, stderr: bRustSync.stderr }).toMatchObject({ status: 0 });
 
-    const bunEntry = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-    const rustAsyncBin = path.join(rustAsyncDir, '.workspace', '.bin', `pipe-optc-node${EXE_EXT}`);
-    const rustNonSendBin = path.join(rustNonSendDir, '.workspace', '.bin', `pipe-optc-nonsend${EXE_EXT}`);
-    const rustSyncBin = path.join(rustSyncDir, '.workspace', '.bin', `pipe-optc-sync${EXE_EXT}`);
+    const bunEntry = path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+    const rustAsyncBin = path.join(rustAsyncDir, '.workspace', 'rust', '.bin', `pipe-optc-node${EXE_EXT}`);
+    const rustNonSendBin = path.join(rustNonSendDir, '.workspace', 'rust', '.bin', `pipe-optc-nonsend${EXE_EXT}`);
+    const rustSyncBin = path.join(rustSyncDir, '.workspace', 'rust', '.bin', `pipe-optc-sync${EXE_EXT}`);
 
     // Verify !Send async Rust Core executes cleanly in pipeline mode
     const nonSendRes = spawnSync(rustNonSendBin, ['--cli-mode', 'pipeline'], {
@@ -636,8 +636,8 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     expect(spawnSync('bun', [FNET_CLI, 'build'], { cwd: bunFlowDir, env, encoding: 'utf8', timeout: 120_000 }).status).toBe(0);
     expect(spawnSync('bun', [FNET_CLI, 'build', '--dev'], { cwd: rustFlowDir, env, encoding: 'utf8', timeout: 240_000 }).status).toBe(0);
 
-    const bunFlowEntry = path.join(bunFlowDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-    const rustFlowBin = path.join(rustFlowDir, '.workspace', '.bin', `pipe-optc-flow${EXE_EXT}`);
+    const bunFlowEntry = path.join(bunFlowDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+    const rustFlowBin = path.join(rustFlowDir, '.workspace', 'rust', '.bin', `pipe-optc-flow${EXE_EXT}`);
     const flowIn = '\n{"id":"slow","ms":200}\r\n  \n{"id":"fast","ms":10}\n';
 
     const bfIn = spawnSync('bun', [bunFlowEntry, '--cli-mode', 'pipeline'], { cwd: bunFlowDir, env, input: flowIn, encoding: 'utf8', timeout: 15_000 });

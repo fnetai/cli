@@ -38,7 +38,7 @@ const fbinRun = (args, cwd) => run(process.execPath, [fbin, ...args], { cwd });
 
 /** A project as a Flownet build leaves it: package.json and dist/cli/esm/index.js. */
 const makeProject = (version) => {
-  const dir = path.join(home, 'projects', 'fixture', '.workspace');
+  const dir = path.join(home, 'projects', 'fixture', '.workspace', 'bun');
   fs.mkdirSync(path.join(dir, 'dist/cli/esm'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'fbin-fixture', version }));
   fs.writeFileSync(path.join(dir, 'dist/cli/esm/index.js'), [

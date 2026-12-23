@@ -127,8 +127,8 @@ features:
     });
     const res = runFnode(dir, ['build', '--mode', 'file']);
     expect(res.status).toBe(0);
-    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
-    const cli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const cli = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cargo).not.toContain('rmcp');
     expect(cargo).not.toContain('libc');
     expect(cargo).not.toContain('jsonschema');
@@ -153,7 +153,7 @@ features:
     });
     const res = runFnode(dir, ['build', '--mode', 'file']);
     expect(res.status).toBe(0);
-    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargo).toContain('rmcp = { version = "=3.15.0"');
     expect(cargo).toContain('libc = "0.2"');
     expect(cargo).not.toContain('jsonschema');
@@ -181,8 +181,8 @@ features:
     });
     const res = runFnode(dir, ['build', '--mode', 'file']);
     expect(res.status).toBe(0);
-    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
-    const cli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const cli = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cargo).toContain('rmcp = { version = "=3.15.0"');
     expect(cargo).toContain('jsonschema');
     expect(cli).toContain('MCP_PROJECT_RESOURCES');
@@ -325,7 +325,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     if (res.status !== 0) {
       throw new Error(`Rust sync MCP build failed:\n${res.stdout}\n${res.stderr}`);
     }
-    syncBin = path.join(dir, '.workspace', '.bin', `mcp-sync-demo${EXE_EXT}`);
+    syncBin = path.join(dir, '.workspace', 'rust', '.bin', `mcp-sync-demo${EXE_EXT}`);
     expect(fs.existsSync(syncBin)).toBe(true);
   }, 240_000);
 
@@ -583,7 +583,7 @@ features:
     if (noInputBuild.status !== 0) {
       throw new Error(`noinput-mcp build failed (RUSTFLAGS=-Dwarnings):\n${noInputBuild.stdout}\n${noInputBuild.stderr}`);
     }
-    const noInputBin = path.join(noInputDir, '.workspace', '.bin', `noinput-mcp${EXE_EXT}`);
+    const noInputBin = path.join(noInputDir, '.workspace', 'rust', '.bin', `noinput-mcp${EXE_EXT}`);
     const res = runMcpBatch(noInputBin, [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } },
       { jsonrpc: '2.0', method: 'notifications/initialized' },
@@ -641,7 +641,7 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
     if (buildRes.status !== 0) {
       throw new Error(`Rust async MCP build failed:\n${buildRes.stdout}\n${buildRes.stderr}`);
     }
-    asyncBin = path.join(dir, '.workspace', '.bin', `mcp-async-demo${EXE_EXT}`);
+    asyncBin = path.join(dir, '.workspace', 'rust', '.bin', `mcp-async-demo${EXE_EXT}`);
 
     const sess = openMcpSession(asyncBin, ['--cli_mode', 'mcp']);
     try {

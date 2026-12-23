@@ -173,7 +173,7 @@ features:
     });
     const dLegacy = spawnSync(process.execPath, [FNODE_CLI, 'deploy'], { cwd: legacyDir, encoding: 'utf8' });
     if (dLegacy.status !== 0) throw new Error(`docker legacy deploy failed:\n${dLegacy.stdout}\n${dLegacy.stderr}`);
-    const legacyDockerfile = fs.readFileSync(path.join(legacyDir, '.workspace', '.out', 'dock-legacy', 'Dockerfile'), 'utf8');
+    const legacyDockerfile = fs.readFileSync(path.join(legacyDir, '.workspace', 'bun', '.out', 'dock-legacy', 'Dockerfile'), 'utf8');
     expect(legacyDockerfile).not.toContain('DOCK_LEGACY_HOST');
     expect(legacyDockerfile).toContain('CMD ["npm", "run", "cli" ]');
     expect(fs.readFileSync(path.join(legacyDir, 'fnet', 'targets.yaml'), 'utf8')).toContain('version: "0.1.0"');
@@ -204,14 +204,14 @@ input:
     });
     const dNew = spawnSync(process.execPath, [FNODE_CLI, 'deploy'], { cwd: newDir, encoding: 'utf8' });
     if (dNew.status !== 0) throw new Error(`docker new deploy failed:\n${dNew.stdout}\n${dNew.stderr}`);
-    const newDockerfile = fs.readFileSync(path.join(newDir, '.workspace', '.out', 'dock-new', 'Dockerfile'), 'utf8');
+    const newDockerfile = fs.readFileSync(path.join(newDir, '.workspace', 'bun', '.out', 'dock-new', 'Dockerfile'), 'utf8');
     expect(newDockerfile).toContain('ENV DOCK_NEW_HOST=0.0.0.0');
     expect(newDockerfile).toContain('CMD ["npm", "run", "cli" ]');
     expect(newDockerfile).not.toContain('--cli-host');
     expect(fs.readFileSync(path.join(newDir, 'fnet', 'targets.yaml'), 'utf8')).toContain('version: "0.1.0"');
 
     // 4. Default mode with DOCK_NEW_HOST=0.0.0.0 in env + additionalProperties: false -> Core receives NO cli-host key and passes validation
-    const cliEntry = path.join(newDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(newDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const rDefault = spawnSync(process.execPath, [cliEntry, '--name', 'Ada'], {
       cwd: newDir,
       encoding: 'utf8',
@@ -245,7 +245,7 @@ features:
     });
     const build = spawnSync(process.execPath, [FNET_CLI, 'build'], { cwd: dir, encoding: 'utf8' });
     if (build.status !== 0) throw new Error(`fnet build failed:\n${build.stdout}\n${build.stderr}`);
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // Default uses cli.host: 127.0.0.1 silently
     const srvLo = await startServer(process.execPath, [cliEntry, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0'], {
@@ -286,7 +286,7 @@ features:
 
     const build = spawnSync(process.execPath, [FNODE_CLI, 'build'], { cwd: dir, encoding: 'utf8' });
     expect(build.status).toBe(0);
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     const modes = [
       { args: ['--cli-mode', 'http', '--cli-port', '0'], ready: /HTTP server started on port (\d+)/ },
@@ -331,7 +331,7 @@ features:
 
     const build = spawnSync(process.execPath, [FNODE_CLI, 'build'], { cwd: dir, encoding: 'utf8' });
     expect(build.status).toBe(0);
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // HTTP mode: no stderr notice
     const srvHttp = await startServer(process.execPath, [cliEntry, '--cli-mode', 'http', '--cli-port', '0'], {
@@ -391,7 +391,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     const buildLegacy = spawnSync(process.execPath, [FNODE_CLI, 'build', '--dev'], { cwd: legacyDir, env: cargoEnv, encoding: 'utf8' });
     if (buildLegacy.status !== 0) throw new Error(`Rust legacy build failed:\n${buildLegacy.stdout}\n${buildLegacy.stderr}`);
     const binExt = process.platform === 'win32' ? '.exe' : '';
-    const legacyBin = path.join(legacyDir, '.workspace', '.bin', `rust-legacy-srv${binExt}`);
+    const legacyBin = path.join(legacyDir, '.workspace', 'rust', '.bin', `rust-legacy-srv${binExt}`);
 
     const modes = [
       { args: ['--cli-mode', 'http', '--cli-port', '0'], ready: /HTTP server started on port (\d+)/ },
@@ -432,7 +432,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     });
     const buildLo = spawnSync(process.execPath, [FNODE_CLI, 'build', '--dev'], { cwd: loDir, env: cargoEnv, encoding: 'utf8' });
     if (buildLo.status !== 0) throw new Error(`Rust loopback build failed:\n${buildLo.stdout}\n${buildLo.stderr}`);
-    const loBin = path.join(loDir, '.workspace', '.bin', `rust-lo-srv${binExt}`);
+    const loBin = path.join(loDir, '.workspace', 'rust', '.bin', `rust-lo-srv${binExt}`);
 
     const srvMcp = await startServer(loBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0'], {
       cwd: loDir,

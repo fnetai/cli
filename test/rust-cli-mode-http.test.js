@@ -159,9 +159,9 @@ describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () =
     });
 
     expect(runFnode(dir, ['build', '--mode', 'file']).status).toBe(0);
-    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
-    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
-    const wsYml = fs.readFileSync(path.join(dir, '.workspace', 'fnode.yml'), 'utf8');
+    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
+    const wsYml = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'fnode.yml'), 'utf8');
     expect(cargoToml).not.toContain('hyper');
     expect(cargoToml).not.toContain('tokio');
     expect(cargoToml).not.toContain('socket2');
@@ -175,7 +175,7 @@ describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () =
       'src/index.rs': SYNC_HTTP_CORE_RS,
     });
     expect(runFnode(scopedDir, ['build', '--mode', 'file']).status).toBe(0);
-    const scopedCli = fs.readFileSync(path.join(scopedDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const scopedCli = fs.readFileSync(path.join(scopedDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(scopedCli).toContain('"MY_TOOL_PORT"');
     expect(scopedCli).toContain('"MY_TOOL_HOST"');
     expect(scopedCli).not.toContain('"SCOPE_MY_TOOL_PORT"');
@@ -185,7 +185,7 @@ describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () =
       'src/index.rs': SYNC_HTTP_CORE_RS,
     });
     expect(runFnode(digitDir, ['build', '--mode', 'file']).status).toBe(0);
-    const digitCli = fs.readFileSync(path.join(digitDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const digitCli = fs.readFileSync(path.join(digitDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(digitCli).toContain('"_3D_TOOL_PORT"');
     expect(digitCli).toContain('"_3D_TOOL_HOST"');
     expect(digitCli).not.toContain('"FNODE_3D_TOOL_PORT"');
@@ -229,7 +229,7 @@ input:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `http-demo${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `http-demo${EXE_EXT}`);
 
     // Default-mode passthrough: --cli-port / --cli-host still reach Core unchanged
     const defRun = spawnSync(
@@ -483,7 +483,7 @@ features:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `async-api${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `async-api${EXE_EXT}`);
 
     // Env override ASYNC_API_PORT=8791 wins over cli.port=8792
     const srv = await startServerAndReadPort(binPath, ['--cli-mode', 'http'], {

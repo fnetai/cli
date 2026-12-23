@@ -192,7 +192,7 @@ pub fn default(input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     if (build.status !== 0) {
       throw new Error(`Rust build failed:\n${build.stdout}\n${build.stderr}`);
     }
-    binPath = path.join(projectDir, '.workspace', '.bin', `rust-stderr-demo${EXE_EXT}`);
+    binPath = path.join(projectDir, '.workspace', 'rust', '.bin', `rust-stderr-demo${EXE_EXT}`);
     expect(fs.existsSync(binPath)).toBe(true);
   }, 240_000);
 

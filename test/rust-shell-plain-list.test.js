@@ -43,7 +43,7 @@ describe('Bun–Rust twin: shell: plain YAML list (#351)', () => {
       throw new Error(`rust fnet build failed (${gen.status}):\n${gen.stdout}\n${gen.stderr}`);
     }
 
-    const wsDir = path.join(dir, '.workspace');
+    const wsDir = path.join(dir, '.workspace', 'rust');
     const cargo = spawnSync('cargo', ['build', '--bin', name], {
       cwd: wsDir,
       encoding: 'utf8',
@@ -73,7 +73,7 @@ describe('Bun–Rust twin: shell: plain YAML list (#351)', () => {
     if (gen.status !== 0) {
       throw new Error(`bun fnet build failed (${gen.status}):\n${gen.stdout}\n${gen.stderr}`);
     }
-    return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+    return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
   }
 
   test('Bun and Rust produce identical JSON for bare shell: list, merged args:, and empty shell: []', () => {

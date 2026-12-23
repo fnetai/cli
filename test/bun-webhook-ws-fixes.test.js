@@ -69,7 +69,7 @@ features:
 
     const b = spawnSync(process.execPath, [FNODE_CLI, 'build', '--dev'], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
     expect(b.status).toBe(0);
-    const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // 1. Webhook raw-bytes HMAC-SHA256
     const secret = 's3cr3t-key';

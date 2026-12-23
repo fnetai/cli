@@ -47,7 +47,7 @@ import {
 } from './js-frontend-hooks.js';
 import { lowerTreeToBun } from './lower-ir.js';
 import { readFormatterError } from '../../api/format-files/read-error.js';
-import { prepareWorkspace, workspacePaths } from '../../../utils/workspace.js';
+import { prepareWorkspace, workspacePaths, workspaceUmbrellaOf } from '../../../utils/workspace.js';
 import { resolveProjectPaths } from '../../../utils/project-paths.js';
 
 // Whether a file still holds that empty function. Earlier releases named its argument `args`,
@@ -167,7 +167,12 @@ class Builder {
       validateSecrets: false,
     });
     this.#atom = compiled.atom;
-    resolveProjectPaths(this.#atom.doc, { projectRoot: project.projectDir, workspaceDir: this.#context.projectDir, kind: 'fnet' });
+    resolveProjectPaths(this.#atom.doc, {
+      projectRoot: project.projectDir,
+      workspaceDir: this.#context.projectDir,
+      legacyWorkspaceDir: workspaceUmbrellaOf(project.projectDir),
+      kind: 'fnet',
+    });
     const root = compiled.root;
     const features = this.#atom.doc.features;
 

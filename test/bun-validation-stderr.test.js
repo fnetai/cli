@@ -58,7 +58,7 @@ input:
         timeout: 120_000,
       });
       expect(built.status).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const run = (argv) =>
         spawnSync(process.execPath, [cli, ...argv], {
@@ -123,7 +123,7 @@ input:
         timeout: 120_000,
       });
       expect(built.status).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const missing = spawnSync(process.execPath, [cli], {
         encoding: 'utf8',

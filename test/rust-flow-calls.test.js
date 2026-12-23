@@ -63,7 +63,7 @@ function buildRustFlow(name, flowsYaml, { files = {}, fnetExtra = '' } = {}) {
     throw new Error(`fnet build --mode file failed (${gen.status}):\n${gen.stdout}\n${gen.stderr}`);
   }
 
-  const wsDir = path.join(dir, '.workspace');
+  const wsDir = path.join(dir, '.workspace', 'rust');
   const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
     cwd: wsDir,
     encoding: 'utf8',
@@ -121,7 +121,7 @@ function buildBunFlow(name, flowsYaml, { files = {} } = {}) {
   if (build.status !== 0) {
     throw new Error(`bun fnet build failed (${build.status}):\n${build.stdout}\n${build.stderr}`);
   }
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function runBunFlow(entry, cliArgs = [], { env = process.env, input } = {}) {
@@ -1232,7 +1232,7 @@ if (mode === 'sigkill_self') {
     // 1a. Unit test of the tree: a number used again is another process; who was started by one that has ended
     //     belongs to it, but not who has left our groups. The same as in fnetai/end-tree.
     fs.appendFileSync(
-      path.join(pcDir, '.workspace', 'src', 'call_bin.rs'),
+      path.join(pcDir, '.workspace', 'rust', 'src', 'call_bin.rs'),
       `
 #[cfg(all(test, unix))]
 mod tree_tests {
@@ -1292,7 +1292,7 @@ mod tree_tests {
 `
     );
     const cargoUnit = spawnSync('cargo', ['test', '--lib', 'tree_tests'], {
-      cwd: path.join(pcDir, '.workspace'),
+      cwd: path.join(pcDir, '.workspace', 'rust'),
       encoding: 'utf8',
       env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
     });
@@ -1679,7 +1679,7 @@ process.stdout.write('{"done":true}\\n');
     if (bunBuild.status !== 0) {
       throw new Error(`bun mcp build failed: ${bunBuild.stdout}\n${bunBuild.stderr}`);
     }
-    const bunMcpEntry = path.join(bunMcpDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const bunMcpEntry = path.join(bunMcpDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     const runMcpCancelCheck = async (cmd, cmdArgs, toolName, pidFile) => {
       const server = spawn(cmd, cmdArgs, {
@@ -1827,13 +1827,13 @@ process.stdout.write('{"done":true}\\n');
 
     // Verify neither Rust nor Bun generated comments allow newline breakout into live code
     const generatedTwinFlowRs = fs.readFileSync(
-      path.join(rsDir, '.workspace', 'src', 'flows', 'b_0_workflow.rs'),
+      path.join(rsDir, '.workspace', 'rust', 'src', 'flows', 'b_0_workflow.rs'),
       'utf8'
     );
     expect(generatedTwinFlowRs).toContain('// STEP: /main/a\\nfn evil() {}');
     expect(generatedTwinFlowRs).not.toMatch(/^fn evil\(/m);
 
-    const bunBlocksDir = path.join(bunDir, '.workspace', 'src', 'default', 'blocks');
+    const bunBlocksDir = path.join(bunDir, '.workspace', 'bun', 'src', 'default', 'blocks');
     const bunBlockSources = fs
       .readdirSync(bunBlocksDir)
       .filter((f) => f.endsWith('.js'))
@@ -1873,7 +1873,7 @@ process.stdout.write('{"done":true}\\n');
         },
       }
     );
-    const generatedFlowRs = fs.readFileSync(path.join(rsErrDir, '.workspace', 'src', 'flows', 'b_0_workflow.rs'), 'utf8');
+    const generatedFlowRs = fs.readFileSync(path.join(rsErrDir, '.workspace', 'rust', 'src', 'flows', 'b_0_workflow.rs'), 'utf8');
     expect(generatedFlowRs).toContain('// STEP: /main/a\\nfn evil() {}');
     expect(generatedFlowRs).not.toMatch(/^fn evil\(/m);
 

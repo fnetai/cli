@@ -169,7 +169,7 @@ describe('release binary trimming (#478 step 1)', () => {
     });
     expect(rFile.status, `${rFile.stdout}\n${rFile.stderr}`).toBe(0);
     expect(rFile.stderr).not.toContain('ERR_FEATURE_REMOVED');
-    expect(fs.existsSync(path.join(projDir, '.workspace', 'build.js'))).toBe(true);
+    expect(fs.existsSync(path.join(projDir, '.workspace', 'bun', 'build.js'))).toBe(true);
 
     const rBpmn = spawnSync(fnetBin, ['build', '--mode', 'file', '--bpmn'], {
       cwd: projDir,

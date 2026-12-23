@@ -172,7 +172,7 @@ function buildFlow(name, runtime, files, localRegistry) {
     throw new Error(`fnet build failed for ${name} (${runtime}):\n${res.stdout}\n${res.stderr}`);
   }
   if (runtime === 'bun' && localRegistry) {
-    assertBuiltFlowLocalPackages(path.join(dir, '.workspace'), {
+    assertBuiltFlowLocalPackages(path.join(dir, '.workspace', 'bun'), {
       expectedEndTree: localRegistry.endTreeVersion,
       expectedShellFlow: localRegistry.shellFlowVersion,
       usesShell: Boolean(files['fnet/flows.yaml'] && files['fnet/flows.yaml'].includes('shell:')),
@@ -180,7 +180,7 @@ function buildFlow(name, runtime, files, localRegistry) {
     });
   }
   if (runtime === 'rust') {
-    const ws = path.join(dir, '.workspace');
+    const ws = path.join(dir, '.workspace', 'rust');
     const targetDir = path.join(tmpRoot, 'cargo-target');
     const cargo = spawnSync('cargo', ['build', '--message-format=json'], {
       cwd: ws,
@@ -195,7 +195,7 @@ function buildFlow(name, runtime, files, localRegistry) {
     if (!fs.existsSync(exe)) throw new Error(`Missing built binary: ${exe}`);
     return { dir, cmd: `"${exe}"`, exe };
   }
-  const entry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+  const entry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
   if (!fs.existsSync(entry)) throw new Error(`Missing built Bun CLI entry: ${entry}`);
   return { dir, cmd: `"${process.execPath}" "${entry}"`, exe: process.execPath, runner: entry };
 }

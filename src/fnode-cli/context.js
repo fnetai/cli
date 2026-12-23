@@ -24,7 +24,7 @@ export async function createContext(argv, { allowEntry = false } = {}) {
     const project = await loadProject({ tags, allowEntry, entryPath: allowEntry ? argv.entry : undefined });
     const runtime = project.runtime.type;
     const templateDir = resolveTemplatePath(`./template/fnode/${runtime}`);
-    const workspaceDir = workspaceOf(project.projectDir);
+    const workspaceDir = workspaceOf(project.projectDir, runtime);
     return {
       buildId: argv.buildId,
       mode: argv.mode,

@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WORKSPACE, projectRootOf, workspaceOf, workspacePaths } from '../src/utils/workspace.js';
+import { WORKSPACE, projectRootOf, workspaceOf, workspacePaths, workspaceUmbrellaOf } from '../src/utils/workspace.js';
 
 const REPO = path.resolve(import.meta.dir, '..');
 const ROOT = path.resolve('/tmp/some/project');
@@ -12,22 +12,24 @@ describe('where the workspace of a project is (fnetai/cli#484)', () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-ws-root-')));
     try {
       fs.writeFileSync(path.join(tmp, 'fnode.yml'), 'name: demo\n', 'utf8');
-      expect(workspaceOf(tmp)).toBe(path.join(tmp, '.workspace'));
-      expect(projectRootOf(workspaceOf(tmp))).toBe(tmp);
+      expect(workspaceUmbrellaOf(tmp)).toBe(path.join(tmp, '.workspace'));
+      expect(workspaceOf(tmp, 'bun')).toBe(path.join(tmp, '.workspace', 'bun'));
+      expect(projectRootOf(workspaceUmbrellaOf(tmp))).toBe(tmp);
       expect(projectRootOf(tmp)).toBeNull();
-      expect(projectRootOf(path.join(workspaceOf(tmp), 'dist'))).toBeNull();
+      expect(projectRootOf(path.join(workspaceOf(tmp, 'bun'), 'dist'))).toBeNull();
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-    expect(workspaceOf(ROOT)).toBe(path.join(ROOT, '.workspace'));
-    expect(projectRootOf(workspaceOf(ROOT))).toBeNull();
+    expect(workspaceOf(ROOT, 'bun')).toBe(path.join(ROOT, '.workspace', 'bun'));
+    expect(() => workspaceOf(ROOT)).toThrow(/non-empty workspace name/);
+    expect(projectRootOf(workspaceUmbrellaOf(ROOT))).toBeNull();
   });
 
   test('the paths generated files hold are right for the layout of today and for a deeper one', () => {
-    expect(workspacePaths({ workspaceDir: workspaceOf(ROOT), projectRoot: ROOT })).toEqual({
+    expect(workspacePaths({ workspaceDir: workspaceUmbrellaOf(ROOT), projectRoot: ROOT })).toEqual({
       rootFromWorkspace: '..', rootFromEntry: '../../..', workspaceFromRoot: '.workspace',
     });
-    expect(workspacePaths({ workspaceDir: path.join(workspaceOf(ROOT), 'bun'), projectRoot: ROOT })).toEqual({
+    expect(workspacePaths({ workspaceDir: workspaceOf(ROOT, 'bun'), projectRoot: ROOT })).toEqual({
       rootFromWorkspace: '../..', rootFromEntry: '../../../..', workspaceFromRoot: '.workspace/bun',
     });
   });

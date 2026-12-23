@@ -29,9 +29,17 @@ function realpathSafe(p) {
   }
 }
 
-/** The workspace of the project in `projectRoot`. */
-export function workspaceOf(projectRoot) {
+/** The umbrella folder `.workspace` that holds a project's named workspaces. */
+export function workspaceUmbrellaOf(projectRoot) {
   return path.resolve(projectRoot, WORKSPACE);
+}
+
+/** The named workspace workbench of the project in `projectRoot` (`.workspace/<name>`). */
+export function workspaceOf(projectRoot, name) {
+  if (typeof name !== 'string' || !name.trim()) {
+    throw new Error('workspaceOf requires a non-empty workspace name.');
+  }
+  return path.resolve(projectRoot, WORKSPACE, name);
 }
 
 /**
@@ -115,7 +123,7 @@ export function readWorkspaceMarker(dir) {
       failureReason = `Workspace marker ${WORKSPACE_MARKER} projectRoot (${data.projectRoot}) has no ${data.kind} project file.`;
       continue;
     }
-    const expectedWs = realpathSafe(workspaceOf(candidateRoot));
+    const expectedWs = realpathSafe(workspaceOf(candidateRoot, data.name));
     if (!expectedWs || expectedWs !== realDir) {
       failureReason = `Workspace marker ${WORKSPACE_MARKER} points to ${data.projectRoot}, whose workspace is not this folder (copied or moved workspace).`;
       continue;
@@ -234,15 +242,13 @@ export function projectRootOf(dir, { strict = false } = {}) {
  * Resolve the owning project root when a CLI command is invoked directly inside a workspace
  * folder (exact `cwd` match only — never searches upward). Throws `isWorkspaceError = true`
  * for an invalid marker or when `expectedKind` does not match the workspace's project kind.
+ *
+ * Standing directly inside the `.workspace/` umbrella (no marker, or an old flat 3b marker
+ * whose `projectRoot` is `".."`) resolves to the owning project root.
  */
 export function resolveWorkspaceFromCwd(cwd, expectedKind) {
   const full = path.resolve(cwd);
   const res = readWorkspaceMarker(full);
-  if (res.status === 'invalid') {
-    const err = new Error(`Invalid workspace marker in ${full}: ${res.reason}`);
-    err.isWorkspaceError = true;
-    throw err;
-  }
   if (res.status === 'valid') {
     if (expectedKind && res.marker.kind !== expectedKind) {
       const err = new Error(
@@ -254,7 +260,7 @@ export function resolveWorkspaceFromCwd(cwd, expectedKind) {
     }
     return { projectDir: res.projectRoot, marker: res.marker, fromWorkspace: true };
   }
-  // Legacy flat workspace without marker: check only when cwd itself is `.workspace`.
+  // Standing in the umbrella `.workspace/` (legacy 1.72.0 without marker, or pre-nesting 3b flat marker).
   if (path.basename(full) === WORKSPACE) {
     const parent = path.dirname(full);
     if (expectedKind && resolveProjectFile(parent, expectedKind, { migrate: false })) {
@@ -269,6 +275,11 @@ export function resolveWorkspaceFromCwd(cwd, expectedKind) {
       err.isWorkspaceError = true;
       throw err;
     }
+  }
+  if (res.status === 'invalid') {
+    const err = new Error(`Invalid workspace marker in ${full}: ${res.reason}`);
+    err.isWorkspaceError = true;
+    throw err;
   }
   return null;
 }

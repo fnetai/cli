@@ -53,7 +53,7 @@ describe('Rust --help generated from input: schema (fnetai/cli#253 Phase 2.2)', 
     });
 
     expect(runFnode(dir, ['build', '--mode', 'file']).status).toBe(0);
-    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliRs).not.toContain('println!("Input:")');
   }, 60_000);
 
@@ -112,10 +112,10 @@ input:
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
 
     // Flag-off project must NOT resolve $ref into schema_type (preserves backward-compatible parsing)
-    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliRs).not.toContain('"email" => Some("string")');
 
-    const binPath = path.join(dir, '.workspace', '.bin', `help-demo${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `help-demo${EXE_EXT}`);
     const rh = spawnSync(binPath, ['--help'], { encoding: 'utf8' });
     expect(rh.status).toBe(0);
 

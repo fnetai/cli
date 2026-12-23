@@ -59,7 +59,7 @@ function buildRustFlow(name, flowsYaml, { extraArgs = [] } = {}) {
   }
 
   const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
-    cwd: path.join(dir, '.workspace'),
+    cwd: path.join(dir, '.workspace', 'rust'),
     encoding: 'utf8',
     env,
     timeout: 240_000,
@@ -103,7 +103,7 @@ function buildBunFlow(name, flowsYaml, { extraArgs = [] } = {}) {
   if (build.status !== 0) {
     throw new Error(`bun fnet build failed (${name}):\n${build.stdout}\n${build.stderr}`);
   }
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function runFlow(rt, built, args = [], { stdinText = null } = {}) {
@@ -255,14 +255,14 @@ describe('Rust flow http: step parity & gating (#460 Step 1)', () => {
     });
     expect(gen.status).toBe(0);
 
-    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
-    const flowCore = fs.readFileSync(path.join(dir, '.workspace', 'src', 'flow_core.rs'), 'utf8');
-    const fnetYml = fs.readFileSync(path.join(dir, '.workspace', 'fnet.yml'), 'utf8');
+    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const flowCore = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'flow_core.rs'), 'utf8');
+    const fnetYml = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'fnet.yml'), 'utf8');
 
     expect(cargoToml).not.toContain('reqwest');
     expect(flowCore).not.toContain('http_client');
     expect(fnetYml).not.toContain('flowNeedsHttp');
-    expect(fs.existsSync(path.join(dir, '.workspace', 'src', 'http_client.rs'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.workspace', 'rust', 'src', 'http_client.rs'))).toBe(false);
   }, 60_000);
 
   test('Bun and Rust http: twins match on GET/POST, params, headers, response parsing, non-2xx, timeout, m:: hooks, and BPMN', async () => {

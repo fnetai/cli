@@ -136,8 +136,8 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
 
-    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
-    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cargoToml).not.toContain('jsonschema');
     expect(cliRs).not.toContain('validate_input_value');
     expect(cliRs).not.toContain('"tag" => Some("string")');
@@ -155,7 +155,7 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
 
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
-    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     const deepKey = Array.from({ length: 19 }, (_, idx) => `l${idx + 1}`).join('.');
     expect(cliRs).toContain(`"${deepKey}" => Some("string")`);
   }, 60_000);
@@ -169,10 +169,10 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const build = runFnode(dir, ['build', '--dev']);
     expect(build.status).toBe(0);
 
-    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargoToml).toContain('jsonschema');
 
-    const binPath = path.join(dir, '.workspace', '.bin', `rust-val${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `rust-val${EXE_EXT}`);
     expect(fs.existsSync(binPath)).toBe(true);
 
     // 1. Valid input applies property defaults (count=5, role=user), sibling {$ref, default} (siblingDef),

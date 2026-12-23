@@ -68,7 +68,7 @@ describe('the build refuses', () => {
 });
 
 describe('the build builds', () => {
-  const step = (dir) => fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'blocks', 'B_0_0_receive.js'), 'utf8');
+  const step = (dir) => fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'blocks', 'B_0_0_receive.js'), 'utf8');
 
   test('an ask with answers and no message: the wait is given the ask, and no for (Atom takes it from the answers)', () => {
     const dir = project('answers-alone', flow(`ask: { of: finance, say: Approve?, ${ANSWERS} }\nas: decision`));
@@ -109,7 +109,7 @@ describe('the build builds', () => {
 `);
     const { code, said } = build(dir, ['--mode', 'file', '--bpmn']);
     expect({ code, said: code === 0 ? '' : said }).toEqual({ code: 0, said: '' });
-    const bpmn = fs.readFileSync(path.join(dir, '.workspace', 'flows.bpmn'), 'utf8');
+    const bpmn = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'flows.bpmn'), 'utf8');
     const users = [...bpmn.matchAll(/<bpmn:userTask [^>]*>/g)].map(match => match[0]);
     expect(users).toEqual([
       '<bpmn:userTask id="node.0.0" name="Approve this expense?">',
@@ -259,7 +259,7 @@ beforeAll(() => {
   fs.writeFileSync(path.join(dir, 'fnet.yml'), fs.readFileSync(path.join(dir, 'fnet.yml'), 'utf8').replace('  host: true\nsecrets:', 'secrets:').replace('    type: bun\n', '    type: bun\n  host: true\n'));
   const result = build(dir, ['--mode', 'build']);
   if (result.code !== 0) throw new Error(result.said);
-  built = path.join(dir, '.workspace');
+  built = path.join(dir, '.workspace', 'bun');
 }, 300000);
 
 function play(list) {

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { parse, parseDocument, visit, isScalar, isPair, LineCounter } from 'yaml';
 import { resolveProjectFile } from './project-file.js';
-import { workspaceOf } from './workspace.js';
+import { workspaceUmbrellaOf } from './workspace.js';
 import { resolveValue } from './project-paths.js';
 
 /** The keys above a value, as one text without their tags: `features.copy.options.targets.src`. */
@@ -45,7 +45,7 @@ export function migratePaths({ projectDir, kind, dryRun = false }) {
   const document = parseDocument(text, { lineCounter: lines, keepSourceTokens: true });
   if (document.errors.length > 0) return { file: found.path, changed: [], left: [] };
 
-  const places = { projectRoot: projectDir, workspaceDir: workspaceOf(projectDir) };
+  const places = { projectRoot: projectDir, workspaceDir: workspaceUmbrellaOf(projectDir) };
   const edits = [];
   const left = [];
   visit(document, {

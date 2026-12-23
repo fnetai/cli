@@ -749,7 +749,7 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     expect(r.stdout).not.toContain('.env');
     expect(r.stdout).not.toContain('.npmrc');
 
-    const crateFile = path.join(dir, '.workspace', '.out', 'fnet-e2e-sample-crate', 'fnet-e2e-sample-crate-0.1.1.crate');
+    const crateFile = path.join(dir, '.workspace', 'rust', '.out', 'fnet-e2e-sample-crate', 'fnet-e2e-sample-crate-0.1.1.crate');
     expect(fs.existsSync(crateFile)).toBe(true);
     const tarList = spawnSync('tar', ['-tzf', crateFile], { encoding: 'utf8' });
     expect(tarList.status).toBe(0);
@@ -782,8 +782,8 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     const tempCargoHome = makeTempDir('fnet-live-no-creds-cargo-');
     const dir = makeTempDir('fnet-e2e-crates-live-nocreds-', {
       'src/index.rs': SAMPLE_CORE_RS,
-      '.workspace/Cargo.toml': '[package]\nname = "live-nocreds"\nversion = "0.1.0"\n',
-      '.workspace/src/lib.rs': '#[path = "../../src/index.rs"]\npub mod core;\n',
+      '.workspace/rust/Cargo.toml': '[package]\nname = "live-nocreds"\nversion = "0.1.0"\n',
+      '.workspace/rust/src/lib.rs': '#[path = "../../src/index.rs"]\npub mod core;\n',
     });
 
     const origHome = process.env.HOME;
@@ -804,7 +804,7 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
           },
         },
         target: { name: 'crates_pub', type: 'crates', enabled: true, dryRun: false, version: '0.1.0', params: {} },
-        projectDir: path.join(dir, '.workspace'),
+        projectDir: path.join(dir, '.workspace', 'rust'),
         context: { tags: [], project: { projectDir: dir } },
       })).rejects.toThrow(/has no credentials.*CARGO_REGISTRY_TOKEN/i);
     } finally {
@@ -861,7 +861,7 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
 
     expect(r.stdout).toContain('Dry run: staged 1 release binary archive(s) for hello-tool 0.1.1');
 
-    const outDir = path.join(dir, '.workspace', '.out', 'hello-tool-binary');
+    const outDir = path.join(dir, '.workspace', 'rust', '.out', 'hello-tool-binary');
     const manifestPath = path.join(outDir, 'manifest.json');
     const checksumsPath = path.join(outDir, 'checksums.txt');
     const formulaPath = path.join(outDir, 'Formula', 'hello-tool.rb');
@@ -910,7 +910,7 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     expect(fs.readFileSync(path.join(dir, 'fnode.yml'), 'utf8')).toContain('version: "0.7.0"');
 
     // Cross-target failure: concise error (no raw JSON dump), includes rustup hint, and does NOT create partial outDir
-    const failOutDir = path.join(dir, '.workspace', '.out', 'cross-fail');
+    const failOutDir = path.join(dir, '.workspace', 'rust', '.out', 'cross-fail');
     fs.writeFileSync(
       path.join(dir, 'fnet', 'targets.yaml'),
       [
@@ -1021,7 +1021,7 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
       throw new Error(`fnode deploy (monorepo binary profile) failed (${r.status}):\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
     }
 
-    const outRoot = path.join(pkgDir, '.workspace', '.out');
+    const outRoot = path.join(pkgDir, '.workspace', 'rust', '.out');
     const outDir = path.join(outRoot, 'mono-bin-binary');
     const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
     expect(manifest.profile).toBe('dist');

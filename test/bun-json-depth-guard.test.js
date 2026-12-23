@@ -132,7 +132,7 @@ features:
       });
       expect(r2.status).toBe(0);
       const plainCliSrc = fs.readFileSync(
-        path.join(plainBunDir, '.workspace', 'src', 'cli', 'index.js'),
+        path.join(plainBunDir, '.workspace', 'bun', 'src', 'cli', 'index.js'),
         'utf8'
       );
       expect(plainCliSrc).not.toContain('checkJsonDepth');
@@ -168,7 +168,7 @@ features:
         timeout: 120_000,
       });
       expect(built.status).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const deep127 = makeDeepObj(127);
       const deep128 = makeDeepObj(128);
@@ -500,7 +500,7 @@ features:
         timeout: 120_000,
       });
       expect(built.status).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
       const deep10k = makeDeepObj(10_000);
 
       // Flow HTTP mode

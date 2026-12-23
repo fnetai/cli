@@ -50,7 +50,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `merge-demo${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `merge-demo${EXE_EXT}`);
 
     // 1. Dotted nested flags deep-merge into nested objects from --json; arrays are replaced
     const dotted = spawnSync(

@@ -267,7 +267,7 @@ function buildFlowProject({ projDir, name, runtime, flowsYaml, env, extraFnet = 
       cwd: projDir, encoding: 'utf8', env, timeout: 60000,
     });
     if (gen.status !== 0) throw new Error(`fnet build --mode file (rust, ${name}) failed:\n${gen.stdout}\n${gen.stderr}`);
-    const ws = path.join(projDir, '.workspace');
+    const ws = path.join(projDir, '.workspace', 'rust');
     const cargo = spawnSync('cargo', ['build', '--message-format=json'], {
       cwd: ws, encoding: 'utf8', env, timeout: 240000,
     });
@@ -293,7 +293,7 @@ function buildFlowProject({ projDir, name, runtime, flowsYaml, env, extraFnet = 
     cwd: projDir, encoding: 'utf8', env, timeout: 120000,
   });
   if (built.status !== 0) throw new Error(`fnet build (bun, ${name}) failed:\n${built.stdout}\n${built.stderr}`);
-  const ws = path.join(projDir, '.workspace');
+  const ws = path.join(projDir, '.workspace', 'bun');
   const usesShell = Boolean(flowsYaml && /(^|\s)shell\s*:/.test(flowsYaml));
   assertBuiltFlowPackageVersions(ws, name, { usesShell });
   const entry = path.join(ws, 'dist', 'cli', 'esm', 'index.js');
@@ -313,16 +313,18 @@ function buildNodeProject({ projDir, name, runtime, codeJs, codeRs, env, extraFn
       cwd: projDir, encoding: 'utf8', env: { ...env, CARGO_TARGET_DIR: env.CARGO_TARGET_DIR }, timeout: 240000,
     });
     if (built.status !== 0) throw new Error(`fnode build (rust, ${name}) failed:\n${built.stdout}\n${built.stderr}`);
-    const binPath = path.join(projDir, '.workspace', '.bin', `${name}${EXE_EXT}`);
-    return { cmd: [binPath], projDir, ws: path.join(projDir, '.workspace'), binPath };
+    const ws = path.join(projDir, '.workspace', 'rust');
+    const binPath = path.join(ws, '.bin', `${name}${EXE_EXT}`);
+    return { cmd: [binPath], projDir, ws, binPath };
   }
   fs.writeFileSync(path.join(projDir, 'src', 'index.js'), codeJs, 'utf8');
   const built = spawnSync(process.execPath, [FNODE_CLI, 'build'], {
     cwd: projDir, encoding: 'utf8', env, timeout: 120000,
   });
   if (built.status !== 0) throw new Error(`fnode build (bun, ${name}) failed:\n${built.stdout}\n${built.stderr}`);
-  const entry = path.join(projDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-  return { cmd: [process.execPath, entry], projDir, ws: path.join(projDir, '.workspace'), entry };
+  const ws = path.join(projDir, '.workspace', 'bun');
+  const entry = path.join(ws, 'dist', 'cli', 'esm', 'index.js');
+  return { cmd: [process.execPath, entry], projDir, ws, entry };
 }
 
 function buildCallBinCallee({ calleeDir, name, runtime, env, helpers, marker, hbDir, logFile, readyFile, variant }) {

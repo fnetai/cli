@@ -298,7 +298,7 @@ order:
     - use:
         return: e::await m::plus(2, 3)
 `, 'B_0_workflow.js', 'B_0_1_receive.js', (dir) => {
-    const step = fs.readFileSync(path.join(ROOT, dir, '.workspace', 'src', 'default', 'blocks', 'B_0_0_modules.js'), 'utf8');
+    const step = fs.readFileSync(path.join(ROOT, dir, '.workspace', 'bun', 'src', 'default', 'blocks', 'B_0_0_modules.js'), 'utf8');
     const stop = step.indexOf('_this.context?.definesOnly === true');
     expect(stop).toBeGreaterThan(-1);
     expect(stop).toBeLessThan(step.indexOf('await sleep('));
@@ -312,9 +312,9 @@ for (const [name, flows, flowFile = 'B_0_workflow.js', receiveFile = 'B_0_0_rece
     const { code, said } = build(dir, flows);
     expect({ code, said: code === 0 ? '' : said }).toEqual({ code: 0, said: '' });
     // The flow keeps its place: the table of the steps that receive is in its code.
-    const flow = fs.readFileSync(path.join(ROOT, dir, '.workspace', 'src', 'default', flowFile), 'utf8');
+    const flow = fs.readFileSync(path.join(ROOT, dir, '.workspace', 'bun', 'src', 'default', flowFile), 'utf8');
     expect(flow).toContain('const RECEIVES = new Map(');
-    expect(fs.existsSync(path.join(ROOT, dir, '.workspace', 'src', 'default', 'blocks', receiveFile))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, dir, '.workspace', 'bun', 'src', 'default', 'blocks', receiveFile))).toBe(true);
     more?.(dir);
   }, 60000);
 }

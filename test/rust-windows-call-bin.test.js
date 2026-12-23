@@ -39,7 +39,7 @@ function buildRustProject(cliEntry, name, projectFiles, kind = 'fnet') {
   if (gen.status !== 0) {
     throw new Error(`${kind} build --mode file failed (${gen.status}):\n${gen.stdout}\n${gen.stderr}`);
   }
-  const wsDir = path.join(dir, '.workspace');
+  const wsDir = path.join(dir, '.workspace', 'rust');
   const cargo = spawnSync('cargo', ['build', '--message-format=json'], {
     cwd: wsDir,
     encoding: 'utf8',
@@ -256,7 +256,7 @@ setTimeout(() => {}, 30000);
       timeout: 60_000,
     });
     expect(gen.status, gen.stderr).toBe(0);
-    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8').replace(/\r\n/g, '\n');
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8').replace(/\r\n/g, '\n');
     expect(cliRs).toContain('#[cfg(windows)]\nfn take_mcp_stdio_writer() -> io::Result<tokio::fs::File>');
     expect(cliRs).toContain('let CallStdout::WinHandle(h) = take_call_stdout()?;');
     expect(cliRs).toContain('std::fs::File::from_raw_handle(h)');

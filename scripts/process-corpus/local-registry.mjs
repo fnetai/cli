@@ -162,12 +162,20 @@ export async function startLocalRegistry({
   shellFlowVersion = '0.8.0',
 }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-local-reg-'));
-  const etWs = fs.existsSync(path.join(endTreeDir, '.workspace', 'package.json'))
-    ? path.join(endTreeDir, '.workspace')
-    : endTreeDir;
-  const sfWs = fs.existsSync(path.join(shellFlowDir, '.workspace', 'package.json'))
-    ? path.join(shellFlowDir, '.workspace')
-    : shellFlowDir;
+  const resolvePkgDir = (rootDir) => {
+    for (const rel of [
+      path.join('.workspace', 'package.json'),
+      path.join('.workspace', 'bun', 'package.json'),
+      path.join('.workspace', 'rust', 'package.json'),
+    ]) {
+      if (fs.existsSync(path.join(rootDir, rel))) {
+        return path.dirname(path.join(rootDir, rel));
+      }
+    }
+    return rootDir;
+  };
+  const etWs = resolvePkgDir(endTreeDir);
+  const sfWs = resolvePkgDir(shellFlowDir);
 
   const etPack = packWorkspace(etWs, path.join(tmpDir, `end-tree-${endTreeVersion}.tgz`), {
     name: '@fnet/end-tree',

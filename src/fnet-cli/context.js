@@ -42,7 +42,7 @@ export async function createContext(argv, { build = false } = {}) {
     const runtime = project.runtime.type;
     const templateDir = resolveTemplatePath(`./template/fnet/${runtime}`);
     const nodeTemplateDir = resolveTemplatePath(`./template/fnode/${runtime}`);
-    const workspaceDir = workspaceOf(project.projectDir);
+    const workspaceDir = workspaceOf(project.projectDir, runtime);
     return {
       buildId: argv.buildId,
       mode: argv.mode,

@@ -53,7 +53,7 @@ input:
         timeout: 120_000,
       });
       expect(built.status).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const variants = [
         ['--name', 'Ada', '--stdout-format', 'json'],
@@ -108,7 +108,7 @@ features:
         timeout: 120_000,
       });
       expect(built.status).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const res = spawnSync(
         process.execPath,
@@ -156,7 +156,7 @@ input:
         timeout: 120_000,
       });
       expect(built.status).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const res = spawnSync(
         process.execPath,

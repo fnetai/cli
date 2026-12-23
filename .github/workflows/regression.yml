@@ -416,7 +416,7 @@ jobs:
               const b = spawnSync("bun", [fnodeCli, "build", "--mode", "file"], { cwd: dir, stdio: "inherit" });
               if (b.status !== 0) process.exit(b.status ?? 1);
               const c = spawnSync("cargo", ["check", "--target", "x86_64-pc-windows-gnu"], {
-                cwd: path.join(dir, ".workspace"),
+                cwd: path.join(dir, ".workspace", "rust"),
                 env: { ...process.env, RUSTFLAGS: "-Dwarnings" },
                 stdio: "inherit",
               });
@@ -531,10 +531,10 @@ jobs:
           mkdir -p /tmp/trim-smoke/flow/fnet /tmp/trim-smoke/node/src
           printf "name: trim-flow\nfeatures:\n  app: false\n  s::runtime.type: bun\ninput:\n  type: object\n  required: [name]\n  properties:\n    name:\n      type: string\n" > /tmp/trim-smoke/flow/fnet.yml
           printf "main:\n  steps:\n    - hi:\n        return: { ok: true, name: e::params.name }\n" > /tmp/trim-smoke/flow/fnet/flows.yaml
-          (cd /tmp/trim-smoke/flow && /opt/fnet-bin/fnet build --mode file --bpmn && test -f .workspace/build.js && test -f fnet/flows.bpmn)
+          (cd /tmp/trim-smoke/flow && /opt/fnet-bin/fnet build --mode file --bpmn && test -f .workspace/bun/build.js && test -f fnet/flows.bpmn)
           printf "name: trim-node\nfeatures:\n  app: false\n  s::runtime.type: bun\n" > /tmp/trim-smoke/node/fnode.yml
           printf "export default async ({ x = 1 } = {}) => ({ x });\n" > /tmp/trim-smoke/node/src/index.js
-          (cd /tmp/trim-smoke/node && /opt/fnet-bin/fnode build --mode file && test -f .workspace/build.js)
+          (cd /tmp/trim-smoke/node && /opt/fnet-bin/fnode build --mode file && test -f .workspace/bun/build.js)
           echo "✓ trimmed standalone fnet/fnode file + BPMN builds succeeded (bun, no node)"
           SCRIPT
       - name: Verify compiled standalone binaries without node or bun

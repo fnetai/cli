@@ -67,8 +67,8 @@ describe('Bun–Rust twin: !!timestamp under e:: is UTC ISO and TZ-independent (
       if (bRes.status !== 0) {
         throw new Error(`bun file build (${tz}) failed (${bRes.status}):\n${bRes.stdout}\n${bRes.stderr}`);
       }
-      bunBlocks.push(fs.readFileSync(path.join(bunDir, '.workspace', 'src', 'default', 'blocks', 'B_0_0_assign.js'), 'utf8'));
-      bunIrs.push(fs.readFileSync(path.join(bunDir, '.workspace', 'flow.ir.json'), 'utf8'));
+      bunBlocks.push(fs.readFileSync(path.join(bunDir, '.workspace', 'bun', 'src', 'default', 'blocks', 'B_0_0_assign.js'), 'utf8'));
+      bunIrs.push(fs.readFileSync(path.join(bunDir, '.workspace', 'bun', 'flow.ir.json'), 'utf8'));
       if (tz === 'UTC') bunUtcDir = bunDir;
       if (tz === 'Europe/Berlin') bunBerlinDir = bunDir;
 
@@ -81,8 +81,8 @@ describe('Bun–Rust twin: !!timestamp under e:: is UTC ISO and TZ-independent (
       if (rRes.status !== 0) {
         throw new Error(`rust file build (${tz}) failed (${rRes.status}):\n${rRes.stdout}\n${rRes.stderr}`);
       }
-      rustWorkflows.push(fs.readFileSync(path.join(rustDir, '.workspace', 'src', 'flows', 'b_0_workflow.rs'), 'utf8'));
-      rustIrs.push(fs.readFileSync(path.join(rustDir, '.workspace', 'flow.ir.json'), 'utf8'));
+      rustWorkflows.push(fs.readFileSync(path.join(rustDir, '.workspace', 'rust', 'src', 'flows', 'b_0_workflow.rs'), 'utf8'));
+      rustIrs.push(fs.readFileSync(path.join(rustDir, '.workspace', 'rust', 'flow.ir.json'), 'utf8'));
       if (tz === 'UTC') rustUtcDir = rustDir;
       if (tz === 'Europe/Berlin') rustBerlinDir = rustDir;
     }
@@ -107,7 +107,7 @@ describe('Bun–Rust twin: !!timestamp under e:: is UTC ISO and TZ-independent (
         env: { ...process.env, TZ: tz },
       });
       if (b.status !== 0) throw new Error(`bun full build (${tz}) failed:\n${b.stdout}\n${b.stderr}`);
-      const entry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const entry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
       const r = spawnSync(process.execPath, [entry, '--stdout-format', 'json'], {
         encoding: 'utf8',
         env: { ...process.env, TZ: tz },
@@ -118,7 +118,7 @@ describe('Bun–Rust twin: !!timestamp under e:: is UTC ISO and TZ-independent (
 
     const runRust = (dir, tz) => {
       const cargo = spawnSync('cargo', ['build', '--bin', 'ts-rust'], {
-        cwd: path.join(dir, '.workspace'),
+        cwd: path.join(dir, '.workspace', 'rust'),
         encoding: 'utf8',
         env: { ...process.env, TZ: tz, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
       });

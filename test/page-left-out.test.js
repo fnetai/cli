@@ -17,7 +17,7 @@ function build(name, step, features = '') {
   fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: ${name}\nfeatures:\n  runtime:\n    type: bun\n${features}`);
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), `main:\n  steps:\n    - s:\n${step}`);
   const { status, stdout, stderr } = spawnSync(process.execPath, [FNET_CLI, 'build'], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
-  const has = (file) => fs.existsSync(path.join(dir, '.workspace', 'dist', file));
+  const has = (file) => fs.existsSync(path.join(dir, '.workspace', 'bun', 'dist', file));
   return { status, said: `${stdout}\n${stderr}`, program: has('cli/esm/index.js'), page: has('app') };
 }
 

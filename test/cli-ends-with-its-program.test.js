@@ -74,7 +74,7 @@ commands:
   const built = spawnSync(process.execPath, buildArgs, { cwd: dir, env: buildEnv, encoding: 'utf8', timeout: 120_000 });
   expect({ status: built.status, err: built.stderr }).toMatchObject({ status: 0 });
   if (localRegistry) {
-    assertBuiltFlowLocalPackages(path.join(dir, '.workspace'), {
+    assertBuiltFlowLocalPackages(path.join(dir, '.workspace', 'bun'), {
       expectedEndTree: localRegistry.endTreeVersion,
       expectedShellFlow: localRegistry.shellFlowVersion,
       usesShell: true,
@@ -157,6 +157,6 @@ describe.skipIf(IS_WIN)('a command that runs a program in its place', () => {
     fs.mkdirSync(fresh);
     fs.writeFileSync(path.join(fresh, 'fnode.yml'), 'name: fresh\nfeatures:\n  runtime:\n    type: bun\n');
     const { status, stderr } = spawnSync(process.execPath, [cli('fnode'), 'cli'], { cwd: fresh, encoding: 'utf8', timeout: 60_000 });
-    expect({ status, err: stderr.trim() }).toEqual({ status: 1, err: `${path.join(fresh, '.workspace')} does not exist. Build the project first.` });
+    expect({ status, err: stderr.trim() }).toEqual({ status: 1, err: `${path.join(fresh, '.workspace', 'bun')} does not exist. Build the project first.` });
   }, 60_000);
 });

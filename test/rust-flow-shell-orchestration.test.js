@@ -57,7 +57,7 @@ function buildRustFlow(name, flowsYaml, { extraArgs = [] } = {}) {
     throw new Error(`rust fnet build --mode file failed (${name}):\n${gen.stdout}\n${gen.stderr}`);
   }
   const cargo = spawnSync('cargo', ['build'], {
-    cwd: path.join(dir, '.workspace'),
+    cwd: path.join(dir, '.workspace', 'rust'),
     encoding: 'utf8',
     env,
     timeout: 240_000,
@@ -88,7 +88,7 @@ function buildBunFlow(name, flowsYaml, { extraArgs = [] } = {}) {
   if (build.status !== 0) {
     throw new Error(`bun fnet build failed (${name}):\n${build.stdout}\n${build.stderr}`);
   }
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function runFlow(rt, built, argv = []) {
