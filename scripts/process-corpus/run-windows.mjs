@@ -449,7 +449,7 @@ async function main() {
         fs.writeFileSync(sleeper, `setTimeout(() => {}, 20000);\n`, 'utf8');
         const proj = buildFlow(`g6-scope-${runtime}`, runtime, {
           'fnet.yml': fnetBase(`g6-scope-${runtime}`),
-          'fnet/flows.yaml': `main:\n  steps:\n    - outside:\n        shell:\n          commands:\n            - ${q(`cmd /c start "" /B "${workerExe}" "${outReady}" "${outLog}" stubborn 0 >nul 2>&1`)}\n    - inner:\n        try:\n          shell:\n            commands:\n              - ${q(`cmd /c start "" /B "${workerExe}" "${inReady}" "${inLog}" stubborn 0 >nul 2>&1`)}\n              - ${q(`"${process.execPath}" "${sleeper}"`)}\n            timeout: 1\n        except:\n          shell:\n            commands:\n              - ${q(`"${process.execPath}" "${checker}"`)}\n`,
+          'fnet/flows.yaml': `main:\n  steps:\n    - outside:\n        shell:\n          commands:\n            - ${q(`cmd /c start "" /B "${workerExe}" "${outReady}" "${outLog}" stubborn 0 >nul 2>&1`)}\n    - inner:\n        shell:\n          commands:\n            - ${q(`cmd /c start "" /B "${workerExe}" "${inReady}" "${inLog}" stubborn 0 >nul 2>&1`)}\n            - ${q(`"${process.execPath}" "${sleeper}"`)}\n          timeout: 1\n          onError: continue\n    - chk:\n        shell:\n          commands:\n            - ${q(`"${process.execPath}" "${checker}"`)}\n`,
         }, localRegistry);
         const res = spawnSync(runtime === 'rust' ? proj.exe : process.execPath, runtime === 'rust' ? [] : [proj.runner], {
           cwd: proj.dir,
