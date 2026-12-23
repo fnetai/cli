@@ -58,11 +58,7 @@ export const RUNTIME_GLOBALS = new Set([
 ]);
 
 // Narrow, explicit allowlist keyed by "<posixRelPath>:<identifier>".
-export const DEFAULT_ALLOWLIST = new Set([
-  // Pre-existing generated peggy grammar catch block; error swallowed and result.next is unread in src/builder.
-  // Tracked for Part IV (do not fix here).
-  'src/builder/expression/grammar.js:parse',
-]);
+export const DEFAULT_ALLOWLIST = new Set([]);
 
 function walkJsFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

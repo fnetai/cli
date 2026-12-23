@@ -2,14 +2,12 @@
  * Flownet CLI Expression Parser
  *
  * Flow-specific expression parser for build-time use only.
- * Supports grammar-based parsing with Peggy, transforms, and multiline.
  *
  * This is NOT for runtime use - use @fnet/expression for runtime parsing.
  *
  * @module flownet-cli/expression
  */
 
-import { parse as grammarParse } from './grammar.js';
 import literalRanges, { inRanges } from './literals.js';
 
 /**
@@ -206,12 +204,11 @@ function applyTransforms(parsed, transform) {
  *
  * @param {Object} options - Parser options
  * @param {string} options.expression - The expression to be parsed
- * @param {boolean} [options.useGrammar=true] - Use grammar-based parser (default: true)
  * @param {boolean} [options.multiline=true] - Normalize multiline expressions (default: true)
  * @param {Object} [options.transform] - Transform functions for processors
  * @returns {Object|null} - Parsed expression or null
  */
-export function parseFlowExpression({ expression, useGrammar = true, multiline = true, transform }) {
+export function parseFlowExpression({ expression, multiline = true, transform }) {
   // Convert non-string expressions to string
   if (typeof expression !== 'string') {
     expression = String(expression);
@@ -223,20 +220,7 @@ export function parseFlowExpression({ expression, useGrammar = true, multiline =
     expression = expression.replace(/\n+$/, '');
   }
 
-  let result;
-
-  // Try grammar-based parser first
-  if (useGrammar) {
-    try {
-      result = grammarParse(expression);
-    } catch (e) {
-      // Fallback to legacy parser
-      result = legacyParse({ expression });
-    }
-  } else {
-    // Use legacy parser
-    result = legacyParse({ expression });
-  }
+  const result = legacyParse({ expression });
 
   if (!result) return null;
 

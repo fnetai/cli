@@ -60,7 +60,6 @@
   },
   "devDependencies": {
     "@fnet/end-tree": "0.2.0",
-    "peggy": "^5.1.0",
     "typescript": "5.9.3"
   }
 }

@@ -1,4 +1,5 @@
 {# Context-aware call/call_checked entry points and CoreArity dispatch traits; included by lib.rs.njk when rust.secretsEnabled #}
+{%- include "./wrap-err.rs.njk" %}
 
 #[allow(dead_code)]
 struct CoreArity1;
@@ -38,15 +39,16 @@ where
     }
 }
 
-async fn invoke_async_with_context<'a, M, I, O, E, Fut, F>(
+async fn invoke_async_with_context<'a, M, I, O, E, Fut, F, W>(
     f: F,
     input: serde_json::Value,
     ctx: &'a Context,
+    wrap: W,
 ) -> Result<serde_json::Value, CallError>
 where
     I: serde::de::DeserializeOwned,
     O: serde::Serialize,
-    E: Into<Box<dyn std::error::Error + 'static>>,
+    W: FnOnce(E) -> Box<dyn std::error::Error + 'static>,
     Fut: std::future::Future<Output = Result<O, E>>,
     F: InvokeCoreAsync<'a, M, I, O, E, Fut>,
 {
@@ -54,7 +56,7 @@ where
     let output: O = f
         .invoke_core(typed_input, ctx)
         .await
-        .map_err(|e| CallError::Core(redact_core_error(e.into())))?;
+        .map_err(|e| CallError::Core(redact_core_error(wrap(e))))?;
     serde_json::to_value(output).map_err(|e| CallError::Core(redact_core_error(Box::new(e))))
 }
 
@@ -63,7 +65,7 @@ pub async fn call_checked_with_context(
     input: serde_json::Value,
     ctx: &Context,
 ) -> Result<serde_json::Value, CallError> {
-    invoke_async_with_context(core::default, input, ctx).await
+    invoke_async_with_context(core::default, input, ctx, |e| wrap_call_err!(e)).await
 }
 
 /// Checked JSON entry point separating input deserialization errors from Core errors.
@@ -178,21 +180,22 @@ where
     }
 }
 
-fn invoke_with_context<M, I, O, E, F>(
+fn invoke_with_context<M, I, O, E, F, W>(
     f: F,
     input: serde_json::Value,
     ctx: &Context,
+    wrap: W,
 ) -> Result<serde_json::Value, CallError>
 where
     I: serde::de::DeserializeOwned,
     O: serde::Serialize,
-    E: Into<Box<dyn std::error::Error + 'static>>,
+    W: FnOnce(E) -> Box<dyn std::error::Error + 'static>,
     F: InvokeCoreSync<M, I, O, E>,
 {
     let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
     let output: O = f
         .invoke_core(typed_input, ctx)
-        .map_err(|e| CallError::Core(redact_core_error(e.into())))?;
+        .map_err(|e| CallError::Core(redact_core_error(wrap(e))))?;
     serde_json::to_value(output).map_err(|e| CallError::Core(redact_core_error(Box::new(e))))
 }
 
@@ -201,7 +204,7 @@ pub fn call_checked_with_context(
     input: serde_json::Value,
     ctx: &Context,
 ) -> Result<serde_json::Value, CallError> {
-    invoke_with_context(core::default, input, ctx)
+    invoke_with_context(core::default, input, ctx, |e| wrap_call_err!(e))
 }
 
 /// Checked JSON entry point separating input deserialization errors from Core errors.

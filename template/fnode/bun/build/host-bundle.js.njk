@@ -56,7 +56,12 @@ function whyNotHost() {
   // it would look for its files where the build was, and the path would be published.
   // Check both the project root and the workspace (plain and realpath).
   const projectRoot = resolve(__dirname, {{ buildView.rootFromWorkspace | jsSingleString | safe }});
-  const here = [...new Set([projectRoot, fs.realpathSync(projectRoot), __dirname, fs.realpathSync(__dirname)])].find(folder => text.includes(folder));
+  const candidates = [...new Set([projectRoot, fs.realpathSync(projectRoot), __dirname, fs.realpathSync(__dirname)])];
+  const here = candidates.find(folder => {
+    const jsonEscaped = JSON.stringify(folder).slice(1, -1);
+    const posix = folder.replace(/\\/g, '/');
+    return text.includes(folder) || text.includes(jsonEscaped) || text.includes(posix);
+  });
   if (here) return `${HOST_FILE} would hold the path of this build (${here}), as code that reads __dirname or __filename does when it is taken inside: it would look for its files on this machine, so it is not built. A package that reads its own files by a path cannot be in the one file.`;
 
   console.log(`Built host: ${HOST_FILE}, ${size} bytes, importing ${[...new Set(imports.map(one => one.path))].join(', ') || 'nothing'}.{% if buildView.isFlow %} Flows to run: ${HOST_FLOWS.join(', ') || 'none'}.{% endif %}`);

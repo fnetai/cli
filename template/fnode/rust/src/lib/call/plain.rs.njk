@@ -1,25 +1,27 @@
 {# Plain call/call_checked entry points (no secrets Context); included by lib.rs.njk when not rust.secretsEnabled #}
+{%- include "./wrap-err.rs.njk" %}
 
 {% if rust.isAsync %}
-async fn invoke_async<I, O, E, Fut, F>(
+async fn invoke_async<I, O, E, Fut, F, W>(
     f: F,
     input: serde_json::Value,
+    wrap: W,
 ) -> Result<serde_json::Value, CallError>
 where
     I: serde::de::DeserializeOwned,
     O: serde::Serialize,
-    E: Into<Box<dyn std::error::Error>>,
+    W: FnOnce(E) -> Box<dyn std::error::Error + 'static>,
     Fut: std::future::Future<Output = Result<O, E>>,
     F: FnOnce(I) -> Fut,
 {
     let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
-    let output: O = f(typed_input).await.map_err(|e| CallError::Core(e.into()))?;
+    let output: O = f(typed_input).await.map_err(|e| CallError::Core(wrap(e)))?;
     serde_json::to_value(output).map_err(|e| CallError::Core(Box::new(e)))
 }
 
 /// Checked JSON entry point separating input deserialization errors from Core errors.
 pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
-    invoke_async(core::default, input).await
+    invoke_async(core::default, input, |e| wrap_call_err!(e)).await
 }
 {%- if rust.isFlow %}
 
@@ -79,24 +81,25 @@ pub async fn call(
     })
 }
 {% else %}
-fn invoke<I, O, E, F>(
+fn invoke<I, O, E, F, W>(
     f: F,
     input: serde_json::Value,
+    wrap: W,
 ) -> Result<serde_json::Value, CallError>
 where
     I: serde::de::DeserializeOwned,
     O: serde::Serialize,
-    E: Into<Box<dyn std::error::Error>>,
+    W: FnOnce(E) -> Box<dyn std::error::Error + 'static>,
     F: FnOnce(I) -> Result<O, E>,
 {
     let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
-    let output: O = f(typed_input).map_err(|e| CallError::Core(e.into()))?;
+    let output: O = f(typed_input).map_err(|e| CallError::Core(wrap(e)))?;
     serde_json::to_value(output).map_err(|e| CallError::Core(Box::new(e)))
 }
 
 /// Checked JSON entry point separating input deserialization errors from Core errors.
 pub fn call_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
-    invoke(core::default, input)
+    invoke(core::default, input, |e| wrap_call_err!(e))
 }
 
 /// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.

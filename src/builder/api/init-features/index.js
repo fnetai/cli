@@ -45,6 +45,9 @@ export default async function initFeatures(apiContext) {
   // project format
   features.project = features.project || {};
   features.project.format = features.project.format || features.project_format || "esm";
+  if (!['esm', 'cjs'].includes(features.project.format)) {
+    throw new Error(`Invalid features.project.format '${features.project.format}'. Supported formats: esm, cjs.`);
+  }
   features.project_format = features.project.format;
   // An ES module project under bun is built as an ES module only. features.cjs: true asks for a
   // CommonJS library too, from the same source (dist/default/cjs/index.cjs, the require entry of
@@ -249,6 +252,7 @@ export default async function initFeatures(apiContext) {
   features.preact_enabled = features.preact === true || (features.preact && features.preact?.enabled !== false);
   features.dependency_auto_enabled = features.dependency_auto !== false && features.dependency_auto?.enabled !== false;
   features.npm_install_flags = features.npm_install_flags || '';
+  apiContext.explicitReactVersion = features.react_version ?? features.react?.version ?? null;
   features.react_version = features.react_version || features.react?.version || 18;
 
   // BPMN features. The key is a map; bpmn: true and bpmn: false are its short forms
