@@ -169,4 +169,64 @@ describe('createPartialEnv & renderPartialFile (#356 Step 1)', () => {
     await renderTemplateFiles({ dir, files: ['index.js.njk'], outDir: outDirFiles, context: {} });
     expect(fs.readFileSync(path.join(outDirFiles, 'index.js'), 'utf8')).toBe('a\ninside\nb\n');
   });
+
+  test('strictUndefined rejects undefined on bare prints, dump, safe, and js* filters while allowing null; opt-out stays lenient', async () => {
+    const dir = makeTempDir('fnet-strict-undef-');
+    const jsFilters = [
+      'jsComment',
+      'jsSingleString',
+      'jsScriptSingleString',
+      'jsDoubleString',
+      'jsTemplatePart',
+      'jsTemplateString',
+    ];
+    const strictCases = [
+      ['bare', '{{ missing }}'],
+      ['dump', '{{ missing | dump }}'],
+      ['dump-safe', '{{ missing | dump | safe }}'],
+      ['safe', '{{ missing | safe }}'],
+      ...jsFilters.map((f) => [f, `{{ missing | ${f} }}`]),
+    ];
+
+    const strictEnv = createPartialEnv(dir);
+    for (const [label, tpl] of strictCases) {
+      const file = path.join(dir, `strict-${label}.njk`);
+      fs.writeFileSync(file, tpl, 'utf8');
+      await expect(renderPartialFile(file, strictEnv, {}, label)).rejects.toThrow();
+    }
+
+    // null remains allowed across dump, safe, and all js* filters
+    const nullCases = [
+      ['dump-safe', '{{ val | dump | safe }}', 'null'],
+      ['safe', '{{ val | safe }}', ''],
+      ['jsComment', '{{ val | jsComment }}', ''],
+      ['jsSingleString', '{{ val | jsSingleString }}', "''"],
+      ['jsScriptSingleString', '{{ val | jsScriptSingleString }}', "''"],
+      ['jsDoubleString', '{{ val | jsDoubleString }}', '""'],
+      ['jsTemplatePart', '{{ val | jsTemplatePart }}', ''],
+      ['jsTemplateString', '{{ val | jsTemplateString }}', '``'],
+    ];
+    for (const [label, tpl, expected] of nullCases) {
+      const file = path.join(dir, `null-${label}.njk`);
+      fs.writeFileSync(file, tpl, 'utf8');
+      expect(await renderPartialFile(file, strictEnv, { val: null }, label)).toBe(expected);
+    }
+
+    // renderTemplatesDir and renderTemplateFiles default to strictUndefined: true and honor opt-out
+    const singleDir = makeTempDir('fnet-strict-dir-');
+    fs.writeFileSync(path.join(singleDir, 'u.js.njk'), 'const x = {{ missing | dump | safe }};\n', 'utf8');
+    await expect(renderTemplatesDir({ dir: singleDir, outDir: makeTempDir('fnet-strict-dir-out1-'), context: {} })).rejects.toThrow(/dump filter received undefined/);
+    await expect(renderTemplateFiles({ dir: singleDir, files: ['u.js.njk'], outDir: makeTempDir('fnet-strict-dir-out2-'), context: {} })).rejects.toThrow(/dump filter received undefined/);
+
+    const lenientDirOut = makeTempDir('fnet-lenient-dir-out-');
+    await renderTemplatesDir({ dir: singleDir, outDir: lenientDirOut, context: {}, strictUndefined: false });
+    expect(fs.readFileSync(path.join(lenientDirOut, 'u.js'), 'utf8')).toBe('const x = ;\n');
+
+    const lenientEnv = createPartialEnv(dir, { strictUndefined: false });
+    for (const [label, tpl] of strictCases) {
+      const file = path.join(dir, `lenient-${label}.njk`);
+      fs.writeFileSync(file, tpl, 'utf8');
+      expect(typeof (await renderPartialFile(file, lenientEnv, {}, label))).toBe('string');
+    }
+  });
 });

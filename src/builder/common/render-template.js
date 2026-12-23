@@ -110,13 +110,26 @@ class PartialLoader extends nunjucks.FileSystemLoader {
  * Creates a Nunjucks environment backed by `PartialLoader`.
  * @param {string | string[]} dirs - Template root directory or ordered overlay directories.
  * @param {Object} [opts] - Optional Nunjucks Environment options plus `stripPartialNewline`
- *   (default: true) and `fallbackToRoot` (default: false).
+ *   (default: true), `fallbackToRoot` (default: false), and `strictUndefined` (default: true).
  */
 export function createPartialEnv(dirs, opts = {}) {
-  const { stripPartialNewline = true, fallbackToRoot = false, ...envOpts } = opts;
-  return registerJsEscapeFilters(
-    new nunjucks.Environment(new PartialLoader(dirs, { watch: false, stripPartialNewline, fallbackToRoot }), envOpts)
+  const { stripPartialNewline = true, fallbackToRoot = false, strictUndefined = true, ...envOpts } = opts;
+  const env = new nunjucks.Environment(
+    new PartialLoader(dirs, { watch: false, stripPartialNewline, fallbackToRoot }),
+    { ...envOpts, throwOnUndefined: envOpts.throwOnUndefined ?? strictUndefined }
   );
+  if (strictUndefined) {
+    env.addFilter('dump', (obj, spaces) => {
+      if (obj === undefined) throw new Error('dump filter received undefined value');
+      return JSON.stringify(obj, null, spaces);
+    });
+    env.addFilter('safe', (val) => {
+      if (val === undefined) throw new Error('safe filter received undefined value');
+      if (val instanceof nunjucks.runtime.SafeString) return val;
+      return nunjucks.runtime.markSafe(val === null ? '' : val.toString());
+    });
+  }
+  return registerJsEscapeFilters(env, { strictUndefined });
 }
 
 /**
@@ -208,6 +221,7 @@ export async function renderTemplateFiles({
   context = {},
   overwriteExisting = true,
   stripPartialNewline = true,
+  strictUndefined = true,
 } = {}) {
   const dirs = assertDirsExist(dir);
   if (!Array.isArray(files)) {
@@ -218,7 +232,7 @@ export async function renderTemplateFiles({
     fs.mkdirSync(outDir, { recursive: true });
   }
 
-  const env = createPartialEnv(dirs, { stripPartialNewline });
+  const env = createPartialEnv(dirs, { stripPartialNewline, strictUndefined });
   const loader = env.loaders[0];
   const renderedFiles = [];
 
@@ -269,6 +283,7 @@ export async function renderTemplatesDir({
   ignore = [],
   stripPartialNewline = true,
   fallbackToRoot = false,
+  strictUndefined = true,
 } = {}) {
   if (typeof dir !== 'string' || !dir) {
     throw new Error(`renderTemplatesDir requires a single directory path string (got ${Array.isArray(dir) ? 'array' : typeof dir}).`);
@@ -290,7 +305,7 @@ export async function renderTemplatesDir({
     fs.mkdirSync(outDir, { recursive: true });
   }
 
-  const env = createPartialEnv(rootDir, { stripPartialNewline, fallbackToRoot });
+  const env = createPartialEnv(rootDir, { stripPartialNewline, fallbackToRoot, strictUndefined });
 
   const templateFiles = [];
   const staticFiles = [];

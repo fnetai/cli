@@ -840,7 +840,10 @@ let flowsNjEnv;
 function getFlowsNjEnv() {
   if (!flowsNjEnv) {
     flowsNjEnv = createPartialEnv(FLOWS_TEMPLATE_DIR, { autoescape: false, throwOnUndefined: true });
-    flowsNjEnv.addFilter('rustComment', escapeRustComment);
+    flowsNjEnv.addFilter('rustComment', (v) => {
+      if (v === undefined) throw new Error('rustComment filter received undefined value');
+      return escapeRustComment(v);
+    });
   }
   return flowsNjEnv;
 }

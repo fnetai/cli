@@ -290,7 +290,7 @@ function buildDockerConfigYaml(extra = {}) {
     `    - echo start`,
     `  end:`,
     `    - echo end`,
-    ...(extra.gcloud ? [`gcloud:`, `  compute_zone: us-central1-a`] : []),
+    ...(extra.gcloud ? [`gcloud:`, `  project_id: demo-project`, `  compute_zone: us-central1-a`] : []),
     '',
   ].join('\n');
 }
@@ -316,6 +316,7 @@ function buildFixtures({ skipReal = false } = {}) {
       mustExistDir: opts.mustExistDir || [],
       mustContain: opts.mustContain || {},
       mustNotContain: opts.mustNotContain || {},
+      mustContainStderr: opts.mustContainStderr || [],
       emptyDirs: opts.emptyDirs || [],
       extraEnv: opts.extraEnv || {},
     });
@@ -342,6 +343,7 @@ function buildFixtures({ skipReal = false } = {}) {
       mustExistDir: opts.mustExistDir || [],
       mustContain: opts.mustContain || {},
       mustNotContain: opts.mustNotContain || {},
+      mustContainStderr: opts.mustContainStderr || [],
       emptyDirs: opts.emptyDirs || [],
       extraEnv: opts.extraEnv || {},
     });
@@ -1097,10 +1099,55 @@ prompt_b:
         includeOut: true,
         normalizeUuid: true,
         expectedRuntime: null,
-        mustExist: [`${params.name}/Dockerfile`, `${params.name}/build.sh`],
+        ...(variant === 'gcloud' && !withCfg
+          ? {
+              expectedExit: 1,
+              mustExist: [],
+              mustContainStderr: ['dk-gcloud-min', 'gcloud.project_id', 'deploy config'],
+            }
+          : {
+              mustExist: [`${params.name}/Dockerfile`, `${params.name}/build.sh`],
+              ...(variant === 'gcloud' && withCfg
+                ? {
+                    mustContain: { [`${params.name}/build.sh`]: 'gcr.io/demo-project/dk-gcloud-cfg' },
+                    mustNotContain: { [`${params.name}/build.sh`]: 'BUILD_ARGS }}' },
+                  }
+                : {}),
+            }),
       });
     }
   }
+
+  // Keep all 10 false branches of deploy/to-docker/gcloud/{Dockerfile,build.sh}.njk covered
+  // now that deploy-docker-gcloud-min refuses missing gcloud.project_id before rendering.
+  addSynth('deploy-docker-gcloud-min-pid', 'fnode', {
+    'fnode.yml': [
+      `name: dk-gcloud-min-pid`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  app: false`,
+      `  cli: false`,
+      `targets:`,
+      `  dk:`,
+      `    enabled: true`,
+      `    type: docker`,
+      `    dryRun: true`,
+      `    config: dk-gcloud-min-pid`,
+      `    params: {"name":"dk-gcloud-min-pid","template":"gcloud"}`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+    '.fnet/dk-gcloud-min-pid.fnet': `gcloud:\n  project_id: demo-project\n`,
+  }, {
+    command: 'deploy',
+    args: [],
+    outSubdir: '.workspace/.out',
+    includeOut: true,
+    normalizeUuid: true,
+    expectedRuntime: null,
+    mustExist: ['dk-gcloud-min-pid/Dockerfile', 'dk-gcloud-min-pid/build.sh'],
+  });
 
   // Rust Flow `call: use:m::` and `use:e::` / `use:v::` (covers call/function.rs.njk — 380/380 templates)
   addSynth('rf-call-function', 'fnet', {
@@ -1830,6 +1877,11 @@ function assertExpectations(fixture, result, files, outDir) {
   }
   for (const rel of fixture.mustExist || []) {
     if (!files[rel]) errs.push(`required output missing: ${rel}`);
+  }
+  for (const needle of fixture.mustContainStderr || []) {
+    if (!String(result.stderr || '').includes(needle)) {
+      errs.push(`stderr missing required text: ${JSON.stringify(needle)}`);
+    }
   }
   for (const rel of fixture.mustExistDir || []) {
     const full = path.join(outDir, rel);

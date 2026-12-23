@@ -382,6 +382,7 @@ describe('cli-views (#386)', () => {
           const bunAtom = {
             id: 'demo',
             type: kind === 'fnet' ? 'workflow' : 'node',
+            relativePath: '../default/index.js',
             doc: {
               name: 'demo',
               version: '1.0.0',
@@ -458,6 +459,7 @@ describe('cli-views (#386)', () => {
             const bunAtom = {
               id: 'demo',
               type: kind === 'fnet' ? 'workflow' : 'node',
+              relativePath: '../default/index.js',
               doc: {
                 name: 'demo',
                 version: '1.0.0',

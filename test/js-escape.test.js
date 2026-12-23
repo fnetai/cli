@@ -751,4 +751,84 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test('docker deployer keeps additional_template_dir lenient and refuses missing/blank gcloud.project_id without leaking values', async () => {
+    const { default: dockerDeployer } = await import('../src/builder/deploy/docker/deployer.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-step5-docker-'));
+    try {
+      const srcDir = path.join(root, 'src');
+      const destDir = path.join(root, 'dest');
+      const extraDir = path.join(root, 'extra');
+      fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(srcDir, 'package.json'), '{"name":"dock-step5"}\n');
+      fs.mkdirSync(destDir, { recursive: true });
+      fs.mkdirSync(extraDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(extraDir, 'extra.txt.njk'),
+        'a={{ missing }}|b={{ missing | dump | safe }}|c={{ missing | safe }}|d={{ missing | jsSingleString }}\n',
+        'utf8'
+      );
+
+      // 1. additional_template_dir stays lenient on undefined
+      const extraRes = await dockerDeployer({
+        atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
+        params: { name: 'dock-extra', template: 'docker', additional_template_dir: extraDir },
+        config: { scripts: {} },
+        src: srcDir,
+        dest: destDir,
+        dryRun: true,
+      });
+      expect(fs.readFileSync(path.join(extraRes.outDir, 'extra.txt'), 'utf8')).toBe("a=|b=|c=|d=''\n");
+
+      // 2. gcloud without project_id / blank / non-string refuses before rendering and leaks no config value
+      const sentinel = 'SECRET_PROJECT_SENTINEL_123';
+      for (const badCfg of [
+        { scripts: {} },
+        { scripts: {}, gcloud: { project_id: '   ' } },
+        { scripts: {}, gcloud: { project_id: 12345 } },
+        { scripts: {}, gcloud: { project_id: { nested: sentinel } } },
+      ]) {
+        const badDest = path.join(root, `bad-${Math.random().toString(36).slice(2, 7)}`);
+        fs.mkdirSync(badDest, { recursive: true });
+        let caught = null;
+        try {
+          await dockerDeployer({
+            atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
+            params: { name: 'my-gcloud-target', template: 'gcloud' },
+            config: badCfg,
+            src: srcDir,
+            dest: badDest,
+            dryRun: true,
+          });
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).not.toBeNull();
+        expect(caught.message).toContain('my-gcloud-target');
+        expect(caught.message).toContain('gcloud.project_id');
+        expect(caught.message).toContain('deploy config');
+        expect(caught.message).not.toContain(sentinel);
+        expect(caught.message).not.toContain('12345');
+        expect(fs.existsSync(path.join(badDest, '.out', 'my-gcloud-target', 'Dockerfile'))).toBe(false);
+        expect(fs.existsSync(path.join(badDest, '.out', 'my-gcloud-target', 'build.sh'))).toBe(false);
+      }
+
+      // 3. gcloud with valid project_id renders cleanly without {{ BUILD_ARGS }}
+      const okRes = await dockerDeployer({
+        atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
+        params: { name: 'my-gcloud-ok', template: 'gcloud' },
+        config: { scripts: {}, gcloud: { project_id: 'demo-proj' } },
+        src: srcDir,
+        dest: destDir,
+        dryRun: true,
+      });
+      const buildSh = fs.readFileSync(path.join(okRes.outDir, 'build.sh'), 'utf8');
+      expect(buildSh).toContain('gcloud config set project "demo-proj"');
+      expect(buildSh).toContain('IMAGE_NAME="gcr.io/demo-proj/my-gcloud-ok"');
+      expect(buildSh).toContain('gcloud builds submit --tag ${IMAGE_NAME}:${IMAGE_TAG} --project demo-proj');
+      expect(buildSh).not.toContain('BUILD_ARGS }}');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

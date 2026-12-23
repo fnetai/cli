@@ -111,6 +111,15 @@ export default async ({
     assertValidEnvVarName('cli.serves.host_env', cliServesHostEnv);
   }
 
+  if (params.template === 'gcloud') {
+    const projectId = config?.gcloud?.project_id;
+    if (typeof projectId !== 'string' || projectId.trim() === '') {
+      throw new Error(
+        `Docker deploy target "${params.name}" (template "gcloud") requires "gcloud.project_id" in the deploy config.`
+      );
+    }
+  }
+
   const dockerView = buildDockerView(atom);
 
   // Render templates with updated config
@@ -147,6 +156,7 @@ export default async ({
       overwriteExisting: true,
       stripPartialNewline: false,
       fallbackToRoot: true,
+      strictUndefined: false,
     });
   }
 
