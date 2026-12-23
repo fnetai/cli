@@ -64,10 +64,13 @@ binaries (never plain library imports or browser/app bundles).
   - **`exit:` and `leave(code)`:** `exit:` goes through the same shutdown door as signals
     (`leave(code)` in `@fnet/end-tree`). The **first `exit:` wins** (concurrent callers park, no
     `ProcessManager disposed` race, no further step or `except:` runs, and the requested exit code
-    stays). A **signal arriving during `exit:` wins** — including during the `200 ms` output-flush
-    window before exiting — so the process leaves by that signal. **Limit:** when the host program
-    installs its own `SIGINT`/`SIGTERM` listener (`leaves: false`) and a signal arrives while
-    `exit:` is running, `leave()` rejects (`The run was ended by <signal>.`) instead of hanging.
+    stays). Once `exit:` has begun, the program leaves, and a **signal arriving during `exit:`
+    wins** — including during the `200 ms` output-flush window before exiting — listener or not,
+    so the process leaves by that signal. **Limits:** (1) when a host program installs its own
+    `SIGINT`/`SIGTERM` listener (`leaves: false`), the signal comes **first** so the program stays
+    while its commands end, and then a step reaches `exit:`, `leave()` rejects (`The run was ended
+    by <signal>.`) instead of hanging; (2) flow code that starts no program (`assign`, `print`,
+    `e::`) is not held during an exit, and if it ends the program itself, its exit code wins.
   - **`SIGINT` without a terminal:** `SIGINT` counts as heard by the terminal group only when our
     process is in the foreground group of its controlling terminal (`tpgid === pgid`, read once at
     the moment of the signal). Without a terminal (`kill -INT <pid>`, CI cancel, supervisor) or as a

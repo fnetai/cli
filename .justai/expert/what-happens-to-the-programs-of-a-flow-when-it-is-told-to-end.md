@@ -83,10 +83,13 @@ a flow inside a flow ends its own programs, so one Ctrl+C is one for all of them
 An `exit:` step uses the same shutdown door as signals (`leave(code)` in `@fnet/end-tree`): the
 **first `exit:` wins** (concurrent branches park, no `ProcessManager disposed` race, and the
 requested exit code stays across `fork:`, `parallel:`, `retry:`, `timeout:`, `pipeline:`, and
-`call: bin:`), while a **signal arriving during `exit:` wins** (including during the `200 ms`
-output-flush window before exiting). If a host program installs its own `SIGINT`/`SIGTERM`
-listener (`leaves: false`) and a signal arrives during `exit:`, `leave()` rejects
-(`The run was ended by <signal>.`) instead of hanging.
+`call: bin:`). Once `exit:` has begun, the program leaves, and a **signal arriving during `exit:`
+wins** (including during the `200 ms` output-flush window before exiting), listener or not. When a
+host program installs its own `SIGINT`/`SIGTERM` listener (`leaves: false`), the signal comes
+**first** so the program stays while its commands end, and then a step reaches `exit:`, `leave()`
+rejects (`The run was ended by <signal>.`) instead of hanging. Flow code that starts no program
+(`assign`, `print`, `e::`) is not held during an exit, and if it ends the program itself, its exit
+code wins.
 
 It is the same for `pipeline:`, `call: bin:` and `shell:`, and for flows built with Bun and with Rust. Under
 `shell:` the five seconds can be another time: `gracefulTimeout`, a number of milliseconds.
