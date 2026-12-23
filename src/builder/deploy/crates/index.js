@@ -375,7 +375,176 @@ function copyRustTree(srcDir, destDir, { skipRootNames = new Set() } = {}) {
  * right beside it preserves Rust's module resolution identically for both `mod.rs` and
  * non-`mod.rs` Cores.
  */
-export function stageRustCoreSources(coreFilePath, destCoreDir) {
+const PATH_ATTR_RE = /#\[path\s*=\s*("(?:[^"\\]|\\.)*")\]/g;
+const INCLUDE_MACRO_RE = /\binclude_(?:str|bytes)!\s*\(\s*("(?:[^"\\]|\\.)*")\s*\)/g;
+
+function isInsideDir(rootDir, targetPath) {
+  const rel = path.relative(path.resolve(rootDir), path.resolve(targetPath));
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function walkFilesInDir(dir, extFilter = null) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  const walk = (cur) => {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && (!extFilter || entry.name.endsWith(extFilter))) out.push(full);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+function stripRustComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '');
+}
+
+function stageUserSrcPathTargets({ coreFilePath, destCoreDir, crateRootDir, projectRootDir, copyAssets, targetName }) {
+  const userSrcDir = path.join(destCoreDir, 'user_src');
+  if (!fs.existsSync(userSrcDir)) return;
+
+  const coreDir = path.dirname(coreFilePath);
+  const resolvedCrateRoot = path.resolve(crateRootDir);
+  const resolvedProjRoot = projectRootDir ? path.resolve(projectRootDir) : null;
+  const copiedPairs = []; // { srcFile, destFile }
+
+  const modRsFiles = walkFilesInDir(userSrcDir, '.rs').filter((f) => path.basename(f) === 'mod.rs');
+  for (const stagedModRsPath of modRsFiles) {
+    const relFromCore = path.relative(destCoreDir, stagedModRsPath);
+    const origModRsDir = path.dirname(path.join(coreDir, relFromCore));
+    const originalContent = fs.readFileSync(stagedModRsPath, 'utf8');
+
+    const rewritten = originalContent.replace(PATH_ATTR_RE, (fullMatch, literalStr) => {
+      let rawTarget;
+      try {
+        rawTarget = JSON.parse(literalStr);
+      } catch {
+        throw new Error(`The target '${targetName}' could not parse #[path] literal ${literalStr} in ${relFromCore}.`);
+      }
+      if (path.isAbsolute(rawTarget) || path.win32.isAbsolute(rawTarget)) {
+        throw new Error(`The target '${targetName}' refuses absolute #[path] ${JSON.stringify(rawTarget)} in ${relFromCore}.`);
+      }
+      const absTarget = path.resolve(origModRsDir, rawTarget);
+      if (!fs.existsSync(absTarget)) {
+        throw new Error(`The target '${targetName}' could not find Rust user_src file referenced by #[path = ${literalStr}]: ${absTarget}`);
+      }
+      if (resolvedProjRoot) {
+        const realRoot = fs.realpathSync(resolvedProjRoot);
+        const realTarget = fs.realpathSync(absTarget);
+        if (!isInsideDir(realRoot, realTarget)) {
+          throw new Error(
+            `The target '${targetName}' refuses #[path = ${literalStr}] resolving outside the project root (${realTarget}).`
+          );
+        }
+      }
+
+      const relFromProj = resolvedProjRoot && isInsideDir(resolvedProjRoot, absTarget)
+        ? path.relative(resolvedProjRoot, absTarget)
+        : path.join('src', 'user_src_files', path.basename(absTarget));
+      let destFile = path.join(resolvedCrateRoot, relFromProj);
+      // Avoid overwriting generated crate files (`src/lib.rs`, `src/core/mod.rs`, `src/bin/cli.rs`)
+      if (
+        fs.existsSync(destFile) &&
+        !isInsideDir(path.join(resolvedCrateRoot, 'src', 'user_src_files'), destFile)
+      ) {
+        const existingBytes = fs.readFileSync(destFile);
+        const targetBytes = fs.readFileSync(absTarget);
+        if (!existingBytes.equals(targetBytes)) {
+          destFile = path.join(resolvedCrateRoot, 'src', 'user_src_files', relFromProj);
+        }
+      }
+
+      if (path.basename(absTarget) === 'mod.rs') {
+        const srcSubDir = path.dirname(absTarget);
+        const destSubDir = path.dirname(destFile);
+        copyRustTree(srcSubDir, destSubDir);
+        for (const rsFile of walkFilesInDir(srcSubDir, '.rs')) {
+          copiedPairs.push({
+            srcFile: rsFile,
+            destFile: path.join(destSubDir, path.relative(srcSubDir, rsFile)),
+          });
+        }
+      } else {
+        fs.mkdirSync(path.dirname(destFile), { recursive: true });
+        fs.copyFileSync(absTarget, destFile);
+        copiedPairs.push({ srcFile: absTarget, destFile });
+      }
+
+      const relToStaged = path.relative(path.dirname(stagedModRsPath), destFile).split(path.sep).join('/');
+      return `#[path = ${JSON.stringify(relToStaged)}]`;
+    });
+
+    if (rewritten !== originalContent) {
+      fs.writeFileSync(stagedModRsPath, rewritten, 'utf8');
+    }
+  }
+
+  // For binary deploy, copy referenced include_str!/include_bytes! assets safely from projectRootDir
+  if (copyAssets && resolvedProjRoot) {
+    const copiedAssets = new Set();
+    for (const { srcFile, destFile } of copiedPairs) {
+      const cleaned = stripRustComments(fs.readFileSync(srcFile, 'utf8'));
+      INCLUDE_MACRO_RE.lastIndex = 0;
+      let match;
+      while ((match = INCLUDE_MACRO_RE.exec(cleaned)) !== null) {
+        let assetRel;
+        try {
+          assetRel = JSON.parse(match[1]);
+        } catch {
+          continue;
+        }
+        if (path.isAbsolute(assetRel) || path.win32.isAbsolute(assetRel)) continue;
+        const absAsset = path.resolve(path.dirname(srcFile), assetRel);
+        if (!fs.existsSync(absAsset)) continue;
+        if (!isInsideDir(resolvedProjRoot, absAsset)) {
+          throw new Error(
+            `The target '${targetName}' refuses asset ${JSON.stringify(assetRel)} referenced by ${path.relative(resolvedProjRoot, srcFile)} (outside project root).`
+          );
+        }
+        const relFromProj = path.relative(resolvedProjRoot, absAsset);
+        const checked = resolveContainedProjectPath(resolvedProjRoot, relFromProj, {
+          targetName,
+          fieldName: 'include_str!/include_bytes! asset',
+        });
+        const destAsset = path.resolve(path.dirname(destFile), assetRel);
+        if (!isInsideDir(resolvedCrateRoot, destAsset)) {
+          throw new Error(
+            `The target '${targetName}' refuses staged asset destination outside crate root: ${assetRel}`
+          );
+        }
+        if (!copiedAssets.has(destAsset)) {
+          fs.mkdirSync(path.dirname(destAsset), { recursive: true });
+          fs.copyFileSync(checked.fullPath, destAsset);
+          copiedAssets.add(destAsset);
+        }
+      }
+    }
+  }
+
+  // Final containment assertion: zero #[path] in staged user_src may escape crateRootDir
+  for (const rsFile of walkFilesInDir(userSrcDir, '.rs')) {
+    const content = fs.readFileSync(rsFile, 'utf8');
+    PATH_ATTR_RE.lastIndex = 0;
+    let match;
+    while ((match = PATH_ATTR_RE.exec(content)) !== null) {
+      const target = JSON.parse(match[1]);
+      if (path.isAbsolute(target) || path.win32.isAbsolute(target)) {
+        throw new Error(`The target '${targetName}' failed containment check: absolute #[path] ${JSON.stringify(target)} in ${rsFile}.`);
+      }
+      const resolved = path.resolve(path.dirname(rsFile), target);
+      if (!isInsideDir(resolvedCrateRoot, resolved)) {
+        throw new Error(`The target '${targetName}' failed containment check: #[path] ${JSON.stringify(target)} escapes crate root in ${rsFile}.`);
+      }
+    }
+  }
+}
+
+export function stageRustCoreSources(coreFilePath, destCoreDir, { crateRootDir, projectRootDir, copyAssets = false, targetName = 'crates' } = {}) {
   const coreDir = path.dirname(coreFilePath);
   const coreBase = path.basename(coreFilePath);
   const skipRootNames = new Set([coreBase]);
@@ -385,6 +554,9 @@ export function stageRustCoreSources(coreFilePath, destCoreDir) {
   }
   copyRustTree(coreDir, destCoreDir, { skipRootNames });
   fs.copyFileSync(coreFilePath, path.join(destCoreDir, 'mod.rs'));
+  if (crateRootDir) {
+    stageUserSrcPathTargets({ coreFilePath, destCoreDir, crateRootDir, projectRootDir, copyAssets, targetName });
+  }
 }
 
 /**
@@ -666,7 +838,12 @@ export function stageCrate({
   fs.mkdirSync(path.join(outDir, 'src'), { recursive: true });
 
   // Stage Core + sibling submodules into src/core/mod.rs (+ sibling .rs files/dirs)
-  stageRustCoreSources(coreFilePath, path.join(outDir, 'src', 'core'));
+  stageRustCoreSources(coreFilePath, path.join(outDir, 'src', 'core'), {
+    crateRootDir: outDir,
+    projectRootDir,
+    copyAssets: false,
+    targetName,
+  });
 
   // Rewrite src/lib.rs so #[path = "../../..."] becomes local `pub mod core;`
   const wsLibRs = fs.readFileSync(wsLibRsPath, 'utf8');

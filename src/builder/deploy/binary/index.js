@@ -6,6 +6,7 @@ import semver from 'semver';
 import which from '../../common/which.js';
 import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
 import { sha256 } from '../../../utils/fbin/compile.js';
+import { projectRootOf } from '../../../utils/workspace.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { findBuiltExecutable, getHostTarget } from '../../runtimes/rust/api/run-cargo-build.js';
 import {
@@ -426,7 +427,12 @@ function stageBinaryBuildCrate({
   }
 
   fs.mkdirSync(path.join(crateDir, 'src', 'bin'), { recursive: true });
-  stageRustCoreSources(coreFilePath, path.join(crateDir, 'src', 'core'));
+  stageRustCoreSources(coreFilePath, path.join(crateDir, 'src', 'core'), {
+    crateRootDir: crateDir,
+    projectRootDir: projectRootOf(workspaceDir) || workspaceDir,
+    copyAssets: true,
+    targetName,
+  });
 
   const wsLibRs = fs.readFileSync(wsLibRsPath, 'utf8');
   const stagedLibRs = wsLibRs.replace(

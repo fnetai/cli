@@ -3,6 +3,8 @@ import path from 'node:path';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { buildPlayView } from '../../common/views/play.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
+import { resolvePlayWritePaths } from '../../../utils/project-paths.js';
+import { workspaceUmbrellaOf } from '../../../utils/workspace.js';
 
 /*
  * PLAY: a flow with forms is checked by playing it. A play list says what a person does
@@ -55,6 +57,15 @@ export default async function createPlay({ atom, setProgress, context, playLists
 
   await setProgress({ message: "Creating play." });
 
+  const resolvedPlayLists = playLists && context?.project?.projectDir
+    ? resolvePlayWritePaths(structuredClone(playLists), {
+        projectRoot: context.project.projectDir,
+        workspaceDir: context.projectDir,
+        legacyWorkspaceDir: workspaceUmbrellaOf(context.project.projectDir),
+        kind: context.kind === 'node' ? 'fnode' : 'fnet',
+      })
+    : playLists;
+
   const outDir = path.resolve(context.projectDir, 'play');
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
@@ -70,5 +81,5 @@ export default async function createPlay({ atom, setProgress, context, playLists
   fs.writeFileSync(path.resolve(outDir, 'index.js'), rendered, 'utf8');
   fs.copyFileSync(resolveTemplatePath('./template/common/end-tree.js'), path.resolve(outDir, 'end-tree.js'));
 
-  fs.writeFileSync(path.resolve(outDir, 'lists.json'), JSON.stringify(playLists, null, 2));
+  fs.writeFileSync(path.resolve(outDir, 'lists.json'), JSON.stringify(resolvedPlayLists, null, 2));
 }

@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
-import { fromWorkspace, resolveProjectPaths, resolveValue } from '../src/utils/project-paths.js';
-import { migratePaths } from '../src/utils/migrate-paths.js';
-import { workspaceOf, workspaceUmbrellaOf } from '../src/utils/workspace.js';
+import { fromWorkspace, resolvePlayWritePaths, resolveProjectPaths, resolveValue } from '../src/utils/project-paths.js';
+import { migratePaths, scanMigrationHints } from '../src/utils/migrate-paths.js';
+import { workspaceOf, workspaceUmbrellaOf, writeWorkspaceMarker } from '../src/utils/workspace.js';
 
 const REPO = path.resolve(import.meta.dir, '..');
 const dirs = [];
@@ -60,23 +60,150 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
     }
   });
 
-  test('of the old form keep their meaning and say how to write them now', () => {
+  test('of the old form are hard errors naming the new form and migrate', () => {
     const places = project();
-    expect(fromWorkspace('../assets', places)).toEqual({ path: '../assets', now: 'assets' });
-    expect(fromWorkspace('../assets/*.md', places)).toEqual({ path: '../assets/*.md', now: 'assets/*.md' });
-    expect(fromWorkspace('../../sibling', places)).toEqual({ path: '../../sibling', now: '../sibling' });
-    expect(fromWorkspace('../**/*.md', places)).toEqual({ path: '../**/*.md', now: '**/*.md' });
+    expect(fromWorkspace('../assets', places)).toEqual({ path: '../assets', now: 'assets', oldError: true });
+    expect(fromWorkspace('../assets/*.md', places)).toEqual({ path: '../assets/*.md', now: 'assets/*.md', oldError: true });
+    expect(fromWorkspace('../../sibling', places)).toEqual({ path: '../../sibling', now: '../sibling', oldError: true });
+    expect(fromWorkspace('../**/*.md', places)).toEqual({ path: '../**/*.md', now: '**/*.md', oldError: true });
   });
 
-  test('of the old form that would name something else in the new one are not told to change', () => {
+  test('of the old form that exist both beside and inside take the one beside with a notice, and migrate leaves them', () => {
+    const places = project({ 'sibling/inside.txt': 'inside', 'fnode.yml': 'name: both\nfeatures:\n  copy:\n    options:\n      targets:\n        - src: ../sibling\n          dest: dist\n' });
+    const found = fromWorkspace('../sibling', places);
+    expect(found).toEqual({
+      path: '../../sibling',
+      both: { beside: '../sibling', inside: 'sibling' },
+    });
+    const deeper = { ...places, workspaceDir: path.join(places.workspaceDir, 'bun') };
+    fs.mkdirSync(deeper.workspaceDir, { recursive: true });
+    const doc = { features: { copy: { options: { targets: [{ src: '../sibling', dest: 'dist' }] } } } };
+    const notices = [];
+    resolveProjectPaths(doc, { ...deeper, kind: 'fnode', warn: (line) => notices.push(line) });
+    expect(doc.features.copy.options.targets[0].src).toBe('../../../sibling');
+    expect(notices).toEqual([
+      'Note: copy: "../sibling" exists both beside the project ("../sibling") and inside it ("sibling"). Using the one beside the project; run \'fnode migrate\' to review.',
+    ]);
+    const mig = migratePaths({ projectDir: places.projectRoot, kind: 'fnode', dryRun: true });
+    expect(mig.changed).toEqual([]);
+    expect(mig.left).toEqual([{ line: 6, from: '../sibling', reason: 'both' }]);
+  });
+
+  test('of the old form that would name something else in the new one are hard errors with notYet', () => {
     const places = project({ 'sibling/of-the-project.txt': 'x', 'dist/two/package.json': '{}' });
-    expect(fromWorkspace('../sibling', places)).toEqual({ path: '../sibling', now: 'sibling' });
-    expect(fromWorkspace('../../sibling', places)).toEqual({ path: '../../sibling', notYet: '../sibling' });
-    expect(fromWorkspace('../node_modules/lib/x.wasm', places)).toEqual({ path: '../node_modules/lib/x.wasm', notYet: 'node_modules/lib/x.wasm' });
-    expect(fromWorkspace('../dist', places)).toEqual({ path: '../dist', notYet: 'dist' });
+    expect(fromWorkspace('../../sibling', places)).toEqual({ path: '../../sibling', notYet: '../sibling', oldError: true });
+    expect(fromWorkspace('../node_modules/lib/x.wasm', places)).toEqual({ path: '../node_modules/lib/x.wasm', notYet: 'node_modules/lib/x.wasm', oldError: true });
+    expect(fromWorkspace('../dist', places)).toEqual({ path: '../dist', notYet: 'dist', oldError: true });
     // A package is never in the folders of the build.
-    expect(resolveValue('file:../dist/two', 'version', places)).toMatchObject({ value: 'file:../dist/two', now: 'file:dist/two' });
-    expect(resolveValue('file:dist/two', 'version', places)).toMatchObject({ value: 'file:../dist/two', now: undefined });
+    expect(resolveValue('file:../dist/two', 'version', places)).toMatchObject({ value: 'file:../dist/two', now: 'file:dist/two', oldError: true });
+    expect(resolveValue('file:dist/two', 'version', places)).toMatchObject({ value: 'file:../dist/two', now: undefined, oldError: false });
+  });
+
+  test('file:, link:, and Cargo path: to another project .workspace umbrella without manifest stop and name workspaces', () => {
+    const places = project();
+    const other = path.join(path.dirname(places.projectRoot), 'other-proj');
+    const otherBun = workspaceOf(other, 'bun');
+    const otherRust = workspaceOf(other, 'rust');
+    fs.mkdirSync(otherBun, { recursive: true });
+    fs.mkdirSync(otherRust, { recursive: true });
+    fs.writeFileSync(path.join(other, 'fnode.yml'), 'name: other\n');
+    writeWorkspaceMarker(otherBun, { name: 'bun', kind: 'fnode', runtime: 'bun', projectRoot: other });
+    writeWorkspaceMarker(otherRust, { name: 'rust', kind: 'fnode', runtime: 'rust', projectRoot: other });
+
+    const deeper = { ...places, workspaceDir: workspaceOf(places.projectRoot, 'bun') };
+    fs.mkdirSync(deeper.workspaceDir, { recursive: true });
+
+    for (const dep of [
+      { package: 'a', version: 'file:../other-proj/.workspace' },
+      { package: 'b', version: 'link:../other-proj/.workspace' },
+      { package: 'c', path: '../other-proj/.workspace' },
+    ]) {
+      expect(() => resolveProjectPaths({ dependencies: [dep] }, { ...deeper, kind: 'fnode', warn: () => {} }))
+        .toThrow(/umbrella folder.*bun \(bun\), rust \(rust\)/);
+    }
+
+    // Legacy flat .workspace with package.json / Cargo.toml is allowed
+    fs.writeFileSync(path.join(other, '.workspace', 'package.json'), '{}');
+    fs.writeFileSync(path.join(other, '.workspace', 'Cargo.toml'), '[package]\nname="x"\n');
+    expect(() => resolveProjectPaths({
+      dependencies: [
+        { package: 'a', version: 'file:../other-proj/.workspace' },
+        { package: 'c', path: '../other-proj/.workspace' },
+      ],
+    }, { ...deeper, kind: 'fnode', warn: () => {} })).not.toThrow();
+  });
+
+  test('play write.file follows copy.src rules and watch: with leading ../ warns', async () => {
+    const places = project();
+    const deeper = { ...places, workspaceDir: workspaceOf(places.projectRoot, 'bun') };
+    fs.mkdirSync(deeper.workspaceDir, { recursive: true });
+    const lists = { play: { steps: [{ write: { file: 'assets/a.txt', text: 'hi' } }] } };
+    resolvePlayWritePaths(lists, deeper);
+    expect(lists.play.steps[0].write.file).toBe('../../assets/a.txt');
+
+    const oldLists = { play: { steps: [{ write: { file: '../assets/a.txt', text: 'hi' } }] } };
+    expect(() => resolvePlayWritePaths(oldLists, deeper)).toThrow(/counts from the old flat workspace folder.*assets\/a\.txt/);
+
+    // watch: warning on leading ../
+    const warnProj = path.join(path.dirname(places.projectRoot), 'watch-warn');
+    fs.mkdirSync(path.join(warnProj, 'fnet'), { recursive: true });
+    fs.writeFileSync(path.join(warnProj, 'fnet.yml'), 'name: watch-warn\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n');
+    fs.writeFileSync(path.join(warnProj, 'fnet', 'flows.yaml'), [
+      'main:',
+      '  steps:',
+      '    - hi: { return: ok }',
+      'notes:',
+      '  resource:',
+      '    uri: notes://today',
+      '    updates:',
+      '      watch: ../notes.md',
+      '  steps:',
+      '    - read: { return: ok }',
+      '',
+    ].join('\n'));
+    const r = spawnSync(process.execPath, [path.join(REPO, 'src', 'fnet-cli', 'index.js'), 'build', '--mode', 'file'], {
+      cwd: warnProj,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(r.status).toBe(0);
+    expect(r.stderr).toContain("watch: '../notes.md' with a leading '../'");
+  }, 60_000);
+
+  test('scanMigrationHints lists flat refs, working-folder ../ paths, and commands ../ without flagging relative imports', () => {
+    const { projectRoot } = project({
+      'package.json': '{"scripts":{"check":"bun .workspace/dist/index.js","ok":"bun .workspace/bun/dist/index.js"}}\n',
+      '.github/workflows/ci.yml': 'run: ls .workspace/target/release\n',
+      'Dockerfile': 'COPY .workspace/dist /app\n',
+      'src/index.js': [
+        "import helper from '../sibling/mod.js';",
+        "const req = require('../other.cjs');",
+        "const meta = fs.readFileSync(path.join(import.meta.dir, '../assets/a.txt'), 'utf8');",
+        "const d = fs.readFileSync(path.join(__dirname, '../assets/a.txt'), 'utf8');",
+        "const raw = fs.readFileSync('../assets/a.txt', 'utf8');",
+        "const rs = include_str!(\"../assets/a.txt\");",
+        '',
+      ].join('\n'),
+      'fnode.yml': [
+        'name: scan-demo',
+        'commands:',
+        '  run: bun ../assets/a.txt',
+        '',
+      ].join('\n'),
+    });
+    const hints = scanMigrationHints(projectRoot, { defaultRuntime: 'bun' });
+    expect(hints.workspaceRefs.map((h) => `${h.file}:${h.from}->${h.to}`)).toEqual([
+      '.github/workflows/ci.yml:.workspace/target->.workspace/rust/target',
+      'Dockerfile:.workspace/dist->.workspace/bun/dist',
+      'package.json:.workspace/dist->.workspace/bun/dist',
+    ]);
+    // Only the working-folder fs.readFileSync('../assets/a.txt') line is reported!
+    expect(hints.sourcePaths).toEqual([
+      { file: 'src/index.js', line: 5, from: '../assets/a.txt', to: 'assets/a.txt' },
+    ]);
+    expect(hints.commandPaths).toEqual([
+      { file: 'fnode.yml', line: 3, from: '../assets/a.txt', note: 'suggested: assets/a.txt' },
+    ]);
   });
 
   test('that take matches out again count from the same folder as what they take them out of', () => {
@@ -99,8 +226,8 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
   test('that YAML gives twice, by an alias, are turned once', () => {
     const target = { src: '../../sibling', dest: 'dist' };
     const places = project({ 'sibling/x': '' });
-    resolveProjectPaths({ features: { copy: { options: { targets: [target, target] } } } }, { ...places, kind: 'fnode', warn: () => {} });
-    expect(target.src).toBe('../../sibling');
+    expect(() => resolveProjectPaths({ features: { copy: { options: { targets: [target, target] } } } }, { ...places, kind: 'fnode', warn: () => {} }))
+      .toThrow(/counts from the old flat workspace folder/);
     const once = { src: 'assets', dest: 'dist' };
     resolveProjectPaths({ features: { copy: { options: { targets: [once, once] } } } }, { ...places, kind: 'fnode', warn: () => { throw new Error('nothing to say'); } });
     expect(once.src).toBe('../assets');
@@ -148,15 +275,19 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
 
   test('a whole document: copy, packages in a folder, crates; everything else is left alone', () => {
     const places = project({ 'crates/one/src/lib.rs': '', 'packages/two/package.json': '{}' });
+    const oldDoc = {
+      features: { copy: { options: { targets: [{ src: '../assets/a.txt', dest: 'dist' }] } } },
+    };
+    expect(() => resolveProjectPaths(oldDoc, { ...places, kind: 'fnode', warn: () => {} }))
+      .toThrow(/copy: "\.\.\/assets\/a\.txt" counts from the old flat workspace folder, not the project root\. Write it from the project root: "assets\/a\.txt" \(run 'fnode migrate' to rewrite it\)\./);
     const doc = {
       name: '../assets',
       features: { copy: { options: { targets: [
         { src: 'assets', dest: 'dist' },
-        { src: ['../assets/a.txt', '!assets/b.md', '!**/*.map'], dest: '../assets' },
+        { src: ['assets/a.txt', '!assets/b.md', '!**/*.map'], dest: '../assets' },
       ] } } },
       dependencies: [
         { package: 'two', version: 'file:packages/two' },
-        { package: 'two-old', version: 'file:../packages/two' },
         { package: 'dot', version: './packages/two' },
         { package: 'react', version: '^18.2' },
         { package: 'far', version: 'file:///opt/x' },
@@ -173,12 +304,9 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
       { src: ['../assets/a.txt', '!../assets/b.md', '!**/*.map'], dest: '../assets' },
     ]);
     expect(doc.dependencies.map((dep) => dep.version ?? dep.path)).toEqual([
-      'file:../packages/two', 'file:../packages/two', '../packages/two', '^18.2', 'file:///opt/x', 'link:packages', 'link:../packages/two', '../crates/one',
+      'file:../packages/two', '../packages/two', '^18.2', 'file:///opt/x', 'link:packages', 'link:../packages/two', '../crates/one',
     ]);
-    expect(said).toEqual([
-      'Warning: copy: "../assets/a.txt" counts from the workspace folder. Write it from the project root: "assets/a.txt" (fnode migrate does it). A later version will not take the old form.',
-      'Warning: dependencies: two-old: "file:../packages/two" counts from the workspace folder. Write it from the project root: "file:packages/two" (fnode migrate does it). A later version will not take the old form.',
-    ]);
+    expect(said).toEqual([]);
   });
 
   test('a document without any of them, or in the form of a map, is no trouble', () => {
@@ -271,24 +399,25 @@ flows:
     expect(after.flows).toEqual(before.flows);
   });
 
-  test('a build copies the same files for both forms, and names the old one once', () => {
-    const built = {};
-    for (const src of ['../assets', 'assets']) {
-      const { projectRoot } = project({
-        'src/index.js': 'export default () => 1;\n',
-        'fnode.yml': `name: paths\nfeatures:\n  s::runtime.type: bun\n  copy:\n    options:\n      targets:\n        - src: ${src}\n          dest: dist/default\n`,
-      });
-      const workspaceDir = workspaceOf(projectRoot, 'bun');
-      const run = spawnSync(process.execPath, [path.join(REPO, 'src/fnode-cli/index.js'), 'build'], { cwd: projectRoot, encoding: 'utf8', timeout: 120_000 });
-      expect({ status: run.status, err: run.stderr }).toMatchObject({ status: 0 });
-      built[src] = {
-        copied: fs.readdirSync(path.join(workspaceDir, 'dist/default/assets')).sort(),
-        script: fs.readFileSync(path.join(workspaceDir, 'build.js'), 'utf8'),
-        warnings: (run.stdout + run.stderr).split('\n').filter((line) => line.includes('counts from the workspace folder')).length,
-      };
-    }
-    expect(built.assets).toEqual({ ...built['../assets'], warnings: 0 });
-    expect(built['../assets']).toMatchObject({ copied: ['a.txt', 'b.md'], warnings: 1 });
+  test('a build fails on the old ../assets form and succeeds cleanly with assets', () => {
+    const oldProj = project({
+      'src/index.js': 'export default () => 1;\n',
+      'fnode.yml': `name: paths\nfeatures:\n  s::runtime.type: bun\n  copy:\n    options:\n      targets:\n        - src: ../assets\n          dest: dist/default\n`,
+    }).projectRoot;
+    const rOld = spawnSync(process.execPath, [path.join(REPO, 'src/fnode-cli/index.js'), 'build'], { cwd: oldProj, encoding: 'utf8', timeout: 120_000 });
+    expect(rOld.status).not.toBe(0);
+    expect(rOld.stderr + rOld.stdout).toContain('counts from the old flat workspace folder');
+    expect(rOld.stderr + rOld.stdout).toContain('"assets"');
+    expect(rOld.stderr + rOld.stdout).toContain('fnode migrate');
+
+    const newProj = project({
+      'src/index.js': 'export default () => 1;\n',
+      'fnode.yml': `name: paths\nfeatures:\n  s::runtime.type: bun\n  copy:\n    options:\n      targets:\n        - src: assets\n          dest: dist/default\n`,
+    }).projectRoot;
+    const workspaceDir = workspaceOf(newProj, 'bun');
+    const rNew = spawnSync(process.execPath, [path.join(REPO, 'src/fnode-cli/index.js'), 'build'], { cwd: newProj, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: rNew.status, err: rNew.stderr }).toMatchObject({ status: 0 });
+    expect(fs.readdirSync(path.join(workspaceDir, 'dist/default/assets')).sort()).toEqual(['a.txt', 'b.md']);
   }, 240_000);
 
   test('fnode migrate rewrites them in a project that is on bun, and in a Rust one', () => {
@@ -307,15 +436,13 @@ flows:
     const workspaceDir = workspaceOf(projectRoot, 'rust');
     const crate = () => /^one = .*$/m.exec(fs.readFileSync(path.join(workspaceDir, 'Cargo.toml'), 'utf8'))[0];
     const before = cli(['build', '--mode', 'file'], projectRoot);
-    expect({ status: before.status, err: before.stderr }).toMatchObject({ status: 0 });
-    expect(before.stderr).toContain('Write it from the project root: "crates/one"');
-    const written = crate();
+    expect(before.status).not.toBe(0);
+    expect(before.stderr + before.stdout).toContain('Write it from the project root: "crates/one"');
     expect(cli(['migrate'], projectRoot).status).toBe(0);
     expect(fs.readFileSync(path.join(projectRoot, 'fnode.yml'), 'utf8')).toBe(rust.replace('../crates', 'crates'));
     const after = cli(['build', '--mode', 'file'], projectRoot);
-    expect(after.stderr).not.toContain('counts from the workspace folder');
-    expect(crate()).toBe(written);
-    expect(written).toBe('one = { path = "../../crates/one" }');
+    expect({ status: after.status, err: after.stderr }).toMatchObject({ status: 0 });
+    expect(crate()).toBe('one = { path = "../../crates/one" }');
     // Nothing is left to do in a Rust project: said as before.
     const again = cli(['migrate'], projectRoot);
     expect({ status: again.status, err: again.stderr.trim() }).toEqual({ status: 1, err: 'This project builds with the rust runtime; migrate moves projects to bun.' });

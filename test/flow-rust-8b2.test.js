@@ -214,9 +214,10 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     );
     const rSel = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: selective, encoding: 'utf8' });
     expect(rSel.status).toBe(0);
-    expect(fs.existsSync(path.join(selective, '.workspace', 'rust', 'src', 'user_src', 'good.rs'))).toBe(true);
+    expect(fs.existsSync(path.join(selective, '.workspace', 'rust', 'src', 'user_src', 'good.rs'))).toBe(false);
     expect(fs.existsSync(path.join(selective, '.workspace', 'rust', 'src', 'user_src', 'broken.rs'))).toBe(false);
     const userSrcMod = fs.readFileSync(path.join(selective, '.workspace', 'rust', 'src', 'user_src', 'mod.rs'), 'utf8');
+    expect(userSrcMod).toContain('#[path = "../../../../src/good.rs"]');
     expect(userSrcMod).toContain('pub mod good;');
     expect(userSrcMod).not.toContain('broken');
   }, 60_000);

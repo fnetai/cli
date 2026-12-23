@@ -163,7 +163,7 @@ export function cleanFlatWorkspace(projectRoot, { targetName, warn = console.war
     unrecognized: uniqUnrecognized,
   };
 }
-const FLAT_WORKSPACE_ENTRIES = new Set([
+export const FLAT_WORKSPACE_ENTRIES = new Set([
   // Files written/kept by 1.72.0 and pre-nesting 3b flat workspaces
   'package.json', 'Cargo.toml', 'Cargo.lock', 'bun.lock', 'bun.lockb',
   'tsconfig.json', 'build.js', 'README.md', 'readme.md', '.gitignore',

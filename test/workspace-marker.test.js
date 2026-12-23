@@ -403,7 +403,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
           '  copy:',
           '    options:',
           '      targets:',
-          '        - src: ../README.md',
+          '        - src: README.md',
           '          dest: dist/README.md',
           '',
         ].join('\n'),
@@ -425,12 +425,15 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       expect(fs.existsSync(path.join(ws, 'rendered.yml'))).toBe(true);
 
       // C2: fnode migrate --dry-run from inside .workspace/ reads root fnode.yml (reports ../README.md -> README.md)
+      const fnodeYmlPath = path.join(nodeProj, 'fnode.yml');
+      fs.writeFileSync(fnodeYmlPath, fs.readFileSync(fnodeYmlPath, 'utf8').replace('src: README.md', 'src: ../README.md'), 'utf8');
       const migNodeRes = runCli(FNODE_CLI, ['migrate', '--dry-run'], ws);
       expect(migNodeRes.status).toBe(0);
       expect(migNodeRes.stdout).toContain('fnode.yml:');
       expect(migNodeRes.stdout).toContain('../README.md');
       expect(migNodeRes.stdout).toContain('README.md');
       expect(fs.existsSync(path.join(ws, WORKSPACE))).toBe(false);
+      fs.writeFileSync(fnodeYmlPath, fs.readFileSync(fnodeYmlPath, 'utf8').replace('src: ../README.md', 'src: README.md'), 'utf8');
 
       // C2: fnode project -u from inside .workspace/ updates project root, never creates .workspace/.workspace/
       const projNodeRes = runCli(FNODE_CLI, ['project', '-u'], ws);
@@ -459,7 +462,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
           '  copy:',
           '    options:',
           '      targets:',
-          '        - src: ../README.md',
+          '        - src: README.md',
           '          dest: dist/README.md',
           '',
         ].join('\n'),
@@ -476,11 +479,14 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       expect(defaultFiles).toContain('ALT_FLOW');
 
       // C2: fnet migrate --dry-run from inside .workspace/ targets root fnet.yml
+      const fnetYmlPath = path.join(flowProj, 'fnet.yml');
+      fs.writeFileSync(fnetYmlPath, fs.readFileSync(fnetYmlPath, 'utf8').replace('src: README.md', 'src: ../README.md'), 'utf8');
       const migFlowRes = runCli(FNET_CLI, ['migrate', '--dry-run'], flowWs);
       expect(migFlowRes.status).toBe(0);
       expect(migFlowRes.stdout).toContain('fnet.yml:');
       expect(migFlowRes.stdout).toContain('../README.md');
       expect(fs.existsSync(path.join(flowWs, WORKSPACE))).toBe(false);
+      fs.writeFileSync(fnetYmlPath, fs.readFileSync(fnetYmlPath, 'utf8').replace('src: ../README.md', 'src: README.md'), 'utf8');
 
       // C2: wrong-kind fnode migrate --dry-run inside fnet workspace is refused
       const wrongMigRes = runCli(FNODE_CLI, ['migrate', '--dry-run'], flowWs);
@@ -1159,7 +1165,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
         holder = spawn(
           process.execPath,
           ['-e', `const fs=require('node:fs'); const fd=fs.openSync(${JSON.stringify(lockFile)},'w'); fs.writeSync(fd,'locked'); console.log('OPEN'); setInterval(()=>{},1000);`],
-          { stdio: ['ignore', 'pipe', 'inherit'] }
+          { cwd: path.join(ws, 'target'), stdio: ['ignore', 'pipe', 'inherit'] }
         );
         await new Promise((resolve, reject) => {
           let buf = '';

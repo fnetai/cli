@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import { migrateToBun } from './migrate-runtime.js';
-import { migratePaths } from './migrate-paths.js';
+import { migratePaths, scanMigrationHints } from './migrate-paths.js';
 import { resolveWorkspaceFromCwd } from './workspace.js';
 
 export function migrateCommand(kind) {
@@ -35,8 +35,22 @@ export function migrateCommand(kind) {
         for (const { line, from, to } of paths.changed) {
           console.log(`${path.basename(paths.file)}:${line} ${dryRun ? 'would say' : 'says'} ${to} (from the project root) instead of ${from}`);
         }
-        for (const { line, from } of paths.left) {
-          console.log(`${path.basename(paths.file)}:${line} keeps ${from}: change it by hand; the build says why.`);
+        for (const { line, from, reason } of paths.left) {
+          if (reason === 'both') {
+            console.log(`${path.basename(paths.file)}:${line} keeps ${from}: exists both beside and inside the project; change it by hand.`);
+          } else {
+            console.log(`${path.basename(paths.file)}:${line} keeps ${from}: change it by hand; the build says why.`);
+          }
+        }
+        const hints = scanMigrationHints(projectDir, { defaultRuntime: otherRuntime ? 'rust' : 'bun' });
+        for (const h of hints.workspaceRefs) {
+          console.log(`${h.file}:${h.line} references flat workspace path ${h.from} -> ${h.to}`);
+        }
+        for (const h of hints.sourcePaths) {
+          console.log(`${h.file}:${h.line} source path ${h.from} may count from the old flat workspace -> ${h.to} (not edited)`);
+        }
+        for (const h of hints.commandPaths) {
+          console.log(`${h.file}:${h.line} command uses ${h.from} -> ${h.note}`);
         }
         if (otherRuntime) {
           if (paths.changed.length + paths.left.length === 0) throw otherRuntime;
