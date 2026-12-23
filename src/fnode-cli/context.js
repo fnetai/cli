@@ -59,7 +59,9 @@ export async function createContext(argv, { allowEntry = false, build = false } 
       project,
       tags,
       dev: argv.dev,
-      bpmn: argv.bpmn === true
+      bpmn: argv.bpmn === true,
+      update: argv.update === true,
+      updatedNpmCacheKeys: new Set()
     };
   } catch (error) {
     if (build || error?.isEntryError || error?.isRuntimeError || error?.isWorkspaceError) {

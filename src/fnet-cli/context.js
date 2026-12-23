@@ -79,7 +79,9 @@ export async function createContext(argv, { build = false } = {}) {
       tags,
       dev: argv.dev,
       bpmn: argv.bpmn === true,
-      emitIr: argv.emitIr === true || argv['emit-ir'] === true
+      emitIr: argv.emitIr === true || argv['emit-ir'] === true,
+      update: argv.update === true,
+      updatedNpmCacheKeys: new Set()
     };
   } catch (error) {
     // A build has nothing to build: the reason the project did not load is its error.

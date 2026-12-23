@@ -52,6 +52,11 @@ const command = {
         type: 'boolean',
         default: false,
         describe: 'Write serialisable flow IR to .workspace/<name>/flow.ir.json'
+      })
+      .option('update', {
+        type: 'boolean',
+        default: false,
+        describe: 'Re-resolve unpinned npm package versions and update .workspace/<name>/.cache (not project --update, which adds missing project files)'
       });
   },
   handler: async (argv) => {

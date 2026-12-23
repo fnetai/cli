@@ -142,7 +142,9 @@ class NodeBuilder extends BuilderBase {
         const npmVersions = await pickNpmVersions({
           name: parsedImport.package,
           projectDir: this.context.projectDir,
-          setProgress: this.apiContext.setProgress
+          setProgress: this.apiContext.setProgress,
+          update: this.context.update === true,
+          updatedKeys: this.context.updatedNpmCacheKeys
         });
 
         dependencies.push({

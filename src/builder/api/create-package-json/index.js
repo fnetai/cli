@@ -71,7 +71,9 @@ export default async function createPackageJson({ atom, context, packageDependen
       const npmVersions = await pickNpmVersions({
         name: parsedImport.package,
         projectDir: context.projectDir,
-        setProgress
+        setProgress,
+        update: context.update === true,
+        updatedKeys: context.updatedNpmCacheKeys
       });
 
       const targetDependencies = checkFile.dev === true ? packageDevDependencies : packageDependencies;
@@ -89,7 +91,9 @@ export default async function createPackageJson({ atom, context, packageDependen
     const npmVersions = await pickNpmVersions({
       name: dep.package,
       projectDir: context.projectDir,
-      setProgress
+      setProgress,
+      update: context.update === true,
+      updatedKeys: context.updatedNpmCacheKeys
     });
     dep.version = npmVersions.minorRange;
   }
@@ -99,7 +103,9 @@ export default async function createPackageJson({ atom, context, packageDependen
     const npmVersions = await pickNpmVersions({
       name: dep.package,
       projectDir: context.projectDir,
-      setProgress
+      setProgress,
+      update: context.update === true,
+      updatedKeys: context.updatedNpmCacheKeys
     });
     dep.version = npmVersions.minorRange;
   }

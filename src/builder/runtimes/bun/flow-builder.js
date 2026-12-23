@@ -321,7 +321,9 @@ class Builder {
         const npmVersions = await pickNpmVersions({
           name: parsedImport.package,
           projectDir: this.#context.projectDir,
-          setProgress: this.#apiContext.setProgress
+          setProgress: this.#apiContext.setProgress,
+          update: this.#context.update === true,
+          updatedKeys: this.#context.updatedNpmCacheKeys
         });
 
         dependencies.push({
@@ -352,7 +354,9 @@ class Builder {
         name: parsed.package,
         subpath: parsed.subpath,
         projectDir: this.#context.projectDir,
-        setProgress: this.#apiContext.setProgress
+        setProgress: this.#apiContext.setProgress,
+        update: this.#context.update === true,
+        updatedKeys: this.#context.updatedNpmCacheKeys
       });
 
       const atom = {
