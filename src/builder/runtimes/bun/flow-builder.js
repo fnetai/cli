@@ -13,6 +13,7 @@ import createPlay from "../../api/create-play/index.js";
 import { createSecrets, checkSecretReads, checkPlaySecrets } from "../../common/secrets.js";
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
+import { buildFlowView } from "../../common/views/flow.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
 import createGitIgnore from "../../common/create-git-ignore.js";
@@ -589,18 +590,18 @@ class Builder {
       // it for a client, without a page.
       const offered = flow.tool || flow.resource || flow.promptTemplate || flow.completer || flow.skill || flow.agentDesk;
       if (offered) {
-        const toolRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" }, tool: true }, "src/default/engine.js.njk");
+        const toolRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow, tool: true }), ui: { package: "@fnet/react-app" }, tool: true }, "src/default/engine.js.njk");
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
       }
 
       if (!flow.entryFile) continue;
-      const templateRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
+      const templateRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow }), ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
 
       const filePath = path.resolve(projectDir, `src/default/${flow.entryFile}`);
       if (flow.name === 'main') {
         // main alone (for the page and the program), and the library: main and the flows by name.
         fs.writeFileSync(path.resolve(projectDir, `src/default/main.js`), templateRender, 'utf8');
-        const libraryRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" }, library: true }, "src/default/engine.js.njk");
+        const libraryRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow }), ui: { package: "@fnet/react-app" }, library: true }, "src/default/engine.js.njk");
         fs.writeFileSync(filePath, libraryRender, 'utf8');
       }
       else fs.writeFileSync(filePath, templateRender, 'utf8');
@@ -621,7 +622,7 @@ class Builder {
     const flowTemplateRender = await renderPartialFile(
       templatePath,
       this.#njEnv,
-      { ...node, backEnabled },
+      { ...node, backEnabled, flowView: buildFlowView(this.#atom, { flow: node }) },
       "src/default/workflow.js.njk"
     );
 
@@ -674,7 +675,7 @@ class Builder {
     const backEnabled = backEnabledOf(node.workflow?.definition);
     node.context.render = await renderTemplate(
       template,
-      { ...node, backEnabled },
+      { ...node, backEnabled, flowView: buildFlowView(this.#atom, { flow: node.workflow }) },
       `of step ${node.indexKey} (${node.type})`
     );
     this.createStepFile({ node });

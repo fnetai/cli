@@ -48,7 +48,7 @@
            is gone back to through this step.) #}
         const current=new {{child.codeKey}}({ parent:_this, engine, flow, caller:c, error{% if backEnabled %}, up:'again'{% endif %} });
 
-        {% if workflow.parent.context.atom.doc.features.print_runners %}
+        {% if flowView.printRunners %}
           console.log(new Date().toLocaleString(),' * ',_this.constructor.IndexKey,' -> ',current.constructor.IndexKey);
         {% endif %}
 

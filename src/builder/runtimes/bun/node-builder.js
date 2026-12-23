@@ -24,6 +24,7 @@ import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import { compilePartialFile, renderTemplate } from '../../common/render-template.js';
 import { createSecrets } from '../../common/secrets.js';
+import { buildProjectView } from '../../common/views/project.js';
 import { workspacePaths } from '../../../utils/workspace.js';
 
 /**
@@ -214,7 +215,12 @@ class NodeBuilder extends BuilderBase {
 
     const libs = this.libs.filter(w => w.type === 'atom');
 
-    const templateContext = { libs, libraryAtom: this.atom, atom: this.atom }
+    const templateContext = {
+      libs,
+      libraryAtom: this.atom,
+      atom: this.atom,
+      projectFormat: buildProjectView(this.atom, { kind: 'node', runtime: 'bun' }).format,
+    };
 
     const templateDir = this.context.templateDir;
     const templateRender = await renderTemplate(

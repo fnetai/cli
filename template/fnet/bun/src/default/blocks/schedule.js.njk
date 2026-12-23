@@ -52,7 +52,7 @@
       await scheduledTask.run();
       {% endif %}
     } catch (error) {
-      console.error({{ ("Scheduled task '" + indexKey + "' failed:") | jsTemplateString | safe }}, {% if workflow.parent.context.atom.doc.features.secrets_enabled === true %}globalThis[Symbol.for('fnet.secrets.redact')]?.(error) ?? {% endif %}error);
+      console.error({{ ("Scheduled task '" + indexKey + "' failed:") | jsTemplateString | safe }}, {% if flowView.secretsEnabled %}globalThis[Symbol.for('fnet.secrets.redact')]?.(error) ?? {% endif %}error);
     }
   }, scheduleOptions);
 

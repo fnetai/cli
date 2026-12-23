@@ -508,18 +508,10 @@ describe('Template include & git-tracking guard (#356)', () => {
   // Guard 3 — Decision-boundary ratchet (Design II / Decision 4 / TG-4, TG-5)
   // ---------------------------------------------------------------------------
   test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
-    const FEATURE_READ_CEILINGS = {
-      'fnet/bun/blocks': 8,
-      'fnet/bun/default-other': 13,
-      'fnet/bun/macros': 7,
-      'fnet/bun/play': 3,
-      'fnode/bun/default': 2,
-      'fnode/bun/host': 4,
-    };
+    const FEATURE_READ_CEILINGS = {};
     const SET_TAG_CEILINGS = {
       'fnet/bun/blocks': 67,
-      'fnet/bun/default-other': 3,
-      'fnet/bun/macros': 3,
+      'fnet/bun/macros': 2,
       'fnet/bun/types': 6,
     };
 

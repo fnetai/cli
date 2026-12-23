@@ -55,7 +55,7 @@
 
       do {
 
-        {% if workflow.parent.context.atom.doc.features.print_runners %}
+        {% if flowView.printRunners %}
           console.log(new Date().toLocaleString(),' * ',_this.constructor.IndexKey,' -> ',current.constructor.IndexKey);
         {% endif %}
 

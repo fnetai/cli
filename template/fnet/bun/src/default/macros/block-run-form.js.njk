@@ -2,7 +2,7 @@
   const formProps ={{context.transform.props | safe}} ;
 {% else %}
   const formProps={};
-{% endif %}{% if workflow.parent.context.atom.doc.features.secrets_enabled === true %}
+{% endif %}{% if flowView.secretsEnabled %}
 {# secrets: (fnetai/cli#215): a form shows what it is given to whoever is at the screen, so props
    (defaults among them) that hold a secret read in this leg are refused before it is shown. #}
 engine?.[Symbol.for('fnet.secrets.shown')]?.(formProps, {{ indexKey | dump | safe }});{% endif %}
@@ -90,12 +90,12 @@ formProps.actionAnswer=actionAnswer;
 function Form(){
   React.useEffect(()=>{
 
-    {% if workflow.parent.context.atom.doc.features.print_form_mounts %}
+    {% if flowView.printFormMounts %}
       console.log('MOUNT:',{{indexKey | jsSingleString | safe}});
     {% endif %}
 
     return ()=>{
-      {% if workflow.parent.context.atom.doc.features.print_form_mounts %}
+      {% if flowView.printFormMounts %}
         console.log('UNMOUNT:',{{indexKey | jsSingleString | safe}});
       {% endif %}
     }

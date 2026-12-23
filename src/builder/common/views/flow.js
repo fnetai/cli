@@ -1,26 +1,23 @@
 /**
- * Closed, pure, non-mutating flow view for Bun `engine.js`, `workflow/`, `blocks/`, and `macros/`.
+ * Closed, pure, non-mutating flow view for Bun `src/default/{engine,workflow,blocks,macros}`.
  */
-import { resolvePrintSteps } from '../print-steps.js';
-
-export function buildFlowView(atom) {
+export function buildFlowView(atom, { flow = null, tool = false } = {}) {
   const features = atom?.doc?.features || {};
-  const ps = resolvePrintSteps(features.print_steps);
+  const ps = features.print_steps;
   return {
-    formEnabled: features.form_enabled === true,
-    backEnabled: features.back === true,
-    parallelEnabled: features.parallel_enabled === true,
-    receiveAskEnabled: features.receive_ask_enabled === true,
+    formEnabled: Boolean(
+      !tool &&
+      flow?.name !== 'cli' &&
+      flow?.definition?.features?.server !== true &&
+      features.form_enabled
+    ),
     secretsEnabled: features.secrets_enabled === true,
-    printSteps: ps.enabled === true,
-    printStepsTimestamp: ps.timestamp === true,
-    printRunners: features.print_runners === true,
-    printFormMounts: features.print_form_mounts === true,
-    printModuleFinalNext: features.print_module_final_next === true,
-    scheduleEnabled: features.schedule_enabled === true,
-    httpEnabled: features.http_enabled === true,
-    callBinEnabled: features.call_bin_enabled === true,
-    shellEnabled: features.shell_enabled === true,
-    pipelineEnabled: features.pipeline_enabled === true,
+    receiveAskEnabled: features.receive_ask_enabled === true,
+    printSteps: Boolean(ps === true || (ps && ps.enabled !== false)),
+    printStepsTimestamp: Boolean(ps && ps.timestamp === true),
+    printRunners: Boolean(features.print_runners),
+    printFormMounts: Boolean(features.print_form_mounts),
+    printModuleFinalNext: Boolean(features.print_module_final_next),
+    cjsCompat: features.project?.format === 'cjs' || Boolean(features.library_cjs),
   };
 }

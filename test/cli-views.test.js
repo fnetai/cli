@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildCliView } from '../src/builder/common/views/cli.js';
-import { buildPlayView } from '../src/builder/common/cli-views.js';
+import { buildPlayView } from '../src/builder/common/views/play.js';
 import createCli from '../src/builder/api/create-cli/index.js';
 import initFeaturesRust from '../src/builder/runtimes/rust/api/init-features.js';
 import { createPartialEnv, renderPartialFile } from '../src/builder/common/render-template.js';
@@ -258,6 +258,7 @@ describe('cli-views (#386)', () => {
       httpPath: '/orders',
       mcpSdk: 2,
       program: './dist/cli/esm/index.js',
+      secretsEnabled: false,
     });
 
     // Empty output.file stays '' (uses ??, not ||)
@@ -276,6 +277,7 @@ describe('cli-views (#386)', () => {
       httpPath: '/cafe',
       mcpSdk: 0,
       program: '',
+      secretsEnabled: false,
     });
 
     const disabled = {
@@ -297,6 +299,7 @@ describe('cli-views (#386)', () => {
       httpPath: '/cafe',
       mcpSdk: 0,
       program: null,
+      secretsEnabled: false,
     });
 
     const mcpNoSdk = {

@@ -26,7 +26,7 @@
 
       if(nextBlock?.type==='return') return nextBlock.value;
       else if(nextBlock?.type==='block') {
-        {% if workflow.parent.context.atom.doc.features.print_module_final_next %}
+        {% if flowView.printModuleFinalNext %}
           console.log('MODULE FINAL NEXT:',nextBlock);
         {% endif %}
         resolve(nextBlock);

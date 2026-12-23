@@ -58,7 +58,7 @@ if (play.entry === 'host') {
     const context = trigger === undefined
       ? { request: { method: 'POST', path: [], query: {}, ...(asked || {}) } }
       : { trigger };
-{%- if atom.doc.features.secrets_enabled === true %}
+{%- if playView.secretsEnabled %}
     // The secrets an Atom gives: those of the list (secrets:), and nothing for another name.
     context.secret = async (name) => (Object.hasOwn(SECRETS, name) ? String(SECRETS[name]) : undefined);
 {%- endif %}

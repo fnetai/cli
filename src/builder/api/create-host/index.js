@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { renderTemplateFiles } from '../../common/render-template.js';
+import { buildHostView } from '../../common/views/host.js';
 
 // host: true on a node: the entry of the one file an Atom runs (src/host/index.js), which holds
 // the function of the node as the flow main. build.js bundles it into dist/host/esm/index.js.
@@ -18,7 +19,7 @@ export default async function createHost({ atom, setProgress, context }) {
     dir: path.resolve(context.templateDir, `src/host`),
     files: ["index.js.njk"],
     outDir,
-    context: { atom },
+    context: { atom, hostView: buildHostView(atom, { kind: context.kind, runtime: 'bun' }) },
     overwriteExisting: true,
   });
 }

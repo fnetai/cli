@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
-import { buildPlayView } from '../../common/cli-views.js';
+import { buildPlayView } from '../../common/views/play.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 
 /*
