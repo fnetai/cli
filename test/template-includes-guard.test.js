@@ -507,11 +507,11 @@ describe('Template include & git-tracking guard (#356)', () => {
   test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {
       'fnet/bun/blocks': 8,
-      'fnet/bun/cli': 71,
+      'fnet/bun/cli': 64,
       'fnet/bun/default-other': 13,
       'fnet/bun/macros': 7,
       'fnet/bun/play': 3,
-      'fnode/bun/cli': 29,
+      'fnode/bun/cli': 22,
       'fnode/bun/default': 2,
       'fnode/bun/host': 4,
     };
@@ -583,7 +583,6 @@ describe('Template include & git-tracking guard (#356)', () => {
         'src/cli/v2/core/imports.njk': 'permanent: flow imports Engine/offeredEntries/ask; node imports Node/Secrets',
         'src/cli/v2/core/invoke.njk': 'permanent: flow invokes Engine/runExtended; node invokes Node',
         'src/cli/v2/modes/mcp/tool-handlers.njk': 'pending Step 4d unification',
-        'src/cli/v2/modes/mcp/transport-http.njk': 'pending Step 4d unification',
         'src/cli/v2/modes/mcp/transport-stdio.njk': 'pending Step 4d unification',
         'src/cli/v2/modes/mcp/v2/imports.njk': 'pending Step 4d unification',
         'src/cli/v2/modes/mcp/v2/index.njk': 'pending Step 4d unification',

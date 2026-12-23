@@ -5,10 +5,11 @@
    Official transport as of MCP 2025-03-26
    ============================================================================ #}
 {%- from "../serves.njk" import portOr, hostOr %}
+{%- from "../../core/invoke.njk" import runCore with context %}
 
 // Use Streamable HTTP transport (official transport as of MCP 2025-03-26)
 const app = express();
-{% if atom.doc.features.cli.mcp.ws===true %}
+{% if mcpView.wsEnabled %}
 // Enable WebSocket support
 expressWs(app);
 {% endif %}
@@ -22,8 +23,8 @@ const mcpEndpoint = `/${basePath}`;           // MCP protocol endpoint
 const verbose = args['cli-verbose'] || args.cli_verbose || false;
 
 // Optional endpoints (enabled via config)
-const httpEnabled = {{atom.doc.features.cli.mcp.http or false}};
-const wsEnabled = {{atom.doc.features.cli.mcp.ws or false}};
+const httpEnabled = {{ mcpView.httpRaw }};
+const wsEnabled = {{ mcpView.wsRaw }};
 const httpEndpoint = `/${basePath}/input`;    // HTTP input endpoint
 const wsEndpoint = `/${basePath}/ws`;         // WebSocket endpoint
 
@@ -119,15 +120,15 @@ app.get(mcpEndpoint, handleSessionRequest);
 // Handle DELETE requests for session termination
 app.delete(mcpEndpoint, handleSessionRequest);
 
-{% if atom.doc.features.cli.mcp.http===true %}
+{% if mcpView.httpEnabled %}
 // HTTP input endpoint (enabled via config: cli.mcp.http: true)
 app.post(httpEndpoint, async (req, res) => {
   log('HTTP input request received');
   log('Request body:', JSON.stringify(req.body, null, 2));
 
   try {
-    // Call the Node function directly with the request body
-    const result = await Node(req.body);
+    // Call the core with the request body
+    {{ runCore('req.body') }}
 
     log('HTTP input processed successfully');
     log('Result:', JSON.stringify(result, null, 2));
@@ -146,7 +147,7 @@ app.post(httpEndpoint, async (req, res) => {
 });
 {% endif %}
 
-{% if atom.doc.features.cli.mcp.ws===true %}
+{% if mcpView.wsEnabled %}
 // WebSocket endpoint (enabled via config: cli.mcp.ws: true)
 // Map to store WebSocket clients
 const wsClients = new Set();
@@ -163,8 +164,8 @@ app.ws(wsEndpoint, (ws, req) => {
       // Parse JSON message
       const data = JSON.parse(message);
 
-      // Call the Node function
-      const result = await Node(data);
+      // Call the core
+      {{ runCore('data') }}
 
       log('WebSocket message processed successfully');
       log('Result:', JSON.stringify(result, null, 2));
@@ -199,10 +200,10 @@ app.ws(wsEndpoint, (ws, req) => {
 app.listen(port, host, () => {
   console.log(`MCP server started with Streamable HTTP transport`);
   console.log(`MCP endpoint: http://${host}:${port}${mcpEndpoint}`);
-  {% if atom.doc.features.cli.mcp.http===true %}
+  {% if mcpView.httpEnabled %}
   console.log(`HTTP endpoint: http://${host}:${port}${httpEndpoint}`);
   {% endif %}
-  {% if atom.doc.features.cli.mcp.ws===true %}
+  {% if mcpView.wsEnabled %}
   console.log(`WebSocket endpoint: ws://${host}:${port}${wsEndpoint}`);
   {% endif %}
   console.log(`Listening on ${host}:${port}`);
