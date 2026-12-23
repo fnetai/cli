@@ -6,16 +6,14 @@
     "fnet/input.yaml",
     "fnet/output.yaml"
   ],
-  {%- if packageView.isFlow %}
-  {% endif %}
   {% if packageView.npmAuthor %}
     "author": {{ packageView.npmAuthor | dump | safe }},
   {% endif %}
 
   {% if packageView.npmDescription %}
     "description": {{ packageView.npmDescription | dump | safe }},
-  {% endif %}{% if packageView.isFlow %}
-{% endif %}
+  {% endif %}
+
   {% if packageView.projectFormat === 'cjs' %}
     {% if packageView.esmEnabled === true %}
       "main": "dist/default/esm/index.js",
@@ -111,26 +109,23 @@
       ,"cli:install": {{ ('fbin install ./.bin/' + packageView.cliBinResolved + ' --yes') | dump | safe }}
       ,"cli:install:symlink": {{ ('fbin install ./.bin/' + packageView.cliBinResolved + ' --yes --symlink') | dump | safe }}
       ,"cli:uninstall": {{ ('fbin uninstall ' + packageView.cliBinResolved + ' --yes') | dump | safe }}
-{% if packageView.isFlow %}
-{% endif %}    {% endif %}
+
+    {% endif %}
 
     {% if packageView.appEnabled %}
       ,"app": {{ ('bunx serve ' + packageView.appDir + '/') | dump | safe }}
-    {% endif %}{% if packageView.isFlow %}
+    {% endif %}
 
     {% if packageView.playEnabled %}
       ,"play": "bun ./play/index.js"
     {% endif %}
-  },{% else %}
   },
-
-{% endif %}  "devDependencies": {
+  "devDependencies": {
     {% for dep in packageDevDependencies %}
       "{{dep.package}}":"{{dep.version}}" {% if not loop.last%},{%endif%}
     {% endfor%}
   },
-{% if not packageView.isFlow %}
-{% endif %}  "dependencies": {
+  "dependencies": {
     {% for dep in packageDependencies %}
       "{{dep.package}}":"{{dep.version}}" {% if not loop.last%},{%endif%}
     {% endfor%}

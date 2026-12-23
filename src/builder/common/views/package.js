@@ -24,7 +24,7 @@ export function buildPackageView(atom, opts = {}) {
     mcpEnabled: features.cli?.mcp?.enabled === true,
     secretsEnabled: project.secretsEnabled,
     appDir: features.app?.dir ?? '',
-    playEnabled: features.play?.enabled === true,
+    playEnabled: project.isFlow && features.play?.enabled === true,
     typeLabel: project.kind,
     npmAuthor: doc['npm::author'] ?? null,
     npmDescription: doc['npm::description'] ?? null,
