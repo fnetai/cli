@@ -43,32 +43,20 @@ WORKDIR /app
 {% if config.files %}
 # Handle files from config.files
 {% for file in config.files %}
-{% if file.srcfile %}
+
 # Copy file from {{ file.srcfile }} to {{ file.path }}
 COPY {{ file.srcfile }} {{ file.path }}
-{% elif file.content %}
-# Create file {{ file.path }} from raw content
-RUN mkdir -p $(dirname {{ file.path }}) && echo '{{ file.content | replace("\n", "\\n") | replace("'", "'\\''") }}' > {{ file.path }}
-{% elif file.base64 %}
-# Create file {{ file.path }} from base64 content
-RUN mkdir -p $(dirname {{ file.path }}) && echo '{{ file.base64 }}' | base64 -d > {{ file.path }}
-{% endif %}
+
 {% endfor %}
 {% endif %}
 
 {% if params.files %}
 # Handle files from params.files
 {% for file in params.files %}
-{% if file.srcfile %}
+
 # Copy file from {{ file.srcfile }} to {{ file.path }}
 COPY {{ file.srcfile }} {{ file.path }}
-{% elif file.content %}
-# Create file {{ file.path }} from raw content
-RUN mkdir -p $(dirname {{ file.path }}) && echo '{{ file.content | replace("\n", "\\n") | replace("'", "'\\''") }}' > {{ file.path }}
-{% elif file.base64 %}
-# Create file {{ file.path }} from base64 content
-RUN mkdir -p $(dirname {{ file.path }}) && echo '{{ file.base64 }}' | base64 -d > {{ file.path }}
-{% endif %}
+
 {% endfor %}
 {% endif %}
 
