@@ -162,12 +162,12 @@ const FULL_FLOW_YAML = `main:
             - err_msg: e::error.message
     - step_for:
         for:
-          value: [1, 2]
-          in: item
-        steps:
-          - inner:
-              assign:
-                - last: v::item
+          in: e::[1, 2]
+          as: item
+          steps:
+            - inner:
+                assign:
+                  - last: e::c.for.item
     - step_par:
         parallel:
           - a:
@@ -233,8 +233,8 @@ function collectGroupA(tmpRoot) {
     'app/index.js': `export default function App() { return null; }\n`,
   });
   add('bun-node-secrets', 'fnode', {
-    'fnode.yml': `name: bn-secrets\nsecrets:\n  - API_KEY\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n`,
-    'src/index.js': `export default function main(_i, { secret }) { return secret('API_KEY'); }\n`,
+    'fnode.yml': `name: bn-secrets\nsecrets:\n  api_key:\n    description: Test secret\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n`,
+    'src/index.js': `export default function main(_i, { secret }) { return secret('api_key'); }\n`,
   });
   add('bun-node-cli-modes', 'fnode', {
     'fnode.yml': `name: bn-cli\ninput:\n  type: object\n  properties:\n    name:\n      type: string\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
@@ -281,8 +281,8 @@ function collectGroupA(tmpRoot) {
     'fnet/flows.yaml': `${SIMPLE_FLOW_YAML}\n$play:\n  steps:\n    - expect: ok\n`,
   });
   add('bun-flow-secrets', 'fnet', {
-    'fnet.yml': `name: bf-secrets\nsecrets:\n  - FLOW_TOKEN\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n`,
-    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        assign:\n          - tok: s::FLOW_TOKEN\n        return:\n          ok: true\n`,
+    'fnet.yml': `name: bf-secrets\nsecrets:\n  flow_token:\n    description: Test flow secret\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        assign:\n          - tok: s::flow_token\n        return:\n          ok: true\n`,
   });
 
   // Rust Node & Rust Flow (6 profiles)
@@ -291,7 +291,7 @@ function collectGroupA(tmpRoot) {
     'src/index.rs': NODE_INDEX_RS,
   });
   add('rust-node-cli-secrets', 'fnode', {
-    'fnode.yml': `name: rn-cli\nsecrets:\n  - RS_KEY\ninput:\n  type: object\n  properties:\n    name:\n      type: string\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
+    'fnode.yml': `name: rn-cli\nsecrets:\n  rs_key:\n    description: Test Rust node secret\ninput:\n  type: object\n  properties:\n    name:\n      type: string\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
     'src/index.rs': NODE_INDEX_RS,
   });
   add('rust-node-mcp', 'fnode', {
@@ -303,7 +303,7 @@ function collectGroupA(tmpRoot) {
     'fnet/flows.yaml': `main:\n  steps:\n    - done:\n        return:\n          ok: true\n`,
   });
   add('rust-flow-cli-shell-http', 'fnet', {
-    'fnet.yml': `name: rf-cli\nsecrets:\n  - RF_SECRET\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    http:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
+    'fnet.yml': `name: rf-cli\nsecrets:\n  rf_secret:\n    description: Test Rust flow secret\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    http:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - h:\n        http:\n          url: https://example.invalid/ping\n          method: GET\n        result: hres\n    - sh:\n        shell:\n          commands:\n            - echo ok\n        result: sres\n    - done:\n        return:\n          ok: true\n`,
   });
   add('rust-flow-mcp', 'fnet', {
@@ -349,12 +349,16 @@ async function collectGroupC(tmpRoot) {
       const id = `scaffold-${kind}-${rt}`;
       const dir = path.join(tmpRoot, 'C', id);
       fs.mkdirSync(dir, { recursive: true });
-      const res = spawnSync(process.execPath, [cli, 'create', `proj-${kind}-${rt}`, '--runtime', rt], {
-        cwd: dir,
-        encoding: 'utf8',
-        timeout: 60_000,
-        env: { ...process.env, NO_COLOR: '1' },
-      });
+      const res = spawnSync(
+        process.execPath,
+        [cli, 'create', '--name', `proj-${kind}-${rt}`, '--runtime', rt, '--git', 'false', '--build', 'false'],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+          timeout: 60_000,
+          env: { ...process.env, NO_COLOR: '1' },
+        }
+      );
       const replacers = [[dir, '<PROJ>'], [tmpRoot, '<TMP>'], [ROOT, '<CLI_ROOT>']];
       out.push({
         id: `C:${id}`,
@@ -748,6 +752,12 @@ async function main() {
     if (opts.groups.has('E')) fixtures.push(...await collectGroupE(tmpRoot));
 
     fixtures.sort((a, b) => a.id.localeCompare(b.id));
+    const unexpectedNonZero = fixtures
+      .filter((f) => !f.id.startsWith('B:') && f.exitCode !== 0)
+      .map((f) => `${f.id} (exit=${f.exitCode}): ${(f.stderr || f.stdout).slice(0, 200)}`);
+    if (unexpectedNonZero.length > 0) {
+      throw new Error(`Unexpected non-zero exit(s) in Groups A/C/D/E:\n  ${unexpectedNonZero.join('\n  ')}`);
+    }
     const totalFiles = fixtures.reduce((s, f) => s + Object.keys(f.files).length, 0);
     const snapshot = {
       version: 1,
