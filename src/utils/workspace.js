@@ -16,7 +16,153 @@ export const WORKSPACE_MARKER = '.fnet-workspace.json';
 export const WORKSPACE_MARKER_VERSION = 1;
 export const WORKSPACE_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/;
 const RUNTIME_NAMES = new Set(['bun', 'rust']);
-const CLEAN_LOCK_FILE = '.fnet-clean.lock';
+const FLAT_TRASH_RE = /^\.old-\d+-\d+-(.+)$/;
+let cleanSeq = 0;
+
+function isBusyFsError(err) {
+  return err?.code === 'EPERM' || err?.code === 'EBUSY' || err?.code === 'EACCES' || err?.code === 'ENOTEMPTY';
+}
+
+function hasInFlightMarker(dirPath) {
+  try {
+    return fs.readdirSync(dirPath).some((n) => n.startsWith(`${WORKSPACE_MARKER}.`) && n.endsWith('.tmp'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clean legacy flat 1.72.0 (or pre-nesting 3b) entries directly inside `<projectRoot>/.workspace/`.
+ *
+ * - Never removes `.workspace` itself (works safely when `.workspace` is a symlink/junction).
+ * - Always keeps `.workspace/.bin/` and names it when flat entries are cleaned.
+ * - Never removes child folders that hold a valid workspace marker (or are `targetName` / in-flight).
+ * - Leaves unrecognized user files/folders untouched and names them.
+ * - Safe under concurrent first builds via atomic rename to `.old-<pid>-<seq>-<name>` (no lock file,
+ *   no PID check, no waiting). Busy entries (e.g. open handles on Windows) are reported and retried
+ *   on the next build.
+ */
+export function cleanFlatWorkspace(projectRoot, { targetName, warn = console.warn, info = console.log } = {}) {
+  const umbrella = workspaceUmbrellaOf(projectRoot);
+  if (!fs.existsSync(umbrella)) {
+    return { cleaned: false, removed: [], busy: [], keptBin: false, unrecognized: [] };
+  }
+  let entries;
+  try {
+    entries = fs.readdirSync(umbrella, { withFileTypes: true });
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') {
+      return { cleaned: false, removed: [], busy: [], keptBin: false, unrecognized: [] };
+    }
+    throw err;
+  }
+  let hasBin = false;
+  const toRemove = [];
+  const leftovers = [];
+  const unrecognized = [];
+  for (const entry of entries) {
+    if (entry.name === '.bin') {
+      hasBin = true;
+      continue;
+    }
+    const trashMatch = FLAT_TRASH_RE.exec(entry.name);
+    if (trashMatch) {
+      leftovers.push({ name: trashMatch[1], path: path.join(umbrella, entry.name) });
+      continue;
+    }
+    const entryPath = path.join(umbrella, entry.name);
+    let stat;
+    try {
+      stat = fs.lstatSync(entryPath);
+    } catch (err) {
+      if (err?.code === 'ENOENT') continue;
+      throw err;
+    }
+    if (stat.isDirectory() && !stat.isSymbolicLink()) {
+      if (entry.name === targetName || readWorkspaceMarker(entryPath).status === 'valid' || hasInFlightMarker(entryPath)) {
+        continue;
+      }
+    }
+    if (FLAT_WORKSPACE_ENTRIES.has(entry.name)) {
+      toRemove.push({ name: entry.name, path: entryPath });
+    } else {
+      unrecognized.push(entry.name);
+    }
+  }
+  if (toRemove.length === 0 && leftovers.length === 0) {
+    return { cleaned: false, removed: [], busy: [], keptBin: hasBin, unrecognized: unrecognized.sort() };
+  }
+
+  const removed = [];
+  const busy = [];
+
+  for (const item of leftovers) {
+    try {
+      fs.rmSync(item.path, { recursive: true, force: true });
+      removed.push(item.name);
+    } catch (err) {
+      if (err?.code === 'ENOENT') continue;
+      if (isBusyFsError(err)) {
+        busy.push(item.name);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  for (const item of toRemove) {
+    const trashPath = path.join(umbrella, `.old-${process.pid}-${cleanSeq++}-${item.name}`);
+    let moved = false;
+    try {
+      fs.renameSync(item.path, trashPath);
+      moved = true;
+    } catch (err) {
+      if (err?.code === 'ENOENT') continue;
+      if (isBusyFsError(err)) {
+        busy.push(item.name);
+        continue;
+      }
+      throw err;
+    }
+    if (moved) {
+      try {
+        fs.rmSync(trashPath, { recursive: true, force: true });
+        removed.push(item.name);
+      } catch (err) {
+        if (err?.code === 'ENOENT') continue;
+        if (isBusyFsError(err)) {
+          busy.push(item.name);
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  const uniqRemoved = [...new Set(removed)].sort();
+  const uniqBusy = [...new Set(busy)].sort();
+  const uniqUnrecognized = unrecognized.sort();
+
+  if (uniqRemoved.length > 0) {
+    info(`Cleaned old flat ${WORKSPACE}/ layout (removed ${uniqRemoved.length} entries).`);
+  }
+  if (uniqBusy.length > 0) {
+    warn(`Could not remove old flat ${WORKSPACE}/ entries (busy or in use, will retry on next build): ${uniqBusy.join(', ')}.`);
+  }
+  if (hasBin && (uniqRemoved.length > 0 || uniqBusy.length > 0)) {
+    info(`Kept ${WORKSPACE}/.bin/ (existing local binaries).`);
+  }
+  if (uniqUnrecognized.length > 0 && (uniqRemoved.length > 0 || uniqBusy.length > 0)) {
+    warn(`Left unrecognized entries in ${WORKSPACE}/ untouched: ${uniqUnrecognized.join(', ')}.`);
+  }
+  return {
+    cleaned: uniqRemoved.length > 0,
+    removed: uniqRemoved,
+    busy: uniqBusy,
+    keptBin: hasBin,
+    unrecognized: uniqUnrecognized,
+  };
+}
 const FLAT_WORKSPACE_ENTRIES = new Set([
   // Files written/kept by 1.72.0 and pre-nesting 3b flat workspaces
   'package.json', 'Cargo.toml', 'Cargo.lock', 'bun.lock', 'bun.lockb',
@@ -28,173 +174,7 @@ const FLAT_WORKSPACE_ENTRIES = new Set([
   '.cache', '.dev', '.out', '.package', 'fnet', '.conda', 'app', 'cli', 'src-core',
 ]);
 
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
 
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === 'EPERM';
-  }
-}
-
-function dirSizeSafe(targetPath) {
-  let total = 0;
-  let stat;
-  try {
-    stat = fs.lstatSync(targetPath);
-  } catch {
-    return 0;
-  }
-  if (stat.isSymbolicLink() || stat.isFile()) return stat.size;
-  if (!stat.isDirectory()) return 0;
-  let entries;
-  try {
-    entries = fs.readdirSync(targetPath);
-  } catch {
-    return 0;
-  }
-  for (const name of entries) {
-    total += dirSizeSafe(path.join(targetPath, name));
-  }
-  return total;
-}
-
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-function hasInFlightMarker(dirPath) {
-  try {
-    return fs.readdirSync(dirPath).some((n) => n.startsWith(`${WORKSPACE_MARKER}.`) && n.endsWith('.tmp'));
-  } catch {
-    return false;
-  }
-}
-
-function withCleanLock(umbrella, fn) {
-  const lockPath = path.join(umbrella, CLEAN_LOCK_FILE);
-  const deadline = Date.now() + 15_000;
-  let acquired = false;
-  while (!acquired) {
-    try {
-      const fd = fs.openSync(lockPath, 'wx');
-      try {
-        fs.writeFileSync(fd, `${process.pid}\n`, 'utf8');
-      } finally {
-        fs.closeSync(fd);
-      }
-      acquired = true;
-    } catch (err) {
-      if (err?.code === 'ENOENT') return fn();
-      if (err?.code !== 'EEXIST') throw err;
-      try {
-        const stat = fs.statSync(lockPath);
-        const pid = Number(fs.readFileSync(lockPath, 'utf8').trim());
-        const stale = (Date.now() - stat.mtimeMs > 30_000) || (pid > 0 && !isPidAlive(pid));
-        if (stale) {
-          fs.rmSync(lockPath, { force: true });
-          continue;
-        }
-      } catch (readErr) {
-        if (readErr?.code === 'ENOENT') continue;
-      }
-      if (Date.now() >= deadline) {
-        throw workspaceError(`Timed out waiting for workspace cleanup lock (${lockPath}).`);
-      }
-      sleepSync(25);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    try { fs.rmSync(lockPath, { force: true }); } catch {}
-  }
-}
-
-/**
- * Clean legacy flat 1.72.0 (or pre-nesting 3b) entries directly inside `<projectRoot>/.workspace/`.
- *
- * - Never removes `.workspace` itself (works safely when `.workspace` is a symlink/junction).
- * - Always keeps `.workspace/.bin/` and names it when flat entries are cleaned.
- * - Never removes child folders that hold a valid workspace marker (or are `targetName` / in-flight).
- * - Leaves unrecognized user files/folders untouched and names them.
- * - Safe under concurrent first builds via `.workspace/.fnet-clean.lock`.
- */
-export function cleanFlatWorkspace(projectRoot, { targetName, warn = console.warn, info = console.log } = {}) {
-  const umbrella = workspaceUmbrellaOf(projectRoot);
-  if (!fs.existsSync(umbrella)) {
-    return { cleaned: false, removed: [], freedBytes: 0, keptBin: false, unrecognized: [] };
-  }
-  return withCleanLock(umbrella, () => {
-    let entries;
-    try {
-      entries = fs.readdirSync(umbrella, { withFileTypes: true });
-    } catch (err) {
-      if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') {
-        return { cleaned: false, removed: [], freedBytes: 0, keptBin: false, unrecognized: [] };
-      }
-      throw err;
-    }
-    let hasBin = false;
-    const toRemove = [];
-    const unrecognized = [];
-    for (const entry of entries) {
-      if (entry.name === CLEAN_LOCK_FILE) continue;
-      if (entry.name === '.bin') {
-        hasBin = true;
-        continue;
-      }
-      const entryPath = path.join(umbrella, entry.name);
-      let stat;
-      try {
-        stat = fs.lstatSync(entryPath);
-      } catch (err) {
-        if (err?.code === 'ENOENT') continue;
-        throw err;
-      }
-      if (stat.isDirectory() && !stat.isSymbolicLink()) {
-        if (entry.name === targetName || readWorkspaceMarker(entryPath).status === 'valid' || hasInFlightMarker(entryPath)) {
-          continue;
-        }
-      }
-      if (FLAT_WORKSPACE_ENTRIES.has(entry.name)) {
-        toRemove.push({ name: entry.name, path: entryPath });
-      } else {
-        unrecognized.push(entry.name);
-      }
-    }
-    if (toRemove.length === 0) {
-      return { cleaned: false, removed: [], freedBytes: 0, keptBin: hasBin, unrecognized: unrecognized.sort() };
-    }
-    let freedBytes = 0;
-    const removed = [];
-    for (const item of toRemove) {
-      freedBytes += dirSizeSafe(item.path);
-      try {
-        fs.rmSync(item.path, { recursive: true, force: true });
-        removed.push(item.name);
-      } catch (err) {
-        if (err?.code !== 'ENOENT') throw err;
-      }
-    }
-    info(`Cleaned old flat ${WORKSPACE}/ layout (removed ${removed.length} entries, freed ${formatBytes(freedBytes)}).`);
-    if (hasBin) {
-      info(`Kept ${WORKSPACE}/.bin/ (existing local binaries).`);
-    }
-    if (unrecognized.length > 0) {
-      warn(`Left unrecognized entries in ${WORKSPACE}/ untouched: ${unrecognized.sort().join(', ')}.`);
-    }
-    return { cleaned: true, removed: removed.sort(), freedBytes, keptBin: hasBin, unrecognized: unrecognized.sort() };
-  });
-}
 
 const WINDOWS_RESERVED_NAMES = new Set([
   'con', 'prn', 'aux', 'nul',
@@ -295,7 +275,7 @@ export function readWorkspaceMarker(dir) {
       if (fs.lstatSync(full).isSymbolicLink()) {
         return {
           status: 'invalid',
-          reason: `Workspace folder ${WORKSPACE}/${path.basename(full)} must not be a symlink. Symlink ${WORKSPACE} instead if you want to relocate workspaces.`,
+          reason: `Workspace folder ${WORKSPACE}/${path.basename(full)} must not be a symlink.`,
         };
       }
     } catch (err) {
@@ -452,7 +432,7 @@ export function prepareWorkspace(dir, { keep = [], marker, mkdir = [] }) {
     try {
       if (fs.lstatSync(fullDir).isSymbolicLink()) {
         throw workspaceError(
-          `Refusing to use symlinked workspace folder: ${fullDir}. Symlink ${WORKSPACE} instead if you want to relocate workspaces.`
+          `Refusing to use symlinked workspace folder: ${fullDir}.`
         );
       }
     } catch (err) {

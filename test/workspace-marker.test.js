@@ -1019,7 +1019,8 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       const r1 = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
       expect(r1.status).toBe(0);
       const out1 = r1.stdout + r1.stderr;
-      expect(out1).toMatch(/Cleaned old flat \.workspace\/ layout \(removed \d+ entries, freed /);
+      expect(out1).toMatch(/Cleaned old flat \.workspace\/ layout \(removed \d+ entries\)\./);
+      expect(out1).not.toContain('freed ');
       expect(out1).toContain('Kept .workspace/.bin/');
       expect(out1).toContain('Left unrecognized entries in .workspace/ untouched: notes.txt.');
       expect(fs.readFileSync(path.join(ws, '.bin', 'my-local-bin'), 'utf8')).toBe('KEEP-ME-BIN');
@@ -1042,6 +1043,14 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       expect(fs.readFileSync(path.join(ws, 'notes.txt'), 'utf8')).toBe('KEEP-ME-USER');
       expect(fs.existsSync(path.join(ws, 'package.json'))).toBe(false);
       expect(readWorkspaceMarker(path.join(ws, 'bun')).status).toBe('valid');
+
+      // Leftover .old-<pid>-<seq>-<name> trash entries are cleaned on the next build
+      const leftover = path.join(ws, '.old-999999-0-package.json');
+      fs.writeFileSync(leftover, '{"stale":true}', 'utf8');
+      const rLeftover = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+      expect(rLeftover.status).toBe(0);
+      expect(fs.existsSync(leftover)).toBe(false);
+      expect(rLeftover.stdout + rLeftover.stderr).toContain('Cleaned old flat .workspace/ layout (removed 1 entries).');
 
       // Valid workspace named `app` (which is also in FLAT_WORKSPACE_ENTRIES) is NEVER deleted
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', 'app'], proj).status).toBe(0);
@@ -1131,6 +1140,55 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
         expect(readWorkspaceMarker(path.join(target, 'bun')).status).toBe('valid');
       } finally {
         fs.rmSync(root4, { recursive: true, force: true });
+      }
+    }
+
+    // 5. Windows open-file busy folder: build succeeds, reports busy entry, and next build removes it
+    if (process.platform === 'win32') {
+      const root5 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-3c3-busy-')));
+      let holder;
+      try {
+        const proj = path.join(root5, 'busy-proj');
+        fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(proj, 'src', 'index.js'), NODE_JS, 'utf8');
+        fs.writeFileSync(path.join(proj, 'fnode.yml'), 'name: busy-flat\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n', 'utf8');
+        const ws = path.join(proj, WORKSPACE);
+        fs.mkdirSync(path.join(ws, 'target'), { recursive: true });
+        const lockFile = path.join(ws, 'target', 'busy.lock');
+
+        holder = spawn(
+          process.execPath,
+          ['-e', `const fs=require('node:fs'); const fd=fs.openSync(${JSON.stringify(lockFile)},'w'); fs.writeSync(fd,'locked'); console.log('OPEN'); setInterval(()=>{},1000);`],
+          { stdio: ['ignore', 'pipe', 'inherit'] }
+        );
+        await new Promise((resolve, reject) => {
+          let buf = '';
+          const t = setTimeout(() => reject(new Error('holder did not open lock file')), 10_000);
+          holder.stdout.on('data', (c) => {
+            buf += c.toString();
+            if (buf.includes('OPEN')) { clearTimeout(t); resolve(); }
+          });
+          holder.on('error', (err) => { clearTimeout(t); reject(err); });
+        });
+
+        const rBusy = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+        expect(rBusy.status).toBe(0);
+        const busyOut = rBusy.stdout + rBusy.stderr;
+        expect(busyOut).toContain('busy or in use');
+        expect(busyOut).toContain('target');
+        expect(readWorkspaceMarker(path.join(ws, 'bun')).status).toBe('valid');
+
+        holder.kill();
+        await new Promise((resolve) => holder.on('close', resolve));
+        holder = null;
+
+        const rRetry = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+        expect(rRetry.status).toBe(0);
+        expect(fs.existsSync(path.join(ws, 'target'))).toBe(false);
+        expect(fs.readdirSync(ws).some((n) => n.startsWith('.old-'))).toBe(false);
+      } finally {
+        if (holder) { try { holder.kill(); } catch {} }
+        fs.rmSync(root5, { recursive: true, force: true });
       }
     }
   }, 120_000);
