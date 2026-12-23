@@ -274,11 +274,11 @@ function main() {
     );
   }
 
-  // 4. The compares of the generated code against base (COMPARES in lib.mjs)
+  // 4. The compares of the generated code against base (COMPARES in lib.mjs) + baseline harness
   if (suiteSet.has('compares')) {
     if (!opts.baseDir || !fs.existsSync(opts.baseDir)) {
       allOk = false;
-      suites.compares = { pass: 0, fail: COMPARES.length, differ: 0, ms: 0, ok: false };
+      suites.compares = { pass: 0, fail: COMPARES.length + 1, differ: 0, ms: 0, ok: false };
       failures.push({
         suite: 'compares',
         target: 'base-dir',
@@ -292,6 +292,17 @@ function main() {
         cmd: file.endsWith('.sh') ? bashExe : process.execPath,
         args: [path.join(opts.repoDir, '.github/scripts', file), ...strictFlag, opts.baseDir, opts.repoDir],
       }));
+      checks.push({
+        name: 'verify-templates-baseline',
+        cmd: process.execPath,
+        args: [
+          path.join(opts.repoDir, 'scripts', 'verify-templates-baseline.mjs'),
+          '--base-dir', opts.baseDir,
+          '--code-only',
+          '--skip-real',
+          ...(opts.strictCompares ? [] : ['--no-fail-on-diff']),
+        ],
+      });
       let pass = 0;
       let fail = 0;
       let differ = 0;

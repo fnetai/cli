@@ -91,6 +91,17 @@ owns one job and the builder computes decisions before rendering.
 - **Bun CLI (`template/fnode/bun/src/cli/`):** `core/*` and `modes/<mode>/*` include tree (the reference layout that Rust mirrors). Shared/Bun monoliths under `template/common/` and `template/fnet/bun/` follow the same rules as they are split.
 - **A published file carried as it is:** `template/common/end-tree.js` is the built file of `@fnet/end-tree`, copied into a flow that has a `pipeline:` or `call: bin:` step. It is not a template and is never edited here: change the node, publish it, then set its exact version in `package.json` and copy the file (`test/end-tree-vendored.test.js` compares the two). Its Rust counterpart is `template/fnet/rust/src/call_bin/process/**`, written by hand part for part (`machine`, `tree`, `end-tree`, `program`; `speaking` is part of the node's `program`): a change of the rules goes into both. How a step uses it is `call_bin/process/step-program.rs.njk` in Rust and `call-bin/step-process.js.njk` for Bun.
 
+## Strict views (`sealStrictViews`)
+
+When `strictUndefined` is enabled (the default for all CLI templates in `src/builder/common/render-template.js`), `renderTemplate` passes context through `sealStrictViews`, which wraps every top-level context key ending in `View` (and its nested plain objects) in a closed `Proxy` that throws `Unknown key "<prop>" on <viewPath> in template <name>` on unknown property reads. Arrays are left unwrapped.
+
+Four caveats to keep in mind when editing templates that read `*View` objects:
+
+1. `{% for k in view.obj %}` with 1 loop variable over a plain object — use 2 variables (`{% for k, v in view.obj %}`) for plain objects.
+2. `view.obj.length` on a plain object throws `Unknown key "length"` unless `length` is an own key.
+3. Identity comparisons (`view.x == sameObject` / `===`) against an unwrapped reference to the same object evaluate to `false` because `view.x` is wrapped in a `Proxy`.
+4. `view.missing | default(...)` throws `Unknown key "missing"` before Nunjucks's `default` filter runs.
+
 ## Proof and review for template PRs
 
 Every template restructure PR runs:
@@ -102,7 +113,10 @@ Every template restructure PR runs:
    - `.github/scripts/compare-generated-rust-flows.sh --strict` (all `fnet-reference` Rust flows + BPMN)
    - `.github/scripts/compare-rust-flow-ir.mjs --strict` (Rust flow IR codegen corpus)
    - `.github/scripts/compare-generated.sh` and `.github/scripts/compare-generated-packages.sh` (Bun flows and node packages)
-4. **Combinatorial render sweep + negative control:** render the split template across every feature/branch combination against the base commit and verify a deliberate 1-byte mutation fails the harness.
+4. **Front-door baseline & coverage harness (`scripts/verify-templates-baseline.mjs`):**
+   - Standalone: `bun scripts/verify-templates-baseline.mjs --base <ref>` (or `--base-dir <dir>` for a pre-staged checkout), `--code-only` (compares transpiled JS, non-JS files, exitCode, stdout, and stderr), and `--coverage` (enforces `COVERAGE_OK` against `scripts/templates-coverage-exceptions.json`).
+   - Integrated in `bun run preflight`: runs `bun scripts/verify-templates-baseline.mjs --base-dir <baseDir> --code-only --skip-real` during the `compares` suite against the merge-base with `main`.
+5. **Combinatorial render sweep + negative control:** render the split template across every feature/branch combination against the base commit and verify a deliberate 1-byte mutation fails the harness.
 
 ## Related
 

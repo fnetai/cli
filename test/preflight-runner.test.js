@@ -76,13 +76,26 @@ describe('preflight harness helpers & repo wiring', () => {
 
   test('the compares cover Bun and Rust output, and one that passes with differences is told apart', () => {
     for (const file of COMPARES) expect(fs.existsSync(path.join(REPO_ROOT, '.github', 'scripts', file))).toBe(true);
+    expect(fs.existsSync(path.join(REPO_ROOT, 'scripts', 'verify-templates-baseline.mjs'))).toBe(true);
     expect(COMPARES).toContain('compare-generated.sh');
     expect(COMPARES).toContain('compare-generated-packages.sh');
     expect(compareFoundDifferences('6 packages\n\nNo generated file differs.\n')).toBe(false);
     expect(compareFoundDifferences('No generated src/flows/*.rs file differs.')).toBe(false);
+    expect(compareFoundDifferences('CODE_ONLY: ZERO_DIFF (exact match on transpiled JS, non-JS files, exitCode, stdout, and stderr).\n')).toBe(false);
+    expect(compareFoundDifferences('ZERO_DIFF: exact match on files, exitCode, stdout, and stderr.\n')).toBe(false);
+    expect(compareFoundDifferences('CODE_ONLY: Added: 0, Removed: 0, Changed: 2\n  S:x: CHANGED a.js (1B -> 2B)\n')).toBe(true);
     expect(compareFoundDifferences('Files that differ:\n```\n 1 yaml: build.js\n```')).toBe(true);
     expect(compareFoundDifferences('No generated file differs.\n\nBuilt with neither CLI, so not compared (base/pr): x(1/1)')).toBe(true);
     expect(compareFoundDifferences('')).toBe(true);
+
+    const innerSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/inner.mjs'), 'utf8');
+    expect(innerSrc).toContain('verify-templates-baseline.mjs');
+    expect(innerSrc).toContain("'--base-dir'");
+    expect(innerSrc).toContain("'--code-only'");
+    expect(innerSrc).toContain("'--no-fail-on-diff'");
+
+    const runSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/run.mjs'), 'utf8');
+    expect(runSrc).toContain('merge-base');
   });
 
   test('formatOsSummaryLine, computeSlowestFiles, and formatPrPreflightLine produce concise summaries', () => {

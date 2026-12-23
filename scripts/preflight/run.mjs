@@ -122,6 +122,12 @@ function resolveBaseRef(requested) {
   throw new Error(`Cannot resolve git base ref '${requested}'. Run 'git fetch origin main' or pass --base <ref>.`);
 }
 
+function resolveMergeBase(ref) {
+  const r = spawnSync('git', ['merge-base', 'HEAD', ref], { cwd: REPO_ROOT, encoding: 'utf8' });
+  if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+  return ref;
+}
+
 /**
  * Exports a clean snapshot of the current repo working tree (tracked + non-ignored untracked files,
  * excluding node_modules/.workspace/target/.git) into `destDir` AND a `.tar` archive at `tarPath`.
@@ -767,7 +773,7 @@ async function main() {
   }
 
   const headSha = resolveGitSha('HEAD') || 'HEAD';
-  const baseRef = opts.suites.includes('compares') ? resolveBaseRef(opts.baseRef) : opts.baseRef;
+  const baseRef = opts.suites.includes('compares') ? resolveMergeBase(resolveBaseRef(opts.baseRef)) : opts.baseRef;
   const baseSha = resolveGitSha(baseRef) || baseRef;
 
   const runId = `${Date.now()}-${process.pid}`;

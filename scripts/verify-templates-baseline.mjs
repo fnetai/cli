@@ -9,6 +9,8 @@
  *   --base <git-ref>   Compare two checkouts (detached worktree at <git-ref> vs current tree)
  *                      over the exact same fixture suite. Requires ZERO_DIFF on exitCode,
  *                      normalized stdout/stderr, and every emitted file (bytes + sha256).
+ *   --base-dir <dir>   Same as --base, using an already extracted base checkout directory
+ *                      instead of creating a detached git worktree (never deletes <dir>).
  *   --coverage         Run the full fixture suite inside a temporary clone whose
  *                      node_modules/nunjucks is instrumented with scripts/tpl-cov-mark.cjs
  *                      (never modifies worktree node_modules). Measures entry of every
@@ -17,6 +19,11 @@
  *                      scripts/templates-coverage-exceptions.json.
  *
  * Options:
+ *   --code-only        Also hash JS files after whitespace-only transpilation and pass on
+ *                      CODE_ONLY: ZERO_DIFF while still printing byte-level differences.
+ *   --no-fail-on-diff  Report diffs and base expectation failures without exiting non-zero
+ *                      (head expectation failures still fail). Omits the ZERO_DIFF line when
+ *                      diffs exist so preflight can flag the compare as differing.
  *   --concurrency <n>  Parallel build workers (default: 8)
  *   --write-miss <dir> Optional directory to write miss.txt / files-miss.txt during --coverage
  *   --skip-real        Skip optional ~/Desktop/flownet/* projects
@@ -44,8 +51,10 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 function parseArgs(argv) {
   const opts = {
     base: '',
+    baseDir: '',
     coverage: false,
     codeOnly: false,
+    noFailOnDiff: false,
     concurrency: 8,
     writeMiss: '',
     skipReal: false,
@@ -54,16 +63,24 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--base' && argv[i + 1]) opts.base = argv[++i];
+    else if (a === '--base-dir' && argv[i + 1]) opts.baseDir = path.resolve(argv[++i]);
     else if (a === '--coverage') opts.coverage = true;
     else if (a === '--code-only') opts.codeOnly = true;
+    else if (a === '--no-fail-on-diff') opts.noFailOnDiff = true;
     else if (a === '--concurrency' && argv[i + 1]) opts.concurrency = Math.max(1, Number(argv[++i]) || 8);
     else if (a === '--write-miss' && argv[i + 1]) opts.writeMiss = path.resolve(argv[++i]);
     else if (a === '--skip-real') opts.skipReal = true;
     else if (a === '--init-exceptions') opts.initExceptions = true;
     else throw new Error(`Unknown argument: ${a}`);
   }
-  if (!opts.base && !opts.coverage) {
-    throw new Error('Specify --base <git-ref> and/or --coverage');
+  if (opts.base && opts.baseDir) {
+    throw new Error('Specify at most one of --base <git-ref> or --base-dir <dir>');
+  }
+  if (opts.baseDir && !fs.existsSync(opts.baseDir)) {
+    throw new Error(`--base-dir does not exist: ${opts.baseDir}`);
+  }
+  if (!opts.base && !opts.baseDir && !opts.coverage) {
+    throw new Error('Specify --base <git-ref>, --base-dir <dir>, and/or --coverage');
   }
   return opts;
 }
@@ -142,11 +159,11 @@ function normalizeText(text, replacers = []) {
   let out = String(text || '').replace(/\r\n/g, '\n');
   for (const [needle, sub] of replacers) {
     if (!needle) continue;
-    out = out.split(needle).join(sub);
     try {
       const real = fs.realpathSync(needle);
       if (real !== needle) out = out.split(real).join(sub);
     } catch {}
+    out = out.split(needle).join(sub);
   }
   // Concurrent `bun install` runs inside deploy/project-update fixtures intermittently emit
   // progress/lockfile status lines on stderr depending on cache timing while all output files
@@ -2098,9 +2115,9 @@ async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, cov
         fs.mkdirSync(path.join(projDir, rel), { recursive: true });
       }
     } else if (fixture.source === 'repo') {
-      const srcAbs = path.join(cliRoot, fixture.srcDirRel);
+      const srcAbs = path.join(ROOT, fixture.srcDirRel);
       if (!fs.existsSync(srcAbs)) {
-        throw new Error(`Missing required in-repo project in ${cliRoot}: ${fixture.srcDirRel}`);
+        throw new Error(`Missing required in-repo project in ${ROOT}: ${fixture.srcDirRel}`);
       }
       copyProjectClean(srcAbs, projDir, { keepDotFnet: true });
     } else if (fixture.source === 'real') {
@@ -2435,17 +2452,26 @@ async function main() {
       }
     }
 
-    if (opts.base) {
-      baseWorktree = path.join(tmpRoot, 'base-cli');
-      execFileSync('git', ['worktree', 'add', '--detach', baseWorktree, opts.base], {
-        cwd: ROOT,
-        stdio: 'inherit',
-      });
-      fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(baseWorktree, 'node_modules'));
+    if (opts.base || opts.baseDir) {
+      let baseRoot;
+      let baseLabel;
+      if (opts.baseDir) {
+        baseRoot = opts.baseDir;
+        baseLabel = opts.baseDir;
+      } else {
+        baseWorktree = path.join(tmpRoot, 'base-cli');
+        execFileSync('git', ['worktree', 'add', '--detach', baseWorktree, opts.base], {
+          cwd: ROOT,
+          stdio: 'inherit',
+        });
+        fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(baseWorktree, 'node_modules'));
+        baseRoot = baseWorktree;
+        baseLabel = opts.base;
+      }
 
       const [baseRun, headRun] = await Promise.all([
         runSuiteAgainstCli({
-          cliRoot: baseWorktree,
+          cliRoot: baseRoot,
           fixtures,
           workDir: path.join(tmpRoot, 'base-work'),
           concurrency: Math.max(1, Math.floor(opts.concurrency / 2)),
@@ -2460,8 +2486,8 @@ async function main() {
         }),
       ]);
 
-      console.log(`Two-checkout run: base=${opts.base} (${baseRun.elapsedSec}s), head=WORKTREE (${headRun.elapsedSec}s)`);
-      if (reportExpectationErrors(`base:${opts.base}`, baseRun.results)) failed = true;
+      console.log(`Two-checkout run: base=${baseLabel} (${baseRun.elapsedSec}s), head=WORKTREE (${headRun.elapsedSec}s)`);
+      if (reportExpectationErrors(`base:${baseLabel}`, baseRun.results) && !opts.noFailOnDiff) failed = true;
       if (reportExpectationErrors('head', headRun.results)) failed = true;
 
       const totalFiles = headRun.results.reduce((s, f) => s + Object.keys(f.files).length, 0);
@@ -2483,7 +2509,7 @@ async function main() {
         if (codeCmp.diffs.length > 0) {
           for (const line of codeCmp.diffs.slice(0, 60)) console.error(`  ${line}`);
           if (codeCmp.diffs.length > 60) console.error(`  ... (${codeCmp.diffs.length - 60} more)`);
-          failed = true;
+          if (!opts.noFailOnDiff) failed = true;
         } else {
           console.log('CODE_ONLY: ZERO_DIFF (exact match on transpiled JS, non-JS files, exitCode, stdout, and stderr).');
         }
@@ -2493,7 +2519,7 @@ async function main() {
         if (diffs.length > 0) {
           for (const line of diffs.slice(0, 60)) console.error(`  ${line}`);
           if (diffs.length > 60) console.error(`  ... (${diffs.length - 60} more)`);
-          failed = true;
+          if (!opts.noFailOnDiff) failed = true;
         } else {
           console.log('ZERO_DIFF: exact match on files, exitCode, stdout, and stderr.');
         }

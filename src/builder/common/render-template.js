@@ -3,17 +3,6 @@ import path from 'node:path';
 import nunjucks from 'nunjucks';
 import { registerJsEscapeFilters } from './js-escape.js';
 
-/**
- * Renders a compiled nunjucks template and gives back its text, or throws the error of the
- * template where it happened (fnetai/cli#128).
- *
- * A synchronous render() of a template that includes a broken one gives null and throws the
- * error later, outside the build: the build went on with an empty file and ended without a
- * word. The callback of render() gets the error.
- * @param {Object} template - A template from `compilePartialFile` / `new nunjucks.Template`.
- * @param {Object} context - What the template reads.
- * @param {string} name - The template, as the error names it.
- */
 const PROXY_PASSTHROUGH = new Set([
   'toJSON',
   'then',
@@ -54,6 +43,15 @@ function wrapStrictView(obj, viewPath, templateName) {
  * Wraps every top-level context key ending in `View` (and its nested plain objects) in a
  * closed Proxy that throws on unknown property reads, naming the view, key, and template.
  * Arrays are left unwrapped so loop items with optional keys and array methods work normally.
+ *
+ * Caveats when writing templates against sealed `*View` objects:
+ * 1. `{% for k in view.obj %}` with 1 loop variable over a plain object: use 2 variables
+ *    (`{% for k, v in view.obj %}`) for plain objects.
+ * 2. `view.obj.length` on a plain object throws `Unknown key "length"` unless `length` is an own key.
+ * 3. Identity comparisons (`view.x == sameObject` / `===`) against an unwrapped reference to
+ *    the same object evaluate to `false` because `view.x` is wrapped in a Proxy.
+ * 4. `view.missing | default(...)` throws `Unknown key "missing"` before Nunjucks's `default`
+ *    filter runs.
  */
 export function sealStrictViews(context, templateName = '<template>') {
   if (!context || typeof context !== 'object') return context;
@@ -68,6 +66,17 @@ export function sealStrictViews(context, templateName = '<template>') {
   return sealed || context;
 }
 
+/**
+ * Renders a compiled nunjucks template and gives back its text, or throws the error of the
+ * template where it happened (fnetai/cli#128).
+ *
+ * A synchronous render() of a template that includes a broken one gives null and throws the
+ * error later, outside the build: the build went on with an empty file and ended without a
+ * word. The callback of render() gets the error.
+ * @param {Object} template - A template from `compilePartialFile` / `new nunjucks.Template`.
+ * @param {Object} context - What the template reads.
+ * @param {string} name - The template, as the error names it.
+ */
 export function renderTemplate(template, context, name) {
   const effectiveContext = template?.env?._strictUndefined
     ? sealStrictViews(context, name)

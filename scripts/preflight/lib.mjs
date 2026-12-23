@@ -25,7 +25,10 @@ export const COMPARES = [
  */
 export function compareFoundDifferences(output) {
   const said = String(output);
-  return !/^No generated .*differs\.$/m.test(said) || /^Built with neither CLI/m.test(said);
+  const noDiff =
+    /^No generated .*differs\.$/m.test(said) ||
+    /^(?:CODE_ONLY: )?ZERO_DIFF\b/m.test(said);
+  return !noDiff || /^Built with neither CLI/m.test(said);
 }
 
 export const ALL_SUITES = ['fast', 'rust-e2e', 'conformance', 'compares', 'install-no-node'];
