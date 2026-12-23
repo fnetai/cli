@@ -167,6 +167,13 @@ export default async function initFeatures(apiContext) {
   }
 
   features.cli.enabled = features.cli.enabled === true && (atom.doc.features.form_enabled === false || features.cli.extend === true || features.cli.enabled === true);
+  if (features.cli.fargs === true) {
+    features.cli.fargs = { enabled: true };
+  } else if (features.cli.fargs === false) {
+    features.cli.fargs = { enabled: false };
+  } else if (features.cli.fargs && typeof features.cli.fargs === 'object') {
+    features.cli.fargs = { enabled: true, ...features.cli.fargs };
+  }
   // Under the bun runtime the program is always an ES module (bun builds it so).
   features.cli.format = 'esm';
   features.cli.folder = features.cli.folder || "esm";

@@ -612,6 +612,31 @@
       }
     },
     {
+      "id": "cli-fargs",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "cli.fargs",
+      "support": {
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "node": "refuse",
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Feature 'cli.fargs' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.fargs: false"
+      }
+    },
+    {
       "id": "removed-node-features",
       "kind": "removed_node_feature",
       "inMatrix": false,

@@ -12,7 +12,9 @@ import {
   bindRunContextCommand,
   bindCompileCommand,
   bindCliInstallCommand,
-  bindInstallCommand
+  bindInstallCommand,
+  checkSingleDashCliFlags,
+  PASSTHROUGH_COMMANDS
 } from '../utils/cli-utils.js';
 import { createContext } from './context.js';
 
@@ -42,6 +44,7 @@ setupEnvironment();
  */
 async function main() {
   try {
+    checkSingleDashCliFlags(process.argv.slice(2), { passthroughCommands: PASSTHROUGH_COMMANDS });
     // Create the yargs instance
     let cmdBuilder = yargs(process.argv.slice(2))
       .scriptName('fnode')

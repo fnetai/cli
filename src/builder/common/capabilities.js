@@ -106,7 +106,7 @@ export function evaluateFeatureCapabilities({ runtime, kind, features, warn = co
     }
     if (cap.configPath && !cap.option) {
       const raw = readConfigPath(f, cap.configPath);
-      if (raw === true || raw?.enabled === true) {
+      if (raw !== undefined && !isDisablingOnlyFeatureValue(raw) && raw?.enabled !== false) {
         enforceCapability(cap, { runtime, kind, warn });
       }
     }

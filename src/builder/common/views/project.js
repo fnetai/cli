@@ -10,7 +10,8 @@ export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) 
   const features = atom?.doc?.features || {};
   const format = features.project?.format || features.project_format || 'esm';
   const fargsRaw = features.cli?.fargs ?? null;
-  const fargsEnabled = Boolean(fargsRaw && fargsRaw.enabled !== false);
+  const fargsObj = fargsRaw && typeof fargsRaw === 'object' ? fargsRaw : null;
+  const fargsEnabled = fargsRaw === true || Boolean(fargsObj && fargsObj.enabled !== false);
   return {
     kind: kind === 'flow' ? 'flow' : 'node',
     isFlow: kind === 'flow',
@@ -30,8 +31,8 @@ export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) 
     appDefaultEntryFile: features.app_default_entry_file ?? 'index.js',
     fargs: {
       enabled: fargsEnabled,
-      default: fargsEnabled ? (fargsRaw.default ?? null) : null,
-      tags: fargsEnabled ? (fargsRaw.tags ?? null) : null,
+      default: fargsEnabled ? (fargsObj?.default ?? null) : null,
+      tags: fargsEnabled ? (fargsObj?.tags ?? null) : null,
     },
   };
 }

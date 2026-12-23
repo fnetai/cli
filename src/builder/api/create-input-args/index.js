@@ -45,9 +45,9 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
     };
   };
 
-  if (atom.doc.features.cli.fargs && atom.doc.features.cli.fargs?.enabled !== false) {
+  if (atom.doc.features.cli.fargs && atom.doc.features.cli.fargs !== false && atom.doc.features.cli.fargs?.enabled !== false) {
 
-    const fargsOptions = atom.doc.features.cli.fargs;
+    const fargsOptions = typeof atom.doc.features.cli.fargs === 'object' ? atom.doc.features.cli.fargs : {};
 
     const fargs = { type: "string", description: "Config name to load args", hidden: false };
     const ftag = { type: "array", description: "Tags to filter the config", hidden: false };

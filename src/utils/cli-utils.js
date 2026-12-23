@@ -55,6 +55,44 @@ export async function runInPlace(command, args, { cwd, env, processManager }) {
 }
 
 /**
+ * Reject or warn on single-dash spellings of Flownet's own multi-letter flags (`-ftag`, `-fargs`,
+ * `-fworkspace`) before `--`. On pass-through commands (or `alwaysPassthrough` such as `frun`),
+ * prints one warning line and leaves the argument untouched for the child command.
+ *
+ * @param {string[]} rawArgv - `process.argv.slice(2)`
+ * @param {{ passthroughCommands?: Set<string>, alwaysPassthrough?: boolean, warn?: (msg: string) => void }} [options]
+ */
+export function checkSingleDashCliFlags(rawArgv, { passthroughCommands = new Set(), alwaysPassthrough = false, warn = console.error } = {}) {
+  const args = Array.isArray(rawArgv) ? rawArgv : [];
+  const endIdx = args.indexOf('--');
+  const before = endIdx === -1 ? args : args.slice(0, endIdx);
+  const firstToken = before.find((a) => !a.startsWith('-'));
+  const isPassthrough = alwaysPassthrough || (firstToken !== undefined && passthroughCommands.has(firstToken));
+
+  const seenWarn = new Set();
+  for (const arg of before) {
+    const m = /^-(ftag|fargs|fworkspace)(?:=.*)?$/.exec(arg);
+    if (!m) continue;
+    const name = m[1];
+    const flag = `-${name}`;
+    if (isPassthrough) {
+      if (!seenWarn.has(flag)) {
+        seenWarn.add(flag);
+        warn(`Warning: '${flag}' has a single dash and is passed to the command as-is; Flownet's own flag is '--${name}' (two dashes).`);
+      }
+      continue;
+    }
+    warn(`Error: Unknown flag '${flag}'. Use '--${name}' (two dashes).`);
+    process.exit(1);
+  }
+}
+
+export const PASSTHROUGH_COMMANDS = new Set([
+  'bun', 'cargo', 'serve', 'watch', 'app', 'cli', 'cli:dev',
+  'cli:compile', 'cli:compile:dev', 'compile', 'cdk', 'aws', 'with', 'run',
+]);
+
+/**
  * Take the CLI's own `--ftag` out of the arguments a pass-through command forwards (#482).
  * The tag is the CLI's (it picks the project's tagged values); the program, npm, bun or Cargo
  * would get an option it does not know. Only before a `--`: what follows it is the program's,

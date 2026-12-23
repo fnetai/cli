@@ -130,6 +130,16 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
   (`npm::version`, else `0.1.0`), or a deploy, for a published package. A program compiled into
   one executable (an ES module program: every bun project) has no package.json beside it and
   says the same, built in (since 1.45.0; it said `Unknown` before).
+- **Config-file arguments (`features.cli.fargs`):** on the `bun` runtime, `features.cli.fargs: true`
+  (shorthand for `{ enabled: true }`) or `{ enabled: true, default: <name>, tags: [...] }` loads
+  initial input from `@fnet/config` when `--fargs <name>` is passed (with optional `--ftag`).
+  `features.cli.fargs` is not supported on the Rust runtime yet and is refused at build time;
+  for a dual-runtime project, turn it off for Rust with `t::rust::s::features.cli.fargs: false`.
+- **Two dashes on CLI flags:** Flownet's own flags are `--ftag`, `--fargs`, and `--fworkspace`.
+  Single-dash `-ftag`, `-fargs`, or `-fworkspace` before `--` exits `1` on Flownet's own commands
+  (`build`, `deploy`, `yml`, `file`, etc.). On pass-through commands that hand arguments to a
+  program (`cli`, `with`, `bun`, `cargo`, `frun`, etc.), it prints one warning line and passes
+  the argument through unchanged.
 
 Reference: `program/01.yml`.
 
