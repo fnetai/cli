@@ -1,0 +1,138 @@
+{# Windows console control handler, taskkill fallback, and ending loop for windows.rs.njk (fnetai/cli#527). #}
+
+    async fn taskkill(pid: u32) {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+    }
+
+    static WIN_CTRL_TX: OnceLock<tokio::sync::mpsc::UnboundedSender<u32>> = OnceLock::new();
+
+    extern "system" fn win_ctrl_handler(ctrl_type: u32) -> i32 {
+        match ctrl_type {
+            CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT => {
+                if let Some(tx) = WIN_CTRL_TX.get() {
+                    let _ = tx.send(ctrl_type);
+                }
+                if ctrl_type == CTRL_CLOSE_EVENT {
+                    // Windows terminates the process as soon as the CTRL_CLOSE_EVENT handler returns;
+                    // wait up to 4.5 s for our Tokio cleanup task to finish within its 4 s grace cap.
+                    let deadline = Instant::now() + Duration::from_millis(4500);
+                    while !program().over.load(Ordering::SeqCst) && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                }
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    pub fn install_windows_ctrl_handler(tx: tokio::sync::mpsc::UnboundedSender<u32>) {
+        let _ = WIN_CTRL_TX.set(tx);
+        unsafe {
+            let _ = SetConsoleCtrlHandler(Some(win_ctrl_handler), 1);
+        }
+    }
+
+    pub async fn end_on_windows_many(
+        roots: &[Root],
+        grace: Duration,
+        heard: bool,
+        is_close: bool,
+        whole: bool,
+        mark: Option<&str>,
+    ) {
+        let (mut target_jobs, mut fallback_pids) = take_targets(roots, whole, mark);
+        if !heard {
+            terminate_and_wait(target_jobs, 1).await;
+            for pid in fallback_pids {
+                taskkill(pid).await;
+            }
+            return;
+        }
+        let mut effective_grace = if is_close { grace.min(WIN_CLOSE_GRACE_CAP) } else { grace };
+        let began = Instant::now();
+        let mut cmd_only_streak: HashMap<usize, usize> = HashMap::new();
+
+        while !target_jobs.is_empty() || !fallback_pids.is_empty() {
+            let closing_now = is_close || program().win_closing.load(Ordering::SeqCst);
+            if closing_now {
+                effective_grace = effective_grace.min(WIN_CLOSE_GRACE_CAP);
+            }
+            let speaker_cushion = if closing_now {
+                effective_grace
+            } else {
+                effective_grace + Duration::from_millis(500)
+            };
+            let elapsed = began.elapsed();
+            let hurried = program().hurry.load(Ordering::SeqCst);
+            let expired = hurried || elapsed >= effective_grace;
+            let active_speakers = Speaking::others();
+
+            let mut still_jobs = Vec::with_capacity(target_jobs.len());
+            let mut to_terminate = Vec::new();
+            for job in target_jobs {
+                let Some(pids) = query_job_pids(job.handle) else {
+                    // Unknown (`None`) is NOT empty: wait until grace expires or hurry arrives.
+                    if expired {
+                        cmd_only_streak.remove(&job.handle);
+                        to_terminate.push(job);
+                    } else {
+                        still_jobs.push(job);
+                    }
+                    continue;
+                };
+                if pids.is_empty() {
+                    cmd_only_streak.remove(&job.handle);
+                    close_job(job.handle);
+                    continue;
+                }
+                let has_active_speaker = !hurried
+                    && !active_speakers.is_empty()
+                    && pids.iter().any(|pid| active_speakers.contains(pid));
+                let job_expired = hurried || elapsed >= if has_active_speaker { speaker_cushion } else { effective_grace };
+                if job_expired {
+                    cmd_only_streak.remove(&job.handle);
+                    to_terminate.push(job);
+                    continue;
+                }
+                // Change 6: only terminate `cmd.exe` stuck on "Terminate batch job (Y/N)?" after two
+                // consecutive polls following a console signal.
+                if only_cmd_left(&pids) {
+                    let streak = cmd_only_streak.entry(job.handle).or_insert(0);
+                    *streak += 1;
+                    if *streak >= 2 {
+                        cmd_only_streak.remove(&job.handle);
+                        to_terminate.push(job);
+                        continue;
+                    }
+                } else {
+                    cmd_only_streak.insert(job.handle, 0);
+                }
+                still_jobs.push(job);
+            }
+            target_jobs = still_jobs;
+            if !to_terminate.is_empty() {
+                terminate_and_wait(to_terminate, EXIT_SIGINT as u32).await;
+            }
+
+            fallback_pids.retain(|&pid| is_alive_win(pid));
+            if expired && !fallback_pids.is_empty() {
+                for pid in fallback_pids.drain(..) {
+                    taskkill(pid).await;
+                }
+            }
+            if !target_jobs.is_empty() || !fallback_pids.is_empty() {
+                tokio::time::sleep(WIN_POLL).await;
+            }
+        }
+    }
+
+    pub async fn end_on_windows(root: &Root, mark: Option<&str>) {
+        end_on_windows_many(std::slice::from_ref(root), Duration::ZERO, false, false, false, mark).await;
+    }

@@ -372,7 +372,7 @@ features:
 
   test('select_descendants enforces parent <= kid <= snapshot across all BFS levels (cross-platform rustc unit test)', () => {
     const winTemplate = fs.readFileSync(
-      path.resolve(import.meta.dir, '../template/fnet/rust/src/call_bin/process/windows.rs.njk'),
+      path.resolve(import.meta.dir, '../template/fnet/rust/src/call_bin/process/windows/descendants.rs.njk'),
       'utf8'
     );
     const start = winTemplate.indexOf('    fn select_descendants(');

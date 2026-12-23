@@ -1,0 +1,144 @@
+{# Win32 FFI bindings, constants, and handle/process query helpers for windows.rs.njk (fnetai/cli#527). #}
+
+    const JOB_OBJECT_BASIC_PROCESS_ID_LIST: i32 = 3;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
+    const JOB_OBJECT_LIMIT_BREAKAWAY_OK: u32 = 0x0000_0800;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    const PROCESS_SET_QUOTA: u32 = 0x0100;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const ERROR_MORE_DATA: u32 = 234;
+    const STILL_ACTIVE: u32 = 259;
+
+    pub const CTRL_C_EVENT: u32 = 0;
+    pub const CTRL_BREAK_EVENT: u32 = 1;
+    pub const CTRL_CLOSE_EVENT: u32 = 2;
+
+    /// Windows terminates a console process ~5 s after `CTRL_CLOSE_EVENT` (measured 5009–5040 ms).
+    pub const WIN_CLOSE_GRACE_CAP: Duration = Duration::from_millis(4000);
+    const WIN_POLL: Duration = Duration::from_millis(50);
+    const WIN_KILL_POLL: Duration = Duration::from_millis(10);
+    const WIN_KILL_MAX_WAIT: Duration = Duration::from_millis(1000);
+    const WIN_INVALID_HANDLE: usize = usize::MAX;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; 260],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(security_attrs: *const std::ffi::c_void, name: *const u16) -> usize;
+        fn SetInformationJobObject(job: usize, info_class: i32, info: *const std::ffi::c_void, len: u32) -> i32;
+        fn QueryInformationJobObject(
+            job: usize,
+            info_class: i32,
+            info: *mut std::ffi::c_void,
+            len: u32,
+            ret_len: *mut u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: usize, process: usize) -> i32;
+        fn TerminateJobObject(job: usize, exit_code: u32) -> i32;
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> usize;
+        fn GetExitCodeProcess(process: usize, exit_code: *mut u32) -> i32;
+        fn GetProcessTimes(
+            process: usize,
+            creation: *mut u64,
+            exit: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+        fn GetSystemTimeAsFileTime(filetime: *mut u64);
+        fn CloseHandle(handle: usize) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> usize;
+        fn Process32FirstW(snapshot: usize, entry: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(snapshot: usize, entry: *mut ProcessEntry32W) -> i32;
+        fn QueryFullProcessImageNameW(process: usize, flags: u32, exe_name: *mut u16, size: *mut u32) -> i32;
+        fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
+        fn GetLastError() -> u32;
+        fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+
+    fn is_valid_handle(h: usize) -> bool {
+        h != 0 && h != WIN_INVALID_HANDLE
+    }
+
+    fn close_job(job: usize) {
+        if is_valid_handle(job) {
+            unsafe {
+                let _ = CloseHandle(job);
+            }
+        }
+    }
+
+    fn is_cmd_exe(pid: u32) -> bool {
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if !is_valid_handle(h) {
+            return false;
+        }
+        let mut buf = [0u16; 512];
+        let mut size = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut size) };
+        unsafe {
+            let _ = CloseHandle(h);
+        }
+        if ok == 0 {
+            return false;
+        }
+        let full = String::from_utf16_lossy(&buf[..size as usize]);
+        let base = full.rsplit(['\\', '/']).next().unwrap_or(&full);
+        base.eq_ignore_ascii_case("cmd.exe")
+    }
+
+    fn only_cmd_left(pids: &[u32]) -> bool {
+        !pids.is_empty() && pids.iter().all(|&pid| is_cmd_exe(pid))
+    }
+
+    fn is_alive_win(pid: u32) -> bool {
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if !is_valid_handle(h) {
+            return false;
+        }
+        let mut code: u32 = 0;
+        let ok = unsafe { GetExitCodeProcess(h, &mut code) };
+        unsafe {
+            let _ = CloseHandle(h);
+        }
+        ok != 0 && code == STILL_ACTIVE
+    }
+
+    fn read_created_at_handle(h: usize) -> Option<u64> {
+        let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
+        let ok = unsafe { GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) };
+        (ok != 0).then_some(c)
+    }
+
+    /// Current UTC system time as Windows 100-ns `FILETIME`.
+    pub fn current_win_filetime() -> Option<u64> {
+        let mut ft: u64 = 0;
+        unsafe {
+            GetSystemTimeAsFileTime(&mut ft);
+        }
+        (ft > 0).then_some(ft)
+    }
+
+    /// Does this process have a console attached?
+    /// Uses `GetConsoleProcessList` (> 0) rather than `GetConsoleWindow()`, because a hidden
+    /// console (`CREATE_NO_WINDOW`, as CI runners use) has no window (`hwnd=0`) yet still receives
+    /// `GenerateConsoleCtrlEvent`. Returns `false` only for `DETACHED_PROCESS` / no console.
+    pub fn has_windows_console() -> bool {
+        let mut buf = [0u32; 8];
+        unsafe { GetConsoleProcessList(buf.as_mut_ptr(), buf.len() as u32) > 0 }
+    }
