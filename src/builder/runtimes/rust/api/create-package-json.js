@@ -17,7 +17,9 @@ function buildStageScript(profile, binName, exeExt) {
   const binFile = `${binName}${exeExt}`;
   const cargoArgs = profile === 'release'
     ? ['build', '--release', '--bin', binName, '--message-format=json-render-diagnostics']
-    : ['build', '--bin', binName, '--message-format=json-render-diagnostics'];
+    : (profile === 'debug' || profile === 'dev')
+      ? ['build', '--bin', binName, '--message-format=json-render-diagnostics']
+      : ['build', '--profile', profile, '--bin', binName, '--message-format=json-render-diagnostics'];
   const argsLiteral = `[${cargoArgs.map(sq).join(',')},...process.argv.slice(1)]`;
   return (
     `bun -e "const fs=require('node:fs'),p=require('node:path'),{spawnSync}=require('node:child_process');` +
@@ -41,7 +43,8 @@ export default async function createPackageJsonRust({ atom, context, njEnv, setP
   const templatePath = path.resolve(templateDir, 'package.json.njk');
   const exeExt = process.platform === 'win32' ? '.exe' : '';
   const binName = atom.doc.features.rust.binName;
-  const cliCompileScript = buildStageScript('release', binName, exeExt);
+  const compileProfile = atom.doc.features?.cli?.trim === false ? 'release' : 'dist';
+  const cliCompileScript = buildStageScript(compileProfile, binName, exeExt);
   const cliCompileDevScript = buildStageScript('debug', binName, exeExt);
   const rendered = await renderPartialFile(
     templatePath,

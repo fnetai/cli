@@ -139,6 +139,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
       ...base,
       ...flags,
       cliEnabled: atom?.doc?.features?.cli?.enabled === true,
+      cliTrim: atom?.doc?.features?.cli?.trim !== false,
       printSteps: ps.enabled,
       printStepsTimestamp: ps.timestamp,
       processSpec: PROCESS_SPEC,

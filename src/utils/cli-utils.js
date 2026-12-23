@@ -338,7 +338,9 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           if (!rustMeta.cliEnabled) {
             throw new Error('CLI is disabled for this Rust workspace (features.cli: false).');
           }
-          const profile = dev ? 'debug' : 'release';
+          const cfgRustTrim = context.project?.projectFileParsed?.features?.cli?.trim;
+          const rustTrim = cfgRustTrim !== undefined ? cfgRustTrim !== false : rustMeta.cliTrim !== false;
+          const profile = dev ? 'debug' : (rustTrim ? 'dist' : 'release');
           const extraArgs = rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs;
           console.log(chalk.blue(`Compiling Rust CLI (${profile})...`));
           const staged = await buildRustBinary({

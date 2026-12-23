@@ -204,6 +204,7 @@ export function readRustWorkspaceMeta(workspaceDir) {
   const crateName = doc?.features?.rust?.crateName || toCrateName(doc?.['cargo::name'] || doc?.name || pkg?.name);
   const binName = doc?.features?.rust?.binName || doc?.features?.cli?.bin || crateName;
   const cliEnabled = doc?.features?.cli?.enabled !== false;
+  const cliTrim = doc?.features?.cli?.trim !== false;
   const projectName = doc?.name || pkg?.name || crateName;
   const projectVersion = String(doc?.features?.rust?.version || pkg?.version || '0.1.0');
 
@@ -220,7 +221,7 @@ export function readRustWorkspaceMeta(workspaceDir) {
     }
   }
 
-  return { crateName, binName, cliEnabled, projectName, projectVersion, entry };
+  return { crateName, binName, cliEnabled, cliTrim, projectName, projectVersion, entry };
 }
 
 export async function runCargoUpdate({ workspaceDir, inherit = true, env, extraArgs = [], cargoBin = 'cargo' }) {

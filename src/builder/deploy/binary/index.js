@@ -456,7 +456,7 @@ function stageBinaryBuildCrate({
     ? atom.rustDependencies.map(d => d.tomlLine)
     : readDependenciesFromCargoToml(path.join(workspaceDir, 'Cargo.toml'));
 
-  const cargoToml = [
+  const cargoTomlLines = [
     '[package]',
     `name = ${JSON.stringify(crateName)}`,
     `version = ${JSON.stringify(version)}`,
@@ -472,9 +472,19 @@ function stageBinaryBuildCrate({
     '',
     '[dependencies]',
     ...depLines,
-    '',
-  ].join('\n');
-  fs.writeFileSync(path.join(crateDir, 'Cargo.toml'), cargoToml, 'utf8');
+  ];
+  if (atom?.doc?.features?.cli?.trim !== false) {
+    cargoTomlLines.push(
+      '',
+      '[profile.dist]',
+      'inherits = "release"',
+      'strip = true',
+      'lto = "thin"',
+      'codegen-units = 1',
+    );
+  }
+  cargoTomlLines.push('');
+  fs.writeFileSync(path.join(crateDir, 'Cargo.toml'), cargoTomlLines.join('\n'), 'utf8');
 
   // Copy Cargo.lock if present so Cargo reuses the exact resolved dependency graph.
   const wsLock = path.join(workspaceDir, 'Cargo.lock');
@@ -529,7 +539,8 @@ export default async function deployToBinary({
     (typeof params.name === 'string' && params.name.trim()) ||
     workspaceBinName
   );
-  const profile = String(params.profile || 'release');
+  const defaultProfile = atom?.doc?.features?.cli?.trim === false ? 'release' : 'dist';
+  const profile = String(params.profile || defaultProfile);
   const versionInFilename = params.versionInFilename === true || params.version_in_filename === true;
   const { version, tracksTargetVersion } = resolveBinaryVersion({ target, atom });
 

@@ -78,7 +78,7 @@ export const installProject = async (context, argv) => {
     const staged = await buildRustBinary({
       workspaceDir: projectDir,
       binName: crateBinName,
-      profile: 'release',
+      profile: parsed?.features?.cli?.trim === false ? 'release' : 'dist',
       projectName: parsed.name || defaultName,
       projectVersion: String(parsed['cargo::version'] || parsed.version || '0.1.0'),
       projectDir: context.project?.projectDir,
