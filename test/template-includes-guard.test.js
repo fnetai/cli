@@ -365,27 +365,17 @@ describe('Template include & git-tracking guard (#356)', () => {
       }
     };
 
-    // Directory-walk & whole-tree roots referenced directly by live builders/CLI commands
+    // True directory-walk and dynamic-block roots ONLY; every partial under src/cli/, build/,
+    // play/, macros/, workflow/, rust/src/bin/cli/, rust/src/lib/, call_bin/, and flow_engine/
+    // must be proven reachable strictly via {% include/import/from %} directives.
     const LIVE_TREE_ROOTS = [
       'template/deploy/to-docker/',
       'template/deploy/to-rust/',
       'template/fnet/core/',
       'template/fnet/project/',
       'template/fnode/project/',
-      'template/fnet/rust/',
-      'template/fnode/rust/',
       'template/fnet/bun/src/default/blocks/',
-      'template/fnet/bun/src/default/macros/',
-      'template/fnet/bun/src/default/types/',
-      'template/fnet/bun/src/default/workflow/',
-      'template/fnet/bun/src/app/',
-      'template/fnode/bun/src/app/',
-      'template/fnet/bun/src/cli/',
-      'template/fnode/bun/src/cli/',
-      'template/fnode/bun/src/host/',
-      'template/fnet/bun/play/',
-      'template/fnet/bun/build/',
-      'template/fnode/bun/build/',
+      'template/fnet/rust/src/flows/blocks/',
     ];
     const LIVE_FILE_ROOTS = [
       'template/icon.svg',
@@ -400,6 +390,11 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnet/bun/package.json.njk',
       'template/fnet/bun/readme.md.njk',
       'template/fnet/bun/tsconfig.json.njk',
+      'template/fnet/bun/play/index.js.njk',
+      'template/fnet/bun/src/app/index.html.njk',
+      'template/fnet/bun/src/app/index.js.njk',
+      'template/fnet/bun/src/cli/divert.js.njk',
+      'template/fnet/bun/src/cli/index.js.njk',
       'template/fnet/bun/src/default/engine.js.njk',
       'template/fnet/bun/src/default/input.args.js.njk',
       'template/fnet/bun/src/default/workflow.js.njk',
@@ -408,8 +403,28 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnode/bun/package.json.njk',
       'template/fnode/bun/readme.md.njk',
       'template/fnode/bun/tsconfig.json.njk',
+      'template/fnode/bun/src/app/index.html.njk',
+      'template/fnode/bun/src/app/index.js.njk',
+      'template/fnode/bun/src/cli/divert.js.njk',
+      'template/fnode/bun/src/cli/index.js.njk',
       'template/fnode/bun/src/default/engine.js.njk',
       'template/fnode/bun/src/default/input.args.js.njk',
+      'template/fnode/bun/src/host/index.js.njk',
+      'template/fnode/rust/.gitignore.njk',
+      'template/fnode/rust/Cargo.toml.njk',
+      'template/fnode/rust/package.json.njk',
+      'template/fnode/rust/readme.md.njk',
+      'template/fnode/rust/src/lib.rs.njk',
+      'template/fnode/rust/src/bin/cli.rs.njk',
+      'template/fnet/rust/readme.md.njk',
+      'template/fnet/rust/src/call_bin.rs.njk',
+      'template/fnet/rust/src/call_bin/process/root-standalone.rs.njk',
+      'template/fnet/rust/src/call_bin/process/root-sync.rs.njk',
+      'template/fnet/rust/src/flow_core.rs.njk',
+      'template/fnet/rust/src/flow_engine.rs.njk',
+      'template/fnet/rust/src/flows/flow.rs.njk',
+      'template/fnet/rust/src/flows/mod.rs.njk',
+      'template/fnet/rust/src/http_client.rs.njk',
     ];
 
     for (const rel of tracked) {
