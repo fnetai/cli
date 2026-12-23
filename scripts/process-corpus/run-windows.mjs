@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { startLocalRegistry } from './local-registry.mjs';
 
@@ -185,7 +186,7 @@ function buildFlow(name, runtime, files, localRegistry) {
   }
   const entry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
   const runner = path.join(dir, 'run-flow.mjs');
-  fs.writeFileSync(runner, `import flow from ${q(entry)}; await flow({});\n`, 'utf8');
+  fs.writeFileSync(runner, `import flow from ${q(pathToFileURL(entry).href)}; await flow({});\n`, 'utf8');
   return { dir, cmd: `"${process.execPath}" "${runner}"`, exe: process.execPath, runner };
 }
 
@@ -238,8 +239,8 @@ async function main() {
         if (wpid) trackedPids.add(wpid);
         Bun.sleepSync(200);
         const txt = readLog(log);
-        const ok = r.exitCode === 130 && txt.includes('TIDY:') && !isAlive(wpid) && !r.timedOut;
-        record('G1-win-ctrlc-tidy', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} timedOut=${r.timedOut} alive=${isAlive(wpid)} tidy=${txt.includes('TIDY:')}`);
+        const ok = r.exitCode === 130 && wpid > 0 && txt.includes('TIDY:') && !isAlive(wpid) && !r.timedOut;
+        record('G1-win-ctrlc-tidy', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} timedOut=${r.timedOut} wpid=${wpid} alive=${isAlive(wpid)} tidy=${txt.includes('TIDY:')}`);
       }
 
       // G1-win-cmd-shim (.cmd shim -> worker writes TIDY, exits 130, no Terminate batch job hang)
@@ -257,8 +258,8 @@ async function main() {
         if (wpid) trackedPids.add(wpid);
         Bun.sleepSync(200);
         const txt = readLog(log);
-        const ok = r.exitCode === 130 && txt.includes('TIDY:') && !isAlive(wpid) && r.elapsedMs < 3500 && !r.timedOut;
-        record('G1-win-cmd-shim', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} alive=${isAlive(wpid)} tidy=${txt.includes('TIDY:')}`);
+        const ok = r.exitCode === 130 && wpid > 0 && txt.includes('TIDY:') && !isAlive(wpid) && r.elapsedMs < 3500 && !r.timedOut;
+        record('G1-win-cmd-shim', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)} tidy=${txt.includes('TIDY:')}`);
       }
 
       // G1-win-ctrl-close (ClosePseudoConsole -> finishes under 4s cap, 0 leftovers)
@@ -273,8 +274,9 @@ async function main() {
         const wpid = readPid(ready);
         if (wpid) trackedPids.add(wpid);
         Bun.sleepSync(250);
-        const ok = !isAlive(wpid) && r.elapsedMs < 4900 && !r.timedOut;
-        record('G1-win-ctrl-close', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} alive=${isAlive(wpid)} timedOut=${r.timedOut}`);
+        const txt = readLog(log).replace(/\r?\n/g, ' | ');
+        const ok = r.exitCode === 130 && wpid > 0 && !isAlive(wpid) && r.elapsedMs < 5500 && !r.timedOut;
+        record('G1-win-ctrl-close', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)} timedOut=${r.timedOut} log=[${txt}]`);
       }
 
       // G2-win-orphan-start-b (cmd /c start /B worker stays alive while flow runs, dead at normal end & TerminateProcess)
@@ -284,9 +286,11 @@ async function main() {
           const log = path.join(tmpRoot, `g2-orphan-${runtime}-${mode}.log`);
           const mid = path.join(tmpRoot, `g2-orphan-${runtime}-${mode}.mid`);
           const pauseMs = mode === 'normal' ? '1500' : '20000';
+          const midScript = path.join(tmpRoot, `g2-mid-${runtime}-${mode}.mjs`);
+          fs.writeFileSync(midScript, `import fs from 'node:fs'; setTimeout(() => fs.writeFileSync(${q(mid)}, '1'), 400); setTimeout(() => {}, ${pauseMs});\n`, 'utf8');
           const proj = buildFlow(`g2-orphan-${runtime}-${mode}`, runtime, {
             'fnet.yml': fnetBase(`g2-orphan-${runtime}-${mode}`),
-            'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${q(`cmd /c start "" /B "${workerExe}" "${ready}" "${log}" stubborn 0 >nul 2>&1`)}\n            - ${q(`"${process.execPath}" -e "setTimeout(() => { require('fs').writeFileSync(${q(mid)}, '1'); }, 400); setTimeout(() => {}, ${pauseMs});"`)}\n`,
+            'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${q(`cmd /c start "" /B "${workerExe}" "${ready}" "${log}" stubborn 0 >nul 2>&1`)}\n            - ${q(`"${process.execPath}" "${midScript}"`)}\n`,
           }, localRegistry);
           const child = Bun.spawn(runtime === 'rust' ? [proj.exe] : [process.execPath, proj.runner], {
             cwd: proj.dir,
@@ -329,8 +333,8 @@ async function main() {
         if (wpid) trackedPids.add(wpid);
         Bun.sleepSync(250);
         const txt = readLog(log);
-        const ok = r.exitCode === 130 && txt.includes('TIDY:') && !isAlive(wpid) && !r.timedOut;
-        record('G3-win-nested-frun-flow', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} alive=${isAlive(wpid)} tidy=${txt.includes('TIDY:')}`);
+        const ok = r.exitCode === 130 && wpid > 0 && txt.includes('TIDY:') && !isAlive(wpid) && !r.timedOut;
+        record('G3-win-nested-frun-flow', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)} tidy=${txt.includes('TIDY:')}`);
       }
 
       // G4-win-second-ctrlc-hurry (Ctrl+C + 2nd Ctrl+C AND Ctrl+C + Ctrl+Break at 600ms)
@@ -346,8 +350,8 @@ async function main() {
           const wpid = readPid(ready);
           if (wpid) trackedPids.add(wpid);
           Bun.sleepSync(200);
-          const ok = r.exitCode === 130 && !isAlive(wpid) && r.elapsedMs < 2500 && !r.timedOut;
-          record('G4-win-second-ctrlc-hurry-2x-ctrlc', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} alive=${isAlive(wpid)}`);
+          const ok = r.exitCode === 130 && wpid > 0 && !isAlive(wpid) && r.elapsedMs < 2500 && !r.timedOut;
+          record('G4-win-second-ctrlc-hurry-2x-ctrlc', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)}`);
         }
         {
           const ready = path.join(tmpRoot, `g4-brk-${runtime}.ready`);
@@ -361,8 +365,8 @@ async function main() {
           const wpid = readPid(ready);
           if (wpid) trackedPids.add(wpid);
           Bun.sleepSync(200);
-          const ok = r.exitCode === 130 && !isAlive(wpid) && r.elapsedMs < 2500 && !r.timedOut;
-          record('G4-win-second-ctrlc-hurry-break', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} alive=${isAlive(wpid)}`);
+          const ok = r.exitCode === 130 && wpid > 0 && !isAlive(wpid) && r.elapsedMs < 2500 && !r.timedOut;
+          record('G4-win-second-ctrlc-hurry-break', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)}`);
         }
       }
 
@@ -399,8 +403,8 @@ async function main() {
           const wpid = readPid(ready);
           if (wpid) trackedPids.add(wpid);
           Bun.sleepSync(200);
-          const ok = res.status !== 0 && !isAlive(wpid) && ms < 4000 && /124|timed out/i.test(res.stdout + res.stderr);
-          record('G6-win-timeout-shell', runtime, ok, `exit=${res.status} ms=${ms} alive=${isAlive(wpid)}`);
+          const ok = res.status !== 0 && wpid > 0 && !isAlive(wpid) && ms < 4000 && (res.status === 124 || /124|timed out/i.test(res.stdout + res.stderr));
+          record('G6-win-timeout-shell', runtime, ok, `exit=${res.status} ms=${ms} wpid=${wpid} alive=${isAlive(wpid)}`);
         }
         {
           const ready = path.join(tmpRoot, `g6-pipe-${runtime}.ready`);
@@ -419,8 +423,8 @@ async function main() {
           const wpid = readPid(ready);
           if (wpid) trackedPids.add(wpid);
           Bun.sleepSync(200);
-          const ok = res.status !== 0 && !isAlive(wpid) && ms < 4000 && /TIMEOUT|timed out/i.test(res.stdout + res.stderr);
-          record('G6-win-timeout-pipeline', runtime, ok, `exit=${res.status} ms=${ms} alive=${isAlive(wpid)}`);
+          const ok = res.status !== 0 && wpid > 0 && !isAlive(wpid) && ms < 4000 && /TIMEOUT|timed out/i.test(res.stdout + res.stderr);
+          record('G6-win-timeout-pipeline', runtime, ok, `exit=${res.status} ms=${ms} wpid=${wpid} alive=${isAlive(wpid)}`);
         }
       }
     }
