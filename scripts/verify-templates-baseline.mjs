@@ -555,6 +555,11 @@ function buildFixtures({ skipReal = false } = {}) {
 `,
   }, { expectedRuntime: 'bun', mustExist: ['src/default/index.js'] });
 
+  addSynth('bf-truthy-print-flags', 'fnet', {
+    'fnet.yml': `name: bf-truthy-print\nfeatures:\n  runtime:\n    type: bun\n  print_runners: "yes"\n  print_steps: "yes"\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+  }, { expectedRuntime: 'bun', mustExist: ['src/default/index.js'] });
+
   addSynth('bf-cli-extend-all', 'fnet', {
     'fnet.yml': `name: bf-ext-all\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    host: 127.0.0.1\n    serves:\n      port_env: BF_EXT_PORT\n      host_env: BF_EXT_HOST\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n    a2a:\n      enabled: true\n`,
     'cli/index.js': `export default async function run(args, { Engine }) { return new Engine().run(args); }\n`,
