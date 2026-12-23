@@ -777,8 +777,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     for (const file of walkNjk(path.join(CLI_ROOT, 'template'))) {
       const rel = path.relative(CLI_ROOT, file);
       const src = fs.readFileSync(file, 'utf8').replace(/\{#[\s\S]*?#\}/g, '');
-      let m;
-      while ((m = refRe.exec(src)) !== null) {
+      for (const m of src.matchAll(refRe)) {
         const [, viewName, topKey, subKey] = m;
         if (!expectedTopKeys[viewName].has(topKey)) {
           unknownRefs.push(`${rel}: ${viewName}.${topKey}`);

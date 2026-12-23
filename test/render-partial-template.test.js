@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   createPartialEnv,
   renderPartialFile,
+  renderTemplateFiles,
   renderTemplatesDir,
 } from '../src/builder/common/render-template.js';
 
@@ -148,14 +149,24 @@ describe('createPartialEnv & renderPartialFile (#356 Step 1)', () => {
     ).rejects.toThrow(/The template src\/cli\/rt\.py\.njk cannot be rendered:.*kaboom/s);
   });
 
-  test('leaves Bun renderTemplatesDir untouched (does not strip trailing newlines from included partials)', async () => {
-    const dir = makeTempDir('fnet-bun-untouched-dir-');
-    const outDir = makeTempDir('fnet-bun-untouched-out-');
+  test('renderTemplatesDir respects stripPartialNewline and renderTemplateFiles renders explicit file lists', async () => {
+    const dir = makeTempDir('fnet-bun-dir-');
+    const outDirLenient = makeTempDir('fnet-bun-dir-lenient-');
+    const outDirDefault = makeTempDir('fnet-bun-dir-default-');
+    const outDirFiles = makeTempDir('fnet-bun-files-');
     fs.writeFileSync(path.join(dir, 'part.njk'), '{# part #}\ninside\n', 'utf8');
     fs.writeFileSync(path.join(dir, 'index.js.njk'), 'a\n{%- include "part.njk" %}\nb\n', 'utf8');
 
-    await renderTemplatesDir({ pattern: ['index.js.njk'], dir, outDir, context: {} });
-    // Standard Nunjucks keeps the partial's trailing \n, so a blank line remains before `b`.
-    expect(fs.readFileSync(path.join(outDir, 'index.js'), 'utf8')).toBe('a\ninside\n\nb\n');
+    // Explicit opt-out keeps standard Nunjucks behavior (trailing \n retained -> blank line before `b`).
+    await renderTemplatesDir({ dir, outDir: outDirLenient, context: {}, stripPartialNewline: false });
+    expect(fs.readFileSync(path.join(outDirLenient, 'index.js'), 'utf8')).toBe('a\ninside\n\nb\n');
+
+    // Default strips one trailing newline from included partials (matching Jinja2).
+    await renderTemplatesDir({ dir, outDir: outDirDefault, context: {} });
+    expect(fs.readFileSync(path.join(outDirDefault, 'index.js'), 'utf8')).toBe('a\ninside\nb\n');
+
+    // Explicit file lists use renderTemplateFiles (not renderTemplatesDir pattern arrays).
+    await renderTemplateFiles({ dir, files: ['index.js.njk'], outDir: outDirFiles, context: {} });
+    expect(fs.readFileSync(path.join(outDirFiles, 'index.js'), 'utf8')).toBe('a\ninside\nb\n');
   });
 });
