@@ -1503,7 +1503,16 @@ export function createCases() {
     - done:
         return: ok
 `,
-      check: (ctx) => defaultCheck('shell-timeout-top-level-seconds', { ...ctx, expectExitCodes: [124, 1], maxElapsedMs: 6500 }),
+      // Bun (shell-flow/src/index.js:887-888) sets process.exitCode = error.code || 1 (124).
+      // Rust (template/fnet/rust/src/call_bin/shell/run.rs.njk:130) returns Err(err.err) -> flow exits 1.
+      check(ctx) {
+        const expected = ctx.runtime === 'rust' ? 1 : 124;
+        const base = defaultCheck('shell-timeout-top-level-seconds', { ...ctx, expectExitCodes: [expected], maxElapsedMs: 6500 });
+        if (ctx.report.elapsedMs < 400) {
+          return { ok: false, leaked: base.leaked, detail: `exited too fast (${ctx.report.elapsedMs}ms < 400ms) — timeout may not have fired | ${base.detail}` };
+        }
+        return base;
+      },
     },
     {
       id: 'shell-timeout-one-grace-bound',
@@ -1661,6 +1670,7 @@ export function createCases() {
       timeoutMs: 8000,
       check: (ctx) => defaultCheck('fnode-bun-cpu-loop-ctrlc', { ...ctx, expectExitCodes: [130], maxElapsedMs: 4000 }),
     },
+    // Regression guard: both runtimes already passed on 1.72.0; kept to guard against regressions.
     {
       id: 'shell-timeout-between-cmds-macos-sleep',
       rule: 'G6',
@@ -1808,7 +1818,7 @@ export function createCases() {
       },
     },
     // =====================================================================
-    // #1175 B / #1177: SIGINT foreground-of-terminal check (tpgid === pgid)
+    // SIGINT foreground-of-terminal check (tpgid === pgid) & leaf-only SIGINT
     // =====================================================================
     {
       id: 'sigint-pid-no-tty',
@@ -1834,6 +1844,46 @@ export function createCases() {
         const base = defaultCheck('sigint-pid-no-tty', { ...ctx, expectExitCodes: [130], maxElapsedMs: 3000 });
         if (!ctx.logText.includes('CLEAN_EXIT:sigintpid')) {
           return { ok: false, leaked: base.leaked, detail: `single-PID SIGINT without terminal did not send SIGTERM (missing CLEAN_EXIT:sigintpid) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'sigint-pid-no-tty-catch-int-only',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'sigint',
+      signalAfterReadyMs: 120,
+      timeoutMs: 10000,
+      flows: ({ marker, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`python3 -u -c 'import pathlib, sys, time
+marker, logf, readyf = sys.argv[1:4]
+pathlib.Path(readyf).write_text("ready\\n")
+try:
+    time.sleep(30)
+except KeyboardInterrupt:
+    with open(logf, "a") as f:
+        f.write("GOT_INT\\n")
+    time.sleep(0.25)
+finally:
+    with open(logf, "a") as f:
+        f.write("FINALLY_RAN\\n")
+' ${marker} ${logFile} ${readyFile}`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('sigint-pid-no-tty-catch-int-only', { ...ctx, expectExitCodes: [130], maxElapsedMs: 2500 });
+        if (!ctx.logText.includes('FINALLY_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `Python default-handler leaf did not run finally on SIGINT without terminal (missing FINALLY_RAN) | ${base.detail}` };
         }
         return base;
       },

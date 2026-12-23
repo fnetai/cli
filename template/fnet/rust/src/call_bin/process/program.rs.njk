@@ -243,7 +243,7 @@ impl Program {
             state.pressed = Some(now);
         }
         // Read foreground once at the moment of the signal (not mid-end: shell may reclaim tty).
-        // Single-PID SIGINT without a terminal (is_foreground() == Some(false)) falls through to HEARD_TRIES/SIGTERM (#1175 B, #1177).
+        // Single-PID SIGINT without a terminal (is_foreground() == Some(false)) falls through to HEARD_TRIES/tell().
         let fg = if sig == SIG_INT {
             #[cfg(unix)]
             { kernel::is_foreground() }

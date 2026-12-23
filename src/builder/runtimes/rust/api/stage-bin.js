@@ -3,7 +3,7 @@ import path from 'node:path';
 
 /**
  * Stages the entire generated Rust `src/bin/` directory (including `cli.rs` and any
- * helper modules such as `cli_support/root_process.rs`) into `destBinDir` (#1175 C2).
+ * helper modules such as `cli_support/root_process.rs`) into `destBinDir`.
  *
  * `rewriteCli` receives the raw `cli.rs` source string and returns the staged source.
  * All other files and subdirectories under `src/bin/` are copied recursively as-is so

@@ -1,4 +1,4 @@
-// Design I proof tests in fnetai/cli (fnetai/cli#531, #1157, #1175).
+// Design I proof tests in fnetai/cli (fnetai/cli#531).
 // Written alongside implementation; run after maintainer review.
 import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
@@ -28,7 +28,7 @@ const writeRustFlowProject = (dir, name = 'q1-rust-flow') => {
   );
 };
 
-describe('Design I CLI proof tests (#531, #1157, #1175)', () => {
+describe('Design I CLI proof tests (#531)', () => {
   test('[Q1] built dist/fnet/index.js builds a Rust flow from outside the repo (process-spec.json inlined)', () => {
     const buildRes = spawnSync(process.execPath, [path.join(ROOT, 'build.js')], {
       cwd: ROOT,
@@ -50,7 +50,7 @@ describe('Design I CLI proof tests (#531, #1157, #1175)', () => {
     expect(fs.existsSync(path.join(projDir, '.workspace', 'Cargo.toml'))).toBe(true);
   }, 120_000);
 
-  test('[Q1] released package layout (bin/ next to dist/ + template/ + scripts/ + package.json) builds a Rust flow outside the repo (#1175 C13)', () => {
+  test('[Q1] released package layout (bin/ next to dist/ + template/ + scripts/ + package.json) builds a Rust flow outside the repo', () => {
     const buildRes = spawnSync(process.execPath, [path.join(ROOT, 'build.js')], {
       cwd: ROOT,
       encoding: 'utf8',
@@ -78,7 +78,7 @@ describe('Design I CLI proof tests (#531, #1157, #1175)', () => {
     expect(fs.existsSync(path.join(projDir, '.workspace', 'Cargo.toml'))).toBe(true);
   }, 120_000);
 
-  test('play program-mode template uses vendored end-tree endChildren on timeout (kills grandchild tree) (#1175 C14)', async () => {
+  test('play program-mode template uses vendored end-tree endChildren on timeout (kills grandchild tree)', async () => {
     const playDir = path.join(tmpRoot, 'play-timeout-proj');
     fs.mkdirSync(path.join(playDir, 'fnet'), { recursive: true });
     const pidFile = path.join(tmpRoot, 'play-grandchild.pid');
@@ -121,7 +121,7 @@ describe('Design I CLI proof tests (#531, #1157, #1175)', () => {
     expect(() => splitArgs('--unclosed "abc')).toThrow(/Unclosed quote/);
   });
 
-  test('run-process refuses % in Windows .cmd/.bat arguments without printing value (#11, #1162)', async () => {
+  test('run-process refuses % in Windows .cmd/.bat arguments without printing value', async () => {
     const src = fs.readFileSync(path.join(ROOT, 'src', 'utils', 'run-process.js'), 'utf8');
     expect(src).not.toContain(".replace(/%/g, '%%')");
     expect(src).toContain("s.includes('%')");

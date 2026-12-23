@@ -61,11 +61,13 @@ binaries (never plain library imports or browser/app bundles).
   terminal and are not told again; processes that ignore `SIGINT`, live in another group, or whose
   parent ended without passing it on receive `SIGTERM`. After half of `grace`, survivors not yet told
   receive `SIGTERM`. After `grace` (`5 s` by default), `SIGKILL` ends what is left.
-  - **B (`#1175`, `#1177`):** `SIGINT` counts as heard by the terminal group only when our process leads
-    the foreground group of its controlling terminal (`tpgid === pgid`, read once at the moment of the
-    signal). Without a terminal (`kill -INT <pid>`, CI cancel, supervisor) or as a background job of a
-    terminal, children receive `SIGTERM` at once (after `HEARD_TRIES` to detect `timeout -s INT` to a
-    group) and exit cleanly within `grace`, while our exit code stays `130`.
+  - **`SIGINT` without a terminal:** `SIGINT` counts as heard by the terminal group only when our
+    process is in the foreground group of its controlling terminal (`tpgid === pgid`, read once at
+    the moment of the signal). Without a terminal (`kill -INT <pid>`, CI cancel, supervisor) or as a
+    background job of a terminal, a leaf child catching only `SIGINT` (such as Python's default
+    handler) receives `SIGINT` so its cleanup runs; all other children (including shells with
+    children) receive `SIGTERM` after `HEARD_TRIES` (`8 * 10 ms`) to detect `timeout -s INT` to a
+    group, while our exit code stays `130`.
   - **Limit of ours (kept identical across Bun and Rust):** `kill -INT <pid>` sent to a process that
     *happens* to be in the foreground group of a terminal (e.g. `docker run -t` stopped with `SIGINT`)
     cannot be distinguished from a tty Ctrl+C without `SA_SIGINFO` (not available in Bun), so it falls

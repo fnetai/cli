@@ -209,10 +209,10 @@ def run_terminal_mode(spec):
         start = now_ms()
         if action_error is None:
             if action == "bg-sigint":
-                # Launch in the background of the interactive bash PTY so tpgid (bash) != pgid (job) (#1175 B).
+                # Launch with `& wait $!` so tpgid stays bash's and PROMPT_COMMAND still prints exit code 130.
                 launch = (
                     f"{shlex.quote(run_job_sh)} {shlex.quote(job_pid_file)} "
-                    f"{shlex.quote(marker)} {shlex.join(cmd)} &\n"
+                    f"{shlex.quote(marker)} {shlex.join(cmd)} & wait $!\n"
                 )
             else:
                 launch = (

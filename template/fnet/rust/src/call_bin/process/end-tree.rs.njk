@@ -41,15 +41,16 @@ async fn end_tree(mut tree: Tree, grace: Duration, mut heard: Option<i32>, signa
     let original: HashSet<u32> = tree.pids().into_iter().collect();
     let ours = table.get(&std::process::id()).map(|one| one.group);
     let heard_it = |table: &Table, pid: u32| heard.is_some() && table.get(&pid).map(|one| one.group) == ours;
+    let incoming_sig = signalled.then(|| program().leaving.load(Ordering::SeqCst)).filter(|&s| s > 0);
     for root in &tree.roots {
         if tree.has(root.pid) && !heard_it(&table, root.pid) {
-            tell(root.pid, &table);
+            tell(root.pid, &table, &tree, heard, incoming_sig);
         }
     }
     if heard == Some(SIG_INT) {
         for pid in tree.pids() {
             if kernel::ignores(pid, SIG_INT) == Some(true) {
-                tell(pid, &table);
+                tell(pid, &table, &tree, heard, incoming_sig);
             }
         }
     }
@@ -73,7 +74,7 @@ async fn end_tree(mut tree: Tree, grace: Duration, mut heard: Option<i32>, signa
             if heard_it && heard == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
                 continue;
             }
-            tell(pid, &table);
+            tell(pid, &table, &tree, heard, incoming_sig);
         }
         tokio::time::sleep(LOOK).await;
         // Not known is not ended
@@ -99,10 +100,18 @@ async fn look(tree: &mut Tree, table: &mut Arc<Table>) {
 }
 
 #[cfg(unix)]
-fn tell(pid: u32, table: &Table) {
+fn tell(pid: u32, table: &Table, tree: &Tree, heard: Option<i32>, incoming_sig: Option<i32>) {
     let Some(one) = table.get(&pid) else { return };
     if program().state().told.insert((pid, one.started)) {
-        send_signal(pid as i32, SIG_TERM);
+        // On an unheard SIGINT, a leaf catching only SIGINT (e.g. default Python handler) must receive SIGINT
+        // instead of SIGTERM so its cleanup runs; shells with children still get SIGTERM.
+        let has_child = tree.pids().into_iter().any(|other| other != pid && table.get(&other).is_some_and(|c| c.parent == pid));
+        let use_sigint = incoming_sig == Some(SIG_INT)
+            && heard.is_none()
+            && kernel::catches(pid, SIG_INT) == Some(true)
+            && kernel::catches(pid, SIG_TERM) == Some(false)
+            && !has_child;
+        send_signal(pid as i32, if use_sigint { SIG_INT } else { SIG_TERM });
     }
 }
 

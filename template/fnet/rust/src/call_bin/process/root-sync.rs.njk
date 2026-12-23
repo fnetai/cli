@@ -33,7 +33,7 @@ fn record_sig_press(sig: i32) {
     if sig == SIG_INT {
         match st.first_sigint_at {
             None => {
-                // Read foreground once at the moment of the FIRST SIGINT (#1175 B, #1177).
+                // Read foreground once at the moment of the FIRST SIGINT.
                 let fg = kernel::is_foreground();
                 if fg != Some(false) {
                     st.heard_group = Some(SIG_INT);
@@ -157,17 +157,25 @@ fn end_tree_sync(mut tree: Tree, grace: Duration) {
     let original: HashSet<u32> = tree.pids().into_iter().collect();
     let ours = table.get(&std::process::id()).map(|one| one.group);
     let heard_it = |tbl: &Table, pid: u32, hg: Option<i32>| hg.is_some() && tbl.get(&pid).map(|one| one.group) == ours;
-    let mut tell = |pid: u32, tbl: &Table| {
+    let mut tell = |pid: u32, tbl: &Table, tr: &Tree, hg: Option<i32>| {
         if let Some(one) = tbl.get(&pid) {
             if told.insert((pid, one.started)) {
-                send_signal(pid as i32, SIG_TERM);
+                let first_sig = ROOT_EXIT_SIG.load(Ordering::SeqCst);
+                let has_child = tr.pids().into_iter().any(|other| other != pid && tbl.get(&other).is_some_and(|c| c.parent == pid));
+                let use_sigint = first_sig == SIG_INT
+                    && hg.is_none()
+                    && kernel::catches(pid, SIG_INT) == Some(true)
+                    && kernel::catches(pid, SIG_TERM) == Some(false)
+                    && !has_child;
+                send_signal(pid as i32, if use_sigint { SIG_INT } else { SIG_TERM });
             }
         }
     };
     if current_heard_group() == Some(SIG_INT) {
+        let hg = current_heard_group();
         for pid in tree.pids() {
             if kernel::ignores(pid, SIG_INT) == Some(true) {
-                tell(pid, &table);
+                tell(pid, &table, &tree, hg);
             }
         }
     }
@@ -191,7 +199,7 @@ fn end_tree_sync(mut tree: Tree, grace: Duration) {
             if h && hg == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
                 continue;
             }
-            tell(pid, &table);
+            tell(pid, &table, &tree, hg);
         }
         std::thread::sleep(LOOK);
         if let Some(next) = read_table() {
@@ -247,7 +255,7 @@ fn run_root_cleanup() {
         }
     }
     // `end_tree_sync` reads `heard_group` and `hurry` from shared `sig_press()` state so a Ctrl+C arriving while
-    // main is already ending leftovers still reaches it (#1159).
+    // main is already ending leftovers still reaches it.
     let mut tree = Tree::new(Vec::new(), root_id().to_string(), HashSet::new(), HashSet::new());
     tree.whole = true;
     end_tree_sync(tree, GRACE);
@@ -261,7 +269,7 @@ fn run_root_cleanup() {
 #[cfg(unix)]
 fn run_signal_exit(sig: i32) -> ! {
     // Announce speaking for ANY signal (before waiting on cleanup Condvar) so parents above skip our children (G3).
-    // Only this signal thread ever calls leave_by_root so RootSpeaking is always dropped before raising sig (#1162).
+    // Only this signal thread ever calls leave_by_root so RootSpeaking is always dropped before raising sig.
     let _speaking = RootSpeaking::begin();
     run_root_cleanup();
     drop(_speaking);
@@ -271,7 +279,7 @@ fn run_signal_exit(sig: i32) -> ! {
 #[cfg(unix)]
 fn finish_non_signal_exit() {
     run_root_cleanup();
-    // If a signal was heard, park and let the signal thread finish dropping RootSpeaking and raise it (#1162).
+    // If a signal was heard, park and let the signal thread finish dropping RootSpeaking and raise it.
     if ROOT_EXIT_SIG.load(Ordering::SeqCst) != 0 {
         loop {
             std::thread::sleep(Duration::from_secs(60));
@@ -341,7 +349,7 @@ fn leave_by_root(sig: i32) -> ! {
         SIG_QUIT => EXIT_SIGQUIT,
         other => 128 + other,
     };
-    // `_exit` (not `std::process::exit`) because leave_by_root can run inside an atexit handler (#1159).
+    // `_exit` (not `std::process::exit`) because leave_by_root can run inside an atexit handler.
     unsafe {
         _exit(fallback);
     }

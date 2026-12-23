@@ -117,7 +117,7 @@ function quoteWindowsCmdArg(arg, command) {
   const s = String(arg);
   if (s === '') return '""';
   // cmd.exe expands %VAR% even inside double quotes; %% only escapes inside a batch file, not on `cmd /c`.
-  // Never print the argument value itself (may contain a secret) (#1162).
+  // Never print the argument value itself (may contain a secret).
   if (s.includes('%')) {
     throw new Error(
       `Cannot invoke Windows .cmd/.bat safely for "${command}" through cmd.exe because an argument contains '%' (cmd.exe expands %VAR% even inside quotes)`

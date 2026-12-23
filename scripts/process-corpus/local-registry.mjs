@@ -1,5 +1,5 @@
 /**
- * Ephemeral local npm proxy registry for proof harness ONLY (#1175 A, #531).
+ * Ephemeral local npm proxy registry for proof harness ONLY (fnetai/cli#531).
  *
  * Serves packed `@fnet/end-tree@0.3.0` and `@fnet/shell-flow@0.8.0` from temp copies
  * of the local worktrees (never mutating the worktrees) and passes every other request

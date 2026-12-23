@@ -92,15 +92,26 @@ function isForeground() {
     return mac().isForeground();
   return fgFromPs();
 }
-function ignores(pid, number) {
-  if (process.platform === "darwin")
-    return mac()?.ignores(pid, number) ?? null;
+function procSignalMask(pid, key, number) {
   try {
-    const ignored = /^SigIgn:\s*([0-9a-f]+)$/m.exec(builtin("node:fs").readFileSync(`/proc/${pid}/status`, "utf8"));
-    return ignored ? (Number.parseInt(ignored[1].at(-1), 16) & 1 << number - 1) !== 0 : null;
+    const match = new RegExp(`^${key}:\\s*([0-9a-f]+)$`, "m").exec(builtin("node:fs").readFileSync(`/proc/${pid}/status`, "utf8"));
+    if (!match)
+      return null;
+    const mask = BigInt(`0x${match[1]}`);
+    return (mask & 1n << BigInt(number - 1)) !== 0n;
   } catch {
     return null;
   }
+}
+function ignores(pid, number) {
+  if (process.platform === "darwin")
+    return mac()?.ignores(pid, number) ?? null;
+  return procSignalMask(pid, "SigIgn", number);
+}
+function catches(pid, number) {
+  if (process.platform === "darwin")
+    return mac()?.catches(pid, number) ?? null;
+  return procSignalMask(pid, "SigCgt", number);
 }
 function signal(pid, name) {
   try {
@@ -232,6 +243,11 @@ function openKernel(dlopen) {
         return null;
       return (about.getUint32(232, true) & 1 << number - 1) !== 0;
     },
+    catches(pid, number) {
+      if (ask([1, 14, 1, pid], about) !== 648)
+        return null;
+      return (about.getUint32(236, true) & 1 << number - 1) !== 0;
+    },
     isForeground() {
       if (symbols.proc_pidinfo(process.pid, 3, 0, bsd.buffer, 136) !== 136)
         return null;
@@ -295,10 +311,13 @@ function* steps(tree, { grace = GRACE, heard = false, told, signalled = false, s
     yield* endWithoutTable(roots, { over, heard });
     return;
   }
+  const hasChildInTree = (pid) => tree.pids.some((other) => other !== pid && table.get(other)?.parent === pid);
   const tell = (pid) => {
     const who = `${pid} ${table.get(pid).started}`;
-    if (!told.has(who))
-      signal(pid, "SIGTERM");
+    if (!told.has(who)) {
+      const useSigint = signalName === "SIGINT" && !heard && catches(pid, 2) === true && catches(pid, 15) === false && !hasChildInTree(pid);
+      signal(pid, useSigint ? "SIGINT" : "SIGTERM");
+    }
     told.add(who);
   };
   table = yield* look(tree, table);
@@ -1045,4 +1064,4 @@ export {
   newMark
 };
 
-//# debugId=F2A29E09FE38A56964756E2164756E21
+//# debugId=20BBC0A1C97A990764756E2164756E21

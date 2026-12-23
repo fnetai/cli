@@ -1,16 +1,18 @@
 #!/usr/bin/env bun
 /**
- * Real mixed-version & CLI 1.71.0 page-build proof harness (#1175 A, #1162 d, #1177).
+ * Real mixed-version & CLI 1.71.0 page-build proof harness (#531).
  *
  * Installs REAL `@fnet/cli@1.71.0` and `@fnet/cli@1.72.0` from npm into isolated temp dirs
  * (`--ignore-scripts`), serves packed `@fnet/end-tree@0.3.0` and `@fnet/shell-flow@0.8.0`
  * through `local-registry.mjs`, verifies the exact installed versions in every built flow,
  * and exercises:
  *   1. `1.71.0` + `shell-flow@0.8.0` / `end-tree@0.3.0`: shell alone, shell+page, shell+pipeline
- *      (build, run, Ctrl+C, timeout).
+ *      (build, run, Ctrl+C with variant's own features/steps, timeout with variant's own features/steps,
+ *      asserting clean log lines and zero leftover processes).
  *   2. `1.72.0` + `shell-flow@0.8.0` / `end-tree@0.3.0`: same 3 flows.
- *   3. `1.72.0` `frun` above our flow (`end-tree@0.3.0`) on Ctrl+C & `kill -INT` (no-tty).
- *   4. Our `frun` above a `1.72.0` flow (`end-tree@0.2.0`) on Ctrl+C.
+ *   3. `1.72.0` `frun` above our flow (`end-tree@0.3.0`) on Ctrl+C (clean) & `kill -INT` (no-tty:
+ *      limit of old frun — exits 130 within grace with zero leftovers).
+ *   4. Our `frun` above a `1.72.0` flow (`shell-flow@0.7.0`, `end-tree@0.2.0`) on Ctrl+C and `kill -INT` (no-tty, clean).
  *
  * Usage:
  *   bun scripts/process-corpus/verify-mixtures.mjs --end-tree <dir> --shell-flow <dir>
@@ -20,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { startLocalRegistry } from './local-registry.mjs';
+import { scanMarkerProcesses, cleanupMarkerProcesses } from './leftovers.mjs';
 
 const ROOT = path.resolve(import.meta.dir, '..', '..');
 const PTY_HELPER = path.join(import.meta.dir, 'pty-helper.py');
@@ -129,7 +132,7 @@ function makeWorkerScript(tmpDir) {
   fs.writeFileSync(
     file,
     `import fs from 'node:fs';
-const [role, logFile, readyFile] = process.argv.slice(2);
+const [role, logFile, readyFile, _marker] = process.argv.slice(2);
 const log = (m) => fs.appendFileSync(logFile, m + '\\n');
 let done = false;
 const finish = (sig) => {
@@ -208,94 +211,189 @@ ${pipeStep}    - done:
           const normal = spawnSync(process.execPath, [built.entry], { encoding: 'utf8', env, timeout: 15_000 });
           if (normal.status !== 0) throw new Error(`normal run failed (${normal.status}): ${normal.stderr}`);
 
-          // Timeout check
+          const waitForLeftovers = (marker) => {
+            Bun.sleepSync(320);
+            const found = scanMarkerProcesses(marker);
+            if (found.length > 0) cleanupMarkerProcesses(marker);
+            return found;
+          };
+
+          // Timeout check (using this variant's own features & steps)
+          const toMarker = `MIX_TO_${cli.version.replace(/\./g, '')}_${variant}_${Date.now()}`;
+          const toEnv = { ...env, FNET_CORPUS_MARKER: toMarker };
           const toDir = path.join(tmpRoot, `${cli.version}-${variant}-to`);
+          fs.mkdirSync(toDir, { recursive: true });
+          const toLog = path.join(toDir, 'to.log');
+          const toReady = path.join(toDir, 'ready');
+          const toPipeStep = variant === 'shell-and-pipeline'
+            ? `    - p:\n        pipeline: ${JSON.stringify(process.execPath)}\n        args: ["-e", "console.log('pipe-to-ok')"]\n`
+            : '';
           const toBuilt = buildFlow({
             cliEntry: cli.fnet,
             projDir: toDir,
             name: `mix-to-${cli.version.replace(/\./g, '')}-${variant}`,
-            flowsYaml: `main:\n  steps:\n    - s:\n        shell:\n          onError: stop\n          commands:\n            - timeout: 0.4\n              steps:\n                - ${JSON.stringify(`${process.execPath} ${worker} to ${logFile} ${readyFile}`)}\n`,
-            env,
+            flowsYaml: `main:\n  steps:\n    - s:\n        shell:\n          onError: stop\n          commands:\n            - timeout: 0.4\n              steps:\n                - ${JSON.stringify(`${process.execPath} ${worker} to ${toLog} ${toReady} ${toMarker}`)}\n${toPipeStep}`,
+            extraFnet,
+            env: toEnv,
             preloadPath: reg.preloadPath,
           });
-          assertInstalledVersions(toBuilt.ws, { expectedShellFlow: reg.shellFlowVersion });
-          const toRun = spawnSync(process.execPath, [toBuilt.entry], { encoding: 'utf8', env, timeout: 15_000 });
-          if (toRun.status !== 124) throw new Error(`timeout expected exit 124, got ${toRun.status}`);
+          assertInstalledVersions(toBuilt.ws, {
+            expectedShellFlow: reg.shellFlowVersion,
+            expectedEndTree: reg.endTreeVersion,
+          });
+          let toLeftovers = [];
+          try {
+            const toRun = spawnSync(process.execPath, [toBuilt.entry], { encoding: 'utf8', env: toEnv, timeout: 15_000 });
+            if (toRun.status !== 124) throw new Error(`timeout expected exit 124, got ${toRun.status}`);
+            const toLogText = fs.existsSync(toLog) ? fs.readFileSync(toLog, 'utf8') : '';
+            if (!toLogText.includes('CLEAN:to')) throw new Error(`timeout missing CLEAN:to in log: ${JSON.stringify(toLogText)}`);
+            toLeftovers = waitForLeftovers(toMarker);
+            if (toLeftovers.length > 0) throw new Error(`timeout leaked ${toLeftovers.length} process(es)`);
+          } finally {
+            cleanupMarkerProcesses(toMarker);
+          }
 
-          // Ctrl+C check
-          fs.rmSync(readyFile, { force: true });
+          // Ctrl+C check (using this variant's own features & steps; shell-and-pipeline runs pipeline: concurrently when Ctrl+C arrives)
+          const ccMarker = `MIX_CC_${cli.version.replace(/\./g, '')}_${variant}_${Date.now()}`;
+          const ccEnv = { ...env, FNET_CORPUS_MARKER: ccMarker };
           const ccDir = path.join(tmpRoot, `${cli.version}-${variant}-cc`);
+          fs.mkdirSync(ccDir, { recursive: true });
+          const ccLog = path.join(ccDir, 'cc.log');
+          const ccReady = path.join(ccDir, 'ready');
+          const pipeReady = path.join(ccDir, 'pipe.ready');
+          const waitForPipeScript = path.join(ccDir, 'wait-and-run.mjs');
+          if (variant === 'shell-and-pipeline') {
+            fs.writeFileSync(
+              waitForPipeScript,
+              `import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+const [pipeReady, workerScript, logFile, readyFile, marker] = process.argv.slice(2);
+const deadline = Date.now() + 4000;
+while (!fs.existsSync(pipeReady) && Date.now() < deadline) {
+  Bun.sleepSync(20);
+}
+if (!fs.existsSync(pipeReady)) {
+  console.error('pipeline did not become ready before shell started');
+  process.exit(1);
+}
+const res = spawnSync(process.execPath, [workerScript, 'cc', logFile, readyFile, marker], { stdio: 'inherit' });
+process.exit(res.status ?? 1);
+`,
+              'utf8'
+            );
+          }
+          const ccFlowsYaml = variant === 'shell-and-pipeline'
+            ? `main:
+  steps:
+    - both:
+        parallel:
+          - s:
+              shell:
+                commands:
+                  - ${JSON.stringify(`${process.execPath} ${waitForPipeScript} ${pipeReady} ${worker} ${ccLog} ${ccReady} ${ccMarker}`)}
+          - p:
+              pipeline: ${JSON.stringify(process.execPath)}
+              args: [${JSON.stringify(worker)}, "pipe", ${JSON.stringify(ccLog)}, ${JSON.stringify(pipeReady)}, ${JSON.stringify(ccMarker)}]
+`
+            : `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`${process.execPath} ${worker} cc ${ccLog} ${ccReady} ${ccMarker}`)}\n`;
           const ccBuilt = buildFlow({
             cliEntry: cli.fnet,
             projDir: ccDir,
             name: `mix-cc-${cli.version.replace(/\./g, '')}-${variant}`,
-            flowsYaml: `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`${process.execPath} ${worker} cc ${logFile} ${readyFile}`)}\n`,
-            env,
+            flowsYaml: ccFlowsYaml,
+            extraFnet,
+            env: ccEnv,
             preloadPath: reg.preloadPath,
           });
-          assertInstalledVersions(ccBuilt.ws, { expectedShellFlow: reg.shellFlowVersion });
-          const ccRep = runPty({
-            cmd: [process.execPath, ccBuilt.entry],
-            cwd: ccDir,
-            env,
-            mode: 'terminal',
-            marker: `MIX_CC_${Date.now()}`,
-            jobDir: ccDir,
-            action: 'sigint',
-            readyFile,
-            readyTimeoutMs: 8000,
-            signalAfterReadyMs: 120,
-            timeoutMs: 10_000,
-          }, ccDir);
-          if (ccRep.exitCode !== 130) throw new Error(`Ctrl+C expected 130, got ${ccRep.exitCode}`);
+          assertInstalledVersions(ccBuilt.ws, {
+            expectedShellFlow: reg.shellFlowVersion,
+            expectedEndTree: reg.endTreeVersion,
+          });
+          let ccLeftovers = [];
+          try {
+            const ccRep = runPty({
+              cmd: [process.execPath, ccBuilt.entry],
+              cwd: ccDir,
+              env: ccEnv,
+              mode: 'terminal',
+              marker: ccMarker,
+              jobDir: ccDir,
+              action: 'sigint',
+              readyFile: ccReady,
+              readyTimeoutMs: 8000,
+              signalAfterReadyMs: 120,
+              timeoutMs: 10_000,
+            }, ccDir);
+            if (ccRep.exitCode !== 130) throw new Error(`Ctrl+C expected 130, got ${ccRep.exitCode}`);
+            const ccLogText = fs.existsSync(ccLog) ? fs.readFileSync(ccLog, 'utf8') : '';
+            if (!ccLogText.includes('CLEAN:cc')) throw new Error(`Ctrl+C missing CLEAN:cc in log: ${JSON.stringify(ccLogText)}`);
+            if (variant === 'shell-and-pipeline' && !ccLogText.includes('CLEAN:pipe')) {
+              throw new Error(`Ctrl+C missing CLEAN:pipe in log: ${JSON.stringify(ccLogText)}`);
+            }
+            ccLeftovers = waitForLeftovers(ccMarker);
+            if (ccLeftovers.length > 0) throw new Error(`Ctrl+C leaked ${ccLeftovers.length} process(es)`);
+          } finally {
+            cleanupMarkerProcesses(ccMarker);
+          }
 
-          record(label, true, 'build+normal+timeout(124)+ctrlc(130) ok');
+          record(label, true, 'build+normal+timeout(124,CLEAN)+ctrlc(130,CLEAN)+0-leftovers ok');
         } catch (err) {
           record(label, false, err.message);
         }
       }
     }
 
-    // frun mixtures (#1177): 1.72.0 frun above our flow (end-tree 0.3.0), and our frun above 1.72.0 flow (end-tree 0.2.0)
-    const runFrunMix = (label, { frunEntry, flowCliEntry, mode, useLocalRegistry }) => {
+    // frun mixtures: 1.72.0 frun above our flow (end-tree 0.3.0), and our frun above 1.72.0 flow (shell-flow 0.7.0, end-tree 0.2.0)
+    const runFrunMix = (label, { frunEntry, flowCliEntry, mode, useLocalRegistry, expectedShellFlow, expectedEndTree, requireClean = true, maxElapsedMs = 3000, note = '' }) => {
       const projDir = path.join(tmpRoot, label.replace(/[^a-z0-9-]/gi, '-'));
       const logFile = path.join(projDir, 'mix.log');
       const readyFile = path.join(projDir, 'ready');
       const fakeHome = path.join(tmpRoot, `home-${label.replace(/[^a-z0-9-]/gi, '-')}`);
       const bunCache = path.join(tmpRoot, `cache-${label.replace(/[^a-z0-9-]/gi, '-')}`);
-      const env = useLocalRegistry ? reg.envFor(process.env, fakeHome, bunCache) : { ...process.env, HOME: fakeHome, BUN_INSTALL_CACHE_DIR: bunCache };
+      const marker = `MIX_FRUN_${label.replace(/[^a-z0-9]/gi, '_')}_${Date.now()}`;
+      const baseEnv = useLocalRegistry
+        ? reg.envFor(process.env, fakeHome, bunCache)
+        : { ...process.env, HOME: fakeHome, BUN_INSTALL_CACHE_DIR: bunCache };
+      const env = { ...baseEnv, FNET_CORPUS_MARKER: marker };
       const built = buildFlow({
         cliEntry: flowCliEntry,
         projDir,
         name: `frun-mix-${label.replace(/[^a-z0-9]/gi, '').slice(0, 20)}`,
-        flowsYaml: `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`${process.execPath} ${worker} fm ${logFile} ${readyFile}`)}\n`,
+        flowsYaml: `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`${process.execPath} ${worker} fm ${logFile} ${readyFile} ${marker}`)}\n`,
         env,
         preloadPath: useLocalRegistry ? reg.preloadPath : null,
       });
-      if (useLocalRegistry) {
-        assertInstalledVersions(built.ws, {
-          expectedShellFlow: reg.shellFlowVersion,
-          expectedEndTree: reg.endTreeVersion,
-        });
-      }
+      assertInstalledVersions(built.ws, {
+        expectedShellFlow,
+        expectedEndTree,
+      });
       fs.writeFileSync(path.join(projDir, 'fnet.yml'), fs.readFileSync(path.join(projDir, 'fnet.yml'), 'utf8') + `commands:\n  dev:\n    - ${JSON.stringify(`${process.execPath} ${built.entry}`)}\n`, 'utf8');
-      const rep = runPty({
-        cmd: [process.execPath, frunEntry, 'dev'],
-        cwd: projDir,
-        env,
-        mode,
-        marker: `MIX_FRUN_${Date.now()}`,
-        jobDir: projDir,
-        action: 'sigint',
-        readyFile,
-        readyTimeoutMs: 8000,
-        signalAfterReadyMs: 150,
-        timeoutMs: 10_000,
-      }, projDir);
+      let leftovers = [];
+      let rep;
+      try {
+        rep = runPty({
+          cmd: [process.execPath, frunEntry, 'dev'],
+          cwd: projDir,
+          env,
+          mode,
+          marker,
+          jobDir: projDir,
+          action: 'sigint',
+          readyFile,
+          readyTimeoutMs: 8000,
+          signalAfterReadyMs: 150,
+          timeoutMs: 10_000,
+        }, projDir);
+        Bun.sleepSync(320);
+        leftovers = scanMarkerProcesses(marker);
+      } finally {
+        cleanupMarkerProcesses(marker);
+      }
       const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
       const clean = log.includes('CLEAN:fm');
-      const ok = rep.exitCode === 130 && clean;
-      record(label, ok, `exit=${rep.exitCode} elapsed=${rep.elapsedMs}ms clean=${clean}`);
+      const ok = rep.exitCode === 130 && rep.elapsedMs < maxElapsedMs && leftovers.length === 0 && (!requireClean || clean);
+      const suffix = note ? ` (${note})` : '';
+      record(label, ok, `exit=${rep.exitCode} elapsed=${rep.elapsedMs}ms clean=${clean} leftovers=${leftovers.length}${suffix}`);
     };
 
     runFrunMix('frun-1.72.0-above-flow-0.3.0-terminal', {
@@ -303,18 +401,41 @@ ${pipeStep}    - done:
       flowCliEntry: path.join(ROOT, 'src', 'fnet-cli', 'index.js'),
       mode: 'terminal',
       useLocalRegistry: true,
+      expectedShellFlow: reg.shellFlowVersion,
+      expectedEndTree: reg.endTreeVersion,
+      requireClean: true,
+      maxElapsedMs: 3000,
     });
     runFrunMix('frun-1.72.0-above-flow-0.3.0-no-tty', {
       frunEntry: cli172.frun,
       flowCliEntry: path.join(ROOT, 'src', 'fnet-cli', 'index.js'),
       mode: 'no-tty',
       useLocalRegistry: true,
+      expectedShellFlow: reg.shellFlowVersion,
+      expectedEndTree: reg.endTreeVersion,
+      requireClean: false,
+      maxElapsedMs: 7500,
+      note: 'limit of old 1.72.0 frun (SIGINT-without-terminal bug); expects exit 130 within grace and 0 leftovers',
     });
     runFrunMix('our-frun-above-flow-1.72.0-terminal', {
       frunEntry: path.join(ROOT, 'src', 'frun-cli', 'index.js'),
       flowCliEntry: cli172.fnet,
       mode: 'terminal',
       useLocalRegistry: false,
+      expectedShellFlow: '0.7.0',
+      expectedEndTree: '0.2.0',
+      requireClean: true,
+      maxElapsedMs: 3000,
+    });
+    runFrunMix('our-frun-above-flow-1.72.0-no-tty', {
+      frunEntry: path.join(ROOT, 'src', 'frun-cli', 'index.js'),
+      flowCliEntry: cli172.fnet,
+      mode: 'no-tty',
+      useLocalRegistry: false,
+      expectedShellFlow: '0.7.0',
+      expectedEndTree: '0.2.0',
+      requireClean: true,
+      maxElapsedMs: 3000,
     });
 
     const failed = results.filter((r) => !r.ok);

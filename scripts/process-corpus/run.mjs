@@ -207,9 +207,12 @@ function cliArgv(entry, args) {
   return activeRegistry ? ['--preload', activeRegistry.preloadPath, entry, ...args] : [entry, ...args];
 }
 
-function assertBuiltFlowPackageVersions(ws, name) {
+function assertBuiltFlowPackageVersions(ws, name, { usesShell = false } = {}) {
   if (!activeRegistry) return;
   const sfPkgPath = path.join(ws, 'node_modules', '@fnet', 'shell-flow', 'package.json');
+  if (usesShell && !fs.existsSync(sfPkgPath)) {
+    throw new Error(`Built flow ${name} has a shell: step but is missing ${sfPkgPath}!`);
+  }
   if (fs.existsSync(sfPkgPath)) {
     const sfVer = JSON.parse(fs.readFileSync(sfPkgPath, 'utf8')).version;
     if (sfVer !== activeRegistry.shellFlowVersion) {
@@ -290,7 +293,8 @@ function buildFlowProject({ projDir, name, runtime, flowsYaml, env, extraFnet = 
   });
   if (built.status !== 0) throw new Error(`fnet build (bun, ${name}) failed:\n${built.stdout}\n${built.stderr}`);
   const ws = path.join(projDir, '.workspace');
-  assertBuiltFlowPackageVersions(ws, name);
+  const usesShell = Boolean(flowsYaml && /(^|\s)shell\s*:/.test(flowsYaml));
+  assertBuiltFlowPackageVersions(ws, name, { usesShell });
   const entry = path.join(ws, 'dist', 'cli', 'esm', 'index.js');
   return { cmd: [process.execPath, entry], projDir, ws, entry };
 }
@@ -1085,6 +1089,9 @@ async function main() {
   fs.mkdirSync(hbDir, { recursive: true });
   const helpers = writeHelperDir(tmpRoot);
 
+  if (Boolean(opts.localEndTree) !== Boolean(opts.localShellFlow)) {
+    throw new Error('Pass BOTH --local-end-tree and --local-shell-flow together (refusing to silently fall back to npm for one of them).');
+  }
   if (opts.localEndTree && opts.localShellFlow) {
     activeRegistry = await startLocalRegistry({
       endTreeDir: opts.localEndTree,
@@ -1093,6 +1100,8 @@ async function main() {
     activeRegistry.cacheDir = path.join(tmpRoot, 'bun-cache');
     fs.mkdirSync(activeRegistry.cacheDir, { recursive: true });
     console.log(`Local registry active at ${activeRegistry.url} (@fnet/end-tree@${activeRegistry.endTreeVersion}, @fnet/shell-flow@${activeRegistry.shellFlowVersion})`);
+  } else {
+    console.log('Registry: default npm (no --local-end-tree / --local-shell-flow; using published package versions)');
   }
 
   const results = [];

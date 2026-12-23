@@ -93,7 +93,7 @@ mod kernel {
         pids.iter().copied().filter(carries).collect()
     }
 
-    /// Does this process lead the foreground process group of its controlling terminal?
+    /// Does this process sit in the foreground process group of its controlling terminal?
     pub fn is_foreground() -> Option<bool> {
         let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
         let rest: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
@@ -107,6 +107,13 @@ mod kernel {
 
     pub fn hides(_: u32) -> bool {
         false
+    }
+
+    /// Does it catch this signal?
+    pub fn catches(pid: u32, sig: i32) -> Option<bool> {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let caught = status.lines().find_map(|line| line.strip_prefix("SigCgt:"))?;
+        Some(u64::from_str_radix(caught.trim(), 16).ok()? & (1 << (sig - 1)) != 0)
     }
 
     /// Does it ignore this signal?
@@ -201,7 +208,7 @@ mod kernel {
         pids.iter().copied().filter(|pid| carries(pid)).collect()
     }
 
-    /// Does this process lead the foreground process group of its controlling terminal?
+    /// Does this process sit in the foreground process group of its controlling terminal?
     /// Verified via `<sys/proc_info.h>`: sizeof(proc_bsdinfo)=136, pbi_pgid@100, e_tpgid@112.
     pub fn is_foreground() -> Option<bool> {
         let mut bsd = [0u8; 136];
@@ -229,6 +236,13 @@ mod kernel {
         let length = ask(&mut [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid as i32], &mut about);
         (length == 648).then(|| u32::from_ne_bytes([about[232], about[233], about[234], about[235]]) & (1 << (sig - 1)) != 0)
     }
+
+    /// Does it catch this signal? By `kp_proc.p_sigcatch` (offset 236) of struct kinfo_proc.
+    pub fn catches(pid: u32, sig: i32) -> Option<bool> {
+        let mut about = [0u8; 648];
+        let length = ask(&mut [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid as i32], &mut about);
+        (length == 648).then(|| u32::from_ne_bytes([about[236], about[237], about[238], about[239]]) & (1 << (sig - 1)) != 0)
+    }
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
@@ -249,6 +263,9 @@ mod kernel {
         false
     }
     pub fn ignores(_: u32, _: i32) -> Option<bool> {
+        None
+    }
+    pub fn catches(_: u32, _: i32) -> Option<bool> {
         None
     }
 }

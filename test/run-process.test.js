@@ -1,4 +1,4 @@
-// Migrated from test/process-manager.test.js onto src/utils/run-process.js + @fnet/shell-flow ProcessManager (#1175 C5, #531).
+// Migrated from test/process-manager.test.js onto src/utils/run-process.js + @fnet/shell-flow ProcessManager (#531).
 import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
