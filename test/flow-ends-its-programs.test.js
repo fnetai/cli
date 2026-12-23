@@ -4,6 +4,7 @@ import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
@@ -141,6 +142,50 @@ ${Array.from({ length: 24 }, (_, i) => `                - "${program} ${i}; true
               args: ["-c", "sleep 0.5; exit 4"]
               format: text
 `,
+  exitwithpipeline: `main:
+  steps:
+    - both:
+        parallel:
+          - x:
+              shell:
+                commands:
+                  - sleep 0.5
+                  - exit: 4
+          - y:
+              pipeline: sh
+              args: ["-c", "${program} pipe; sleep 3; true"]
+              format: text
+`,
+  exitwithcallbin: `main:
+  steps:
+    - both:
+        parallel:
+          - x:
+              shell:
+                commands:
+                  - sleep 0.5
+                  - exit: 4
+          - y:
+              call: bin:fnet-cb-helper
+              args:
+                tag: callbin
+`,
+  exitintry: `main:
+  steps:
+    - s:
+        try:
+          shell:
+            commands:
+              - fork:
+                  - steps:
+                      - sleep: 0.2
+                      - exit: 4
+              - "${program} main; true"
+        except:
+          pipeline: sh
+          args: ["-c", "touch ${said}; ${program} except; true"]
+          format: text
+`,
 };
 
 function build(runtime, name) {
@@ -164,11 +209,33 @@ for (const runtime of ['bun', 'rust']) {
     const built = {};
     beforeAll(() => {
       fs.writeFileSync(program, PROGRAM.replace('#!/bin/sh', '#!/bin/bash'), { mode: 0o755 });
+      const binsDir = path.join(root, 'cb-home', '.fnet', 'bin');
+      const metaDir = path.join(root, 'cb-home', '.fnet', 'metadata');
+      fs.mkdirSync(binsDir, { recursive: true });
+      fs.mkdirSync(metaDir, { recursive: true });
+      const helperPath = path.join(binsDir, 'fnet-cb-helper');
+      fs.writeFileSync(
+        helperPath,
+        `#!/bin/sh\ncat >/dev/null\nexec ${program} callbin\n`,
+        { mode: 0o755 }
+      );
+      const sha256 = crypto.createHash('sha256').update(fs.readFileSync(helperPath)).digest('hex');
+      fs.writeFileSync(
+        path.join(metaDir, 'binaries.json'),
+        JSON.stringify({ binaries: { 'fnet-cb-helper': { path: helperPath, protocols: ['call/1'], sha256 } } }, null, 2),
+        'utf8'
+      );
       for (const name of Object.keys(flows)) if (runtime === 'rust' || name !== 'exitsitself') built[name] = build(runtime, name);
     }, 600_000);
     const start = (name, args = []) => {
       fs.rmSync(said, { force: true });
-      const child = spawn(built[name][0], [...built[name].slice(1), ...args], { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
+      const child = spawn(built[name][0], [...built[name].slice(1), ...args], {
+        stdio: ['pipe', 'ignore', 'ignore'],
+        detached: true,
+        env: name === 'exitwithcallbin'
+          ? { ...process.env, HOME: path.join(root, 'cb-home'), USERPROFILE: path.join(root, 'cb-home') }
+          : process.env,
+      });
       child.stdin.on('error', () => {});
       child.stdin.end('{}');
       const over = Promise.race([
@@ -269,5 +336,20 @@ for (const runtime of ['bun', 'rust']) {
         expect([await over, await leftAfter(1000)]).toEqual([1, 0]);
       }, 30_000);
     }
+
+    test('of `exit:` in shell: beside pipeline: (two copies of end-tree)', async () => {
+      const { over } = start('exitwithpipeline');
+      expect([await over, await leftAfter(1000)]).toEqual([4, 0]);
+    }, 30_000);
+
+    test('of `exit:` in shell: beside call: bin: (two copies of end-tree)', async () => {
+      const { over } = start('exitwithcallbin');
+      expect([await over, await leftAfter(1000)]).toEqual([4, 0]);
+    }, 30_000);
+
+    test('of `exit:` in fork wrapped by try/except (except does not run)', async () => {
+      const { over } = start('exitintry');
+      expect([await over, await leftAfter(1000), fs.existsSync(said)]).toEqual([4, 0, false]);
+    }, 30_000);
   });
 }

@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { startLocalRegistry } from './local-registry.mjs';
 
 function parseArgs(argv) {
@@ -43,6 +43,16 @@ async function main() {
   const bunCache = path.join(tmpRoot, 'bun-cache');
   const reg = await startLocalRegistry({ endTreeDir: endTree, shellFlowDir: shellFlow });
   const env = reg.envFor(process.env, fakeHome, bunCache);
+
+  const cargoProbe = spawnSync('cargo', ['--version'], { env, encoding: 'utf8' });
+  if (cargoProbe.error?.code !== 'ENOENT' && cargoProbe.status !== 0) {
+    await reg.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    throw new Error(
+      `cargo is on PATH but failed to run under local registry env (status=${cargoProbe.status}): ` +
+      `${(cargoProbe.stderr || cargoProbe.stdout || cargoProbe.error?.message || '').trim()}`
+    );
+  }
 
   const wrapperPreload = path.join(tmpRoot, 'wrap-spawn-preload.js');
   fs.writeFileSync(

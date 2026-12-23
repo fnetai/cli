@@ -318,10 +318,13 @@ globalThis.fetch = (input, init) => {
     },
     envFor(baseEnv, fakeHome, bunCacheDir) {
       this.configureHome(fakeHome);
+      const realHome = baseEnv.HOME || os.homedir();
       return {
         ...baseEnv,
         HOME: fakeHome,
         USERPROFILE: fakeHome,
+        RUSTUP_HOME: baseEnv.RUSTUP_HOME || path.join(realHome, '.rustup'),
+        CARGO_HOME: baseEnv.CARGO_HOME || path.join(realHome, '.cargo'),
         BUN_INSTALL_CACHE_DIR: bunCacheDir,
         NPM_CONFIG_REGISTRY: `${serverUrl}/`,
         BUN_CONFIG_REGISTRY: `${serverUrl}/`,

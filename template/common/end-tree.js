@@ -1109,6 +1109,7 @@ shared.hurry ??= { now: false };
 shared.maxGrace ??= SPEC.GRACE;
 shared.rootArmed ??= false;
 shared.rootLeaves ??= false;
+shared.exiting ??= false;
 var managers = new Set;
 var running = new Map;
 var ownChildren = new Set;
@@ -1282,7 +1283,7 @@ async function settle(ours) {
 }
 function onSignal(name) {
   if (first !== null) {
-    if (first === "end")
+    if (first === "end" || first === "exit")
       asked2 ??= name;
     if (isWin() && name === "SIGBREAK") {
       const now = Date.now();
@@ -1619,6 +1620,36 @@ function guardNoMore(manager) {
   for (const kind of ERRORS)
     process.off(kind, errorListeners[kind]);
 }
+async function leave(code = 0) {
+  if (shared.exiting) {
+    return new Promise(() => {});
+  }
+  if (first !== null) {
+    if (leaving && first !== "end")
+      return new Promise(() => {});
+    await over;
+    if (shared.exiting)
+      return new Promise(() => {});
+    throw Object.assign(new Error(`The run was ended by ${last}.`), { code: signalCodeOf(last) });
+  }
+  listen();
+  shared.exiting = true;
+  process.exitCode = code;
+  begin("exit", {
+    heard: false,
+    signalled: false,
+    leaves: true,
+    end: () => {
+      setTimeout(() => {
+        if (asked2)
+          leaveBy(asked2);
+        else
+          process.exit(code);
+      }, 200);
+    }
+  });
+  return new Promise(() => {});
+}
 
 class Run {
   #began = ends;
@@ -1630,17 +1661,23 @@ class Run {
     return this.#began < ends;
   }
   get isHeld() {
-    return first !== null || this.isOver;
+    return first !== null || this.isOver || shared.exiting;
   }
   async mayGoOn(how) {
+    if (shared.exiting)
+      await new Promise(() => {});
     const bySignal = how && isSignalExit(how.code, how.signal);
     if (bySignal && first === null)
       await new Promise((resolve) => setTimeout(resolve, 50));
+    if (shared.exiting)
+      await new Promise(() => {});
     if (first !== null) {
       if (leaving && first !== "end")
         await new Promise(() => {});
       await over;
     }
+    if (shared.exiting)
+      await new Promise(() => {});
     if (this.isOver)
       throw this.#fail(`The run was ended by ${last}.`, signalCodeOf(last));
   }
@@ -1664,10 +1701,11 @@ export {
   guard,
   guardNoMore,
   hasWindowsConsole,
+  leave,
   marks,
   newMark,
   selectDescendants,
   windowsJobStats
 };
 
-//# debugId=4EB3B5610563316564756E2164756E21
+//# debugId=E5EE1FE7E0D12C6564756E2164756E21
