@@ -1,11 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import nunjucks from "nunjucks";
 import Ajv from 'ajv/dist/2020.js';
 import { _ } from 'ajv/dist/compile/codegen/index.js';
 import standaloneCode from 'ajv/dist/standalone/index.js';
 import addFormats from 'ajv-formats';
-import { renderTemplate } from '../../common/render-template.js';
+import { renderTemplate, compilePartialFile } from '../../common/render-template.js';
 
 function extractFlowParamsInfo(params) {
   const names = [];
@@ -78,12 +77,11 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   };
 
   const templateDir = context.templateDir;
-  const template = nunjucks.compile(
-    fs.readFileSync(path.resolve(templateDir, `src/default/input.args.js.njk`), "utf8"),
-    njEnv
+  const templateRender = await renderTemplate(
+    compilePartialFile(path.resolve(templateDir, `src/default/input.args.js.njk`), njEnv),
+    templateContext,
+    "src/default/input.args.js.njk"
   );
-
-  const templateRender = await renderTemplate(template, templateContext, "src/default/input.args.js.njk");
 
   const projectDir = context.projectDir;
   const filePath = path.resolve(projectDir, `src/default/input.args.js`);

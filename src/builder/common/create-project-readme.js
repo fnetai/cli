@@ -1,10 +1,9 @@
-import nunjucks from "nunjucks";
 import fs from 'node:fs';
 import path from 'node:path';
 import fnetYaml from "@fnet/yaml";
 
 import { PACKAGE_README } from '../../utils/readme-file.js';
-import { renderTemplate } from './render-template.js';
+import { createPartialEnv, renderPartialFile } from './render-template.js';
 
 // The template keeps its name; the file it becomes is README.md (see utils/readme-file.js).
 const TEMPLATE = 'readme.md.njk';
@@ -46,10 +45,8 @@ async function writeReadme({ context, setProgress, templateContext }) {
   await setProgress({ message: `Creating ${PACKAGE_README}` });
 
   const templateDir = context.templateDir;
-  const template = nunjucks.compile(
-    fs.readFileSync(path.resolve(templateDir, TEMPLATE), "utf8"),
-    nunjucks.configure(templateDir)
-  );
+  const env = createPartialEnv(templateDir, { stripPartialNewline: false });
+  const text = await renderPartialFile(path.resolve(templateDir, TEMPLATE), env, templateContext, TEMPLATE);
 
-  fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), await renderTemplate(template, templateContext, TEMPLATE), 'utf8');
+  fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), text, 'utf8');
 }

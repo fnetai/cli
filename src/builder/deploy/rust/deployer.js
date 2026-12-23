@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { runProcess } from "../../../utils/run-process.js";
-import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
+import { renderDirWithPartialEnv as fnetRenderTemplatesDir } from "../../common/render-template.js";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 

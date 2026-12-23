@@ -14,10 +14,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import nunjucks from 'nunjucks';
 
 import resolveTemplatePath from '../../utils/resolve-template-path.js';
-import { renderTemplate } from './render-template.js';
+import { createPartialEnv, renderPartialFile } from './render-template.js';
 
 /** A name of a secret: it is also the name of an environment variable (upper case) and a key of .fnet/secrets.fnet. */
 export const SECRET_NAME = /^[a-z][a-z0-9_]{0,63}$/;
@@ -195,8 +194,8 @@ export function secretsSaidOf(atom) {
 export async function createSecrets({ atom, projectDir }) {
   if (atom.doc.features?.secrets_enabled !== true) return;
   const from = resolveTemplatePath('./template/common/secrets.js.njk');
-  const template = nunjucks.compile(fs.readFileSync(from, 'utf8'), new nunjucks.Environment(new nunjucks.FileSystemLoader(path.dirname(from))));
-  const text = await renderTemplate(template, { names: atom.doc.features.secret_names }, 'template/common/secrets.js.njk');
+  const env = createPartialEnv(path.dirname(from), { stripPartialNewline: false });
+  const text = await renderPartialFile(from, env, { names: atom.doc.features.secret_names }, 'template/common/secrets.js.njk');
   const to = path.resolve(projectDir, 'src', 'default', 'secrets.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(to, text, 'utf8');

@@ -10,7 +10,7 @@ import { registerJsEscapeFilters } from './js-escape.js';
  * A synchronous render() of a template that includes a broken one gives null and throws the
  * error later, outside the build: the build went on with an empty file and ended without a
  * word. The callback of render() gets the error.
- * @param {Object} template - A template from nunjucks.compile.
+ * @param {Object} template - A template from `compilePartialFile` / `new nunjucks.Template`.
  * @param {Object} context - What the template reads.
  * @param {string} name - The template, as the error names it.
  */
@@ -36,15 +36,20 @@ export function renderTemplate(template, context, name) {
 }
 
 /**
- * Nunjucks FileSystemLoader that drops one trailing newline from loaded partial files
- * (matching Jinja2) so `{%- include "./rel/part.njk" %}` does not inject an extra blank line.
- * Note: `getSource` also runs for `import` and `extends` — harmless for macro files, but an
- * `extends` base template loaded through this loader will lose its trailing newline.
+ * Nunjucks FileSystemLoader supporting a single directory or an ordered array of overlay
+ * directories (e.g. `[flowDir, nodeDir]`). Optionally drops one trailing newline from loaded
+ * partial files (matching Jinja2) so `{%- include "./rel/part.njk" %}` does not inject an
+ * extra blank line.
  */
 class PartialLoader extends nunjucks.FileSystemLoader {
+  constructor(dirs, { watch = false, stripPartialNewline = true } = {}) {
+    super(dirs, { watch });
+    this._stripPartialNewline = stripPartialNewline;
+  }
+
   getSource(name) {
     const source = super.getSource(name);
-    if (source) {
+    if (source && this._stripPartialNewline) {
       if (source.src.endsWith('\r\n')) source.src = source.src.slice(0, -2);
       else if (source.src.endsWith('\n')) source.src = source.src.slice(0, -1);
     }
@@ -53,51 +58,112 @@ class PartialLoader extends nunjucks.FileSystemLoader {
 }
 
 /**
- * Creates a Nunjucks environment backed by `PartialLoader` for runtime templates that
- * compose via relative `{%- include "./..." %}` partials.
- * @param {string} dir - Template root directory.
- * @param {Object} [opts] - Optional Nunjucks Environment options.
+ * Creates a Nunjucks environment backed by `PartialLoader`.
+ * @param {string | string[]} dirs - Template root directory or ordered overlay directories.
+ * @param {Object} [opts] - Optional Nunjucks Environment options plus `stripPartialNewline` (default: true).
  */
-export function createPartialEnv(dir, opts = {}) {
-  return registerJsEscapeFilters(new nunjucks.Environment(new PartialLoader(dir, { watch: false }), opts));
+export function createPartialEnv(dirs, opts = {}) {
+  const { stripPartialNewline = true, ...envOpts } = opts;
+  return registerJsEscapeFilters(
+    new nunjucks.Environment(new PartialLoader(dirs, { watch: false, stripPartialNewline }), envOpts)
+  );
 }
 
 /**
- * Compiles and renders a template file with its own filesystem path so relative includes
- * (`./`, `../`) resolve from the template's directory rather than the environment root.
+ * Compiles a template file with its own filesystem path so relative includes (`./`, `../`)
+ * resolve from the template's directory rather than the environment root.
  * Uses `new nunjucks.Template(...)` directly so global Nunjucks state is never touched.
+ * @param {string} templatePath - Absolute path to the template file.
+ * @param {Object} env - Nunjucks environment (from `createPartialEnv`).
+ */
+export function compilePartialFile(templatePath, env) {
+  return new nunjucks.Template(fs.readFileSync(templatePath, 'utf8'), env, templatePath);
+}
+
+/**
+ * Compiles and renders a template file with its own filesystem path.
  * @param {string} templatePath - Absolute path to the template file.
  * @param {Object} env - Nunjucks environment (from `createPartialEnv`).
  * @param {Object} context - What the template reads.
  * @param {string} [name] - Display name for error messages (defaults to `templatePath`).
  */
 export async function renderPartialFile(templatePath, env, context, name = templatePath) {
-  const template = new nunjucks.Template(fs.readFileSync(templatePath, 'utf8'), env, templatePath);
-  return renderTemplate(template, context, name);
+  return renderTemplate(compilePartialFile(templatePath, env), context, name);
+}
+
+function shouldIgnoreRel(relPosix, ignore = []) {
+  for (const pat of ignore) {
+    if (pat.endsWith('/**')) {
+      const prefix = pat.slice(0, -3);
+      if (relPosix === prefix || relPosix.startsWith(prefix + '/')) return true;
+    } else if (relPosix === pat) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
- * Renders the templates of a folder that match the patterns into a folder of the same layout,
- * each file without its .njk, as @fnet/render-templates-dir does, with the errors of
- * renderTemplate.
- * @param {Object} options
- * @param {string[]} options.pattern - Files to render, relative to dir (no globs: names).
- * @param {string} options.dir - The folder of the templates.
- * @param {string} options.outDir - Where the rendered files go.
- * @param {Object} options.context - What the templates read.
+ * Renders templates from a directory (or explicit `pattern` list) into `outDir`, stripping
+ * trailing `.njk` suffixes and optionally copying non-`.njk` files verbatim.
+ * Replaces both legacy `renderTemplatesDir` and `@fnet/render-templates-dir` through the
+ * single `createPartialEnv` + `renderPartialFile` door.
  */
-export async function renderTemplatesDir({ pattern, dir, outDir, context }) {
-  const env = registerJsEscapeFilters(nunjucks.configure(dir, { watch: false }));
+export async function renderDirWithPartialEnv({
+  pattern,
+  dir,
+  outDir,
+  context,
+  copyUnmatchedAlso = false,
+  overwriteExisting = true,
+  ignore = [],
+  stripPartialNewline = false,
+}) {
+  const dirs = Array.isArray(dir) ? dir : [dir];
+  const env = createPartialEnv(dirs, { stripPartialNewline });
   const files = [];
-  for (const file of pattern) {
-    const from = path.resolve(dir, file);
-    // Compiled without its path, as the library did: an include is found from dir.
-    const template = nunjucks.compile(fs.readFileSync(from, 'utf8'), env);
-    const text = await renderTemplate(template, context, from);
-    const to = path.resolve(outDir, file.replace(/\.njk$/, ''));
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, text);
-    files.push({ from, to });
+
+  if (Array.isArray(pattern)) {
+    for (const file of pattern) {
+      const from = path.resolve(dirs[0], file);
+      const text = await renderPartialFile(from, env, context, from);
+      const to = path.resolve(outDir, file.replace(/\.njk$/, ''));
+      if (!overwriteExisting && fs.existsSync(to)) continue;
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.writeFileSync(to, text);
+      files.push({ from, to });
+    }
+    return { files };
   }
+
+  const rootDir = dirs[0];
+  const walk = async (cur) => {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const from = path.join(cur, entry.name);
+      const relPosix = path.relative(rootDir, from).split(path.sep).join('/');
+      if (shouldIgnoreRel(relPosix, ignore)) continue;
+      if (entry.isDirectory()) {
+        await walk(from);
+      } else if (entry.isFile()) {
+        if (entry.name.endsWith('.njk')) {
+          const to = path.resolve(outDir, relPosix.replace(/\.njk$/, ''));
+          if (!overwriteExisting && fs.existsSync(to)) continue;
+          const text = await renderPartialFile(from, env, context, from);
+          fs.mkdirSync(path.dirname(to), { recursive: true });
+          fs.writeFileSync(to, text);
+          files.push({ from, to });
+        } else if (copyUnmatchedAlso) {
+          const to = path.resolve(outDir, relPosix);
+          if (!overwriteExisting && fs.existsSync(to)) continue;
+          fs.mkdirSync(path.dirname(to), { recursive: true });
+          fs.copyFileSync(from, to);
+          files.push({ from, to });
+        }
+      }
+    }
+  };
+  await walk(rootDir);
   return { files };
 }
+
+export { renderDirWithPartialEnv as renderTemplatesDir };

@@ -491,6 +491,29 @@ function buildFixtures({ skipReal = false } = {}) {
     'fnet/flows.yaml': `main:\n  steps:\n    - r:\n        receive:\n          message: enter_name\n          as: ans\n          ask:\n            of: person\n            say: Name?\n    - d:\n        return: ok\n`,
   }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
 
+  // Step 4a 100%-coverage fixtures: cjs+esm+dts+mcp+peerDeps (fnet & fnode), app.icon string path, empty Rust readme without description
+  addSynth('bf-cjs-dts-esm-mcp-peers', 'fnet', {
+    'fnet.yml': `name: bf-cdem\ndependencies:\n  - package: peer-a\n    version: "1.0.0"\n    peer: true\n  - package: peer-b\n    version: "1.0.0"\n    peer: true\nfeatures:\n  runtime:\n    type: bun\n  project:\n    format: cjs\n  esm: true\n  dts: true\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+  }, { expectedRuntime: 'bun', mustExist: ['package.json', 'build.js'] });
+
+  addSynth('bn-cjs-mcp', 'fnode', {
+    'fnode.yml': `name: bn-cm\nfeatures:\n  runtime:\n    type: bun\n  project:\n    format: cjs\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['package.json', 'build.js'] });
+
+  addSynth('bn-app-icon-str', 'fnode', {
+    'fnode.yml': `name: bn-ais\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    icon: assets/icon.svg\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'assets/icon.svg': `<svg xmlns="http://www.w3.org/2000/svg"></svg>\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.html', 'build.js'] });
+
+  addSynth('rn-empty-readme-nodesc', 'fnode', {
+    'fnode.yml': `name: rn-ern\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'src/index.rs': NODE_INDEX_RS,
+    'readme.md': ``,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('bf-cjs-no-esm', 'fnet', {
     'fnet.yml': `name: bf-cne\nfeatures:\n  runtime:\n    type: bun\n    target: bun\n  project:\n    format: cjs\n  esm: false\n  dts: true\n  app: false\n  cli: false\n`,
     'fnet/flows.yaml': SIMPLE_FLOW_YAML,
@@ -1089,6 +1112,25 @@ prompt_plain:
     - done:
         return: "hi"
 `,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  // Flow READMEs with howto + input + output (covers fnet/bun & fnet/rust readme.md.njk per-file)
+  addSynth('bf-readme-full', 'fnet', {
+    'fnet.yml': `name: bf-readme\ndescription: Bun flow readme\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+    'readme.md': `# Bun Flow Readme\n`,
+    'fnet/how-to.md': `Run it.\n`,
+    'fnet/input.yaml': `type: object\nproperties:\n  a:\n    type: string\n`,
+    'fnet/output.yaml': `type: object\nproperties:\n  b:\n    type: string\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['package.json'] });
+
+  addSynth('rf-readme-full', 'fnet', {
+    'fnet.yml': `name: rf-readme\ndescription: Rust flow readme\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,
+    'readme.md': `# Rust Flow Readme\n`,
+    'fnet/how-to.md': `Run it.\n`,
+    'fnet/input.yaml': `type: object\nproperties:\n  a:\n    type: string\n`,
+    'fnet/output.yaml': `type: object\nproperties:\n  b:\n    type: string\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
   // Rust Node README with description + howto + input + output

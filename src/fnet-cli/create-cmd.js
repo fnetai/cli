@@ -4,7 +4,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import fnetRender from '@fnet/render-templates-dir';
+import { renderDirWithPartialEnv as fnetRender } from '../builder/common/render-template.js';
 import { runProcess, runSelf } from '../utils/run-process.js';
 import which from '../builder/common/which.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';

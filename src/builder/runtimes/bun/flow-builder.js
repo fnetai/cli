@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import { isExportName } from '../../../utils/export-name.js';
 import path from 'node:path';
 import yaml from "yaml";
-import nunjucks from "nunjucks";
 import { randomUUID } from 'node:crypto';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -30,7 +29,7 @@ import fnetParseImports from '@fnet/parse-imports-js';
 import { warn, closestName } from '../../common/report.js';
 import chalk from '../../../utils/color.js';
 import fnetListFiles from '@fnet/list-files';
-import { createPartialEnv, renderPartialFile, renderTemplate } from '../../common/render-template.js';
+import { compilePartialFile, createPartialEnv, renderPartialFile, renderTemplate } from '../../common/render-template.js';
 import which from '../../common/which.js';
 import fnetParseNpmPath from '@fnet/parse-npm-path';
 import os from 'node:os';
@@ -578,10 +577,7 @@ class Builder {
     await createCallBin({ atom: this.#atom, projectDir: this.#context.projectDir });
 
     const templateDir = this.#context.templateDir;
-    const template = nunjucks.compile(
-      fs.readFileSync(path.resolve(templateDir, `src/default/engine.js.njk`), "utf8"),
-      this.#njEnv
-    );
+    const template = compilePartialFile(path.resolve(templateDir, `src/default/engine.js.njk`), this.#njEnv);
 
     for (let i = 0; i < root.childs.length; i++) {
       const flow = root.childs[i];
@@ -690,8 +686,8 @@ class Builder {
 
     const templateDir = this.#context.templateDir;
 
-    template = nunjucks.compile(
-      fs.readFileSync(path.resolve(templateDir, `src/default/blocks/${node.type}.js.njk`), "utf8"),
+    template = compilePartialFile(
+      path.resolve(templateDir, `src/default/blocks/${node.type}.js.njk`),
       this.#njEnv
     );
 

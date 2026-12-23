@@ -1,9 +1,8 @@
-import nunjucks from "nunjucks";
 import fs from 'node:fs';
 import path from 'node:path';
 import fnetParseImports from '@fnet/parse-imports-js';
 import pickNpmVersions from '../common/pick-npm-versions.js';
-import { renderTemplate } from '../../common/render-template.js';
+import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 
 export default async function createPackageJson({ atom, context, packageDependencies, packageDevDependencies, setProgress }) {
 
@@ -142,12 +141,13 @@ export default async function createPackageJson({ atom, context, packageDependen
   }
 
   const templateDir = context.templateDir;
-  const template = nunjucks.compile(
-    fs.readFileSync(path.resolve(templateDir, `package.json.njk`), "utf8"),
-    nunjucks.configure(templateDir)
+  const env = createPartialEnv(templateDir, { stripPartialNewline: false });
+  const templateRender = await renderPartialFile(
+    path.resolve(templateDir, `package.json.njk`),
+    env,
+    templateContext,
+    "package.json.njk"
   );
-
-  const templateRender = await renderTemplate(template, templateContext, "package.json.njk");
 
   const projectDir = context.projectDir;
   const filePath = path.resolve(projectDir, `package.json`);
