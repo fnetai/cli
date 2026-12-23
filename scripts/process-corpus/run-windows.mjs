@@ -231,7 +231,7 @@ async function main() {
         const log = path.join(tmpRoot, `g1-tidy-${runtime}.log`);
         const proj = buildFlow(`g1-tidy-${runtime}`, runtime, {
           'fnet.yml': fnetBase(`g1-tidy-${runtime}`),
-          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline:\n          binary: ${q(workerExe)}\n          args: [${q(ready)}, ${q(log)}, tidy, "600"]\n          format: text\n`,
+          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, tidy, "600"]\n        format: text\n`,
         }, localRegistry);
         const r = runHelper(helperExe, ['conpty', proj.cmd, proj.dir, ready, 'ctrlc', '0', '8000']);
         const wpid = readPid(ready);
@@ -267,7 +267,7 @@ async function main() {
         const log = path.join(tmpRoot, `g1-close-${runtime}.log`);
         const proj = buildFlow(`g1-close-${runtime}`, runtime, {
           'fnet.yml': fnetBase(`g1-close-${runtime}`),
-          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline:\n          binary: ${q(workerExe)}\n          args: [${q(ready)}, ${q(log)}, stubborn, "8000"]\n          format: text\n`,
+          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, stubborn, "8000"]\n        format: text\n`,
         }, localRegistry);
         const r = runHelper(helperExe, ['conpty', proj.cmd, proj.dir, ready, 'close', '0', '7000']);
         const wpid = readPid(ready);
@@ -316,7 +316,7 @@ async function main() {
         const log = path.join(tmpRoot, `g3-nested-${runtime}.log`);
         const proj = buildFlow(`g3-nested-${runtime}`, runtime, {
           'fnet.yml': fnetBase(`g3-nested-${runtime}`),
-          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline:\n          binary: ${q(workerExe)}\n          args: [${q(ready)}, ${q(log)}, tidy, "600"]\n          format: text\n`,
+          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, tidy, "600"]\n        format: text\n`,
         }, localRegistry);
         fs.writeFileSync(
           path.join(proj.dir, 'fnet.yml'),
@@ -340,7 +340,7 @@ async function main() {
           const log = path.join(tmpRoot, `g4-twice-${runtime}.log`);
           const proj = buildFlow(`g4-twice-${runtime}`, runtime, {
             'fnet.yml': fnetBase(`g4-twice-${runtime}`),
-            'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline:\n          binary: ${q(workerExe)}\n          args: [${q(ready)}, ${q(log)}, stubborn, "8000"]\n          format: text\n`,
+            'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, stubborn, "8000"]\n        format: text\n`,
           }, localRegistry);
           const r = runHelper(helperExe, ['conpty', proj.cmd, proj.dir, ready, 'ctrlc-twice', '600', '7000']);
           const wpid = readPid(ready);
@@ -355,7 +355,7 @@ async function main() {
           const resFile = path.join(tmpRoot, `g4-brk-${runtime}.json`);
           const proj = buildFlow(`g4-brk-${runtime}`, runtime, {
             'fnet.yml': fnetBase(`g4-brk-${runtime}`),
-            'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline:\n          binary: ${q(workerExe)}\n          args: [${q(ready)}, ${q(log)}, stubborn, "8000"]\n          format: text\n`,
+            'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, stubborn, "8000"]\n        format: text\n`,
           }, localRegistry);
           const r = runHelper(helperExe, ['isolated-ctrlc-break', proj.cmd, proj.dir, ready, resFile, '600', '7000']);
           const wpid = readPid(ready);
@@ -372,7 +372,7 @@ async function main() {
         const log = path.join(tmpRoot, `g5-hide-${runtime}.log`);
         const proj = buildFlow(`g5-hide-${runtime}`, runtime, {
           'fnet.yml': fnetBase(`g5-hide-${runtime}`),
-          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline:\n          binary: ${q(workerExe)}\n          args: [${q(ready)}, ${q(log)}, probe-console, "0"]\n          format: text\n`,
+          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, probe-console, "0"]\n        format: text\n`,
         }, localRegistry);
         const r = runHelper(helperExe, ['no-console', proj.cmd, proj.dir, '10000']);
         const txt = readLog(log);
@@ -407,7 +407,7 @@ async function main() {
           const log = path.join(tmpRoot, `g6-pipe-${runtime}.log`);
           const proj = buildFlow(`g6-pipe-${runtime}`, runtime, {
             'fnet.yml': fnetBase(`g6-pipe-${runtime}`),
-            'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline:\n          binary: ${q(workerExe)}\n          args: [${q(ready)}, ${q(log)}, stubborn, "0"]\n          format: text\n          timeout: 1000\n`,
+            'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, stubborn, "0"]\n        format: text\n        timeout: 1000ms\n`,
           }, localRegistry);
           const t0 = Date.now();
           const res = spawnSync(runtime === 'rust' ? proj.exe : process.execPath, runtime === 'rust' ? [] : [proj.runner], {
