@@ -1,71 +1,69 @@
 /**
- * Closed, pure, non-mutating MCP view shared by Bun and Rust MCP templates.
+ * Closed, pure, non-mutating MCP view for Bun CLI MCP v1 and v2 templates.
  */
-export function buildMcpView(atom, { kind = 'node', runtime = 'bun' } = {}) {
+export function buildMcpView(atom, { kind = 'node' } = {}) {
+  const isFlow = kind === 'flow';
   const doc = atom?.doc || {};
   const features = doc.features || {};
   const mcp = features.cli?.mcp || {};
   const rawBase = String(mcp.path || 'mcp').replace(/^\/+/, '');
-  // Guaranteed arrays by flow-frontend/triggers.js:247 and api/project-resources/index.js:32,61,89,105.
-  const tools = Array.isArray(features.mcp_tools) ? features.mcp_tools : [];
+  const rawTool = mcp.tool || {};
+
+  // Producer-guaranteed arrays/objects:
+  // - mcp_tools: flow-frontend/triggers.js:247
+  // - mcp_resources: flow-frontend/triggers.js:410
+  // - mcp_prompts: flow-frontend/triggers.js:636
+  // - mcp_project_resources: api/project-resources/index.js:32,61,89,105
+  // - mcp_completions: flow-frontend/triggers.js:459
+  // - mcp_updates (boolean): flow-frontend/triggers.js:523
+  // - mcp_subscriptions (boolean): flow-frontend/triggers.js:524
+  const tools = isFlow && Array.isArray(features.mcp_tools) ? features.mcp_tools : [];
+  const resources = isFlow && Array.isArray(features.mcp_resources) ? features.mcp_resources : [];
+  const prompts = isFlow && Array.isArray(features.mcp_prompts) ? features.mcp_prompts : [];
   const projectResources = Array.isArray(features.mcp_project_resources) ? features.mcp_project_resources : [];
-  const flowResources = Array.isArray(features.mcp_flow_resources) ? features.mcp_flow_resources : [];
-  const flowPrompts = Array.isArray(features.mcp_flow_prompts) ? features.mcp_flow_prompts : [];
-  const tool = mcp.tool ?? null;
-  const subscriptions = Boolean(features.mcp_subscriptions);
-  const updates = features.mcp_updates && typeof features.mcp_updates === 'object' ? features.mcp_updates : null;
-  // Guaranteed object by flow-frontend/triggers.js:459.
-  const completions = features.mcp_completions && typeof features.mcp_completions === 'object' ? features.mcp_completions : null;
-  const hasProjectResources = projectResources.length > 0;
-  const hasFlowResources = flowResources.length > 0;
-  const hasFlowPrompts = flowPrompts.length > 0;
-  const hasFlowTools = tools.length > 0;
-  const hasResources = hasProjectResources || hasFlowResources;
-  const hasToolChanges = tools.some((t) => Array.isArray(t?.changes) && t.changes.length > 0);
-  const updatesHasEvery = Boolean(updates?.hasEvery);
-  const updatesHasWatch = Boolean(updates?.hasWatch);
-  const hasUpdates = Boolean(updates && (updatesHasEvery || updatesHasWatch));
+  const completions = isFlow && features.mcp_completions && typeof features.mcp_completions === 'object'
+    ? features.mcp_completions
+    : null;
   const hasCompletions = Boolean(
-    completions && (
-      (Array.isArray(completions.resources) && completions.resources.length > 0) ||
-      (Array.isArray(completions.prompts) && completions.prompts.length > 0)
-    )
+    completions &&
+    ((completions.prompts?.length ?? 0) > 0 || (completions.resources?.length ?? 0) > 0)
   );
+
   return {
-    isFlow: kind === 'flow',
-    runtime: runtime === 'rust' ? 'rust' : 'bun',
     enabled: mcp.enabled === true,
     sdk: mcp.sdk ?? 0,
     httpEnabled: mcp.http === true,
+    httpRaw: mcp.http || false,
     wsEnabled: mcp.ws === true,
+    wsRaw: mcp.ws || false,
     basePath: rawBase || 'mcp',
-    sessionIdleMs: mcp.session_idle_ms ?? null,
-    tool,
+    serverName: mcp.name || doc.name || '',
+    serverVersion: doc.version || '0.0.1',
+    hosts: mcp.hosts || null,
+    origins: mcp.origins || null,
+    sessionIdle: mcp.session_idle || 1800,
+    projectTool: {
+      name: rawTool?.name || doc.name || '',
+      title: rawTool?.title ?? null,
+      description: rawTool?.description || doc.description || '',
+      output: rawTool?.output ?? null,
+      hasOutput: Boolean(rawTool?.output),
+      annotations: rawTool?.annotations ?? null,
+    },
     tools,
-    hasFlowTools,
+    hasFlowTools: tools.length > 0,
+    resources,
+    hasResources: resources.length > 0,
+    hasResourceTemplates: resources.some((r) => Boolean(r?.template)),
+    hasResourceLists: resources.some((r) => Boolean(r?.list || r?.listModule)),
+    prompts,
+    hasPrompts: prompts.length > 0,
     projectResources,
-    hasProjectResources,
-    flowResources,
-    hasFlowResources,
-    flowPrompts,
-    hasFlowPrompts,
-    hasResources,
-    hasResourceTemplates: flowResources.some((r) => Boolean(r?.isTemplate)),
-    hasResourceLists: flowResources.some((r) => Boolean(r?.listFlowName)),
-    hasToolChanges,
-    enableResourcesCap: hasResources || Boolean(mcp.resources),
-    subscriptions,
-    updates,
-    updatesHasEvery,
-    updatesHasWatch,
-    hasUpdates,
+    hasProjectResources: projectResources.length > 0,
+    hasInputResource: projectResources.some((r) => r?.kind === 'input'),
+    subscriptions: isFlow && Boolean(features.mcp_subscriptions),
+    updates: isFlow && Boolean(features.mcp_updates),
     completions,
     hasCompletions,
-    needsValidation: Boolean(doc.input || tools.some((t) => Boolean(t?.input))),
-    needsUriTemplate: flowResources.some((r) => Boolean(r?.isTemplate)),
-    needsCallFlow: kind === 'flow' && (hasFlowTools || hasFlowResources || hasFlowPrompts || hasCompletions),
-    needsFlowInvoke: kind === 'flow' && (hasFlowResources || hasFlowPrompts || hasCompletions),
-    toolHasMeta: Boolean(tool && (tool.title || tool.output || tool.annotations)),
-    hasInputResource: projectResources.some((r) => r === 'input' || r?.id === 'input'),
   };
 }

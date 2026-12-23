@@ -680,9 +680,16 @@ describe('Template include & git-tracking guard (#356)', () => {
           if (fs.existsSync(candidate)) continue;
           const key = `${relSource} -> ${target}`;
           const prefix = src.slice(0, match.index);
-          const ifs = [...prefix.matchAll(/\{%-?\s*if\s+([\s\S]*?)-?%\}/g)];
-          const guardLine = ifs.length > 0 ? ifs[ifs.length - 1][1].trim() : '';
-          found[key] = guardLine;
+          const stack = [];
+          for (const tok of prefix.matchAll(/\{%-?\s*(if|elif|else|endif)(?:\s+([\s\S]*?))?\s*-?%\}/g)) {
+            const kw = tok[1];
+            const expr = (tok[2] || '').trim();
+            if (kw === 'if') stack.push(expr);
+            else if (kw === 'elif') stack[stack.length - 1] = expr;
+            else if (kw === 'else') stack[stack.length - 1] = `else(${stack[stack.length - 1] || ''})`;
+            else if (kw === 'endif') stack.pop();
+          }
+          found[key] = stack.join(' && ');
         }
       }
     }

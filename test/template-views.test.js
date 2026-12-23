@@ -1,6 +1,17 @@
 import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import initFeatures from '../src/builder/api/init-features/index.js';
+import { readProjectResources } from '../src/builder/api/project-resources/index.js';
+import {
+  initTools,
+  initResources,
+  initPromptTemplates,
+  initCompleters,
+  initChanges,
+} from '../src/builder/flow-frontend/triggers.js';
+import { assignJsTriggerEntries } from '../src/builder/runtimes/bun/js-frontend-hooks.js';
 import {
   buildProjectView,
   buildCliView,
@@ -77,11 +88,11 @@ const FIXTURES = [
               http: true,
               ws: true,
               path: '/mcp2',
-              session_idle_ms: 5000,
+              session_idle: 500,
               tool: { name: 't', title: 'T', annotations: { readOnlyHint: true } },
             },
           },
-          mcp_project_resources: ['input'],
+          mcp_project_resources: [{ kind: 'input', name: 'project-input', uri: 'project://rich-node/input', metadata: {} }],
         },
       },
     },
@@ -95,10 +106,10 @@ const FIXTURES = [
         features: {
           cli: { enabled: true, mcp: { enabled: true, http: true, resources: true } },
           mcp_tools: [{ name: 'a', changes: ['item://{id}'] }],
-          mcp_flow_resources: [{ uri: 'item://{id}', isTemplate: true, listFlowName: 'list_it' }],
-          mcp_flow_prompts: [{ name: 'p' }],
+          mcp_resources: [{ uri: 'item://{id}', template: true, list: 'list_it', listModule: 'Completer_0' }],
+          mcp_prompts: [{ name: 'p' }],
           mcp_subscriptions: true,
-          mcp_updates: { hasEvery: true, hasWatch: false },
+          mcp_updates: true,
           mcp_completions: { resources: [{ name: 'r' }], prompts: [] },
           play: { enabled: true },
         },
@@ -279,9 +290,201 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     const proj = buildProjectView({ doc: { features: { cli: { fargs: { enabled: true, tags: 'dev' } } } } });
     expect(proj.fargs.tags).toBe('dev');
 
-    const mcp = buildMcpView({ doc: { features: { cli: { mcp: { enabled: true, sdk: '1', session_idle_ms: '5000' } } } } });
+    const mcp = buildMcpView({ doc: { features: { cli: { mcp: { enabled: true, sdk: '1', session_idle: '900' } } } } });
     expect(mcp.sdk).toBe('1');
-    expect(mcp.sessionIdleMs).toBe('5000');
+    expect(mcp.sessionIdle).toBe('900');
+  });
+
+  test('buildMcpView matches real init-features, project-resources, and flow trigger outputs', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-view-real-'));
+    try {
+      fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, 'src', 'index.js'), 'export default function(x){ return x; }\n');
+
+      // 1. Real Bun Node run through initFeatures + readProjectResources
+      const nodeAtom = {
+        id: 'node-demo',
+        doc: {
+          name: 'node-demo',
+          version: '2.3.4',
+          description: 'Node description',
+          input: { type: 'object', properties: { q: { type: 'string' } } },
+          output: { type: 'object', properties: { ok: { type: 'boolean' } } },
+          features: {
+            runtime: { type: 'bun' },
+            app: false,
+            cli: {
+              enabled: true,
+              mcp: {
+                enabled: true,
+                sdk: 2,
+                http: 'yes',
+                ws: true,
+                path: '/my-mcp',
+                name: 'srv-node',
+                hosts: ['example.com'],
+                origins: ['https://example.com'],
+                session_idle: 600,
+                resources: true,
+                tool: {
+                  name: 'my_tool',
+                  title: 'My Tool',
+                  description: 'Tool desc',
+                  output: true,
+                  annotations: { readOnlyHint: true },
+                },
+              },
+            },
+          },
+        },
+      };
+      await initFeatures({
+        atom: nodeAtom,
+        context: { kind: 'node', project: { projectDir: tmpDir }, projectDir: tmpDir, templateDir: path.join(CLI_ROOT, 'template', 'fnode', 'bun') },
+        setProgress: () => {},
+      });
+      readProjectResources({ features: nodeAtom.doc.features, name: nodeAtom.doc.name, kind: 'node' });
+
+      const nodeView = buildMcpView(nodeAtom, { kind: 'node' });
+      expect(nodeView).toEqual({
+        enabled: true,
+        sdk: 2,
+        httpEnabled: false,
+        httpRaw: 'yes',
+        wsEnabled: true,
+        wsRaw: true,
+        basePath: 'my-mcp',
+        serverName: 'srv-node',
+        serverVersion: '2.3.4',
+        hosts: ['example.com'],
+        origins: ['https://example.com'],
+        sessionIdle: 600,
+        projectTool: {
+          name: 'my_tool',
+          title: 'My Tool',
+          description: 'Tool desc',
+          output: { type: 'object', properties: { ok: { type: 'boolean' } } },
+          hasOutput: true,
+          annotations: { readOnlyHint: true },
+        },
+        tools: [],
+        hasFlowTools: false,
+        resources: [],
+        hasResources: false,
+        hasResourceTemplates: false,
+        hasResourceLists: false,
+        prompts: [],
+        hasPrompts: false,
+        projectResources: nodeAtom.doc.features.mcp_project_resources,
+        hasProjectResources: true,
+        hasInputResource: true,
+        subscriptions: false,
+        updates: false,
+        completions: null,
+        hasCompletions: false,
+      });
+
+      // 2. Real Bun Flow run through initFeatures + triggers.js + assignJsTriggerEntries + readProjectResources
+      const flowAtom = {
+        id: 'flow-demo',
+        doc: {
+          name: 'flow-demo',
+          version: '1.2.3',
+          description: 'Flow description',
+          input: { type: 'object', properties: { name: { type: 'string' } } },
+          features: {
+            runtime: { type: 'bun' },
+            app: false,
+            cli: {
+              enabled: true,
+              mcp: {
+                enabled: true,
+                sdk: '1',
+                session_idle: '900',
+                resources: true,
+              },
+            },
+          },
+        },
+      };
+      await initFeatures({
+        atom: flowAtom,
+        context: { kind: 'flow', project: { projectDir: tmpDir }, projectDir: tmpDir, templateDir: path.join(CLI_ROOT, 'template', 'fnet', 'bun') },
+        setProgress: () => {},
+      });
+      const root = {
+        childs: [
+          {
+            name: 'place_order',
+            codeKey: 'place_order',
+            definition: {
+              tool: { description: 'Place an order' },
+              changes: ['item://{id}'],
+              params: [{ id: '1' }],
+            },
+            childs: [],
+          },
+          {
+            name: 'item_res',
+            codeKey: 'item_res',
+            definition: {
+              resource: {
+                uri: 'item://{id}',
+                list: 'list_items',
+                updates: { every: 5000 },
+                complete: { id: 'complete_ids' },
+              },
+              params: [{ id: '1' }],
+            },
+            childs: [],
+          },
+          {
+            name: 'greet_prompt',
+            codeKey: 'greet_prompt',
+            definition: {
+              'prompt-template': { description: 'Greet a user' },
+              params: [{ who: 'world' }],
+              arguments: { type: 'object', properties: { who: { type: 'string' } } },
+              complete: { who: ['alice', 'bob'] },
+            },
+            childs: [],
+          },
+          { name: 'list_items', codeKey: 'list_items', definition: {}, childs: [] },
+          { name: 'complete_ids', codeKey: 'complete_ids', definition: {}, childs: [] },
+        ],
+      };
+      const f = flowAtom.doc.features;
+      initTools({ root, features: f });
+      initResources({ root, features: f });
+      initPromptTemplates({ root, features: f });
+      initCompleters({ root, features: f });
+      initChanges({ root, features: f });
+      assignJsTriggerEntries({ root, features: f });
+      readProjectResources({ features: f, name: flowAtom.doc.name, kind: 'flow' });
+
+      const flowView = buildMcpView(flowAtom, { kind: 'flow' });
+      expect(flowView.enabled).toBe(true);
+      expect(flowView.sdk).toBe(1); // coerced by init-features:178-179
+      expect(flowView.sessionIdle).toBe('900'); // raw YAML string preserved
+      expect(flowView.hasFlowTools).toBe(true);
+      expect(flowView.tools[0].module).toBe('Tool_0');
+      expect(flowView.hasResources).toBe(true);
+      expect(flowView.hasResourceTemplates).toBe(true);
+      expect(flowView.hasResourceLists).toBe(true);
+      expect(flowView.resources[0].template).toBe(true);
+      expect(flowView.resources[0].listModule).toBeTruthy();
+      expect(flowView.hasPrompts).toBe(true);
+      expect(flowView.prompts[0].module).toBe('Prompt_0');
+      expect(flowView.hasProjectResources).toBe(true);
+      expect(flowView.hasInputResource).toBe(true);
+      expect(flowView.subscriptions).toBe(true);
+      expect(flowView.updates).toBe(true);
+      expect(flowView.hasCompletions).toBe(true);
+      expect(flowView.completions.knownPrompts).toEqual(['greet_prompt']);
+      expect(flowView.completions.knownResources).toEqual(['item://{id}']);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   test('every silentGap capability row has a real baseline fixture', async () => {
