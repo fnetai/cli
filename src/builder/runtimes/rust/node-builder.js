@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import fnetListFiles from '@fnet/list-files';
+import { prepareWorkspace } from '../../../utils/workspace.js';
 import BuilderBase from '../../common/lib-builder-base.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
@@ -115,20 +115,16 @@ class RustNodeBuilder extends BuilderBase {
     this.setProgress({ message: 'Initializing Rust workspace directory.' });
 
     const projectDir = this.context.projectDir;
-    fs.mkdirSync(projectDir, { recursive: true });
-
-    const assets = fnetListFiles({
-      dir: projectDir,
-      ignore: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
-      absolute: true
+    prepareWorkspace(projectDir, {
+      keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
+      marker: {
+        name: 'rust',
+        kind: 'fnode',
+        runtime: 'rust',
+        projectRoot: this.context.project.projectDir,
+      },
+      mkdir: ['src', path.join('src', 'bin'), '.dev'],
     });
-    for (const asset of assets) {
-      fs.rmSync(asset, { recursive: true, force: true });
-    }
-
-    fs.mkdirSync(path.join(projectDir, 'src'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, 'src', 'bin'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, '.dev'), { recursive: true });
   }
 
   async initLibsRust() {

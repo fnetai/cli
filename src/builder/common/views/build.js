@@ -2,6 +2,7 @@
  * Closed, pure, non-mutating build view for Bun `build.js.njk` and `build/<part>.njk`.
  */
 import { buildProjectView } from './project.js';
+import { WORKSPACE } from '../../../utils/workspace.js';
 
 export function buildBuildView(atom, opts = {}) {
   const project = opts.projectView || buildProjectView(atom, opts);
@@ -28,5 +29,7 @@ export function buildBuildView(atom, opts = {}) {
     cliEnabled: project.cliEnabled,
     cliDir: features.cli?.dir || './dist/cli/esm',
     projectFormat: project.format,
+    workspaceFromRoot: opts.workspacePaths?.workspaceFromRoot ?? atom?.workspaceFromRoot ?? WORKSPACE,
+    rootFromWorkspace: opts.workspacePaths?.rootFromWorkspace ?? atom?.rootFromWorkspace ?? '..',
   };
 }

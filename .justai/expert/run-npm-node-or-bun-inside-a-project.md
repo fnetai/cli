@@ -54,7 +54,12 @@ fnode bun x <package>                # run a package's command (what npx did)
 fnode bun --version
 ```
 
-In a flow project use `fnet` the same way. You do not `cd` into `.workspace/`.
+In a flow project use `fnet` the same way. You do not need to `cd` into `.workspace/`.
+
+If you **do** run a command directly inside `.workspace/`, the CLI reads `.fnet-workspace.json`
+(before looking for a project file) to find the owning project root and verify the command kind
+(`fnode` vs `fnet`). Relative CLI arguments you pass (`--entry`, `--flows`, `-i`/`-o`) still count
+from where you stand (`cwd`). Subfolders inside `.workspace/` are not searched upward.
 
 The arguments go to Bun as you typed them, and the command ends with Bun's exit code, so
 `fnode bun test ../tests && fnode deploy` stops when the tests fail. The same holds for `cli`,

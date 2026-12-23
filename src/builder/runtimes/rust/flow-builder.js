@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import yaml from 'yaml';
-import fnetListFiles from '@fnet/list-files';
+import { prepareWorkspace } from '../../../utils/workspace.js';
 
 import chalk from '../../../utils/color.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
@@ -375,20 +375,16 @@ class RustFlowBuilder {
     await this.setProgress({ message: 'Initializing Rust flow workspace directory.' });
 
     const projectDir = this.#context.projectDir;
-    fs.mkdirSync(projectDir, { recursive: true });
-
-    const assets = fnetListFiles({
-      dir: projectDir,
-      ignore: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
-      absolute: true,
+    prepareWorkspace(projectDir, {
+      keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
+      marker: {
+        name: 'rust',
+        kind: 'fnet',
+        runtime: 'rust',
+        projectRoot: this.#context.project.projectDir,
+      },
+      mkdir: [path.join('src', 'bin'), path.join('src', 'flows'), '.dev'],
     });
-    for (const asset of assets) {
-      fs.rmSync(asset, { recursive: true, force: true });
-    }
-
-    fs.mkdirSync(path.join(projectDir, 'src', 'bin'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, 'src', 'flows'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, '.dev'), { recursive: true });
   }
 
   #initNunjucks() {

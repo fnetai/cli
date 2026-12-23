@@ -9,7 +9,7 @@ import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
 import { findProjectReadme } from '../utils/readme-file.js';
 import { loadTargets } from '../utils/project-targets.js';
-import { workspaceOf } from '../utils/workspace.js';
+import { workspaceOf, resolveWorkspaceFromCwd } from '../utils/workspace.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
 
 /**
@@ -49,7 +49,7 @@ export async function createContext(argv, { allowEntry = false } = {}) {
       bpmn: argv.bpmn === true
     };
   } catch (error) {
-    if (error?.isEntryError || error?.isRuntimeError) {
+    if (error?.isEntryError || error?.isRuntimeError || error?.isWorkspaceError) {
       throw error;
     }
     // If project loading fails, return a minimal context
@@ -70,7 +70,9 @@ export async function createContext(argv, { allowEntry = false } = {}) {
  * @returns {Promise<Object>} Project information
  */
 async function loadProject({ tags, allowEntry = false, entryPath }) {
-  const projectFile = resolveProjectFile(process.cwd(), 'fnode');
+  const cwd = process.cwd();
+  const fromWs = resolveWorkspaceFromCwd(cwd, 'fnode');
+  const projectFile = resolveProjectFile(fromWs ? fromWs.projectDir : cwd, 'fnode');
   if (!projectFile) {
     throw new Error(`${getProjectFileName('fnode')} file not found in current directory.`);
   }
@@ -93,11 +95,13 @@ async function loadProject({ tags, allowEntry = false, entryPath }) {
   // Set up runtime template
   features.runtime.template = features.runtime.template || features.runtime.type;
 
-  // Optional entry override (build commands only): --entry takes precedence over entry: in fnode.yml
+  // Optional entry override (build commands only): --entry takes precedence over entry: in fnode.yml.
+  // CLI --entry resolves from where the user stands (cwd); project-file entry: resolves from projectDir.
   const entrySpec = allowEntry ? (entryPath || parsed.entry) : undefined;
   let resolvedEntryPath;
   if (entrySpec) {
-    resolvedEntryPath = path.resolve(projectDir, entrySpec);
+    const entryBase = entryPath ? cwd : projectDir;
+    resolvedEntryPath = path.resolve(entryBase, entrySpec);
     let stat;
     try {
       stat = fs.statSync(resolvedEntryPath);

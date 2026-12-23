@@ -2,13 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderFromOverlay } from '../../common/render-template.js';
 import { buildBuildView } from '../../common/views/build.js';
+import { workspacePaths } from '../../../utils/workspace.js';
 
 export default async function createBuildJs({ atom, setProgress, context, packageDependencies }) {
   await setProgress({ message: "Creating build.js file." });
 
+  const wsPaths = context.project?.projectDir
+    ? workspacePaths({ workspaceDir: context.projectDir, projectRoot: context.project.projectDir })
+    : undefined;
   const templateContext = {
     atom,
-    buildView: buildBuildView(atom, { kind: context.kind, runtime: 'bun' }),
+    buildView: buildBuildView(atom, { kind: context.kind, runtime: 'bun', workspacePaths: wsPaths }),
     packageDependencies
   }
 

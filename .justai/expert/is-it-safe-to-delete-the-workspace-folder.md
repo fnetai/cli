@@ -60,8 +60,9 @@ The folder is back. Your files are untouched.
 - **Nothing in it is an original.** Every file there comes from three things: the files you
   write, the tags of the build, and the CLI. None of the three is kept in `.workspace/`.
 - **The build does it anyway.** Each `fnode build` and `fnet build` first removes everything
-  in the folder except `node_modules/`, `.bin/`, `.cache/` and `.dev/`, then
-  writes the files again.
+  in the folder except `.fnet-workspace.json`, `node_modules/`, `.bin/`, `.cache/` and `.dev/`
+  (plus `.conda/` for Bun flows and `target/` / `Cargo.lock` where kept), then writes the files
+  again. If you delete `.workspace/`, the next build recreates `.fnet-workspace.json` too.
 - **What has to last is not stored there.** A deploy writes the new version number to
   where the targets are (`targets:` in the project file, or `fnet/targets.yaml`), beside
   your files.

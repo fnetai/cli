@@ -13,6 +13,7 @@
 // most 16 MiB. A file that is not so is not kept, and said; the rest of the build is as it was.
 {%- endif %}
 import { isBuiltin } from 'node:module';
+import { resolve } from 'node:path';
 
 const HOST_DIR = './dist/host';
 const HOST_OUT = './dist/host/esm';
@@ -53,7 +54,9 @@ function whyNotHost() {
 
   // Code that reads __dirname or __filename is built with the path it had on this machine:
   // it would look for its files where the build was, and the path would be published.
-  const here = [dirname(__dirname), fs.realpathSync(dirname(__dirname))].find(folder => text.includes(folder));
+  // Check both the project root and the workspace (plain and realpath).
+  const projectRoot = resolve(__dirname, {{ buildView.rootFromWorkspace | jsSingleString | safe }});
+  const here = [...new Set([projectRoot, fs.realpathSync(projectRoot), __dirname, fs.realpathSync(__dirname)])].find(folder => text.includes(folder));
   if (here) return `${HOST_FILE} would hold the path of this build (${here}), as code that reads __dirname or __filename does when it is taken inside: it would look for its files on this machine, so it is not built. A package that reads its own files by a path cannot be in the one file.`;
 
   console.log(`Built host: ${HOST_FILE}, ${size} bytes, importing ${[...new Set(imports.map(one => one.path))].join(', ') || 'nothing'}.{% if buildView.isFlow %} Flows to run: ${HOST_FLOWS.join(', ') || 'none'}.{% endif %}`);

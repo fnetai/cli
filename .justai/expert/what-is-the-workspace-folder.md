@@ -55,8 +55,9 @@ function and a short project file; the package around them appears here.
 .workspace/
 |- package.json       name, exports, bin, scripts, dependencies
 |- build.js           the Bun build script (or Cargo.toml on Rust)
-|- fnode.yml          the project file as the CLI read it, every default filled in
-|- README.md          the readme of the package, when the project has a `readme.md`
+|- fnode.yml            the project file as the CLI read it, every default filled in
+|- .fnet-workspace.json workspace marker (version, name, kind, runtime, relative project root)
+|- README.md            the readme of the package, when the project has a `readme.md`
 |- src/default/       the library entry
 |- src/cli/           the command line entry
 |- src/app/           the app entry
@@ -81,6 +82,11 @@ function and a short project file; the package around them appears here.
 - Do not commit it. A new project lists it in `.gitignore`.
 - To change what is in it, change the project file and build again.
 - Deleting it is safe; see `is-it-safe-to-delete-the-workspace-folder.md`.
+- `.fnet-workspace.json` marks the folder as a workspace (format version, name, kind, runtime,
+  and relative path to the project root, never an absolute path or machine name). It is written
+  atomically before cleaning or any step that can fail, rewritten on each build, preserved
+  across clean builds, and never published or packed into `npm`, `atom`, `docker`, `crates`,
+  `binary`, or `rust-warp` outputs.
 
 ## Related
 

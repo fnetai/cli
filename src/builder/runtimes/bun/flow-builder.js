@@ -29,7 +29,6 @@ import fnetParseNodeUrl from '@fnet/parse-node-url';
 import fnetParseImports from '@fnet/parse-imports-js';
 import { warn, closestName } from '../../common/report.js';
 import chalk from '../../../utils/color.js';
-import fnetListFiles from '@fnet/list-files';
 import { compilePartialFile, createPartialEnv, renderPartialFile, renderTemplate } from '../../common/render-template.js';
 import which from '../../common/which.js';
 import fnetParseNpmPath from '@fnet/parse-npm-path';
@@ -48,7 +47,7 @@ import {
 } from './js-frontend-hooks.js';
 import { lowerTreeToBun } from './lower-ir.js';
 import { readFormatterError } from '../../api/format-files/read-error.js';
-import { workspacePaths } from '../../../utils/workspace.js';
+import { prepareWorkspace, workspacePaths } from '../../../utils/workspace.js';
 import { resolveProjectPaths } from '../../../utils/project-paths.js';
 
 // Whether a file still holds that empty function. Earlier releases named its argument `args`,
@@ -213,41 +212,25 @@ class Builder {
     const coreDir = this.#context.coreDir;
 
     this.setProgress({ message: "Cleaning project directory." });
-
-    const assets = fnetListFiles({ dir: projectDir, ignore: ['.cache', 'node_modules', '.conda', 'target', '.bin', '.dev'], absolute: true });
-
-    for (const asset of assets) {
-      fs.rmSync(asset, { recursive: true, force: true });
-    }
-
     this.setProgress({ message: "Creating project directory." });
 
-    // Create projectDir if it doesn't exist.
-    if (!fs.existsSync(projectDir)) {
-      fs.mkdirSync(projectDir, { recursive: true });
-    }
+    prepareWorkspace(projectDir, {
+      keep: ['.cache', 'node_modules', '.conda', 'target', '.bin', '.dev'],
+      marker: {
+        name: 'bun',
+        kind: 'fnet',
+        runtime: 'bun',
+        projectRoot: this.#context.project.projectDir,
+      },
+      mkdir: ['src', path.join('src', 'default', 'blocks'), '.dev'],
+    });
 
     // Create src directory.
     const srcDir = path.join(projectDir, 'src');
-    if (!fs.existsSync(srcDir)) {
-      fs.mkdirSync(srcDir, { recursive: true });
-    }
 
     // Copy coreDir to src/core
     const srcCoreDir = path.join(srcDir, 'core');
     this.#copyRecursiveSync(coreDir, srcCoreDir);
-
-    // Create src/default/blocks directory.
-    const blocksDir = path.join(srcDir, 'default', 'blocks');
-    if (!fs.existsSync(blocksDir)) {
-      fs.mkdirSync(blocksDir, { recursive: true });
-    }
-
-    // .dev
-    let target = path.join(projectDir, ".dev");
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
 
     // create multi-platform symlink projectSrcDir to projectDir/src/ as src-core
     if (this.#atom.doc.features?.symlinks === true) {

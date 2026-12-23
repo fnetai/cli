@@ -6,11 +6,10 @@ import yaml from "yaml";
 import { createPartialEnv } from "./render-template.js";
 import chalk from '../../utils/color.js';
 
-import fnetListFiles from '@fnet/list-files';
-
 import deployTo, { assertTargetsCanRun } from '../deploy/deploy-to/index.js';
 import { getProjectFileName } from '../../utils/project-file.js';
 import { resolveProjectPaths } from '../../utils/project-paths.js';
+import { prepareWorkspace } from '../../utils/workspace.js';
 
 /**
  * Base Builder class with common functionality for all runtimes
@@ -136,38 +135,18 @@ class BuilderBase {
     const projectDir = this.#context.projectDir;
 
     this.setProgress({ message: "Cleaning project directory." });
-
-    const assets = fnetListFiles({ dir: projectDir, ignore: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'], absolute: true });
-    for (const asset of assets) {
-      fs.rmSync(asset, { recursive: true, force: true });
-    }
-
     this.setProgress({ message: "Creating project directory." });
 
-    // .
-    let target = projectDir;
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
-
-    // src
-    target = path.join(projectDir, "src");
-
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
-
-    // default
-    target = path.join(projectDir, "src", "default");
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
-
-    // .dev
-    target = path.join(projectDir, ".dev");
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
+    prepareWorkspace(projectDir, {
+      keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
+      marker: {
+        name: 'bun',
+        kind: 'fnode',
+        runtime: 'bun',
+        projectRoot: this.#context.project.projectDir,
+      },
+      mkdir: ['src', path.join('src', 'default'), '.dev'],
+    });
   }
 
   /**

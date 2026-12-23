@@ -2,13 +2,28 @@
  * Where a project's workspace is, and how to get from one to the other.
  *
  * The workspace is the project's workbench: the project itself with its Core and its Layers, where
- * every tool runs (fnetai/cli#499). This is the one place that knows its name and how deep it lies
- * below the project. Everything else asks here, so that the layout can change in one place
- * (fnetai/cli#484).
+ * every tool runs (fnetai/cli#499). This is the one place that knows its name, its marker file,
+ * and how deep it lies below the project. Everything else asks here, so that the layout can change
+ * in one place (fnetai/cli#484).
  */
+import fs from 'node:fs';
 import path from 'node:path';
+import fnetListFiles from '@fnet/list-files';
+import { detectProjectType, resolveProjectFile } from './project-file.js';
 
 export const WORKSPACE = '.workspace';
+export const WORKSPACE_MARKER = '.fnet-workspace.json';
+export const WORKSPACE_MARKER_VERSION = 1;
+
+const posix = (value) => value.split(path.sep).join('/');
+
+function realpathSafe(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
 
 /** The workspace of the project in `projectRoot`. */
 export function workspaceOf(projectRoot) {
@@ -16,16 +31,211 @@ export function workspaceOf(projectRoot) {
 }
 
 /**
- * The project a workspace belongs to, or null when `dir` is not a workspace. A folder inside the
- * workspace (dist, .cache) is not one: when workspaces are nested (#484 step 3), this has to tell
- * a workspace from those, and not by its place alone.
+ * Read and validate `.fnet-workspace.json` inside `dir`.
+ *
+ * Returns one of:
+ * - `{ status: 'missing' }` — no marker file exists in `dir`
+ * - `{ status: 'invalid', reason }` — marker exists (or is unreadable/symlinked/stale/copied)
+ * - `{ status: 'valid', marker, projectRoot, markerPath }` — marker points to a real project
+ *   whose resolved workspace realpath equals `realpath(dir)`
  */
-export function projectRootOf(dir) {
+export function readWorkspaceMarker(dir) {
+  if (!dir || typeof dir !== 'string' || !dir.trim()) {
+    return { status: 'missing' };
+  }
   const full = path.resolve(dir);
-  return path.basename(full) === WORKSPACE ? path.dirname(full) : null;
+  const markerPath = path.join(full, WORKSPACE_MARKER);
+  let stat;
+  try {
+    stat = fs.lstatSync(markerPath);
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return { status: 'missing' };
+    return { status: 'invalid', reason: `Cannot inspect ${WORKSPACE_MARKER}: ${err.message}` };
+  }
+  if (stat.isSymbolicLink()) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} must not be a symlink.` };
+  }
+  if (!stat.isFile()) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} must be a regular file.` };
+  }
+
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+  } catch (err) {
+    return { status: 'invalid', reason: `Invalid JSON in ${WORKSPACE_MARKER}: ${err.message}` };
+  }
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} must be a JSON object.` };
+  }
+  if (data.version !== WORKSPACE_MARKER_VERSION) {
+    return { status: 'invalid', reason: `Unsupported ${WORKSPACE_MARKER} version: ${JSON.stringify(data.version)}.` };
+  }
+  if (typeof data.name !== 'string' || !data.name.trim()) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} is missing a valid "name".` };
+  }
+  if (data.kind !== 'fnode' && data.kind !== 'fnet') {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} has invalid "kind": ${JSON.stringify(data.kind)}.` };
+  }
+  if (typeof data.runtime !== 'string' || !data.runtime.trim()) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} is missing a valid "runtime".` };
+  }
+  if (
+    typeof data.projectRoot !== 'string' ||
+    !data.projectRoot.trim() ||
+    path.isAbsolute(data.projectRoot) ||
+    path.win32.isAbsolute(data.projectRoot)
+  ) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} "projectRoot" must be a non-empty relative path.` };
+  }
+
+  const realDir = realpathSafe(full);
+  const realRoot = realpathSafe(path.resolve(full, data.projectRoot));
+  if (!realDir || !realRoot) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} points to a missing projectRoot (${data.projectRoot}).` };
+  }
+  if (!resolveProjectFile(realRoot, data.kind, { migrate: false })) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} projectRoot (${data.projectRoot}) has no ${data.kind} project file.` };
+  }
+  const expectedWs = realpathSafe(workspaceOf(realRoot));
+  if (!expectedWs || expectedWs !== realDir) {
+    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} points to ${data.projectRoot}, whose workspace is not this folder (copied or moved workspace).` };
+  }
+
+  return { status: 'valid', marker: data, projectRoot: realRoot, markerPath };
 }
 
-const posix = (value) => value.split(path.sep).join('/');
+/**
+ * Atomically write `.fnet-workspace.json` inside `dir` with a relative POSIX `projectRoot`
+ * (never an absolute path or machine name, keeping builds reproducible across machines).
+ */
+export function writeWorkspaceMarker(dir, { name, kind, runtime, projectRoot }) {
+  const fullDir = path.resolve(dir);
+  const markerPath = path.join(fullDir, WORKSPACE_MARKER);
+  let existing = null;
+  try {
+    existing = fs.lstatSync(markerPath);
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      throw new Error(`Refusing to write workspace marker: ${WORKSPACE_MARKER} is a symlink.`);
+    }
+    if (!existing.isFile()) {
+      throw new Error(`Refusing to write workspace marker: ${WORKSPACE_MARKER} is not a regular file.`);
+    }
+  }
+
+  const realDir = realpathSafe(fullDir) || fullDir;
+  const realRoot = realpathSafe(path.resolve(projectRoot)) || path.resolve(projectRoot);
+  const relRoot = posix(path.relative(realDir, realRoot));
+  const payload = {
+    version: WORKSPACE_MARKER_VERSION,
+    name,
+    kind,
+    runtime,
+    projectRoot: relRoot,
+  };
+
+  const tmpPath = path.join(fullDir, `${WORKSPACE_MARKER}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmpPath, markerPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+  return payload;
+}
+
+/**
+ * Prepare a workspace directory in one shared place: ensure `dir` exists (preserving `.workspace`
+ * symlinks), write `.fnet-workspace.json` FIRST (so a failed first build still leaves the marker),
+ * clean everything outside `keep` (plus the marker), and create requested subdirectories.
+ */
+export function prepareWorkspace(dir, { keep = [], marker, mkdir = [] }) {
+  fs.mkdirSync(dir, { recursive: true });
+  writeWorkspaceMarker(dir, marker);
+
+  const ignore = [...new Set([...keep, WORKSPACE_MARKER])];
+  const assets = fnetListFiles({ dir, ignore, absolute: true });
+  for (const asset of assets) {
+    fs.rmSync(asset, { recursive: true, force: true });
+  }
+
+  for (const sub of mkdir) {
+    fs.mkdirSync(path.join(dir, sub), { recursive: true });
+  }
+}
+
+/**
+ * The project a workspace belongs to, or null when `dir` is not a workspace.
+ *
+ * Reads `.fnet-workspace.json` when present (never falling back on an invalid marker).
+ * For workspaces built by 1.72.0 or older (no marker), accepts a flat `.workspace` folder
+ * whose parent holds a project file.
+ */
+export function projectRootOf(dir, { strict = false } = {}) {
+  if (!dir || typeof dir !== 'string' || !dir.trim()) return null;
+  const full = path.resolve(dir);
+  const res = readWorkspaceMarker(full);
+  if (res.status === 'valid') return res.projectRoot;
+  if (res.status === 'invalid') {
+    if (strict) throw new Error(res.reason);
+    console.warn(`Warning: invalid workspace marker in ${full}: ${res.reason}`);
+    return null;
+  }
+  // Legacy flat workspace created by 1.72.0 or older (no marker file yet).
+  if (path.basename(full) === WORKSPACE && detectProjectType(path.dirname(full)) !== null) {
+    return path.dirname(full);
+  }
+  return null;
+}
+
+/**
+ * Resolve the owning project root when a CLI command is invoked directly inside a workspace
+ * folder (exact `cwd` match only — never searches upward). Throws `isWorkspaceError = true`
+ * for an invalid marker or when `expectedKind` does not match the workspace's project kind.
+ */
+export function resolveWorkspaceFromCwd(cwd, expectedKind) {
+  const full = path.resolve(cwd);
+  const res = readWorkspaceMarker(full);
+  if (res.status === 'invalid') {
+    const err = new Error(`Invalid workspace marker in ${full}: ${res.reason}`);
+    err.isWorkspaceError = true;
+    throw err;
+  }
+  if (res.status === 'valid') {
+    if (expectedKind && res.marker.kind !== expectedKind) {
+      const err = new Error(
+        `This workspace belongs to an ${res.marker.kind} project (${res.projectRoot}), not ${expectedKind}. ` +
+        `Run ${res.marker.kind} instead, or run from the project root.`
+      );
+      err.isWorkspaceError = true;
+      throw err;
+    }
+    return { projectDir: res.projectRoot, marker: res.marker, fromWorkspace: true };
+  }
+  // Legacy flat workspace without marker: check only when cwd itself is `.workspace`.
+  if (path.basename(full) === WORKSPACE) {
+    const parent = path.dirname(full);
+    if (expectedKind && resolveProjectFile(parent, expectedKind, { migrate: false })) {
+      return { projectDir: parent, marker: null, fromWorkspace: true };
+    }
+    const otherKind = expectedKind === 'fnode' ? 'fnet' : expectedKind === 'fnet' ? 'fnode' : null;
+    if (otherKind && resolveProjectFile(parent, otherKind, { migrate: false })) {
+      const err = new Error(
+        `This workspace belongs to an ${otherKind} project (${parent}), not ${expectedKind}. ` +
+        `Run ${otherKind} instead, or run from the project root.`
+      );
+      err.isWorkspaceError = true;
+      throw err;
+    }
+  }
+  return null;
+}
 
 /**
  * The paths between a workspace and its project that generated files hold, with forward slashes:
