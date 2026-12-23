@@ -129,7 +129,9 @@ pub async fn run_shell(
     state.end_forks().await;
 
     if let Err(err) = root_res {
-        return Err(err.err);
+        if let Err(fatal) = handle_shell_error(&state, err, &on_error) {
+            return Err(fatal.err);
+        }
     }
 
     Ok(state.take_results())

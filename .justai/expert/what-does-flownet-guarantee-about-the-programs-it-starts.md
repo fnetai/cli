@@ -72,6 +72,12 @@ binaries (never plain library imports or browser/app bundles).
     *happens* to be in the foreground group of a terminal (e.g. `docker run -t` stopped with `SIGINT`)
     cannot be distinguished from a tty Ctrl+C without `SA_SIGINFO` (not available in Bun), so it falls
     back to `SIGKILL` after `grace`.
+  - **Group `SIGINT` without a terminal (`timeout -s INT`, `KillSignal=SIGINT`):** Flownet cannot
+    tell whether other processes in the group also received `SIGINT`. After `80 ms`, a child that
+    needs more than `80 ms` to clean up and treats a second signal as "exit now" (or a Python
+    `finally:` interrupted by a second `SIGINT`) can be cut short. Nothing is left behind and
+    nothing hangs; to avoid this, use `timeout -s TERM` or `KillSignal=SIGTERM` (the default of
+    both).
 - **G2 — Root rule.** What a program started is below it, and ends with it when the program exits.
   A program that your code starts and leaves behind ends with yours; give it `detached: true` if it
   is to stay (for example, opening a browser with `xdg-open`). **"Ends normally"** means the process

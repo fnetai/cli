@@ -230,17 +230,7 @@ fn process_shell_commands(
             .await;
 
             if let Err(err) = step_res {
-                if err.is_cancelled() || program().is_leaving() {
-                    return Err(err);
-                }
-                if err.err.name.as_deref() == Some("InputError") {
-                    return Err(err);
-                }
-                state.record_error(err.to_error_entry(&scope.on_error));
-                if scope.on_error == "throw" {
-                    return Err(err);
-                } else if scope.on_error == "stop" {
-                    set_shell_exit_code_if_unset(err.code_i32().unwrap_or(1));
+                if handle_shell_error(&state, err, &scope.on_error)? {
                     break;
                 }
             }

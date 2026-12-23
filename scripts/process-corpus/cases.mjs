@@ -1500,16 +1500,92 @@ export function createCases() {
           commands:
             - ${y(`${bunExe()} ${helpers.worker} totop ${marker} ${path.join(hbDir, `${marker}.totop.alive`)} sleep ${logFile} ${readyFile} 25000`)}
         result: res
+    - after:
+        shell:
+          commands:
+            - ${y(`echo DONE_STEP_RAN >> ${logFile}`)}
     - done:
         return: ok
 `,
-      // Bun (shell-flow/src/index.js:887-888) sets process.exitCode = error.code || 1 (124).
-      // Rust (template/fnet/rust/src/call_bin/shell/run.rs.njk:130) returns Err(err.err) -> flow exits 1.
       check(ctx) {
-        const expected = ctx.runtime === 'rust' ? 1 : 124;
-        const base = defaultCheck('shell-timeout-top-level-seconds', { ...ctx, expectExitCodes: [expected], maxElapsedMs: 6500 });
+        const base = defaultCheck('shell-timeout-top-level-seconds', { ...ctx, expectExitCodes: [124], maxElapsedMs: 6500 });
         if (ctx.report.elapsedMs < 400) {
           return { ok: false, leaked: base.leaked, detail: `exited too fast (${ctx.report.elapsedMs}ms < 400ms) — timeout may not have fired | ${base.detail}` };
+        }
+        if (!ctx.logText.includes('DONE_STEP_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `following flow step did not run after onError: stop top-level timeout | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'shell-timeout-top-level-continue',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          timeout: 0.5
+          onError: continue
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} totopcont ${marker} ${path.join(hbDir, `${marker}.totopcont.alive`)} sleep ${logFile} ${readyFile} 25000`)}
+        result: res
+    - after:
+        shell:
+          commands:
+            - ${y(`echo DONE_STEP_RAN >> ${logFile}`)}
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-timeout-top-level-continue', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6500 });
+        if (ctx.report.elapsedMs < 400) {
+          return { ok: false, leaked: base.leaked, detail: `exited too fast (${ctx.report.elapsedMs}ms < 400ms) — timeout may not have fired | ${base.detail}` };
+        }
+        if (!ctx.logText.includes('DONE_STEP_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `following flow step did not run after onError: continue top-level timeout | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'shell-timeout-top-level-throw',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          timeout: 0.5
+          onError: throw
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} totopthrow ${marker} ${path.join(hbDir, `${marker}.totopthrow.alive`)} sleep ${logFile} ${readyFile} 25000`)}
+        result: res
+    - after:
+        shell:
+          commands:
+            - ${y(`echo DONE_STEP_RAN >> ${logFile}`)}
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-timeout-top-level-throw', { ...ctx, expectExitCodes: [1], maxElapsedMs: 6500 });
+        if (ctx.report.elapsedMs < 400) {
+          return { ok: false, leaked: base.leaked, detail: `exited too fast (${ctx.report.elapsedMs}ms < 400ms) — timeout may not have fired | ${base.detail}` };
+        }
+        if (ctx.logText.includes('DONE_STEP_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `following flow step ran after onError: throw top-level timeout | ${base.detail}` };
         }
         return base;
       },

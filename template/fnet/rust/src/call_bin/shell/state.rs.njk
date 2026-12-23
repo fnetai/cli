@@ -15,11 +15,12 @@ fn set_shell_exit_code_if_unset(code: i32) {
 struct ShellRunErr {
     err: crate::core::flow_engine::FlowStepError,
     command: Option<String>,
+    recorded: bool,
 }
 
 impl ShellRunErr {
     fn from_flow(err: crate::core::flow_engine::FlowStepError, command: Option<String>) -> Self {
-        Self { err, command }
+        Self { err, command, recorded: false }
     }
 
     fn shell(message: impl Into<String>, command: impl Into<String>, code: i32) -> Self {
@@ -28,6 +29,7 @@ impl ShellRunErr {
                 .with_name("ShellError")
                 .with_code(serde_json::json!(code)),
             command: Some(command.into()),
+            recorded: false,
         }
     }
 
@@ -59,8 +61,36 @@ impl ShellRunErr {
 
 impl From<crate::core::flow_engine::FlowStepError> for ShellRunErr {
     fn from(err: crate::core::flow_engine::FlowStepError) -> Self {
-        Self { err, command: None }
+        Self { err, command: None, recorded: false }
     }
+}
+
+/// Applies `onError` policy (`throw`, `stop`, `continue`, ...) to a shell error without
+/// double-recording errors that an inner `dispatch` already recorded.
+/// Returns `Ok(true)` when the caller should stop processing further commands (`onError: "stop"`).
+fn handle_shell_error(
+    state: &ShellSharedState,
+    mut err: ShellRunErr,
+    on_error: &str,
+) -> Result<bool, ShellRunErr> {
+    if err.is_cancelled() || program().is_leaving() {
+        return Err(err);
+    }
+    if err.err.name.as_deref() == Some("InputError") {
+        return Err(err);
+    }
+    if !err.recorded {
+        state.record_error(err.to_error_entry(on_error));
+        err.recorded = true;
+    }
+    if on_error == "throw" {
+        return Err(err);
+    }
+    if on_error == "stop" {
+        set_shell_exit_code_if_unset(err.code_i32().unwrap_or(1));
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// One timed or nested shell group: owns its own mark, active StepPrograms, and macOS exited-command `starts`
