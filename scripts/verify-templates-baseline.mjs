@@ -1682,6 +1682,39 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'a.txt': `hello\n`,
   }, { expectedRuntime: 'rust', expectedExit: 0 });
 
+  // --- Step 4d Commit 0: close all 12 Bun MCP OPTIONAL COMBO coverage exceptions ---
+  addSynth('bf-mcp1-project-tool-ask', 'fnet', {
+    'fnet.yml': `name: bf-m1-pta\noutput:\n  type: object\n  properties:\n    ok:\n      type: boolean\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: false\n    mcp:\n      enabled: true\n      sdk: 1\n      http: true\n      ws: true\n      tool:\n        name: proj_tool\n        title: Proj Title\n        description: Desc\n        output: true\n        annotations:\n          readOnlyHint: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - r:\n        receive:\n          message: enter_name\n          as: ans\n          ask:\n            of: person\n            say: Name?\n    - done:\n        return:\n          ok: true\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-mcp1-extend-ask', 'fnet', {
+    'fnet.yml': `name: bf-m1-ea\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    mcp:\n      enabled: true\n      sdk: 1\n`,
+    'cli/index.js': `export default async function run(args, { Engine }) { return new Engine().run(args); }\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - r:\n        receive:\n          message: enter_name\n          as: ans\n          ask:\n            of: person\n            say: Name?\n    - done:\n        return: ok\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-mcp2-ws-noext', 'fnet', {
+    'fnet.yml': `name: bf-m2-wsne\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: false\n    mcp:\n      enabled: true\n      sdk: 2\n      ws: true\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-mcp2-extend-res-prompts', 'fnet', {
+    'fnet.yml': `name: bf-m2-erp\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    mcp:\n      enabled: true\n      sdk: 2\n`,
+    'cli/index.js': `export default async function run(args, { Engine }) { return new Engine().run(args); }\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\nres_one:\n  resource:\n    uri: "demo://r"\n  steps:\n    - d:\n        return: ok\nprompt_one:\n  prompt-template: Minimal prompt\n  steps:\n    - d:\n        return: hello\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-mcp1-tool-output', 'fnode', {
+    'fnode.yml': `name: bn-m1-out\noutput:\n  type: object\n  properties:\n    ok:\n      type: boolean\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 1\n      tool:\n        output: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-mcp2-tool-output', 'fnode', {
+    'fnode.yml': `name: bn-m2-out\noutput:\n  type: object\n  properties:\n    ok:\n      type: boolean\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 2\n      tool:\n        output: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },
