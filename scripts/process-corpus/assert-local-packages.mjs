@@ -7,8 +7,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * npm cache (instead of a local worktree symlink / workspace).
  */
 export function assertNotNpmCache(pkgName, fromFile) {
-  const resolvedUrl = import.meta.resolve(pkgName, pathToFileURL(fromFile).href);
-  const resolvedPath = resolvedUrl.startsWith('file:') ? fileURLToPath(resolvedUrl) : resolvedUrl;
+  // Use Bun.resolveSync on directory path: on Windows Bun 1.5.0, import.meta.resolve(pkg, fileURL)
+  // fails on file:///C:/... URLs and silently falls back to .bun/install/cache.
+  const resolvedPath = globalThis.Bun
+    ? Bun.resolveSync(pkgName, path.dirname(fromFile))
+    : fileURLToPath(import.meta.resolve(pkgName, pathToFileURL(fromFile).href));
   const realPath = fs.existsSync(resolvedPath) ? fs.realpathSync(resolvedPath) : resolvedPath;
   const norm = realPath.replaceAll('\\', '/');
   if (norm.includes('/.bun/install/cache/')) {
