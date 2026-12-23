@@ -51,7 +51,7 @@ features:
     probe: build-dev
     cells:
       bun:    { level: run, note: "Builds default, cli, and app bundles" }
-      rust:   { level: run, note: "Compiles Cargo debug binary to .workspace/.bin/" }
+      rust:   { level: run, note: "Compiles Cargo debug binary to .workspace/rust/.bin/" }
 
   - id: custom-entry
     group: Core & Build
@@ -87,7 +87,7 @@ features:
 
   - id: readme-generation
     group: Core & Build
-    feature: "Generated `.workspace/README.md` with project title"
+    feature: "Generated `.workspace/<name>/README.md` with project title"
     probe: readme-generation
     cells:
       bun:    { level: file, note: "Renders # fnode-reference" }
@@ -243,7 +243,7 @@ features:
     feature: "`features.host: true` (single-file Atom host artifact)"
     probe: host-bundle
     cells:
-      bun:    { level: file, note: "Emits .workspace/dist/host/esm/index.js" }
+      bun:    { level: file, note: "Emits .workspace/bun/dist/host/esm/index.js" }
       rust:   { level: file, note: "features.host ignored" }
 
   - id: app-ux-layer
@@ -251,7 +251,7 @@ features:
     feature: "`features.app` (browser / UI layer)"
     probe: app-ux-layer
     cells:
-      bun:    { level: file, note: "Emits .workspace/dist/app/esm/{index.html,index.js}" }
+      bun:    { level: file, note: "Emits .workspace/bun/dist/app/esm/{index.html,index.js}" }
       rust:   { level: file, note: "features.app ignored (no browser/Tauri layer yet)" }
 
   - id: types-declarations
@@ -278,8 +278,8 @@ features:
     feature: "`fnode cli:compile` (standalone executable)"
     probe: cli-compile
     cells:
-      bun:    { level: run, note: "bun build --compile -> runnable .workspace/.bin/<name>" }
-      rust:   { level: run, note: "cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug)" }
+      bun:    { level: run, note: "bun build --compile -> runnable .workspace/bun/.bin/<name>" }
+      rust:   { level: run, note: "cargo build --release stages .workspace/rust/.bin/<name> (+ cli:compile:dev for debug)" }
 
   - id: fnode-install-fbin
     group: Binaries, Tooling & Lifecycle
@@ -314,7 +314,7 @@ features:
     probe: deploy-native-dryrun
     cells:
       bun:    { level: run, note: "type: npm dryRun stages valid package.json with dist/*" }
-      rust:   { level: run, note: "type: crates dryRun stages self-contained crate under .workspace/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula" }
+      rust:   { level: run, note: "type: crates dryRun stages self-contained crate under .workspace/rust/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula" }
 
   - id: deploy-atom-dryrun
     group: Deploy & Flows

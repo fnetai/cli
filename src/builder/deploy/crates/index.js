@@ -50,7 +50,7 @@ export function isBlockedSecretName(name) {
 
 /**
  * Resolve `rawOutDir` and guarantee it stays strictly inside `<workspaceDir>/.out/` so
- * `rmSync` on `outDir` can never delete the project root, `.workspace`, or `.workspace/.out` itself.
+ * `rmSync` on `outDir` can never delete the project root, `.workspace`, or `.workspace/<name>/.out` itself.
  */
 export function resolveSafeOutDir(workspaceDir, rawOutDir, defaultSubdir, targetName, targetType) {
   const outRoot = path.resolve(workspaceDir, '.out');
@@ -61,14 +61,14 @@ export function resolveSafeOutDir(workspaceDir, rawOutDir, defaultSubdir, target
   const rel = path.relative(outRoot, candidate);
   if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     throw new Error(
-      `The target '${targetName}' (${targetType}) outDir ${JSON.stringify(rawOutDir)} must stay inside .workspace/.out/ ` +
+      `The target '${targetName}' (${targetType}) outDir ${JSON.stringify(rawOutDir)} must stay inside .workspace/<name>/.out/ ` +
       `(for example ".out/${defaultSubdir}").`
     );
   }
 
   // Refuse if `.out` or any existing ancestor inside `.out` is a symlink.
   if (fs.existsSync(outRoot) && fs.lstatSync(outRoot).isSymbolicLink()) {
-    throw new Error(`The target '${targetName}' (${targetType}) refuses symlinked .workspace/.out directory.`);
+    throw new Error(`The target '${targetName}' (${targetType}) refuses symlinked .workspace/<name>/.out directory.`);
   }
   let cur = outRoot;
   for (const seg of rel.split(path.sep)) {
@@ -288,7 +288,7 @@ export function findProjectLicenseFile(projectRootDir) {
 }
 
 /**
- * Extract the `[dependencies]` section lines from `.workspace/Cargo.toml` when
+ * Extract the `[dependencies]` section lines from `.workspace/<name>/Cargo.toml` when
  * `atom.rustDependencies` is not populated (e.g. direct deployer invocations in tests).
  */
 export function readDependenciesFromCargoToml(cargoTomlPath) {
@@ -460,7 +460,7 @@ function stageUserSrcPathTargets({ coreFilePath, destCoreDir, crateRootDir, proj
  * Stage the Rust Core source and its sibling submodules into `<outDir>/src/core/mod.rs`
  * (and sibling `.rs` files/subdirectories beside it in `<outDir>/src/core/`).
  *
- * In `.workspace/src/lib.rs`, `#[path = "../../src/index.rs"] pub mod core;` resolves
+ * In `.workspace/<name>/src/lib.rs`, `#[path = "../../../src/index.rs"] pub mod core;` resolves
  * `mod helper;` inside `src/index.rs` relative to `src/` (i.e. `src/helper.rs` or
  * `src/helper/mod.rs`). Staging the Core as `src/core/mod.rs` with sibling `.rs` files
  * right beside it preserves Rust's module resolution identically for both `mod.rs` and
@@ -507,7 +507,7 @@ export function rewriteStagedCliSource(cliSource, { version, workspaceLibIdent, 
 
 /**
  * Locate the Rust Core source file either from `atom.coreFilePath` or by reading
- * the `#[path = "..."]` attribute from `.workspace/src/lib.rs`.
+ * the `#[path = "..."]` attribute from `.workspace/<name>/src/lib.rs`.
  */
 export function resolveCoreFilePath(atom, workspaceDir) {
   if (atom?.coreFilePath && fs.existsSync(atom.coreFilePath)) {
@@ -597,7 +597,7 @@ export async function resolveCratesCredentials({ target, projectDir, tags, env =
 }
 
 /**
- * Build a self-contained crate directory under `.workspace/.out/<crateName>` so `cargo package` /
+ * Build a self-contained crate directory under `.workspace/<name>/.out/<crateName>` so `cargo package` /
  * `cargo publish` works cleanly without external `#[path = "../../..."]` references or stray project files.
  */
 export function stageCrate({
@@ -715,7 +715,7 @@ export function stageCrate({
     throw new Error(`The target '${targetName}' (crates) could not locate the Rust Core source file.`);
   }
 
-  // Validate outDir strictly inside .workspace/.out/ before touching filesystem
+  // Validate outDir strictly inside .workspace/<name>/.out/ before touching filesystem
   const outDir = resolveSafeOutDir(workspaceDir, params.outDir ?? params.out_dir, crateName, targetName, 'crates');
 
   // Validate explicit params.include entries before wiping outDir

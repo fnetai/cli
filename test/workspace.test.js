@@ -37,10 +37,10 @@ describe('where the workspace of a project is (fnetai/cli#484)', () => {
   // A path written by hand is right for one depth only, and nothing says so until a project breaks.
   // What a pattern cannot see (a computed path) is for own-entries.test.js and the compares.
   const HELP = [
-    /describe: 'Write serialisable flow IR to \.workspace\/flow\.ir\.json'/,
+    /describe: 'Write serialisable flow IR to \.workspace\/<name>\/flow\.ir\.json'/,
     /describe: 'Workspace name under \.workspace\/'/,
-    /`Install the compiled CLI binary from \.workspace\/\.bin\/`/,
-    /must stay inside \.workspace\/\.out\/|refuses symlinked \.workspace\/\.out directory/,
+    /`Install the compiled CLI binary from \.workspace\/<name>\/\.bin\/`/,
+    /must stay inside \.workspace\/<name>\/\.out\/|refuses symlinked \.workspace\/<name>\/\.out directory/,
     /Do not edit inside \.workspace\//,
   ];
 

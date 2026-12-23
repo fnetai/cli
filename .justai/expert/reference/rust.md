@@ -178,7 +178,7 @@ The generated binary supports:
 
 When `fnode.yml` defines an `input:` JSON Schema, the CLI parses each flag according to its declared property type — for example, a `string` property always stays a string (`--name 007` → `"007"`, `--name true` → `"true"`), and an `integer` property parses directly as `i64`/`u64` without floating-point precision loss. Without an `input:` schema, the raw-string fallback retries all CLI flags as strings at once (so mixed typed structs like `{ name: String, count: i64 }` should declare `input:` to type each field individually). Unexpected positional arguments fail with an error rather than being ignored.
 
-When `features.runtime.validate_input: true` is set (written automatically by `fnode create --runtime rust`; opt-in for existing projects so rebuilds stay byte-identical), Flownet adds the `jsonschema` crate (Draft 2020-12 / Draft 7, `$ref`/`$defs`, `pattern`, combinators, and custom format validators aligned with Bun's `ajv-formats` `"full"` mode — note that before 1.61 Bun crashed on `date`/`uri` in standalone validation) to `.workspace/Cargo.toml`, applies property-level and `allOf` schema `default` values (matching Ajv `useDefaults` — defaults only on a `$ref` target are not filled), and validates CLI inputs before calling `core::default`. Type-coercion failures on CLI flags (e.g. `--count abc`) flow into schema validation as `type` errors rather than aborting early. Violations are printed to stderr in Ajv's `Validation Errors:` shape (`instancePath`, `schemaPath`, `keyword`, `params`, `message`) with exit code `1`.
+When `features.runtime.validate_input: true` is set (written automatically by `fnode create --runtime rust`; opt-in for existing projects so rebuilds stay byte-identical), Flownet adds the `jsonschema` crate (Draft 2020-12 / Draft 7, `$ref`/`$defs`, `pattern`, combinators, and custom format validators aligned with Bun's `ajv-formats` `"full"` mode — note that before 1.61 Bun crashed on `date`/`uri` in standalone validation) to `.workspace/rust/Cargo.toml`, applies property-level and `allOf` schema `default` values (matching Ajv `useDefaults` — defaults only on a `$ref` target are not filled), and validates CLI inputs before calling `core::default`. Type-coercion failures on CLI flags (e.g. `--count abc`) flow into schema validation as `type` errors rather than aborting early. Violations are printed to stderr in Ajv's `Validation Errors:` shape (`instancePath`, `schemaPath`, `keyword`, `params`, `message`) with exit code `1`.
 
 Known CLI differences vs Bun:
 - Validation errors are printed to stderr in both Rust and Bun (since #265; no ANSI escapes when piped). Both runtimes also parse JSON object flags (`--opts '{"a":5}'` deep-merged over `--json`, since #272) and wrap single-value `array`-typed flags (`--tags x` → `["x"]`). Common validation keywords match Ajv's `params` and message wording; rarer keyword details differ slightly (`type` array order, inline `const`/`enum` params, `uniqueItems` `i`/`j` indices, `anyOf`/`if`/`contains` sub-errors, `oneOf` `passingSchemas`, `dependentRequired`, `propertyNames`).
@@ -207,7 +207,7 @@ printf 'hello\n' | fnode cli --cli-mode pipeline --pipeline-format text
 
 ### HTTP server mode (`--cli-mode http`)
 
-Enable HTTP mode in `fnode.yml` with `features.cli.http.enabled: true` (HTTP crates — `tokio`, `hyper`, `hyper-util`, `http-body-util`, `socket2` — are only added to `.workspace/Cargo.toml` when enabled, keeping existing projects unchanged):
+Enable HTTP mode in `fnode.yml` with `features.cli.http.enabled: true` (HTTP crates — `tokio`, `hyper`, `hyper-util`, `http-body-util`, `socket2` — are only added to `.workspace/rust/Cargo.toml` when enabled, keeping existing projects unchanged):
 
 ```yaml
 name: quote-node
@@ -237,7 +237,7 @@ Known differences vs Bun in HTTP mode:
 
 ### Webhook server mode (`--cli-mode webhook`)
 
-Enable webhook mode in `fnode.yml` with `features.cli.webhook.enabled: true` (adds `hmac`, `sha2`, `hex`, and the shared HTTP crates — `tokio`, `hyper`, `hyper-util`, `http-body-util`, `socket2` — to `.workspace/Cargo.toml` only when enabled):
+Enable webhook mode in `fnode.yml` with `features.cli.webhook.enabled: true` (adds `hmac`, `sha2`, `hex`, and the shared HTTP crates — `tokio`, `hyper`, `hyper-util`, `http-body-util`, `socket2` — to `.workspace/rust/Cargo.toml` only when enabled):
 
 ```yaml
 name: hook-node
@@ -261,7 +261,7 @@ features:
 
 ### WebSocket server mode (`--cli-mode websocket`)
 
-Enable WebSocket mode in `fnode.yml` with `features.cli.websocket.enabled: true` (adds `tokio-tungstenite`, `futures-util`, `socket2`, and `tokio` with `net`/`time`/`sync` to `.workspace/Cargo.toml` only when enabled, with zero TLS/C dependencies):
+Enable WebSocket mode in `fnode.yml` with `features.cli.websocket.enabled: true` (adds `tokio-tungstenite`, `futures-util`, `socket2`, and `tokio` with `net`/`time`/`sync` to `.workspace/rust/Cargo.toml` only when enabled, with zero TLS/C dependencies):
 
 ```yaml
 name: ws-node
@@ -363,7 +363,7 @@ secrets:
 ```
 
 - When `secrets:` is omitted, nothing secret-related is generated (`lib.rs`, `cli.rs`, and `Cargo.toml` stay unchanged).
-- When `secrets:` is declared, Flownet pins `saphyr-parser = "=0.4.1"` (`default-features = false`, MSRV `1.85+`; pulls `arraydeque` and `thiserror`, omitting `encoding_rs`) in `.workspace/Cargo.toml` and generates `pub struct Context` (with private fields, no `Default` derive), `pub const SECRETS: &[&str]`, `pub const SECRETS_SAID: &[(&str, &str)]` (single-line plain text, 200 chars max), `pub fn redact(&str) -> String`, and `call_with_context` / `call_checked_with_context` in `lib.rs`:
+- When `secrets:` is declared, Flownet pins `saphyr-parser = "=0.4.1"` (`default-features = false`, MSRV `1.85+`; pulls `arraydeque` and `thiserror`, omitting `encoding_rs`) in `.workspace/rust/Cargo.toml` and generates `pub struct Context` (with private fields, no `Default` derive), `pub const SECRETS: &[&str]`, `pub const SECRETS_SAID: &[(&str, &str)]` (single-line plain text, 200 chars max), `pub fn redact(&str) -> String`, and `call_with_context` / `call_checked_with_context` in `lib.rs`:
   - **Opt-in second Core parameter:** a Core may accept `ctx: &crate::Context` as a second argument — `pub fn default(input: Input, ctx: &crate::Context) -> Result<Output, E>` (sync or async, returning `FlowError` or `Box<dyn Error>`) — while existing one-argument Cores continue compiling unchanged (including in async server modes).
   - **Lookup order (matches Bun word for word):**
     1. Undeclared name → refused (`The secret <name> is not declared in secrets: of the project file (declared: ...).`).

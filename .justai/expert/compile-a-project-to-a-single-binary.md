@@ -21,7 +21,7 @@ queries:
   - "fnode cli:compile"
   - "fnode compile"
   - "Standalone executable"
-  - ".workspace/.bin"
+  - ".workspace/<name>/.bin"
   - "fnode cli:install"
 
   # Imperative/task forms

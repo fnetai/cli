@@ -771,7 +771,7 @@ Subscriptions are drawn too. A tool that says `changes:` ends in message end eve
 `changed: <uri> <uri>`: it tells of those resources when it ends. A resource that says
 `updates:` carries it in the name of its start event:
 `resource: clock://now (updates: every 1 s)`, `resource: notes://today (updates: watch
-../notes/today.md)`.
+../../notes/today.md)`.
 
 ## Limits
 

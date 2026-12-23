@@ -30,7 +30,7 @@ export async function getHostTarget(cwd) {
 /**
  * Extract the compiled binary path for `binName` from Cargo's JSON message stream.
  * Works regardless of `CARGO_TARGET_DIR`, `.cargo/config.toml` `target-dir`, or custom profiles,
- * ensuring a stale binary in `.workspace/target/` is never staged.
+ * ensuring a stale binary in `.workspace/<name>/target/` is never staged.
  */
 export function findBuiltExecutable(cargoJsonStdout, binName) {
   let executable = null;
@@ -151,7 +151,7 @@ export async function buildRustBinary({
 
 /**
  * Inspect a built `.workspace/` directory and return Rust compile metadata if it is a
- * Rust fnode workspace (based on `.workspace/package.json` `flownet.runtime === 'rust'`),
+ * Rust fnode workspace (based on `.workspace/<name>/package.json` `flownet.runtime === 'rust'`),
  * or `null` otherwise. Works even when the root `fnode.yml` defaults to another runtime
  * (e.g. multi-runtime `--ftag` projects like `fnode-reference`).
  */

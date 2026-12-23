@@ -533,7 +533,7 @@ export default async function deployToBinary({
   const versionInFilename = params.versionInFilename === true || params.version_in_filename === true;
   const { version, tracksTargetVersion } = resolveBinaryVersion({ target, atom });
 
-  // Validate outDir stays strictly inside .workspace/.out/ before building anything.
+  // Validate outDir stays strictly inside .workspace/<name>/.out/ before building anything.
   const outDir = resolveSafeOutDir(
     projectDir,
     params.outDir ?? params.out_dir,
@@ -551,7 +551,7 @@ export default async function deployToBinary({
   const sharedTargetDir = cargoTargetDirOf({ workspaceDir: projectDir });
   const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
 
-  // Stage temporary build crate and outputs inside `.workspace/.out/` so Cargo's normal
+  // Stage temporary build crate and outputs inside `.workspace/<name>/.out/` so Cargo's normal
   // parent-directory `.cargo/config.toml` lookup (including monorepo configs and relative
   // paths) continues to work identically to the workspace build.
   const outRoot = path.resolve(projectDir, '.out');

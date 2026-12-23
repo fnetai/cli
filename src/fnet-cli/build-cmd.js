@@ -51,7 +51,7 @@ const command = {
       .option('emit-ir', {
         type: 'boolean',
         default: false,
-        describe: 'Write serialisable flow IR to .workspace/flow.ir.json'
+        describe: 'Write serialisable flow IR to .workspace/<name>/flow.ir.json'
       });
   },
   handler: async (argv) => {

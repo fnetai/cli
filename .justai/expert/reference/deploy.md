@@ -176,7 +176,7 @@ npm-default:
 ```
 
 `fnode deploy` then does steps 1 and 2 and stops: nothing is published, and the version of
-the target stays `0.1.0`. `.workspace/package.json` shows what would be published
+the target stays `0.1.0`. `.workspace/bun/package.json` shows what would be published
 (`@fnet/hello`, `0.1.1`). It stays as the deploy left it until the next build.
 
 ## Several targets, and one of them

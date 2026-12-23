@@ -263,11 +263,11 @@ describe('Phase 5: crates.io target unit tests (validation, staging, leak guards
     const ws = makeTempDir('fnet-outdir-ws-');
     expect(resolveSafeOutDir(ws, undefined, 'my-crate', 'pub', 'crates')).toBe(path.join(ws, '.out', 'my-crate'));
     expect(resolveSafeOutDir(ws, '.out/custom', 'my-crate', 'pub', 'crates')).toBe(path.join(ws, '.out', 'custom'));
-    expect(() => resolveSafeOutDir(ws, '..', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
-    expect(() => resolveSafeOutDir(ws, '.', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
-    expect(() => resolveSafeOutDir(ws, '.out', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
-    expect(() => resolveSafeOutDir(ws, '/tmp/evil-out', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
-    expect(() => resolveSafeOutDir(ws, '.out/../escape', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '..', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/<name>\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '.', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/<name>\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '.out', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/<name>\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '/tmp/evil-out', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/<name>\/\.out/i);
+    expect(() => resolveSafeOutDir(ws, '.out/../escape', 'my-crate', 'pub', 'crates')).toThrow(/must stay inside \.workspace\/<name>\/\.out/i);
   });
 
   test('stageCrate stages Core as src/core/mod.rs with siblings, rewrites cli.rs version & libIdent, and blocks leaks', () => {
@@ -345,7 +345,7 @@ describe('Phase 5: crates.io target unit tests (validation, staging, leak guards
       target: { name: 'pub', version: '0.1.0', params: { license: 'MIT', outDir: '..' } },
       workspaceDir: wsDir,
       projectRootDir: projectDir,
-    })).toThrow(/must stay inside \.workspace\/\.out/i);
+    })).toThrow(/must stay inside \.workspace\/<name>\/\.out/i);
 
     // Top-level node_modules / target in params.include -> refused
     fs.mkdirSync(path.join(projectDir, 'node_modules'), { recursive: true });
@@ -645,7 +645,7 @@ describe('Phase 5: binary release target unit tests', () => {
       atom: { doc: { name: 'ok-cli', features: { runtime: { type: 'rust' }, cli: { enabled: true } } } },
       target: { name: 'rel', type: 'binary', enabled: true, dryRun: true, params: { outDir: '..' } },
       projectDir: ws,
-    })).rejects.toThrow(/must stay inside \.workspace\/\.out/i);
+    })).rejects.toThrow(/must stay inside \.workspace\/<name>\/\.out/i);
   });
 
   test('createArchive creates a real .zip archive using zip or bsdtar', async () => {

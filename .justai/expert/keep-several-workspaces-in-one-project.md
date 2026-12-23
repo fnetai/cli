@@ -84,7 +84,7 @@ t::rust-b::features:
 ```bash
 fnode build --fworkspace custom-bun
 fnode cli --fworkspace custom-bun
-fnode bun --fworkspace rust-a pm ls
+fnode bun --fworkspace custom-bun pm ls
 ```
 
 Priority is `--fworkspace` > `features.workspace` > `runtime.type`.

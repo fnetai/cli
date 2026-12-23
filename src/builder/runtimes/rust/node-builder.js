@@ -89,7 +89,7 @@ class RustNodeBuilder extends BuilderBase {
 
   /**
    * Locate (or scaffold on first build) the Rust Core source file and compute its
-   * relative path from `.workspace/src/` for `#[path = "..."] pub mod core;`.
+   * relative path from `.workspace/<name>/src/` for `#[path = "..."] pub mod core;`.
    */
   async initCoreFile() {
     const coreFilePath = this.atom.entryPath || path.resolve(this.context.projectSrcDir, `${this.atom.fileName || 'index'}.rs`);

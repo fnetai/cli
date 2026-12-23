@@ -65,12 +65,12 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | --- | --- | --- | --- | --- |
 | `fnode create --runtime <rt>` | `fnode-create` | **yes** *(run)* | **yes** *(run)* | **Bun:** Scaffolds fnode.yml + src/index.js · **Rust:** Scaffolds fnode.yml + src/index.rs |
 | `fnode build --mode file` | `build-mode-file` | **yes** *(file)* | **yes** *(file)* | **Bun:** Generates build.js, package.json, tsconfig.json, src/ · **Rust:** Generates Cargo.toml, src/lib.rs, src/bin/cli.rs, package.json |
-| `fnode build --dev` | `build-dev` | **yes** *(run)* | **yes** *(run)* | **Bun:** Builds default, cli, and app bundles · **Rust:** Compiles Cargo debug binary to .workspace/.bin/ |
+| `fnode build --dev` | `build-dev` | **yes** *(run)* | **yes** *(run)* | **Bun:** Builds default, cli, and app bundles · **Rust:** Compiles Cargo debug binary to .workspace/rust/.bin/ |
 | Custom `entry:` / `--entry` | `custom-entry` | **yes** *(run)* | **yes** *(run)* | **Bun:** Resolves ./src/bun/matrix.js · **Rust:** Includes Core via #[path = ...] pub mod core |
 | Async Core (`async` entry function) | `async-core` | **yes** *(run)* | **yes** *(run)* | **Bun:** Awaits export default async natively · **Rust:** Auto-detects pub async fn default and wires tokio |
 | Error handling: non-zero exit + message on stderr | `error-exit-message` | **yes** *(run)* | **yes** *(run)* | **Bun:** Exits 1 with error message on stderr · **Rust:** Exits 1 with Error: <message> on stderr |
 | Structured error output (clean stderr, no raw traceback / `FlowError`) | `structured-error-format` | **yes** *(run)* | **yes** *(run)* | **Bun:** Clean error message without raw runtime traceback · **Rust:** crate::FlowError (name/code/status) + clean stderr line |
-| Generated `.workspace/README.md` with project title | `readme-generation` | **yes** *(file)* | **yes** *(file)* | **Bun:** Renders # fnode-reference · **Rust:** Renders # fnode-reference (matches Bun content/howto/input/output with fallback) |
+| Generated `.workspace/<name>/README.md` with project title | `readme-generation` | **yes** *(file)* | **yes** *(file)* | **Bun:** Renders # fnode-reference · **Rust:** Renders # fnode-reference (matches Bun content/howto/input/output with fallback) |
 
 ## Schema, Validation & Output
 
@@ -103,8 +103,8 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | Feature | Probe | Bun | Rust | Notes |
 | --- | --- | --- | --- | --- |
 | `secrets:` declaration, runtime lookup & build guard | `secrets` | **yes** *(run)* | **yes** *(run)* | **Bun:** Generates src/default/secrets.js and reads env/.fnet/secrets.fnet/host provider · **Rust:** Generates Context::secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/panic redaction |
-| `features.host: true` (single-file Atom host artifact) | `host-bundle` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/dist/host/esm/index.js · **Rust:** features.host ignored |
-| `features.app` (browser / UI layer) | `app-ux-layer` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/dist/app/esm/{index.html,index.js} · **Rust:** features.app ignored (no browser/Tauri layer yet) |
+| `features.host: true` (single-file Atom host artifact) | `host-bundle` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/host/esm/index.js · **Rust:** features.host ignored |
+| `features.app` (browser / UI layer) | `app-ux-layer` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/app/esm/{index.html,index.js} · **Rust:** features.app ignored (no browser/Tauri layer yet) |
 | Library types / declarations (`dts` / Rust crate / `.pyi`) | `types-declarations` | **yes** *(file)* | **yes** *(file)* | **Bun:** Emits .d.ts files under dist/default/types/ · **Rust:** Natively typed Rust crate (pub mod core, FlowError, call) |
 | `features.cjs` (CommonJS dual-output library) | `cjs-json-bundler` | **yes** *(file)* | n/a | **Bun:** Emits dist/default/{esm,cjs} · **Rust:** JS bundler flags are not applicable to Rust |
 
@@ -112,7 +112,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 
 | Feature | Probe | Bun | Rust | Notes |
 | --- | --- | --- | --- | --- |
-| `fnode cli:compile` (standalone executable) | `cli-compile` | **yes** *(run)* | **yes** *(run)* | **Bun:** bun build --compile -> runnable .workspace/.bin/<name> · **Rust:** cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug) |
+| `fnode cli:compile` (standalone executable) | `cli-compile` | **yes** *(run)* | **yes** *(run)* | **Bun:** bun build --compile -> runnable .workspace/bun/.bin/<name> · **Rust:** cargo build --release stages .workspace/rust/.bin/<name> (+ cli:compile:dev for debug) |
 | `fnode install` / `fbin` installation | `fnode-install-fbin` | **yes** *(run)* | **yes** *(run)* | **Bun:** Installs runnable compiled binary into ~/.fnet/bin · **Rust:** Installs runnable native release binary into ~/.fnet/bin |
 | Runtime test/CLI pass-through (`bun` / `cargo test`) | `unit-test-passthrough` | **yes** *(run)* | **yes** *(run)* | **Bun:** fnode bun runs inside .workspace · **Rust:** fnode cargo test runs inside .workspace |
 | `fnode migrate --dry-run` (node -> bun) | `migrate-cmd` | **yes** *(run)* | n/a | **Bun:** Reports project already uses bun · **Rust:** migrate only moves removed node runtime projects to bun |
@@ -121,7 +121,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 
 | Feature | Probe | Bun | Rust | Notes |
 | --- | --- | --- | --- | --- |
-| Native registry deploy (`npm` / `crates.io`, `dryRun: true`) | `deploy-native-dryrun` | **yes** *(run)* | **yes** *(run)* | **Bun:** type: npm dryRun stages valid package.json with dist/* · **Rust:** type: crates dryRun stages self-contained crate under .workspace/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula |
+| Native registry deploy (`npm` / `crates.io`, `dryRun: true`) | `deploy-native-dryrun` | **yes** *(run)* | **yes** *(run)* | **Bun:** type: npm dryRun stages valid package.json with dist/* · **Rust:** type: crates dryRun stages self-contained crate under .workspace/rust/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula |
 | Atom deploy target (`type: atom`, `dryRun: true`) | `deploy-atom-dryrun` | **yes** *(run)* | no *(run)* | **Bun:** Packs archive and passes dry-run against Atom registry · **Rust:** Refused: cannot publish a rust node yet |
 | `fnet create --runtime <rt>` | `fnet-flow-create` | **yes** *(run)* | **yes** *(run)* | **Bun:** Scaffolds fnet.yml + src/index.yml with Bun runtime · **Rust:** Scaffolds fnet.yml + src/index.yml with Rust runtime (s::runtime.type: rust) |
 | Flow projects (`fnet build --mode file` with native runtime output) | `fnet-flow-build` | **yes** *(file)* | **yes** *(file)* | **Bun:** Generates native Bun flow (build.js, no rollup.config.mjs) · **Rust:** Generates native Rust flow crate (Cargo.toml, flow_engine.rs, flows/*.rs) |

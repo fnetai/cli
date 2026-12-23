@@ -160,7 +160,7 @@ fnode build
 fnode cli --help
 ```
 
-Then look at `.workspace/package.json` (name, bin, dependencies) and at `.workspace/dist/`
+Then look at `.workspace/bun/package.json` (name, bin, dependencies) and at `.workspace/bun/dist/`
 beside what `npm view` showed. Files that are not code must be in `dist/` too.
 
 To see what a deploy would publish without publishing, set `dryRun: true` on the target

@@ -55,7 +55,7 @@ fnode bun --version
 ```
 
 Pass `--fworkspace <name>` to target a specific workspace (for example
-`fnode bun --fworkspace rust-alt pm ls`). You do not need to `cd` into `.workspace/<name>/`.
+`fnode bun --fworkspace custom-bun pm ls`). You do not need to `cd` into `.workspace/<name>/`.
 
 If you **do** run a command directly inside `.workspace/<name>/`, the CLI reads
 `.fnet-workspace.json` (before looking for a project file) to find the owning project root and

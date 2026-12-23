@@ -258,7 +258,7 @@ function checkRustSrcConflict({ name, projectSrcDir }) {
  * Rust-specific flow builder (`fnet` with `features.runtime.type: rust`, #253 Phase 8b).
  *
  * Consumes `FlowProgramIR` produced by the shared runtime-independent `FlowFrontend`,
- * generates idiomatic async Rust modules under `.workspace/src/flows/`, and reuses the
+ * generates idiomatic async Rust modules under `.workspace/<name>/src/flows/`, and reuses the
  * Rust node Cargo/lib.rs/cli.rs templates (`template/fnode/rust/`) via `flow_core.rs`.
  */
 class RustFlowBuilder {

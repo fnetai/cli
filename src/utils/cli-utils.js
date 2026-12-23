@@ -272,8 +272,8 @@ export function bindRunContextCommand(builder, { name, projectType = 'auto', pro
 
 /**
  * Bind `cli:compile` / `cli:compile:dev` to a yargs builder.
- * For a built Rust workspace (`.workspace/package.json` with `flownet.runtime === 'rust'`),
- * compiles with Cargo and stages the binary + `.fbin.json` sidecar into `.workspace/.bin/`
+ * For a built Rust workspace (`.workspace/<name>/package.json` with `flownet.runtime === 'rust'`),
+ * compiles with Cargo and stages the binary + `.fbin.json` sidecar into `.workspace/<name>/.bin/`
  * via `buildRustBinary`. For all other runtimes, delegates to `bun run <name> --` as before.
  */
 export function bindCompileCommand(builder, { name, dev = false, createContext, processManager }) {
@@ -355,13 +355,13 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
 }
 
 /**
- * Bind `cli:install` to a yargs builder. Installs the already-staged `.workspace/.bin/<name>`
+ * Bind `cli:install` to a yargs builder. Installs the already-staged `.workspace/<name>/.bin/<name>`
  * binary using this CLI's own in-process `fbin` (works for Bun and Rust, and ensures
  * `protocols`/`runtime`/`relocatable` metadata is always propagated regardless of PATH fbin).
  */
 export function bindCliInstallCommand(builder, { name = 'cli:install', createContext }) {
   return builder.command(
-    `${name} [options]`, `Install the compiled CLI binary from .workspace/.bin/`,
+    `${name} [options]`, `Install the compiled CLI binary from .workspace/<name>/.bin/`,
     (yargs) => {
       return yargs
         .option('name', {
