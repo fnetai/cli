@@ -560,7 +560,7 @@ The target 'phone' has type: ios, which built an iOS app and is no longer in the
 (since 1.54.0). Remove the target or turn it off (enabled: false).
 ```
 
-`gitlab` is gone too (`fnet-to-gitlab` stays a separate tool in its own repository). A deploy
+`gitlab` is gone too (`npm` and `gcs` are unchanged; a project that needs to push to GitLab can run `git push` in its own script). A deploy
 with it turned on stops before any target runs:
 
 ```text
@@ -577,7 +577,7 @@ Flownet CLI. Remove the target or turn it off (enabled: false).
 | `The target '<name>' has type: fnet-package, which published to the earlier Atom ...` | the type was removed in 1.36.0 (`lib`, `fnet-package`, `fnet-node`, `fnet-flow`, `fnet-form`) | remove the target or turn it off; publish with `type: npm`, or into an Atom with `type: atom` |
 | `The target '<name>' has type: red, which is no longer in the Flownet CLI ...` | the type was removed in 1.37.0; it could not run | remove the target or turn it off |
 | `The target '<name>' has type: ios, which built an iOS app and is no longer in the Flownet CLI ...` (also `macos`, `electron`, `webos`, `nextjs`) | the type was removed in 1.54.0 | remove the target or turn it off |
-| `The target '<name>' has type: gitlab, which pushed a project to GitLab and is no longer in the Flownet CLI.` | the `gitlab` deploy target was removed (`fnet-to-gitlab` stays separate) | remove the target or turn it off (`enabled: false`) |
+| `The target '<name>' has type: gitlab, which pushed a project to GitLab and is no longer in the Flownet CLI.` | the `gitlab` deploy target was removed | remove the target or turn it off (`enabled: false`); use `git push` in your own script if needed |
 | the deploy stops and waits | it found no config file and asks for the token | answer, or write `.fnet/npm.fnet` |
 | `The target '<name>' (atom) does not know which Atom to publish into, or as whom` | no `.fnet/atom.fnet` with both `ATOM_URL` and `ATOM_TOKEN`, and not both in the environment | write the file, or set both variables |
 | `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |
