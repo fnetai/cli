@@ -8,7 +8,7 @@ description = {{ rust.description | dump | safe }}
 [lib]
 name = {{ rust.libIdent | dump | safe }}
 path = "src/lib.rs"
-{% if atom.doc.features.cli.enabled === true %}
+{% if rust.cliEnabled %}
 [[bin]]
 name = {{ rust.binName | dump | safe }}
 path = "src/bin/cli.rs"

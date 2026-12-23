@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { applyCapabilitiesToMatrix } from '../../src/builder/common/capabilities.js';
 
 const CLI_ROOT = path.resolve(import.meta.dir, '..', '..');
 const CLI_BIN = path.join(CLI_ROOT, 'bin');
@@ -1081,7 +1082,7 @@ export const PROBES = {
 };
 
 export function loadMatrix() {
-  return Bun.YAML.parse(fs.readFileSync(MATRIX_PATH, 'utf8'));
+  return applyCapabilitiesToMatrix(Bun.YAML.parse(fs.readFileSync(MATRIX_PATH, 'utf8')));
 }
 
 async function main() {

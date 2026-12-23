@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { assertValidEnvVarName } from '../../common/cli-serves.js';
+import { buildDockerView } from '../../common/views/docker.js';
 
 export default async ({
   atom,
@@ -110,11 +111,13 @@ export default async ({
     assertValidEnvVarName('cli.serves.host_env', cliServesHostEnv);
   }
 
+  const dockerView = buildDockerView(atom);
+
   // Render templates with updated config
   await fnetRenderTemplatesDir({
     dir: templateDir,
     outDir: outDir,
-    context: { atom, params, config },
+    context: { atom, params, config, dockerView },
     copyUnmatchedAlso: true,
     overwriteExisting: true,
   });
@@ -127,7 +130,7 @@ export default async ({
     await fnetRenderTemplatesDir({
       dir: additionalTemplateDir,
       outDir: outDir,
-      context: { atom, params, config },
+      context: { atom, params, config, dockerView },
       copyUnmatchedAlso: true,
       overwriteExisting: true,
     });

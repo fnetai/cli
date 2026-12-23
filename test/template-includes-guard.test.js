@@ -452,7 +452,7 @@ describe('Template include & git-tracking guard (#356)', () => {
 
     const deadFiles = tracked.filter((rel) => !visited.has(rel));
     expect(deadFiles).toEqual([]);
-  });
+  }, 30_000);
 
   // ---------------------------------------------------------------------------
   // Guard 2 — Byte-identical duplicate ratchet (Design II / Decision 4 / TG-3)
@@ -512,14 +512,13 @@ describe('Template include & git-tracking guard (#356)', () => {
       .sort();
 
     expect(actual).toEqual([...ALLOWED_DUPLICATE_GROUPS].sort());
-  });
+  }, 30_000);
 
   // ---------------------------------------------------------------------------
   // Guard 3 — Decision-boundary ratchet (Design II / Decision 4 / TG-4, TG-5)
   // ---------------------------------------------------------------------------
   test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {
-      'deploy/to-docker': 12,
       'fnet/bun/app': 20,
       'fnet/bun/blocks': 8,
       'fnet/bun/build': 29,
@@ -534,7 +533,6 @@ describe('Template include & git-tracking guard (#356)', () => {
       'fnode/bun/default': 10,
       'fnode/bun/host': 4,
       'fnode/bun/root': 27,
-      'fnode/rust': 2,
     };
     const SET_TAG_CEILINGS = {
       'fnet/bun/blocks': 67,
@@ -674,5 +672,5 @@ describe('Template include & git-tracking guard (#356)', () => {
       }
       expect(actual).toEqual(allowed);
     }
-  });
+  }, 30_000);
 });

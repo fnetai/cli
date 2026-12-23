@@ -1,0 +1,391 @@
+{
+  "version": 1,
+  "runtimes": [
+    "bun",
+    "rust"
+  ],
+  "capabilities": [
+    {
+      "id": "fnode-create",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "build-mode-file",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "build-dev",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "custom-entry",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "async-core",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "error-exit-message",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "structured-error-format",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "readme-generation",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "input-schema-flags",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "input-schema-validation",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "output-schema",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "partial",
+        "rust": "partial"
+      }
+    },
+    {
+      "id": "stdout-format-json",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "json-input-flag",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-help-version",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-help-from-schema",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-mode-pipeline-lines",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      },
+      "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
+    },
+    {
+      "id": "cli-mode-pipeline-full",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      },
+      "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
+    },
+    {
+      "id": "cli-mode-pipeline-text",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-mode-http",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-mode-webhook",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-mode-websocket",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-mode-mcp-tools",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-mode-mcp-resources",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cli-mode-a2a",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "no",
+        "rust": "no"
+      }
+    },
+    {
+      "id": "secrets",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "host-bundle",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "no"
+      },
+      "silentGap": "Rust silently ignores features.host: true today (refusal belongs in silent-differences step)."
+    },
+    {
+      "id": "app-ux-layer",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "no"
+      },
+      "silentGap": "Rust silently ignores features.app: true today (refusal belongs in silent-differences step)."
+    },
+    {
+      "id": "types-declarations",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "cjs-json-bundler",
+      "kind": "feature",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "n/a"
+      }
+    },
+    {
+      "id": "cli-compile",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "fnode-install-fbin",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "unit-test-passthrough",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "migrate-cmd",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "n/a"
+      }
+    },
+    {
+      "id": "deploy-native-dryrun",
+      "kind": "deploy_target",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "deploy-atom-dryrun",
+      "kind": "deploy_target",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "no"
+      }
+    },
+    {
+      "id": "fnet-flow-create",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "fnet-flow-build",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "fnet-flow-run",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "fnet-flow-mcp-tools",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "fnet-unsupported-runtime-guard",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "support": {
+        "bun": "n/a",
+        "rust": "n/a"
+      }
+    },
+    {
+      "id": "cross-runtime-pipeline",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    },
+    {
+      "id": "call-mode",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "support": {
+        "bun": "yes",
+        "rust": "yes"
+      }
+    }
+  ]
+}

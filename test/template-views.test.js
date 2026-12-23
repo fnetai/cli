@@ -1,0 +1,190 @@
+import { describe, test, expect } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  buildProjectView,
+  buildCliView,
+  buildMcpView,
+  buildBuildView,
+  buildPackageView,
+  buildAppView,
+  buildInputArgsView,
+  buildHostView,
+  buildPlayView,
+  buildFlowView,
+  buildDockerView,
+} from '../src/builder/common/views/index.js';
+import {
+  assertMatrixCapabilitiesSync,
+  applyCapabilitiesToMatrix,
+  supports,
+  isDisablingOnlyFeatureValue,
+} from '../src/builder/common/capabilities.js';
+
+const CLI_ROOT = path.resolve(import.meta.dir, '..');
+const MATRIX_PATH = path.join(CLI_ROOT, 'matrix', 'runtime-features.yml');
+
+const FIXTURES = [
+  { label: 'empty', atom: {}, opts: { kind: 'node', runtime: 'bun' } },
+  {
+    label: 'minimal-bun-flow',
+    atom: { doc: { name: 'demo', features: { project: { format: 'esm' } } } },
+    opts: { kind: 'flow', runtime: 'bun' },
+  },
+  {
+    label: 'rich-bun-node',
+    atom: {
+      doc: {
+        name: 'rich-node',
+        'npm::author': 'Flownet',
+        'npm::description': 'Rich',
+        'npm::bin': 'rich',
+        input: { type: 'object', properties: { q: { type: 'string' } } },
+        features: {
+          project: { format: 'cjs' },
+          esm_enabled: false,
+          library_cjs: true,
+          dts_enabled: true,
+          css_enabled: true,
+          css: { options: { extract: true } },
+          copy_enabled: true,
+          copy_targets: [{ src: 'a', dest: 'b' }],
+          host_enabled: true,
+          secrets_enabled: true,
+          print_steps: { enabled: true, timestamp: true },
+          print_runners: true,
+          app: { enabled: true, react: true, export: true, extend: true, format: 'iife', props: { x: 1 } },
+          app_icon: { from: 'icon.svg', name: 'icon.svg', type: 'image/svg+xml' },
+          react_version: 18,
+          react_app_state_enabled: true,
+          cli: {
+            enabled: true,
+            extend: true,
+            host: '0.0.0.0',
+            port: 8080,
+            serves: { port_env: 'RICH_PORT', host_env: 'RICH_HOST' },
+            fargs: { enabled: true, default: 'dev', tags: ['dev'] },
+            http: { enabled: true, path: '/api' },
+            webhook: { enabled: true },
+            websocket: { enabled: true },
+            pipeline: { enabled: true },
+            mcp: {
+              enabled: true,
+              sdk: 2,
+              http: true,
+              ws: true,
+              path: '/mcp2',
+              session_idle_ms: 5000,
+              tool: { name: 't', title: 'T', annotations: { readOnlyHint: true } },
+            },
+          },
+          mcp_project_resources: ['input'],
+        },
+      },
+    },
+    opts: { kind: 'node', runtime: 'bun' },
+  },
+  {
+    label: 'rich-rust-flow',
+    atom: {
+      doc: {
+        name: 'rich-rust',
+        features: {
+          cli: { enabled: true, mcp: { enabled: true, http: true, resources: true } },
+          mcp_tools: [{ name: 'a', changes: ['item://{id}'] }],
+          mcp_flow_resources: [{ uri: 'item://{id}', isTemplate: true, listFlowName: 'list_it' }],
+          mcp_flow_prompts: [{ name: 'p' }],
+          mcp_subscriptions: true,
+          mcp_updates: { hasEvery: true, hasWatch: false },
+          mcp_completions: { resources: [{ name: 'r' }], prompts: [] },
+          play: { enabled: true },
+        },
+      },
+    },
+    opts: { kind: 'flow', runtime: 'rust' },
+  },
+];
+
+function collectUndefinedPaths(obj, prefix = '') {
+  const out = [];
+  if (obj === undefined) return [prefix || '<root>'];
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  for (const [k, v] of Object.entries(obj)) {
+    const p = prefix ? `${prefix}.${k}` : k;
+    if (v === undefined) out.push(p);
+    else if (v && typeof v === 'object' && !Array.isArray(v)) out.push(...collectUndefinedPaths(v, p));
+  }
+  return out;
+}
+
+describe('Shared template views (Design II Step 2)', () => {
+  const VIEW_BUILDERS = [
+    ['project', (a, o) => buildProjectView(a, o)],
+    ['cli', (a, o) => buildCliView(a, o)],
+    ['mcp', (a, o) => buildMcpView(a, o)],
+    ['build', (a, o) => buildBuildView(a, o)],
+    ['package', (a, o) => buildPackageView(a, o)],
+    ['app', (a, o) => buildAppView(a, o)],
+    ['input-args', (a, o) => buildInputArgsView(a, o)],
+    ['host', (a) => buildHostView(a)],
+    ['play', (a) => buildPlayView(a)],
+    ['flow', (a) => buildFlowView(a)],
+    ['docker', (a) => buildDockerView(a)],
+  ];
+
+  for (const [name, fn] of VIEW_BUILDERS) {
+    test(`${name} view returns a fixed key set, zero undefined values, and never mutates atom`, () => {
+      let expectedKeys = null;
+      for (const fx of FIXTURES) {
+        const cloned = structuredClone(fx.atom);
+        const before = JSON.stringify(cloned);
+        const view = fn(cloned, fx.opts);
+        expect(JSON.stringify(cloned)).toBe(before);
+
+        const keys = Object.keys(view).sort();
+        if (expectedKeys === null) expectedKeys = keys;
+        else expect(keys, `${name} keys drifted on ${fx.label}`).toEqual(expectedKeys);
+
+        expect(collectUndefinedPaths(view), `${name} undefined values on ${fx.label}`).toEqual([]);
+      }
+    });
+  }
+});
+
+describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
+  test('capabilities.json and matrix/runtime-features.yml have exact 1-to-1 IDs', () => {
+    const rawMatrix = Bun.YAML.parse(fs.readFileSync(MATRIX_PATH, 'utf8'));
+    expect(() => assertMatrixCapabilitiesSync(rawMatrix.features)).not.toThrow();
+
+    // Stripped matrix YAML holds no status fields of its own
+    for (const feat of rawMatrix.features) {
+      expect(feat.cells.bun.status).toBeUndefined();
+      expect(feat.cells.rust.status).toBeUndefined();
+    }
+
+    const hydrated = applyCapabilitiesToMatrix(rawMatrix);
+    expect(hydrated.features.length).toBe(rawMatrix.features.length);
+    for (const feat of hydrated.features) {
+      expect(['yes', 'partial', 'no', 'n/a']).toContain(feat.cells.bun.status);
+      expect(['yes', 'partial', 'no', 'n/a']).toContain(feat.cells.rust.status);
+    }
+
+    // Throws with explicit diff on missing/extra IDs
+    expect(() => assertMatrixCapabilitiesSync(rawMatrix.features.slice(1))).toThrow(/missing in matrix/);
+    expect(() => assertMatrixCapabilitiesSync([...rawMatrix.features, { id: 'ghost-id' }])).toThrow(/missing in src\/builder\/common\/capabilities\.json/);
+  });
+
+  test('supports() and isDisablingOnlyFeatureValue() behave accurately', () => {
+    expect(supports('cli-mode-http', 'bun')).toBe('yes');
+    expect(supports('host-bundle', 'rust')).toBe('no');
+    expect(() => supports('does-not-exist', 'bun')).toThrow(/Unknown capability id/);
+
+    expect(isDisablingOnlyFeatureValue(false)).toBe(true);
+    expect(isDisablingOnlyFeatureValue(null)).toBe(true);
+    expect(isDisablingOnlyFeatureValue(undefined)).toBe(true);
+    expect(isDisablingOnlyFeatureValue({ enabled: false, nested: null })).toBe(true);
+    expect(isDisablingOnlyFeatureValue(true)).toBe(false);
+    expect(isDisablingOnlyFeatureValue([])).toBe(false);
+    expect(isDisablingOnlyFeatureValue({ enabled: true })).toBe(false);
+  });
+});

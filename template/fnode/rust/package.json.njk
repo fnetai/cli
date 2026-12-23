@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "cargo build --release",
-    "build:dev": "cargo build"{% if atom.doc.features.cli.enabled === true %},
+    "build:dev": "cargo build"{% if rust.cliEnabled %},
     "cli": "./.bin/{{ rust.binName }}{{ exeExt }}",
     "cli:dev": "cargo run --quiet --bin {{ rust.binName }} --",
     "cli:compile": {{ cliCompileScript | dump | safe }},
