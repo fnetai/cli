@@ -684,10 +684,12 @@ describe('Template include & git-tracking guard (#356)', () => {
       .sort();
     expect(tracked.length).toBeGreaterThan(100);
 
-    const raw = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const raw = execFileSync(npmCmd, ['pack', '--dry-run', '--json', '--ignore-scripts'], {
       cwd: ROOT,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
+      shell: process.platform === 'win32',
     });
     const parsed = JSON.parse(raw);
     const packed = new Set((parsed?.[0]?.files || []).map((f) => f.path));

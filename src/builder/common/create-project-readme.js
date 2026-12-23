@@ -45,9 +45,10 @@ export default async function createProjectReadme({ atom, context, setProgress }
 async function writeReadme({ context, setProgress, templateContext }) {
   await setProgress({ message: `Creating ${PACKAGE_README}` });
 
-  // Always fall back to template/common (not context.templateDirs) so fnet/rust uses the
-  // shared README instead of fnode/rust's distinct README.
-  const dirs = [context.templateDir, resolveTemplatePath('./template/common')];
+  // Resolve the file (not the folder) so a user project's own `template/common/` directory
+  // cannot shadow the CLI's shared template directory. Always fall back to template/common
+  // (not context.templateDirs) so fnet/rust uses the shared README instead of fnode/rust's.
+  const dirs = [context.templateDir, path.dirname(resolveTemplatePath('./template/common/readme.md.njk'))];
   const text = await renderFromOverlay({ dirs, file: TEMPLATE, context: templateContext, name: TEMPLATE });
 
   fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), text, 'utf8');

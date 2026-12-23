@@ -122,10 +122,10 @@ export default async ({
     overwriteExisting: true,
   });
 
-  // Shared .gitignore across all Docker deploy variants (placed before additional_template_dir
-  // so user overrides still win). Stored as `.gitignore.njk` because npm never packs a literal
-  // `.gitignore` file into the published tarball.
-  const toDockerDir = resolveTemplatePath('./template/deploy/to-docker');
+  // Resolve the file (not the folder) so a user project's own `template/deploy/to-docker/`
+  // cannot shadow the CLI template. Stored as `.gitignore.njk` because npm never packs a
+  // literal `.gitignore` file into the published tarball.
+  const toDockerDir = path.dirname(resolveTemplatePath('./template/deploy/to-docker/.gitignore.njk'));
   const gitignoreText = await renderFromOverlay({
     dirs: [templateDir, toDockerDir],
     file: '.gitignore.njk',

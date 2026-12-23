@@ -1543,6 +1543,15 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     },
   });
 
+  // Regression: a user project holding its own `template/common/` directory + readme.md
+  // must not shadow the CLI's `template/common/readme.md.njk`.
+  addSynth('bn-shadow-template-common', 'fnode', {
+    'fnode.yml': `name: bn-shadow-tc\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'readme.md': `# My Readme\n`,
+    'template/common/x.txt': `user file\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['README.md', 'package.json'] });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },
