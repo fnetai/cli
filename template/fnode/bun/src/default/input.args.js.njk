@@ -24,8 +24,8 @@
       }
     }
     
-    {% if inputArgsView.fargsTags %}
-      return ftags.length > 0 ? ftags : {{ inputArgsView.fargsTags | dump | safe }};
+    {% if inputArgsView.cliFargs.tags %}
+      return ftags.length > 0 ? ftags : {{ inputArgsView.cliFargs.tags | dump | safe }};
     {% else %}
       return ftags.length > 0 ? ftags : undefined;
     {% endif %}

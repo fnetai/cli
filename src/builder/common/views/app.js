@@ -7,6 +7,7 @@ export function buildAppView(atom, opts = {}) {
   const project = opts.projectView || buildProjectView(atom, opts);
   const features = atom?.doc?.features || {};
   const app = features.app || {};
+  // Guaranteed plain object when app.enabled === true (init-features/app-icon.js:77,83,93,105,112,132).
   const icon = features.app_icon && typeof features.app_icon === 'object'
     ? {
         href: features.app_icon.href ?? null,
@@ -19,7 +20,7 @@ export function buildAppView(atom, opts = {}) {
     isFlow: project.isFlow,
     enabled: app.enabled === true,
     react: app.react === true,
-    reactVersion: typeof features.react_version === 'number' ? features.react_version : null,
+    reactVersion: features.react_version ?? null,
     reactAppStateEnabled: features.react_app_state_enabled === true,
     multiple: features.multiple === true,
     export: app.export === true,

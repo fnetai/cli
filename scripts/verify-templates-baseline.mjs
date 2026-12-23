@@ -406,6 +406,16 @@ function buildFixtures({ skipReal = false } = {}) {
     'app/index.js': `export default function App() { return null; }\n`,
   }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js'] });
 
+  addSynth('bn-app-react17-quoted', 'fnode', {
+    'fnode.yml': `name: bn-r17q\nfeatures:\n  runtime:\n    type: bun\n  react_version: "17"\n  app:\n    enabled: true\n    react: true\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, {
+    expectedRuntime: 'bun',
+    mustExist: ['src/app/index.js'],
+    mustContain: { 'src/app/index.js': 'ReactDOM.render' },
+    mustNotContain: { 'src/app/index.js': 'react-dom/client' },
+  });
+
   addSynth('bn-app-react18-multi', 'fnode', {
     'fnode.yml': `name: bn-rmul\nfeatures:\n  runtime:\n    type: bun\n  react_version: 18\n  multiple: true\n  app:\n    enabled: true\n    react: true\n    extend: false\n  cli: false\n`,
     'src/index.js': NODE_INDEX_JS,

@@ -6,13 +6,15 @@ export function buildMcpView(atom, { kind = 'node', runtime = 'bun' } = {}) {
   const features = doc.features || {};
   const mcp = features.cli?.mcp || {};
   const rawBase = String(mcp.path || 'mcp').replace(/^\/+/, '');
+  // Guaranteed arrays by flow-frontend/triggers.js:247 and api/project-resources/index.js:32,61,89,105.
   const tools = Array.isArray(features.mcp_tools) ? features.mcp_tools : [];
   const projectResources = Array.isArray(features.mcp_project_resources) ? features.mcp_project_resources : [];
   const flowResources = Array.isArray(features.mcp_flow_resources) ? features.mcp_flow_resources : [];
   const flowPrompts = Array.isArray(features.mcp_flow_prompts) ? features.mcp_flow_prompts : [];
-  const tool = mcp.tool && typeof mcp.tool === 'object' ? mcp.tool : null;
+  const tool = mcp.tool ?? null;
   const subscriptions = Boolean(features.mcp_subscriptions);
   const updates = features.mcp_updates && typeof features.mcp_updates === 'object' ? features.mcp_updates : null;
+  // Guaranteed object by flow-frontend/triggers.js:459.
   const completions = features.mcp_completions && typeof features.mcp_completions === 'object' ? features.mcp_completions : null;
   const hasProjectResources = projectResources.length > 0;
   const hasFlowResources = flowResources.length > 0;
@@ -33,11 +35,11 @@ export function buildMcpView(atom, { kind = 'node', runtime = 'bun' } = {}) {
     isFlow: kind === 'flow',
     runtime: runtime === 'rust' ? 'rust' : 'bun',
     enabled: mcp.enabled === true,
-    sdk: typeof mcp.sdk === 'number' ? mcp.sdk : 0,
+    sdk: mcp.sdk ?? 0,
     httpEnabled: mcp.http === true,
     wsEnabled: mcp.ws === true,
     basePath: rawBase || 'mcp',
-    sessionIdleMs: typeof mcp.session_idle_ms === 'number' ? mcp.session_idle_ms : null,
+    sessionIdleMs: mcp.session_idle_ms ?? null,
     tool,
     tools,
     hasFlowTools,

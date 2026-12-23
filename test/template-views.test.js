@@ -274,6 +274,22 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(ia.cliFargs).toEqual(p.fargs);
   });
 
+  test('views preserve raw YAML types instead of narrowing with typeof/Array.isArray', () => {
+    const app = buildAppView({ doc: { features: { app: { enabled: true, react: true }, react_version: '17' } } });
+    expect(app.reactVersion).toBe('17');
+
+    const proj = buildProjectView({ doc: { features: { cli: { fargs: { enabled: true, tags: 'dev' } } } } });
+    expect(proj.fargs.tags).toBe('dev');
+
+    const mcp = buildMcpView({ doc: { features: { cli: { mcp: { enabled: true, sdk: '1', session_idle_ms: '5000' } } } } });
+    expect(mcp.sdk).toBe('1');
+    expect(mcp.sessionIdleMs).toBe('5000');
+
+    const cli = buildCliView({ doc: { features: { cli: { available_modes: 'default', server_modes: 'http' } } } });
+    expect(cli.availableModes).toBe('default');
+    expect(cli.serverModes).toBe('http');
+  });
+
   test('every "no" has a rule or silentGap, and every rule is reachable by an evaluator (#1241)', async () => {
     const { CAPABILITIES } = await import('../src/builder/common/capabilities.js');
     for (const cap of CAPABILITIES) {

@@ -12,7 +12,7 @@ export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) 
   const features = atom?.doc?.features || {};
   const ps = resolvePrintSteps(features.print_steps);
   const format = features.project?.format || features.project_format || 'esm';
-  const fargsRaw = features.cli?.fargs && typeof features.cli.fargs === 'object' ? features.cli.fargs : null;
+  const fargsRaw = features.cli?.fargs ?? null;
   const fargsEnabled = Boolean(fargsRaw && fargsRaw.enabled !== false);
   return {
     kind: kind === 'flow' ? 'flow' : 'node',
@@ -34,7 +34,7 @@ export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) 
     fargs: {
       enabled: fargsEnabled,
       default: fargsEnabled ? (fargsRaw.default ?? null) : null,
-      tags: fargsEnabled && Array.isArray(fargsRaw.tags) ? [...fargsRaw.tags] : [],
+      tags: fargsEnabled ? (fargsRaw.tags ?? null) : null,
     },
     printSteps: ps.enabled === true,
     printStepsTimestamp: ps.timestamp === true,

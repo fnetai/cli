@@ -15,8 +15,10 @@ export function buildBuildView(atom, opts = {}) {
     cssEnabled: project.cssEnabled,
     sourcemapBun: features.sourcemap_bun ?? 'external',
     copyEnabled: project.copyEnabled,
+    // Guaranteed array by init-features/copy.js:32.
     copyTargets: Array.isArray(features.copy_targets) ? features.copy_targets : [],
     hostEnabled: project.hostEnabled,
+    // Guaranteed array by runtimes/bun/js-frontend-hooks.js:235.
     hostFlows: Array.isArray(features.host_flows) ? features.host_flows : [],
     appEnabled: features.app?.enabled === true,
     appFormat: features.app?.format ?? 'esm',

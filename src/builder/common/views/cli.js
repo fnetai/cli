@@ -30,8 +30,8 @@ export function buildCliView(atom, opts = {}) {
       host: cli.host ?? null,
     };
   }
-  const availableModes = Array.isArray(cli.available_modes) ? [...cli.available_modes] : [];
-  const serverModes = Array.isArray(cli.server_modes) ? [...cli.server_modes] : [];
+  const availableModes = cli.available_modes ?? [];
+  const serverModes = cli.server_modes ?? [];
   return {
     isFlow: project.isFlow,
     runtime: project.runtime,
