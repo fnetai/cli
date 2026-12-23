@@ -7,29 +7,28 @@
 {# plain include: error-facts.njk has no blank line after header -#}
 {% include "../error-facts.njk" %}
 
-{% set projectTool = atom.doc.features.cli.mcp.tool or {} %}
 // With an output schema (cli.mcp.tool.output) the result is also structured content.
-const mcpToolStructured = {{ 'true' if projectTool.output else 'false' }};
+const mcpToolStructured = {{ 'true' if mcpView.projectTool.hasOutput else 'false' }};
 // The tool's name as a JS string: written into a message, whatever it holds.
-const mcpToolLabel = {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | dump | safe }};
+const mcpToolLabel = {{ mcpView.projectTool.name | dump | safe }};
 
 // Define available tools
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [{
-      name: {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | jsDoubleString | safe }},
-      {% if projectTool.title %}title: {{ projectTool.title | dump | safe }},
-      {% endif %}description: {{ (atom.doc.features.cli.mcp.tool.description or atom.doc.description) | jsTemplateString | safe }},
-      inputSchema: inputSchema{% if projectTool.output %},
-      outputSchema: {{ projectTool.output | dump | safe }}{% endif %}{% if projectTool.annotations %},
-      annotations: {{ projectTool.annotations | dump | safe }}{% endif %}
+      name: {{ mcpView.projectTool.name | jsDoubleString | safe }},
+      {% if mcpView.projectTool.title %}title: {{ mcpView.projectTool.title | dump | safe }},
+      {% endif %}description: {{ mcpView.projectTool.description | jsTemplateString | safe }},
+      inputSchema: inputSchema{% if mcpView.projectTool.hasOutput %},
+      outputSchema: {{ mcpView.projectTool.output | dump | safe }}{% endif %}{% if mcpView.projectTool.annotations %},
+      annotations: {{ mcpView.projectTool.annotations | dump | safe }}{% endif %}
     }]
   };
 });
 
 // Handle tool execution
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  if (request.params.name === {{ (atom.doc.features.cli.mcp.tool.name or atom.doc.name) | jsDoubleString | safe }}) {
+  if (request.params.name === {{ mcpView.projectTool.name | jsDoubleString | safe }}) {
     try {
       const result = await Node(request.params.arguments);
       if (mcpToolStructured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
@@ -55,4 +54,3 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
   throw new Error("Tool not found");
 });
-

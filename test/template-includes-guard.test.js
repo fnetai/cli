@@ -510,21 +510,17 @@ describe('Template include & git-tracking guard (#356)', () => {
   test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {
       'fnet/bun/blocks': 8,
-      'fnet/bun/cli': 8,
       'fnet/bun/default-other': 13,
       'fnet/bun/macros': 7,
       'fnet/bun/play': 3,
-      'fnode/bun/cli': 5,
       'fnode/bun/default': 2,
       'fnode/bun/host': 4,
     };
     const SET_TAG_CEILINGS = {
       'fnet/bun/blocks': 67,
-      'fnet/bun/cli': 1,
       'fnet/bun/default-other': 3,
       'fnet/bun/macros': 3,
       'fnet/bun/types': 6,
-      'fnode/bun/cli': 1,
     };
 
     const bucketOf = (rel) => {
@@ -585,7 +581,7 @@ describe('Template include & git-tracking guard (#356)', () => {
         'src/app/index.js.njk': 'permanent: flow mounts Engine; node wraps React host',
         'src/cli/v2/core/imports.njk': 'permanent: flow imports Engine/offeredEntries/ask; node imports Node/Secrets',
         'src/cli/v2/core/invoke.njk': 'permanent: flow invokes Engine/runExtended; node invokes Node',
-        'src/cli/v2/modes/mcp/tool-handlers.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/tool-handlers.njk': 'permanent: flow tools + Sdk1Engine + flow error wording vs node Node + node error wording',
         'src/cli/v2/modes/mcp/transport-stdio.njk': 'permanent: flow stdio comment mentions print_steps',
         'src/cli/v2/modes/mcp/v2/imports.njk': 'permanent: flow imports ResourceTemplate/UriTemplate/ProtocolError/inputRequired',
         'src/cli/v2/modes/mcp/v2/register.njk': 'permanent: flow registers tools/resources/prompts/completions/subscriptions vs node single tool',

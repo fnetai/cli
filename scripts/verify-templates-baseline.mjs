@@ -1715,6 +1715,17 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.js': NODE_INDEX_JS,
   }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
 
+  // --- MCP v1 fixtures with no description at all (proving jsTemplateString(undefined) === jsTemplateString('')) ---
+  addSynth('bn-mcp1-nodesc', 'fnode', {
+    'fnode.yml': `name: bn-m1-nd\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 1\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-mcp1-nodesc', 'fnet', {
+    'fnet.yml': `name: bf-m1-nd\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 1\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },
