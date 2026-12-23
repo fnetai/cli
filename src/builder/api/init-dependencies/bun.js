@@ -16,16 +16,15 @@ export default async function initDependenciesBun(apiContext) {
   }
 
   const explicitReact = apiContext.explicitReactVersion ?? null;
-  const shouldAddReact = atom.doc.features.form_enabled || (atom.doc.features.app?.react === true && explicitReact !== null);
-  if (shouldAddReact) {
+  const shouldPinReact = atom.doc.features.form_enabled || (atom.doc.features.app?.react === true && explicitReact !== null);
+  if (shouldPinReact) {
     if (atom.doc.features.dependency_auto_enabled) {
-      let reactVersion = '^19.3';
-      if (explicitReact !== null) {
-        setProgress('Fetching React versions');
-        const versions = await fnetListNpmVersions({ name: "react", groupBy: { major: true } });
-        const found = versions.find(w => w[0] === explicitReact.toString());
-        reactVersion = found ? `^${found[0]}` : `^${explicitReact}`;
-      }
+      let reactVersion = '^18.2';
+      setProgress('Fetching React versions');
+      const versions = await fnetListNpmVersions({ name: "react", groupBy: { major: true } });
+      const targetMajor = (explicitReact ?? atom.doc.features.react_version).toString();
+      const found = versions.find(w => w[0] === targetMajor);
+      reactVersion = found ? `^${found[0]}` : `^${targetMajor}`;
       packageDependencies.push({ package: "react", version: reactVersion });
       packageDependencies.push({ package: "react-dom", version: reactVersion });
 

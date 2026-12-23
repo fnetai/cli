@@ -54,9 +54,9 @@ describe('Group 5: cleanup & parity fixes (fnetai/cli#531)', () => {
     }
   });
 
-  test('B16: react_version pinning handles none (-> ^19.3), 17, 18, and 19', async () => {
+  test('B16: react_version pinning on app.react (none -> no pin, 17 -> ^17, 18 -> ^18, 19 -> ^19) and form default', async () => {
     for (const [explicit, expected] of [
-      [null, '^19.3'],
+      [null, undefined],
       [17, '^17'],
       [18, '^18'],
       [19, '^19'],
@@ -69,7 +69,8 @@ describe('Group 5: cleanup & parity fixes (fnetai/cli#531)', () => {
           doc: {
             dependencies: [],
             features: {
-              form_enabled: true,
+              form_enabled: false,
+              app: { enabled: true, react: true },
               dependency_auto_enabled: true,
               cli: { enabled: false },
               react_version: explicit ?? 18,
@@ -83,9 +84,30 @@ describe('Group 5: cleanup & parity fixes (fnetai/cli#531)', () => {
       });
       const react = deps.find((d) => d.package === 'react');
       const reactDom = deps.find((d) => d.package === 'react-dom');
-      expect(react?.version, `explicit=${explicit}`).toBe(expected);
-      expect(reactDom?.version, `explicit=${explicit}`).toBe(expected);
+      expect(react?.version, `app.react explicit=${explicit}`).toBe(expected);
+      expect(reactDom?.version, `app.react explicit=${explicit}`).toBe(expected);
     }
+
+    const formDeps = [];
+    await initDependenciesBun({
+      atom: {
+        type: 'workflow',
+        doc: {
+          dependencies: [],
+          features: {
+            form_enabled: true,
+            dependency_auto_enabled: true,
+            cli: { enabled: false },
+            react_version: 18,
+          },
+        },
+      },
+      explicitReactVersion: null,
+      packageDependencies: formDeps,
+      packageDevDependencies: [],
+      setProgress: () => {},
+    });
+    expect(formDeps.find((d) => d.package === 'react')?.version).toBe('^18');
   });
 
   test('B17: project.format refuses unsupported values and accepts esm/cjs', async () => {

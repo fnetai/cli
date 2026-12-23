@@ -94,8 +94,12 @@ export default async ({
   params.out_dir = params.out_dir || `./.out/${params.name}`;
   params.out_dir = path.resolve(dest, params.out_dir);
 
-  // template dir
-  const templateDir = resolveTemplatePath(`./template/deploy/to-docker/${params.template}`);
+  // template dir (check user-supplied project template before CLI package templates)
+  const relTemplate = `./template/deploy/to-docker/${params.template}`;
+  const userTemplateDir = path.resolve(process.cwd(), relTemplate);
+  const templateDir = fs.existsSync(userTemplateDir)
+    ? userTemplateDir
+    : resolveTemplatePath(relTemplate);
   if (!fs.existsSync(templateDir)) throw new Error(`${templateDir} doesn't exist`);
   const isCliTemplate = isCliTemplatePath(templateDir);
 
