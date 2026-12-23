@@ -112,7 +112,7 @@ async function formatPipelineText(value) {
   return format(value);
 }
 
-export async function runPipelineMode({ args, argv = process.argv.slice(2), protocolStdout, invoke }) {
+export async function runPipelineMode({ args, argv = process.argv.slice(2), protocolStdout, validate, invoke }) {
   const { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency } = parsePipelineOptions(args, argv);
 
   const writeRaw = protocolStdout
@@ -200,6 +200,10 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
         let input;
         if (pipelineFormat === 'json') {
           input = JSON.parse(line);
+          if (typeof validate === 'function') {
+            const valErr = validate(input);
+            if (valErr) throw new Error(valErr);
+          }
         } else {
           input = { data: line };
         }
@@ -324,6 +328,10 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
         let input;
         if (pipelineFormat === 'json') {
           input = JSON.parse(inputData);
+          if (typeof validate === 'function') {
+            const valErr = validate(input);
+            if (valErr) throw new Error(valErr);
+          }
         } else {
           input = { data: inputData };
         }

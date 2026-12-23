@@ -328,7 +328,7 @@ export default async function initFeaturesRust(apiContext) {
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
-  const validateInput = features.runtime.validate_input === true && hasInputSchema;
+  const validateInput = features.runtime.validate_input !== false && hasInputSchema;
   const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
   const inputSchemaHelpLiterals = extractInputSchemaHelpLines(atom.doc.input);
 

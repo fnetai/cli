@@ -20,6 +20,25 @@ async function getRustcVersion(cwd) {
   return res.code === 0 ? res.stdout.trim() : null;
 }
 
+export function parseRustcVersion(versionOutput) {
+  if (typeof versionOutput !== 'string') return null;
+  const m = /\brustc\s+(\d+)\.(\d+)\.(\d+)/.exec(versionOutput);
+  if (!m) return null;
+  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
+}
+
+export function assertRustcMsrv(versionOutput, { validateInput = false } = {}) {
+  if (!validateInput) return;
+  const parsed = parseRustcVersion(versionOutput);
+  if (!parsed) return;
+  if (parsed.major < 1 || (parsed.major === 1 && parsed.minor < 88)) {
+    throw new Error(
+      `Rust input validation requires rustc 1.88.0 or newer (found ${parsed.major}.${parsed.minor}.${parsed.patch}). ` +
+      `Upgrade Rust with 'rustup update', or disable input validation with 'features.runtime.validate_input: false'.`
+    );
+  }
+}
+
 export async function getHostTarget(cwd) {
   const res = await runProcess('rustc', ['-vV'], { cwd });
   if (res.code !== 0) return `${process.platform}-${process.arch}`;
@@ -69,12 +88,17 @@ export async function buildRustBinary({
   projectDir,
   entry,
   cliEnabled = true,
+  validateInput = false,
   inherit = true,
   extraArgs = [],
   processManager
 }) {
   if (!which('cargo')) {
     throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
+  }
+
+  if (validateInput) {
+    assertRustcMsrv(await getRustcVersion(workspaceDir), { validateInput: true });
   }
 
   const cargoArgs = ['build', '--message-format=json-render-diagnostics'];
@@ -214,6 +238,7 @@ export default async function runCargoBuild({ atom, context, setProgress }) {
     projectDir: context.project?.projectDir,
     entry: atom.coreFilePath,
     cliEnabled,
+    validateInput: rust.validateInput === true,
     inherit: true
   });
 

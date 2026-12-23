@@ -180,7 +180,7 @@ curl -s -X POST localhost:3000/my-flow -H 'content-type: application/json' -d '{
 | The address | `POST /<name of the project>`; `cli: http: path: <path>` in the project file names another |
 | The body | JSON: the params |
 | The answer | `200` and what the run returned, as JSON |
-| A body that is not valid JSON | `400` and `{ "error": "<message>" }` |
+| A body that is not valid JSON or fails `input:` validation | `400` and `{ "error": "<message>" }` (validation errors never echo sent values; opt out with `features.runtime.validate_input: false`) |
 | A run that fails | `500` and `{ "error": "<message>" }` |
 | Another method | `405`; `OPTIONS` is answered for a page (CORS) |
 | Another path | `404` |

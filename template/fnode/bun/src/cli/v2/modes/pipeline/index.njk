@@ -5,6 +5,9 @@ if (cliMode === 'pipeline') {
   await runPipelineMode({
     args,
     protocolStdout: divertStdoutToStderr(),
+{%- if cliView.validateInput %}
+    validate: validateServerInput,
+{%- endif %}
 {{ pipelineInvoke() }}
   });
   return;

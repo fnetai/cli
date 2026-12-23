@@ -1,0 +1,13 @@
+{# Concise server/pipeline input validation helper; never echoes client-sent values. #}
+const validateServerInput = (value) => {
+  if (typeof validateInput !== 'function') return null;
+  if (validateInput(value)) return null;
+  let out = 'Validation Errors:';
+  for (const err of validateInput.errors || []) {
+    const instancePath = err.instancePath || '';
+    const keyword = err.keyword || 'invalid';
+    const message = err.message || 'invalid';
+    out += `\n- instancePath: ${instancePath}\n  keyword: ${keyword}\n  message: ${message}`;
+  }
+  return out;
+};

@@ -214,7 +214,7 @@ describe('Rust --cli-mode http parity with Bun (fnetai/cli#253 Phase 3.1)', () =
       'fnode.yml': `name: http-demo
 features:
   s::runtime.type: rust
-  s::runtime.validate_input: true
+  s::runtime.validate_input: false
   cli:
     http:
       enabled: true
@@ -260,7 +260,7 @@ input:
       expect(rOk.headers.get('access-control-allow-headers')).toBe('Content-Type');
       expect(await rOk.json()).toEqual({ got: { name: 'Ada', count: 2 } });
 
-      // 2. Body is NOT validated against input: schema (matches Bun)
+      // 2. Body is NOT validated when validate_input: false (matches Bun)
       const rUnval = await fetch(`${base}/http-demo`, {
         method: 'POST',
         body: JSON.stringify({ count: 0 }),

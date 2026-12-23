@@ -180,7 +180,7 @@
       else return await JSON.parse(fs.readFileSync(firstPackageJson, "utf8"));
     };
 
-    return await fnetArgs({schema,argv:fnetArgv,initial,validate,packageCallback});
+    return await fnetArgs({schema,argv:fnetArgv,initial,validate:{% if inputArgsView.validateInput %}validate{% else %}() => true{% endif %},packageCallback});
   };
 
   export { argsParser };

@@ -262,10 +262,12 @@ if (cliMode === 'call') {
     return;
   }
 
+{%- if cliView.validateInput %}
   if (typeof validateInput === 'function' && !validateInput(parsed)) {
     await failEnvelope(formatAjvValidationErrors(validateInput.errors), { name: 'ValidationError' });
     return;
   }
+{%- endif %}
 
   try {
     {{ runCore('parsed') }}

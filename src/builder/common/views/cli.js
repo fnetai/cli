@@ -32,8 +32,15 @@ export function buildCliView(atom, opts = {}) {
       host: cli.host ?? null,
     };
   }
+  const validateInput = Boolean(
+    doc.input &&
+    typeof doc.input === 'object' &&
+    !Array.isArray(doc.input) &&
+    features.runtime?.validate_input !== false
+  );
   return {
     enabled: project.cliEnabled,
+    validateInput,
     httpEnabled,
     httpPath: `/${rawHttpPath}`,
     webhookEnabled,

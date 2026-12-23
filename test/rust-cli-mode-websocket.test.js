@@ -275,7 +275,7 @@ describe('Rust --cli-mode websocket parity with Bun (fnetai/cli#253 Phase 3.3)',
       'fnode.yml': `name: ws-demo
 features:
   s::runtime.type: rust
-  s::runtime.validate_input: true
+  s::runtime.validate_input: false
   cli:
     websocket:
       enabled: true

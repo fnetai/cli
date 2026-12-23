@@ -105,6 +105,14 @@ if (cliMode === 'webhook') {
           res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
           return;
         }
+{%- if cliView.validateInput %}
+        const valErr = validateServerInput(payload);
+        if (valErr) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: valErr }));
+          return;
+        }
+{%- endif %}
         
         // Process webhook
         {{ runCore('payload') }}

@@ -109,8 +109,8 @@ features:
     feature: "`input:` JSON Schema keyword validation (`required`, `minimum`, ...)"
     probe: input-schema-validation
     cells:
-      bun:    { level: run, note: "Ajv 2020-12 standalone + ajv-formats full (verified on mx-bun-core: required, minimum, $ref, email, date, uri; pipeline validation is partial/later)" }
-      rust:   { level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; ON in fnode create, opt-in via features.runtime.validate_input: true" }
+      bun:    { level: run, note: "Ajv 2020-12 standalone + ajv-formats full (verified on mx-bun-core: required, minimum, $ref, email, date, uri; default ON across default/call/pipeline-JSON/http/webhook/websocket, opt out via features.runtime.validate_input: false)" }
+      rust:   { level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; default ON when input: is declared across default/call/pipeline-JSON/http/webhook/websocket (opt out via features.runtime.validate_input: false; requires rustc 1.88+)" }
 
   - id: output-schema
     group: Schema, Validation & Output
@@ -160,16 +160,16 @@ features:
     feature: "`--cli-mode pipeline` (NDJSON lines)"
     probe: pipeline-lines
     cells:
-      bun:    { level: run, note: "Processes NDJSON lines from stdin and writes JSON lines (no per-line schema validation/defaults yet; #269)" }
-      rust:   { level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults when validate_input: true), reports failed lines on stderr and continues" }
+      bun:    { level: run, note: "Processes NDJSON lines from stdin and writes JSON lines (validates/fills defaults in JSON mode unless validate_input: false; #269)" }
+      rust:   { level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults in JSON mode unless validate_input: false), reports failed lines on stderr and continues" }
 
   - id: cli-mode-pipeline-full
     group: CLI Modes & Protocols
     feature: "`--cli-mode pipeline --pipeline-mode full` (multiline JSON)"
     probe: pipeline-full
     cells:
-      bun:    { level: run, note: "Reads full multiline JSON payload from stdin (no schema validation/defaults yet; #269)" }
-      rust:   { level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults when validate_input: true)" }
+      bun:    { level: run, note: "Reads full multiline JSON payload from stdin (validates/fills defaults in JSON mode unless validate_input: false; #269)" }
+      rust:   { level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults in JSON mode unless validate_input: false)" }
 
   - id: cli-mode-pipeline-text
     group: CLI Modes & Protocols

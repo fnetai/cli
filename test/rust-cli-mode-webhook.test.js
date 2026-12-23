@@ -201,7 +201,7 @@ describe('Rust --cli-mode webhook parity with Bun (fnetai/cli#253 Phase 3.2)', (
       'fnode.yml': `name: hook-demo
 features:
   s::runtime.type: rust
-  s::runtime.validate_input: true
+  s::runtime.validate_input: false
   cli:
     webhook:
       enabled: true

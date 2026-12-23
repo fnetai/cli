@@ -1,10 +1,18 @@
 {# WebSocket text dispatcher, prefixed stream wrapper, and handshake key validator; included by cli/modes/websocket/index.rs.njk when rust.websocketEnabled #}
 
 async fn process_ws_text(msg: &str) -> String {
-    let parsed: Value = match serde_json::from_str(msg) {
+    let{% if rust.validateInput %} mut{% endif %} parsed: Value = match serde_json::from_str(msg) {
         Ok(v) => v,
         Err(_) => serde_json::json!({ "data": msg }),
     };
+{% if rust.validateInput %}    if let Err(msg) = validate_input_value(&mut parsed) {
+        return serde_json::json!({
+            "error": msg,
+            "type": "validation_error"
+        })
+        .to_string();
+    }
+{% endif %}
     match invoke_server_core(parsed).await {
         Ok(result) => match js_json::to_string(&result) {
             Ok(json_body) => json_body,

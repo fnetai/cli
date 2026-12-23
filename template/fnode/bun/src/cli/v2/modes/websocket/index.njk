@@ -60,7 +60,13 @@ if (cliMode === 'websocket') {
         }
         
         // Validate input
-        // TODO: Add schema validation if needed
+{%- if cliView.validateInput %}
+        const valErr = validateServerInput(input);
+        if (valErr) {
+          ws.send(JSON.stringify({ error: valErr, type: 'validation_error' }));
+          return;
+        }
+{%- endif %}
         
         // Process message
         {{ runCore('input') }}
