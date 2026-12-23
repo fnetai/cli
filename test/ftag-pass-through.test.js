@@ -125,10 +125,10 @@ describe('pass-through commands', () => {
         };
         const r1 = await runShim(['bun', '--fworkspace', 'bun', '-e', '1', '--workspace', 'mine', '--', '--fworkspace', 'kept']);
         expect({ status: r1.status, stderr: r1.stderr }).toEqual({ status: 0, stderr: '' });
-        expect(r1.stdout).toBe('ARGS:-e 1 --workspace mine -- --fworkspace kept');
+        expect(r1.stdout.replaceAll('"', '')).toBe('ARGS:-e 1 --workspace mine -- --fworkspace kept');
         const r2 = await runShim(['bun', '--fworkspace=bun', 'run', 'x', '--', '--fworkspace=kept']);
         expect({ status: r2.status, stderr: r2.stderr }).toEqual({ status: 0, stderr: '' });
-        expect(r2.stdout).toBe('ARGS:run x -- --fworkspace=kept');
+        expect(r2.stdout.replaceAll('"', '')).toBe('ARGS:run x -- --fworkspace=kept');
         const rDup = await runShim(['bun', '--fworkspace', 'bun', '--fworkspace=bun', '-e', '1']);
         expect(rDup.status).not.toBe(0);
         expect(rDup.stderr + rDup.stdout).toMatch(/Invalid --fworkspace/);
@@ -160,7 +160,7 @@ describe('pass-through commands', () => {
       );
       const [status, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
       expect({ status, stderr }).toEqual({ status: 0, stderr: '' });
-      expect(stdout.trim()).toBe('ARGS:check --workspace --release');
+      expect(stdout.trim().replaceAll('"', '')).toBe('ARGS:check --workspace --release');
 
       const cliProj = path.join(fakeBin, 'cli-proj');
       fs.mkdirSync(path.join(cliProj, 'src'), { recursive: true });

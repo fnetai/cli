@@ -7,6 +7,7 @@ import {
   WORKSPACE,
   WORKSPACE_MARKER,
   WORKSPACE_MARKER_VERSION,
+  cleanFlatWorkspace,
   listWorkspaces,
   prepareWorkspace,
   projectRootOf,
@@ -969,6 +970,169 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       expect(readWorkspaceMarker(path.join(proj, WORKSPACE, 'ws-one')).marker).toMatchObject({ name: 'ws-one', runtime: 'rust' });
       expect(readWorkspaceMarker(path.join(proj, WORKSPACE, 'ws-two')).marker).toMatchObject({ name: 'ws-two', runtime: 'rust' });
     });
+  }, 120_000);
+
+  test('Commit 3: cleans legacy flat 1.72.0 layout, keeps .bin/ and user files, is concurrent-safe, handles symlinks, and protects valid markers', async () => {
+    const seedFlat = (wsDir) => {
+      const files = {
+        'package.json': '{"name":"old"}',
+        'Cargo.toml': '[package]\nname="old"\n',
+        'Cargo.lock': '# lock\n',
+        'bun.lock': '# lock\n',
+        'tsconfig.json': '{}',
+        'build.js': '// old\n',
+        'README.md': '# old\n',
+        '.gitignore': 'node_modules\n',
+        'fnode.yml': 'name: old\n',
+        '.npmrc': '//registry.npmjs.org/:_authToken=dummy\n',
+        [WORKSPACE_MARKER]: JSON.stringify({ version: 1, name: 'bun', kind: 'fnode', runtime: 'bun', projectRoot: '..' }),
+        'src/index.js': 'old',
+        'dist/index.js': 'old',
+        'types/index.d.ts': 'old',
+        'node_modules/pkg/index.js': 'old',
+        'target/debug/old': 'old-binary-bytes',
+        '.cache/entry.json': '{}',
+        '.dev/tmp': 'old',
+        '.out/pkg/a': 'old',
+        '.package/pkg/a': 'old',
+        'fnet/targets.yaml': 'old',
+        '.bin/my-local-bin': 'KEEP-ME-BIN',
+        'notes.txt': 'KEEP-ME-USER',
+      };
+      for (const [rel, content] of Object.entries(files)) {
+        const full = path.join(wsDir, rel);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, content, 'utf8');
+      }
+    };
+
+    // 1. Flat 1.72.0 project: cleans flat entries, keeps .bin/ and user file, silent on second build
+    const root1 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-3c3-flat-')));
+    try {
+      const proj = path.join(root1, 'proj');
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), NODE_JS, 'utf8');
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), 'name: flat-demo\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n', 'utf8');
+      const ws = path.join(proj, WORKSPACE);
+      seedFlat(ws);
+
+      const r1 = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+      expect(r1.status).toBe(0);
+      const out1 = r1.stdout + r1.stderr;
+      expect(out1).toMatch(/Cleaned old flat \.workspace\/ layout \(removed \d+ entries, freed /);
+      expect(out1).toContain('Kept .workspace/.bin/');
+      expect(out1).toContain('Left unrecognized entries in .workspace/ untouched: notes.txt.');
+      expect(fs.readFileSync(path.join(ws, '.bin', 'my-local-bin'), 'utf8')).toBe('KEEP-ME-BIN');
+      expect(fs.readFileSync(path.join(ws, 'notes.txt'), 'utf8')).toBe('KEEP-ME-USER');
+      for (const flat of ['package.json', 'Cargo.toml', 'target', '.cache', '.out', '.package', 'fnet', '.npmrc', WORKSPACE_MARKER]) {
+        expect(fs.existsSync(path.join(ws, flat))).toBe(false);
+      }
+      expect(readWorkspaceMarker(path.join(ws, 'bun')).status).toBe('valid');
+
+      // Second nested build is completely silent about cleanup
+      const r2 = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+      expect(r2.status).toBe(0);
+      expect(r2.stdout + r2.stderr).not.toContain('Cleaned old flat');
+
+      // Simulated 1.72.0 build afterwards + new CLI again recovers cleanly
+      seedFlat(ws);
+      const r3 = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+      expect(r3.status).toBe(0);
+      expect(fs.readFileSync(path.join(ws, '.bin', 'my-local-bin'), 'utf8')).toBe('KEEP-ME-BIN');
+      expect(fs.readFileSync(path.join(ws, 'notes.txt'), 'utf8')).toBe('KEEP-ME-USER');
+      expect(fs.existsSync(path.join(ws, 'package.json'))).toBe(false);
+      expect(readWorkspaceMarker(path.join(ws, 'bun')).status).toBe('valid');
+
+      // Valid workspace named `app` (which is also in FLAT_WORKSPACE_ENTRIES) is NEVER deleted
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', 'app'], proj).status).toBe(0);
+      fs.writeFileSync(path.join(ws, 'package.json'), '{"flat":true}', 'utf8');
+      cleanFlatWorkspace(proj, { targetName: 'bun', info: () => {}, warn: () => {} });
+      expect(fs.existsSync(path.join(ws, 'package.json'))).toBe(false);
+      expect(readWorkspaceMarker(path.join(ws, 'app')).status).toBe('valid');
+    } finally {
+      fs.rmSync(root1, { recursive: true, force: true });
+    }
+
+    // 2. Two first builds at once (concurrent bun + rust on the same flat 1.72.0 .workspace/)
+    const root2 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-3c3-race-')));
+    try {
+      const proj = path.join(root2, 'race');
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), NODE_JS, 'utf8');
+      fs.writeFileSync(path.join(proj, 'src', 'index.rs'), NODE_RS, 'utf8');
+      fs.writeFileSync(
+        path.join(proj, 'fnode.yml'),
+        'name: race-demo\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\nt::r::features:\n  runtime:\n    type: rust\n  app: false\n  cli: false\n',
+        'utf8'
+      );
+      const ws = path.join(proj, WORKSPACE);
+      seedFlat(ws);
+      const [rb, rr] = await Promise.all([
+        runCliAsync(FNODE_CLI, ['build', '--mode', 'file'], proj),
+        runCliAsync(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'r'], proj),
+      ]);
+      expect(rb.status).toBe(0);
+      expect(rr.status).toBe(0);
+      expect(readWorkspaceMarker(path.join(ws, 'bun')).marker.runtime).toBe('bun');
+      expect(readWorkspaceMarker(path.join(ws, 'rust')).marker.runtime).toBe('rust');
+      expect(fs.existsSync(path.join(ws, 'package.json'))).toBe(false);
+      expect(fs.existsSync(path.join(ws, 'target'))).toBe(false);
+      expect(fs.readFileSync(path.join(ws, '.bin', 'my-local-bin'), 'utf8')).toBe('KEEP-ME-BIN');
+      expect(fs.readFileSync(path.join(ws, 'notes.txt'), 'utf8')).toBe('KEEP-ME-USER');
+    } finally {
+      fs.rmSync(root2, { recursive: true, force: true });
+    }
+
+    // 3. Build that fails after prepareWorkspace + refused build (wrong runtime)
+    const root3 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-3c3-fail-')));
+    try {
+      const proj = path.join(root3, 'fail');
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(proj, 'fnet'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), NODE_JS, 'utf8');
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), 'name: fail-demo\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n', 'utf8');
+      fs.writeFileSync(path.join(proj, 'fnet', 'targets.yaml'), 'not valid: [yaml\n', 'utf8');
+      const ws = path.join(proj, WORKSPACE);
+      seedFlat(ws);
+
+      // Refused build before prepareWorkspace (reserved name rust on Bun project) leaves flat files untouched
+      const rRefused = runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', 'rust'], proj);
+      expect(rRefused.status).not.toBe(0);
+      expect(fs.existsSync(path.join(ws, 'package.json'))).toBe(true);
+
+      // Failing build that reaches prepareWorkspace cleans flat layout, leaves marker, keeps .bin/ and notes.txt
+      const rFail = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+      expect(rFail.status).not.toBe(0);
+      expect(fs.readFileSync(path.join(ws, '.bin', 'my-local-bin'), 'utf8')).toBe('KEEP-ME-BIN');
+      expect(fs.readFileSync(path.join(ws, 'notes.txt'), 'utf8')).toBe('KEEP-ME-USER');
+    } finally {
+      fs.rmSync(root3, { recursive: true, force: true });
+    }
+
+    // 4. .workspace as a symlink (POSIX): cleans inside target without removing symlink
+    if (process.platform !== 'win32') {
+      const root4 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-3c3-sym-')));
+      try {
+        const proj = path.join(root4, 'sym-proj');
+        const target = path.join(root4, 'external-ws');
+        fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+        fs.mkdirSync(target, { recursive: true });
+        fs.symlinkSync(target, path.join(proj, WORKSPACE));
+        fs.writeFileSync(path.join(proj, 'src', 'index.js'), NODE_JS, 'utf8');
+        fs.writeFileSync(path.join(proj, 'fnode.yml'), 'name: sym-flat\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n', 'utf8');
+        seedFlat(target);
+
+        const rSym = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+        expect(rSym.status).toBe(0);
+        expect(fs.lstatSync(path.join(proj, WORKSPACE)).isSymbolicLink()).toBe(true);
+        expect(fs.existsSync(path.join(target, 'package.json'))).toBe(false);
+        expect(fs.readFileSync(path.join(target, '.bin', 'my-local-bin'), 'utf8')).toBe('KEEP-ME-BIN');
+        expect(fs.readFileSync(path.join(target, 'notes.txt'), 'utf8')).toBe('KEEP-ME-USER');
+        expect(readWorkspaceMarker(path.join(target, 'bun')).status).toBe('valid');
+      } finally {
+        fs.rmSync(root4, { recursive: true, force: true });
+      }
+    }
   }, 120_000);
 
   test('in-workspace fnode cli runs the Rust workspace program, not Bun, when inside .workspace/rust', () => {
