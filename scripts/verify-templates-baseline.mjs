@@ -1,62 +1,67 @@
 #!/usr/bin/env bun
 /**
- * Zero-byte & behavior proof harness for Design II template refactors (fnetai/cli#531).
+ * Front-door zero-byte & branch-coverage proof harness for Design II template refactors (fnetai/cli#531).
  *
- * Captures and compares per fixture:
- *   - `exitCode`
- *   - `stdout` / `stderr` (only volatile temp paths and durations normalized)
- *   - `files`: `{ relPath -> { bytes, sha256 } }` for every emitted file under `.workspace/`
- *     (or output dir), excluding `node_modules/`, `bun.lock`, `target/`, `Cargo.lock`, `.bin/`.
+ * Strictly invokes the real CLI (`src/fnode-cli/index.js`, `src/fnet-cli/index.js`) — never
+ * calls builder helpers directly — so the yardstick never shares code with the refactor target.
  *
- * Groups:
- *   A - Synthetic `--mode file` builds (Bun Node, Bun Flow, Rust Node, Rust Flow)
- *   B - Refused and warning builds (locks exact exit codes, stdout, and stderr)
- *   C - Scaffolds (`fnode/fnet create --runtime bun|rust`) + Docker (4 variants) + `rust-warp` deploy
- *   D - Real `fnetai/*` projects (in-repo references + `~/Desktop/flownet/{fnet,node,form}/*`,
- *       copied to temp without `.fnet`/`.workspace`/`node_modules`/`.git`; read-only on originals)
- *   E - Direct combinatorial render sweep over builder render helpers
+ * Modes:
+ *   --base <git-ref>   Compare two checkouts (detached worktree at <git-ref> vs current tree)
+ *                      over the exact same fixture suite. Requires ZERO_DIFF on exitCode,
+ *                      normalized stdout/stderr, and every emitted file (bytes + sha256).
+ *   --coverage         Run the full fixture suite inside a temporary clone whose
+ *                      node_modules/nunjucks is instrumented with scripts/tpl-cov-mark.cjs
+ *                      (never modifies worktree node_modules). Measures entry of every
+ *                      template plus BOTH sides of every `if` (including `if` without `else`).
+ *                      Fails on any unlisted miss or stale entry in
+ *                      scripts/templates-coverage-exceptions.json.
  *
- * Usage:
- *   bun scripts/verify-templates-baseline.mjs --record <baseline.json> [--group A,B,C,D,E]
- *   bun scripts/verify-templates-baseline.mjs --compare <baseline.json> [--group A,B,C,D,E]
+ * Options:
+ *   --concurrency <n>  Parallel build workers (default: 8)
+ *   --write-miss <dir> Optional directory to write miss.txt / files-miss.txt during --coverage
+ *   --skip-real        Skip optional ~/Desktop/flownet/* projects
+ *   --init-exceptions  Print JSON skeleton of current misses (does not modify files)
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { execFileSync, spawn } from 'node:child_process';
 
-import createBuildJs from '../src/builder/api/create-build-js/index.js';
-import createCli from '../src/builder/api/create-cli/index.js';
-import createApp from '../src/builder/api/create-app/index.js';
-import createPlay from '../src/builder/api/create-play/index.js';
-import createPackageJson from '../src/builder/api/create-package-json/index.js';
-import createInputArgs from '../src/builder/api/create-input-args/index.js';
-import createCargoToml from '../src/builder/runtimes/rust/api/create-cargo-toml.js';
-import createPackageJsonRust from '../src/builder/runtimes/rust/api/create-package-json.js';
-import dockerDeploy from '../src/builder/deploy/docker/deployer.js';
-import rustWarpDeploy from '../src/builder/deploy/rust/deployer.js';
-import { createPartialEnv } from '../src/builder/common/render-template.js';
-
+const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dir, '..');
-const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
-const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const HOME = os.homedir();
+const EXCEPTIONS_PATH = path.join(ROOT, 'scripts', 'templates-coverage-exceptions.json');
+const MARKER_PATH = path.join(ROOT, 'scripts', 'tpl-cov-mark.cjs');
 
-const SKIP_DIRS = new Set(['node_modules', 'target', '.bin', '.git', '.fnet', '.workspace', '.out', '.package']);
+const BASE_SKIP_DIRS = new Set(['node_modules', 'target', '.bin', '.git', '.fnet', '.workspace', '.package']);
 const SKIP_FILES = new Set(['bun.lock', 'bun.lockb', 'Cargo.lock', 'package-lock.json']);
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+const DEFAULT_TIMEOUT_MS = 120_000;
 
 function parseArgs(argv) {
-  const opts = { record: '', compare: '', groups: new Set(['A', 'B', 'C', 'D', 'E']) };
+  const opts = {
+    base: '',
+    coverage: false,
+    concurrency: 8,
+    writeMiss: '',
+    skipReal: false,
+    initExceptions: false,
+  };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--record' && argv[i + 1]) opts.record = path.resolve(argv[++i]);
-    else if (argv[i] === '--compare' && argv[i + 1]) opts.compare = path.resolve(argv[++i]);
-    else if (argv[i] === '--group' && argv[i + 1]) {
-      opts.groups = new Set(argv[++i].split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
-    }
+    const a = argv[i];
+    if (a === '--base' && argv[i + 1]) opts.base = argv[++i];
+    else if (a === '--coverage') opts.coverage = true;
+    else if (a === '--concurrency' && argv[i + 1]) opts.concurrency = Math.max(1, Number(argv[++i]) || 8);
+    else if (a === '--write-miss' && argv[i + 1]) opts.writeMiss = path.resolve(argv[++i]);
+    else if (a === '--skip-real') opts.skipReal = true;
+    else if (a === '--init-exceptions') opts.initExceptions = true;
+    else throw new Error(`Unknown argument: ${a}`);
   }
-  if (Boolean(opts.record) === Boolean(opts.compare)) {
-    throw new Error('Specify exactly one of --record <file> or --compare <file>');
+  if (!opts.base && !opts.coverage) {
+    throw new Error('Specify --base <git-ref> and/or --coverage');
   }
   return opts;
 }
@@ -65,18 +70,30 @@ function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function snapshotDir(dir) {
+function normalizeRelPath(rel, normalizeUuid = false) {
+  let out = rel.split(path.sep).join('/');
+  if (normalizeUuid) out = out.replace(UUID_RE, '<UUID>');
+  return out;
+}
+
+function snapshotDir(dir, { includeOut = false, normalizeUuid = false } = {}) {
   const files = {};
   if (!fs.existsSync(dir)) return files;
+  const skipDirs = new Set(BASE_SKIP_DIRS);
+  if (!includeOut) skipDirs.add('.out');
+
   const walk = (cur) => {
     for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (SKIP_DIRS.has(entry.name)) continue;
+      if (skipDirs.has(entry.name)) continue;
       const full = path.join(cur, entry.name);
       if (entry.isDirectory()) {
         walk(full);
       } else if (entry.isFile() && !SKIP_FILES.has(entry.name)) {
-        const rel = path.relative(dir, full).split(path.sep).join('/');
-        const buf = fs.readFileSync(full);
+        const rel = normalizeRelPath(path.relative(dir, full), normalizeUuid);
+        let buf = fs.readFileSync(full);
+        if (normalizeUuid && path.basename(full) === 'Dockerfile') {
+          buf = Buffer.from(buf.toString('utf8').replace(UUID_RE, '<UUID>'), 'utf8');
+        }
         files[rel] = { bytes: buf.length, sha256: sha256(buf) };
       }
     }
@@ -108,67 +125,512 @@ function writeFiles(baseDir, fileMap) {
   }
 }
 
-function copyProjectClean(srcDir, destDir) {
+function copyProjectClean(srcDir, destDir, { keepDotFnet = false } = {}) {
+  const skip = new Set(BASE_SKIP_DIRS);
+  if (keepDotFnet) skip.delete('.fnet');
+  skip.add('.out');
   fs.mkdirSync(destDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    if (SKIP_DIRS.has(entry.name)) continue;
+    if (skip.has(entry.name)) continue;
     const src = path.join(srcDir, entry.name);
     const dst = path.join(destDir, entry.name);
-    if (entry.isDirectory()) copyProjectClean(src, dst);
+    if (entry.isDirectory()) copyProjectClean(src, dst, { keepDotFnet });
     else if (entry.isFile()) fs.copyFileSync(src, dst);
     else if (entry.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(src), dst);
   }
 }
 
-function runCliFixture(id, cliEntry, args, projDir, tmpRoot, outSubdir = '.workspace') {
-  const res = spawnSync(process.execPath, [cliEntry, ...args], {
-    cwd: projDir,
-    encoding: 'utf8',
-    timeout: 120_000,
-    env: { ...process.env, NO_COLOR: '1' },
+function runCommandAsync(cmd, args, { cwd, env, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const outChunks = [];
+    const errChunks = [];
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill('SIGKILL'); } catch {}
+    }, timeoutMs);
+
+    child.stdout.on('data', (c) => outChunks.push(c));
+    child.stderr.on('data', (c) => errChunks.push(c));
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({
+        exitCode: -1,
+        signal: null,
+        timedOut,
+        spawnError: err.message,
+        stdout: Buffer.concat(outChunks).toString('utf8'),
+        stderr: Buffer.concat(errChunks).toString('utf8'),
+      });
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      resolve({
+        exitCode: code,
+        signal,
+        timedOut,
+        spawnError: null,
+        stdout: Buffer.concat(outChunks).toString('utf8'),
+        stderr: Buffer.concat(errChunks).toString('utf8'),
+      });
+    });
   });
-  const replacers = [
-    [projDir, '<PROJ>'],
-    [tmpRoot, '<TMP>'],
-    [ROOT, '<CLI_ROOT>'],
-  ];
-  return {
-    id,
-    exitCode: res.status ?? 1,
-    stdout: normalizeText(res.stdout, replacers),
-    stderr: normalizeText(res.stderr, replacers),
-    files: snapshotDir(path.join(projDir, outSubdir)),
-  };
 }
 
+async function runPool(items, concurrency, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i], i);
+      }
+    })
+  );
+  return results;
+}
+
+function extractTagsFromFile(ymlPath) {
+  if (!fs.existsSync(ymlPath)) return [];
+  const txt = fs.readFileSync(ymlPath, 'utf8');
+  return [...new Set([...txt.matchAll(/t::([A-Za-z0-9_.-]+)::/g)].map((m) => m[1]))].sort();
+}
+
+function findProjectFiles(rootDir) {
+  const out = [];
+  if (!fs.existsSync(rootDir)) return out;
+  const walk = (cur, depth) => {
+    if (depth > 5) return;
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (BASE_SKIP_DIRS.has(entry.name) || entry.name === '.out') continue;
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) walk(full, depth + 1);
+      else if (entry.name === 'fnet.yml' || entry.name === 'fnode.yml') out.push(full);
+    }
+  };
+  walk(rootDir, 0);
+  return out.sort();
+}
+
+// ---------------------------------------------------------------------------
+// Fixture corpus (100% front-door CLI; explicit expectations)
+// ---------------------------------------------------------------------------
 const NODE_INDEX_JS = `export default function main(input) { return { echo: input }; }\n`;
 const NODE_INDEX_RS = `use serde_json::{json, Value};\npub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> { Ok(json!({ "echo": input })) }\n`;
 const SIMPLE_FLOW_YAML = `main:\n  params:\n    - name: world\n  steps:\n    - greet:\n        assign:\n          - msg: e::\`hello \${v.name}\`\n        return:\n          msg: v::msg\n`;
-const FULL_FLOW_YAML = `main:
-  params:
-    - name: world
+
+function buildDockerConfigYaml(extra = {}) {
+  return [
+    `env:`,
+    `  FOO: bar`,
+    `args:`,
+    `  ARG1: val1`,
+    `files:`,
+    `  - path: /app/a.txt`,
+    `    content: hello`,
+    `  - path: /app/b.txt`,
+    `    base64: aGVsbG8=`,
+    `  - path: /app/c.txt`,
+    `    srcfile: package.json`,
+    `scripts:`,
+    `  start:`,
+    `    - echo start`,
+    `  end:`,
+    `    - echo end`,
+    ...(extra.gcloud ? [`gcloud:`, `  compute_zone: us-central1-a`] : []),
+    '',
+  ].join('\n');
+}
+
+function buildFixtures({ skipReal = false } = {}) {
+  const fixtures = [];
+  const realStatus = [];
+
+  const addSynth = (id, kind, files, opts = {}) => {
+    fixtures.push({
+      id: `S:${id}`,
+      source: 'synth',
+      kind,
+      files,
+      command: opts.command || 'build',
+      args: opts.args ?? ['--mode', 'file'],
+      outSubdir: opts.outSubdir || '.workspace',
+      includeOut: Boolean(opts.includeOut),
+      normalizeUuid: Boolean(opts.normalizeUuid),
+      expectedExit: opts.expectedExit ?? 0,
+      expectedRuntime: opts.expectedRuntime ?? null,
+      mustExist: opts.mustExist || [],
+    });
+  };
+
+  const addRef = (id, kind, relDir, tags = [], opts = {}) => {
+    const abs = path.join(ROOT, relDir);
+    if (!fs.existsSync(abs)) {
+      throw new Error(`Missing required in-repo project: ${relDir} (fixture ${id})`);
+    }
+    const args = ['--mode', 'file'];
+    for (const tag of tags) args.push('--ftag', tag);
+    fixtures.push({
+      id,
+      source: 'repo',
+      kind,
+      srcDirRel: relDir,
+      command: 'build',
+      args,
+      outSubdir: '.workspace',
+      expectedExit: opts.expectedExit ?? 0,
+      expectedRuntime: opts.expectedRuntime ?? null,
+      mustExist: opts.mustExist || [],
+    });
+  };
+
+  // --- 1. ALL fnet-reference and fnode-reference tags ---
+  const fnetRefTags = extractTagsFromFile(path.join(ROOT, 'fnet-reference', 'fnet.yml'));
+  const fnodeRefTags = extractTagsFromFile(path.join(ROOT, 'fnode-reference', 'fnode.yml'));
+  if (fnetRefTags.length === 0 || fnodeRefTags.length === 0) {
+    throw new Error('Failed to discover tags from fnet-reference/fnet.yml or fnode-reference/fnode.yml');
+  }
+
+  addRef('REF:fnet-reference@default', 'fnet', 'fnet-reference', [], {
+    expectedRuntime: 'bun',
+    mustExist: ['package.json'],
+  });
+  for (const tag of fnetRefTags) {
+    const isRust = tag.startsWith('rust-');
+    addRef(`REF:fnet-reference@${tag}`, 'fnet', 'fnet-reference', [tag], {
+      expectedRuntime: isRust ? 'rust' : 'bun',
+      mustExist: isRust ? ['Cargo.toml'] : ['package.json'],
+    });
+  }
+
+  addRef('REF:fnode-reference@default', 'fnode', 'fnode-reference', [], {
+    expectedRuntime: 'rust',
+    mustExist: ['Cargo.toml'],
+  });
+  for (const tag of fnodeRefTags) {
+    const isRust = tag.includes('rust');
+    addRef(`REF:fnode-reference@${tag}`, 'fnode', 'fnode-reference', [tag], {
+      expectedRuntime: isRust ? 'rust' : 'bun',
+      mustExist: isRust ? ['Cargo.toml'] : ['package.json'],
+    });
+  }
+
+  // --- 2. ALL conformance/** and test/fixtures/** projects ---
+  const inRepoFiles = [
+    ...findProjectFiles(path.join(ROOT, 'conformance')),
+    ...findProjectFiles(path.join(ROOT, 'test', 'fixtures')),
+  ];
+  if (inRepoFiles.length === 0) {
+    throw new Error('No conformance/ or test/fixtures/ projects found');
+  }
+  for (const ymlAbs of inRepoFiles) {
+    const relYml = path.relative(ROOT, ymlAbs).split(path.sep).join('/');
+    const relDir = path.posix.dirname(relYml);
+    const kind = path.posix.basename(relYml) === 'fnode.yml' ? 'fnode' : 'fnet';
+    const isRefuse = false; // conformance/flows/refuse-* build cleanly on Bun; Rust refuses them.
+    // Check if it builds as rust or bun by scanning yml (don't assume, check non-refuse cases)
+    const ymlTxt = fs.readFileSync(ymlAbs, 'utf8');
+    const isRust = /runtime\.type:\s*rust\b|type:\s*rust\b/.test(ymlTxt);
+    addRef(`REPO:${relDir}`, kind, relDir, [], {
+      expectedExit: 0,
+      expectedRuntime: isRust ? 'rust' : 'bun',
+      mustExist: isRust ? ['Cargo.toml'] : ['package.json'],
+    });
+  }
+
+  // --- 3. Targeted synthetic front-door fixtures (Bun, Rust, Docker, rust-warp, scaffolds, refused) ---
+  // Bun Node profiles
+  addSynth('bn-min', 'fnode', {
+    'fnode.yml': `name: bn-min\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['package.json', 'build.js'] });
+
+  addSynth('bn-cjs-all', 'fnode', {
+    'fnode.yml': `name: bn-cjs\nauthor: Flownet Test\ndescription: CJS lib test\nnpm::author: Flownet Author\nnpm::description: NPM Desc\nfeatures:\n  runtime:\n    type: bun\n  project:\n    format: cjs\n  cjs: true\n  dts: true\n  css:\n    enabled: true\n    options:\n      extract: true\n  sourcemap: true\n  copy:\n    enabled: true\n    options:\n      targets:\n        - src: assets/a.txt\n          dest: dist/a.txt\n  app: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'assets/a.txt': 'hello\n',
+  }, { expectedRuntime: 'bun', mustExist: ['package.json', 'build.js'] });
+
+  addSynth('bn-host', 'fnode', {
+    'fnode.yml': `name: bn-host\nfeatures:\n  runtime:\n    type: bun\n  host: true\n  css: true\n  app: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/host/index.js'] });
+
+  addSynth('bn-app-basic', 'fnode', {
+    'fnode.yml': `name: bn-app\nfeatures:\n  runtime:\n    type: bun\n  css:\n    enabled: true\n    options:\n      extract: true\n  app:\n    enabled: true\n    export: true\n    extend: true\n    format: iife\n    props:\n      title: Demo\n  app_icon:\n    from: assets/icon.svg\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'app/index.js': `export default function App() { return null; }\n`,
+    'assets/icon.svg': `<svg xmlns="http://www.w3.org/2000/svg"></svg>\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js', 'src/app/index.html'] });
+
+  addSynth('bn-app-noext-esm', 'fnode', {
+    'fnode.yml': `name: bn-app-noext\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    extend: false\n    format: esm\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js', 'src/app/index.html'] });
+
+  addSynth('bn-app-react18', 'fnode', {
+    'fnode.yml': `name: bn-r18\nfeatures:\n  runtime:\n    type: bun\n  react_version: 18\n  react_app_state: true\n  multiple: false\n  app:\n    enabled: true\n    react: true\n    extend: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js'] });
+
+  addSynth('bn-app-react17-ext', 'fnode', {
+    'fnode.yml': `name: bn-r17\nfeatures:\n  runtime:\n    type: bun\n  react_version: 17\n  react_app_state: false\n  app:\n    enabled: true\n    react: true\n    extend: true\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'app/index.js': `export default function App() { return null; }\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js'] });
+
+  addSynth('bn-app-react18-multi', 'fnode', {
+    'fnode.yml': `name: bn-rmul\nfeatures:\n  runtime:\n    type: bun\n  react_version: 18\n  multiple: true\n  app:\n    enabled: true\n    react: true\n    extend: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js'] });
+
+  addSynth('bn-cli-extend-fargs-tags', 'fnode', {
+    'fnode.yml': `name: bn-ext\ninput:\n  type: object\n  properties:\n    name:\n      type: string\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    port: 4123\n    host: 127.0.0.1\n    serves:\n      port_env: BN_EXT_PORT\n      host_env: BN_EXT_HOST\n    fargs:\n      enabled: true\n      default: dev\n      tags:\n        - dev\n        - prod\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'cli/index.js': `export default async function run(args, { Node }) { return Node(args); }\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js', 'src/default/input.args.js'] });
+
+  addSynth('bn-mcp-v1-stdio', 'fnode', {
+    'fnode.yml': `name: bn-mcp1\ninput:\n  type: object\n  properties:\n    q:\n      type: string\noutput:\n  type: object\n  properties:\n    echo:\n      type: string\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 1\n      http: false\n      ws: false\n      tool:\n        name: bn_mcp1\n        title: BN MCP 1\n        description: Node MCP v1\n        annotations:\n          readOnlyHint: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-mcp-v1-http-ws', 'fnode', {
+    'fnode.yml': `name: bn-mcp1-hw\ninput:\n  type: object\n  properties:\n    q:\n      type: string\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 1\n      http: true\n      ws: true\n      resources: true\n      tool:\n        name: bn_mcp1_hw\n        description: Node MCP v1 http ws\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-mcp-v2-full', 'fnode', {
+    'fnode.yml': `name: bn-mcp2\ninput:\n  type: object\n  properties:\n    q:\n      type: string\noutput:\n  type: object\n  properties:\n    echo:\n      type: string\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 2\n      http: true\n      ws: true\n      resources: true\n      tool:\n        name: bn_mcp2\n        title: BN MCP 2\n        description: Node MCP v2\n        annotations:\n          readOnlyHint: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-secrets-cli', 'fnode', {
+    'fnode.yml': `name: bn-sec\nsecrets:\n  api_key:\n    description: Test secret\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n`,
+    'src/index.js': `export default function main(_i, { secret }) { return secret('api_key'); }\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  // Bun Flow profiles
+  addSynth('bf-cjs-app-iife', 'fnet', {
+    'fnet.yml': `name: bf-cjs-app\nauthor: Flownet\ndescription: Flow desc\nnpm::author: Flow Author\nnpm::description: Flow NPM Desc\nfeatures:\n  runtime:\n    type: bun\n  project:\n    format: cjs\n  css:\n    enabled: true\n    options:\n      extract: true\n  copy:\n    enabled: true\n    options:\n      targets:\n        - src: assets/a.txt\n          dest: dist/a.txt\n  host: true\n  app:\n    enabled: true\n    export: true\n    extend: true\n    format: iife\n    props:\n      foo: bar\n  cli:\n    enabled: true\n    fargs:\n      enabled: true\n      default: dev\n      tags:\n        - dev\n        - prod\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+    'app/index.js': `export default function App() { return null; }\n`,
+    'assets/a.txt': 'hi\n',
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.html', 'src/app/index.js', 'src/default/input.args.js'] });
+
+  addSynth('bf-dts-copy', 'fnet', {
+    'fnet.yml': `name: bf-dts-copy\nrepo:\n  url: https://example.invalid/bf.git\nfeatures:\n  runtime:\n    type: bun\n  dts: true\n  copy:\n    enabled: true\n    options:\n      targets:\n        - src: assets/a.txt\n          dest: dist/a.txt\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+    'assets/a.txt': 'hi\n',
+  }, { expectedRuntime: 'bun', mustExist: ['package.json', 'build.js'] });
+
+  addSynth('bf-dynamic-steps', 'fnet', {
+    'fnet.yml': `name: bf-dyn\nfeatures:\n  runtime:\n    type: bun\n  print_runners: true\n  app: false\n  cli: true\n`,
+    'fnet/flows.yaml': `main:
   steps:
-    - step_try:
-        try:
-          switch:
-            - condition: e::v.name === 'x'
-              assign:
-                - kind: x
-            - default:
-                assign:
-                  - kind: other
-        except:
-          assign:
-            - err_msg: e::error.message
-    - step_for:
+    - s_for:
         for:
           in: e::[1, 2]
           as: item
           steps:
-            - inner:
+            - fi:
+                dynamic: true
                 assign:
                   - last: e::c.for.item
-    - step_par:
+    - s_par:
+        parallel:
+          - pa:
+              dynamic: true
+              assign:
+                - a: 1
+    - s_retry:
+        retry:
+          max: 2
+          delay: 10
+        dynamic: true
+        assign:
+          - r: 1
+    - s_try:
+        try:
+          dynamic: true
+          assign:
+            - t: 1
+        except:
+          dynamic: true
+          assign:
+            - ex: 1
+    - s_sw:
+        switch:
+          - condition: e::true
+            dynamic: true
+            assign:
+              - sw: 1
+    - s_steps:
+        steps:
+          - inner:
+              dynamic: true
+              assign:
+                - n: 1
+    - s_sched:
+        schedule: "* * * * * *"
+        dynamic: true
+        assign:
+          - sc: 1
+    - done:
+        dynamic: true
+        return: ok
+`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/default/index.js'] });
+
+  addSynth('bf-cli-extend-all', 'fnet', {
+    'fnet.yml': `name: bf-ext-all\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    host: 127.0.0.1\n    serves:\n      port_env: BF_EXT_PORT\n      host_env: BF_EXT_HOST\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n    a2a:\n      enabled: true\n`,
+    'cli/index.js': `export default async function run(args, { Engine }) { return new Engine().run(args); }\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - r:\n        receive:\n          message: enter_name\n          as: ans\n          ask:\n            of: person\n            say: Name?\n    - d:\n        return: ok\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-cjs-no-esm', 'fnet', {
+    'fnet.yml': `name: bf-cne\nfeatures:\n  runtime:\n    type: bun\n    target: bun\n  project:\n    format: cjs\n  esm: false\n  dts: true\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+  }, { expectedRuntime: 'bun', mustExist: ['package.json', 'build.js'] });
+
+  addSynth('bn-cjs-no-esm', 'fnode', {
+    'fnode.yml': `name: bn-cne\nfeatures:\n  runtime:\n    type: bun\n    target: bun\n  project:\n    format: cjs\n  esm: false\n  dts: true\n  app: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['package.json', 'build.js'] });
+
+  addSynth('bf-app-min-props', 'fnet', {
+    'fnet.yml': `name: bf-amp\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    export: false\n    extend: false\n    format: esm\n    props:\n      a: 1\n  cli: false\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js', 'src/app/index.html'] });
+
+  addSynth('bf-app-ext-noexport', 'fnet', {
+    'fnet.yml': `name: bf-aen\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    export: false\n    extend: true\n    format: esm\n    icon:\n      from: assets/icon.svg\n  cli: false\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+    'app/index.js': `export default function App() { return null; }\n`,
+    'assets/icon.svg': `<svg xmlns="http://www.w3.org/2000/svg"></svg>\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js', 'src/app/index.html'] });
+
+  addSynth('bn-app-icon', 'fnode', {
+    'fnode.yml': `name: bn-ai\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    export: true\n    extend: false\n    format: esm\n    icon:\n      from: assets/icon.svg\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'assets/icon.svg': `<svg xmlns="http://www.w3.org/2000/svg"></svg>\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js', 'src/app/index.html'] });
+
+  addSynth('bf-mcp-v1-plain', 'fnet', {
+    'fnet.yml': `name: bf-m1p\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: false\n    mcp:\n      enabled: true\n      sdk: 1\n      http: true\n      ws: false\n      tool:\n        name: bf_plain\n        description: Plain tool\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-mcp-v1-ext-norecv', 'fnet', {
+    'fnet.yml': `name: bf-m1en\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    mcp:\n      enabled: true\n      sdk: 1\n      http: true\n      ws: false\n      tool:\n        name: bf_en\n        description: Ext no recv\n`,
+    'cli/index.js': `export default async function run(args, { Engine }) { return new Engine().run(args); }\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('rn-empty-readme-full', 'fnode', {
+    'fnode.yml': `name: rn-er\ndescription: Empty readme fallback\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'src/index.rs': NODE_INDEX_RS,
+    'readme.md': ``,
+    'fnet/how-to.md': `Run it.\n`,
+    'fnet/input.yaml': `type: object\nproperties:\n  a:\n    type: string\n`,
+    'fnet/output.yaml': `type: object\nproperties:\n  b:\n    type: string\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rn-mcp-only-no-http', 'fnode', {
+    'fnode.yml': `name: rn-mo\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      ws: false\n      tool:\n        name: rn_mo\n        description: MCP only\n`,
+    'src/index.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('bf-mcp-v2-min', 'fnet', {
+    'fnet.yml': `name: bf-mcp2-min\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: false\n    mcp:\n      enabled: true\n      sdk: 2\n      http: false\n      ws: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-mcp-v2-min', 'fnode', {
+    'fnode.yml': `name: bn-mcp2-min\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    fargs:\n      enabled: true\n    serves:\n      port_env: BN_MIN_PORT\n      host_env: BN_MIN_HOST\n    mcp:\n      enabled: true\n      sdk: 2\n      http: false\n      ws: false\n      tool:\n        name: bn_min_tool\n        description: Minimal tool\n`,
+    'cli/index.js': `export default async function run(args, { Node }) { return Node(args); }\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-app-noext-noexport', 'fnode', {
+    'fnode.yml': `name: bn-app-ne\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    export: false\n    extend: false\n    format: esm\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js', 'src/app/index.html'] });
+
+  addSynth('bn-app-ext-noexport', 'fnode', {
+    'fnode.yml': `name: bn-app-ene\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    export: false\n    extend: true\n    format: esm\n  cli: false\n`,
+    'app/index.js': `export default function App() { return null; }\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js', 'src/app/index.html'] });
+
+  addSynth('bn-cjs-cli-engine', 'fnode', {
+    'fnode.yml': `name: bn-cjs-cli\nfeatures:\n  runtime:\n    type: bun\n  project:\n    format: cjs\n  app: false\n  cli:\n    enabled: true\n    fargs:\n      enabled: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js', 'src/default/input.args.js'] });
+
+  addSynth('bf-app-noext-esm', 'fnet', {
+    'fnet.yml': `name: bf-app-noext\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    extend: false\n    format: esm\n  cli:\n    enabled: true\n    fargs:\n      enabled: true\n      default: dev\n`,
+    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.html', 'src/app/index.js'] });
+
+  addSynth('bf-steps-kitchen-sink', 'fnet', {
+    'fnet.yml': `name: bf-sink\nsecrets:\n  flow_tok:\n    description: Test flow secret\nfeatures:\n  runtime:\n    type: bun\n  print_runners: true\n  print_module_final_next: true\n  print_form_mounts: true\n  back: true\n  app: false\n  cli: true\n`,
+    'fnet/flows.yaml': `main:
+  params:
+    - name: world
+  steps:
+    - s_dbg:
+        debugger: true
+        sleep: 1
+        print: v::name
+        assert: e::true
+        assign:
+          - x: 1
+    - s_pipe:
+        pipeline: echo
+        args: ["hi"]
+        format: text
+        isolate: true
+        env:
+          K: v
+        cwd: /tmp
+        error: e::"dyn err"
+        result: p_res
+    - s_call_bin:
+        call: bin:echo
+        args:
+          msg: ok
+        maxBytes: 1024
+        env:
+          K: v
+        cwd: /tmp
+        result: b_res
+    - s_http:
+        http:
+          url: https://example.invalid/ping
+          method: POST
+          body:
+            a: 1
+        result: h_res
+    - s_retry:
+        retry:
+          max: 2
+          delay: 10
+        assign:
+          - r: true
+    - s_for:
+        for:
+          in: e::[1, 2]
+          as: item
+          steps:
+            - fi:
+                assign:
+                  - last: e::c.for.item
+    - s_par_race:
+        strategy: race
         parallel:
           - a:
               assign:
@@ -176,562 +638,721 @@ const FULL_FLOW_YAML = `main:
           - b:
               assign:
                 - pb: 2
-    - step_retry:
+    - s_par_any:
+        strategy: any
+        parallel:
+          - a:
+              assign:
+                - pa: 1
+    - s_par_settled:
+        strategy: allsettled
+        parallel:
+          - a:
+              assign:
+                - pa: 1
+    - s_par_empty:
+        parallel:
+          - disabled_branch:
+              enabled: false
+              assign:
+                - pd: 1
+    - s_try:
+        try:
+          switch:
+            - condition: e::v.x === 1
+              return: ok
+            - default:
+                assign:
+                  - k: other
+        except:
+          assign:
+            - em: e::error.message
+    - s_nested:
+        steps:
+          - inner:
+              assign:
+                - n: 1
+    - s_sched:
+        schedule: "* * * * * *"
+        assign:
+          - tick: 1
+    - s_recv:
+        receive:
+          message: enter_name
+          as: ans
+          ask:
+            of: person
+            say: Name?
+    - s_form:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Test Form
+        page:
+          title: My Page
+        result: form_res
+    - s_done:
+        return:
+          ok: true
+sub:
+  steps:
+    - ok:
+        return: 1
+`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/default/index.js'] });
+
+  addSynth('bf-mcp-v1-stdio', 'fnet', {
+    'fnet.yml': `name: bf-mcp1\nsecrets:\n  ftok:\n    description: token\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: false\n    mcp:\n      enabled: true\n      sdk: 1\n      http: false\n      ws: false\n      tool:\n        name: bf_root\n        title: BF Root\n        description: Root tool\n        annotations:\n          readOnlyHint: true\n`,
+    'fnet/flows.yaml': `main:\n  output:\n    type: object\n    properties:\n      ok:\n        type: boolean\n  steps:\n    - r:\n        receive:\n          message: hi\n          as: ans\n    - done:\n        return:\n          ok: true\ntool_a:\n  tool:\n    name: tool_a\n    title: Tool A\n    description: Sub tool\n    annotations:\n      readOnlyHint: true\n  output:\n    type: object\n  steps:\n    - d:\n        return:\n          ok: true\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-mcp-v1-http-ws-ext', 'fnet', {
+    'fnet.yml': `name: bf-mcp1-hw\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    mcp:\n      enabled: true\n      sdk: 1\n      http: true\n      ws: true\n      resources: true\n      tool:\n        name: bf_root\n        description: Root\n`,
+    'cli/index.js': `export default async function run(args, { Engine }) { return new Engine().run(args); }\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - r:\n        receive:\n          message: hi\n          as: ans\n    - done:\n        return: ok\ntool_b:\n  tool:\n    name: tool_b\n    description: Sub tool B\n  steps:\n    - d:\n        return: ok\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-mcp-v2-ext', 'fnet', {
+    'fnet.yml': `name: bf-mcp2-ext\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    mcp:\n      enabled: true\n      sdk: 2\n      http: true\n      ws: true\n      resources: true\n`,
+    'cli/index.js': `export default async function run(args, { Engine }) { return new Engine().run(args); }\n`,
+    'fnet/flows.yaml': `main:\n  tool:\n    name: bf_m2\n    title: BF M2\n    description: Flow MCP v2\n    annotations:\n      readOnlyHint: true\n  output:\n    type: object\n  steps:\n    - d:\n        return:\n          ok: true\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  // Rust Node profiles
+  addSynth('rn-meta-license', 'fnode', {
+    'fnode.yml': `name: rn-lic\nlicense: MIT\ndescription: Rust node with license\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    host: 127.0.0.1\n    port: 8787\n    http:\n      enabled: true\n`,
+    'src/index.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rn-mcp-ws-output', 'fnode', {
+    'fnode.yml': `name: rn-mcp-ws\ninput:\n  type: object\n  properties:\n    tags:\n      type: array\n      items:\n        type: string\noutput:\n  type: object\n  properties:\n    ok:\n      type: boolean\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      ws: true\n      resources: true\n      tool:\n        name: rn_mcp_ws\n        description: Rust node MCP ws\n`,
+    'src/index.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  // Rust Flow profiles (MCP resources/prompts/completions/subscriptions/updates + blocks)
+  addSynth('rf-blocks-full', 'fnet', {
+    'fnet.yml': `name: rf-blocks\nsecrets:\n  rf_sec:\n    description: Test secret\nfeatures:\n  s::runtime.type: rust\n  print_steps_timestamp: true\n  app: false\n  cli:\n    http:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:
+  steps:
+    - s_for:
+        for:
+          in: e::[1, 2]
+          as: x
+          steps:
+            - fi:
+                assign:
+                  - last: e::c.for.x
+    - s_par_empty:
+        parallel:
+          - disabled_branch:
+              enabled: false
+              assign:
+                - pd: 1
+    - s_par_race:
+        strategy: race
+        parallel:
+          - a:
+              assign:
+                - pa: 1
+          - b:
+              assign:
+                - pb: 2
+    - s_par_any:
+        strategy: any
+        parallel:
+          - a:
+              assign:
+                - pa: 1
+    - s_par_settled:
+        strategy: allsettled
+        parallel:
+          - a:
+              assign:
+                - pa: 1
+    - s_retry:
         retry:
           max: 2
           delay: 10
+          maxDelay: 50
+          onRetry: e::"retrying"
         assign:
-          - retried: true
-    - step_http:
+          - r: true
+    - s_try:
+        try:
+          switch:
+            - condition: e::v.r === true
+              assign:
+                - k: yes
+            - default:
+                return: no
+        except:
+          assign:
+            - em: e::error.message
+    - s_nested:
+        steps:
+          - inner:
+              assign:
+                - n: 1
+    - s_pipe:
+        pipeline: echo
+        args: ["hi"]
+        error: e::"pipe failed"
+        result: pres
+    - s_http:
         http:
           url: https://example.invalid/ping
           method: GET
-        result: http_res
-    - step_pipe:
-        pipeline: echo
-        args: ["hi"]
-        format: text
-        result: pipe_res
-    - step_shell:
-        shell:
-          commands:
-            - echo ok
-        result: sh_res
+        result: hres
+    - s_call_bin:
+        call: bin:echo
+        args:
+          msg: hi
+        result: bres
     - done:
         return:
-          kind: v::kind
-          last: v::last
-          retried: v::retried
-`;
+          ok: true
+`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
-function collectGroupA(tmpRoot) {
-  const out = [];
-  const add = (id, kind, files, extraArgs = []) => {
-    const dir = path.join(tmpRoot, 'A', id);
-    writeFiles(dir, files);
-    const cli = kind === 'fnet' ? FNET_CLI : FNODE_CLI;
-    out.push(runCliFixture(`A:${id}`, cli, ['build', '--mode', 'file', ...extraArgs], dir, tmpRoot));
-  };
+  addSynth('rf-mcp-full', 'fnet', {
+    'fnet.yml': `name: rf-mcp-full\nsecrets:\n  rf_sec:\n    description: Test secret\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      ws: true\n      resources: true\n`,
+    'fnet/flows.yaml': `main:
+  tool:
+    name: rf_main
+    description: Main tool
+  changes:
+    - "item://{id}"
+    - "memo://status"
+  params:
+    - id: "1"
+  output:
+    type: object
+    properties:
+      ok:
+        type: boolean
+  steps:
+    - b:
+        call: bin:echo
+        args:
+          msg: hi
+        result: bres
+    - done:
+        return:
+          ok: true
+res_static:
+  resource:
+    uri: "memo://status"
+    title: Status Memo
+    description: Current status
+    mimeType: text/plain
+    annotations:
+      audience: ["assistant"]
+    updates:
+      every: 5000
+      watch:
+        - "items/"
+  steps:
+    - done:
+        return:
+          text: ok
+res_tmpl:
+  resource:
+    uri: "item://{id}"
+    title: Item Resource
+    description: Item by id
+    mimeType: application/json
+    list: list_items
+    updates:
+      every: 5000
+    complete:
+      id: complete_id
+  params:
+    - id: ""
+  steps:
+    - done:
+        return:
+          text: "{}"
+list_items:
+  steps:
+    - done:
+        return:
+          - id: "1"
+            title: one
+complete_id:
+  params:
+    - value: ""
+    - arguments: {}
+  steps:
+    - done:
+        return:
+          values: ["1", "2"]
+          total: 2
+          hasMore: false
+prompt_a:
+  prompt-template:
+    name: prompt_a
+    title: Prompt A
+    description: Test prompt
+    arguments:
+      topic:
+        description: Topic name
+        complete:
+          - rust
+          - bun
+      plain_arg: Plain argument
+      flow_arg:
+        description: Flow completed
+        complete: complete_id
+  params:
+    - topic: rust
+    - plain_arg: x
+    - flow_arg: "1"
+  steps:
+    - done:
+        return:
+          - role: user
+            text: hello
+prompt_b:
+  prompt-template: Minimal prompt
+  steps:
+    - done:
+        return:
+          - role: user
+            text: hi
+`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
-  // Bun Node (8 profiles)
-  add('bun-node-min', 'fnode', {
-    'fnode.yml': `name: bn-min\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n`,
+  // Scaffolds
+  for (const kind of ['fnode', 'fnet']) {
+    for (const rt of ['bun', 'rust']) {
+      addSynth(`scaffold-${kind}-${rt}`, kind, {}, {
+        command: 'create',
+        args: ['--name', `proj-${kind}-${rt}`, '--runtime', rt, '--git', 'false', '--build', 'false'],
+        outSubdir: `proj-${kind}-${rt}`,
+        expectedRuntime: null,
+        mustExist: [kind === 'fnode' ? 'fnode.yml' : 'fnet.yml'],
+      });
+    }
+  }
+
+  // Deploy (front-door `fnode deploy` with dryRun: true)
+  for (const variant of ['aws', 'docker', 'gcloud', 'podman']) {
+    for (const withCfg of [false, true]) {
+      const cfgFiles = withCfg
+        ? {
+            '.fnet/dk-cfg.fnet': buildDockerConfigYaml({ gcloud: variant === 'gcloud' }),
+          }
+        : {};
+      const params = {
+        name: `dk-${variant}-${withCfg ? 'cfg' : 'min'}`,
+        template: variant,
+        ...(withCfg
+          ? {
+              dev: true,
+              push: true,
+              ...(variant === 'aws'
+                ? {
+                    aws: {
+                      access_key: 'AKIAEXAMPLE',
+                      secret_access_key: 'SECRETEXAMPLE',
+                      session_token: 'TOKENEXAMPLE',
+                      profile: 'default',
+                    },
+                    env: { P_ENV: '1' },
+                    args: { P_ARG: '2' },
+                    files: [
+                      { path: '/app/p1.txt', content: 'phello' },
+                      { path: '/app/p2.txt', base64: 'aGVsbG8=' },
+                      { path: '/app/p3.txt', srcfile: 'package.json' },
+                    ],
+                    scripts: { start: ['echo pstart'], end: ['echo pend'] },
+                  }
+                : {}),
+            }
+          : {}),
+      };
+      const yamlLines = [
+        `name: dk-${variant}`,
+        `features:`,
+        `  runtime:`,
+        `    type: bun`,
+        `  app: false`,
+        withCfg
+          ? `  cli:\n    enabled: true\n    host: 0.0.0.0\n    serves:\n      host_env: DK_HOST\n      port_env: DK_PORT`
+          : `  cli: false`,
+        `targets:`,
+        `  dk:`,
+        `    enabled: true`,
+        `    type: docker`,
+        `    dryRun: true`,
+        ...(withCfg ? [`    config: dk-cfg`] : []),
+        `    params: ${JSON.stringify(params)}`,
+        '',
+      ];
+      addSynth(`deploy-docker-${variant}-${withCfg ? 'cfg' : 'min'}`, 'fnode', {
+        'fnode.yml': yamlLines.join('\n'),
+        'src/index.js': NODE_INDEX_JS,
+        ...cfgFiles,
+      }, {
+        command: 'deploy',
+        args: [],
+        outSubdir: '.workspace/.out',
+        includeOut: true,
+        normalizeUuid: true,
+        expectedRuntime: null,
+        mustExist: [`${params.name}/Dockerfile`, `${params.name}/build.sh`],
+      });
+    }
+  }
+
+  // Rust Flow single-tool MCP with subscriptions + process + secrets (hits server.rs.njk)
+  addSynth('rf-single-mcp-sub-proc-sec', 'fnet', {
+    'fnet.yml': `name: rf-single-mcp\nsecrets:\n  rs_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      ws: false\n`,
+    'fnet/flows.yaml': `main:
+  steps:
+    - b:
+        call: bin:echo
+        args:
+          msg: hi
+        result: bres
+    - d:
+        return: ok
+res_sub:
+  resource:
+    uri: "memo://live"
+    updates:
+      every: 5000
+  steps:
+    - d:
+        return: "ok"
+`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  // Rust Flow minimal MCP + print_steps_timestamp + disableJsonFlag + minimal resource/prompt
+  addSynth('rf-min-mcp-ts-nojson', 'fnet', {
+    'fnet.yml': `name: rf-min-mcp\nfeatures:\n  s::runtime.type: rust\n  print_steps:\n    enabled: true\n    timestamp: true\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      ws: false\n`,
+    'fnet/flows.yaml': `main:
+  params:
+    - json: ""
+  tool: Main tool
+  steps:
+    - done:
+        return: ok
+res_plain:
+  resource:
+    uri: "plain://one"
+    complete:
+      x: [a, b]
+  params:
+    - x: a
+  steps:
+    - done:
+        return: "ok"
+prompt_plain:
+  prompt-template: Plain prompt
+  steps:
+    - done:
+        return: "hi"
+`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  // Rust Node README with description + howto + input + output
+  addSynth('rn-readme-full', 'fnode', {
+    'fnode.yml': `name: rn-readme\ndescription: Rust readme full\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'src/index.rs': NODE_INDEX_RS,
+    'readme.md': `# Custom Readme\n`,
+    'fnet/how-to.md': `Run it.\n`,
+    'fnet/input.yaml': `type: object\nproperties:\n  a:\n    type: string\n`,
+    'fnet/output.yaml': `type: object\nproperties:\n  b:\n    type: string\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  // Rust Node README minimal (no description)
+  addSynth('rn-readme-min', 'fnode', {
+    'fnode.yml': `name: rn-readme-min\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'src/index.rs': NODE_INDEX_RS,
+    'readme.md': `# Min\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  // aws profile-only variant (no access_key/secret_access_key)
+  addSynth('deploy-docker-aws-profile', 'fnode', {
+    'fnode.yml': [
+      `name: dk-aws-prof`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  app: false`,
+      `  cli: false`,
+      `targets:`,
+      `  dk:`,
+      `    enabled: true`,
+      `    type: docker`,
+      `    dryRun: true`,
+      `    params: ${JSON.stringify({ name: 'dk-aws-prof', template: 'aws', aws: { profile: 'default' } })}`,
+      '',
+    ].join('\n'),
     'src/index.js': NODE_INDEX_JS,
+  }, {
+    command: 'deploy',
+    args: [],
+    outSubdir: '.workspace/.out',
+    includeOut: true,
+    normalizeUuid: true,
+    expectedRuntime: null,
+    mustExist: ['dk-aws-prof/Dockerfile', 'dk-aws-prof/build.sh'],
   });
-  add('bun-node-lib-all', 'fnode', {
-    'fnode.yml': `name: bn-lib\nfeatures:\n  runtime:\n    type: bun\n  cjs: true\n  dts: true\n  css: true\n  sourcemap: true\n  copy:\n    - from: assets/a.txt\n      to: dist/a.txt\n  app: false\n  cli: false\n`,
+
+  // aws creds without session_token
+  addSynth('deploy-docker-aws-nosess', 'fnode', {
+    'fnode.yml': [
+      `name: dk-aws-nosess`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  app: false`,
+      `  cli: false`,
+      `targets:`,
+      `  dk:`,
+      `    enabled: true`,
+      `    type: docker`,
+      `    dryRun: true`,
+      `    params: ${JSON.stringify({ name: 'dk-aws-nosess', template: 'aws', aws: { access_key: 'AKIAEXAMPLE', secret_access_key: 'SECRETEXAMPLE' } })}`,
+      '',
+    ].join('\n'),
     'src/index.js': NODE_INDEX_JS,
-    'assets/a.txt': 'hello\n',
+  }, {
+    command: 'deploy',
+    args: [],
+    outSubdir: '.workspace/.out',
+    includeOut: true,
+    normalizeUuid: true,
+    expectedRuntime: null,
+    mustExist: ['dk-aws-nosess/Dockerfile', 'dk-aws-nosess/build.sh'],
   });
-  add('bun-node-host', 'fnode', {
-    'fnode.yml': `name: bn-host\nfeatures:\n  runtime:\n    type: bun\n  host: true\n  app: false\n  cli: false\n`,
-    'src/index.js': NODE_INDEX_JS,
-  });
-  add('bun-node-app', 'fnode', {
-    'fnode.yml': `name: bn-app\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    export: true\n    extend: true\n  cli: false\n`,
+
+  // rust-warp deploy (front-door `fnode deploy` with dryRun: true)
+  addSynth('deploy-rust-warp', 'fnode', {
+    'fnode.yml': [
+      `name: rw-test`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  css:`,
+      `    enabled: true`,
+      `    options:`,
+      `      extract: true`,
+      `  app: true`,
+      `  cli: false`,
+      `targets:`,
+      `  rw:`,
+      `    enabled: true`,
+      `    type: rust-warp`,
+      `    dryRun: true`,
+      `    params:`,
+      `      name: rw-test`,
+      '',
+    ].join('\n'),
     'src/index.js': NODE_INDEX_JS,
     'app/index.js': `export default function App() { return null; }\n`,
-  });
-  add('bun-node-secrets', 'fnode', {
-    'fnode.yml': `name: bn-secrets\nsecrets:\n  api_key:\n    description: Test secret\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n`,
-    'src/index.js': `export default function main(_i, { secret }) { return secret('api_key'); }\n`,
-  });
-  add('bun-node-cli-modes', 'fnode', {
-    'fnode.yml': `name: bn-cli\ninput:\n  type: object\n  properties:\n    name:\n      type: string\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
-    'src/index.js': NODE_INDEX_JS,
-  });
-  add('bun-node-cli-extend-serves-fargs', 'fnode', {
-    'fnode.yml': `name: bn-ext\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    port: 4123\n    host: 127.0.0.1\n    serves:\n      port_env: BN_EXT_PORT\n      host_env: BN_EXT_HOST\n    fargs:\n      enabled: true\n      default: dev\n    http:\n      enabled: true\n`,
-    'src/index.js': NODE_INDEX_JS,
-    'cli/index.js': `export default async function run(args, { Node }) { return Node(args); }\n`,
-  });
-  add('bun-node-cli-mcp-v2', 'fnode', {
-    'fnode.yml': `name: bn-mcp\ninput:\n  type: object\n  properties:\n    q:\n      type: string\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 2\n      http: true\n      ws: true\n      resources: true\n      tool:\n        name: bn_mcp\n        description: Node MCP tool\n`,
-    'src/index.js': NODE_INDEX_JS,
+  }, {
+    command: 'deploy',
+    args: [],
+    outSubdir: '.workspace/.out',
+    includeOut: true,
+    expectedRuntime: null,
+    mustExist: ['rw-test/Cargo.toml'],
   });
 
-  // Bun Flow (8 profiles)
-  add('bun-flow-min', 'fnet', {
-    'fnet.yml': `name: bf-min\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n`,
-    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
-  });
-  add('bun-flow-full-steps', 'fnet', {
-    'fnet.yml': `name: bf-full\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n  back: true\n`,
-    'fnet/flows.yaml': FULL_FLOW_YAML,
-  });
-  add('bun-flow-cli-modes', 'fnet', {
-    'fnet.yml': `name: bf-cli\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n    a2a:\n      enabled: true\n`,
-    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
-    'cli/index.js': `export default async function run(args, { Engine }) { return new Engine().run(args); }\n`,
-  });
-  add('bun-flow-mcp-v2', 'fnet', {
-    'fnet.yml': `name: bf-mcp\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 2\n      http: true\n      ws: true\n      resources: true\n`,
-    'fnet/flows.yaml': `main:\n  tool:\n    name: say_hi\n    description: Say hi\n  steps:\n    - out:\n        return: ok\n`,
-  });
-  add('bun-flow-app', 'fnet', {
-    'fnet.yml': `name: bf-app\nfeatures:\n  runtime:\n    type: bun\n  app:\n    enabled: true\n    export: true\n  cli: false\n`,
-    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
-  });
-  add('bun-flow-host', 'fnet', {
-    'fnet.yml': `name: bf-host\nfeatures:\n  runtime:\n    type: bun\n  host: true\n  app: false\n  cli: false\n`,
-    'fnet/flows.yaml': SIMPLE_FLOW_YAML,
-  });
-  add('bun-flow-play', 'fnet', {
-    'fnet.yml': `name: bf-play\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n  play:\n    enabled: true\n`,
-    'fnet/flows.yaml': `${SIMPLE_FLOW_YAML}\n$play:\n  steps:\n    - expect: ok\n`,
-  });
-  add('bun-flow-secrets', 'fnet', {
-    'fnet.yml': `name: bf-secrets\nsecrets:\n  flow_token:\n    description: Test flow secret\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n`,
-    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        assign:\n          - tok: s::flow_token\n        return:\n          ok: true\n`,
-  });
-
-  // Rust Node & Rust Flow (6 profiles)
-  add('rust-node-min', 'fnode', {
-    'fnode.yml': `name: rn-min\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
-    'src/index.rs': NODE_INDEX_RS,
-  });
-  add('rust-node-cli-secrets', 'fnode', {
-    'fnode.yml': `name: rn-cli\nsecrets:\n  rs_key:\n    description: Test Rust node secret\ninput:\n  type: object\n  properties:\n    name:\n      type: string\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
-    'src/index.rs': NODE_INDEX_RS,
-  });
-  add('rust-node-mcp', 'fnode', {
-    'fnode.yml': `name: rn-mcp\ninput:\n  type: object\n  properties:\n    x:\n      type: string\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      resources: true\n      tool:\n        name: rn_mcp\n        description: Rust node MCP\n`,
-    'src/index.rs': NODE_INDEX_RS,
-  });
-  add('rust-flow-min', 'fnet', {
-    'fnet.yml': `name: rf-min\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
-    'fnet/flows.yaml': `main:\n  steps:\n    - done:\n        return:\n          ok: true\n`,
-  });
-  add('rust-flow-cli-shell-http', 'fnet', {
-    'fnet.yml': `name: rf-cli\nsecrets:\n  rf_secret:\n    description: Test Rust flow secret\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    http:\n      enabled: true\n    pipeline:\n      enabled: true\n`,
-    'fnet/flows.yaml': `main:\n  steps:\n    - h:\n        http:\n          url: https://example.invalid/ping\n          method: GET\n        result: hres\n    - sh:\n        shell:\n          commands:\n            - echo ok\n        result: sres\n    - done:\n        return:\n          ok: true\n`,
-  });
-  add('rust-flow-mcp', 'fnet', {
-    'fnet.yml': `name: rf-mcp\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      resources: true\n`,
-    'fnet/flows.yaml': `main:\n  tool:\n    name: rf_hi\n    description: Rust flow MCP\n  steps:\n    - done:\n        return:\n          ok: true\n`,
-  });
-
-  return out;
-}
-
-function collectGroupB(tmpRoot) {
-  const out = [];
-  const add = (id, kind, files) => {
-    const dir = path.join(tmpRoot, 'B', id);
-    writeFiles(dir, files);
-    const cli = kind === 'fnet' ? FNET_CLI : FNODE_CLI;
-    out.push(runCliFixture(`B:${id}`, cli, ['build', '--mode', 'file'], dir, tmpRoot));
-  };
-
-  add('refused-python-flow', 'fnet', {
+  // Refused / warning builds
+  addSynth('refused-python-flow', 'fnet', {
     'fnet.yml': `name: b-py\nfeatures:\n  s::runtime.type: python\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        return: ok\n`,
-  });
-  add('warn-removed-rollup-feature', 'fnode', {
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('warn-removed-rollup', 'fnode', {
     'fnode.yml': `name: b-rollup\nfeatures:\n  runtime:\n    type: bun\n  rollup: true\n  app: false\n  cli: false\n`,
     'src/index.js': NODE_INDEX_JS,
-  });
-  add('refused-invalid-cli-serves', 'fnode', {
+  }, { expectedExit: 0, expectedRuntime: 'bun', mustExist: ['package.json'] });
+
+  addSynth('refused-invalid-cli-serves', 'fnode', {
     'fnode.yml': `name: b-serves\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    serves:\n      port_env: 123-BAD\n`,
     'src/index.js': NODE_INDEX_JS,
-  });
-  add('current-rust-host-and-app', 'fnode', {
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('current-rust-host-app', 'fnode', {
     'fnode.yml': `name: b-rs-host\nfeatures:\n  s::runtime.type: rust\n  host: true\n  app: true\n`,
     'src/index.rs': NODE_INDEX_RS,
-  });
-  return out;
-}
+  }, { expectedExit: 0, expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
-async function collectGroupC(tmpRoot) {
-  const out = [];
-  for (const [kind, cli] of [['fnode', FNODE_CLI], ['fnet', FNET_CLI]]) {
-    for (const rt of ['bun', 'rust']) {
-      const id = `scaffold-${kind}-${rt}`;
-      const dir = path.join(tmpRoot, 'C', id);
-      fs.mkdirSync(dir, { recursive: true });
-      const res = spawnSync(
-        process.execPath,
-        [cli, 'create', '--name', `proj-${kind}-${rt}`, '--runtime', rt, '--git', 'false', '--build', 'false'],
-        {
-          cwd: dir,
-          encoding: 'utf8',
-          timeout: 60_000,
-          env: { ...process.env, NO_COLOR: '1' },
-        }
-      );
-      const replacers = [[dir, '<PROJ>'], [tmpRoot, '<TMP>'], [ROOT, '<CLI_ROOT>']];
-      out.push({
-        id: `C:${id}`,
-        exitCode: res.status ?? 1,
-        stdout: normalizeText(res.stdout, replacers),
-        stderr: normalizeText(res.stderr, replacers),
-        files: snapshotDir(path.join(dir, `proj-${kind}-${rt}`)),
-      });
-    }
-  }
-
-  // Docker deploy (4 variants x 2 host configs)
-  for (const variant of ['aws', 'docker', 'gcloud', 'podman']) {
-    for (const withHost of [false, true]) {
-      const id = `deploy-docker-${variant}-${withHost ? 'host' : 'nohost'}`;
-      const base = path.join(tmpRoot, 'C', id);
-      const src = path.join(base, 'src');
-      const dest = path.join(base, 'dest');
-      writeFiles(src, {
-        'package.json': JSON.stringify({ name: 'dk-test', version: '0.1.0' }),
-        'dist/index.js': 'export default 1;\n',
-      });
-      fs.mkdirSync(dest, { recursive: true });
-      const atom = {
-        doc: {
-          name: 'dk-test',
-          title: 'DK Test',
-          features: {
-            cli: withHost
-              ? { host: '0.0.0.0', serves: { host_env: 'DK_HOST', port_env: 'DK_PORT' } }
-              : {},
-          },
-        },
-      };
-      const dep = await dockerDeploy({
-        atom,
-        params: { name: 'dk-test', template: variant, version: '0.1.0' },
-        config: {},
-        src,
-        dest,
-        dryRun: true,
-      });
-      out.push({
-        id: `C:${id}`,
-        exitCode: 0,
-        stdout: '',
-        stderr: '',
-        files: snapshotDir(dep.outDir),
-      });
-    }
-  }
-
-  // rust-warp deploy
-  {
-    const id = 'deploy-rust-warp';
-    const base = path.join(tmpRoot, 'C', id);
-    const src = path.join(base, 'src');
-    const dest = path.join(base, 'dest');
-    writeFiles(src, {
-      'dist/app/esm/index.html': '<html></html>\n',
-      'dist/app/esm/index.js': 'console.log(1);\n',
-    });
-    fs.mkdirSync(dest, { recursive: true });
-    const dep = await rustWarpDeploy({
-      atom: { doc: { name: 'rw-test', title: 'RW Test', features: { css_options: { extract: true } } } },
-      params: { name: 'rw-test', version: '0.1.0' },
-      config: {},
-      src,
-      dest,
-      dryRun: true,
-    });
-    out.push({
-      id: `C:${id}`,
-      exitCode: 0,
-      stdout: '',
-      stderr: '',
-      files: snapshotDir(dep.outDir),
-    });
-  }
-
-  return out;
-}
-
-function collectGroupD(tmpRoot) {
-  const out = [];
-  const projects = [
-    { id: 'fnet-reference-default', src: path.join(ROOT, 'fnet-reference'), cli: FNET_CLI, tags: [] },
-    { id: 'fnet-reference-mcp01', src: path.join(ROOT, 'fnet-reference'), cli: FNET_CLI, tags: ['mcp-01'] },
-    { id: 'fnet-reference-rust01', src: path.join(ROOT, 'fnet-reference'), cli: FNET_CLI, tags: ['rust-01'] },
-    { id: 'fnet-reference-rust05', src: path.join(ROOT, 'fnet-reference'), cli: FNET_CLI, tags: ['rust-05'] },
-    { id: 'fnode-reference-bun01', src: path.join(ROOT, 'fnode-reference'), cli: FNODE_CLI, tags: ['bun-01'] },
-    { id: 'fnode-reference-mx-bun-mcp', src: path.join(ROOT, 'fnode-reference'), cli: FNODE_CLI, tags: ['mx-bun-mcp'] },
-    { id: 'fnode-reference-rust01', src: path.join(ROOT, 'fnode-reference'), cli: FNODE_CLI, tags: ['rust-01'] },
-    { id: 'fnode-reference-mx-rust-core', src: path.join(ROOT, 'fnode-reference'), cli: FNODE_CLI, tags: ['mx-rust-core'] },
-    { id: 'real-end-tree', src: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), cli: FNODE_CLI, tags: [] },
-    { id: 'real-shell-flow', src: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'shell-flow'), cli: FNODE_CLI, tags: ['dev'] },
-    { id: 'real-agent-board', src: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'agent-board'), cli: FNET_CLI, tags: [] },
-    { id: 'real-lib-parse-imports-js', src: path.join(HOME, 'Desktop', 'flownet', 'node', 'lib-parse-imports-js'), cli: FNODE_CLI, tags: [] },
-    { id: 'real-form-text', src: path.join(HOME, 'Desktop', 'flownet', 'form', 'form-text'), cli: FNODE_CLI, tags: ['dev'] },
-    { id: 'real-form-choice', src: path.join(HOME, 'Desktop', 'flownet', 'form', 'form-choice'), cli: FNODE_CLI, tags: ['dev'] },
-    { id: 'real-react-app', src: path.join(HOME, 'Desktop', 'flownet', 'form', 'react-app'), cli: FNODE_CLI, tags: ['dev'] },
+  // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
+  const realProjects = [
+    { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },
+    { id: 'REAL:shell-flow', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'shell-flow'), kind: 'fnode', tags: ['dev'] },
+    { id: 'REAL:agent-board', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'agent-board'), kind: 'fnet', tags: [] },
+    { id: 'REAL:lib-parse-imports-js', abs: path.join(HOME, 'Desktop', 'flownet', 'node', 'lib-parse-imports-js'), kind: 'fnode', tags: [] },
+    { id: 'REAL:form-text', abs: path.join(HOME, 'Desktop', 'flownet', 'form', 'form-text'), kind: 'fnode', tags: ['dev'] },
+    { id: 'REAL:form-choice', abs: path.join(HOME, 'Desktop', 'flownet', 'form', 'form-choice'), kind: 'fnode', tags: ['dev'] },
+    { id: 'REAL:react-app', abs: path.join(HOME, 'Desktop', 'flownet', 'form', 'react-app'), kind: 'fnode', tags: ['dev'] },
   ];
 
-  for (const proj of projects) {
-    if (!fs.existsSync(proj.src)) {
-      console.warn(`[Group D] skipping absent project: ${proj.src}`);
+  for (const p of realProjects) {
+    if (skipReal || !fs.existsSync(p.abs)) {
+      realStatus.push({ id: p.id, status: 'NOT RUN', path: p.abs });
       continue;
     }
-    const dir = path.join(tmpRoot, 'D', proj.id);
-    copyProjectClean(proj.src, dir);
-    const args = ['build', '--mode', 'file'];
-    for (const tag of proj.tags) args.push('-ftag', tag);
-    out.push(runCliFixture(`D:${proj.id}`, proj.cli, args, dir, tmpRoot));
+    const args = ['--mode', 'file'];
+    for (const tag of p.tags) args.push('--ftag', tag);
+    fixtures.push({
+      id: p.id,
+      source: 'real',
+      kind: p.kind,
+      srcDirAbs: p.abs,
+      command: 'build',
+      args,
+      outSubdir: '.workspace',
+      expectedExit: 0,
+      expectedRuntime: 'bun',
+      mustExist: ['package.json'],
+    });
+    realStatus.push({ id: p.id, status: 'RUN', path: p.abs });
   }
-  return out;
+
+  return { fixtures, realStatus };
 }
 
-async function collectGroupE(tmpRoot) {
-  const out = [];
-  const noop = async () => {};
-  const bunNodeDir = path.join(ROOT, 'template', 'fnode', 'bun');
-  const bunFlowDir = path.join(ROOT, 'template', 'fnet', 'bun');
-  const rustNodeDir = path.join(ROOT, 'template', 'fnode', 'rust');
-
-  // Sweep package.json.njk + build.js.njk across format x esm x cjs x dts x cli x app x kind
-  let idx = 0;
-  for (const [kind, tplDir] of [['node', bunNodeDir], ['flow', bunFlowDir]]) {
-    for (const format of ['esm', 'cjs']) {
-      for (const cjs of [false, true]) {
-        for (const dts of [false, true]) {
-          for (const cliEnabled of [false, true]) {
-            const id = `sweep-pkg-build-${kind}-${format}-${+cjs}-${+dts}-${+cliEnabled}`;
-            const projDir = path.join(tmpRoot, 'E', `${++idx}-${id}`);
-            fs.mkdirSync(projDir, { recursive: true });
-            if (cliEnabled) {
-              writeFiles(projDir, { 'src/cli/index.js': 'export default 0;\n' });
-            }
-            const atom = {
-              type: kind === 'flow' ? 'workflow' : 'node',
-              doc: {
-                name: 'sw-proj',
-                version: '0.1.0',
-                repo: { url: 'https://example.invalid/repo.git' },
-                features: {
-                  project: { format },
-                  project_format: format,
-                  esm_enabled: true,
-                  library_cjs: format === 'esm' && cjs,
-                  dts_enabled: dts,
-                  css_enabled: false,
-                  copy_enabled: false,
-                  host_enabled: false,
-                  sourcemap_bun: 'none',
-                  runtime: { type: 'bun', target: 'bun' },
-                  app: { enabled: false, format: 'esm', output: { file: 'dist/app/esm/index.js' } },
-                  cli: { enabled: cliEnabled, bin: 'sw-proj', output: { file: 'dist/cli/esm/index.js' } },
-                  secrets_enabled: false,
-                },
-              },
-            };
-            const ctx = {
-              projectDir: projDir,
-              templateDir: tplDir,
-              project: { projectDir: projDir },
-            };
-            await createPackageJson({ atom, context: ctx, packageDependencies: [], packageDevDependencies: [], setProgress: noop });
-            await createBuildJs({ atom, context: ctx, packageDependencies: [], setProgress: noop });
-            out.push({ id: `E:${id}`, exitCode: 0, stdout: '', stderr: '', files: snapshotDir(projDir) });
-          }
-        }
-      }
+function assertExpectations(fixture, result, files) {
+  const errs = [];
+  if (result.timedOut) {
+    errs.push(`TIMEOUT after ${DEFAULT_TIMEOUT_MS}ms`);
+  }
+  if (result.signal) {
+    errs.push(`SIGNAL ${result.signal}`);
+  }
+  if (result.spawnError) {
+    errs.push(`SPAWN_ERROR ${result.spawnError}`);
+  }
+  if (fixture.expectedExit === 'nonzero') {
+    if (result.exitCode === 0) errs.push(`expected non-zero exit, got 0`);
+  } else if (result.exitCode !== fixture.expectedExit) {
+    errs.push(`expected exit ${fixture.expectedExit}, got ${result.exitCode}`);
+  }
+  if (fixture.expectedRuntime === 'rust') {
+    if (!files['Cargo.toml']) errs.push(`expected rust runtime (Cargo.toml missing)`);
+    if (files['build.js']) errs.push(`expected rust runtime (unexpected build.js)`);
+  } else if (fixture.expectedRuntime === 'bun') {
+    if (files['Cargo.toml']) errs.push(`expected bun runtime (unexpected Cargo.toml)`);
+    if (!files['package.json'] && fixture.command !== 'create') {
+      errs.push(`expected bun runtime (package.json missing)`);
     }
   }
-
-  // Sweep createCli across mode flags on both node & flow
-  for (const [kind, tplDir] of [['node', bunNodeDir], ['flow', bunFlowDir]]) {
-    for (const cliExtend of [false, true]) {
-      for (const http of [false, true]) {
-        for (const mcpSdk of [0, 2]) {
-          for (const receiveAsk of [false, true]) {
-            const id = `sweep-cli-${kind}-${+cliExtend}-${+http}-mcp${mcpSdk}-ask${+receiveAsk}`;
-            const projDir = path.join(tmpRoot, 'E', `${++idx}-${id}`);
-            fs.mkdirSync(projDir, { recursive: true });
-            const atom = {
-              type: kind === 'flow' ? 'workflow' : 'node',
-              rootFromEntry: '../..',
-              doc: {
-                name: 'sw-cli',
-                version: '0.1.0',
-                features: {
-                  project: { format: 'esm' },
-                  secrets_enabled: false,
-                  parallel_enabled: kind === 'flow',
-                  receive_ask_enabled: receiveAsk,
-                  cli_default_entry_file: 'index.js',
-                  main_default_entry_file: 'index.js',
-                  cli: {
-                    enabled: true,
-                    extend: cliExtend,
-                    http: { enabled: http, path: '/run' },
-                    webhook: { enabled: false },
-                    websocket: { enabled: false },
-                    pipeline: { enabled: true },
-                    a2a: { enabled: false },
-                    mcp: { enabled: mcpSdk > 0, sdk: mcpSdk, http: mcpSdk > 0, ws: false, tool: { name: 'sw_cli' } },
-                    output: { file: 'dist/cli/esm/index.js' },
-                  },
-                },
-              },
-            };
-            await createCli({
-              atom,
-              setProgress: noop,
-              context: { projectDir: projDir, templateDir: tplDir },
-              packageDependencies: [],
-            });
-            out.push({ id: `E:${id}`, exitCode: 0, stdout: '', stderr: '', files: snapshotDir(projDir) });
-          }
-        }
-      }
-    }
+  for (const rel of fixture.mustExist || []) {
+    if (!files[rel]) errs.push(`required output missing: ${rel}`);
   }
-
-  // Sweep Rust Cargo.toml & package.json across cliEnabled x binName
-  const rustEnv = createPartialEnv(rustNodeDir);
-  for (const cliEnabled of [false, true]) {
-    const id = `sweep-rust-meta-cli${+cliEnabled}`;
-    const projDir = path.join(tmpRoot, 'E', `${++idx}-${id}`);
-    fs.mkdirSync(projDir, { recursive: true });
-    const atom = {
-      doc: {
-        name: 'sw-rs',
-        version: '0.1.0',
-        features: {
-          cli: { enabled: cliEnabled, bin: 'sw-rs' },
-          rust: {
-            crateName: 'sw-rs',
-            binName: 'sw-rs',
-            packageName: 'sw-rs',
-            cliEnabled,
-            edition: '2021',
-            asyncCore: false,
-            deps: [],
-            devDeps: [],
-            features: [],
-          },
-        },
-      },
-    };
-    const ctx = { projectDir: projDir, templateDir: rustNodeDir };
-    await createCargoToml({ atom, context: ctx, njEnv: rustEnv, setProgress: noop });
-    await createPackageJsonRust({ atom, context: ctx, njEnv: rustEnv, setProgress: noop });
-    out.push({ id: `E:${id}`, exitCode: 0, stdout: '', stderr: '', files: snapshotDir(projDir) });
-  }
-
-  // Sweep createInputArgs & createApp & createPlay
-  for (const [kind, tplDir] of [['node', bunNodeDir], ['flow', bunFlowDir]]) {
-    for (const hasInput of [false, true]) {
-      const id = `sweep-inputargs-${kind}-${+hasInput}`;
-      const projDir = path.join(tmpRoot, 'E', `${++idx}-${id}`);
-      fs.mkdirSync(path.join(projDir, 'src', 'default'), { recursive: true });
-      const njEnv = createPartialEnv(tplDir);
-      const atom = {
-        doc: {
-          name: 'sw-args',
-          input: hasInput ? { type: 'object', properties: { n: { type: 'integer' } } } : undefined,
-          features: { cli: { enabled: true, fargs: false } },
-        },
-      };
-      await createInputArgs({
-        atom,
-        setProgress: noop,
-        context: { projectDir: projDir, templateDir: tplDir },
-        njEnv,
-        cliEntryFlowParams: [],
-      });
-      out.push({ id: `E:${id}`, exitCode: 0, stdout: '', stderr: '', files: snapshotDir(projDir) });
-    }
-  }
-  {
-    const id = 'sweep-play';
-    const projDir = path.join(tmpRoot, 'E', `${++idx}-${id}`);
-    fs.mkdirSync(projDir, { recursive: true });
-    const atom = {
-      doc: {
-        name: 'sw-play',
-        features: {
-          play: { enabled: true },
-          app: { enabled: true, output: { file: 'dist/app/esm/index.js' } },
-          cli: { enabled: true, output: { file: 'dist/cli/esm/index.js' }, mcp: { enabled: false } },
-        },
-      },
-    };
-    await createPlay({
-      atom,
-      setProgress: noop,
-      context: { projectDir: projDir, templateDir: bunFlowDir },
-      playLists: { play: { steps: [{ expect: 'ok' }] } },
-    });
-    out.push({ id: `E:${id}`, exitCode: 0, stdout: '', stderr: '', files: snapshotDir(projDir) });
-  }
-  for (const [kind, tplDir] of [['node', bunNodeDir], ['flow', bunFlowDir]]) {
-    const id = `sweep-app-${kind}`;
-    const projDir = path.join(tmpRoot, 'E', `${++idx}-${id}`);
-    fs.mkdirSync(projDir, { recursive: true });
-    const atom = {
-      rootFromEntry: '../..',
-      doc: {
-        name: 'sw-app',
-        title: 'SW App',
-        features: {
-          app_default_entry_file: 'index.js',
-          main_default_entry_file: 'index.js',
-          app: { enabled: true, html: true, react: false, export: true, extend: false, format: 'esm', props: {} },
-        },
-      },
-    };
-    await createApp({
-      atom,
-      setProgress: noop,
-      context: { projectDir: projDir, templateDir: tplDir },
-      packageDependencies: [],
-    });
-    out.push({ id: `E:${id}`, exitCode: 0, stdout: '', stderr: '', files: snapshotDir(projDir) });
-  }
-
-  return out;
+  return errs;
 }
 
-function compareResults(baseline, current) {
-  const bMap = new Map(baseline.fixtures.map((f) => [f.id, f]));
-  const cMap = new Map(current.fixtures.map((f) => [f.id, f]));
+async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, covDir = '' }) {
+  const fnodeCli = path.join(cliRoot, 'src', 'fnode-cli', 'index.js');
+  const fnetCli = path.join(cliRoot, 'src', 'fnet-cli', 'index.js');
+  fs.mkdirSync(workDir, { recursive: true });
+  if (covDir) fs.mkdirSync(covDir, { recursive: true });
+
+  const t0 = Date.now();
+  const results = await runPool(fixtures, concurrency, async (fixture, idx) => {
+    const safeName = `${String(idx).padStart(3, '0')}-${fixture.id.replace(/[^\w@.-]/g, '_')}`;
+    const projDir = path.join(workDir, safeName);
+    if (fixture.source === 'synth') {
+      writeFiles(projDir, fixture.files);
+    } else if (fixture.source === 'repo') {
+      const srcAbs = path.join(cliRoot, fixture.srcDirRel);
+      if (!fs.existsSync(srcAbs)) {
+        throw new Error(`Missing required in-repo project in ${cliRoot}: ${fixture.srcDirRel}`);
+      }
+      copyProjectClean(srcAbs, projDir, { keepDotFnet: true });
+    } else if (fixture.source === 'real') {
+      copyProjectClean(fixture.srcDirAbs, projDir, { keepDotFnet: false });
+    }
+
+    const cliEntry = fixture.kind === 'fnet' ? fnetCli : fnodeCli;
+    const env = { ...process.env, NO_COLOR: '1' };
+    if (covDir) {
+      env.TPL_ROOT = path.join(cliRoot, 'template');
+      env.TPL_OUT = path.join(covDir, `${idx}.hit`);
+    }
+
+    const res = await runCommandAsync(process.execPath, [cliEntry, fixture.command, ...fixture.args], {
+      cwd: projDir,
+      env,
+    });
+    const outDir = path.join(projDir, fixture.outSubdir);
+    const files = snapshotDir(outDir, {
+      includeOut: fixture.includeOut,
+      normalizeUuid: fixture.normalizeUuid,
+    });
+    const replacers = [
+      [projDir, '<PROJ>'],
+      [workDir, '<WORK>'],
+      [cliRoot, '<CLI_ROOT>'],
+    ];
+    const expectationErrors = assertExpectations(fixture, res, files);
+    return {
+      id: fixture.id,
+      exitCode: res.exitCode,
+      signal: res.signal,
+      timedOut: res.timedOut,
+      stdout: normalizeText(res.stdout, replacers),
+      stderr: normalizeText(res.stderr, replacers),
+      files,
+      expectationErrors,
+    };
+  });
+
+  const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
+  return { results, elapsedSec };
+}
+
+function compareSuites(baseResults, headResults) {
+  const bMap = new Map(baseResults.map((f) => [f.id, f]));
+  const hMap = new Map(headResults.map((f) => [f.id, f]));
   const diffs = [];
   let added = 0;
   let removed = 0;
   let changed = 0;
 
   for (const [id, bf] of bMap) {
-    if (!cMap.has(id)) {
+    if (!hMap.has(id)) {
       removed++;
       diffs.push(`MISSING fixture ${id}`);
       continue;
     }
-    const cf = cMap.get(id);
-    if (bf.exitCode !== cf.exitCode) {
+    const hf = hMap.get(id);
+    if (bf.exitCode !== hf.exitCode) {
       changed++;
-      diffs.push(`${id}: exitCode ${bf.exitCode} -> ${cf.exitCode}`);
+      diffs.push(`${id}: exitCode ${bf.exitCode} -> ${hf.exitCode}`);
     }
-    if (bf.stdout !== cf.stdout) {
+    if (bf.stdout !== hf.stdout) {
       changed++;
       diffs.push(`${id}: stdout changed`);
     }
-    if (bf.stderr !== cf.stderr) {
+    if (bf.stderr !== hf.stderr) {
       changed++;
       diffs.push(`${id}: stderr changed`);
     }
-    const allPaths = new Set([...Object.keys(bf.files), ...Object.keys(cf.files)]);
+    const allPaths = new Set([...Object.keys(bf.files), ...Object.keys(hf.files)]);
     for (const rel of [...allPaths].sort()) {
       const bFile = bf.files[rel];
-      const cFile = cf.files[rel];
+      const hFile = hf.files[rel];
       if (!bFile) {
         added++;
-        diffs.push(`${id}: ADDED ${rel} (${cFile.bytes}B)`);
-      } else if (!cFile) {
+        diffs.push(`${id}: ADDED ${rel} (${hFile.bytes}B)`);
+      } else if (!hFile) {
         removed++;
         diffs.push(`${id}: REMOVED ${rel} (${bFile.bytes}B)`);
-      } else if (bFile.bytes !== cFile.bytes || bFile.sha256 !== cFile.sha256) {
+      } else if (bFile.bytes !== hFile.bytes || bFile.sha256 !== hFile.sha256) {
         changed++;
-        diffs.push(`${id}: CHANGED ${rel} (${bFile.bytes}B -> ${cFile.bytes}B)`);
+        diffs.push(`${id}: CHANGED ${rel} (${bFile.bytes}B -> ${hFile.bytes}B)`);
       }
     }
   }
-  for (const id of cMap.keys()) {
+  for (const id of hMap.keys()) {
     if (!bMap.has(id)) {
       added++;
       diffs.push(`NEW fixture ${id}`);
@@ -740,51 +1361,290 @@ function compareResults(baseline, current) {
   return { added, removed, changed, diffs };
 }
 
+function createCovClone(tmpRoot) {
+  const cloneRoot = path.join(tmpRoot, 'cov-cli');
+  fs.mkdirSync(cloneRoot, { recursive: true });
+  for (const item of ['package.json', 'src', 'template', 'fnet-reference', 'fnode-reference', 'conformance', 'test']) {
+    const src = path.join(ROOT, item);
+    if (!fs.existsSync(src)) continue;
+    fs.cpSync(src, path.join(cloneRoot, item), { recursive: true });
+  }
+  // Symlink every node_modules entry EXCEPT nunjucks and @fnet/render-templates-dir, which we copy
+  // so that @fnet/render-templates-dir resolves the clone's patched nunjucks instead of the worktree's.
+  const srcNm = path.join(ROOT, 'node_modules');
+  const dstNm = path.join(cloneRoot, 'node_modules');
+  fs.mkdirSync(dstNm, { recursive: true });
+  for (const entry of fs.readdirSync(srcNm)) {
+    const src = path.join(srcNm, entry);
+    const dst = path.join(dstNm, entry);
+    if (entry === 'nunjucks') {
+      fs.cpSync(src, dst, { recursive: true });
+    } else if (entry === '@fnet') {
+      fs.mkdirSync(dst, { recursive: true });
+      for (const sub of fs.readdirSync(src)) {
+        const sSub = path.join(src, sub);
+        const dSub = path.join(dst, sub);
+        if (sub === 'render-templates-dir') {
+          fs.cpSync(sSub, dSub, { recursive: true });
+        } else {
+          fs.symlinkSync(sSub, dSub);
+        }
+      }
+    } else {
+      fs.symlinkSync(src, dst);
+    }
+  }
+
+  // Patch nunjucks/src/compiler.js inside clone ONLY
+  const compilerPath = path.join(dstNm, 'nunjucks', 'src', 'compiler.js');
+  let compilerSrc = fs.readFileSync(compilerPath, 'utf8');
+  const sig = 'compile: function compile(src, asyncFilters, extensions, name, opts) {';
+  if (!compilerSrc.includes(sig)) throw new Error('Unexpected nunjucks compiler.js signature');
+  compilerSrc = compilerSrc.replace(
+    sig,
+    `${sig}\n    src = require(${JSON.stringify(MARKER_PATH)})(src, name);`
+  );
+  fs.writeFileSync(compilerPath, compilerSrc, 'utf8');
+
+  // Register __cov in nunjucks/src/globals.js inside clone ONLY
+  const globalsPath = path.join(dstNm, 'nunjucks', 'src', 'globals.js');
+  let globalsSrc = fs.readFileSync(globalsPath, 'utf8');
+  const joinerAnchor = 'joiner: function joiner(sep) {';
+  if (!globalsSrc.includes(joinerAnchor)) throw new Error('Unexpected nunjucks globals.js signature');
+  globalsSrc = globalsSrc.replace(
+    joinerAnchor,
+    `__cov: function __cov(id) { return typeof globalThis.__cov === 'function' ? globalThis.__cov(id) : ''; },\n    ${joinerAnchor}`
+  );
+  fs.writeFileSync(globalsPath, globalsSrc, 'utf8');
+
+  return cloneRoot;
+}
+
+function summarizeCoverage({ cliRoot, covDir, writeMiss, initExceptions }) {
+  const mark = require(MARKER_PATH);
+  const tplRoot = path.join(cliRoot, 'template');
+  const hit = new Set();
+  const unmatched = [];
+
+  for (const name of fs.readdirSync(covDir)) {
+    const full = path.join(covDir, name);
+    if (name.endsWith('.hit')) {
+      for (const line of fs.readFileSync(full, 'utf8').split('\n')) {
+        if (!line) continue;
+        const hashIdx = line.lastIndexOf('#');
+        if (hashIdx === -1) continue;
+        const filesPart = line.slice(0, hashIdx);
+        const keyPart = line.slice(hashIdx);
+        for (const f of filesPart.split('|')) {
+          hit.add(f + keyPart);
+        }
+      }
+    } else if (name.endsWith('.unmatched')) {
+      for (const line of fs.readFileSync(full, 'utf8').split('\n')) {
+        if (line.trim()) unmatched.push(line.trim());
+      }
+    }
+  }
+
+  const allNjk = mark.walkFiles(tplRoot).filter((f) => f.endsWith('.njk'));
+  const byGroup = {};
+  const missed = []; // { id, loc, tag, kind }
+  const filesNeverRendered = [];
+  const validIds = new Set();
+  let totalPts = 0;
+  let hitPts = 0;
+
+  for (const full of allNjk) {
+    const rel = path.relative(tplRoot, full).split(path.sep).join('/');
+    const src = fs.readFileSync(full, 'utf8');
+    const { points } = mark.analyze(src);
+    const opened = [...hit].some((k) => k.startsWith(`${rel}#`));
+    if (!opened) filesNeverRendered.push(`${rel} (${points.length})`);
+    const group = rel.split('/').slice(0, 3).join('/');
+    byGroup[group] = byGroup[group] || { hit: 0, total: 0 };
+
+    for (const p of points) {
+      const id = `${rel}#${p.key}`;
+      validIds.add(id);
+      totalPts++;
+      byGroup[group].total++;
+      if (hit.has(id)) {
+        hitPts++;
+        byGroup[group].hit++;
+      } else {
+        missed.push({ id, rel, line: p.line, kind: p.kind, tag: p.tag });
+      }
+    }
+  }
+
+  console.log(
+    `COVERAGE: templates ${allNjk.length - filesNeverRendered.length}/${allNjk.length} rendered ` +
+    `(${filesNeverRendered.length} never), branches ${hitPts}/${totalPts} (${((100 * hitPts) / totalPts).toFixed(1)}%), ` +
+    `unmatched ${unmatched.length}`
+  );
+  console.table(
+    Object.fromEntries(
+      Object.entries(byGroup)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => [k, { hit: v.hit, total: v.total, miss: v.total - v.hit }])
+    )
+  );
+
+  if (writeMiss) {
+    fs.mkdirSync(writeMiss, { recursive: true });
+    fs.writeFileSync(
+      path.join(writeMiss, 'miss.txt'),
+      missed.map((m) => `${m.id} ${m.rel}:${m.line} ${m.tag}`).join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(writeMiss, 'files-miss.txt'),
+      filesNeverRendered.join('\n') + '\n',
+      'utf8'
+    );
+  }
+
+  if (initExceptions) {
+    const obj = {};
+    for (const m of missed) obj[m.id] = `TODO: reason (${m.rel}:${m.line} ${m.tag})`;
+    console.log(JSON.stringify(obj, null, 2));
+  }
+
+  const exceptions = fs.existsSync(EXCEPTIONS_PATH)
+    ? JSON.parse(fs.readFileSync(EXCEPTIONS_PATH, 'utf8'))
+    : {};
+  const missedSet = new Set(missed.map((m) => m.id));
+  const unlisted = missed.filter((m) => !exceptions[m.id] || !String(exceptions[m.id]).trim());
+  const stale = Object.keys(exceptions).filter((id) => !missedSet.has(id));
+
+  return {
+    totalTemplates: allNjk.length,
+    neverRendered: filesNeverRendered,
+    hitPts,
+    totalPts,
+    unmatched: unmatched.length,
+    missed,
+    unlisted,
+    stale,
+  };
+}
+
+function reportRealStatus(realStatus) {
+  const ran = realStatus.filter((r) => r.status === 'RUN').map((r) => r.id.replace('REAL:', ''));
+  const skipped = realStatus.filter((r) => r.status !== 'RUN').map((r) => r.id.replace('REAL:', ''));
+  console.log(`REAL PROJECTS: RUN [${ran.join(', ') || 'none'}] | NOT RUN [${skipped.join(', ') || 'none'}]`);
+}
+
+function reportExpectationErrors(label, results) {
+  const bad = results.filter((r) => r.expectationErrors.length > 0);
+  if (bad.length > 0) {
+    console.error(`[${label}] ${bad.length} fixture expectation failure(s):`);
+    for (const r of bad.slice(0, 40)) {
+      console.error(`  ${r.id}: ${r.expectationErrors.join('; ')}`);
+    }
+    if (bad.length > 40) console.error(`  ... (${bad.length - 40} more)`);
+    return true;
+  }
+  return false;
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-tpl-baseline-')));
-  const fixtures = [];
+  const { fixtures, realStatus } = buildFixtures({ skipReal: opts.skipReal });
+  const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-tpl-harness-')));
+  let baseWorktree = '';
+  let failed = false;
+
   try {
-    if (opts.groups.has('A')) fixtures.push(...collectGroupA(tmpRoot));
-    if (opts.groups.has('B')) fixtures.push(...collectGroupB(tmpRoot));
-    if (opts.groups.has('C')) fixtures.push(...await collectGroupC(tmpRoot));
-    if (opts.groups.has('D')) fixtures.push(...collectGroupD(tmpRoot));
-    if (opts.groups.has('E')) fixtures.push(...await collectGroupE(tmpRoot));
+    console.log(`Fixtures: ${fixtures.length} (concurrency=${opts.concurrency})`);
+    reportRealStatus(realStatus);
 
-    fixtures.sort((a, b) => a.id.localeCompare(b.id));
-    const unexpectedNonZero = fixtures
-      .filter((f) => !f.id.startsWith('B:') && f.exitCode !== 0)
-      .map((f) => `${f.id} (exit=${f.exitCode}): ${(f.stderr || f.stdout).slice(0, 200)}`);
-    if (unexpectedNonZero.length > 0) {
-      throw new Error(`Unexpected non-zero exit(s) in Groups A/C/D/E:\n  ${unexpectedNonZero.join('\n  ')}`);
+    if (opts.coverage) {
+      const cloneRoot = createCovClone(tmpRoot);
+      const covDir = path.join(tmpRoot, 'cov-hits');
+      const { results, elapsedSec } = await runSuiteAgainstCli({
+        cliRoot: cloneRoot,
+        fixtures,
+        workDir: path.join(tmpRoot, 'cov-work'),
+        concurrency: opts.concurrency,
+        covDir,
+      });
+      console.log(`Coverage run finished in ${elapsedSec}s`);
+      if (reportExpectationErrors('coverage', results)) failed = true;
+      const cov = summarizeCoverage({
+        cliRoot: cloneRoot,
+        covDir,
+        writeMiss: opts.writeMiss,
+        initExceptions: opts.initExceptions,
+      });
+      if (cov.unmatched > 0) {
+        console.error(`COVERAGE FAIL: ${cov.unmatched} unmatched template compile(s)`);
+        failed = true;
+      }
+      if (cov.unlisted.length > 0) {
+        console.error(`COVERAGE FAIL: ${cov.unlisted.length} unlisted missed branch(es)`);
+        for (const m of cov.unlisted.slice(0, 40)) {
+          console.error(`  ${m.id} (${m.rel}:${m.line}) ${m.tag}`);
+        }
+        if (cov.unlisted.length > 40) console.error(`  ... (${cov.unlisted.length - 40} more)`);
+        failed = true;
+      }
+      if (cov.stale.length > 0) {
+        console.error(`COVERAGE FAIL: ${cov.stale.length} stale exception(s)`);
+        for (const id of cov.stale.slice(0, 40)) console.error(`  ${id}`);
+        failed = true;
+      }
+      if (cov.unlisted.length === 0 && cov.stale.length === 0 && cov.unmatched === 0) {
+        console.log('COVERAGE_OK: 0 unlisted missed branches, 0 stale exceptions.');
+      }
     }
-    const totalFiles = fixtures.reduce((s, f) => s + Object.keys(f.files).length, 0);
-    const snapshot = {
-      version: 1,
-      groups: [...opts.groups].sort(),
-      fixtureCount: fixtures.length,
-      fileCount: totalFiles,
-      fixtures,
-    };
 
-    if (opts.record) {
-      fs.mkdirSync(path.dirname(opts.record), { recursive: true });
-      fs.writeFileSync(opts.record, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
-      console.log(`RECORDED ${fixtures.length} fixtures, ${totalFiles} files -> ${opts.record}`);
-      return;
+    if (opts.base) {
+      baseWorktree = path.join(tmpRoot, 'base-cli');
+      execFileSync('git', ['worktree', 'add', '--detach', baseWorktree, opts.base], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      });
+      fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(baseWorktree, 'node_modules'));
+
+      const [baseRun, headRun] = await Promise.all([
+        runSuiteAgainstCli({
+          cliRoot: baseWorktree,
+          fixtures,
+          workDir: path.join(tmpRoot, 'base-work'),
+          concurrency: Math.max(1, Math.floor(opts.concurrency / 2)),
+        }),
+        runSuiteAgainstCli({
+          cliRoot: ROOT,
+          fixtures,
+          workDir: path.join(tmpRoot, 'head-work'),
+          concurrency: Math.max(1, Math.ceil(opts.concurrency / 2)),
+        }),
+      ]);
+
+      console.log(`Two-checkout run: base=${opts.base} (${baseRun.elapsedSec}s), head=WORKTREE (${headRun.elapsedSec}s)`);
+      if (reportExpectationErrors(`base:${opts.base}`, baseRun.results)) failed = true;
+      if (reportExpectationErrors('head', headRun.results)) failed = true;
+
+      const { added, removed, changed, diffs } = compareSuites(baseRun.results, headRun.results);
+      const totalFiles = headRun.results.reduce((s, f) => s + Object.keys(f.files).length, 0);
+      console.log(`Fixtures: ${headRun.results.length}, Files: ${totalFiles}, Added: ${added}, Removed: ${removed}, Changed: ${changed}`);
+      if (diffs.length > 0) {
+        for (const line of diffs.slice(0, 60)) console.error(`  ${line}`);
+        if (diffs.length > 60) console.error(`  ... (${diffs.length - 60} more)`);
+        failed = true;
+      } else {
+        console.log('ZERO_DIFF: exact match on files, exitCode, stdout, and stderr.');
+      }
     }
 
-    const baseline = JSON.parse(fs.readFileSync(opts.compare, 'utf8'));
-    const { added, removed, changed, diffs } = compareResults(baseline, snapshot);
-    console.log(`Fixtures: ${fixtures.length}, Files: ${totalFiles}, Added: ${added}, Removed: ${removed}, Changed: ${changed}`);
-    if (diffs.length > 0) {
-      for (const line of diffs.slice(0, 60)) console.error(`  ${line}`);
-      if (diffs.length > 60) console.error(`  ... (${diffs.length - 60} more)`);
-      process.exitCode = 1;
-    } else {
-      console.log('ZERO_DIFF: exact match on files, exitCode, stdout, and stderr.');
-    }
+    if (failed) process.exitCode = 1;
   } finally {
+    if (baseWorktree) {
+      try {
+        execFileSync('git', ['worktree', 'remove', '--force', baseWorktree], { cwd: ROOT, stdio: 'ignore' });
+      } catch {}
+    }
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 }

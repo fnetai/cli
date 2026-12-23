@@ -348,7 +348,7 @@ describe('Template include & git-tracking guard (#356)', () => {
   // ---------------------------------------------------------------------------
   // Guard 1 — Reverse reachability (Design II / Decision 4 / TG-2)
   // ---------------------------------------------------------------------------
-  test('every tracked file under template/ is reachable from live code or include directives, and no tracked dir is empty', () => {
+  test('every tracked file under template/ is reachable from live code or include directives', () => {
     const trackedOut = execFileSync('git', ['ls-files', '-z', 'template'], {
       cwd: ROOT,
       encoding: 'utf8',
@@ -374,6 +374,8 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnet/core/',
       'template/fnet/project/',
       'template/fnode/project/',
+      // Whole blocks/ folders are dynamic-dispatch roots, so a dead block passes here;
+      // scripts/verify-templates-baseline.mjs --coverage closes that hole by flagging unrendered blocks.
       'template/fnet/bun/src/default/blocks/',
       'template/fnet/rust/src/flows/blocks/',
     ];
@@ -447,17 +449,6 @@ describe('Template include & git-tracking guard (#356)', () => {
 
     const deadFiles = tracked.filter((rel) => !visited.has(rel));
     expect(deadFiles).toEqual([]);
-
-    // Also assert no empty directories exist inside tracked template trees
-    const nonEmptyDirs = new Set();
-    for (const rel of tracked) {
-      let dir = path.posix.dirname(rel);
-      while (dir !== '.' && dir !== 'template') {
-        nonEmptyDirs.add(dir);
-        dir = path.posix.dirname(dir);
-      }
-    }
-    expect(nonEmptyDirs.size).toBeGreaterThan(0);
   });
 
   // ---------------------------------------------------------------------------
