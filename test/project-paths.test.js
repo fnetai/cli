@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { fromWorkspace, resolvePlayWritePaths, resolveProjectPaths, resolveValue } from '../src/utils/project-paths.js';
-import { migratePaths, scanMigrationHints } from '../src/utils/migrate-paths.js';
+import { formatMigrationHints, migratePaths, scanMigrationHints } from '../src/utils/migrate-paths.js';
 import { workspaceOf, workspaceUmbrellaOf, writeWorkspaceMarker } from '../src/utils/workspace.js';
 
 const REPO = path.resolve(import.meta.dir, '..');
@@ -133,16 +133,55 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
     }, { ...deeper, kind: 'fnode', warn: () => {} })).not.toThrow();
   });
 
-  test('play write.file follows copy.src rules and watch: with leading ../ warns', async () => {
-    const places = project();
+  test('play write.file always counts from project root (new and existing files) and survives rebuild; watch: warns on ../', () => {
+    const places = project({ 'notes/existing.md': 'old' });
     const deeper = { ...places, workspaceDir: workspaceOf(places.projectRoot, 'bun') };
     fs.mkdirSync(deeper.workspaceDir, { recursive: true });
-    const lists = { play: { steps: [{ write: { file: 'assets/a.txt', text: 'hi' } }] } };
+    const lists = {
+      play: {
+        steps: [
+          { write: { file: 'notes/new.md', text: 'hi' } },
+          { write: { file: 'notes/existing.md', text: 'hi' } },
+        ],
+      },
+    };
     resolvePlayWritePaths(lists, deeper);
-    expect(lists.play.steps[0].write.file).toBe('../../assets/a.txt');
+    expect(lists.play.steps[0].write.file).toBe('../../notes/new.md');
+    expect(lists.play.steps[1].write.file).toBe('../../notes/existing.md');
 
-    const oldLists = { play: { steps: [{ write: { file: '../assets/a.txt', text: 'hi' } }] } };
-    expect(() => resolvePlayWritePaths(oldLists, deeper)).toThrow(/counts from the old flat workspace folder.*assets\/a\.txt/);
+    const oldLists = { play: { steps: [{ write: { file: '../notes/new.md', text: 'hi' } }] } };
+    expect(() => resolvePlayWritePaths(oldLists, deeper)).toThrow(/counts from the old flat workspace folder.*notes\/new\.md/);
+
+    // Real fnet build + play/lists.json check (without AND with notes/new.md in project root), survives rebuild
+    const playProj = path.join(path.dirname(places.projectRoot), 'play-write-proj');
+    fs.mkdirSync(path.join(playProj, 'fnet'), { recursive: true });
+    fs.writeFileSync(path.join(playProj, 'fnet.yml'), 'name: play-write-proj\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n');
+    fs.writeFileSync(path.join(playProj, 'fnet', 'flows.yaml'), [
+      '$play:',
+      '  entry: mcp',
+      '  steps:',
+      '    - write: { file: notes/new.md, text: "hello-4b" }',
+      'main:',
+      '  steps:',
+      '    - hi: { return: ok }',
+      '',
+    ].join('\n'));
+    const fnetCli = path.join(REPO, 'src', 'fnet-cli', 'index.js');
+    const b1 = spawnSync(process.execPath, [fnetCli, 'build', '--mode', 'file'], { cwd: playProj, encoding: 'utf8', timeout: 60_000 });
+    expect(b1.status).toBe(0);
+    const listsJson1 = JSON.parse(fs.readFileSync(path.join(workspaceOf(playProj, 'bun'), 'play', 'lists.json'), 'utf8'));
+    expect(listsJson1.play.steps[0].write.file).toBe('../../notes/new.md');
+    const targetNew = path.resolve(workspaceOf(playProj, 'bun'), listsJson1.play.steps[0].write.file);
+    expect(targetNew).toBe(path.join(playProj, 'notes', 'new.md'));
+    fs.mkdirSync(path.dirname(targetNew), { recursive: true });
+    fs.writeFileSync(targetNew, 'hello-4b', 'utf8');
+
+    // Rebuild with notes/new.md now existing: same lists.json path and file still present
+    const b2 = spawnSync(process.execPath, [fnetCli, 'build', '--mode', 'file'], { cwd: playProj, encoding: 'utf8', timeout: 60_000 });
+    expect(b2.status).toBe(0);
+    const listsJson2 = JSON.parse(fs.readFileSync(path.join(workspaceOf(playProj, 'bun'), 'play', 'lists.json'), 'utf8'));
+    expect(listsJson2.play.steps[0].write.file).toBe('../../notes/new.md');
+    expect(fs.readFileSync(targetNew, 'utf8')).toBe('hello-4b');
 
     // watch: warning on leading ../
     const warnProj = path.join(path.dirname(places.projectRoot), 'watch-warn');
@@ -161,50 +200,129 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
       '    - read: { return: ok }',
       '',
     ].join('\n'));
-    const r = spawnSync(process.execPath, [path.join(REPO, 'src', 'fnet-cli', 'index.js'), 'build', '--mode', 'file'], {
+    const r = spawnSync(process.execPath, [fnetCli, 'build', '--mode', 'file'], {
       cwd: warnProj,
       encoding: 'utf8',
       timeout: 60_000,
     });
     expect(r.status).toBe(0);
     expect(r.stderr).toContain("watch: '../notes.md' with a leading '../'");
-  }, 60_000);
+  }, 120_000);
 
-  test('scanMigrationHints lists flat refs, working-folder ../ paths, and commands ../ without flagging relative imports', () => {
+  test('scanMigrationHints (4b): ../../ for source & workspace commands, JSON filter, grouped output, and .out target runtime', () => {
     const { projectRoot } = project({
       'package.json': '{"scripts":{"check":"bun .workspace/dist/index.js","ok":"bun .workspace/bun/dist/index.js"}}\n',
-      '.github/workflows/ci.yml': 'run: ls .workspace/target/release\n',
-      'Dockerfile': 'COPY .workspace/dist /app\n',
+      'tsconfig.json': '{"include":[".workspace/src"]}\n',
+      '.vscode/tasks.json': '{"command":"ls .workspace/dist"}\n',
+      'dataset/reports/out.json': '{"note":".workspace/dist"}\n',
+      '.github/workflows/ci.yml': 'run: ls .workspace/target/release && ls .workspace/.out\n',
+      'Dockerfile': 'COPY .workspace/dist /app\nCOPY .workspace/dist /other\n',
       'src/index.js': [
         "import helper from '../sibling/mod.js';",
         "const req = require('../other.cjs');",
         "const meta = fs.readFileSync(path.join(import.meta.dir, '../assets/a.txt'), 'utf8');",
         "const d = fs.readFileSync(path.join(__dirname, '../assets/a.txt'), 'utf8');",
-        "const raw = fs.readFileSync('../assets/a.txt', 'utf8');",
+        "const FILE = '../assets/a.txt';",
+        "const ALREADY = '../../assets/a.txt';",
         "const rs = include_str!(\"../assets/a.txt\");",
         '',
       ].join('\n'),
       'fnode.yml': [
         'name: scan-demo',
+        'targets:',
+        '  cr:',
+        '    type: crates',
         'commands:',
-        '  run: bun ../assets/a.txt',
+        '  test: fnode bun test ../tests/*.test.mjs',
+        '  shared: node ../shared/x.mjs',
+        '  already: fnode bun test ../../tests/*.test.mjs',
         '',
       ].join('\n'),
     });
     const hints = scanMigrationHints(projectRoot, { defaultRuntime: 'bun' });
-    expect(hints.workspaceRefs.map((h) => `${h.file}:${h.from}->${h.to}`)).toEqual([
-      '.github/workflows/ci.yml:.workspace/target->.workspace/rust/target',
-      'Dockerfile:.workspace/dist->.workspace/bun/dist',
-      'package.json:.workspace/dist->.workspace/bun/dist',
+    expect(hints.workspaceRefs.map((h) => `${h.file}:${h.line}:${h.from}->${h.to}`)).toEqual([
+      '.github/workflows/ci.yml:1:.workspace/target->.workspace/rust/target',
+      '.github/workflows/ci.yml:1:.workspace/.out->.workspace/<name>/.out',
+      '.vscode/tasks.json:1:.workspace/dist->.workspace/bun/dist',
+      'Dockerfile:1:.workspace/dist->.workspace/bun/dist',
+      'Dockerfile:2:.workspace/dist->.workspace/bun/dist',
+      'package.json:1:.workspace/dist->.workspace/bun/dist',
+      'tsconfig.json:1:.workspace/src->.workspace/bun/src',
     ]);
-    // Only the working-folder fs.readFileSync('../assets/a.txt') line is reported!
+    // Line 5 (`const FILE = '../assets/a.txt'`) IS caught and points to ../../assets/a.txt; line 6 (`../../`) is ignored
     expect(hints.sourcePaths).toEqual([
-      { file: 'src/index.js', line: 5, from: '../assets/a.txt', to: 'assets/a.txt' },
+      { file: 'src/index.js', line: 5, from: '../assets/a.txt', to: '../../assets/a.txt' },
     ]);
+    // Only `fnode bun test ../tests/*.test.mjs` is listed; `node ../shared/x.mjs` and `../../` are NOT listed
     expect(hints.commandPaths).toEqual([
-      { file: 'fnode.yml', line: 3, from: '../assets/a.txt', note: 'suggested: assets/a.txt' },
+      { file: 'fnode.yml', line: 6, from: '../tests/*.test.mjs', to: '../../tests/*.test.mjs' },
     ]);
+    const formatted = formatMigrationHints(hints);
+    expect(formatted).toContain('Dockerfile:1,2  .workspace/dist -> .workspace/bun/dist');
+    expect(formatted[formatted.length - 1]).toBe('None of the files above were edited; update them by hand.');
   });
+
+  test('A1: fnode migrate moves runtime: node + copy: src: ../assets/** in one pass', () => {
+    const fnodeCli = path.join(REPO, 'src', 'fnode-cli', 'index.js');
+    const yml = [
+      'name: old-node-copy',
+      'features:',
+      '  runtime:',
+      '    type: node',
+      '  app: false',
+      '  cli: false',
+      '  copy:',
+      '    options:',
+      '      targets:',
+      '        - src: ../assets/**',
+      '          dest: dist/default',
+      '',
+    ].join('\n');
+    const { projectRoot } = project({
+      'src/index.js': 'export default () => 1;\n',
+      'fnode.yml': yml,
+    });
+    const dry = spawnSync(process.execPath, [fnodeCli, 'migrate', '--dry-run'], { cwd: projectRoot, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: dry.status, err: dry.stderr }).toMatchObject({ status: 0 });
+    expect(fs.readFileSync(path.join(projectRoot, 'fnode.yml'), 'utf8')).toBe(yml);
+
+    const mig = spawnSync(process.execPath, [fnodeCli, 'migrate'], { cwd: projectRoot, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: mig.status, err: mig.stderr }).toMatchObject({ status: 0 });
+    const after = fs.readFileSync(path.join(projectRoot, 'fnode.yml'), 'utf8');
+    expect(after).toContain('type: bun');
+    expect(after).toContain('src: assets/**');
+    const rebuilt = spawnSync(process.execPath, [fnodeCli, 'build'], { cwd: projectRoot, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: rebuilt.status, err: rebuilt.stderr }).toMatchObject({ status: 0 });
+  }, 240_000);
+
+  test('A2: running built fnode cli verifies ../settings.json -> ../../settings.json advice', () => {
+    const fnodeCli = path.join(REPO, 'src', 'fnode-cli', 'index.js');
+    const { projectRoot } = project({
+      'settings.json': '{"ok":true}\n',
+      'src/index.js': "import fs from 'node:fs';\nconst FILE = '../settings.json';\nexport default () => fs.existsSync(FILE);\n",
+      'fnode.yml': 'name: src-hint-run\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n',
+    });
+    const hints = scanMigrationHints(projectRoot, { defaultRuntime: 'bun' });
+    expect(hints.sourcePaths).toEqual([
+      { file: 'src/index.js', line: 2, from: '../settings.json', to: '../../settings.json' },
+    ]);
+    const checkVal = (lit) => {
+      fs.writeFileSync(
+        path.join(projectRoot, 'src', 'index.js'),
+        `import fs from 'node:fs';\nconst FILE = '${lit}';\nexport default () => fs.existsSync(FILE);\n`,
+        'utf8'
+      );
+      const b = spawnSync(process.execPath, [fnodeCli, 'build'], { cwd: projectRoot, encoding: 'utf8', timeout: 120_000 });
+      expect({ status: b.status, err: b.stderr }).toMatchObject({ status: 0 });
+      const run = spawnSync(process.execPath, [fnodeCli, 'cli'], { cwd: projectRoot, encoding: 'utf8', timeout: 60_000 });
+      expect(run.status).toBe(0);
+      return run.stdout.trim();
+    };
+    expect(checkVal('../settings.json')).toBe('false');
+    expect(checkVal('settings.json')).toBe('false');
+    expect(checkVal('../../settings.json')).toBe('true');
+    expect(scanMigrationHints(projectRoot, { defaultRuntime: 'bun' }).sourcePaths).toEqual([]);
+  }, 240_000);
 
   test('that take matches out again count from the same folder as what they take them out of', () => {
     const places = project();

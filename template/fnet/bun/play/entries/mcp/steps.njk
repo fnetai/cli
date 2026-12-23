@@ -89,7 +89,7 @@
         answering.listChanged = 0;
         report(!answer.error, `subscribe: ${step.subscribe}`, `the server refused it: ${answer.error?.message}`);
       } else if ('write' in step) {
-        // A file written (a resource that watches it is told): the path from where the program runs.
+        // A file written (a resource that watches it is told): relative paths count from the project root.
         const { file, text } = step.write || {};
         if (typeof file !== 'string' || !file) { report(false, `write: ${JSON.stringify(step.write)}`, 'write needs a file'); continue; }
         try {

@@ -151,12 +151,15 @@ describe.skipIf(IS_WIN)('a command that runs a program in its place', () => {
     const none = spawnSync(process.execPath, [cli('fnode'), 'cdk'], { cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PATH: '/nowhere' } });
     expect({ status: none.status, err: none.stderr.trim() }).toEqual({ status: 1, err: 'cdk was not found. Is it installed, and on the PATH?' });
   }, 120_000);
+});
 
-  test('a project that was not built says so, not that bun is missing', () => {
-    const fresh = path.join(dir, 'fresh');
-    fs.mkdirSync(fresh);
+test('a project that was not built says so, not that bun is missing', () => {
+  const fresh = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-not-built-')));
+  try {
     fs.writeFileSync(path.join(fresh, 'fnode.yml'), 'name: fresh\nfeatures:\n  runtime:\n    type: bun\n');
     const { status, stderr } = spawnSync(process.execPath, [cli('fnode'), 'cli'], { cwd: fresh, encoding: 'utf8', timeout: 60_000 });
     expect({ status, err: stderr.trim() }).toEqual({ status: 1, err: `Workspace "bun" is not built yet. Run 'fnode build' first.` });
-  }, 60_000);
-});
+  } finally {
+    fs.rmSync(fresh, { recursive: true, force: true });
+  }
+}, 60_000);

@@ -27,6 +27,14 @@ function fixedPart(text) {
   return first < 0 ? text : parts.slice(0, first).join('/') || '.';
 }
 
+export const WRITTEN_COPY_SRC = Symbol.for('fnet.writtenCopySrc');
+
+function assertLegacyWorkspaceDir(legacyWorkspaceDir, fnName) {
+  if (typeof legacyWorkspaceDir !== 'string' || !legacyWorkspaceDir.trim()) {
+    throw new Error(`${fnName} requires legacyWorkspaceDir.`);
+  }
+}
+
 /**
  * One path of the project file, as it is written from the workspace: `{ path }`. A path of the old form also
  * says how to write it from the project root: `now`, or `notYet` when that would name something else, plus
@@ -41,14 +49,6 @@ function fixedPart(text) {
  * - Anything else is taken from the project root when it is there (`other`: and it was another file before).
  *   What is not there may be a file the build writes into the workspace, so it stays as it is.
  */
-export const WRITTEN_COPY_SRC = Symbol.for('fnet.writtenCopySrc');
-
-function assertLegacyWorkspaceDir(legacyWorkspaceDir, fnName) {
-  if (typeof legacyWorkspaceDir !== 'string' || !legacyWorkspaceDir.trim()) {
-    throw new Error(`${fnName} requires legacyWorkspaceDir.`);
-  }
-}
-
 export function fromWorkspace(written, { projectRoot, workspaceDir, legacyWorkspaceDir, copied = true }) {
   assertLegacyWorkspaceDir(legacyWorkspaceDir, 'fromWorkspace');
   const text = String(written);
@@ -114,7 +114,7 @@ function* pathsOf(doc) {
  * The path in a value, and what stands before it; null when the value holds none.
  * - `src`: `!` takes what the pattern matches out again, and with `**` first it does so wherever a file
  *   comes from, so that counts from no folder.
- * - `version`: `file:` names a folder or an archive, as `./` and `./` / `../` do. `link:name` is a package known to
+ * - `version`: `file:` names a folder or an archive, as `./` and `../` do. `link:name` is a package known to
  *   `bun link`, and only `link:./x` is a folder.
  * - `path`: the folder of a crate.
  */
@@ -197,27 +197,44 @@ function messageFor({ key, written, kind, both, other }) {
 }
 
 /**
- * Resolve `write: { file: ... }` entries inside parsed play lists using the same rules as `copy.src`.
- * Mutates `step.write.file` in place when rewritten from the project root.
+ * Resolve `write: { file: ... }` entries inside parsed play lists.
+ * Unlike `copy.src`, `write:` ALWAYS counts from `projectRoot` whether the target file exists yet or not,
+ * so writing a new file never lands inside `.workspace/<name>/` and gets wiped by the next build.
+ * Old flat-workspace `../` paths (pointing to an existing file or parent folder inside `projectRoot`)
+ * throw a hard error naming the new form and `<kind> migrate`; paths existing both beside and inside
+ * take the one beside with a 1-line notice.
  */
 export function resolvePlayWritePaths(playLists, { projectRoot, workspaceDir, legacyWorkspaceDir, kind = 'fnet', warn = console.warn }) {
   assertLegacyWorkspaceDir(legacyWorkspaceDir, 'resolvePlayWritePaths');
   if (!isMap(playLists)) return playLists;
   const said = new Set();
+  const hitIn = (baseDir, norm) => {
+    if (fs.existsSync(path.resolve(baseDir, norm))) return true;
+    const parent = path.posix.dirname(norm);
+    return parent !== '.' && parent !== '..' && fs.existsSync(path.resolve(baseDir, parent));
+  };
   for (const [listName, list] of Object.entries(playLists)) {
     if (!isMap(list) || !Array.isArray(list.steps)) continue;
     for (const step of list.steps) {
       if (!isMap(step) || !isMap(step.write) || typeof step.write.file !== 'string' || !step.write.file) continue;
       const written = step.write.file;
-      const found = resolveValue(written, 'src', { projectRoot, workspaceDir, legacyWorkspaceDir });
-      if (!found) continue;
+      if (path.isAbsolute(written) || path.win32.isAbsolute(written)) continue;
+      const norm = path.posix.normalize(written.replaceAll('\\', '/'));
+      const first = norm.split('/')[0];
       const key = `play (${listName}): write.file`;
-      const errMsg = errorFor({ ...found, key, written, kind });
-      if (errMsg) throw new Error(errMsg);
-      step.write.file = found.value;
-      const line = messageFor({ ...found, key, written, kind });
-      if (line && !said.has(line)) warn(line);
-      said.add(line);
+      if (first === '..') {
+        const oldHit = hitIn(legacyWorkspaceDir, norm);
+        const thereHit = hitIn(projectRoot, norm);
+        if (oldHit && thereHit) {
+          const line = `Note: ${key}: "${written}" exists both beside the project ("${norm}") and inside it ("${posix(path.relative(projectRoot, path.resolve(legacyWorkspaceDir, norm)))}"). Using the one beside the project; run '${kind} migrate' to review.`;
+          if (!said.has(line)) warn(line);
+          said.add(line);
+        } else if (oldHit) {
+          const now = posix(path.relative(projectRoot, path.resolve(legacyWorkspaceDir, norm)));
+          throw new Error(`${key}: "${written}" counts from the old flat workspace folder, not the project root. Write it from the project root: "${now}" (run '${kind} migrate' to rewrite it).`);
+        }
+      }
+      step.write.file = posix(path.relative(workspaceDir, path.resolve(projectRoot, norm)));
     }
   }
   return playLists;

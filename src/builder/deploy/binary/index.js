@@ -430,7 +430,6 @@ function stageBinaryBuildCrate({
   stageRustCoreSources(coreFilePath, path.join(crateDir, 'src', 'core'), {
     crateRootDir: crateDir,
     projectRootDir: projectRootOf(workspaceDir) || workspaceDir,
-    copyAssets: true,
     targetName,
   });
 

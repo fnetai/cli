@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runSelf } from './run-process.js';
 import { resolveProjectFile } from './project-file.js';
+import { migratePaths } from './migrate-paths.js';
 import { WORKSPACE, workspaceOf } from './workspace.js';
 
 const SKIPPED = new Set([WORKSPACE, 'node_modules', '.git', '.fnet', '.out', '.package', '.cache', '.dev', '.bin', 'target']);
@@ -218,6 +219,7 @@ export async function migrateToBun({ projectDir, kind, cjs, dryRun = false, log 
     const rewritten = rewriteProjectFile(text, { cjs: keepCjs });
     copyProject(projectDir, afterDir);
     fs.writeFileSync(path.join(afterDir, path.basename(found.path)), rewritten.text);
+    migratePaths({ projectDir: afterDir, kind, dryRun: false });
     log(`Building on bun${keepCjs ? ' with a CommonJS library (cjs: true)' : ''}...`);
     const builtAfter = await build(afterDir);
     if (builtAfter.code !== 0) {

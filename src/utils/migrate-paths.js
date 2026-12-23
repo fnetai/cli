@@ -29,8 +29,12 @@ const SOURCE_EXTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.rs'
 
 const IMPORT_OR_META_RE = /\b(import\s+[\s\S]*?\bfrom\b|export\s+[\s\S]*?\bfrom\b|import\s*\(|require\s*\(|import\.meta\.(dir|dirname|url)|__dirname|__filename|fileURLToPath|include_str!\s*\(|include_bytes!\s*\(|#\[path\b|^\s*(use|mod)\s+)/;
 const WORKING_FOLDER_CALL_RE = /\b(fs\.|readFile|writeFile|existsSync|readdir|mkdir|rmSync|unlink|statSync|lstatSync|copyFile|createReadStream|createWriteStream|Bun\.file|Bun\.write|path\.resolve\s*\(|process\.cwd\s*\(|std::fs::|File::open|Path::new|PathBuf::from)/;
-const QUOTED_PARENT_RE = /['"`](\.\.\/[^'"`\s)]+)['"`]/g;
-const CMD_PARENT_RE = /(?<![A-Za-z0-9_./-])(\.\.\/[^\s'"`;|&)]+)/g;
+const QUOTED_PARENT_RE = /['"`](\.\.\/(?!\.\.\/)[^'"`\s)]+)['"`]/g;
+const CMD_PARENT_RE = /(?<![A-Za-z0-9_./-])(\.\.\/(?!\.\.\/)[^\s'"`;|&)]+)/g;
+const WORKSPACE_CMDS = new Set(['bun', 'cargo', 'with', 'cli', 'cli:dev', 'serve', 'watch', 'app', 'compile', 'cdk', 'aws']);
+const FNET_CMD_RE = /(?:^|\s)(?:fnode|fnet)\s+([a-z0-9:_-]+)\b/;
+const RUST_FLAT_ENTRIES = new Set(['target', 'Cargo.toml', 'Cargo.lock']);
+const TSCONFIG_RE = /^tsconfig(\..+)?\.json$/i;
 
 /** The keys above a value, as one text without their tags: `features.copy.options.targets.src`. */
 const keysAbove = (ancestors) => ancestors
@@ -118,10 +122,35 @@ function shouldScanWorkspaceRefFile(relPosix) {
   const base = path.posix.basename(relPosix);
   if (base === 'package-lock.json' || base === 'bun.lock' || base === 'bun.lockb' || base === 'Cargo.lock') return false;
   if (/^Dockerfile(\.|$)/i.test(base)) return true;
-  if (base === 'package.json') return true;
   if (relPosix.startsWith('.github/workflows/') && (base.endsWith('.yml') || base.endsWith('.yaml'))) return true;
   const ext = path.posix.extname(base).toLowerCase();
+  if (ext === '.json') {
+    return base === 'package.json' || TSCONFIG_RE.test(base) || relPosix.startsWith('.vscode/');
+  }
   return SCAN_EXTS.has(ext);
+}
+
+function detectOutRuntimeHint(root, defaultRuntime) {
+  const candidates = [];
+  for (const kind of ['fnode', 'fnet']) {
+    const found = resolveProjectFile(root, kind, { migrate: false });
+    if (found) candidates.push(found.path);
+  }
+  const targetsYaml = path.join(root, 'fnet', 'targets.yaml');
+  if (fs.existsSync(targetsYaml)) candidates.push(targetsYaml);
+  const targetsYml = path.join(root, 'fnet', 'targets.yml');
+  if (fs.existsSync(targetsYml)) candidates.push(targetsYml);
+  for (const file of candidates) {
+    try {
+      const content = fs.readFileSync(file, 'utf8');
+      if (/^\s*type:\s*["']?(crates|binary)["']?\s*(#.*)?$/m.test(content)) {
+        return '<name>';
+      }
+    } catch {
+      // ignore unreadable file
+    }
+  }
+  return defaultRuntime;
 }
 
 function walkProjectFiles(rootDir) {
@@ -157,6 +186,7 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
   const sourcePaths = [];
   const commandPaths = [];
   const root = path.resolve(projectDir);
+  const outRuntimeHint = detectOutRuntimeHint(root, defaultRuntime);
   const files = walkProjectFiles(root);
 
   for (const { full, rel } of files) {
@@ -171,7 +201,7 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
     if (text.includes('\0')) continue;
     const fileLines = text.split(/\r?\n/);
 
-    // 1. Flat .workspace/<entry> references in tests, scripts, workflows, package.json, Dockerfiles
+    // 1. Flat .workspace/<entry> references in tests, scripts, workflows, package.json, tsconfig*.json, .vscode/*.json, Dockerfiles
     if (shouldScanWorkspaceRefFile(rel)) {
       for (let i = 0; i < fileLines.length; i++) {
         const line = fileLines[i];
@@ -179,7 +209,9 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
         let match;
         while ((match = WORKSPACE_REF_RE.exec(line)) !== null) {
           const entry = match[1];
-          const rt = (entry === 'target' || entry === 'Cargo.toml' || entry === 'Cargo.lock') ? 'rust' : defaultRuntime;
+          const rt = RUST_FLAT_ENTRIES.has(entry)
+            ? 'rust'
+            : (entry === '.out' ? outRuntimeHint : defaultRuntime);
           workspaceRefs.push({
             file: rel,
             line: i + 1,
@@ -190,32 +222,34 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
       }
     }
 
-    // 2. Working-folder ../ paths in user source code (NEVER relative imports, import.meta.dir, __dirname, include_str!)
+    // 2. Single-level quoted ../x paths in user source code (programs run in .workspace/<name>/,
+    //    so the new form is always ../ + old). Skips imports, require, import.meta, __dirname,
+    //    comments, Rust include_str!/include_bytes!/#[path], and already-migrated ../../x paths.
     const ext = path.posix.extname(rel).toLowerCase();
     if (rel.startsWith('src/') && SOURCE_EXTS.has(ext)) {
       for (let i = 0; i < fileLines.length; i++) {
         const line = fileLines[i];
         if (isCommentLine(line)) continue;
         if (IMPORT_OR_META_RE.test(line)) continue;
-        if (!WORKING_FOLDER_CALL_RE.test(line)) continue;
+        const inFileCall = WORKING_FOLDER_CALL_RE.test(line);
         QUOTED_PARENT_RE.lastIndex = 0;
         let match;
         while ((match = QUOTED_PARENT_RE.exec(line)) !== null) {
           const relTarget = match[1];
-          const stripped = relTarget.slice(3);
-          const insideExists = stripped && fs.existsSync(path.resolve(root, stripped));
+          const flatExists = fs.existsSync(path.resolve(root, relTarget.slice(3)));
+          if (!flatExists && !inFileCall) continue;
           sourcePaths.push({
             file: rel,
             line: i + 1,
             from: relTarget,
-            to: insideExists ? stripped : `check path (runs from project root or workspace)`,
+            to: `../${relTarget}`,
           });
         }
       }
     }
   }
 
-  // 3. commands: entries in fnode.yml / fnet.yml containing ../
+  // 3. commands: entries invoking fnode/fnet with a workspace subcommand and single-level ../x
   for (const kind of ['fnode', 'fnet']) {
     const found = resolveProjectFile(root, kind, { migrate: false });
     if (!found) continue;
@@ -234,22 +268,49 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
         if (key === 'key' || typeof node.value !== 'string' || !node.range) return;
         const keys = keysAbove(ancestors);
         if (!keys.startsWith('commands.')) return;
-        CMD_PARENT_RE.lastIndex = 0;
-        let match;
-        while ((match = CMD_PARENT_RE.exec(node.value)) !== null) {
-          const relTarget = match[1];
-          const { line } = lineCounter.linePos(node.range[0]);
-          const stripped = relTarget.slice(3);
-          const inRoot = stripped && fs.existsSync(path.resolve(root, stripped));
-          const inParent = fs.existsSync(path.resolve(root, relTarget));
-          const note = inRoot && !inParent
-            ? `suggested: ${stripped}`
-            : 'verify: commands run from the project root, not the workspace';
-          commandPaths.push({ file: relFile, line, from: relTarget, note });
+        const { line } = lineCounter.linePos(node.range[0]);
+        for (const seg of node.value.split(/&&|\|\||[;|\n]/)) {
+          const cmdMatch = FNET_CMD_RE.exec(seg);
+          if (!cmdMatch || !WORKSPACE_CMDS.has(cmdMatch[1])) continue;
+          CMD_PARENT_RE.lastIndex = 0;
+          let match;
+          while ((match = CMD_PARENT_RE.exec(seg)) !== null) {
+            const relTarget = match[1];
+            commandPaths.push({ file: relFile, line, from: relTarget, to: `../${relTarget}` });
+          }
         }
       },
     });
   }
 
   return { workspaceRefs, sourcePaths, commandPaths };
+}
+
+/**
+ * Format `scanMigrationHints` output as one line per `(file, from, to)` with comma-separated line
+ * numbers, ending with a single sentence stating nothing was edited (empty array when no hints).
+ */
+export function formatMigrationHints(hints) {
+  const all = [
+    ...(hints?.workspaceRefs ?? []),
+    ...(hints?.sourcePaths ?? []),
+    ...(hints?.commandPaths ?? []),
+  ];
+  if (all.length === 0) return [];
+  const grouped = new Map();
+  for (const item of all) {
+    const key = `${item.file}\0${item.from}\0${item.to}`;
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = { file: item.file, from: item.from, to: item.to, lines: new Set() };
+      grouped.set(key, entry);
+    }
+    entry.lines.add(item.line);
+  }
+  const lines = Array.from(grouped.values()).map((entry) => {
+    const lineNums = Array.from(entry.lines).sort((a, b) => a - b).join(',');
+    return `${entry.file}:${lineNums}  ${entry.from} -> ${entry.to}`;
+  });
+  lines.push('None of the files above were edited; update them by hand.');
+  return lines;
 }

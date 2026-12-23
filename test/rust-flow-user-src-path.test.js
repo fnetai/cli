@@ -160,26 +160,24 @@ describe('Rust flow user_src uses #[path] (fnetai/cli#484)', () => {
     });
   }, 240_000);
 
-  test('3. binary deploy copies include_str! asset safely inside crate and produces working binary', async () => {
+  test('3. binary deploy stages user_src #[path] targets inside crate and produces working binary', async () => {
     await withTempDir('fnet-rs-path-bin-', async (root) => {
       const proj = path.join(root, 'flow-bin');
       fs.mkdirSync(path.join(proj, 'fnet'), { recursive: true });
       fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
-      fs.mkdirSync(path.join(proj, 'assets'), { recursive: true });
-      fs.writeFileSync(path.join(proj, 'assets', 'a.txt'), 'BIN_ASSET_484', 'utf8');
       fs.writeFileSync(
-        path.join(proj, 'src', 'asset_reader.rs'),
-        'use serde_json::{json, Value};\npub fn default(_: Value) -> Result<Value, Box<dyn std::error::Error>> { Ok(json!({ "text": include_str!("../assets/a.txt").trim() })) }\n',
+        path.join(proj, 'src', 'helper.rs'),
+        'use serde_json::{json, Value};\npub fn default(_: Value) -> Result<Value, Box<dyn std::error::Error>> { Ok(json!({ "text": "BIN_HELPER_484" })) }\n',
         'utf8'
       );
       fs.writeFileSync(
         path.join(proj, 'fnet', 'flows.yaml'),
-        'main:\n  steps:\n    - read:\n        call: src:asset_reader\n        result: out\n    - done:\n        return: v::out\n',
+        'main:\n  steps:\n    - read:\n        call: src:helper\n        result: out\n    - done:\n        return: v::out\n',
         'utf8'
       );
       fs.writeFileSync(
         path.join(proj, 'fnet.yml'),
-        'name: flow-bin\ndescription: Asset flow binary\nlicense: MIT\nfeatures:\n  runtime:\n    type: rust\n  app: false\n  cli: true\n',
+        'name: flow-bin\ndescription: Helper flow binary\nlicense: MIT\nfeatures:\n  runtime:\n    type: rust\n  app: false\n  cli: true\n',
         'utf8'
       );
 
@@ -192,7 +190,7 @@ describe('Rust flow user_src uses #[path] (fnetai/cli#484)', () => {
           id: 'flow-bin',
           doc: {
             name: 'flow-bin',
-            description: 'Asset flow binary',
+            description: 'Helper flow binary',
             license: 'MIT',
             features: { runtime: { type: 'rust' }, cli: { enabled: true } },
           },
@@ -221,7 +219,7 @@ describe('Rust flow user_src uses #[path] (fnetai/cli#484)', () => {
       expect(fs.existsSync(exePath)).toBe(true);
       const runOut = spawnSync(exePath, [], { encoding: 'utf8', timeout: 30_000 });
       expect(runOut.status).toBe(0);
-      expect(runOut.stdout).toContain('BIN_ASSET_484');
+      expect(runOut.stdout).toContain('BIN_HELPER_484');
     });
   }, 240_000);
 

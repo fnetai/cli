@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import { migrateToBun } from './migrate-runtime.js';
-import { migratePaths, scanMigrationHints } from './migrate-paths.js';
+import { formatMigrationHints, migratePaths, scanMigrationHints } from './migrate-paths.js';
 import { resolveWorkspaceFromCwd } from './workspace.js';
 
 export function migrateCommand(kind) {
@@ -43,14 +43,8 @@ export function migrateCommand(kind) {
           }
         }
         const hints = scanMigrationHints(projectDir, { defaultRuntime: otherRuntime ? 'rust' : 'bun' });
-        for (const h of hints.workspaceRefs) {
-          console.log(`${h.file}:${h.line} references flat workspace path ${h.from} -> ${h.to}`);
-        }
-        for (const h of hints.sourcePaths) {
-          console.log(`${h.file}:${h.line} source path ${h.from} may count from the old flat workspace -> ${h.to} (not edited)`);
-        }
-        for (const h of hints.commandPaths) {
-          console.log(`${h.file}:${h.line} command uses ${h.from} -> ${h.note}`);
+        for (const line of formatMigrationHints(hints)) {
+          console.log(line);
         }
         if (otherRuntime) {
           if (paths.changed.length + paths.left.length === 0) throw otherRuntime;
