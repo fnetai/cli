@@ -190,8 +190,6 @@ t::mx-rust-core::s::features.cli.webhook.enabled: true
 t::mx-rust-core::s::features.cli.websocket.enabled: true
 t::mx-rust-core::s::features.cli.mcp.enabled: true
 t::mx-rust-core::s::features.cli.mcp.resources: true
-t::mx-rust-core::s::features.host: true
-t::mx-rust-core::s::features.app: true
 
 t::mx-rust-secrets::s::features.runtime.type: rust
 t::mx-rust-secrets::entry: ./src/rust/secrets.rs

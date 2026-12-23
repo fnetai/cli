@@ -103,8 +103,8 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | Feature | Probe | Bun | Rust | Notes |
 | --- | --- | --- | --- | --- |
 | `secrets:` declaration, runtime lookup & build guard | `secrets` | **yes** *(run)* | **yes** *(run)* | **Bun:** Generates src/default/secrets.js and reads env/.fnet/secrets.fnet/host provider · **Rust:** Generates Context::secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/panic redaction |
-| `features.host: true` (single-file Atom host artifact) | `host-bundle` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/host/esm/index.js · **Rust:** features.host ignored |
-| `features.app` (browser / UI layer) | `app-ux-layer` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/app/esm/{index.html,index.js} · **Rust:** features.app ignored (no browser/Tauri layer yet) |
+| `features.host: true` (single-file Atom host artifact) | `host-bundle` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/host/esm/index.js · **Rust:** Refused at build time (turn off for Rust with t::rust::s::features.host: false) |
+| `features.app` (browser / UI layer) | `app-ux-layer` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/app/esm/{index.html,index.js} · **Rust:** Refused at build time (turn off for Rust with t::rust::s::features.app: false) |
 | Library types / declarations (`dts` / Rust crate / `.pyi`) | `types-declarations` | **yes** *(file)* | **yes** *(file)* | **Bun:** Emits .d.ts files under dist/default/types/ · **Rust:** Natively typed Rust crate (pub mod core, FlowError, call) |
 | `features.cjs` (CommonJS dual-output library) | `cjs-json-bundler` | **yes** *(file)* | n/a | **Bun:** Emits dist/default/{esm,cjs} · **Rust:** JS bundler flags are not applicable to Rust |
 

@@ -1,4 +1,5 @@
 import { askedOf } from '../atom/asked.js';
+import { evaluateDeployTargetCapability } from '../../common/capabilities.js';
 
 // Target types that are no longer in the CLI, and what each one's message says.
 // - The five that published to the earlier Atom (gone since 1.36.0): that Atom is not run any
@@ -35,7 +36,7 @@ const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, docker, gcs, rust-warp
  * @param {Object} targets - The targets of a project, by name.
  * @param {{ runtime?: string }} [options]
  */
-export function assertTargetsCanRun(targets, { runtime } = {}) {
+export function assertTargetsCanRun(targets, { runtime = 'bun', kind = 'node' } = {}) {
   for (const [name, target] of Object.entries(targets || {})) {
     if (target?.enabled !== true) continue;
     if (Object.hasOwn(REMOVED_TYPES, target.type)) {
@@ -44,30 +45,7 @@ export function assertTargetsCanRun(targets, { runtime } = {}) {
     if (!SUPPORTED_TYPES.includes(target.type)) {
       throw new Error(`Unsupported deploy target type '${target.type}' on target '${name}'. Supported: ${SUPPORTED_TYPES_LABEL}.`);
     }
-    if (target.type === 'npm' && runtime === 'rust') {
-      throw new Error(
-        `The target '${name}' (npm) cannot publish a rust node: type: npm packages a JavaScript build (bun runtime). ` +
-        `Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives).`
-      );
-    }
-    if ((target.type === 'rust' || target.type === 'rust-warp') && runtime === 'rust') {
-      throw new Error(
-        `The target '${name}' (${target.type}) wraps a JavaScript web-app bundle (dist/app/esm) in a legacy Rust warp server ` +
-        `and cannot deploy a native Rust node (features.runtime.type: rust). Use type: crates to publish to crates.io or type: binary to stage native release binaries.`
-      );
-    }
-    if (target.type === 'crates' && runtime !== 'rust') {
-      throw new Error(
-        `The target '${name}' (crates) can only publish a Rust node (features.runtime.type: rust); ` +
-        `this project uses runtime '${runtime || 'bun'}'.`
-      );
-    }
-    if (target.type === 'binary' && runtime !== 'rust') {
-      throw new Error(
-        `The target '${name}' (binary) currently supports Rust nodes (features.runtime.type: rust); ` +
-        `this project uses runtime '${runtime || 'bun'}'.`
-      );
-    }
+    evaluateDeployTargetCapability({ targetType: target.type, targetName: name, runtime, kind });
     // What an atom target needs and can be seen here, so that it does not fail at its turn,
     // after the targets before it have published.
     if (target.type === 'atom' && (typeof target.params?.name !== 'string' || !/^@[^/]+\/[^/]+$/.test(target.params.name))) {

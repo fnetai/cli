@@ -460,7 +460,12 @@ document; `crates`, `binary` and `rust-warp` are also verified in CI. Deploy is 
 designed again, as templates and agents together; until then the older ones stay as they are.
 
 - **`type: npm`** packages a JavaScript build (`bun`/`node` runtime) and refuses `rust`
-  nodes up front before any target runs.
+  projects up front before any target runs. `type: atom`, `type: docker`, `type: gcs`, and
+  `type: rust-warp` also refuse `rust` projects; `type: crates` and `type: binary` refuse
+  `bun` projects. All deploy-target checks read from the single capability table
+  (`src/builder/common/capabilities.json`).
+- **`fnet deploy` on Rust flows** is refused up front (`fnet deploy cannot publish a Rust flow
+  yet (fnetai/cli#532). fnet cli:install installs its program on this machine.`).
 - **`type: crates`** publishes a Rust node (`features.runtime.type: rust`) to crates.io (or a
   custom Cargo `params.registry`). It stages a self-contained crate under
   `.workspace/<name>/.out/<crateName>/` (any `params.outDir` must also stay inside `.workspace/<name>/.out/`),

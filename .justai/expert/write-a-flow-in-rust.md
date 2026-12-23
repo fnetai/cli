@@ -84,8 +84,10 @@ Build, run, and install as an `fbin` binary:
 ```bash
 fnet build
 fnet cli --name Ada --stdout-format json
-fnet install --yes
+fnet cli:install --yes
 ```
+
+`fnet deploy` cannot publish a Rust flow yet (`fnetai/cli#532`); use `fnet cli:install` to install the compiled binary on this machine.
 
 ## 2. How a Rust flow compiles
 

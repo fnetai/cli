@@ -228,6 +228,15 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       })
     ).toThrow("Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet.");
 
+    // Exact Bun activation parity: cli.a2a only activates on true or { enabled: true }, NOT { port: 8792 }
+    expect(() =>
+      evaluateFeatureCapabilities({
+        runtime: 'rust',
+        kind: 'node',
+        features: { cli: { a2a: { port: 8792 } } },
+      })
+    ).not.toThrow();
+
     const copyWarnings = [];
     evaluateCopyTargetCapabilities({
       runtime: 'bun',
@@ -484,10 +493,6 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'cli-mode-pipeline-lines': 'bn-cli-extend-fargs-tags',
       'cli-mode-pipeline-full': 'bf-cli-extend-all',
       'cli-mode-a2a': 'bn-cli-a2a-ignored',
-      'host-bundle': 'rn-host-ignored',
-      'app-ux-layer': 'rn-app-ignored',
-      'deploy-atom-dryrun': 'rn-deploy-atom-refused',
-      'removed-node-features': 'rn-removed-node-feat',
       'copy-target-transform': 'rn-copy-ignored',
     };
     const gapIds = CAPABILITIES
@@ -524,8 +529,10 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
             Boolean(cap.configPath && !cap.option);
           const handledByCopy = Boolean(cap.option);
           const handledByIr = Boolean(cap.irConstruct);
+          const handledByDeployTarget = Boolean(cap.deployTarget);
+          const handledByLifecycle = cap.kind === 'lifecycle';
           expect(
-            handledByFeature || handledByCopy || handledByIr,
+            handledByFeature || handledByCopy || handledByIr || handledByDeployTarget || handledByLifecycle,
             `${cap.id} (${rt}.${kind}) has a rule not handled by any evaluator`
           ).toBe(true);
         }

@@ -52,6 +52,11 @@ const command = {
     try {
       const context = await createContext({ ...argv, mode: 'build' }, { build: argv.build });
 
+      if (context.project?.runtime?.type === 'rust') {
+        console.error('fnet play is not supported on the Rust runtime yet; run fnet play on the Bun runtime.');
+        process.exit(1);
+      }
+
       if (argv.build) {
         const builder = await RuntimeFactory.createBuilder(context, { kind: 'fnet' });
         await builder.init();

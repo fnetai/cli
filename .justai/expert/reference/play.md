@@ -90,6 +90,11 @@ project has no page or no program for it.
 With `--ftag`, one tag follows each `--ftag`, so what comes after it is the name of a list:
 `fnet play --ftag dev short` plays the list `short` of the build with the tag `dev`.
 
+On the Rust runtime, `fnet play` is refused immediately before Cargo runs. A plain `fnet build`
+on a dual-runtime flows file containing `$play:` prints one note and continues; only an
+explicit `features.play: true` refuses the Rust build (turn it off for Rust with
+`t::rust::s::features.play: false`).
+
 ## Where a list is written
 
 In the flows file, beside the flows it plays, under `$play`:

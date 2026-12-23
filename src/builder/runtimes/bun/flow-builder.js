@@ -30,6 +30,7 @@ import fnetParseImports from '@fnet/parse-imports-js';
 import { warn, closestName } from '../../common/report.js';
 import chalk from '../../../utils/color.js';
 import { compilePartialFile, createPartialEnv, renderPartialFile, renderTemplate } from '../../common/render-template.js';
+import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
 import which from '../../common/which.js';
 import fnetParseNpmPath from '@fnet/parse-npm-path';
 import os from 'node:os';
@@ -792,7 +793,7 @@ class Builder {
     const targetKeys = Object.keys(deploymentProject.doc || {});
     const yamlTargets = yamlDocument || {};
     // Before any target runs: one that cannot run stops the deploy with nothing published.
-    assertTargetsCanRun(deploymentProject.doc);
+    assertTargetsCanRun(deploymentProject.doc, { runtime: this.#atom?.doc?.features?.runtime?.type || 'bun', kind: 'flow' });
     for (let i = 0; i < targetKeys.length; i++) {
       const deploymentProjectTarget = deploymentProject.doc[targetKeys[i]];
       deploymentProjectTarget.name = targetKeys[i];
@@ -850,10 +851,8 @@ class Builder {
           }
           else if (!fs.existsSync(bpmnDir)) bpmnDir = this.#context.projectDir;
 
-          // delete if flow.bpmn exists (old naming): in fnet/ only, where it was written
-          if (bpmnDir === path.resolve(baseDir, 'fnet') && fs.existsSync(path.resolve(bpmnDir, 'flow.bpmn'))) {
-            fs.unlinkSync(path.resolve(bpmnDir, 'flow.bpmn'));
-          }
+          // delete if flow.bpmn exists (old naming): in fnet/ only, and only if CLI-written
+          removeLegacyFlowBpmn(bpmnDir, path.resolve(baseDir, 'fnet'));
 
           // Write full engine BPMN (all flows)
           const bpmnFile = path.resolve(bpmnDir, 'flows.bpmn');

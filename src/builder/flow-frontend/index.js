@@ -127,16 +127,22 @@ export class FlowFrontend {
 
     await this.initWorkflow({ apiContext: effectiveApiContext });
 
-    // The play lists of the flows file ($play): with any, the build writes the player.
-    // (features: play: false in the project file leaves the player out.)
+    // The play lists of the flows file ($play): with any, the Bun build writes the player.
+    // On Rust, keep what the user wrote in features.play untouched so $play only prints a note
+    // while explicit features.play: true refuses the build.
     const playLists = playListsOf(this.#workflow);
+    const rawPlay = this.#atom.doc.features.play;
+    const explicitPlay = rawPlay === true || rawPlay?.enabled === true;
     effectiveApiContext.playLists = playLists;
+    effectiveApiContext.hasPlayLists = Object.keys(playLists).length > 0;
+    effectiveApiContext.explicitPlay = explicitPlay;
     if (
+      project?.runtime?.type !== 'rust' &&
       Object.keys(playLists).length > 0 &&
-      this.#atom.doc.features.play !== false &&
-      this.#atom.doc.features.play?.enabled !== false
+      rawPlay !== false &&
+      rawPlay?.enabled !== false
     ) {
-      this.#atom.doc.features.play = { ...(this.#atom.doc.features.play || {}), enabled: true };
+      this.#atom.doc.features.play = { ...(rawPlay || {}), enabled: true };
     }
 
     checkMainFlow({ workflow: this.#workflow, buildMode });

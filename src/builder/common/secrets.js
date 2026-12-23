@@ -185,6 +185,163 @@ export function secretsSaidOf(atom) {
 }
 
 /**
+ * Strip Rust line and nested block comments while keeping string/raw-string/char literals intact,
+ * so string arguments inside `<ctx>.secret("literal")` remain readable.
+ */
+function stripRustCommentsKeepStrings(source) {
+  let out = '';
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < n && source[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (source[i] === '/' && source[i + 1] === '*') { depth++; i += 2; }
+        else if (source[i] === '*' && source[i + 1] === '/') { depth--; i += 2; }
+        else i++;
+      }
+      out += ' ';
+      continue;
+    }
+    if ((ch === 'r' || (ch === 'b' && next === 'r')) && (source[i + (ch === 'b' ? 2 : 1)] === '"' || source[i + (ch === 'b' ? 2 : 1)] === '#')) {
+      const start = i + (ch === 'b' ? 2 : 1);
+      let hashes = 0;
+      let j = start;
+      while (j < n && source[j] === '#') { hashes++; j++; }
+      if (j < n && source[j] === '"') {
+        const closing = '"' + '#'.repeat(hashes);
+        const end = source.indexOf(closing, j + 1);
+        const sliceEnd = end === -1 ? n : end + closing.length;
+        out += source.slice(i, sliceEnd);
+        i = sliceEnd;
+        continue;
+      }
+    }
+    if (ch === '"') {
+      const start = i++;
+      while (i < n) {
+        if (source[i] === '\\') { i += 2; continue; }
+        if (source[i] === '"') { i++; break; }
+        i++;
+      }
+      out += source.slice(start, i);
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Blank characters inside Rust string literals (keeping positions and `.secret("...")` intact)
+ * by extracting matching `<receiver>.secret("literal")` calls only from code outside string literals.
+ */
+function findRustSecretCallsForReceiver(source, receiver) {
+  const noComments = stripRustCommentsKeepStrings(source);
+  const reads = [];
+  const callRe = new RegExp(`(?<![\\w$])${receiver.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\.\\s*secret\\s*\\(\\s*"([^"\\\\]*)"\\s*\\)`, 'g');
+  // Walk noComments tracking whether we are inside a string literal so `"ctx.secret(\"fake\")"` is skipped.
+  let i = 0;
+  const n = noComments.length;
+  while (i < n) {
+    const ch = noComments[i];
+    const next = noComments[i + 1];
+    if ((ch === 'r' || (ch === 'b' && next === 'r')) && (noComments[i + (ch === 'b' ? 2 : 1)] === '"' || noComments[i + (ch === 'b' ? 2 : 1)] === '#')) {
+      const start = i + (ch === 'b' ? 2 : 1);
+      let hashes = 0;
+      let j = start;
+      while (j < n && noComments[j] === '#') { hashes++; j++; }
+      if (j < n && noComments[j] === '"') {
+        const closing = '"' + '#'.repeat(hashes);
+        const end = noComments.indexOf(closing, j + 1);
+        i = end === -1 ? n : end + closing.length;
+        continue;
+      }
+    }
+    if (ch === '"') {
+      i++;
+      while (i < n) {
+        if (noComments[i] === '\\') { i += 2; continue; }
+        if (noComments[i] === '"') { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    callRe.lastIndex = i;
+    const m = callRe.exec(noComments);
+    if (m && m.index === i) {
+      reads.push(m[1]);
+      i = m.index + m[0].length;
+      continue;
+    }
+    i++;
+  }
+  return reads;
+}
+
+/**
+ * Extract parameter names whose type mentions `Context` from Rust function signatures.
+ * Strictly matches only parameters typed with `Context` (never unrelated receivers like `vault.secret(...)`).
+ */
+function findRustContextReceivers(source) {
+  const noComments = stripRustCommentsKeepStrings(source);
+  const receivers = new Set();
+  const fnRe = /\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]*>)?\s*\(([^)]*)\)/g;
+  for (const m of noComments.matchAll(fnRe)) {
+    for (const part of m[1].split(',')) {
+      const colon = part.indexOf(':');
+      if (colon === -1) continue;
+      const rawName = part.slice(0, colon).trim().replace(/^mut\s+/, '');
+      const rawType = part.slice(colon + 1).trim();
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName) && /\bContext\b/.test(rawType)) {
+        receivers.add(rawName);
+      }
+    }
+  }
+  return receivers;
+}
+
+/**
+ * Check `<ctx>.secret("literal")` reads in a Rust Core or referenced module source file.
+ * Strictly scoped to receivers declared with a `Context` parameter type (never `vault.secret("x")`).
+ *
+ * @param {{ source: string, filePath?: string, names?: string[] }} options
+ */
+export function checkRustSecretReads({ source, filePath = '', names }) {
+  if (!source) return;
+  const receivers = findRustContextReceivers(source);
+  if (receivers.size === 0) return;
+
+  const reads = [];
+  for (const receiver of receivers) {
+    reads.push(...findRustSecretCallsForReceiver(source, receiver));
+  }
+  if (reads.length === 0) return;
+
+  const where = filePath ? ` (${filePath})` : '';
+  if (names === undefined) {
+    throw new Error(
+      `Rust code${where} reads ctx.secret(...), and the project file declares no secrets:. Say which secrets the project needs, and what each is for:\n  secrets:\n    payment_key:\n      description: The key the payment provider gave us`
+    );
+  }
+  const unknown = [...new Set(reads.filter((name) => !names.includes(name)))];
+  if (unknown.length > 0) {
+    throw new Error(
+      `Rust code${where} reads the secret ${unknown.join(', ')}, which is not declared in secrets: of the project file (declared: ${names.join(', ') || 'none'}).`
+    );
+  }
+}
+
+/**
  * Writes src/default/secrets.js of a project that declares secrets: the reader the engine (or
  * the wrapper of a node) uses. Nothing is written without secrets:.
  * @param {Object} options

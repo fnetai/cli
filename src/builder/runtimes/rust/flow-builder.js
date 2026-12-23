@@ -10,6 +10,10 @@ import chalk from '../../../utils/color.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
+import { evaluateCapability } from '../../common/capabilities.js';
+import { checkRustSecretReads } from '../../common/secrets.js';
+import { checkToolSchemas } from '../../common/tool-schemas.js';
+import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -320,6 +324,10 @@ class RustFlowBuilder {
 
     await this.setProgress({ message: 'Initialization started.' });
 
+    if (this.#deployMode) {
+      evaluateCapability('fnet-deploy', { runtime: 'rust', kind: 'flow' });
+    }
+
     const compiled = await this.#frontend.compile({
       apiContext: this.#apiContext,
       buildMode: this.#buildMode,
@@ -381,6 +389,22 @@ class RustFlowBuilder {
     this.#atom.coreFilePath = null;
 
     await initFeaturesRust(this.#apiContext);
+    for (const flow of this.#frontend.root?.childs || []) {
+      if (flow?.definition?.features?.back === true) {
+        evaluateCapability('feature-back', { runtime: 'rust', kind: 'flow' });
+      }
+    }
+    if (this.#apiContext.hasPlayLists && !this.#apiContext.explicitPlay && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
+      console.warn("Note: $play lists are ignored on the Rust runtime; run 'fnet play' on the Bun runtime.");
+    }
+    checkToolSchemas({ features: this.#atom.doc.features, runtime: 'rust' });
+    for (const modInfo of this.#referencedSrcModules.values()) {
+      checkRustSecretReads({
+        source: modInfo.source,
+        filePath: modInfo.relFile,
+        names: this.#atom.doc.features?.secret_names,
+      });
+    }
     this.#atom.doc.features.rust.isFlow = true;
     if (this.#flowReqs.needsProcess) {
       this.#atom.doc.features.rust.flowNeedsProcess = true;
@@ -457,6 +481,8 @@ class RustFlowBuilder {
     } else if (!fs.existsSync(bpmnDir)) {
       bpmnDir = this.#context.projectDir;
     }
+
+    removeLegacyFlowBpmn(bpmnDir, path.resolve(baseDir, 'fnet'));
 
     const bpmnFile = path.resolve(bpmnDir, 'flows.bpmn');
     fs.writeFileSync(bpmnFile, network.diagramXML, 'utf8');

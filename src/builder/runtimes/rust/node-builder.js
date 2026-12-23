@@ -6,6 +6,7 @@ import BuilderBase from '../../common/lib-builder-base.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
 import { createPartialEnv } from '../../common/render-template.js';
+import { checkRustSecretReads } from '../../common/secrets.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
 
 import initFeaturesRust, { stripRustToTopLevel, toRustStringLiteral } from './api/init-features.js';
@@ -76,6 +77,13 @@ class RustNodeBuilder extends BuilderBase {
   async initRuntime() {
     await this.initCoreFile();
     await initFeaturesRust(this.apiContext);
+    if (this.atom.coreFilePath && fs.existsSync(this.atom.coreFilePath)) {
+      checkRustSecretReads({
+        source: fs.readFileSync(this.atom.coreFilePath, 'utf8'),
+        filePath: path.relative(this.context.project?.projectDir || '', this.atom.coreFilePath) || this.atom.coreFilePath,
+        names: this.atom.doc.features?.secret_names,
+      });
+    }
     await initDependenciesRust(this.apiContext);
     await this.initLibraryDirRust();
     await this.initNunjucks();

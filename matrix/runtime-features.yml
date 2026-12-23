@@ -244,7 +244,7 @@ features:
     probe: host-bundle
     cells:
       bun:    { level: file, note: "Emits .workspace/bun/dist/host/esm/index.js" }
-      rust:   { level: file, note: "features.host ignored" }
+      rust:   { level: file, note: "Refused at build time (turn off for Rust with t::rust::s::features.host: false)" }
 
   - id: app-ux-layer
     group: Runtime Primitives & Types
@@ -252,7 +252,7 @@ features:
     probe: app-ux-layer
     cells:
       bun:    { level: file, note: "Emits .workspace/bun/dist/app/esm/{index.html,index.js}" }
-      rust:   { level: file, note: "features.app ignored (no browser/Tauri layer yet)" }
+      rust:   { level: file, note: "Refused at build time (turn off for Rust with t::rust::s::features.app: false)" }
 
   - id: types-declarations
     group: Runtime Primitives & Types

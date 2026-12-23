@@ -88,9 +88,34 @@ function readConfigPath(obj, configPath) {
 }
 
 /**
+ * Returns true when a raw feature value activates `cap` under its declared `cap.on` mode.
+ * No default exists: every `configPath` capability must declare how Bun turns it on:
+ * - `'enabled'`: `raw === true || raw?.enabled === true`
+ * - `'written'`: `raw === true || (raw !== null && typeof raw === 'object' && !Array.isArray(raw) && raw.enabled !== false)`
+ * - `'true'`:    `raw === true`
+ * - `'truthy'`:  `Boolean(raw) && !isDisablingOnlyFeatureValue(raw)`
+ */
+export function isFeatureActive(cap, raw) {
+  if (!cap.on) {
+    throw new Error(`Capability '${cap.id}' with configPath '${cap.configPath}' must declare an explicit 'on' rule ('enabled' | 'written' | 'true' | 'truthy').`);
+  }
+  switch (cap.on) {
+    case 'enabled':
+      return raw === true || raw?.enabled === true;
+    case 'written':
+      return raw === true || (raw !== null && typeof raw === 'object' && !Array.isArray(raw) && raw.enabled !== false);
+    case 'true':
+      return raw === true;
+    case 'truthy':
+      return Boolean(raw) && !isDisablingOnlyFeatureValue(raw);
+    default:
+      throw new Error(`Capability '${cap.id}' has unknown 'on' rule '${cap.on}'.`);
+  }
+}
+
+/**
  * Evaluates feature-level capabilities (e.g., `cli.a2a`, `removed-node-features`) for the given
  * runtime and kind (`'node' | 'flow'`), throwing on `refuse` and calling `warn` on `warn`.
- * Preserves today's exact wording, timing, and silence (no new refusals/warnings added here).
  */
 export function evaluateFeatureCapabilities({ runtime, kind, features, warn = console.warn }) {
   const f = features || {};
@@ -106,7 +131,7 @@ export function evaluateFeatureCapabilities({ runtime, kind, features, warn = co
     }
     if (cap.configPath && !cap.option) {
       const raw = readConfigPath(f, cap.configPath);
-      if (raw !== undefined && !isDisablingOnlyFeatureValue(raw) && raw?.enabled !== false) {
+      if (isFeatureActive(cap, raw)) {
         enforceCapability(cap, { runtime, kind, warn });
       }
     }
@@ -134,16 +159,45 @@ export function evaluateCopyTargetCapabilities({ runtime, kind, targets, warn = 
 }
 
 /**
- * Evaluates IR-level construct capabilities (`trigger:*`, `step:*`, `common:*`) for a flow IR node.
+ * Evaluates a single capability by `id` (e.g. `fnet-deploy`) for `runtime` and `kind`.
+ */
+export function evaluateCapability(id, { runtime, kind, vars = {}, warn = console.warn }) {
+  const cap = BY_ID.get(id);
+  if (!cap) throw new Error(`Unknown capability id: '${id}'`);
+  enforceCapability(cap, { runtime, kind, vars, warn });
+}
+
+/**
+ * Evaluates deploy-target support for `(targetType, runtime, kind)` from the single capability table.
+ * Legacy alias `type: rust` maps to `rust-warp`.
+ */
+export function evaluateDeployTargetCapability({ targetType, targetName, runtime = 'bun', kind = 'node', warn = console.warn }) {
+  const effectiveType = targetType === 'rust' ? 'rust-warp' : targetType;
+  const cap = CAPABILITIES.find((c) => c.deployTarget === effectiveType);
+  if (!cap) return;
+  const effectiveKind = Object.hasOwn(cap.support?.[runtime] || {}, kind) ? kind : 'node';
+  enforceCapability(cap, {
+    runtime,
+    kind: effectiveKind,
+    vars: { name: targetName, type: targetType, runtime },
+    warn,
+  });
+}
+
+/**
+ * Evaluates IR-level construct capabilities (`trigger:*`, `flow:*`, `step:*`, `call:*`, `common:*`) for a flow IR node.
  */
 export function evaluateIrNodeCapabilities({ runtime, kind = 'flow', key, node, warn = console.warn }) {
   if (!node) return;
   if (node.kind === 'workflow' || node.kind === 'subworkflow') {
     const triggers = node.triggers || {};
     for (const cap of CAPABILITIES) {
-      if (!cap.irConstruct?.startsWith('trigger:')) continue;
-      const trigName = cap.irConstruct.slice('trigger:'.length);
-      if (triggers[trigName]) {
+      if (cap.irConstruct?.startsWith('trigger:')) {
+        const trigName = cap.irConstruct.slice('trigger:'.length);
+        if (triggers[trigName]) {
+          enforceCapability(cap, { runtime, kind, vars: { name: node.name, key }, warn });
+        }
+      } else if (cap.irConstruct === `flow:${node.name}`) {
         enforceCapability(cap, { runtime, kind, vars: { name: node.name, key }, warn });
       }
     }
@@ -153,6 +207,11 @@ export function evaluateIrNodeCapabilities({ runtime, kind = 'flow', key, node, 
   for (const cap of CAPABILITIES) {
     if (cap.irConstruct === `step:${node.kind}`) {
       enforceCapability(cap, { runtime, kind, vars: { key }, warn });
+    } else if (cap.irConstruct?.startsWith('call:') && node.kind === 'call') {
+      const propName = cap.irConstruct.slice('call:'.length);
+      if (node.payload && node.payload[propName] !== undefined) {
+        enforceCapability(cap, { runtime, kind, vars: { key }, warn });
+      }
     } else if (cap.irConstruct?.startsWith('common:')) {
       const modName = cap.irConstruct.slice('common:'.length);
       if (node.common && Object.hasOwn(node.common, modName)) {
