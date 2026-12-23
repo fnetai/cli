@@ -223,9 +223,40 @@ export function readRustWorkspaceMeta(workspaceDir) {
   return { crateName, binName, cliEnabled, projectName, projectVersion, entry };
 }
 
+export async function runCargoUpdate({ workspaceDir, inherit = true, env, extraArgs = [], cargoBin = 'cargo' }) {
+  if (cargoBin === 'cargo' && !which('cargo')) {
+    throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
+  }
+  const lockPath = path.join(workspaceDir, 'Cargo.lock');
+  const hadLock = fs.existsSync(lockPath);
+  const prevLock = hadLock ? fs.readFileSync(lockPath) : null;
+
+  const res = await runProcess(cargoBin, ['update', ...extraArgs], {
+    cwd: workspaceDir,
+    ...(env !== undefined ? { env } : {}),
+    inherit,
+  });
+  if (res.code !== 0) {
+    // Restore Cargo.lock verbatim if cargo update failed mid-way.
+    if (hadLock && prevLock !== null) {
+      fs.writeFileSync(lockPath, prevLock);
+    } else if (!hadLock && fs.existsSync(lockPath)) {
+      fs.rmSync(lockPath, { force: true });
+    }
+    const detail = res.stderr ? `\n${res.stderr.trim()}` : '';
+    throw new Error(`cargo update failed with exit code ${res.code}.${detail}`);
+  }
+  return res;
+}
+
 export default async function runCargoBuild({ atom, context, setProgress }) {
   const rust = atom.doc.features.rust;
   const cliEnabled = atom.doc.features?.cli?.enabled === true;
+
+  if (context.update === true) {
+    await setProgress({ message: 'Updating Rust crate dependencies (cargo update)...' });
+    await runCargoUpdate({ workspaceDir: context.projectDir, inherit: true });
+  }
 
   await setProgress({ message: `Building Rust crate (${rust.profile})...` });
 

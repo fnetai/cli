@@ -1250,11 +1250,11 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
     }
   });
 
-  test('carries over .cache and runtime lockfile from old flat .workspace/ without overwriting existing destination entries', () => {
+  test('carries over .cache (and Cargo.lock on Rust) from old flat .workspace/, drops bun.lock, and never overwrites existing destination entries', () => {
     const msKey = new Bun.CryptoHasher('sha256').update(JSON.stringify(['npm-pick-versions', 'ms', 1])).digest('hex');
     const cachedMs = JSON.stringify({ versions: ['1.0.0'], patchRange: '^1.0.0', minorRange: '^1.0', majorRange: '^1' });
 
-    // 1. Bun default workspace keeps cached ms (^1.0), bun.lock, and bun.lockb
+    // 1. Bun default workspace keeps cached ms (^1.0), drops bun.lock/bun.lockb (matching 1.72.0)
     const bunRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-flat-carry-bun-')));
     try {
       const proj = path.join(bunRoot, 'proj');
@@ -1274,15 +1274,24 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       const r = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
       expect(r.status).toBe(0);
       const out = r.stdout + r.stderr;
-      expect(out).toContain('Carried over from old flat .workspace/ to .workspace/bun/: .cache, bun.lock, bun.lockb.');
+      expect(out).toContain('Carried over from old flat .workspace/ to .workspace/bun/: .cache.');
       const pkg = JSON.parse(fs.readFileSync(path.join(ws, 'bun', 'package.json'), 'utf8'));
       expect(pkg.dependencies?.ms).toBe('^1.0');
-      expect(fs.readFileSync(path.join(ws, 'bun', 'bun.lock'), 'utf8')).toContain('"old":true');
-      expect(fs.readFileSync(path.join(ws, 'bun', 'bun.lockb'), 'utf8')).toBe('OLD-LOCKB');
+      expect(fs.existsSync(path.join(ws, 'bun', 'bun.lock'))).toBe(false);
+      expect(fs.existsSync(path.join(ws, 'bun', 'bun.lockb'))).toBe(false);
       expect(fs.existsSync(path.join(ws, 'bun', 'Cargo.lock'))).toBe(false);
       expect(fs.existsSync(path.join(ws, 'Cargo.lock'))).toBe(false);
       expect(fs.existsSync(path.join(ws, '.cache'))).toBe(false);
       expect(fs.readFileSync(path.join(ws, '.bin', 'keep-bin'), 'utf8')).toBe('BIN');
+
+      // Existing bun.lock in .workspace/bun/ is dropped on rebuild so patch releases inside the range arrive.
+      fs.writeFileSync(path.join(ws, 'bun', 'bun.lock'), '{"lockfileVersion":1,"stalePatch":"2.1.0"}\n', 'utf8');
+      fs.writeFileSync(path.join(ws, 'bun', 'bun.lockb'), 'STALE-LOCKB', 'utf8');
+      const r2 = runCli(FNODE_CLI, ['build', '--mode', 'file'], proj);
+      expect(r2.status).toBe(0);
+      expect(fs.existsSync(path.join(ws, 'bun', 'bun.lock'))).toBe(false);
+      expect(fs.existsSync(path.join(ws, 'bun', 'bun.lockb'))).toBe(false);
+      expect(JSON.parse(fs.readFileSync(path.join(ws, 'bun', 'package.json'), 'utf8')).dependencies?.ms).toBe('^1.0');
     } finally {
       fs.rmSync(bunRoot, { recursive: true, force: true });
     }
@@ -1327,18 +1336,15 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       const rNamed = runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', 'custom'], proj);
       expect(rNamed.status).toBe(0);
       expect(JSON.parse(fs.readFileSync(path.join(ws, 'custom', 'package.json'), 'utf8')).dependencies?.ms).toBe('^1.0');
-      expect(fs.readFileSync(path.join(ws, 'custom', 'bun.lock'), 'utf8')).toBe('{"from":"flat"}\n');
+      expect(fs.existsSync(path.join(ws, 'custom', 'bun.lock'))).toBe(false);
 
-      // Now seed flat again with different values; existing custom/ entries MUST win
+      // Now seed flat again with different .cache; existing custom/.cache MUST win
       fs.mkdirSync(path.join(ws, '.cache'), { recursive: true });
       fs.writeFileSync(path.join(ws, '.cache', `${msKey}.json`), JSON.stringify({ versions: ['9.9.9'], minorRange: '^9.9' }), 'utf8');
-      fs.writeFileSync(path.join(ws, 'bun.lock'), '{"from":"flat-new"}\n', 'utf8');
       const res = cleanFlatWorkspace(proj, { targetName: 'custom', runtime: 'bun', info: () => {}, warn: () => {} });
       expect(res.carriedOver).toEqual([]);
-      expect(fs.readFileSync(path.join(ws, 'custom', 'bun.lock'), 'utf8')).toBe('{"from":"flat"}\n');
       expect(JSON.parse(fs.readFileSync(path.join(ws, 'custom', '.cache', `${msKey}.json`), 'utf8')).minorRange).toBe('^1.0');
       expect(fs.existsSync(path.join(ws, '.cache'))).toBe(false);
-      expect(fs.existsSync(path.join(ws, 'bun.lock'))).toBe(false);
     } finally {
       fs.rmSync(namedRoot, { recursive: true, force: true });
     }

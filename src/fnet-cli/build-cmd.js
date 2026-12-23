@@ -56,7 +56,7 @@ const command = {
       .option('update', {
         type: 'boolean',
         default: false,
-        describe: 'Re-resolve unpinned npm package versions and update .workspace/<name>/.cache (not project --update, which adds missing project files)'
+        describe: 'Renew the chosen package versions (not project --update, which adds missing project files)'
       });
   },
   handler: async (argv) => {

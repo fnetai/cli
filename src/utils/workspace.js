@@ -98,13 +98,12 @@ export function cleanFlatWorkspace(projectRoot, { targetName, runtime, warn = co
   const carriedOver = [];
   const busy = [];
 
-  // Carry over .cache and the runtime's lock file into the replacement workspace
+  // Carry over .cache and Cargo.lock (on Rust) into the replacement workspace
   // BEFORE cleaning old flat entries, and only when the destination has none yet.
+  // bun.lock/bun.lockb are intentionally dropped on every Bun build (matching 1.72.0)
+  // so patch updates inside the cached range arrive automatically.
   const carryNames = new Set(['.cache']);
-  if (runtime === 'bun') {
-    carryNames.add('bun.lock');
-    carryNames.add('bun.lockb');
-  } else if (runtime === 'rust') {
+  if (runtime === 'rust') {
     carryNames.add('Cargo.lock');
   }
   const remainingToRemove = [];

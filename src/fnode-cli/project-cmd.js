@@ -19,7 +19,7 @@ const command = {
         type: 'boolean',
         default: false,
         alias: '-u',
-        describe: 'Add missing project template files (not build --update, which re-resolves cached npm package versions)'
+        describe: 'Add missing project template files (not build --update, which renews the chosen package versions)'
       })
       .option('fworkspace', {
         type: 'string',

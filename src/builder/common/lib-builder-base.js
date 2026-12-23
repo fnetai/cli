@@ -143,7 +143,7 @@ class BuilderBase {
     this.setProgress({ message: "Creating project directory." });
 
     prepareWorkspace(projectDir, {
-      keep: ['.cache', 'node_modules', 'bun.lock', 'bun.lockb', 'target', 'Cargo.lock', '.bin', '.dev'],
+      keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
       marker: {
         name: this.#context.workspaceName,
         kind: 'fnode',
