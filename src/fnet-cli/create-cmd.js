@@ -36,11 +36,6 @@ const command = {
         default: true,
         describe: 'Initialize a git repository'
       })
-      .option('build', {
-        type: 'boolean',
-        default: true,
-        describe: 'Build the project after creation'
-      })
       .demandOption('name', 'Please provide a project name using --name')
       ;
   },
